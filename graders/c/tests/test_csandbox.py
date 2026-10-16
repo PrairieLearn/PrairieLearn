@@ -1,6 +1,7 @@
 import inspect
 import signal
 import sys
+import time
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -64,6 +65,18 @@ def test_run_command_exit_status() -> None:
         sandboxed=False,
         timeout=0.1,
     ) == ("", "timeout")
+
+
+def test_run_command_stops_child_processes_on_timeout() -> None:
+    # The child process inherits the output, so if it were left running, the
+    # command would wait for it to close the output before returning.
+    start = time.monotonic()
+    assert csandbox.run_command(
+        ["sh", "-c", "sleep 10 & echo started; wait"],
+        sandboxed=False,
+        timeout=0.5,
+    ) == ("started\n", "timeout")
+    assert time.monotonic() - start < 1.5
 
 
 def test_keyword_only_helper_arguments() -> None:

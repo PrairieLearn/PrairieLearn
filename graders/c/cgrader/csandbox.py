@@ -1,6 +1,7 @@
 import os
 import select
 import shlex
+import signal
 import subprocess
 import time
 from typing import Any, Literal
@@ -95,7 +96,9 @@ def run_command(
             SB_USER,
             "-s",
             "/bin/bash",
-            "-c",
+            # Unlike -c, this keeps the command in the process group started
+            # below, so it can be stopped together with any processes it starts.
+            "--session-command",
             shlex.join(["PATH=" + path, *command]),
         ]
 
@@ -106,6 +109,7 @@ def run_command(
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            start_new_session=True,
         )
     except Exception as exception:
         return str(exception), "error"
@@ -133,7 +137,9 @@ def run_command(
         except subprocess.TimeoutExpired:
             status = "timeout"
     if status != "eof":
-        proc.kill()
+        # Processes started by the command would otherwise keep running and
+        # holding the output open after the command itself is killed.
+        os.killpg(proc.pid, signal.SIGKILL)
     if status == "timeout":
         # Keep output that was written before the program was stopped.
         communicate(
