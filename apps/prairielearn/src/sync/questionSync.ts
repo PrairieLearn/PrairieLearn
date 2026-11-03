@@ -6,15 +6,20 @@ import fs from 'fs-extra';
 import { z } from 'zod';
 
 import { contains } from '@prairielearn/path-utils';
-import { loadSqlEquiv, queryRows } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryRows, runInTransactionAsync } from '@prairielearn/postgres';
 
 import { type Course, type Question, QuestionSchema } from '../lib/db-types.js';
+import { selectQuestionByQid, syncQuestionTitle, syncQuestionTopic } from '../models/question.js';
 import { selectSharingSetsForQuestion } from '../models/sharing-set.js';
-import { selectTagsByQuestionId } from '../models/tags.js';
-import { selectTopicsByCourseId } from '../models/topics.js';
+import { selectTagNamesForOtherQuestions, selectTagsByQuestionId } from '../models/tags.js';
+import { selectTopicNamesForOtherQuestions, selectTopicsByCourseId } from '../models/topics.js';
+import { type CourseJson, CourseJsonSchema } from '../schemas/infoCourse.js';
 import { type QuestionJson, QuestionJsonSchema } from '../schemas/infoQuestion.js';
 
-import { loadInfoFile, loadQuestionInfo } from './course-db.js';
+import { getDefaultTagsInUse, loadInfoFile, loadQuestionInfo } from './course-db.js';
+import { deduplicateByName } from './deduplicate.js';
+import { syncQuestionTags } from './fromDisk/tags.js';
+import { syncTopics } from './fromDisk/topics.js';
 import { type InfoFile } from './infofile.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -22,7 +27,15 @@ const sql = loadSqlEquiv(import.meta.url);
 export type QuestionSyncChange =
   | { kind: 'content'; qid: string }
   | { kind: 'title'; qid: string; title: string }
-  | { kind: 'recover'; qid: string; info: InfoFile<QuestionJson> };
+  | { kind: 'recover'; qid: string; info: InfoFile<QuestionJson> }
+  | {
+      kind: 'metadata';
+      qid: string;
+      metadata: { title: string; tags: string[]; topic: string };
+      tagsChanged: boolean;
+      topicChanged: boolean;
+      courseMetadata: Pick<CourseJson, 'tags' | 'topics'>;
+    };
 
 /** Shared Git checks for sharing validation and partial sync. */
 export async function readQuestionContentChanges(
@@ -144,18 +157,40 @@ async function isRegularFileOrAbsent(coursePath: string, realCoursePath: string,
   return (await fs.lstat(absolutePath)).isFile();
 }
 
-async function getQuestionTitleChange(
+async function getQuestionMetadataChange(
   coursePath: string,
   file: string,
   qid: string,
   previous: Record<string, unknown>,
 ): Promise<QuestionSyncChange | null> {
   const loaded = await loadInfoFile<Record<string, unknown>>({ coursePath, filePath: file });
-  if (!loaded?.data || loaded.errors.length > 0 || !equalExceptTitle(previous, loaded.data)) {
-    return null;
-  }
+  if (!loaded?.data || loaded.errors.length > 0) return null;
   const validated = QuestionJsonSchema.safeParse(loaded.data);
-  return validated.success ? { kind: 'title', qid, title: validated.data.title } : null;
+  if (!validated.success) return null;
+  const { title: _oldTitle, tags: oldTags, topic: oldTopic, ...oldMetadata } = previous;
+  const { title: _newTitle, tags: newTags, topic: newTopic, ...newMetadata } = loaded.data;
+  if (!isDeepStrictEqual(oldMetadata, newMetadata)) return null;
+
+  const tagsChanged = !isDeepStrictEqual(oldTags, newTags);
+  const topicChanged = oldTopic !== newTopic;
+  if (!tagsChanged && !topicChanged) return { kind: 'title', qid, title: validated.data.title };
+
+  const courseInfo = await loadInfoFile({ coursePath, filePath: 'infoCourse.json' });
+  if (!courseInfo?.data || courseInfo.errors.length > 0) return null;
+  const courseMetadata = CourseJsonSchema.safeParse(courseInfo.data);
+  if (!courseMetadata.success) return null;
+  return {
+    kind: 'metadata',
+    qid,
+    metadata: {
+      title: validated.data.title,
+      tags: validated.data.tags,
+      topic: validated.data.topic,
+    },
+    tagsChanged,
+    topicChanged,
+    courseMetadata: courseMetadata.data,
+  };
 }
 
 async function getQuestionRecoveryChange(
@@ -253,9 +288,62 @@ export async function getQuestionSyncPlan({
     if (!previous) return null;
     const change = question.sync_errors
       ? await getQuestionRecoveryChange(course, question, question.qid, previous)
-      : await getQuestionTitleChange(course.path, file, question.qid, previous);
+      : await getQuestionMetadataChange(course.path, file, question.qid, previous);
     if (!change) return null;
     plan.set(question.qid, change);
   }
   return [...plan.values()];
+}
+
+/** Requires the course lock; metadata and chunk activation share the caller transaction. */
+export async function syncQuestionMetadata(
+  course: Course,
+  change: Extract<QuestionSyncChange, { kind: 'metadata' }>,
+) {
+  await runInTransactionAsync(async () => {
+    const question = await selectQuestionByQid({ course_id: course.id, qid: change.qid });
+    if (change.tagsChanged) {
+      const knownNames = new Set(
+        await selectTagNamesForOtherQuestions({ course_id: course.id, question_id: question.id }),
+      );
+      change.metadata.tags.forEach((name) => knownNames.add(name));
+      const courseTags = deduplicateByName(
+        change.courseMetadata.tags ?? [],
+        getDefaultTagsInUse(knownNames),
+      ).entries;
+      await syncQuestionTags({
+        courseId: course.id,
+        courseTags,
+        questionTags: [{ questionId: question.id, tags: change.metadata.tags }],
+        knownNames,
+        isInfoCourseValid: true,
+        deleteUnused: true,
+      });
+    }
+    if (change.topicChanged) {
+      const knownNames = new Set(
+        await selectTopicNamesForOtherQuestions({ course_id: course.id, question_id: question.id }),
+      );
+      knownNames.add(change.metadata.topic);
+      await syncTopics({
+        courseId: course.id,
+        courseTopics: deduplicateByName(change.courseMetadata.topics).entries,
+        knownNames,
+        isInfoCourseValid: true,
+        deleteUnused: true,
+      });
+      await syncQuestionTopic({
+        course_id: course.id,
+        qid: change.qid,
+        topic: change.metadata.topic,
+      });
+    }
+    if (question.title !== change.metadata.title) {
+      await syncQuestionTitle({
+        course_id: course.id,
+        qid: change.qid,
+        title: change.metadata.title,
+      });
+    }
+  });
 }
