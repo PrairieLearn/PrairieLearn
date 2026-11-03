@@ -14,10 +14,11 @@ import {
   publishCourseSyncState,
   selectCourseById,
 } from '../models/course.js';
+import { syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 import * as courseDB from '../sync/course-db.js';
 import * as infofile from '../sync/infofile.js';
-import { getQuestionContentPlan } from '../sync/questionContent.js';
+import { getQuestionSyncPlan } from '../sync/questionSync.js';
 import { changedSyncFingerprintKeys, getSyncFingerprint } from '../sync/syncFingerprint.js';
 import { syncDiskToSqlWithLock } from '../sync/syncFromDisk.js';
 
@@ -112,21 +113,24 @@ export async function syncCourseFromDisk({
       `Sync fingerprint changed (${changedKeys.join(', ')}); reprocessing all course metadata`,
     );
   }
-  const qids =
+  const questionChanges =
     !fromWorkingTree &&
     fingerprint &&
     !forceFull &&
     !previousState?.incomplete &&
     changedKeys.length === 0
-      ? await getQuestionContentPlan({
-          course,
-          oldHash: startGitHash,
-          newHash: endGitHash,
-          editedPaths,
-        })
+      ? await withSyncFeatures(() =>
+          getQuestionSyncPlan({
+            course,
+            oldHash: startGitHash,
+            newHash: endGitHash,
+            editedPaths,
+          }),
+        )
       : null;
 
-  if (qids !== null) {
+  if (questionChanges !== null) {
+    const qids = questionChanges.map((change) => change.qid);
     job.info(`Syncing question content: ${qids.join(', ') || 'no changes'}`);
     const prepared =
       config.chunksGenerator && qids.length > 0
@@ -138,6 +142,11 @@ export async function syncCourseFromDisk({
           })
         : undefined;
     await sqldb.runInTransactionAsync(async () => {
+      for (const change of questionChanges) {
+        if (change.kind === 'title') {
+          await syncQuestionTitle({ course_id: course.id, qid: change.qid, title: change.title });
+        }
+      }
       if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
       await publishCourseSyncState(course.id, endGitHash, fingerprint);
     });
