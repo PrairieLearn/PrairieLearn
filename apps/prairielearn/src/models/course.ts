@@ -195,6 +195,38 @@ export async function updateCourseCommitHash(courseId: string, commitHash: strin
     course_id: courseId,
     commit_hash: commitHash,
   });
+  return hash;
+}
+
+export async function invalidateCourseSync(course_id: string) {
+  await execute(sql.invalidate_course_sync, { course_id });
+}
+
+export async function recordSuccessfulCourseSync(
+  course_id: string,
+  state: NonNullable<Course['last_successful_sync']>,
+) {
+  await execute(sql.record_successful_course_sync, {
+    course_id,
+    state: JSON.stringify(state),
+  });
+}
+
+/**
+ * If the provided course object contains a commit hash, that will be used;
+ * otherwise, the commit hash will be loaded from disk and stored in the
+ * database.
+ *
+ * This should only ever really need to happen at max once per course - in the
+ * future, the commit hash will already be in the course object and will be
+ * updated during course sync.
+ */
+export async function getOrUpdateCourseCommitHash(course: {
+  id: string;
+  path: string;
+  commit_hash?: string | null;
+}): Promise<string> {
+  return course.commit_hash ?? (await updateCourseCommitHash(course));
 }
 
 /**

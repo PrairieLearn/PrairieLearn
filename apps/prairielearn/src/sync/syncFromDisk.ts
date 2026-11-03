@@ -15,8 +15,7 @@ import {
   getGitDefaultBranch,
   getGitRemoteUrl,
   getLockNameForCoursePath,
-  getOptionalCourseCommitHash,
-  selectCourseById,
+  invalidateCourseSync,
   selectOrInsertCourseByPath,
   updateCourseCommitHash,
 } from '../models/course.js';
@@ -121,6 +120,8 @@ export async function syncDiskToSqlWithLock(
     commitHash,
   }: { courseData?: courseDB.CourseData; oldHash?: string | null; commitHash?: string } = {},
 ): Promise<SyncResults> {
+  await invalidateCourseSync(course.id);
+
   async function timed<T>(label: string, fn: () => Promise<T>): Promise<T> {
     const start = performance.now();
 

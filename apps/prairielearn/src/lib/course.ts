@@ -10,9 +10,12 @@ import { IdSchema } from '@prairielearn/zod';
 import {
   getCourseCommitHash,
   getLockNameForCoursePath,
-  selectCourseById,
+  getOrUpdateCourseCommitHash,
+  recordSuccessfulCourseSync,
+  updateCourseCommitHash,
 } from '../models/course.js';
 import { syncDiskToSqlWithLock } from '../sync/syncFromDisk.js';
+import { CURRENT_SYNC_VERSION } from '../sync/version.js';
 
 import { config } from './config.js';
 import { type Course, type User, UserSchema } from './db-types.js';
@@ -201,6 +204,26 @@ export async function pullAndUpdateCourse({
           }
           job.fail('Sync completely failed due to invalid question sharing edit.');
           return;
+        }
+
+        if (config.chunksGenerator) {
+          const chunkChanges = await chunks.updateChunksForCourse({
+            coursePath: path,
+            courseId: course.id,
+            courseData: syncResult.courseData,
+            oldHash: startGitHash,
+            newHash: endGitHash,
+          });
+          chunks.logChunkChangesToJob(chunkChanges, job);
+        }
+
+        const commitHash = await updateCourseCommitHash({ id: course.id, path });
+        if (!syncResult.hadJsonErrors) {
+          await recordSuccessfulCourseSync(course.id, {
+            commitHash,
+            version: CURRENT_SYNC_VERSION,
+            chunksGenerated: config.chunksGenerator,
+          });
         }
 
         if (syncResult.hadJsonErrors) {
