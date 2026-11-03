@@ -1870,7 +1870,7 @@ export class QuestionRenameEditor extends Editor {
 
       // Only add to pathsToAdd if we haven't already added the question path.
       if (!qidChanging) {
-        pathsToAdd.push(questionPath);
+        pathsToAdd.push(questionInfoPath);
       }
     }
 
