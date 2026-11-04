@@ -52,7 +52,7 @@ export async function changesOnlyQuestionContentOrTitles(
   const files = await readQuestionContentChanges(coursePath, previousRevision, revision, {
     requireUnchangedMetadataMode: true,
   });
-  if (!files) return false;
+  if (!files || files.some((file) => !file.startsWith('questions/'))) return false;
   for (const file of files) {
     if (path.posix.basename(file) !== 'info.json') continue;
     const [before, after] = await Promise.all([
