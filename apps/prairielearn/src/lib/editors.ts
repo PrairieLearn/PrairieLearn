@@ -175,6 +175,7 @@ interface BaseEditorOptionsInternal extends BaseEditorOptions {
 interface WriteResult {
   pathsToAdd: string[];
   commitMessage: string;
+  newQuestion?: { qid: string; uuid: string };
 }
 
 export abstract class Editor {
@@ -306,6 +307,7 @@ export abstract class Editor {
         const initialRevision = await getCourseCommitHash(this.course.path);
         const editedPaths = new Set<string>();
         let renameScope: QuestionRenameScope | null = null;
+        let newQuestion: WriteResult['newQuestion'];
 
         const writeAndCommitChanges = async () => {
           job.data.saveAttempted = true;
@@ -316,6 +318,7 @@ export abstract class Editor {
           // retry resets to newer remote files. No part may be written before validation.
           await beforeWrite?.(job);
           const writeResult = await this.write();
+          newQuestion = writeResult?.newQuestion;
 
           if (!writeResult) {
             job.info('No files were changed');
@@ -424,6 +427,7 @@ export abstract class Editor {
               preparedCourseData,
               editedPaths: job.data.saveSucceeded ? [...editedPaths] : [],
               renameScope: job.data.saveSucceeded ? renameScope : undefined,
+              newQuestion: job.data.saveSucceeded ? newQuestion : undefined,
             }),
             job,
           );
@@ -1581,6 +1585,7 @@ export class QuestionAddEditor extends Editor {
     }
     return {
       pathsToAdd: [newQuestionPath],
+      newQuestion: { qid, uuid: this.uuid },
       commitMessage: `add question ${qid}`,
     };
   }
@@ -2088,6 +2093,7 @@ export class QuestionCopyEditor extends Editor {
 
     return {
       pathsToAdd: [questionPath],
+      newQuestion: { qid, uuid: this.uuid },
       commitMessage: `copy question ${this.from_qid}${this.is_transfer ? ` (from ${this.from_course_label})` : ''} to ${qid}`,
     };
   }
