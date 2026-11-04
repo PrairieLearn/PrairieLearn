@@ -16,10 +16,11 @@ import {
   publishCourseSyncState,
   selectCourseById,
 } from '../models/course.js';
-import { syncQuestionTitle } from '../models/question.js';
+import { syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 import * as courseDB from '../sync/course-db.js';
 import * as infofile from '../sync/infofile.js';
+import { type QuestionRenameScope } from '../sync/questionRenameSync.js';
 import {
   getQuestionSyncPlan,
   syncQuestionMetadata,
@@ -81,6 +82,7 @@ export async function syncCourseFromDisk({
   job,
   preparedCourseData,
   editedPaths = [],
+  renameScope,
   forceFull = false,
   fromWorkingTree = false,
 }: {
@@ -90,6 +92,7 @@ export async function syncCourseFromDisk({
   job: ServerJob;
   preparedCourseData?: PreparedCourseData;
   editedPaths?: string[];
+  renameScope?: QuestionRenameScope | null;
   forceFull?: boolean;
   fromWorkingTree?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
@@ -134,6 +137,7 @@ export async function syncCourseFromDisk({
             oldHash: startGitHash,
             newHash: endGitHash,
             editedPaths,
+            renameScope,
           }),
         )
       : null;
@@ -153,6 +157,18 @@ export async function syncCourseFromDisk({
   if (questionChanges !== null && prepared !== null) {
     const qids = questionChanges.map((change) => change.qid);
     job.info(`Syncing question changes: ${qids.join(', ') || 'no changes'}`);
+    const prepared =
+      config.chunksGenerator && qids.length > 0
+        ? await chunks.prepareQuestionContentChunks({
+            coursePath: course.path,
+            courseId: course.id,
+            qids,
+            commitHash: endGitHash,
+            replacedQids: questionChanges.map((change) =>
+              change.kind === 'rename' ? change.oldQid : change.qid,
+            ),
+          })
+        : undefined;
     await sqldb.runInTransactionAsync(async () => {
       for (const change of questionChanges) {
         switch (change.kind) {
@@ -169,6 +185,14 @@ export async function syncCourseFromDisk({
             job.info(`Reprocessing question metadata: ${change.qid}`);
             await syncRecoveredQuestion(course, change);
             for (const error of change.info.errors) job.error(error);
+            break;
+          case 'rename':
+            await syncQuestionQid({
+              course_id: course.id,
+              old_qid: change.oldQid,
+              qid: change.qid,
+              title: change.title,
+            });
             break;
           case 'metadata':
             await syncQuestionMetadata(course, change);

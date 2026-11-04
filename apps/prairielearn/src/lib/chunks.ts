@@ -868,38 +868,27 @@ export async function prepareQuestionContentChunks({
   course,
   questions,
   commitHash,
-  usesChunks,
+  replacedQids = qids,
 }: {
   course: Course;
   questions: QuestionVersionEdit[];
   commitHash: string;
-  usesChunks: boolean;
-}): Promise<PreparedChunks | null> {
-  const versions = await prepareEditedQuestionVersions({ course, edits: questions, usesChunks });
-  if (!versions) return null;
-
-  const changes = emptyDiff();
-  if (usesChunks && questions.length > 0) {
-    const currentChunks = await sqldb.queryRows(
-      sql.select_current_question_chunks,
-      {
-        course_id: course.id,
-        qids: questions.map(({ previousQid, qid }) => previousQid ?? qid),
-      },
-      z.object({ id: IdSchema, qid: z.string(), deleted: z.boolean() }),
-    );
-    const byQid = new Map(currentChunks.map((row) => [row.qid, row]));
-    for (const { qid, previousQid } of questions) {
-      const current = byQid.get(previousQid ?? qid);
-      if (current && !current.deleted && !versions.questionsToArchive.has(qid)) continue;
-      changes.updatedChunks.push({ type: 'question', questionName: qid });
-      if (current) changes.replacedChunkIds.push(current.id);
-    }
-  }
-  const generatedChunks = changes.updatedChunks.length
-    ? await createAndUploadChunks(course.path, course.id, changes.updatedChunks)
-    : [];
-  return { changes, generatedChunks, commitHash, versions };
+  replacedQids?: string[];
+}): Promise<PreparedChunks> {
+  const updatedChunks: ChunkMetadata[] = qids.map((qid) => ({
+    type: 'question',
+    questionName: qid,
+  }));
+  const replacedChunkIds = await sqldb.queryScalars(
+    sql.select_current_question_chunk_ids,
+    { course_id: courseId, qids: replacedQids },
+    IdSchema,
+  );
+  return {
+    changes: { updatedChunks, deletedChunks: [], replacedChunkIds },
+    generatedChunks: await createAndUploadChunks(coursePath, courseId, updatedChunks),
+    commitHash,
+  };
 }
 
 export async function prepareChunksForCourse({
