@@ -22,6 +22,7 @@ import * as questions from './fromDisk/questions.js';
 import { syncQuestionTags } from './fromDisk/tags.js';
 import { syncTopics } from './fromDisk/topics.js';
 import { type InfoFile } from './infofile.js';
+import { type QuestionRenameScope, verifyQuestionRename } from './questionRenameSync.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -32,6 +33,7 @@ interface QuestionCatalogSync {
 }
 
 export type QuestionSyncChange =
+  | (QuestionRenameScope & { oldQid: string; title: string })
   | { kind: 'content'; qid: string }
   | { kind: 'title'; qid: string; title: string }
   | {
@@ -93,7 +95,6 @@ export async function readQuestionContentChanges(
     files.add(file);
   }
   if (files.size === 0) return [];
-  if ([...files].some((file) => !file.startsWith('questions/'))) return null;
 
   // Symlinks (120000) and gitlinks (160000) can reach files outside the verified diff.
   const tracked = await execa('git', ['ls-files', '--stage', '-z', '--', '.'], gitOptions);
@@ -139,7 +140,7 @@ export async function changesOnlyQuestionContentOrTitles(
   const files = await readQuestionContentChanges(coursePath, previousRevision, revision, {
     requireUnchangedMetadataMode: true,
   });
-  if (!files) return false;
+  if (!files || files.some((file) => !file.startsWith('questions/'))) return false;
   for (const file of files) {
     if (path.posix.basename(file) !== 'info.json') continue;
     const [before, after] = await Promise.all([
@@ -252,11 +253,13 @@ export async function getQuestionSyncPlan({
   oldHash,
   newHash,
   editedPaths = [],
+  renameScope,
 }: {
   course: Course;
   oldHash: string | null;
   newHash: string;
   editedPaths?: string[];
+  renameScope?: QuestionRenameScope | null;
 }): Promise<QuestionSyncChange[] | null> {
   if (!oldHash) return null;
   // A reverted edit can have an empty net diff but still need reconciliation.
@@ -266,6 +269,20 @@ export async function getQuestionSyncPlan({
   });
   if (!files) return null;
   if (files.length === 0) return [];
+  if (
+    renameScope &&
+    files.includes(`questions/${renameScope.qid}/info.json`) &&
+    files.includes(`questions/${renameScope.newQid}/info.json`)
+  ) {
+    const renamed = await verifyQuestionRename({
+      coursePath: course.path,
+      oldHash,
+      newHash,
+      scope: renameScope,
+    });
+    return renamed ? [renamed] : null;
+  }
+  if (files.some((file) => !file.startsWith('questions/'))) return null;
 
   const rows = await queryRows(
     sql.select_questions_for_files,
