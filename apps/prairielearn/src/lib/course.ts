@@ -21,6 +21,7 @@ import * as courseDB from '../sync/course-db.js';
 import * as infofile from '../sync/infofile.js';
 import {
   getQuestionSyncPlan,
+  syncNewQuestion,
   syncQuestionMetadata,
   syncRecoveredQuestion,
 } from '../sync/questionSync.js';
@@ -80,6 +81,7 @@ export async function syncCourseFromDisk({
   job,
   preparedCourseData,
   editedPaths = [],
+  newQuestion,
   forceFull = false,
   fromWorkingTree = false,
 }: {
@@ -89,6 +91,7 @@ export async function syncCourseFromDisk({
   job: ServerJob;
   preparedCourseData?: PreparedCourseData;
   editedPaths?: string[];
+  newQuestion?: { qid: string; uuid: string };
   forceFull?: boolean;
   fromWorkingTree?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
@@ -130,6 +133,7 @@ export async function syncCourseFromDisk({
             oldHash: startGitHash,
             newHash: endGitHash,
             editedPaths,
+            newQuestion,
           }),
         )
       : null;
@@ -173,6 +177,9 @@ export async function syncCourseFromDisk({
               qid: change.qid,
               title: change.title,
             });
+            break;
+          case 'create':
+            await syncNewQuestion(course, change);
             break;
           case 'metadata':
             await syncQuestionMetadata(course, change);

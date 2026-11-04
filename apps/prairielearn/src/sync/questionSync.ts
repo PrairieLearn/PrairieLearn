@@ -6,7 +6,13 @@ import fs from 'fs-extra';
 import { z } from 'zod';
 
 import { contains } from '@prairielearn/path-utils';
-import { loadSqlEquiv, queryRow, queryRows, runInTransactionAsync } from '@prairielearn/postgres';
+import {
+  loadSqlEquiv,
+  queryRow,
+  queryRows,
+  queryScalar,
+  runInTransactionAsync,
+} from '@prairielearn/postgres';
 
 import { type Course, type Question, QuestionSchema } from '../lib/db-types.js';
 import { selectQuestionByQid, syncQuestionTitle, syncQuestionTopic } from '../models/question.js';
@@ -24,6 +30,7 @@ import { syncTopics } from './fromDisk/topics.js';
 import { type InfoFile } from './infofile.js';
 import { readQuestionContentChanges } from './questionContentChanges.js';
 import { planQuestionRename } from './questionRenameSync.js';
+import { isQuestionQidEligibleForSync } from './questionSyncEligibility.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -33,7 +40,18 @@ interface QuestionCatalogSync {
   courseMetadata: Pick<CourseJson, 'tags' | 'topics'>;
 }
 
+interface NewQuestionScope {
+  kind: 'create';
+  qid: string;
+  uuid: string;
+  courseId: string;
+}
+
 export type QuestionSyncChange =
+  | (NewQuestionScope & {
+      question: QuestionJson;
+      courseMetadata: Pick<CourseJson, 'tags' | 'topics'>;
+    })
   | { kind: 'rename'; oldQid: string; qid: string; title: string }
   | { kind: 'content'; qid: string }
   | { kind: 'title'; qid: string; title: string }
@@ -197,11 +215,13 @@ export async function getQuestionSyncPlan({
   oldHash,
   newHash,
   editedPaths = [],
+  newQuestion,
 }: {
   course: Course;
   oldHash: string | null;
   newHash: string;
   editedPaths?: string[];
+  newQuestion?: { qid: string; uuid: string };
 }): Promise<QuestionSyncChange[] | null> {
   if (!oldHash) return null;
   // A reverted edit can have an empty net diff but still need reconciliation.
@@ -211,6 +231,16 @@ export async function getQuestionSyncPlan({
   if (!changes) return null;
   const files = new Set([...changes.keys(), ...editedFiles]);
   if (files.size === 0) return [];
+
+  if (newQuestion) {
+    const created = await verifyNewQuestion(
+      course,
+      { kind: 'create', ...newQuestion, courseId: course.id },
+      changes,
+    );
+    return created ? [created] : null;
+  }
+
   const plan = new Map<string, QuestionSyncChange>();
   const deletedInfoFiles: string[] = [];
   const addedInfoFiles: string[] = [];
@@ -357,5 +387,72 @@ export async function syncRecoveredQuestion(
       await syncQuestionCatalogs(course, question.id, change.info.data, change.catalogs);
     }
     await questions.sync(course.id, { questions: { [change.qid]: change.info } }, 'metadata');
+  });
+}
+
+async function verifyNewQuestion(
+  course: Course,
+  scope: NewQuestionScope,
+  changes: ReadonlyMap<string, 'A' | 'D' | 'M'>,
+): Promise<QuestionSyncChange | null> {
+  if (!isQuestionQidEligibleForSync(scope.qid)) return null;
+  const prefix = `questions/${scope.qid}/`;
+  let addedInfo = false;
+  for (const [file, status] of changes) {
+    if (status !== 'A' || !file.startsWith(prefix)) return null;
+    if (file === `${prefix}info.json`) addedInfo = true;
+  }
+  if (!addedInfo) return null;
+  const info = await loadQuestionInfo(course, scope.qid);
+  const question = info?.data;
+  if (
+    !question ||
+    info.errors.length > 0 ||
+    info.warnings.length > 0 ||
+    question.uuid !== scope.uuid ||
+    question.sharePublicly ||
+    question.shareSourcePublicly ||
+    question.sharingSets?.length
+  ) {
+    return null;
+  }
+  if (
+    await queryScalar(
+      sql.question_identity_exists,
+      {
+        course_id: scope.courseId,
+        uuid: scope.uuid,
+        qid: scope.qid,
+      },
+      z.boolean(),
+    )
+  ) {
+    return null;
+  }
+  const courseInfo = await loadInfoFile({ coursePath: course.path, filePath: 'infoCourse.json' });
+  const courseMetadata = CourseJsonSchema.safeParse(courseInfo?.data);
+  if (!courseMetadata.success) return null;
+  return { ...scope, question, courseMetadata: courseMetadata.data };
+}
+
+export async function syncNewQuestion(
+  course: Course,
+  change: Extract<QuestionSyncChange, { kind: 'create' }>,
+) {
+  await runInTransactionAsync(async () => {
+    const questionInfos = {
+      [change.qid]: { uuid: change.uuid, data: change.question, errors: [], warnings: [] },
+    };
+    await questions.sync(course.id, { questions: questionInfos }, 'insert');
+    await syncQuestionMetadata(course, {
+      kind: 'metadata',
+      qid: change.qid,
+      metadata: change.question,
+      catalogs: {
+        tagsChanged: change.question.tags.length > 0,
+        topicChanged: true,
+        courseMetadata: change.courseMetadata,
+      },
+    });
   });
 }
