@@ -257,6 +257,12 @@ export abstract class Editor {
    */
   abstract write(): Promise<WriteResult | null>;
 
+  /**
+   * Opt an editor into content-only sync by describing its expected file change.
+   * Called under the course lock after restoring the checkout, with the previous
+   * baseline still available on `this.course`. Returning null keeps full sync;
+   * a proposed scope must also pass the post-write Git verification.
+   */
   protected async getContentSyncScope(): Promise<QuestionContentScope | null> {
     return null;
   }
@@ -308,7 +314,6 @@ export abstract class Editor {
         }
         this.course = latestCourse;
         const startGitHash = await getOrUpdateCourseCommitHash(this.course);
-        const contentScope = config.fileEditorUseGit ? await this.getContentSyncScope() : null;
         await invalidateCourseSync(this.course.id);
 
         if (!config.fileEditorUseGit) {
@@ -358,6 +363,7 @@ export abstract class Editor {
         const remoteBranch = `refs/heads/${this.course.branch}`;
         await cleanAndCheckOutRemoteBranch(this.course, gitEnv, job);
         const initialRevision = await getCourseCommitHash(this.course.path);
+        const contentScope = await this.getContentSyncScope();
 
         const writeAndCommitChanges = async () => {
           job.data.saveAttempted = true;
