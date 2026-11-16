@@ -1,5 +1,6 @@
 import assert from 'node:assert';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import * as path from 'path';
 
 import { Temporal } from '@js-temporal/polyfill';
@@ -25,6 +26,8 @@ import {
 import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
 import * as courseDB from '../sync/course-db.js';
+import { changesOnlyQuestionContent } from '../sync/sharing.js';
+import { getSyncConfiguration } from '../sync/syncConfiguration.js';
 import * as syncFromDisk from '../sync/syncFromDisk.js';
 
 import { applyMigrationToAssessmentFile } from './assessment-access-control/migration.js';
@@ -49,6 +52,7 @@ import {
   getDetailsForFile,
 } from './editorUtil.js';
 import { FileType, getNamesForCopy, getUniqueNames } from './editorUtil.shared.js';
+import { features } from './features/index.js';
 import { idsEqual } from './id.js';
 import { removeQidsFromAssessment, renameQidInAssessment } from './infoAssessment-edits.js';
 import { computeStableHash } from './json.js';
@@ -335,12 +339,25 @@ export abstract class Editor {
           revision: string,
         ): Promise<PreparedCourseData | undefined> => {
           if (!config.checkSharingOnSync) return;
+          const configuration = await getSyncConfiguration(this.course);
+          if (!configuration.features['question-sharing']) return;
 
-          const data = await courseDB.loadFullCourse(this.course.id, this.course.path);
-          if (!(await syncFromDisk.checkSharingConfigurationValid(this.course, data, job))) {
-            throw new Error('Invalid sharing operation. Changes were not pushed.');
+          // Compare with the processed revision so pending remote edits are covered too.
+          if (
+            startGitHash &&
+            isDeepStrictEqual(this.course.sync_configuration, configuration) &&
+            (await changesOnlyQuestionContent(this.course.path, startGitHash, revision))
+          ) {
+            return;
           }
-          return { data, revision };
+
+          return await features.runWithOverrides(configuration.features, async () => {
+            const data = await courseDB.loadFullCourse(this.course.id, this.course.path);
+            if (!(await syncFromDisk.checkSharingConfigurationValid(this.course, data, job))) {
+              throw new Error('Invalid sharing operation. Changes were not pushed.');
+            }
+            return { data, configuration, revision };
+          });
         };
 
         const push = async () => {
