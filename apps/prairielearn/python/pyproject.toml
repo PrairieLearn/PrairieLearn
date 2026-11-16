@@ -34,4 +34,5 @@ dependencies = [
 include = ["prairielearn*"]
 
 [tool.setuptools.package-data]
+prairielearn = ["*.lark"]
 "prairielearn.internal" = ["raw_input_*.mustache"]
