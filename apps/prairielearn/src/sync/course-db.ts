@@ -1749,17 +1749,18 @@ function validateCourseInstance({
 }
 
 /** Loads one question without reconciling course-wide identities or catalogs. */
-export async function loadQuestionInfo(course: Course, qid: string) {
+export async function loadQuestionInfo(courseId: string, coursePath: string, qid: string) {
+  const institution = await selectInstitutionForCourse({ course_id: courseId });
   const sharingEnabled = await features.enabled('question-sharing', {
-    course_id: course.id,
-    institution_id: course.institution_id,
+    course_id: courseId,
+    institution_id: institution.id,
   });
   const info = await loadAndValidateJson({
-    coursePath: course.path,
+    coursePath,
     filePath: path.join('questions', qid, 'info.json'),
     schema: schemas.infoQuestion,
     zodSchema: schemas.QuestionJsonSchema,
-    validate: (question) => validateQuestion({ question, sharingEnabled }),
+    validate: (question) => validateQuestion({ qid, question, sharingEnabled }),
   });
   if (info && qid.startsWith('@')) {
     infofile.addError(info, "Question IDs are not allowed to begin with '@'");
