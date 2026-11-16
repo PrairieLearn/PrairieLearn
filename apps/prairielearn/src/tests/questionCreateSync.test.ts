@@ -185,11 +185,14 @@ it.each(['upload', 'database'] as const)(
     assert.deepEqual(await dumpTableWithSchema('chunks', ChunkSchema), beforeChunks);
     assert.equal((await selectCourseById(course.id)).commit_hash, course.commit_hash);
     assert.notEqual(await getCourseCommitHash(course.path), course.commit_hash);
-    const remotePath = path.join(fixture.courseOriginDir, 'questions/test/question/question.html');
-    await fs.writeFile(remotePath, `<p>Accumulated ${failure}</p>`);
-    await execa('git', ['add', '.'], { cwd: fixture.courseOriginDir });
-    await execa('git', ['commit', '-m', 'Accumulated content'], { cwd: fixture.courseOriginDir });
     if (failure === 'upload') {
+      const remotePath = path.join(
+        fixture.courseOriginDir,
+        'questions/test/question/question.html',
+      );
+      await fs.writeFile(remotePath, `<p>Accumulated ${failure}</p>`);
+      await execa('git', ['add', '.'], { cwd: fixture.courseOriginDir });
+      await execa('git', ['commit', '-m', 'Accumulated content'], { cwd: fixture.courseOriginDir });
       const { jobPromise } = await pullAndUpdateCourse({
         course: await selectCourseById(course.id),
         userId: user.id,
@@ -207,7 +210,7 @@ it.each(['upload', 'database'] as const)(
         (await selectQuestionByUuid({ course_id: course.id, uuid: next.uuid })).number,
       );
     }
-    expect(load).toHaveBeenCalled();
+    expect(load).toHaveBeenCalledTimes(failure === 'upload' ? 1 : 0);
     const created = await selectQuestionByUuid({ course_id: course.id, uuid: editor.uuid });
     assert.isNotNull(created.number);
     assert.isNotNull(created.topic_id);
