@@ -37,7 +37,7 @@ FROM
 WHERE
   c.id = $course_id;
 
--- BLOCK question_identity_exists
+-- BLOCK question_identity_or_path_exists
 SELECT
   EXISTS (
     SELECT
@@ -49,8 +49,23 @@ SELECT
       AND (
         uuid = $uuid
         OR (
-          qid = $qid
-          AND deleted_at IS NULL
+          deleted_at IS NULL
+          AND (
+            qid = $qid
+            OR starts_with($qid, qid || '/')
+            OR starts_with(qid, $qid || '/')
+          )
         )
       )
   );
+
+-- BLOCK select_question_qids_without_uuid
+SELECT
+  qid
+FROM
+  questions
+WHERE
+  course_id = $course_id
+  AND deleted_at IS NULL
+  AND qid IS NOT NULL
+  AND uuid IS NULL;
