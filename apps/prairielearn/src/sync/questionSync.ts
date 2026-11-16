@@ -23,7 +23,11 @@ import * as questions from './fromDisk/questions.js';
 import { syncQuestionTags } from './fromDisk/tags.js';
 import { syncTopics } from './fromDisk/topics.js';
 import { type InfoFile } from './infofile.js';
-import { type QuestionRenameScope, verifyQuestionRename } from './questionRenameSync.js';
+import {
+  type QuestionRenameScope,
+  getQuestionRenameScope,
+  verifyQuestionRename,
+} from './questionRenameSync.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -61,7 +65,7 @@ export async function readQuestionContentChanges(
     editedFiles = [],
     requireUnchangedMetadataMode = false,
   }: { editedFiles?: string[]; requireUnchangedMetadataMode?: boolean } = {},
-): Promise<string[] | null> {
+): Promise<Map<string, 'A' | 'D' | 'M'> | null> {
   const gitOptions = { cwd: coursePath, reject: false } as const;
   const diff = await execa(
     'git',
@@ -81,7 +85,7 @@ export async function readQuestionContentChanges(
   );
   if (diff.exitCode !== 0) return null;
 
-  const files = new Set(editedFiles);
+  const changes = new Map<string, 'A' | 'D' | 'M'>();
   const entries = diff.stdout.split('\0');
   const regularOrAbsent = /^(100644|100755|000000)$/;
   for (let index = 0; index < entries.length - 1; index += 2) {
@@ -95,9 +99,10 @@ export async function readQuestionContentChanges(
     ) {
       return null;
     }
-    files.add(file);
+    const status = modeBefore === '000000' ? 'A' : modeAfter === '000000' ? 'D' : 'M';
+    changes.set(file, status);
   }
-  if (files.size === 0) return [];
+  if (changes.size === 0 && editedFiles.length === 0) return changes;
 
   // Symlinks (120000) and gitlinks (160000) can reach files outside the verified diff.
   const tracked = await execa('git', ['ls-files', '--stage', '-z', '--', '.'], gitOptions);
@@ -107,7 +112,7 @@ export async function readQuestionContentChanges(
   ) {
     return null;
   }
-  return [...files];
+  return changes;
 }
 
 /** Requires the course lock and final checkout. Returns null when changes require full sync. */
@@ -136,32 +141,55 @@ export async function getQuestionSyncPlan({
 
   // A reverted edit can have an empty net diff but still need reconciliation.
   if (editedPaths.some((file) => !contains(course.path, file))) return null;
-  const files = await readQuestionContentChanges(course.path, oldHash, newHash, {
-    editedFiles: editedPaths.map((file) => path.relative(course.path, file)),
-  });
-  if (!files) return null;
-  if (files.length === 0) return [];
-  if (
-    renameScope &&
-    files.includes(`questions/${renameScope.qid}/info.json`) &&
-    files.includes(`questions/${renameScope.newQid}/info.json`)
-  ) {
+  const editedFiles = editedPaths.map((file) => path.relative(course.path, file));
+  const changes = await readQuestionContentChanges(course.path, oldHash, newHash, { editedFiles });
+  if (!changes) return null;
+  const files = new Set([...changes.keys(), ...editedFiles]);
+  if (files.size === 0) return [];
+  const plan = new Map<string, QuestionSyncChange>();
+  const deletedInfoFiles: string[] = [];
+  const addedInfoFiles: string[] = [];
+  for (const [file, status] of changes) {
+    if (!file.startsWith('questions/') || !file.endsWith('/info.json')) continue;
+    if (status === 'D') deletedInfoFiles.push(file);
+    if (status === 'A') addedInfoFiles.push(file);
+  }
+  if (deletedInfoFiles.length === 1 && addedInfoFiles.length === 1) {
+    const oldQid = deletedInfoFiles[0].slice('questions/'.length, -'/info.json'.length);
+    const newQid = addedInfoFiles[0].slice('questions/'.length, -'/info.json'.length);
+    // Recover a pushed rename from the accumulated diff, even without its original UI request.
+    const scope =
+      renameScope?.qid === oldQid && renameScope.newQid === newQid
+        ? renameScope
+        : await getQuestionRenameScope(course, oldQid, newQid);
+    if (!scope) return null;
     const renamed = await verifyQuestionRename({
       coursePath: course.path,
       oldHash,
       newHash,
-      scope: renameScope,
+      scope,
     });
-    return renamed ? [renamed] : null;
+    if (!renamed) return null;
+    plan.set(renamed.qid, renamed);
+    for (const file of files) {
+      if (
+        file === `questions/${oldQid}` ||
+        file.startsWith(`questions/${oldQid}/`) ||
+        file === `questions/${newQid}` ||
+        file.startsWith(`questions/${newQid}/`) ||
+        scope.assessmentPaths.includes(file)
+      ) {
+        files.delete(file);
+      }
+    }
   }
-  if (files.some((file) => !file.startsWith('questions/'))) return null;
+  if ([...files].some((file) => !file.startsWith('questions/'))) return null;
 
   const rows = await queryRows(
     sql.select_questions_for_files,
-    { course_id: course.id, file_paths: files },
+    { course_id: course.id, file_paths: [...files] },
     z.object({ file_path: z.string(), question: QuestionSchema.nullable() }),
   );
-  const plan = new Map<string, QuestionSyncChange>();
   const realCoursePath = await fs.realpath(course.path);
   for (const { file_path: file, question } of rows) {
     if (!question?.qid) return null;
