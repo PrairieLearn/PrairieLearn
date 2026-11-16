@@ -426,9 +426,7 @@ interface DiffChunksOptions {
   courseId: string;
   courseData: CourseData;
   changedFiles: string[];
-  questionsToArchive: Set<string>;
-  dependencyHashes: ReadonlyMap<CourseDependencyDirectory, string>;
-  refreshInstanceAndAssessmentChunks: boolean;
+  regenerateAll?: boolean;
 }
 
 interface ChunksDiff {
@@ -447,9 +445,7 @@ async function diffChunks({
   courseId,
   courseData,
   changedFiles,
-  questionsToArchive,
-  dependencyHashes,
-  refreshInstanceAndAssessmentChunks,
+  regenerateAll = false,
 }: DiffChunksOptions): Promise<ChunksDiff> {
   const rawCourseChunks = await getAllChunksForCourse(courseId);
   // Build a data structure from the result of getAllChunksForCourse so that
@@ -534,7 +530,10 @@ async function diffChunks({
   // A legacy or deleted archive has no usable hash and is regenerated once.
   for (const [chunkType, contentHash] of dependencyHashes) {
     const hasChunkDirectory = await fs.pathExists(path.join(coursePath, chunkType));
-    if (hasChunkDirectory && existingCourseChunks.dependencyHashes.get(chunkType) !== contentHash) {
+    if (
+      hasChunkDirectory &&
+      (regenerateAll || !existingCourseChunks[chunkType] || changedCourseChunks[chunkType])
+    ) {
       updatedChunks.push({ type: chunkType });
     } else if (!hasChunkDirectory && existingCourseChunks.dependencyHashes.has(chunkType)) {
       deletedChunks.push({ type: chunkType });
@@ -544,9 +543,9 @@ async function diffChunks({
   // Next: questions
   Object.keys(courseData.questions).forEach((qid) => {
     if (
+      regenerateAll ||
       !existingCourseChunks.questions.has(qid) ||
-      changedCourseChunks.questions.has(qid) ||
-      questionsToArchive.has(qid)
+      changedCourseChunks.questions.has(qid)
     ) {
       updatedChunks.push({
         type: 'question',
@@ -626,7 +625,8 @@ async function diffChunks({
         changedCourseChunks.courseInstances.get(ciid)?.clientFilesCourseInstance;
       if (
         hasClientFilesCourseInstanceDirectory &&
-        (!existingCourseInstanceChunk ||
+        (regenerateAll ||
+          !existingCourseInstanceChunk ||
           changedCourseInstanceChunk ||
           courseInstanceIdMismatch ||
           instanceIdentityChanged)
@@ -664,7 +664,8 @@ async function diffChunks({
           changedCourseChunks.courseInstances.get(ciid)?.assessments.has(tid) ?? false;
         if (
           hasClientFilesAssessmentDirectory &&
-          (!hasExistingAssessment ||
+          (regenerateAll ||
+            !hasExistingAssessment ||
             hasChangedAssessment ||
             assessmentIdMismatch ||
             assessmentIdentityChanged)
@@ -944,33 +945,12 @@ export async function prepareChunksForCourse({
     if (oldHash && newHash) return await identifyChangedFiles(coursePath, oldHash, newHash);
     return [];
   });
-  if (regenerateAll) {
-    resolvedChangedFiles.push(
-      'elements/.',
-      'elementExtensions/.',
-      'serverFilesCourse/.',
-      'clientFilesCourse/.',
-    );
-    for (const qid of Object.keys(courseData.questions)) {
-      resolvedChangedFiles.push(`questions/${qid}/info.json`);
-    }
-    for (const [ciid, instance] of Object.entries(courseData.courseInstances)) {
-      resolvedChangedFiles.push(`courseInstances/${ciid}/clientFilesCourseInstance/.`);
-      for (const tid of Object.keys(instance.assessments)) {
-        resolvedChangedFiles.push(
-          `courseInstances/${ciid}/assessments/${tid}/clientFilesAssessment/.`,
-        );
-      }
-    }
-  }
   const changes = await diffChunks({
     coursePath,
     courseId,
     courseData,
-    changedFiles: changedFiles ?? [],
-    questionsToArchive: publication.questionsToArchive,
-    dependencyHashes: publication.dependencyHashes,
-    refreshInstanceAndAssessmentChunks,
+    changedFiles: resolvedChangedFiles,
+    regenerateAll,
   });
   return {
     changes,
@@ -1037,6 +1017,7 @@ async function _generateAllChunksForCourseWithJob(course_id: string, job: Server
       coursePath: courseDir,
       courseId: String(course_id),
       courseData,
+      regenerateAll: true,
     };
     const chunkChanges = await updateChunksForCourse(chunkOptions);
     logChunkChangesToJob(chunkChanges, job);
