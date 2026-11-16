@@ -18,9 +18,12 @@ import {
 import { syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 import * as courseDB from '../sync/course-db.js';
-import * as syncQuestions from '../sync/fromDisk/questions.js';
 import * as infofile from '../sync/infofile.js';
-import { getQuestionSyncPlan, syncQuestionMetadata } from '../sync/questionSync.js';
+import {
+  getQuestionSyncPlan,
+  syncQuestionMetadata,
+  syncRecoveredQuestion,
+} from '../sync/questionSync.js';
 import { changedSyncFingerprintKeys, getSyncFingerprint } from '../sync/syncFingerprint.js';
 import { syncDiskToSqlWithLock } from '../sync/syncFromDisk.js';
 
@@ -157,11 +160,7 @@ export async function syncCourseFromDisk({
             break;
           case 'recover':
             job.info(`Reprocessing question metadata: ${change.qid}`);
-            await syncQuestions.sync(
-              course.id,
-              { questions: { [change.qid]: change.info } },
-              'metadata',
-            );
+            await syncRecoveredQuestion(course, change);
             for (const error of change.info.errors) job.error(error);
             break;
           case 'metadata':
