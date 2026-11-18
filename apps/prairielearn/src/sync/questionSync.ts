@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
+import { omit, pick } from 'es-toolkit';
+import { get } from 'es-toolkit/compat';
 import { execa } from 'execa';
 import fs from 'fs-extra';
 import { z } from 'zod';
@@ -38,6 +40,32 @@ import {
 
 const sql = loadSqlEquiv(import.meta.url);
 
+const questionSettingsFields = [
+  'singleVariant',
+  'showCorrectAnswer',
+  'partialCredit',
+  'authors',
+  'comment',
+  'dependencies',
+  'workspaceOptions',
+  'externalGradingOptions',
+] as const satisfies readonly (keyof QuestionJson)[];
+
+const deprecatedSettingPaths = [
+  'dependencies.coreStyles',
+  'dependencies.coreScripts',
+  'workspaceOptions.syncIgnore',
+  'externalGradingOptions.enabled',
+] as const;
+
+function fieldsOutsideQuestionSettings(data: Record<string, unknown>) {
+  return {
+    fields: omit(data, questionSettingsFields),
+    // Compare authored values so parsing defaults cannot hide deprecated-field edits.
+    deprecatedSettings: deprecatedSettingPaths.map((field) => get(data, field)),
+  };
+}
+
 interface QuestionCatalogSync {
   tagsChanged: boolean;
   topicChanged: boolean;
@@ -55,7 +83,7 @@ export type QuestionSyncChange =
   | { kind: 'content'; qid: string }
   | { kind: 'title'; qid: string; title: string }
   | {
-      kind: 'recover';
+      kind: 'recover' | 'settings';
       qid: string;
       info: InfoFile<QuestionJson>;
       catalogs: QuestionCatalogSync | null;
@@ -130,37 +158,68 @@ async function isRegularFileOrAbsent(coursePath: string, realCoursePath: string,
 }
 
 async function getQuestionMetadataChange(
-  coursePath: string,
+  course: Course,
+  question: Question,
   file: string,
   qid: string,
   previous: Record<string, unknown>,
 ): Promise<QuestionSyncChange | null> {
-  const loaded = await loadInfoFile<Record<string, unknown>>({ coursePath, filePath: file });
+  const loaded = await loadInfoFile<Record<string, unknown>>({
+    coursePath: course.path,
+    filePath: file,
+  });
   if (!loaded?.data || loaded.errors.length > 0) return null;
   const validated = QuestionJsonSchema.safeParse(loaded.data);
   if (!validated.success) return null;
   const { title: _oldTitle, tags: oldTags, topic: oldTopic, ...oldRemainingFields } = previous;
   const { title: _newTitle, tags: _newTags, topic: newTopic, ...newRemainingFields } = loaded.data;
-  if (!isDeepStrictEqual(oldRemainingFields, newRemainingFields)) return null;
-
+  if (
+    !isDeepStrictEqual(
+      fieldsOutsideQuestionSettings(oldRemainingFields),
+      fieldsOutsideQuestionSettings(newRemainingFields),
+    )
+  ) {
+    return null;
+  }
+  const settingsChanged = !isDeepStrictEqual(
+    pick(oldRemainingFields, questionSettingsFields),
+    pick(newRemainingFields, questionSettingsFields),
+  );
   const previousTags = QuestionJsonSchema.shape.tags.safeParse(oldTags);
   if (!previousTags.success) return null;
   const tagsChanged = !isDeepStrictEqual(new Set(previousTags.data), new Set(validated.data.tags));
   const topicChanged = oldTopic !== newTopic;
-  if (!tagsChanged && !topicChanged) return { kind: 'title', qid, title: validated.data.title };
-
-  const courseMetadata = await loadCourseCatalogMetadata(coursePath);
-  if (!courseMetadata) return null;
-  return {
-    kind: 'metadata',
-    qid,
-    metadata: {
-      title: validated.data.title,
-      tags: validated.data.tags,
-      topic: validated.data.topic,
-    },
-    catalogs: { tagsChanged, topicChanged, courseMetadata },
-  };
+  let catalogs: QuestionCatalogSync | null = null;
+  if (tagsChanged || topicChanged) {
+    const courseMetadata = await loadCourseCatalogMetadata(course.path);
+    if (!courseMetadata) return null;
+    catalogs = { tagsChanged, topicChanged, courseMetadata };
+  }
+  if (settingsChanged) {
+    const info = await loadQuestionInfo(course, qid);
+    if (
+      !info ||
+      info.errors.length > 0 ||
+      !question.uuid ||
+      info.uuid?.toLowerCase() !== question.uuid.toLowerCase()
+    ) {
+      return null;
+    }
+    return { kind: 'settings', qid, info, catalogs };
+  } else if (catalogs) {
+    return {
+      kind: 'metadata',
+      qid,
+      metadata: {
+        title: validated.data.title,
+        tags: validated.data.tags,
+        topic: validated.data.topic,
+      },
+      catalogs,
+    };
+  } else {
+    return { kind: 'title', qid, title: validated.data.title };
+  }
 }
 
 async function getQuestionRecoveryChange(
@@ -315,7 +374,7 @@ export async function getQuestionSyncPlan({
     if (!previous) return null;
     const change = question.sync_errors
       ? await getQuestionRecoveryChange(course, question, question.qid, previous)
-      : await getQuestionMetadataChange(course.path, file, question.qid, previous);
+      : await getQuestionMetadataChange(course, question, file, question.qid, previous);
     if (!change) return null;
     plan.set(question.qid, change);
   }
@@ -399,10 +458,10 @@ async function syncQuestionCatalogs(
   }
 }
 
-/** Requires the course lock; recovery shares the chunk activation transaction. */
-export async function syncRecoveredQuestion(
+/** Requires the course lock; question metadata shares the chunk activation transaction. */
+export async function syncQuestionInfo(
   course: Course,
-  change: Extract<QuestionSyncChange, { kind: 'recover' }>,
+  change: Extract<QuestionSyncChange, { kind: 'recover' | 'settings' }>,
 ) {
   await runInTransactionAsync(async () => {
     if (change.catalogs && change.info.data) {
