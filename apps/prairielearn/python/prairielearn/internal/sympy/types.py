@@ -61,6 +61,7 @@ class LocalsForEval(TypedDict):
 class ASTSympyType(Enum):
     SCALAR = "number"
     SET = "set"
+    TUPLE = "tuple"
     BOOL = "true/false"
     STRING = "text"
 
@@ -73,6 +74,7 @@ class ASTSympyType(Enum):
 class SymbolicSubmissionParseSuccess:
     expr: sympy.Expr | Literal[""]
     json: SympyJson | Literal[""]
+    mathjson: str | None = None
 
 
 type SymbolicSubmissionParseResult = SymbolicSubmissionParseSuccess | SympyParseFailure

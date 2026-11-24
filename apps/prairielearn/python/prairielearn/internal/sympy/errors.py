@@ -50,6 +50,11 @@ class HasSetNotationError(BaseSympyError):
 
 
 @dataclass
+class _HasSetExpressionError(BaseSympyError):
+    message: str
+
+
+@dataclass
 class HasInvalidExpressionError(BaseSympyError):
     offset: int
 
