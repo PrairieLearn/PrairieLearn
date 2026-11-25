@@ -10,6 +10,7 @@ import {
   finishExamGracePeriod,
   getExamGraceStatus,
   saveExamGraceSubmission,
+  saveExamGraceWorkspace,
 } from '../../lib/exam-grace.js';
 import { features } from '../../lib/features/index.js';
 import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
@@ -91,6 +92,21 @@ const save = graceProcedure
     }),
   );
 
+const saveWorkspace = graceProcedure
+  .input(z.object({ saveId: z.uuid() }))
+  .mutation(async ({ input, ctx }) =>
+    action(async () => {
+      const clientFingerprintId = await getClientFingerprintId(ctx.req, ctx.res);
+      return await saveExamGraceWorkspace({
+        context: ctx.grace,
+        saveId: input.saveId,
+        now: getCurrentRequestDate(ctx.locals),
+        clientFingerprintId,
+        course: ctx.course,
+      });
+    }),
+  );
+
 const finish = graceProcedure.mutation(async ({ ctx }) =>
   action(async () => {
     const clientFingerprintId = await getClientFingerprintId(ctx.req, ctx.res);
@@ -102,4 +118,11 @@ const finish = graceProcedure.mutation(async ({ ctx }) =>
   }),
 );
 
-export const examGraceRouter = t.router({ context, status, beginSave, save, finish });
+export const examGraceRouter = t.router({
+  context,
+  status,
+  beginSave,
+  save,
+  saveWorkspace,
+  finish,
+});

@@ -1,6 +1,12 @@
 import type { Page, TestInfo } from '@playwright/test';
 
-import { loadSqlEquiv, queryOptionalRow, queryRow, queryScalar } from '@prairielearn/postgres';
+import {
+  execute,
+  loadSqlEquiv,
+  queryOptionalRow,
+  queryRow,
+  queryScalar,
+} from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
 import { makeAssessmentInstance } from '../../lib/assessment.js';
@@ -59,10 +65,19 @@ async function setDate(page: Page, baseURL: string, date: Date, mode: 'Exam' | '
   ]);
 }
 
-async function setupExam(student: User, courseInstanceId: string, prairieTest = false) {
+async function setupExam(
+  student: User,
+  courseInstanceId: string,
+  prairieTest = false,
+  workspace = false,
+) {
   const assessment = await selectAssessmentByTid({
     course_instance_id: courseInstanceId,
-    tid: prairieTest ? 'exam1-automaticTestSuite' : 'exam21-afterCompleteTimeLimit',
+    tid: prairieTest
+      ? 'exam1-automaticTestSuite'
+      : workspace
+        ? 'exam23-printing'
+        : 'exam21-afterCompleteTimeLimit',
   });
   const assessmentInstanceId = await makeAssessmentInstance({
     assessment,
@@ -75,7 +90,7 @@ async function setupExam(student: User, courseInstanceId: string, prairieTest = 
   });
   const instanceQuestionId = await queryScalar(
     sql.select_instance_question,
-    { assessment_instance_id: assessmentInstanceId },
+    { assessment_instance_id: assessmentInstanceId, qid: workspace ? 'workspace' : 'addNumbers' },
     IdSchema,
   );
   return {
@@ -218,4 +233,49 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
   await expect
     .poll(async () => (await selectAssessmentInstanceById(exam.assessmentInstanceId)).open)
     .toBe(false);
+});
+
+test('unloads an expired workspace and prompts to save its final files from clean tabs', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}, testInfo) => {
+  const exam = await setupExam(student, courseInstance.id, false, true);
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const workspaceId = await queryScalar(
+    sql.select_workspace_id,
+    { instance_question_id: exam.instanceQuestionId },
+    IdSchema,
+  );
+  await execute(sql.mark_workspace_running, { workspace_id: workspaceId });
+  const workspaceTab = await page.context().newPage();
+  await workspaceTab.route(`**/workspace/${workspaceId}/container/**`, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<textarea aria-label="Workspace editor"></textarea>',
+    }),
+  );
+  await workspaceTab.goto(`/pl/workspace/${workspaceId}`);
+  await workspaceTab
+    .frameLocator('iframe[title="Workspace"]')
+    .getByRole('textbox', { name: 'Workspace editor' })
+    .fill('Final workspace files');
+
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  await page.clock.fastForward(61_000);
+  const questionModal = page.getByRole('dialog', { name: 'Time limit expired' });
+  const workspaceModal = workspaceTab.getByRole('dialog', { name: 'Time limit expired' });
+  const prompt = 'Do you want to save the final version of your workspace files for grading?';
+  await expect(questionModal.getByText(prompt)).toBeVisible();
+  await expect(workspaceModal.getByText(prompt)).toBeVisible();
+  await expect(workspaceTab.getByTitle('Workspace', { exact: true })).toHaveCount(0);
+  await workspaceTab.screenshot({
+    path: testInfo.outputPath('expired-workspace-modal.png'),
+    animations: 'disabled',
+  });
+  await workspaceModal.getByRole('button', { name: 'Discard answers', exact: true }).click();
+  await expect(workspaceTab).toHaveURL(`${exam.overviewUrl}/grace`);
 });

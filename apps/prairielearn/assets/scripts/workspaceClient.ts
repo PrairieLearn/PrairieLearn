@@ -71,6 +71,21 @@ onDocumentReady(function () {
   }
 
   let previousState: null | string = null;
+  let expired = false;
+
+  document.addEventListener('pl:workspace-exam-expired', () => {
+    expired = true;
+    socket.disconnect();
+    workspaceFrame.remove();
+    loadingFrame.style.setProperty('display', 'none', 'important');
+    stoppedFrame.style.setProperty('display', 'none', 'important');
+    failedFrame.style.setProperty('display', 'none', 'important');
+    stateBadge.textContent = 'expired';
+    setMessage('Your exam time has ended.');
+    for (const id of ['reboot', 'reset']) {
+      document.querySelector<HTMLButtonElement>(`#${id}`)!.disabled = true;
+    }
+  });
 
   function setState(state: string) {
     // Simplify the state machine by ignoring duplicate states.
@@ -140,7 +155,7 @@ onDocumentReady(function () {
     }
 
     // Only send a heartbeat if this page was recently visible.
-    if (Date.now() < lastVisibleTime + visibilityTimeoutSec * 1000) {
+    if (!expired && Date.now() < lastVisibleTime + visibilityTimeoutSec * 1000) {
       socket.emit('heartbeat');
     }
   }, heartbeatIntervalSec * 1000);

@@ -7,15 +7,18 @@ import { generateSignedToken } from '@prairielearn/signed-token';
 import * as workspaceUtils from '@prairielearn/workspace-utils';
 
 import { config } from '../../lib/config.js';
+import { createExamGraceClientConfig } from '../../lib/exam-grace-client.js';
 import { selectVariantIdForWorkspace } from '../../models/workspace.js';
 
 import { Workspace } from './workspace.html.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
-async function getNavTitleHref(res: Response, publicQuestionEndpoint: boolean): Promise<string> {
-  const variant_id = await selectVariantIdForWorkspace(res.locals.workspace_id);
-
+function getNavTitleHref(
+  res: Response,
+  publicQuestionEndpoint: boolean,
+  variant_id: string,
+): string {
   if (publicQuestionEndpoint) {
     return `/pl/public/course/${res.locals.course_id}/question/${res.locals.question_id}/preview?variant_id=${variant_id}`;
   } else if (res.locals.assessment == null) {
@@ -53,7 +56,22 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
         navTitle = `${res.locals.instance_question_info.question_number} - ${res.locals.course.short_name}`;
       }
 
-      const navTitleHref = await getNavTitleHref(res, publicQuestionEndpoint);
+      const variantId = await selectVariantIdForWorkspace(res.locals.workspace_id);
+      const navTitleHref = getNavTitleHref(res, publicQuestionEndpoint, variantId);
+      const examGrace =
+        !publicQuestionEndpoint && res.locals.assessment?.type === 'Exam'
+          ? await createExamGraceClientConfig({
+              course: res.locals.course,
+              course_instance: res.locals.course_instance,
+              assessment: res.locals.assessment,
+              assessment_instance: res.locals.assessment_instance,
+              user: res.locals.user,
+              authn_user: res.locals.authn_user,
+              authz_data: res.locals.authz_data,
+              authz_result: res.locals.authz_result,
+              req_date: res.locals.req_date,
+            })
+          : null;
 
       res.send(
         Workspace({
@@ -61,6 +79,12 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
           pageNote,
           navTitle,
           navTitleHref,
+          examGrace: examGrace
+            ? {
+                ...examGrace,
+                variantId,
+              }
+            : null,
           showLogs:
             res.locals.authz_data?.has_course_instance_permission_view ||
             res.locals.authz_data?.has_course_permission_preview,

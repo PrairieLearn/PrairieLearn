@@ -1,10 +1,14 @@
 import { once } from 'node:events';
+import { writeFile } from 'node:fs/promises';
 import { type IncomingMessage, request } from 'node:http';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { createTRPCClient, httpLink } from '@trpc/client';
+import JSZip from 'jszip';
 import superjson from 'superjson';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import * as tmp from 'tmp-promise';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { z } from 'zod';
 
 import { execute, loadSqlEquiv, queryRow, queryScalar } from '@prairielearn/postgres';
@@ -14,10 +18,14 @@ import { IdSchema } from '@prairielearn/zod';
 import { makeAssessmentInstance, selectAssessmentInstanceLog } from '../lib/assessment.js';
 import { getAssessmentInstanceTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
-import { SubmissionSchema, type User } from '../lib/db-types.js';
+import { SubmissionSchema, type User, VariantSchema } from '../lib/db-types.js';
+import { saveSubmission } from '../lib/grading.js';
+import * as workspace from '../lib/workspace.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectCourseById } from '../models/course.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
+import { selectQuestionByQid } from '../models/question.js';
 import type { AssessmentInstanceRouter } from '../trpc/assessmentInstance/trpc.js';
 
 import * as helperClient from './helperClient.js';
@@ -37,10 +45,17 @@ function cookie(date: Date, mode: 'Public' | 'Exam') {
   return `pl_test_date=${date.toISOString()}; pl_test_mode=${mode}`;
 }
 
-async function createFixture(user: User, prairieTest = false) {
+async function createFixture(
+  user: User,
+  { prairieTest = false, workspace = false }: { prairieTest?: boolean; workspace?: boolean } = {},
+) {
   const assessment = await selectAssessmentByTid({
     course_instance_id: courseInstanceId,
-    tid: prairieTest ? 'exam1-automaticTestSuite' : 'exam21-afterCompleteTimeLimit',
+    tid: prairieTest
+      ? 'exam1-automaticTestSuite'
+      : workspace
+        ? 'exam23-printing'
+        : 'exam21-afterCompleteTimeLimit',
   });
   const mode: 'Exam' | 'Public' = prairieTest ? 'Exam' : 'Public';
   const assessmentInstanceId = await makeAssessmentInstance({
@@ -54,7 +69,7 @@ async function createFixture(user: User, prairieTest = false) {
   });
   const instanceQuestionId = await queryScalar(
     sql.select_instance_question,
-    { assessment_instance_id: assessmentInstanceId },
+    { assessment_instance_id: assessmentInstanceId, qid: workspace ? 'workspace' : 'addNumbers' },
     IdSchema,
   );
   const questionUrl = `${siteUrl}/pl/course_instance/${courseInstanceId}/instance_question/${instanceQuestionId}/`;
@@ -97,10 +112,13 @@ function client(fixture: Fixture, date: Date, mode = fixture.mode, user = fixtur
   }).examGrace;
 }
 
-async function withExam(callback: (fixture: Fixture) => Promise<void>) {
+async function withExam(
+  callback: (fixture: Fixture) => Promise<void>,
+  options: { workspace?: boolean } = {},
+) {
   const [user] = await generateAndEnrollUsers({ count: 1, course_instance_id: courseInstanceId });
   await withConfig({ features: { 'exam-grace-period': true } }, () =>
-    withUser(user, async () => callback(await createFixture(user))),
+    withUser(user, async () => callback(await createFixture(user, options))),
   );
 }
 
@@ -211,6 +229,9 @@ describe('Exam grace server', { concurrent: false }, () => {
       expect(ordinary.status).toBe(403);
       const grace = client(fixture, at(1_000));
       const { id } = await grace.beginSave.mutate({ token, variantId: fixture.variantId });
+      await expect(grace.saveWorkspace.mutate({ token, saveId: id })).rejects.toMatchObject({
+        data: { code: 'FORBIDDEN' },
+      });
       await expect(
         grace.save.mutate({ token, saveId: id, formData: { __variant_id: '0', c: '17' } }),
       ).rejects.toMatchObject({ data: { code: 'BAD_REQUEST' } });
@@ -281,6 +302,90 @@ describe('Exam grace server', { concurrent: false }, () => {
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
     });
   });
+
+  test.each([true, false])(
+    'saves fresh workspace files while preserving the latest raw answer (previous submission: %s)',
+    async (hasPreviousSubmission) => {
+      await withExam(
+        async (fixture) => {
+          await tmp.withDir(
+            async ({ path }) => {
+              let contents = 'Previous workspace files';
+              let zipNumber = 0;
+              const getGradedFiles = vi
+                .spyOn(workspace, 'getGradedFiles')
+                .mockImplementation(async () => {
+                  const zip = new JSZip();
+                  zip.file('starter_code.c', contents);
+                  const zipPath = join(path, `workspace-${zipNumber++}.zip`);
+                  await writeFile(zipPath, await zip.generateAsync({ type: 'nodebuffer' }));
+                  return zipPath;
+                });
+              const uploadedFile = {
+                name: 'notes.txt',
+                contents: Buffer.from('Uploaded notes').toString('base64'),
+              };
+              const rawAnswer = hasPreviousSubmission
+                ? { notes: 'Previous answer', _files: [uploadedFile] }
+                : {};
+              try {
+                if (hasPreviousSubmission) {
+                  const variant = await queryRow(
+                    sql.select_variant,
+                    { variant_id: fixture.variantId },
+                    VariantSchema,
+                  );
+                  const course = await selectCourseById('1');
+                  const question = await selectQuestionByQid({
+                    course_id: course.id,
+                    qid: 'workspace',
+                  });
+                  await saveSubmission(
+                    {
+                      variant_id: variant.id,
+                      user_id: fixture.user.id,
+                      auth_user_id: fixture.user.id,
+                      submitted_answer: structuredClone(rawAnswer),
+                    },
+                    variant,
+                    question,
+                    course,
+                  );
+                }
+                contents = 'Final workspace files';
+                const { token } = await client(fixture, start).context.query();
+                const grace = client(fixture, at(1_000));
+                const { id } = await grace.beginSave.mutate({
+                  token,
+                  variantId: fixture.variantId,
+                });
+                await grace.saveWorkspace.mutate({ token, saveId: id });
+                const submission = await latestSubmission(fixture);
+                expect(submission.raw_submitted_answer).toEqual(rawAnswer);
+                expect(submission).toMatchObject({
+                  grace_period: true,
+                  graded_at: null,
+                  broken: false,
+                });
+                expect(submission.submitted_answer?._files).toEqual([
+                  ...(hasPreviousSubmission ? [uploadedFile] : []),
+                  {
+                    name: 'starter_code.c',
+                    contents: Buffer.from(contents).toString('base64'),
+                    source: 'workspace',
+                  },
+                ]);
+              } finally {
+                getGradedFiles.mockRestore();
+              }
+            },
+            { unsafeCleanup: true },
+          );
+        },
+        { workspace: true },
+      );
+    },
+  );
 
   test('uses request arrival before parsing and keeps a delayed admitted upload ahead of finalization', async () => {
     await withExam(async (fixture) => {
@@ -360,7 +465,7 @@ describe('Exam grace server', { concurrent: false }, () => {
                 examUuid: exam1AutomaticTestSuite.examUuid,
               },
               async () => {
-                const fixture = await createFixture(user, true);
+                const fixture = await createFixture(user, { prairieTest: true });
                 const { token, source } = await client(fixture, start).context.query();
                 expect(source).toBe('prairietest');
                 const ordinary = await fetch(fixture.questionUrl, {

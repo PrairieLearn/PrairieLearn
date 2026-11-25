@@ -96,7 +96,7 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
         body: html`
           <p>
             ${
-              options.workspaceOnly
+              options.workspaceOnly && !dirty
                 ? 'Do you want to save the final version of your workspace files for grading?'
                 : 'You have unsaved answers. Save your work as it was when your time expired, or discard it.'
             }

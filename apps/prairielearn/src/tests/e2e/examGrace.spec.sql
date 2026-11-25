@@ -7,7 +7,7 @@ FROM
   JOIN questions q ON q.id = aq.question_id
 WHERE
   iq.assessment_instance_id = $assessment_instance_id
-  AND q.qid = 'addNumbers';
+  AND q.qid = $qid;
 
 -- BLOCK select_latest_submission
 SELECT
@@ -21,3 +21,22 @@ ORDER BY
   s.id DESC
 LIMIT
   1;
+
+-- BLOCK select_workspace_id
+SELECT
+  workspace_id
+FROM
+  variants
+WHERE
+  instance_question_id = $instance_question_id
+ORDER BY
+  id DESC
+LIMIT
+  1;
+
+-- BLOCK mark_workspace_running
+UPDATE workspaces
+SET
+  state = 'running'
+WHERE
+  id = $workspace_id;

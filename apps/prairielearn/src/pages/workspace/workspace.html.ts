@@ -4,6 +4,7 @@ import { escapeHtml, html } from '@prairielearn/html';
 import { Modal } from '../../components/Modal.js';
 import { PageLayout } from '../../components/PageLayout.js';
 import { assetPath, compiledScriptTag } from '../../lib/assets.js';
+import type { ExamGraceClientConfig } from '../../lib/client/exam-grace.js';
 import type { UntypedResLocals } from '../../lib/res-locals.types.js';
 
 export function Workspace({
@@ -11,6 +12,7 @@ export function Workspace({
   pageNote,
   navTitle,
   navTitleHref,
+  examGrace,
   showLogs,
   heartbeatIntervalSec,
   visibilityTimeoutSec,
@@ -21,6 +23,7 @@ export function Workspace({
   pageNote?: string;
   navTitle: string;
   navTitleHref: string;
+  examGrace: (ExamGraceClientConfig & { variantId: string }) | null;
   showLogs: boolean;
   heartbeatIntervalSec: number;
   visibilityTimeoutSec: number;
@@ -54,7 +57,9 @@ export function Workspace({
       ${compiledScriptTag('workspaceClient.ts')}
       ${
         resLocals.assessment?.type === 'Exam' && resLocals.assessment_instance_remaining_ms
-          ? html`${compiledScriptTag('examTimeLimitCountdown.ts')}
+          ? html`${compiledScriptTag(
+              examGrace ? 'workspaceExamGraceClient.ts' : 'examTimeLimitCountdown.ts',
+            )}
             ${EncodedData(
               {
                 serverRemainingMS: resLocals.assessment_instance_remaining_ms,
@@ -64,6 +69,7 @@ export function Workspace({
                 showsTimeoutWarning: true,
                 reloadOnFail: false,
                 csrfToken: resLocals.__csrf_token,
+                ...(examGrace ? { examGrace } : {}),
               },
               'time-limit-data',
             )}`
