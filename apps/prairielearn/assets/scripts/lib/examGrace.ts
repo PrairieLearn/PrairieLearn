@@ -1,0 +1,196 @@
+import { parseHTMLElement } from '@prairielearn/browser-utils';
+import { html } from '@prairielearn/html';
+
+import { Modal } from '../../../src/components/Modal.js';
+import { skipNextFormConfirmation } from '../../../src/lib/client/confirm-on-unload.js';
+import {
+  EXAM_GRACE_CLIENT_DURATION_MS,
+  type ExamGraceClientConfig,
+  getExamGraceOverviewUrl,
+  getExamGraceStorageKey,
+} from '../../../src/lib/client/exam-grace.js';
+import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessmentInstance/client.js';
+
+import { getQuestionFormData, isQuestionFormDirty } from './questionForm.js';
+
+export interface ExamGraceExpiryOptions {
+  form?: HTMLFormElement;
+  variantId?: string;
+  forceSave?: boolean;
+  workspaceOnly?: boolean;
+  save?: (saveId: string) => Promise<unknown>;
+}
+
+export function initializeExamGrace(config: ExamGraceClientConfig) {
+  const client = createAssessmentInstanceTrpcClient({
+    ...config.context,
+    csrfToken: config.csrfToken,
+  });
+  let expired = false;
+  const serverClockOrigin = performance.now() - Date.parse(config.serverNow);
+
+  const rememberContext = () => {
+    sessionStorage.setItem(
+      getExamGraceStorageKey(config.context.assessmentInstanceId),
+      config.context.token,
+    );
+  };
+  rememberContext();
+
+  const redirect = () => {
+    skipNextFormConfirmation();
+    window.location.assign(getExamGraceOverviewUrl(config.context));
+  };
+
+  const refreshContext = async () => {
+    if (expired) return;
+    try {
+      const context = await client.examGrace.context.query();
+      // oxlint-disable-next-line typescript/no-unnecessary-condition -- Expiry can occur while the request is in flight.
+      if (expired || !context.canSave) return;
+      Object.assign(config.context, context);
+      rememberContext();
+    } catch {
+      // Expiry can revoke ordinary access while an already-issued grant remains usable.
+    }
+  };
+
+  const expire = (options: ExamGraceExpiryOptions = {}) => {
+    if (expired) return;
+    expired = true;
+    const form =
+      options.form ?? document.querySelector<HTMLFormElement>('form.question-form') ?? undefined;
+    // Capture before making the question inert; element handlers contribute to this snapshot.
+    const snapshot = form ? getQuestionFormData(form) : undefined;
+    const dirty = !!form && !!snapshot && isQuestionFormDirty(form, snapshot);
+    const question = form?.closest<HTMLElement>('.question-container');
+    if (question) question.inert = true;
+    if (!dirty && !options.forceSave) {
+      redirect();
+      return;
+    }
+    const formData: Record<string, string | string[]> = {};
+    if (snapshot) {
+      for (const key of new Set(snapshot.keys())) {
+        const values = snapshot.getAll(key).map((value) => value.toString());
+        formData[key] = values.length === 1 ? values[0] : values;
+      }
+    }
+    const variantId =
+      options.variantId ??
+      question?.dataset.variantId ??
+      (typeof formData.__variant_id === 'string' ? formData.__variant_id : undefined);
+    let clientEnd =
+      serverClockOrigin + Date.parse(config.context.deadline) + EXAM_GRACE_CLIENT_DURATION_MS;
+    if (clientEnd <= performance.now()) {
+      redirect();
+      return;
+    }
+    const modalElement = parseHTMLElement<HTMLDivElement>(
+      document,
+      Modal({
+        id: 'examGraceModal',
+        title: 'Time limit expired',
+        size: 'default',
+        form: false,
+        body: html`
+          <p>
+            ${
+              options.workspaceOnly
+                ? 'Do you want to save the final version of your workspace files for grading?'
+                : 'You have unsaved answers. Save your work as it was when your time expired, or discard it.'
+            }
+          </p>
+          <p class="mb-0">
+            Time to choose:
+            <span role="timer" aria-label="Saving time remaining" data-grace-countdown
+              >Checking…</span
+            >
+          </p>
+        `,
+        footer: html`
+          <button type="button" class="btn btn-outline-secondary" data-grace-discard>
+            Discard answers
+          </button>
+          <button type="button" class="btn btn-primary" data-grace-save disabled>
+            Save answers
+          </button>
+        `,
+      }),
+    );
+    document.body.append(modalElement);
+    const saveButton = modalElement.querySelector<HTMLButtonElement>('[data-grace-save]')!;
+    const discardButton = modalElement.querySelector<HTMLButtonElement>('[data-grace-discard]')!;
+    const countdown = modalElement.querySelector<HTMLElement>('[data-grace-countdown]')!;
+    const modal = window.bootstrap.Modal.getOrCreateInstance(modalElement, {
+      backdrop: 'static',
+      keyboard: false,
+    });
+    modal.show();
+    let saving = false;
+    saveButton.disabled = !variantId;
+    const tick = () => {
+      const remaining = Math.max(0, clientEnd - performance.now());
+      countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
+      if (remaining === 0 && !saving) {
+        window.clearInterval(timer);
+        redirect();
+      }
+    };
+    const timer = window.setInterval(tick, 250);
+    discardButton.addEventListener('click', () => {
+      window.clearInterval(timer);
+      redirect();
+    });
+    saveButton.addEventListener('click', async () => {
+      if (saving || performance.now() >= clientEnd || !variantId) return;
+      saving = true;
+      saveButton.disabled = true;
+      discardButton.disabled = true;
+      saveButton.textContent = 'Saving answers…';
+      try {
+        const admission = await client.examGrace.beginSave.mutate({
+          token: config.context.token,
+          variantId,
+        });
+        if (options.save) {
+          await options.save(admission.id);
+        } else {
+          await client.examGrace.save.mutate({
+            token: config.context.token,
+            saveId: admission.id,
+            formData,
+          });
+        }
+      } catch {
+        // Choosing Save completes this tab's workflow even when the request fails.
+      } finally {
+        window.clearInterval(timer);
+        redirect();
+      }
+    });
+    const requestedAt = performance.now();
+    void client.examGrace.status
+      .query({ token: config.context.token })
+      .then((status) => {
+        clientEnd = Math.min(
+          clientEnd,
+          performance.now() +
+            Math.max(
+              0,
+              Date.parse(status.clientEnd) -
+                Date.parse(status.serverNow) -
+                (performance.now() - requestedAt),
+            ),
+        );
+        saveButton.disabled = saving || !variantId || status.phase !== 'grace';
+        tick();
+      })
+      .catch(() => {
+        // The local countdown and Save remain available when status cannot be refreshed.
+      });
+    tick();
+  };
+
+  return { expire, refreshContext };
+}

@@ -1,0 +1,23 @@
+-- BLOCK select_instance_question
+SELECT
+  iq.id
+FROM
+  instance_questions iq
+  JOIN assessment_questions aq ON aq.id = iq.assessment_question_id
+  JOIN questions q ON q.id = aq.question_id
+WHERE
+  iq.assessment_instance_id = $assessment_instance_id
+  AND q.qid = 'addNumbers';
+
+-- BLOCK select_latest_submission
+SELECT
+  s.*
+FROM
+  submissions s
+  JOIN variants v ON v.id = s.variant_id
+WHERE
+  v.instance_question_id = $instance_question_id
+ORDER BY
+  s.id DESC
+LIMIT
+  1;

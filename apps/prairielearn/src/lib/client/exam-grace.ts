@@ -6,9 +6,29 @@ export type ExamGraceSource = 'assessment' | 'prairietest';
 
 export interface ExamGraceClientContext {
   token: string;
+  canSave: boolean;
   deadline: string;
   source: ExamGraceSource;
-  canSave: boolean;
   assessmentInstanceId: string;
   courseInstanceId: string;
+}
+
+export interface ExamGraceClientConfig {
+  context: ExamGraceClientContext;
+  csrfToken: string;
+  serverNow: string;
+}
+
+export function getExamGraceStorageKey(assessmentInstanceId: string): string {
+  return `exam-grace-token:${assessmentInstanceId}`;
+}
+
+export function getExamGraceOverviewUrl({
+  courseInstanceId,
+  assessmentInstanceId,
+}: {
+  courseInstanceId: string;
+  assessmentInstanceId: string;
+}): string {
+  return `/pl/course_instance/${courseInstanceId}/assessment_instance/${assessmentInstanceId}/grace`;
 }

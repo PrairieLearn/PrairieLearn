@@ -12,8 +12,11 @@ import {
   updateAssessmentInstance,
 } from '../../lib/assessment.js';
 import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
+import { getExamGraceOverviewUrl } from '../../lib/client/exam-grace.js';
 import type { File } from '../../lib/db-types.js';
+import { createExamGraceClientConfig } from '../../lib/exam-grace-client.js';
 import { finishExamGraceIfEnabled } from '../../lib/exam-grace.js';
+import { features } from '../../lib/features/index.js';
 import { deleteFile, uploadFile } from '../../lib/file-store.js';
 import {
   getGroupConfig,
@@ -40,6 +43,27 @@ const router = Router({ mergeParams: true });
 const sql = loadSqlEquiv(import.meta.url);
 
 router.use(selectAndAuthzAssessmentInstance);
+router.get(
+  '/',
+  typedAsyncHandler<'assessment-instance'>(async (req, res, next) => {
+    if (
+      res.locals.assessment.type === 'Exam' &&
+      res.locals.assessment_instance.open &&
+      res.locals.authz_result.authorized_edit &&
+      res.locals.assessment_instance_time_limit_expired &&
+      (await features.enabledFromLocals('exam-grace-period', res.locals))
+    ) {
+      res.redirect(
+        getExamGraceOverviewUrl({
+          courseInstanceId: res.locals.course_instance.id,
+          assessmentInstanceId: res.locals.assessment_instance.id,
+        }),
+      );
+      return;
+    }
+    next();
+  }),
+);
 router.use(studentAssessmentAccess);
 
 async function ensureUpToDate(locals: ResLocalsForPage<'assessment-instance'>) {
@@ -280,12 +304,14 @@ router.get(
     res.locals.assessment_text_templated = assessment_text_templated;
 
     const showTimeLimitExpiredModal = req.query.timeLimitExpired === 'true';
+    const examGrace = await createExamGraceClientConfig(res.locals);
 
     if (!res.locals.assessment.team_work) {
       res.send(
         StudentAssessmentInstance({
           instance_question_rows,
           showTimeLimitExpiredModal,
+          examGrace,
           userCanDeleteAssessmentInstance: canDeleteAssessmentInstance(res.locals),
           resLocals: res.locals,
         }),
@@ -319,6 +345,7 @@ router.get(
       StudentAssessmentInstance({
         instance_question_rows,
         showTimeLimitExpiredModal,
+        examGrace,
         groupConfig,
         groupInfo,
         userCanAssignRoles,

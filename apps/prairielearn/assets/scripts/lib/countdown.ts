@@ -48,6 +48,9 @@ export function setupCountdown(options: {
   serverUpdateURL?: string;
   signal?: AbortSignal;
   onTimerOut?: () => void;
+  /** Confirm expiry with the server before invoking onTimerOut. */
+  confirmExpiry?: boolean;
+  onServerUpdate?: () => void;
   onRemainingTime?: Record<number, () => void>;
   onServerUpdateFail?: (remainingMS: number) => void;
   getBackgroundColor?: (remainingSec: number) => string;
@@ -73,6 +76,7 @@ export function setupCountdown(options: {
     serverRemainingMS: options.initialServerRemainingMS,
     serverTimeLimitMS: options.initialServerTimeLimitMS,
   });
+  if (options.signal?.aborted) return;
 
   if (options.serverUpdateURL) {
     serverUpdateIntervalId = setInterval(updateServerRemainingMS, 60000);
@@ -85,6 +89,7 @@ export function setupCountdown(options: {
   });
 
   function handleServerResponseRemainingMS(data: any) {
+    if (options.signal?.aborted) return;
     serverRemainingMS = data.serverRemainingMS;
     serverTimeLimitMS = data.serverTimeLimitMS;
     clientStart = Date.now();
@@ -102,6 +107,7 @@ export function setupCountdown(options: {
       fetch(options.serverUpdateURL, { signal: options.signal })
         .then(async (response) => {
           handleServerResponseRemainingMS(await response.json());
+          options.onServerUpdate?.();
         })
         .catch((err) => {
           // Don't handle abort errors - they're expected during cleanup
@@ -119,6 +125,7 @@ export function setupCountdown(options: {
   }
 
   function displayCountdown() {
+    if (options.signal?.aborted) return;
     if (!countdownProgressBar || !countdownDisplay) return;
 
     const remainingMS = Math.max(0, serverRemainingMS - (Date.now() - clientStart));
@@ -145,7 +152,11 @@ export function setupCountdown(options: {
       if (nextCountdownDisplayTimeoutId != null) clearTimeout(nextCountdownDisplayTimeoutId);
       // reschedule for the next half-second time
       nextCountdownDisplayTimeoutId = setTimeout(displayCountdown, (remainingMS - 500) % 1000);
-    } else if (options.serverUpdateURL && updateServerIfExpired) {
+    } else if (
+      options.serverUpdateURL &&
+      updateServerIfExpired &&
+      options.confirmExpiry !== false
+    ) {
       // If the timer runs out, trigger a new server update to confirm before closing
       updateServerRemainingMS();
     } else {
