@@ -4,8 +4,7 @@ import { z } from 'zod';
 
 import {
   COURSE_DIR,
-  type CourseDataRequest,
-  CourseDataRequestSchema,
+  CourseDataQuerySchema,
   type InputRequestPart,
   type NavigationPart,
   type NavigationTarget,
@@ -54,12 +53,12 @@ const ItemEvent = z.object({
   item: z.looseObject({ id: z.string(), type: z.string() }),
 });
 /**
- * `request_changes` shows as a review card, and an offered page or reload as its own part; only a
- * failed call needs a tool entry.
+ * `request_changes` and `get_course_data` show as a review, and an offered page or reload as its
+ * own part; only a failed call needs a tool entry.
  */
 const CardToolItem = z.object({
   type: z.literal('dynamicToolCall'),
-  tool: z.enum(['request_changes', 'offer_page', 'offer_reload']),
+  tool: z.enum(['request_changes', 'get_course_data', 'offer_page', 'offer_reload']),
   success: z.boolean().nullable(),
 });
 /** A dynamic tool call from Codex; each tool validates its own arguments. */
@@ -73,6 +72,10 @@ const DynamicToolCall = z.object({
 });
 const RequestChangesArguments = z.strictObject({});
 const ListCourseDatasetsArguments = z.strictObject({});
+const CourseDataArguments = CourseDataQuerySchema.extend({
+  dataset: z.string().describe('Dataset to download, from list_course_datasets.'),
+});
+export type CourseDataRequest = z.infer<typeof CourseDataArguments>;
 
 /** Serves the course data tools; replies go to the model. */
 export interface CourseDataTools {
@@ -286,7 +289,7 @@ export class CodexAppServerClient {
         return await replyWithError(() => this.courseData.listCourseDatasets());
       }
       case courseDataTool.name: {
-        const request = CourseDataRequestSchema.safeParse(call.data.arguments);
+        const request = CourseDataArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
         return await replyWithError(() => this.courseData.getCourseData(request.data));
       }
@@ -600,7 +603,7 @@ const courseDataTool = {
   name: 'get_course_data',
   description:
     "Download the selected columns of one dataset of this course's PrairieLearn data as a JSONL file in the sandbox, optionally filtered, sorted, and limited. To narrow results to a course instance, assessment, or question, filter by course_instance_short_name, assessment_tid, or qid, the directory names in the course files; there is no need to look up IDs first. The reply gives the file's path and row count, and says if the file does not hold every matching row. If the instructor approves each read, the call downloads nothing and shows them the request; once they approve, a later message gives the file. Only one request can wait at a time, so ask for everything a question needs in as few reads as you can.",
-  inputSchema: toolInputSchema(CourseDataRequestSchema),
+  inputSchema: toolInputSchema(CourseDataArguments),
 } satisfies DynamicToolSpec;
 
 const requestChangesTool = {

@@ -293,19 +293,16 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
       await insertCourseAgentReview({
         course_agent_conversation_id: conversation.id,
         agent_review_id,
-        kind: 'data_access',
-        request: { dataset: 'submissions', ...request },
         decision,
         job_sequence_id: null,
-        result: { kind: 'data_access', decision },
+        result: { kind: 'data_access', dataset: 'submissions', decision },
       });
       return { ...headers, 'X-Course-Agent-Review': agent_review_id };
     };
     assert.equal((await post(url, await decide('denied'), request)).status, 403);
     const approved = await decide('approved');
     await getRows(url, approved, request);
-    // The approval covers the read the instructor saw, not a wider one or another dataset.
-    assert.equal((await post(url, approved, { select: ['id'] })).status, 403);
+    // The approval names one dataset.
     assert.equal((await post(`${dataUrl}/variants`, approved, request)).status, 403);
 
     await updateCourseAgentConversationApprovalMode({

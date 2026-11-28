@@ -81,17 +81,19 @@ export function RequestChangesCard({
   const [lastFiles, setLastFiles] = useState<ReviewDiffFile[] | null>(null);
   if (pending?.diff.files && pending.diff.files !== lastFiles) setLastFiles(pending.diff.files);
   const files = pending?.diff.files ?? lastFiles;
+  // The agent can continue and hide this card before the decision's request answers.
   const decide = (value: 'approved' | 'denied') => {
-    decision.mutate(
-      { conversationId, reviewId, decision: value },
-      { onSuccess: value === 'approved' ? onApprovedOnce : undefined },
+    void decision.mutateAsync({ conversationId, reviewId, decision: value }).then(
+      () => {
+        if (value === 'approved') onApprovedOnce();
+      },
+      () => {},
     );
   };
   const approveAlways = () =>
-    decision.mutate(
-      { conversationId, reviewId, decision: 'approved' },
-      { onSuccess: onAlwaysApprove },
-    );
+    void decision
+      .mutateAsync({ conversationId, reviewId, decision: 'approved' })
+      .then(onAlwaysApprove, () => {});
   const actionsDisabled = !pending || decision.isPending;
   const canApprove = !!pending?.diff.files;
   // The composer delivers a denial by message again when the instructor resends it.
@@ -129,31 +131,31 @@ export function RequestChangesCard({
     />
   );
   if (data?.status !== 'unavailable' && data?.kind === 'data_access') {
-    // The card says which rows would be read; it never shows the rows.
+    const approved = data.status === 'decided' && data.result.decision === 'approved';
     return (
       <div className="course-agent-review border rounded-3">
-        <div className="d-flex align-items-center gap-2 mb-2">
-          <span className="course-agent-card-icon" aria-hidden="true">
-            <i className={`bi bi-${data.card.icon}`} />
-          </span>
-          <div className="flex-grow-1" style={{ minWidth: 0 }}>
-            <div>{data.card.title}</div>
-            <div className="small text-body-secondary text-break">{data.card.subtitle}</div>
-          </div>
+        <div className="d-flex align-items-center gap-2">
+          <i className="bi bi-file-earmark-spreadsheet text-body-secondary" aria-hidden="true" />
+          <span className="text-break">Read {data.dataset}</span>
+          {data.status === 'decided' && (
+            <span className="small text-body-secondary ms-auto flex-shrink-0" role="status">
+              <i
+                className={clsx('bi me-1', approved ? 'bi-check-lg' : 'bi-x-lg')}
+                aria-hidden="true"
+              />
+              {approved ? 'Approved' : 'Denied'}
+            </span>
+          )}
         </div>
-        {data.status === 'pending' ? (
-          <DecisionButtons
-            disabled={decision.isPending}
-            canApprove
-            onDecision={decide}
-            onApproveAlways={() => setConfirmingAlways(true)}
-          />
-        ) : (
-          <p className="mb-0" role="status">
-            {data.result.decision === 'approved'
-              ? 'Approved. The agent can read this once.'
-              : 'Denied. Nothing was read.'}
-          </p>
+        {data.status === 'pending' && (
+          <div className="mt-2">
+            <DecisionButtons
+              disabled={decision.isPending}
+              canApprove
+              onDecision={decide}
+              onApproveAlways={() => setConfirmingAlways(true)}
+            />
+          </div>
         )}
         {resumeNotice}
         {autoApproveModal}

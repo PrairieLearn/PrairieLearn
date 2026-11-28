@@ -128,19 +128,6 @@ textarea.course-agent-composer-input {
   padding: 0.75rem;
 }
 
-/* What a data access review reads, as an icon on a tint. */
-.course-agent-card-icon {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  color: var(--bs-primary-text-emphasis);
-  background: var(--bs-primary-bg-subtle);
-  border-radius: var(--bs-border-radius);
-}
-
 /*
  * A short offer above the message box. A narrow panel stacks the button under the question; a wide
  * one puts it beside the question, which may wrap to two lines. The alert is the size container,

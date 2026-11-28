@@ -237,10 +237,12 @@ function describePart(part: UIMessage['parts'][number]) {
   switch (part.type) {
     case 'text':
       return part.text.trim();
-    case 'data-review':
-      return ReviewPartSchema.safeParse(part.data).data?.kind === 'data_access'
-        ? '[Asked the instructor to approve a read of course data.]'
-        : '[Submitted changes for instructor review.]';
+    case 'data-review': {
+      const review = ReviewPartSchema.safeParse(part.data).data;
+      if (review?.kind !== 'data_access') return '[Submitted changes for instructor review.]';
+      // An auto-approved read was an ordinary tool call, which catch-up leaves out.
+      return review.autoApproved ? '' : '[Asked the instructor to approve a read of course data.]';
+    }
     case 'data-input-request':
       return describeInputRequest(part.data);
     case 'data-tool':

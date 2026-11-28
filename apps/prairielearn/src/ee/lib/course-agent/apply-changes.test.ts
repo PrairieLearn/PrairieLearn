@@ -43,7 +43,6 @@ import {
   getCourseAgentReview,
   resumeCourseAgentConversation,
 } from './client.js';
-import { isDataAccessApproved } from './data-access.js';
 import { createReviewDiff } from './review-diff.js';
 
 // Other suites can load the real dependencies because Vitest disables module isolation.
@@ -293,26 +292,20 @@ it('denies an unreadable review without starting a save job', async () => {
   expect(prepareJob).not.toHaveBeenCalled();
 });
 
-it('records a decision on a read of course data with no save job, and approves only that read', async () => {
-  const request = {
-    dataset: 'submissions',
-    select: ['id', 'score'],
-    filters: [{ column: 'qid', op: 'eq' as const, value: 'addNumbers' }],
-  };
+it('records a decision on a read of course data with its dataset and no save job', async () => {
   const id = crypto.randomUUID();
-  vi.mocked(getCourseAgentReview).mockResolvedValue({ id, kind: 'data_access', request });
-  const card = {
-    icon: 'file-earmark-text',
-    title: 'View submissions',
-    subtitle: 'Where question is addNumbers',
-  };
+  vi.mocked(getCourseAgentReview).mockResolvedValue({
+    id,
+    kind: 'data_access',
+    dataset: 'submissions',
+  });
   expect(await getReview(course, conversation, id)).toEqual({
     kind: 'data_access',
     status: 'pending',
-    card,
+    dataset: 'submissions',
   });
   await expect(decide('approved', id)).resolves.toEqual({ decision: 'approved' });
-  const result = { kind: 'data_access', decision: 'approved' };
+  const result = { kind: 'data_access', dataset: 'submissions', decision: 'approved' };
   expect(deliverCourseAgentReviewResult).toHaveBeenCalledExactlyOnceWith(
     conversation.agent_conversation_id,
     id,
@@ -324,14 +317,9 @@ it('records a decision on a read of course data with no save job, and approves o
   expect(await getReview(course, conversation, id)).toEqual({
     kind: 'data_access',
     status: 'decided',
-    card,
+    dataset: 'submissions',
     result,
   });
-  const approved = (read: typeof request) =>
-    isDataAccessApproved({ conversation, reviewId: id, request: read });
-  expect(await approved(request)).toBe(true);
-  expect(await approved({ ...request, select: ['id', 'submitted_answer'] })).toBe(false);
-  expect(await approved({ ...request, filters: [] })).toBe(false);
   await expect(decide('denied', id)).rejects.toThrow('already has a different decision');
 });
 
@@ -462,8 +450,6 @@ it('rebuilds a result from a finished job when the saving process stopped', asyn
   await insertCourseAgentReview({
     course_agent_conversation_id: conversation.id,
     agent_review_id: review.id,
-    kind: 'changes',
-    request: null,
     decision: 'approved',
     job_sequence_id: sequence.id,
     result: null,

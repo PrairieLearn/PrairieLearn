@@ -13,10 +13,7 @@ import { stripVTControlCharacters } from 'node:util';
 
 import {
   type AutoApproveResponse,
-  CourseDataRequestSchema,
-  DataAccessResultSchema,
   type RequestChangesResult,
-  RequestChangesResultSchema,
   type Review,
   type ReviewResult,
   ReviewResultSchema,
@@ -57,7 +54,6 @@ import {
   getCourseAgentReview,
   resumeCourseAgentConversation,
 } from './client.js';
-import { describeDataAccess } from './data-access.js';
 import { ReviewConflictSchema, checkReviewConflicts } from './review-conflicts.js';
 import { type ReviewDiffFile, createReviewDiff } from './review-diff.js';
 
@@ -114,7 +110,7 @@ function verifyReviewBinding(
 
 /**
  * A pending file review shows its diff, generated from immutable local Git objects and saved
- * bytes, and a decided one its result. A data access review shows what it would read.
+ * bytes, and a decided one its result. A data access review names its dataset.
  */
 export async function getReview(
   course: Pick<Course, 'path' | 'repository' | 'branch'>,
@@ -125,29 +121,22 @@ export async function getReview(
     course_agent_conversation_id: conversation.id,
     agent_review_id: reviewId,
   });
-  if (decided?.kind === 'data_access') {
-    return {
-      kind: decided.kind,
-      status: 'decided' as const,
-      card: describeDataAccess(CourseDataRequestSchema.parse(decided.request)),
-      result: DataAccessResultSchema.parse(decided.result),
-    };
-  }
   if (decided) {
-    return {
-      kind: decided.kind,
-      status: 'decided' as const,
-      result: RequestChangesResultSchema.nullable().parse(decided.result),
-    };
+    const result = ReviewResultSchema.nullable().parse(decided.result);
+    if (result && 'kind' in result) {
+      return {
+        kind: result.kind,
+        status: 'decided' as const,
+        dataset: result.dataset,
+        result,
+      };
+    }
+    return { kind: 'changes' as const, status: 'decided' as const, result };
   }
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) return { status: 'unavailable' as const };
   if (review.kind === 'data_access') {
-    return {
-      kind: review.kind,
-      status: 'pending' as const,
-      card: describeDataAccess(review.request),
-    };
+    return { kind: review.kind, status: 'pending' as const, dataset: review.dataset };
   }
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
@@ -234,13 +223,13 @@ export async function postReviewDecision({
   // A denial, and either decision on a read, has its result at once: there is nothing to save.
   if (review.kind === 'data_access' || decision === 'denied') {
     const result: ReviewResult = {
-      ...(review.kind === 'data_access' ? { kind: review.kind, decision } : DENIED),
+      ...(review.kind === 'data_access'
+        ? { kind: review.kind, dataset: review.dataset, decision }
+        : DENIED),
       ...(viaMessage ? { viaMessage: true as const } : {}),
     };
     const row = await insertCourseAgentReview({
       ...key,
-      kind: review.kind,
-      request: review.kind === 'data_access' ? review.request : null,
       decision,
       job_sequence_id: null,
       result,
@@ -281,8 +270,6 @@ export async function postReviewDecision({
   const serverJob = await editor.prepareServerJob();
   const row = await insertCourseAgentReview({
     ...key,
-    kind: review.kind,
-    request: null,
     decision,
     job_sequence_id: serverJob.jobSequenceId,
     result: null,

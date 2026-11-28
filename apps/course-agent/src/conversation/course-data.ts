@@ -1,12 +1,9 @@
 import { z } from 'zod';
 
-import {
-  COURSE_DATA_MAX_IN_VALUES,
-  type CourseDataRequest,
-} from '@prairielearn/course-agent-types';
+import { COURSE_DATA_MAX_IN_VALUES } from '@prairielearn/course-agent-types';
 
 import { logEvent } from '../monitoring.js';
-import type { ToolReply } from '../sandbox/codex.js';
+import type { CourseDataRequest, ToolReply } from '../sandbox/codex.js';
 import type { CourseSandbox } from '../sandbox/sandbox.js';
 
 import { type PrairieLearnContext, authHeaders, errorMessage } from './prairielearn.js';

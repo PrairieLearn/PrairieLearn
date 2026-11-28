@@ -58,9 +58,6 @@ export type EnumCourseAgentApprovalMode = z.infer<typeof EnumCourseAgentApproval
 export const EnumCourseAgentReviewDecisionSchema = z.enum(['approved', 'denied']);
 export type EnumCourseAgentReviewDecision = z.infer<typeof EnumCourseAgentReviewDecisionSchema>;
 
-export const EnumCourseAgentReviewKindSchema = z.enum(['changes', 'data_access']);
-export type EnumCourseAgentReviewKind = z.infer<typeof EnumCourseAgentReviewKindSchema>;
-
 export const EnumCourseRoleSchema = z.enum(['None', 'Previewer', 'Viewer', 'Editor', 'Owner']);
 export type EnumCourseRole = z.infer<typeof EnumCourseRoleSchema>;
 
@@ -750,8 +747,6 @@ export const CourseAgentReviewSchema = z.object({
   delivery_expired_at: DateFromISOString.nullable(),
   id: IdSchema,
   job_sequence_id: IdSchema.nullable(),
-  kind: EnumCourseAgentReviewKindSchema,
-  request: z.unknown(),
   result: z.unknown(),
   result_delivered_at: DateFromISOString.nullable(),
   stuck_delivery_reported_at: DateFromISOString.nullable(),

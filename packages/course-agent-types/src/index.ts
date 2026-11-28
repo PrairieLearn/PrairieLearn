@@ -329,11 +329,12 @@ export const UserMessageMetadataSchema = z.object({ location: PageLocationSchema
 /**
  * A `data-review` part, which shows a review in chat history by ID. A part with no kind is a file
  * review. `autoApproved` records that PrairieLearn approved it when it was submitted, so no one is
- * asked to review it.
+ * asked to review it; such a read of course data names its dataset here.
  */
 export const ReviewPartSchema = z.object({
   reviewId: z.string(),
   kind: ReviewKindSchema.optional(),
+  dataset: z.string().optional(),
   autoApproved: z.literal(true).optional(),
 });
 
@@ -412,13 +413,6 @@ export const CourseDataQuerySchema = courseDataQuerySchema(z.string());
 
 export type CourseDataQuery = z.infer<typeof CourseDataQuerySchema>;
 
-/** One read of one course dataset: the arguments of the agent's `get_course_data` tool. */
-export const CourseDataRequestSchema = CourseDataQuerySchema.extend({
-  dataset: z.string().describe('Dataset to download, from list_course_datasets.'),
-});
-
-export type CourseDataRequest = z.infer<typeof CourseDataRequestSchema>;
-
 /**
  * A review the agent requested and whose outcome it has not yet received. PrairieLearn owns the
  * decision and outcome; the agent service owns what was asked and delivery to the agent.
@@ -433,16 +427,17 @@ export const ReviewSchema = z.union([
   z.strictObject({
     id: z.uuid(),
     kind: z.literal('data_access'),
-    request: CourseDataRequestSchema,
+    dataset: z.string(),
   }),
 ]);
 
 export type Review = z.infer<typeof ReviewSchema>;
 
-/** The instructor's decision on one read of course data. The rows never pass through it. */
+/** The instructor's decision on one read of a course dataset. The rows never pass through it. */
 export const DataAccessResultSchema = z
   .strictObject({
     kind: z.literal('data_access'),
+    dataset: z.string(),
     decision: z.enum(['approved', 'denied']),
     /** As for a file review: the instructor denied by sending a chat message. */
     viaMessage: z.literal(true).optional(),

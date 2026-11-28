@@ -1,9 +1,7 @@
 import type { UIMessageChunk } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { CourseDataRequest } from '@prairielearn/course-agent-types';
-
-import { CodexAppServerClient, type ToolReply } from './codex.js';
+import { CodexAppServerClient, type CourseDataRequest, type ToolReply } from './codex.js';
 import type { CourseSandbox } from './sandbox.js';
 import { SandboxTurn } from './turn.js';
 

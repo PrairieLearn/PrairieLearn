@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import type { CourseDataRequest, ReviewResult } from '@prairielearn/course-agent-types';
+import type { ReviewResult } from '@prairielearn/course-agent-types';
 import {
   execute,
   loadSqlEquiv,
@@ -14,7 +14,6 @@ import {
   CourseAgentConversationSchema,
   CourseAgentReviewSchema,
   type EnumCourseAgentReviewDecision,
-  type EnumCourseAgentReviewKind,
 } from '../../lib/db-types.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -23,32 +22,19 @@ const sql = loadSqlEquiv(import.meta.url);
 export async function insertCourseAgentReview({
   course_agent_conversation_id,
   agent_review_id,
-  kind,
-  request,
   decision,
   job_sequence_id,
   result,
 }: {
   course_agent_conversation_id: string;
   agent_review_id: string;
-  kind: EnumCourseAgentReviewKind;
-  /** The read a data access review asked for. */
-  request: CourseDataRequest | null;
   decision: EnumCourseAgentReviewDecision;
   job_sequence_id: string | null;
   result: ReviewResult | null;
 }) {
   return await queryOptionalRow(
     sql.insert_course_agent_review,
-    {
-      course_agent_conversation_id,
-      agent_review_id,
-      kind,
-      request,
-      decision,
-      job_sequence_id,
-      result,
-    },
+    { course_agent_conversation_id, agent_review_id, decision, job_sequence_id, result },
     CourseAgentReviewSchema,
   );
 }

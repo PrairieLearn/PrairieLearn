@@ -14,7 +14,6 @@ import {
   type BlockedReason,
   type ConversationLifecycle,
   type ConversationState,
-  type CourseDataRequest,
   type DataAccessResult,
   type PageCatalog,
   type RequestChangesResult,
@@ -36,7 +35,12 @@ import {
 } from '@prairielearn/course-agent-types';
 
 import { logEvent, reportError } from '../monitoring.js';
-import { CodexAppServerClient, type ToolReply, type TurnInput } from '../sandbox/codex.js';
+import {
+  CodexAppServerClient,
+  type CourseDataRequest,
+  type ToolReply,
+  type TurnInput,
+} from '../sandbox/codex.js';
 import type { CourseSource } from '../sandbox/sandbox.js';
 import { SandboxTurn } from '../sandbox/turn.js';
 
@@ -1460,7 +1464,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       sandbox: this.sandbox,
       request,
     });
-    if (!('approvalRequired' in reply)) return reply;
+    if (!('approvalRequired' in reply)) {
+      // PrairieLearn approved the read itself, which the chat shows as one line.
+      if (reply.success) this.native?.emit(this.dataReviewPart(crypto.randomUUID(), request, true));
+      return reply;
+    }
     if (this.record.review) {
       return {
         success: false,
@@ -1476,15 +1484,20 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       ...this.record,
       review: { id, kind: 'data_access', request, result: null, waitsForResume: false },
     });
-    this.native.emit({
-      type: 'data-review',
-      id,
-      data: { reviewId: id, kind: 'data_access' } satisfies ReviewPart,
-    });
+    this.native.emit(this.dataReviewPart(id, request, false));
     return {
       success: true,
       text: 'The instructor approves each read of course data, so nothing was downloaded yet. They now see what this request would read. If they approve, a later message tells you where the rows are. End your turn now, saying in a sentence what you asked to read and why, and make no further tool calls.',
     };
+  }
+
+  private dataReviewPart(id: string, { dataset }: CourseDataRequest, autoApproved: boolean) {
+    const data: ReviewPart = {
+      reviewId: id,
+      kind: 'data_access',
+      ...(autoApproved ? { dataset, autoApproved } : {}),
+    };
+    return { type: 'data-review' as const, id, data };
   }
 
   /** Makes an approved read; a failure is told to the agent instead of failing the turn. */
@@ -1537,7 +1550,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const review = this.record.review;
     if (review?.id !== reviewId) return null;
     if (review.kind === 'data_access') {
-      return { id: review.id, kind: review.kind, request: review.request };
+      return { id: review.id, kind: review.kind, dataset: review.request.dataset };
     }
     // No kind, so a PrairieLearn from before reviews had kinds still reads a file review.
     return { id: review.id, snapshot: { ...review.snapshot, additions: this.reviewFiles(review) } };

@@ -563,14 +563,22 @@ it('holds a read of course data for the instructor, then makes the approved read
     id: reviewId,
     data: { reviewId, kind: 'data_access' },
   });
-  expect(conversation.getReview(reviewId)).toEqual({ id: reviewId, kind: 'data_access', request });
+  expect(conversation.getReview(reviewId)).toEqual({
+    id: reviewId,
+    kind: 'data_access',
+    dataset: 'submissions',
+  });
   // One request waits at a time, and a file review's result cannot answer it.
   expect(await read()).toMatchObject({ success: false });
   expect(conversation.recordReviewResult(reviewId, deniedResult)).toBe(false);
 
   await finish();
   expect(
-    conversation.recordReviewResult(reviewId, { kind: 'data_access', decision: 'approved' }),
+    conversation.recordReviewResult(reviewId, {
+      kind: 'data_access',
+      dataset: 'submissions',
+      decision: 'approved',
+    }),
   ).toBe(true);
   await conversation.deliverWaitingResult();
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledTimes(2));
@@ -582,6 +590,24 @@ it('holds a read of course data for the instructor, then makes the approved read
   expect(delivery.input.text).toContain('Wrote 1 rows');
   delivery.onAccepted('native-turn-2');
   expect(conversation.state.reviewId).toBeNull();
+});
+
+it('shows a read PrairieLearn approved itself as one line, with no review', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  stubFetch({ usage: async () => decision(), data: async () => new Response('{"id":"1"}\n') });
+  const { saved } = fixture();
+  saved.set('conversation', {
+    ...(saved.get('conversation') as object),
+    courseContext: { courseId: '1', courseTitle: 'Course', courseShortName: 'C 1' },
+  });
+  const { conversation } = await runningConversation(saved);
+  const reply = await conversation['getCourseData']({ dataset: 'submissions', select: ['id'] });
+  expect(reply.text).toContain('Wrote 1 rows');
+  expect(conversation.state.reviewId).toBeNull();
+  expect(
+    emit.mock.calls.map(([chunk]) => chunk).find((c) => c.type === 'data-review'),
+  ).toMatchObject({ data: { kind: 'data_access', dataset: 'submissions', autoApproved: true } });
 });
 
 it('saves a review result while limited and delivers it once Resume clears the limit', async () => {
