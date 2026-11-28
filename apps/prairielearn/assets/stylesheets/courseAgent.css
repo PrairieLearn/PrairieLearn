@@ -139,7 +139,7 @@
   overflow-wrap: break-word;
 }
 
-/* A thin, faint scrollbar shows that a wide table scrolls, as in Claude's chat. */
+/* A thin, faint scrollbar shows that a wide table scrolls. */
 .course-agent-panel .markdown-body .table-responsive {
   scrollbar-width: thin;
   scrollbar-color: rgba(var(--bs-emphasis-color-rgb), 0.35) transparent;
