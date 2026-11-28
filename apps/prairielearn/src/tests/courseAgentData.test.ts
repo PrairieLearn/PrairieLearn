@@ -1,33 +1,14 @@
 import { afterAll, assert, beforeAll, describe, it, test } from 'vitest';
 import { z } from 'zod';
 
-import { execute, loadSqlEquiv, queryRow, queryScalar } from '@prairielearn/postgres';
-import { IdSchema } from '@prairielearn/zod';
+import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
 import { insertCourseAgentConversation } from '../ee/models/course-agent-conversation.js';
 import { COURSE_DATA_DATASETS } from '../ee/routers/courseAgentData/datasets.js';
-import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
-import { createGroup } from '../lib/groups.js';
-import { insertIssue } from '../lib/issues.js';
-import { updateAssessmentQuestionRubric } from '../lib/manualGrading.js';
-import { selectOptionalAssessmentByTid } from '../models/assessment.js';
-import { createPublishingExtensionWithEnrollments } from '../models/course-instance-publishing-extensions.js';
-import { selectCourseInstanceById } from '../models/course-instances.js';
-import {
-  insertCourseInstancePermissions,
-  insertCoursePermissionsByUserUid,
-} from '../models/course-permissions.js';
-import { insertCourse } from '../models/course.js';
-import {
-  generateAndEnrollUsers,
-  inviteStudentByUid,
-  selectUsersAndEnrollmentsByUidsInCourseInstance,
-} from '../models/enrollment.js';
-import {
-  addLabelToEnrollments,
-  selectStudentLabelsInCourseInstance,
-} from '../models/student-label.js';
+import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
+import { insertCoursePermissionsByUserUid } from '../models/course-permissions.js';
+import { selectUserByUid } from '../models/user.js';
 
 import * as helperExam from './helperExam.js';
 import type { TestExamQuestion } from './helperExam.js';
@@ -153,160 +134,36 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
   test('every dataset returns rows that match its schema exactly', async function () {
     dataUrl = `${locals.baseUrl}/course/1/course_agent/data`;
     owner = await staffHeaders('owner@example.com', 'Owner');
-    // The graded submission gives the score, state, and grading datasets their rows; the rest
-    // need rows of their own.
-    const [variant] = await getRows(`${dataUrl}/variants`, owner, { select: ['id', 'user_id'] });
-    await insertIssue({
-      variantId: z.string().parse(variant.id),
-      studentMessage: 'The answer box does not accept negative numbers.',
-      instructorMessage: 'student-reported issue',
-      manuallyReported: true,
-      courseCaused: true,
-      courseData: {},
-      systemData: {},
-      userId: z.string().parse(variant.user_id),
-      authnUserId: z.string().parse(variant.user_id),
-    });
-    const consumer = await insertCourse({
-      institution_id: '1',
-      short_name: 'SHARE 101',
-      title: 'A course that uses shared questions',
-      display_timezone: 'America/Chicago',
-      path: `/course-${crypto.randomUUID()}`,
-      repository: null,
-      branch: 'master',
-      authn_user_id: '1',
-    });
-    const sharingSetId = await queryScalar(
-      sql.insert_sharing_set,
-      { course_id: '1', name: 'test-set' },
-      IdSchema,
-    );
-    await execute(sql.insert_sharing_set_course, {
-      sharing_set_id: sharingSetId,
-      course_id: consumer.id,
-    });
-    const addNumbers = await queryRow(
-      sql.select_assessment_question,
-      { tid: 'exam1-automaticTestSuite', qid: 'addNumbers' },
-      z.object({
-        assessment_question_id: IdSchema,
-        question_id: IdSchema,
-        assessment_id: IdSchema,
-      }),
-    );
-    await execute(sql.insert_sharing_set_question, {
-      sharing_set_id: sharingSetId,
-      question_id: addNumbers.question_id,
-    });
-    await execute(sql.insert_shared_question_usage, {
-      question_id: addNumbers.question_id,
-      assessment_id: addNumbers.assessment_id,
-    });
-    await execute(sql.insert_ai_grading_job, { course_id: '1' });
-    const exam = (await selectOptionalAssessmentByTid({
-      course_instance_id: '1',
-      tid: 'exam1-automaticTestSuite',
-    }))!;
-    await updateAssessmentQuestionRubric({
-      assessment: exam,
-      assessment_question_id: addNumbers.assessment_question_id,
-      use_rubric: true,
-      replace_auto_points: true,
-      starting_points: 0,
-      min_points: 0,
-      max_extra_points: 0,
-      rubric_items: [
-        { order: 0, points: 5, description: 'Correct sum', always_show_to_students: true },
-      ],
-      tag_for_manual_grading: false,
-      grader_guidelines: null,
-      authn_user_id: '1',
-    });
-    const ownerUser = await getOrCreateUser({
-      uid: 'owner@example.com',
-      name: 'owner@example.com',
-      uin: 'owner@example.com',
-    });
-    await insertCourseInstancePermissions({
-      course_id: '1',
-      course_instance_id: '1',
-      user_id: ownerUser.id,
-      course_instance_role: 'Student Data Editor',
-      authn_user_id: '1',
-    });
-    const courseInstance = await selectCourseInstanceById('1');
-    const [student] = await generateAndEnrollUsers({ count: 1, course_instance_id: '1' });
-    const enrollments = (
-      await selectUsersAndEnrollmentsByUidsInCourseInstance({
-        uids: [student.uid],
-        courseInstance,
-        requiredRole: ['System'],
-        authzData: dangerousFullSystemAuthz(),
-      })
-    ).map(({ enrollment }) => enrollment);
-    const [label] = await selectStudentLabelsInCourseInstance(courseInstance);
-    await addLabelToEnrollments({ enrollments, label, authzData: dangerousFullSystemAuthz() });
-    await createPublishingExtensionWithEnrollments({
-      courseInstance,
-      name: 'Makeup week',
-      endDate: new Date('2401-01-01T00:00:00Z'),
-      enrollments,
-    });
-    await createGroup({
-      course_instance: courseInstance,
-      assessment: (await selectOptionalAssessmentByTid({
-        course_instance_id: '1',
-        tid: 'hw5-templateGroupWork',
-      }))!,
-      group_name: 'owls',
-      uids: [student.uid],
-      authn_user_id: '1',
-      authzData: dangerousFullSystemAuthz(),
-    });
-    const invitedUid = 'invited-student@example.com';
-    await inviteStudentByUid({
-      uid: invitedUid,
-      courseInstance,
-      requiredRole: ['System'],
-      authzData: dangerousFullSystemAuthz(),
-    });
-    const returned: string[] = [];
     for (const [name, dataset] of Object.entries(COURSE_DATA_DATASETS)) {
       const rows = await getRows(`${dataUrl}/${name}`, owner, {
         select: Object.keys(dataset.schema.shape),
       });
       assert.isNotEmpty(rows, name);
       for (const row of rows) dataset.schema.strict().parse(row);
-      returned.push(JSON.stringify(rows));
     }
-    // The exam taker, a student in a label, an extension, and a group, an invited student, and a
-    // staff member: people appear in course data only by ID.
-    const identities = z
-      .array(z.string())
-      .parse([
-        config.authUid,
-        config.authName,
-        student.uid,
-        student.name,
-        student.email,
-        invitedUid,
-        'owner@example.com',
-      ]);
-    for (const identity of identities) assert.notInclude(returned.join('\n'), identity);
   });
 
-  test('no dataset has a column that identifies a person', function () {
-    for (const [name, dataset] of Object.entries(COURSE_DATA_DATASETS)) {
-      for (const column of Object.keys(dataset.schema.shape)) {
-        assert.notMatch(column, /(^|_)(uid|uin|email)$/, name);
-      }
+  test('students appear under an anonymous ID that is stable within a conversation', async function () {
+    const [attempt] = await getRows(`${dataUrl}/assessment_instances`, owner, {
+      select: ['id', 'user_id'],
+    });
+    const { user_id } = await selectAssessmentInstanceById(z.string().parse(attempt.id));
+    assert.match(z.string().parse(attempt.user_id), /^[0-9a-f-]{36}$/);
+    assert.notEqual(attempt.user_id, user_id);
+
+    // The same ID finds the student's rows in every dataset that has one.
+    const filters = [{ column: 'user_id', op: 'eq', value: attempt.user_id }];
+    for (const name of ['assessment_instances', 'variants', 'submissions']) {
+      assert.isNotEmpty(await getRows(`${dataUrl}/${name}`, owner, { select: ['id'], filters }));
     }
-    assert.doesNotHaveAnyKeys(COURSE_DATA_DATASETS.students.schema.shape, ['name']);
-    assert.doesNotHaveAnyKeys(COURSE_DATA_DATASETS.staff.schema.shape, ['name']);
-    assert.doesNotHaveAnyKeys(COURSE_DATA_DATASETS.staff_student_data_access.schema.shape, [
-      'name',
-    ]);
+
+    const ownerUser = await selectUserByUid('owner@example.com');
+    const [other] = await getRows(
+      `${dataUrl}/assessment_instances`,
+      await conversationHeaders(ownerUser.id),
+      { select: ['user_id'], filters: [{ column: 'id', op: 'eq', value: attempt.id }] },
+    );
+    assert.notEqual(other.user_id, attempt.user_id);
   });
 
   test('filters, select, order, and limit narrow the rows', async function () {

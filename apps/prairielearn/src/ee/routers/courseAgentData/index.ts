@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
@@ -8,6 +9,8 @@ import { z } from 'zod';
 import { HttpStatusError } from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
 
+import { config } from '../../../lib/config.js';
+import { getActiveKey } from '../../../lib/key-ring.js';
 import { typedAsyncHandler } from '../../../lib/res-locals.js';
 import { courseAgentEnabled } from '../../lib/course-agent/access.js';
 
@@ -20,6 +23,16 @@ const router = Router({ mergeParams: true });
 const RowSchema = z.custom<Record<string, unknown>>();
 
 const SCHEMA = courseDataSchema();
+
+/**
+ * The key datasets.sql hashes with a user ID to anonymize it. A new key per conversation keeps the
+ * course agent from linking students across conversations; PrairieLearn can recompute it.
+ */
+function userPseudonymKey(conversationId: string) {
+  return createHmac('sha256', getActiveKey(config.secretKey))
+    .update(`course-agent-user-pseudonym:${conversationId}`)
+    .digest('hex');
+}
 
 // Caps how long a request can hold a connection, including time spent streaming rows. Shorter than
 // the course agent's 120-second request timeout, so a slow query fails with a reason.
@@ -62,6 +75,11 @@ router.post(
 
     const { rawSqlQuery, params } = selectCourseDatasetRowsQuery(dataset.query, body.data);
     const timeout = AbortSignal.timeout(QUERY_TIMEOUT_MS);
+    if (dataset.anonymizesUsers) {
+      // authn already checked that the conversation is this user's, in this course.
+      const conversationId = z.string().parse(req.header('X-Course-Agent-Conversation'));
+      params.user_pseudonym_key = userPseudonymKey(conversationId);
+    }
     const cursor = await sqldb.queryCursor(
       rawSqlQuery,
       { ...params, course_id: res.locals.course.id },
