@@ -35,8 +35,8 @@ const ModeSchema = EnumModeSchema.exclude(['SEB']);
 // A JSON object from a jsonb column, such as a question's parameters.
 const JsonObjectSchema = z.record(z.string(), z.unknown());
 
-// As in contrib/dump-anonymize.mjs, each student's user ID is replaced by a UUID that is the same
-// in every dataset of one conversation.
+// Course data shows students as manual grading does with "Show student info" off. Each user ID
+// becomes a UUID that is the same in every dataset of one conversation.
 const UserPseudonymSchema = z.guid().nullable();
 
 function dataset<Shape extends Record<string, z.ZodType>>({
