@@ -10,6 +10,7 @@ import { type UIMessage, createUIMessageStreamResponse, parseJsonEventStream } f
 import { z } from 'zod';
 
 import {
+  AutoApproveResponseSchema,
   type BlockedReason,
   type ConversationLifecycle,
   type ConversationState,
@@ -19,7 +20,6 @@ import {
   type Review,
   type ReviewPart,
   type ReviewSnapshot,
-  ReviewSubmittedResponseSchema,
   type Usage,
   UsageDecisionSchema,
   type UsageReport,
@@ -102,7 +102,7 @@ const MAX_FLUSH_RETRY_SECONDS = 60 * 60;
 // within one decision.
 const MAX_PROVIDER_REQUESTS = 4;
 // Auto-approving a review fetches its snapshot and starts the save before PrairieLearn answers.
-const REVIEW_REPORT_TIMEOUT_MS = 30_000;
+const AUTO_APPROVE_TIMEOUT_MS = 30_000;
 
 const OPENAI_API = 'https://api.openai.com';
 
@@ -707,20 +707,20 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /**
-   * Reports a new review to PrairieLearn, which approves it for the instructor if they chose
+   * Asks PrairieLearn to auto-approve a new review, which it does if the instructor chose
    * auto-approve, and returns whether it did. Otherwise the review waits for the instructor.
    */
-  private async reportReview(reviewId: string) {
+  private async requestAutoApproval(reviewId: string) {
     try {
       const response = await this.postPlWebserver(
-        `conversations/${this.name}/reviews`,
-        { reviewId },
-        REVIEW_REPORT_TIMEOUT_MS,
+        `conversations/${this.name}/reviews/${reviewId}/auto-approve`,
+        {},
+        AUTO_APPROVE_TIMEOUT_MS,
       );
       if (!response.ok) throw new Error(`PrairieLearn answered ${response.status}`);
-      return ReviewSubmittedResponseSchema.parse(await response.json()).autoApproved;
+      return AutoApproveResponseSchema.parse(await response.json()).approved;
     } catch (error) {
-      logEvent('review_report_failed', {
+      logEvent('auto_approve_request_failed', {
         conversationId: this.name,
         reviewId,
         error: String(error),
@@ -1397,7 +1397,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         waitsForResume: false,
       },
     });
-    const autoApproved = await this.reportReview(id);
+    const autoApproved = await this.requestAutoApproval(id);
     // Chat history shows the review by ID; its contents and outcome stay out of history. If the
     // turn ended meanwhile, the browser shows the conversation's pending review without this part.
     this.native?.emit({

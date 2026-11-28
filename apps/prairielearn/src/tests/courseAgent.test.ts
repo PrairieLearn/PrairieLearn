@@ -342,21 +342,21 @@ describe('Course agent access and conversation privacy', () => {
     expect(serviceRequests).toEqual([]);
   });
 
-  test("answers a review report from the agent service with the conversation's mode", async () => {
+  test("answers an auto-approval request from the agent service with the conversation's mode", async () => {
     const conversation = await createConversation(owner);
-    const reportReview = (token = 'test-token') =>
+    const requestAutoApproval = (token = 'test-token') =>
       fetch(
-        `${siteUrl}/pl/api/course-agent/conversations/${conversation.agent_conversation_id}/reviews`,
+        `${siteUrl}/pl/api/course-agent/conversations/${conversation.agent_conversation_id}/reviews/${crypto.randomUUID()}/auto-approve`,
         {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reviewId: crypto.randomUUID() }),
+          body: '{}',
         },
       );
-    expect((await reportReview('wrong')).status).toBe(401);
-    const response = await reportReview();
+    expect((await requestAutoApproval('wrong')).status).toBe(401);
+    const response = await requestAutoApproval();
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ autoApproved: false });
+    expect(await response.json()).toEqual({ approved: false });
     expect(serviceRequests).toEqual([]);
   });
 

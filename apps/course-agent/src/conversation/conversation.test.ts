@@ -184,7 +184,7 @@ function modelResponse(inputTokens = 10_000, outputTokens = 2_000) {
   return Response.json({ usage: { input_tokens: inputTokens, output_tokens: outputTokens } });
 }
 
-/** Route PrairieLearn usage and review reports, and provider requests, to handlers. */
+/** Route PrairieLearn usage reports, auto-approval requests, and provider requests, to handlers. */
 function stubFetch(handlers: {
   usage: () => Promise<Response>;
   review?: () => Promise<Response>;
@@ -192,8 +192,8 @@ function stubFetch(handlers: {
 }) {
   const fetch = vi.fn(async (url: string | URL, options: RequestInit) => {
     if (String(url).endsWith('/usage')) return await handlers.usage();
-    if (String(url).endsWith('/reviews')) {
-      return await (handlers.review ?? (async () => Response.json({ autoApproved: false })))();
+    if (String(url).endsWith('/auto-approve')) {
+      return await (handlers.review ?? (async () => Response.json({ approved: false })))();
     }
     return await (handlers.model ?? (async () => modelResponse()))(options);
   });
@@ -496,28 +496,27 @@ it('reports every review to PrairieLearn and marks it auto-approved only when Pr
       arguments: {},
     });
     const part = emit.mock.calls.map(([chunk]) => chunk).find((c) => c.type === 'data-review');
-    const reports = fetch.mock.calls.filter(([url]) => String(url).endsWith('/reviews'));
+    const reports = fetch.mock.calls.filter(([url]) => String(url).endsWith('/auto-approve'));
     return { reply, part, reports, reviewId: conversation.state.reviewId! };
   };
 
-  const approved = await submitReview(async () => Response.json({ autoApproved: true }));
+  const approved = await submitReview(async () => Response.json({ approved: true }));
   expect(approved.reports).toEqual([
     [
-      new URL('https://pl.test/pl/api/course-agent/conversations/test-conversation/reviews'),
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({ reviewId: approved.reviewId }),
-      }),
+      new URL(
+        `https://pl.test/pl/api/course-agent/conversations/test-conversation/reviews/${approved.reviewId}/auto-approve`,
+      ),
+      expect.objectContaining({ method: 'POST', body: '{}' }),
     ],
   ]);
   expect(approved.part).toHaveProperty('data', { reviewId: approved.reviewId, autoApproved: true });
 
-  const asked = await submitReview(async () => Response.json({ autoApproved: false }));
+  const asked = await submitReview(async () => Response.json({ approved: false }));
   expect(asked.reports).toHaveLength(1);
   expect(asked.part).toHaveProperty('data', { reviewId: asked.reviewId });
   expect(asked.reply).toEqual(approved.reply);
 
-  // A failed report leaves the review waiting for the instructor.
+  // A failed request leaves the review waiting for the instructor.
   const failed = await submitReview(async () => new Response(null, { status: 500 }));
   expect(failed.part).toHaveProperty('data', { reviewId: failed.reviewId });
   expect(failed.reply).toEqual(approved.reply);

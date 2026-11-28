@@ -10,11 +10,11 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import {
+  type AutoApproveResponse,
   type RequestChangesResult,
   RequestChangesResultSchema,
   type Review,
   type ReviewSnapshot,
-  type ReviewSubmittedResponse,
 } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import { logger } from '@prairielearn/logger';
@@ -270,17 +270,17 @@ export async function postReviewDecision({
 }
 
 /**
- * Handles the agent service's report of a review the agent just submitted. If the conversation
- * auto-approves, and its owner can still use the course agent in the course, the review is
- * approved as theirs, with the same checks and saving as when they click "Approve once".
+ * Answers the agent service's request to auto-approve a review the agent just submitted. If the
+ * conversation auto-approves, and its owner can still use the course agent in the course, the
+ * review is approved as theirs, with the same checks and saving as when they click "Approve once".
  */
-export async function handleSubmittedReview(
+export async function autoApproveReview(
   agentConversationId: string,
   reviewId: string,
-): Promise<ReviewSubmittedResponse> {
+): Promise<AutoApproveResponse> {
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentConversationId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
-  if (conversation.approval_mode !== 'always_approve') return { autoApproved: false };
+  if (conversation.approval_mode !== 'always_approve') return { approved: false };
   const user = await selectUserById(conversation.user_id);
   const { authzData, course, institution } = await constructCourseOrInstanceContext({
     user,
@@ -304,7 +304,7 @@ export async function handleSubmittedReview(
       },
     }))
   ) {
-    return { autoApproved: false };
+    return { approved: false };
   }
   await postReviewDecision({
     course,
@@ -317,7 +317,7 @@ export async function handleSubmittedReview(
     reviewId,
     decision: 'approved',
   });
-  return { autoApproved: true };
+  return { approved: true };
 }
 
 async function applyChanges(

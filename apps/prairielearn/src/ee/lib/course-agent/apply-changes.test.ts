@@ -31,10 +31,10 @@ import {
 } from '../../models/course-agent-review.js';
 
 import {
+  autoApproveReview,
   deliverUndeliveredReviewResults,
   getReview,
   getReviewJobResult,
-  handleSubmittedReview,
   postReviewDecision,
   resumeConversation,
 } from './apply-changes.js';
@@ -236,9 +236,9 @@ it('approves a submitted review as the owner only on auto-approve, while they ca
         courseAgentServiceToken: ['token'],
         features: { 'course-agent': true },
       },
-      () => handleSubmittedReview(conversation.agent_conversation_id, review.id),
+      () => autoApproveReview(conversation.agent_conversation_id, review.id),
     );
-  await expect(report()).resolves.toEqual({ autoApproved: false });
+  await expect(report()).resolves.toEqual({ approved: false });
 
   conversation = await updateCourseAgentConversationApprovalMode({
     conversation,
@@ -250,7 +250,7 @@ it('approves a submitted review as the owner only on auto-approve, while they ca
     course_role: 'Editor',
     authn_user_id: '1',
   });
-  await expect(report()).resolves.toEqual({ autoApproved: false });
+  await expect(report()).resolves.toEqual({ approved: false });
   expect(await storedReview()).toBeNull();
 
   await updateCoursePermissionsRole({
@@ -259,7 +259,7 @@ it('approves a submitted review as the owner only on auto-approve, while they ca
     course_role: 'Owner',
     authn_user_id: '1',
   });
-  await expect(report()).resolves.toEqual({ autoApproved: true });
+  await expect(report()).resolves.toEqual({ approved: true });
   await vi.waitFor(async () => expect((await storedReview())?.result_delivered_at).toBeTruthy());
   expect(FileUploadEditor).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({

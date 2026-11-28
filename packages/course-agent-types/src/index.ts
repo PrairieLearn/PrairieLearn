@@ -343,15 +343,10 @@ export const ReviewPartSchema = z.object({
 
 export type ReviewPart = z.infer<typeof ReviewPartSchema>;
 
-/** The Worker reports each review the agent submits to PrairieLearn. */
-export const ReviewSubmittedReportSchema = z.strictObject({ reviewId: z.uuid() });
+/** Whether PrairieLearn approved a review for its owner because the conversation auto-approves. */
+export const AutoApproveResponseSchema = z.strictObject({ approved: z.boolean() });
 
-export type ReviewSubmittedReport = z.infer<typeof ReviewSubmittedReportSchema>;
-
-/** Whether PrairieLearn approved the review for its owner because the conversation auto-approves. */
-export const ReviewSubmittedResponseSchema = z.strictObject({ autoApproved: z.boolean() });
-
-export type ReviewSubmittedResponse = z.infer<typeof ReviewSubmittedResponseSchema>;
+export type AutoApproveResponse = z.infer<typeof AutoApproveResponseSchema>;
 
 /**
  * Input the agent requested from staff with Codex's `request_user_input_async`, in a

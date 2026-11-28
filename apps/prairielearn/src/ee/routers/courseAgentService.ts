@@ -3,13 +3,13 @@ import { timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { ReviewSubmittedReportSchema, UsageReportSchema } from '@prairielearn/course-agent-types';
+import { UsageReportSchema } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import { parseRequest } from '@prairielearn/zod';
 
 import { config } from '../../lib/config.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
-import { handleSubmittedReview } from '../lib/course-agent/apply-changes.js';
+import { autoApproveReview } from '../lib/course-agent/apply-changes.js';
 import { recordCourseAgentUsageReport } from '../lib/course-agent/usage.js';
 
 /** Requests from the course agent service, which authenticates with its service token. */
@@ -41,17 +41,17 @@ router.post(
   }),
 );
 
-const ReviewRequestSchemas = {
-  params: z.strictObject({ agentId: z.uuid() }),
+const AutoApproveRequestSchemas = {
+  params: z.strictObject({ agentId: z.uuid(), reviewId: z.uuid() }),
   query: z.strictObject({}),
-  body: ReviewSubmittedReportSchema,
+  body: z.strictObject({}),
 };
 
 router.post(
-  '/conversations/:agentId/reviews',
+  '/conversations/:agentId/reviews/:reviewId/auto-approve',
   typedAsyncHandler<'plain'>(async (req, res) => {
-    const { params, body } = parseRequest(req, ReviewRequestSchemas);
-    res.json(await handleSubmittedReview(params.agentId, body.reviewId));
+    const { params } = parseRequest(req, AutoApproveRequestSchemas);
+    res.json(await autoApproveReview(params.agentId, params.reviewId));
   }),
 );
 
