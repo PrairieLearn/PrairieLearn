@@ -145,7 +145,7 @@
   scrollbar-color: rgba(var(--bs-emphasis-color-rgb), 0.35) transparent;
 }
 
-/* Touch screens hide the scrollbar, so fade the edge that has more table past it. */
+/* Scrollbars are often hidden until scrolling, so fade the edge that has more table past it. */
 @property --course-agent-table-fade-start {
   syntax: '<length>';
   inherits: false;
@@ -170,21 +170,19 @@
   }
 }
 
-@media (pointer: coarse), (hover: none) {
-  @supports (animation-timeline: scroll()) {
-    .course-agent-panel .markdown-body .table-responsive {
-      animation:
-        course-agent-table-fade-start linear both,
-        course-agent-table-fade-end linear both;
-      animation-timeline: scroll(self inline);
-      mask-image: linear-gradient(
-        to right,
-        transparent,
-        #000 var(--course-agent-table-fade-start),
-        #000 calc(100% - var(--course-agent-table-fade-end)),
-        transparent
-      );
-    }
+@supports (animation-timeline: scroll()) {
+  .course-agent-panel .markdown-body .table-responsive {
+    animation:
+      course-agent-table-fade-start linear both,
+      course-agent-table-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 var(--course-agent-table-fade-start),
+      #000 calc(100% - var(--course-agent-table-fade-end)),
+      transparent
+    );
   }
 }
 
