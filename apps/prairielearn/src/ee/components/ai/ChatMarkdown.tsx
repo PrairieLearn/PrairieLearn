@@ -40,8 +40,10 @@ const PLAIN_TAGS = [
   'strong',
 ] as const;
 
-// Table cells keep words whole, so paths and IDs get a line break opportunity
-// after each slash.
+// Lets a path in inline code wrap after each slash. Table cells keep words
+// whole, so without this `Cs101IntroToPython/hw02BooleanVariables` would stay on
+// one line and stretch its column; with it, the path wraps as
+// `Cs101IntroToPython/` and `hw02BooleanVariables`.
 function breakAfterSlashes(children: ReactNode) {
   if (typeof children !== 'string') return children;
   let offset = 0;
