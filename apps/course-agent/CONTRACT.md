@@ -10,7 +10,7 @@ This document describes implementation invariants for maintainers. For configura
 
 The conversation's private `conversation` storage record is authoritative. It contains lifecycle, course source/model configuration, sandbox and native thread IDs, the latest committed checkpoint reference, the current deadline, and the review whose result the agent has not yet received. Updates synchronously save a replacement record before publishing status, `deadlineAt` (an ISO timestamp or `null`), and the review ID to browsers through SDK state. SDK public state is a projection, republished on wake; it is not a second source of lifecycle decisions. Chat history displays reviews but holds none of their state.
 
-Each review fact has one owner. The DO owns the snapshot and whether the agent has received the result. PrairieLearn's `course_agent_reviews` table owns the decision, the editor job, and the result. The Codex thread is a cache of the conversation that the DO can resume, not a record the DO reconciles against.
+Each review fact has one owner. The DO owns what was asked (a file snapshot or a read of course data) and whether the agent has received the result. PrairieLearn's `course_agent_reviews` table owns the decision, the editor job, and the result. The Codex thread is a cache of the conversation that the DO can resume, not a record the DO reconciles against.
 
 Active execution handles and SDK completion promises exist only in memory. An unfinished turn cannot be reconstructed from those handles after a restart. Stable wake states are `offline`, `waiting_for_user`, and `blocked`; interrupted operations become blocked without resubmitting the prompt.
 
@@ -55,7 +55,7 @@ Resume directly awaits recovery and rejects overlapping recovery or unfinished e
 
 The first execution in a sandbox starts Codex app-server under the dedicated agent user with an authenticated WebSocket listener. The Conversation DO connects through the private CourseSandbox binding. The sandbox forwards the upgrade to the container port, injecting a fresh per-runner capability token; the runner receives only its SHA-256 hash. The public Worker does not route requests to this endpoint. Tokens remain outside the checkpoint directory and are discarded with the runner.
 
-JSON-RPC messages preserve Codex's wire format, with one object per WebSocket text message. A small transport adapter validates envelopes and adds/removes the version field expected by `vscode-jsonrpc`. The library owns request correlation and notification/server-request dispatch; there is no PL-owned RPC dispatcher. Outgoing requests are checked against types generated from the pinned runtime. Incoming replies and subscribed notifications use Zod schemas for the fields the adapter consumes; additional data is ignored. Initialization and interrupt acknowledgments require only a JSON object. The chat adapter subscribes only to the text, reasoning, and completion events it needs. The experimental protocol also registers a validated `item/tool/call` handler for the Worker's dynamic tools: `request_changes`, which answers as soon as the snapshot is saved, and `offer_page`, which answers once PrairieLearn resolves the page or with an error the model can act on, and the course data tools `list_course_datasets` and `get_course_data`, which answer with PrairieLearn's reply or an error the model can act on. No native request waits on a person: Codex keeps pending tool calls only in memory and cancels them when a turn or process ends.
+JSON-RPC messages preserve Codex's wire format, with one object per WebSocket text message. A small transport adapter validates envelopes and adds/removes the version field expected by `vscode-jsonrpc`. The library owns request correlation and notification/server-request dispatch; there is no PL-owned RPC dispatcher. Outgoing requests are checked against types generated from the pinned runtime. Incoming replies and subscribed notifications use Zod schemas for the fields the adapter consumes; additional data is ignored. Initialization and interrupt acknowledgments require only a JSON object. The chat adapter subscribes only to the text, reasoning, and completion events it needs. The experimental protocol also registers a validated `item/tool/call` handler for the Worker's dynamic tools: `request_changes`, which answers as soon as the snapshot is saved, and `offer_page`, which answers once PrairieLearn resolves the page or with an error the model can act on, and the course data tools `list_course_datasets` and `get_course_data`, which answer with PrairieLearn's reply or an error the model can act on; a read the instructor must approve answers at once that it is waiting. No native request waits on a person: Codex keeps pending tool calls only in memory and cancels them when a turn or process ends.
 
 A malformed message or invalid consumed field in a reply or subscribed notification fails the connection and rejects pending requests. Unsupported server requests receive an error; unknown notifications and late responses are ignored. Timeouts and disconnects do not retry a potentially accepted command. An interrupt response acknowledges the request; terminal confirmation and process cleanup are still required before admitting another execution after Stop. Normal turn completion retains the connection. A new connection after DO recovery replaces any orphaned runner before resuming its saved native thread.
 
@@ -89,31 +89,121 @@ PrairieLearn sends a page catalog (`PageCatalogSchema`) when it creates a conver
 
 ## Reviews
 
-A review is a snapshot of the agent's edits that an instructor approves or denies in PrairieLearn, with the outcome delivered back to the agent in a later turn. Each fact has one owner:
+A review is a request from the agent that an instructor approves or denies in PrairieLearn, with the outcome delivered back to the agent in a later turn. Each review has a kind:
+
+| Kind          | The agent calls   | What is asked                        | Who acts on an approval                            | Result                     |
+| ------------- | ----------------- | ------------------------------------ | -------------------------------------------------- | -------------------------- |
+| `changes`     | `request_changes` | A snapshot of the agent's file edits | PrairieLearn saves and syncs them in an editor job | How the save and sync went |
+| `data_access` | `get_course_data` | One read of one course dataset       | The DO downloads the rows into the sandbox         | The decision only          |
+
+Everything else is shared: the single slot, the decision row, sending and delivering the result, denial by message, and the approval mode. On the wire and in saved records, a review or result with no `kind` is a `changes` one, as before kinds existed.
+
+Each fact has one owner:
 
 | Fact                                               | Owner                                       | Held in                                                                                  |
 | -------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Review ID, snapshot (paths, base commit, contents) | Conversation DO                             | Private record; file contents in separate durable entries                                |
+| Review ID and what was asked                       | Conversation DO                             | Private record; file contents in separate durable entries                                |
 | Whether the agent has received the result          | Conversation DO                             | Private record (`review` is dropped once Codex accepts the delivery turn)                |
+| Approval mode                                      | PrairieLearn                                | `course_agent_conversations.approval_mode`                                               |
 | Decision, editor job, result, delivery bookkeeping | PrairieLearn                                | `course_agent_reviews`                                                                   |
 | Diff shown to the instructor                       | PrairieLearn, computed on request           | Saved contents plus immutable Git objects in the course checkout; never the live sandbox |
+| What a read would cover, as the instructor sees it | PrairieLearn, computed on request           | The dataset registry, applied to the request from the DO or, once decided, from the row  |
 | Where each delivery turn began in chat history     | Conversation DO, written once Codex accepts | A `data-turn` part with a one-line summary, used only to catch up a restored thread      |
 
-Chat history shows a review as a `data-review` part containing only its ID; the card loads everything else from PrairieLearn, so history is never rewritten to record a decision or result.
+Chat history shows a review as a `data-review` part containing only its ID and kind; the card loads everything else from PrairieLearn, so history is never rewritten to record a decision or result.
 
-### Capture
+### Data models
+
+The DO's private record holds at most one review, in `review`:
+
+| Field            | Meaning                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------- |
+| `id`             | Generated by the DO when the agent asks                                                           |
+| `kind`           | `data_access`, or absent or `changes` for file changes                                            |
+| `snapshot`       | `changes` only: the changed paths and base commit. Contents are in `review-file:<id>:<n>` entries |
+| `request`        | `data_access` only: the dataset and query, exactly as the delivery turn will read it              |
+| `result`         | PrairieLearn's result once it arrives; `null` until then                                          |
+| `waitsForResume` | A delivery turn ended before the agent had the result, so only Resume retries it                  |
+
+Beside it, `deniedByMessage` and `deniedKind` name a review the instructor denied by sending a message, until that message's turn is accepted.
+
+PrairieLearn's `course_agent_reviews` has one row per decided review and none while a review is pending:
+
+| Column                                                                     | Meaning                                                                                                                                                                     |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `course_agent_conversation_id`, `agent_review_id`                          | Unique together; the first insert is the decision                                                                                                                           |
+| `kind`                                                                     | `changes` or `data_access`                                                                                                                                                  |
+| `request`                                                                  | `data_access` only: the read that was asked for. The course data route checks an approved read against it, and the card is drawn from it once the DO has dropped the review |
+| `decision`                                                                 | `approved` or `denied`                                                                                                                                                      |
+| `job_sequence_id`                                                          | The editor job of an approved `changes` review                                                                                                                              |
+| `result`                                                                   | What the agent is told; written once                                                                                                                                        |
+| `result_delivered_at`, `delivery_expired_at`, `stuck_delivery_reported_at` | Delivery bookkeeping, described under Results                                                                                                                               |
+
+### States
+
+```mermaid
+stateDiagram-v2
+  [*] --> Pending: the agent asks, and the DO fills the slot
+  Pending --> Decided: the instructor decides, or PrairieLearn auto-approves
+  Decided --> ResultRecorded: the result is written once
+  ResultRecorded --> ResultHeld: the DO acknowledges the outcome
+  ResultHeld --> Settled: Codex accepts the delivery turn
+  Pending --> DeniedByMessage: the instructor sends a message instead
+  DeniedByMessage --> Settled: that message's turn is accepted
+  ResultHeld --> WaitsForResume: the delivery turn stopped or failed
+  WaitsForResume --> ResultHeld: Resume
+  Settled --> [*]
+```
+
+A pending review exists only in the DO. A decided one has its row; for `changes` the result follows when the editor job ends, and for `data_access` it is written with the decision. Settling empties the slot; the row stays.
+
+### Capturing file changes
 
 `request_changes({})` is a native dynamic tool handled by the DO. `CourseSandbox.captureReview()` uses Git to find tracked changes against the base commit and untracked files, then reads them through the sandbox SDK; agent tools are not paused, so concurrent writes may produce a mixed snapshot, and approval saves the captured bytes regardless of later edits. The tool returns as soon as the snapshot is saved, telling the agent the decision arrives in a later message, and the turn continues. Only one review may await its result: another call, a call with no changes, or one whose turn stopped or failed during capture returns an error and records nothing. See [Reviewing course edits](README.md#review-limits) for supported file types and size limits.
 
 ### Approval mode
 
-PrairieLearn owns the approval mode; the Worker does not know it exists. Each conversation has its own mode in `course_agent_conversations.approval_mode`: `approval_required` (the default), where the instructor decides each review, or `always_approve`, where PrairieLearn approves it for them. A new conversation starts in the mode the browser shows, which is the last mode the user picked in that course (`course_agent_user_settings`). Changing the mode is a Postgres write and applies to the next review.
+PrairieLearn owns the approval mode; the Worker does not know it exists. One mode covers every kind of review. Each conversation has its own mode in `course_agent_conversations.approval_mode`: `approval_required` (the default), where the instructor decides each review, or `always_approve`, where PrairieLearn approves it for them. A new conversation starts in the mode the browser shows, which is the last mode the user picked in that course (`course_agent_user_settings`). Changing the mode is a Postgres write and applies to the next review.
 
-After recording a review, the DO requests auto-approval from PrairieLearn through the service-authenticated `POST /pl/api/course-agent/conversations/:id/reviews/:reviewId/request-auto-approval` endpoint, in both modes, and waits up to 30 seconds for `{ approved }`. Under `approval_required` PrairieLearn answers `false` at once. Under `always_approve` it checks that the conversation's owner can still use the course agent in the course, then records the approval as theirs through the same decision path, with the same checks, as the "Approve once" button, fetching the snapshot from the DO as that path does, and answers `true`. The DO then emits the review's `data-review` part, with `autoApproved: true` only when PrairieLearn answered `true`; the browser shows that review as one line instead of a review card. A failed, refused, or timed-out request counts as not approved, so the review waits for the instructor as usual; if PrairieLearn approved it but the DO stopped waiting first, the card loads it as already decided. The agent gets the same `request_changes` result in both modes and receives the outcome later, like any other.
+After recording a `changes` review, the DO requests auto-approval from PrairieLearn through the service-authenticated `POST /pl/api/course-agent/conversations/:id/reviews/:reviewId/request-auto-approval` endpoint, in both modes, and waits up to 30 seconds for `{ approved }`. Under `approval_required` PrairieLearn answers `false` at once. Under `always_approve` it checks that the conversation's owner can still use the course agent in the course, then records the approval as theirs through the same decision path, with the same checks, as the "Approve once" button, fetching the snapshot from the DO as that path does, and answers `true`. The DO then emits the review's `data-review` part, with `autoApproved: true` only when PrairieLearn answered `true`; the browser shows that review as one line instead of a review card. A failed, refused, or timed-out request counts as not approved, so the review waits for the instructor as usual; if PrairieLearn approved it but the DO stopped waiting first, the card loads it as already decided. The agent gets the same `request_changes` result in both modes and receives the outcome later, like any other.
+
+### Course data reads
+
+`get_course_data` asks PrairieLearn for the rows, and the course data route answers by the conversation's mode. Under `always_approve` it returns the rows, and no review exists. Otherwise it returns `403` with `approvalRequired: true`, after checking the request as it would for a read, so a request it would refuse never reaches the instructor. The DO then fills the slot with a `data_access` review holding the request, downloads nothing, and tells the agent to end its turn. A second request while one waits is refused. `list_course_datasets` holds no course data and never asks.
+
+```mermaid
+sequenceDiagram
+  participant A as Agent
+  participant DO as Conversation DO
+  participant PL as PrairieLearn
+  participant B as Browser
+  A->>DO: get_course_data(request)
+  DO->>PL: POST course_agent/data/:dataset
+  PL-->>DO: 403 approvalRequired
+  Note over DO: slot = { id, kind: data_access, request }
+  DO-->>A: waiting for the instructor
+  B->>PL: getReview
+  PL->>DO: GET reviews/:id
+  PL-->>B: what would be read
+  B->>PL: postReviewDecision(approved)
+  Note over PL: row with kind, request, decision, result
+  PL->>DO: POST reviews/:id/outcome
+  Note over DO: delivery turn
+  DO->>PL: POST course_agent/data/:dataset, X-Course-Agent-Review: id
+  Note over PL: the row is approved and its request equals this one
+  PL-->>DO: rows
+  DO->>A: approved, with the file's path
+```
+
+The card says which dataset and which rows, built by PrairieLearn from its dataset registry; it never shows the rows. A decision records the request on the row with a result of `{ kind: "data_access", decision }`, and no job.
+
+The delivery turn of an approval makes the read from the request the DO stored, naming the review in `X-Course-Agent-Review`. The course data route serves it only if `course_agent_reviews` has that review for this conversation, approved, with an equal request, so an approval cannot cover a different or wider read. The agent is then told where the file is. If the read fails, the agent is told that nothing was read; asking again shows a new card. PrairieLearn does not count uses of an approval: the DO reads only while delivering that review and drops the review once the agent has the result, and a delivery that is retried reads again.
+
+Deploy the Worker before a PrairieLearn that answers `approvalRequired`; an older Worker reports it to the agent as a failed read.
 
 ### Decision and saving
 
-The authenticated, CSRF-protected decision endpoint checks course edit permission and conversation ownership, then that the DO still has the review and that the course source, repository, and branch match the snapshot. The unique review key makes the first decision win; a repeated decision must match it. An approval prepares its editor job before recording the decision with the job's ID, so a losing concurrent approval stops its job before it runs. A denial records its result directly. A decision does not wait for the agent's turn to end. Diff failures keep the review pending with Deny available and Approve disabled.
+The authenticated, CSRF-protected decision endpoint checks course edit permission and conversation ownership, then that the DO still has the review and that the course source, repository, and branch match the snapshot. The unique review key makes the first decision win; a repeated decision must match it. An approval of file changes prepares its editor job before recording the decision with the job's ID, so a losing concurrent approval stops its job before it runs. A denial, and either decision on a read of course data, records its result directly. A decision does not wait for the agent's turn to end. Diff failures keep the review pending with Deny available and Approve disabled.
 
 Approved files go through `MultiEditor` (upload and delete editors) and `Editor.executeWithServerJob()`, so saving uses the file editor's course lock, path validation, Git attributes and filters, and sync. With Git editing, a pre-write hook under the course lock checks every affected file against its reviewed original, including expected absence for new files, fetching and resetting to the remote branch first when the checkout lacks the reviewed base; push retries repeat the check after resetting to the fetched branch. A conflict rejects the whole proposal before any file is written. Unrelated upstream changes do not conflict.
 
@@ -123,7 +213,7 @@ Invariants:
 
 - A result is recorded on the review row once, from the finished job (save and sync flags, conflict paths, and the last 16,000 characters of the log) or from the denial, before it is sent. A stopped job maps from the flags it recorded, like a failed one. A job that the abandoned-job sweeper ended never persisted its flags, so its result is `unknown`: the files may or may not have been saved, and the agent is told to check.
 - PrairieLearn sends the result as the POST body of the review's `outcome` endpoint and marks it delivered when the DO acknowledges it. Sending is retried by a cron sweep every minute and by Resume; if PrairieLearn stopped before recording an approval's result, the sweep rebuilds it from the finished job. The sweep stops at the first unreachable response, reports a result that has stayed undelivered for an hour to Sentry once, and after a week retires the result from the sweep with a log entry; Resume still sends a retired result. The Worker never asks PrairieLearn for a result.
-- The DO accepts a result keyed by review ID. A repeated identical result is acknowledged again, as is one for a review ID the DO does not hold: either the agent already received it or the ID was never valid, and PrairieLearn only sends IDs it read from the DO. A different result for the review the DO holds is refused with 409, which PrairieLearn treats as final.
+- The DO accepts a result keyed by review ID. A repeated identical result is acknowledged again, as is one for a review ID the DO does not hold: either the agent already received it or the ID was never valid, and PrairieLearn only sends IDs it read from the DO. A different result for the review the DO holds, or one of another kind, is refused with 409, which PrairieLearn treats as final.
 
 ### Delivery to the agent
 
@@ -134,6 +224,24 @@ Invariants:
 - The turn carries `clientUserMessageId = review:<id>`. If an earlier attempt's acceptance was lost, the thread's latest user message already has that ID and the input is not submitted again. A thread started for the delivery turn cannot contain an earlier attempt and is not checked, because Codex cannot list a thread's history before its first message.
 - Once Codex accepts the turn (or reports the earlier acceptance), the DO writes the `data-turn` marker and drops the snapshot, so new messages are admitted, including a fresh review in the same turn. A delivery that fails before acceptance leaves no marker.
 - A delivery turn that ends before acceptance, because it failed or was stopped, marks the result as waiting for Resume; a wake, turn end, or automatic recovery does not repeat it. Explicit Resume clears that mark. A failure blocks the conversation, and its banner offers Resume; after Stop, the review card offers it.
+
+### What stops things from happening twice
+
+Each mechanism keys on the review ID or the slot, never on what was asked, so it holds for every kind.
+
+| Risk                                                              | Mechanism                                                                                                                               |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Two reviews waiting at once                                       | The DO has one slot. A request is refused while it is filled, and the slot is checked again after any wait                              |
+| Two decisions, from two tabs or from auto-approval racing a click | The unique `(course_agent_conversation_id, agent_review_id)` key: the first insert wins, and a later decision must match it or gets 409 |
+| A losing approval saving files                                    | Its job is prepared before the insert and stopped when the insert loses                                                                 |
+| Two results for one review                                        | `result` is written only while it is null, so the save and the sweep can both try                                                       |
+| A result sent twice                                               | The DO acknowledges an equal result again and refuses a different one                                                                   |
+| A result never sent                                               | The sweep and Resume resend until the DO acknowledges                                                                                   |
+| Two delivery turns                                                | `deliverWaitingResult` claims the conversation before it waits on anything                                                              |
+| A result told to the agent twice                                  | The delivery turn's input is tagged `review:<id>` and is not submitted if the thread already has that tag                               |
+| A failing delivery repeating                                      | `waitsForResume`, cleared only by an explicit Resume                                                                                    |
+| A denial by message told twice                                    | `deniedByMessage` is cleared when that message's turn is accepted                                                                       |
+| An approved read covering another read                            | The course data route compares the read with the row's `request`                                                                        |
 
 ### Subsequent edits
 

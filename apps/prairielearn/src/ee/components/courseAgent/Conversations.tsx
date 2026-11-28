@@ -760,7 +760,9 @@ function Chat({
         disabled={!connected || !(readyToSend || replyDenies) || deny.isPending}
         placeholder={
           replyDenies
-            ? 'Explain what to change…'
+            ? review.data?.status !== 'unavailable' && review.data?.kind === 'data_access'
+              ? 'Say what to do instead…'
+              : 'Explain what to change…'
             : inputRequestOpen
               ? 'Reply to the agent, or ask something else…'
               : undefined
@@ -1075,19 +1077,19 @@ function Message({
   // before the marker of the turn that continues this message (a review result's delivery), or at
   // the end of the message.
   type Card =
-    | ({ kind: 'review' } & ReviewPart)
+    | { kind: 'review'; review: ReviewPart }
     | { kind: 'input'; key: string; request: InputRequestPart };
   const renderCard = (card: Card) =>
     card.kind === 'review' ? (
-      card.autoApproved ? (
-        <AutoApprovedChanges key={`review-${card.reviewId}`} />
+      card.review.autoApproved ? (
+        <AutoApprovedChanges key={`review-${card.review.reviewId}`} />
       ) : (
         // One key per review, so the card keeps its state when the marker arrives.
         <RequestChangesCard
-          key={`review-${card.reviewId}`}
+          key={`review-${card.review.reviewId}`}
           conversationId={conversationId}
-          reviewId={card.reviewId}
-          canResume={awaitingReviewId === card.reviewId}
+          reviewId={card.review.reviewId}
+          canResume={awaitingReviewId === card.review.reviewId}
           onApprovedOnce={onApprovedOnce}
           onAlwaysApprove={onAlwaysApprove}
         />
@@ -1134,10 +1136,10 @@ function Message({
     } else if (isReloadPart(part)) {
       rendered.push(<ReloadCard key={key} />);
     } else if (part.type === 'data-review') {
-      const { reviewId, autoApproved } = ReviewPartSchema.parse(part.data);
+      const review = ReviewPartSchema.parse(part.data);
       // An auto-approved review waits for no decision, so its line shows while the review loads.
-      if (autoApproved || reviewId !== hiddenReviewId) {
-        cards.push({ kind: 'review', reviewId, autoApproved });
+      if (review.autoApproved || review.reviewId !== hiddenReviewId) {
+        cards.push({ kind: 'review', review });
       }
     } else if (part.type === 'data-input-request') {
       const request = InputRequestPartSchema.safeParse(part.data).data;

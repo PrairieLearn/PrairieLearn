@@ -43,6 +43,7 @@ import {
   getCourseAgentReview,
   resumeCourseAgentConversation,
 } from './client.js';
+import { isDataAccessApproved } from './data-access.js';
 import { createReviewDiff } from './review-diff.js';
 
 // Other suites can load the real dependencies because Vitest disables module isolation.
@@ -83,7 +84,7 @@ let user: User;
 let conversation: CourseAgentConversation;
 let jobSequenceId: string;
 let sequence: JobSequenceWithTokens;
-let review: Review;
+let review: Extract<Review, { kind: 'changes' }>;
 
 beforeAll(async () => {
   await helperDb.before();
@@ -128,6 +129,7 @@ beforeEach(() => {
   // Each test uses a fresh review ID, so recorded decisions never collide.
   review = {
     id: crypto.randomUUID(),
+    kind: 'changes',
     snapshot: {
       type: 'github',
       repository: 'PrairieLearn/course',
@@ -214,6 +216,7 @@ it.each(modes)('saves an approved $type snapshot and delivers its result', async
       result,
     );
     expect(await getReview(course, conversation, review.id)).toEqual({
+      kind: 'changes',
       status: 'decided',
       result,
     });
@@ -272,6 +275,7 @@ it('denies an unreadable review without starting a save job', async () => {
   vi.mocked(createReviewDiff).mockRejectedValue(new HttpStatusError(400, 'Missing review base'));
   await withConfig({ fileEditorUseGit: true }, async () => {
     expect(await getReview(course, conversation, review.id)).toEqual({
+      kind: 'changes',
       status: 'pending',
       diff: { files: null, error: 'Missing review base' },
     });
@@ -289,6 +293,48 @@ it('denies an unreadable review without starting a save job', async () => {
   expect(prepareJob).not.toHaveBeenCalled();
 });
 
+it('records a decision on a read of course data with no save job, and approves only that read', async () => {
+  const request = {
+    dataset: 'submissions',
+    select: ['id', 'score'],
+    filters: [{ column: 'qid', op: 'eq' as const, value: 'addNumbers' }],
+  };
+  const id = crypto.randomUUID();
+  vi.mocked(getCourseAgentReview).mockResolvedValue({ id, kind: 'data_access', request });
+  const card = {
+    icon: 'file-earmark-text',
+    title: 'View submissions',
+    subtitle: 'Where question is addNumbers',
+  };
+  expect(await getReview(course, conversation, id)).toEqual({
+    kind: 'data_access',
+    status: 'pending',
+    card,
+  });
+  await expect(decide('approved', id)).resolves.toEqual({ decision: 'approved' });
+  const result = { kind: 'data_access', decision: 'approved' };
+  expect(deliverCourseAgentReviewResult).toHaveBeenCalledExactlyOnceWith(
+    conversation.agent_conversation_id,
+    id,
+    result,
+  );
+  expect(prepareJob).not.toHaveBeenCalled();
+  // The agent has its result, so the card is drawn from what PrairieLearn recorded.
+  vi.mocked(getCourseAgentReview).mockResolvedValue(null);
+  expect(await getReview(course, conversation, id)).toEqual({
+    kind: 'data_access',
+    status: 'decided',
+    card,
+    result,
+  });
+  const approved = (read: typeof request) =>
+    isDataAccessApproved({ conversation, reviewId: id, request: read });
+  expect(await approved(request)).toBe(true);
+  expect(await approved({ ...request, select: ['id', 'submitted_answer'] })).toBe(false);
+  expect(await approved({ ...request, filters: [] })).toBe(false);
+  await expect(decide('denied', id)).rejects.toThrow('already has a different decision');
+});
+
 it('delivers a denial sent by message before the message is sent', async () => {
   await expect(decide('denied', review.id, true)).resolves.toEqual({ decision: 'denied' });
   const result = {
@@ -302,7 +348,11 @@ it('delivers a denial sent by message before the message is sent', async () => {
     review.id,
     result,
   );
-  expect(await getReview(course, conversation, review.id)).toEqual({ status: 'decided', result });
+  expect(await getReview(course, conversation, review.id)).toEqual({
+    kind: 'changes',
+    status: 'decided',
+    result,
+  });
   await expect(decide('denied', review.id, true)).resolves.toEqual({ decision: 'denied' });
   expect(deliverCourseAgentReviewResult).toHaveBeenCalledOnce();
 });
@@ -412,6 +462,8 @@ it('rebuilds a result from a finished job when the saving process stopped', asyn
   await insertCourseAgentReview({
     course_agent_conversation_id: conversation.id,
     agent_review_id: review.id,
+    kind: 'changes',
+    request: null,
     decision: 'approved',
     job_sequence_id: sequence.id,
     result: null,

@@ -144,6 +144,10 @@ function fixture(saved = new Map<string, unknown>()) {
     checkpoint: vi.fn(async () => ({ id: 'checkpoint' })),
     destroy: vi.fn(),
     authorizeModel: vi.fn(async (_config: { executionId: string }) => {}),
+    writeCourseData: vi.fn(async (dataset: string, rows: ReadableStream<Uint8Array>) => {
+      await new Response(rows).text();
+      return `/workspace/session/course-data/${dataset}.jsonl`;
+    }),
     captureReview: vi.fn(async () => ({
       type: 'github',
       repository: 'PrairieLearn/course',
@@ -184,14 +188,21 @@ function modelResponse(inputTokens = 10_000, outputTokens = 2_000) {
   return Response.json({ usage: { input_tokens: inputTokens, output_tokens: outputTokens } });
 }
 
-/** Route PrairieLearn usage reports, auto-approval requests, and provider requests, to handlers. */
+/**
+ * Route PrairieLearn usage reports, auto-approval requests, course data reads, and provider
+ * requests, to handlers.
+ */
 function stubFetch(handlers: {
   usage: () => Promise<Response>;
   review?: () => Promise<Response>;
+  data?: (options: RequestInit) => Promise<Response>;
   model?: (options: RequestInit) => Promise<Response>;
 }) {
   const fetch = vi.fn(async (url: string | URL, options: RequestInit) => {
     if (String(url).endsWith('/usage')) return await handlers.usage();
+    if (handlers.data && String(url).includes('/course_agent/data/')) {
+      return await handlers.data(options);
+    }
     if (String(url).endsWith('/request-auto-approval')) {
       return await (handlers.review ?? (async () => Response.json({ approved: false })))();
     }
@@ -522,6 +533,55 @@ it('reports every review to PrairieLearn and marks it auto-approved only when Pr
   const failed = await submitReview(async () => new Response(null, { status: 500 }));
   expect(failed.part).toHaveProperty('data', { reviewId: failed.reviewId });
   expect(failed.reply).toEqual(approved.reply);
+});
+
+it('holds a read of course data for the instructor, then makes the approved read itself', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  // PrairieLearn serves the rows only once it has an approval for the read.
+  const { fetch } = stubFetch({
+    usage: async () => decision(),
+    data: async ({ headers }) =>
+      new Headers(headers).has('X-Course-Agent-Review')
+        ? new Response('{"id":"1"}\n')
+        : Response.json({ message: 'Needs approval', approvalRequired: true }, { status: 403 }),
+  });
+  const { saved } = fixture();
+  saved.set('conversation', {
+    ...(saved.get('conversation') as object),
+    courseContext: { courseId: '1', courseTitle: 'Course', courseShortName: 'C 1' },
+  });
+  const { conversation, sandbox, finish } = await runningConversation(saved);
+  const request = { dataset: 'submissions', select: ['id'] };
+  const read = () => conversation['getCourseData'](request);
+
+  expect(await read()).toMatchObject({ success: true });
+  expect(sandbox.writeCourseData).not.toHaveBeenCalled();
+  const reviewId = conversation.state.reviewId!;
+  expect(emit.mock.calls.map(([chunk]) => chunk).find((c) => c.type === 'data-review')).toEqual({
+    type: 'data-review',
+    id: reviewId,
+    data: { reviewId, kind: 'data_access' },
+  });
+  expect(conversation.getReview(reviewId)).toEqual({ id: reviewId, kind: 'data_access', request });
+  // One request waits at a time, and a file review's result cannot answer it.
+  expect(await read()).toMatchObject({ success: false });
+  expect(conversation.recordReviewResult(reviewId, deniedResult)).toBe(false);
+
+  await finish();
+  expect(
+    conversation.recordReviewResult(reviewId, { kind: 'data_access', decision: 'approved' }),
+  ).toBe(true);
+  await conversation.deliverWaitingResult();
+  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledTimes(2));
+  const delivery = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
+  await delivery.prepare();
+  const reads = fetch.mock.calls.filter(([url]) => String(url).includes('/course_agent/data/'));
+  expect(new Headers(reads.at(-1)![1].headers).get('X-Course-Agent-Review')).toBe(reviewId);
+  expect(delivery.input.text).toContain('approved your request to read the submissions dataset');
+  expect(delivery.input.text).toContain('Wrote 1 rows');
+  delivery.onAccepted('native-turn-2');
+  expect(conversation.state.reviewId).toBeNull();
 });
 
 it('saves a review result while limited and delivers it once Resume clears the limit', async () => {

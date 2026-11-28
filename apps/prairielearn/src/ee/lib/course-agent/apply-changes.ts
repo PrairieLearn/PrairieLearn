@@ -1,7 +1,9 @@
 /**
  * PrairieLearn owns each review's decision, editor job, and result in `course_agent_reviews`; the
- * agent service owns the snapshot and delivering the result to the agent. A result is recorded
+ * agent service owns what was asked and delivering the result to the agent. A result is recorded
  * before it is sent, so a failed send is retried by the sweeper or by Resume, never lost.
+ *
+ * A review asks to save file changes or to read course data; an approved read has no job.
  *
  * Local editing writes the approved files and syncs from disk. Git editing writes,
  * commits, and pushes the approved files, then syncs from disk. Both use the editor's job.
@@ -11,9 +13,13 @@ import { stripVTControlCharacters } from 'node:util';
 
 import {
   type AutoApproveResponse,
+  CourseDataRequestSchema,
+  DataAccessResultSchema,
   type RequestChangesResult,
   RequestChangesResultSchema,
   type Review,
+  type ReviewResult,
+  ReviewResultSchema,
   type ReviewSnapshot,
 } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
@@ -51,6 +57,7 @@ import {
   getCourseAgentReview,
   resumeCourseAgentConversation,
 } from './client.js';
+import { describeDataAccess } from './data-access.js';
 import { ReviewConflictSchema, checkReviewConflicts } from './review-conflicts.js';
 import { type ReviewDiffFile, createReviewDiff } from './review-diff.js';
 
@@ -106,8 +113,8 @@ function verifyReviewBinding(
 }
 
 /**
- * A pending review shows its diff, generated from immutable local Git objects and saved bytes.
- * A decided review shows its job and, once finished, its result.
+ * A pending file review shows its diff, generated from immutable local Git objects and saved
+ * bytes, and a decided one its result. A data access review shows what it would read.
  */
 export async function getReview(
   course: Pick<Course, 'path' | 'repository' | 'branch'>,
@@ -118,14 +125,30 @@ export async function getReview(
     course_agent_conversation_id: conversation.id,
     agent_review_id: reviewId,
   });
+  if (decided?.kind === 'data_access') {
+    return {
+      kind: decided.kind,
+      status: 'decided' as const,
+      card: describeDataAccess(CourseDataRequestSchema.parse(decided.request)),
+      result: DataAccessResultSchema.parse(decided.result),
+    };
+  }
   if (decided) {
     return {
+      kind: decided.kind,
       status: 'decided' as const,
-      result: decided.result === null ? null : RequestChangesResultSchema.parse(decided.result),
+      result: RequestChangesResultSchema.nullable().parse(decided.result),
     };
   }
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) return { status: 'unavailable' as const };
+  if (review.kind === 'data_access') {
+    return {
+      kind: review.kind,
+      status: 'pending' as const,
+      card: describeDataAccess(review.request),
+    };
+  }
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
     verifyReviewBinding(course, review.snapshot);
@@ -141,7 +164,7 @@ export async function getReview(
       error: error instanceof Error ? error.message : 'Could not load the reviewed changes.',
     };
   }
-  return { status: 'pending' as const, diff };
+  return { kind: review.kind, status: 'pending' as const, diff };
 }
 
 /** Repeated decisions must agree with the first; the unique review row makes the first win. */
@@ -152,12 +175,10 @@ function matchDecision(
 ) {
   // The browser sends the message only after this succeeds, and only a denial via message
   // leaves the agent waiting for it; after any other decision the agent is busy continuing.
-  if (viaMessage && !RequestChangesResultSchema.nullable().parse(review.result)?.viaMessage) {
+  if (viaMessage && !ReviewResultSchema.nullable().parse(review.result)?.viaMessage) {
     throw new HttpStatusError(
       409,
-      review.decision === 'approved'
-        ? 'These changes were already approved, so your message was not sent. Send it again once the course agent continues.'
-        : 'These changes were already denied, so your message was not sent. Send it again once the course agent continues.',
+      `This request was already ${review.decision}, so your message was not sent. Send it again once the course agent continues.`,
     );
   }
   if (review.decision !== decision) {
@@ -175,10 +196,10 @@ async function deliverDenialByMessage(
   row: CourseAgentReview,
 ) {
   if (row.result_delivered_at !== null) return;
-  if (!(await deliverResult(conversation, row, RequestChangesResultSchema.parse(row.result)))) {
+  if (!(await deliverResult(conversation, row, ReviewResultSchema.parse(row.result)))) {
     throw new HttpStatusError(
       503,
-      'The changes were denied, but the course agent could not be reached, so your message was not sent. Try again.',
+      'The request was denied, but the course agent could not be reached, so your message was not sent. Try again.',
     );
   }
 }
@@ -210,10 +231,16 @@ export async function postReviewDecision({
   }
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) throw new HttpStatusError(409, 'This review is no longer pending.');
-  if (decision === 'denied') {
-    const result = viaMessage ? { ...DENIED, viaMessage: true as const } : DENIED;
+  // A denial, and either decision on a read, has its result at once: there is nothing to save.
+  if (review.kind === 'data_access' || decision === 'denied') {
+    const result: ReviewResult = {
+      ...(review.kind === 'data_access' ? { kind: review.kind, decision } : DENIED),
+      ...(viaMessage ? { viaMessage: true as const } : {}),
+    };
     const row = await insertCourseAgentReview({
       ...key,
+      kind: review.kind,
+      request: review.kind === 'data_access' ? review.request : null,
       decision,
       job_sequence_id: null,
       result,
@@ -254,6 +281,8 @@ export async function postReviewDecision({
   const serverJob = await editor.prepareServerJob();
   const row = await insertCourseAgentReview({
     ...key,
+    kind: review.kind,
+    request: null,
     decision,
     job_sequence_id: serverJob.jobSequenceId,
     result: null,
@@ -326,7 +355,7 @@ async function applyChanges(
   course: Course,
   conversation: CourseAgentConversation,
   row: CourseAgentReview,
-  review: Review,
+  review: Extract<Review, { kind: 'changes' }>,
 ) {
   const snapshot = review.snapshot;
   try {
@@ -362,7 +391,7 @@ async function reportStuckDelivery(row: CourseAgentReview, error: unknown) {
 async function recordAndDeliverResult(
   conversation: CourseAgentConversation,
   row: CourseAgentReview,
-  result: RequestChangesResult,
+  result: ReviewResult,
 ) {
   const recorded = await updateCourseAgentReviewResult({ id: row.id, result });
   return recorded ? await deliverResult(conversation, recorded, result) : true;
@@ -375,7 +404,7 @@ async function recordAndDeliverResult(
 async function deliverResult(
   conversation: CourseAgentConversation,
   row: CourseAgentReview,
-  result: RequestChangesResult,
+  result: ReviewResult,
 ) {
   try {
     await deliverCourseAgentReviewResult(
@@ -466,7 +495,7 @@ async function deliverUndeliveredReviewResult(
 ) {
   try {
     if (row.result !== null) {
-      return await deliverResult(conversation, row, RequestChangesResultSchema.parse(row.result));
+      return await deliverResult(conversation, row, ReviewResultSchema.parse(row.result));
     }
     // Only approvals wait for a result. Each creates a job, so a missing one was deleted before
     // its result was recorded.
@@ -486,7 +515,7 @@ async function deliverUndeliveredReviewResult(
       await reportStuckDelivery(row, error);
       return false;
     }
-    if (!review) return true;
+    if (review?.kind !== 'changes') return true;
     return await recordAndDeliverResult(
       conversation,
       row,

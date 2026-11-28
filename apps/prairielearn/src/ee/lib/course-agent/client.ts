@@ -10,7 +10,7 @@ import { z } from 'zod';
 
 import {
   type PageCatalog,
-  type RequestChangesResult,
+  type ReviewResult,
   ReviewSchema,
 } from '@prairielearn/course-agent-types';
 import * as error from '@prairielearn/error';
@@ -140,7 +140,7 @@ export async function resumeCourseAgentConversation(agentConversationId: string)
   return z.strictObject({ recovered: z.literal(true) }).parse(await response.json());
 }
 
-/** The review and its snapshot, or null once the agent has received its result. */
+/** The review and what it asks for, or null once the agent has received its result. */
 export async function getCourseAgentReview(agentConversationId: string, reviewId: string) {
   const { url, headers } = buildCourseAgentServiceRequest(
     `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}`,
@@ -155,7 +155,7 @@ export async function getCourseAgentReview(agentConversationId: string, reviewId
 export async function deliverCourseAgentReviewResult(
   agentConversationId: string,
   reviewId: string,
-  result: RequestChangesResult,
+  result: ReviewResult,
 ) {
   const { url, headers } = buildCourseAgentServiceRequest(
     `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}/outcome`,

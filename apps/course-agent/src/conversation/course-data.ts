@@ -1,9 +1,12 @@
 import { z } from 'zod';
 
-import { COURSE_DATA_MAX_IN_VALUES } from '@prairielearn/course-agent-types';
+import {
+  COURSE_DATA_MAX_IN_VALUES,
+  type CourseDataRequest,
+} from '@prairielearn/course-agent-types';
 
 import { logEvent } from '../monitoring.js';
-import type { CourseDataRequest, ToolReply } from '../sandbox/codex.js';
+import type { ToolReply } from '../sandbox/codex.js';
 import type { CourseSandbox } from '../sandbox/sandbox.js';
 
 import { type PrairieLearnContext, authHeaders, errorMessage } from './prairielearn.js';
@@ -132,18 +135,23 @@ export async function listCourseDatasets(context: PrairieLearnContext): Promise<
   return { success: true, text: describeSchema(SchemaResponse.parse(await response.json())) };
 }
 
+const ApprovalRequiredSchema = z.object({ approvalRequired: z.literal(true) });
+
 /**
  * Serves `get_course_data` from `POST /pl/course/:course_id/course_agent/data/:dataset`: streams
- * the rows into a file in the sandbox and describes the file.
+ * the rows into a file in the sandbox and describes the file. `reviewId` names the review that
+ * approved the read, if the instructor had to.
  */
 export async function getCourseData({
   sandbox,
   request,
+  reviewId,
   ...context
 }: PrairieLearnContext & {
   sandbox: DurableObjectStub<CourseSandbox>;
   request: CourseDataRequest;
-}): Promise<ToolReply> {
+  reviewId?: string;
+}): Promise<ToolReply | { approvalRequired: true }> {
   if (!context.courseId) return UNAVAILABLE;
   const { dataset, ...query } = request;
   const started = Date.now();
@@ -154,12 +162,23 @@ export async function getCourseData({
     ),
     {
       method: 'POST',
-      headers: { ...authHeaders(context), 'Content-Type': 'application/json' },
+      headers: {
+        ...authHeaders(context),
+        'Content-Type': 'application/json',
+        ...(reviewId ? { 'X-Course-Agent-Review': reviewId } : {}),
+      },
       body: JSON.stringify(query),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     },
   );
   if (!response.ok) {
+    const body: unknown = await response
+      .clone()
+      .json()
+      .catch(() => null);
+    if (response.status === 403 && ApprovalRequiredSchema.safeParse(body).success) {
+      return { approvalRequired: true };
+    }
     return { success: false, text: `${response.status}: ${await errorMessage(response)}` };
   }
 

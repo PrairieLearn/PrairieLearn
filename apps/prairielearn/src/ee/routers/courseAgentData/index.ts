@@ -10,6 +10,8 @@ import * as sqldb from '@prairielearn/postgres';
 
 import { typedAsyncHandler } from '../../../lib/res-locals.js';
 import { courseAgentEnabled } from '../../lib/course-agent/access.js';
+import { isDataAccessApproved } from '../../lib/course-agent/data-access.js';
+import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
 
 import { COURSE_DATA_DATASETS, courseDataSchema, isCourseDataset } from './datasets.js';
 import { selectCourseDatasetRowsQuery } from './query.js';
@@ -59,6 +61,28 @@ router.post(
     // dataset's columns, so the course agent can correct its request.
     const body = dataset.querySchema.safeParse(req.body);
     if (!body.success) throw new HttpStatusError(400, z.prettifyError(body.error));
+
+    // Unless the conversation auto-approves, the instructor approves each read as a review.
+    const conversation = await selectOptionalCourseAgentConversationByAgentId(
+      req.get('X-Course-Agent-Conversation') ?? '',
+    );
+    if (!conversation) throw new HttpStatusError(403, 'Invalid course agent conversation');
+    const reviewId = z.uuid().safeParse(req.get('X-Course-Agent-Review')).data;
+    const approved =
+      conversation.approval_mode === 'always_approve' ||
+      (reviewId !== undefined &&
+        (await isDataAccessApproved({
+          conversation,
+          reviewId,
+          request: { dataset: name, ...body.data },
+        })));
+    if (!approved) {
+      res.status(403).send({
+        message: 'The instructor has to approve this read of course data.',
+        approvalRequired: true,
+      });
+      return;
+    }
 
     const { rawSqlQuery, params } = selectCourseDatasetRowsQuery(dataset.query, body.data);
     const timeout = AbortSignal.timeout(QUERY_TIMEOUT_MS);

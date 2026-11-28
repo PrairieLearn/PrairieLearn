@@ -75,7 +75,7 @@ export function RequestChangesCard({
     getAppError<CourseAgentError['GetReview']>(review.error) ??
     getAppError<CourseAgentError['PostReviewDecision']>(decision.error) ??
     getAppError<CourseAgentError['Resume']>(resume.error);
-  const pending = data?.status === 'pending' ? data : null;
+  const pending = data?.status === 'pending' && data.kind === 'changes' ? data : null;
   // A decided review no longer returns its diff, so keep the last one for the card to show while
   // the changes are saved.
   const [lastFiles, setLastFiles] = useState<ReviewDiffFile[] | null>(null);
@@ -94,6 +94,73 @@ export function RequestChangesCard({
     );
   const actionsDisabled = !pending || decision.isPending;
   const canApprove = !!pending?.diff.files;
+  // The composer delivers a denial by message again when the instructor resends it.
+  const resumeNotice = canResume &&
+    data?.status === 'decided' &&
+    data.result &&
+    !data.result.viaMessage && (
+      <div className="d-flex align-items-center gap-2 mt-2">
+        <span className="small text-muted">The course agent has not received this result.</span>
+        <Button
+          variant="outline-secondary"
+          size="sm"
+          disabled={resume.isPending}
+          onClick={() => resume.mutate({ conversationId })}
+        >
+          Resume
+        </Button>
+      </div>
+    );
+  const autoApproveModal = (
+    <AutoApproveModal
+      show={confirmingAlways}
+      onHide={() => setConfirmingAlways(false)}
+      onConfirm={() => {
+        setConfirmingAlways(false);
+        approveAlways();
+      }}
+    />
+  );
+  const failureAlert = failure && (
+    <AppErrorAlert
+      className="mt-2"
+      error={failure}
+      render={{ UNKNOWN: ({ message }) => message }}
+    />
+  );
+  if (data?.status !== 'unavailable' && data?.kind === 'data_access') {
+    // The card says which rows would be read; it never shows the rows.
+    return (
+      <div className="course-agent-review border rounded-3">
+        <div className="d-flex align-items-center gap-2 mb-2">
+          <span className="course-agent-card-icon" aria-hidden="true">
+            <i className={`bi bi-${data.card.icon}`} />
+          </span>
+          <div className="flex-grow-1" style={{ minWidth: 0 }}>
+            <div>{data.card.title}</div>
+            <div className="small text-body-secondary text-break">{data.card.subtitle}</div>
+          </div>
+        </div>
+        {data.status === 'pending' ? (
+          <DecisionButtons
+            disabled={decision.isPending}
+            canApprove
+            onDecision={decide}
+            onApproveAlways={() => setConfirmingAlways(true)}
+          />
+        ) : (
+          <p className="mb-0" role="status">
+            {data.result.decision === 'approved'
+              ? 'Approved. The agent can read this once.'
+              : 'Denied. Nothing was read.'}
+          </p>
+        )}
+        {resumeNotice}
+        {autoApproveModal}
+        {failureAlert}
+      </div>
+    );
+  }
   return (
     <div className="course-agent-review border rounded-3">
       {data?.status === 'decided' && data.result ? (
@@ -116,20 +183,7 @@ export function RequestChangesCard({
       {data?.status === 'unavailable' && (
         <p className="small text-muted mt-2 mb-0">This review is no longer available.</p>
       )}
-      {/* The composer delivers a denial by message again when the instructor resends it. */}
-      {canResume && data?.status === 'decided' && data.result && !data.result.viaMessage && (
-        <div className="d-flex align-items-center gap-2 mt-2">
-          <span className="small text-muted">The course agent has not received this result.</span>
-          <Button
-            variant="outline-secondary"
-            size="sm"
-            disabled={resume.isPending}
-            onClick={() => resume.mutate({ conversationId })}
-          >
-            Resume
-          </Button>
-        </div>
-      )}
+      {resumeNotice}
       {/* A diff can fail transiently, for example while the course is locked by another save. */}
       {(review.isError || pending?.diff.error) && (
         <Button
@@ -164,21 +218,51 @@ export function RequestChangesCard({
           setConfirmingAlways(true);
         }}
       />
-      <AutoApproveModal
-        show={confirmingAlways}
-        onHide={() => setConfirmingAlways(false)}
-        onConfirm={() => {
-          setConfirmingAlways(false);
-          approveAlways();
-        }}
-      />
-      {failure && (
-        <AppErrorAlert
-          className="mt-2"
-          error={failure}
-          render={{ UNKNOWN: ({ message }) => message }}
-        />
-      )}
+      {autoApproveModal}
+      {failureAlert}
+    </div>
+  );
+}
+
+function DecisionButtons({
+  disabled,
+  canApprove,
+  onDecision,
+  onApproveAlways,
+}: {
+  disabled: boolean;
+  canApprove: boolean;
+  onDecision: (decision: 'approved' | 'denied') => void;
+  onApproveAlways: () => void;
+}) {
+  return (
+    <div className="d-flex flex-wrap gap-2">
+      <Button
+        size="sm"
+        className="course-agent-composer-button course-agent-composer-send"
+        disabled={disabled || !canApprove}
+        onClick={() => onDecision('approved')}
+      >
+        Approve once
+      </Button>
+      <Button
+        variant="link"
+        size="sm"
+        className="course-agent-composer-button course-agent-review-always"
+        disabled={disabled || !canApprove}
+        onClick={onApproveAlways}
+      >
+        Auto-approve
+      </Button>
+      <Button
+        variant="link"
+        size="sm"
+        className="course-agent-composer-button"
+        disabled={disabled}
+        onClick={() => onDecision('denied')}
+      >
+        Deny
+      </Button>
     </div>
   );
 }
@@ -231,34 +315,12 @@ function ReviewActions({
           <i className="bi bi-chevron-right" aria-hidden="true" />
         </span>
       </Button>
-      <div className="d-flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          className="course-agent-composer-button course-agent-composer-send"
-          disabled={disabled || !canApprove}
-          onClick={() => onDecision('approved')}
-        >
-          Approve once
-        </Button>
-        <Button
-          variant="link"
-          size="sm"
-          className="course-agent-composer-button course-agent-review-always"
-          disabled={disabled || !canApprove}
-          onClick={onApproveAlways}
-        >
-          Auto-approve
-        </Button>
-        <Button
-          variant="link"
-          size="sm"
-          className="course-agent-composer-button"
-          disabled={disabled}
-          onClick={() => onDecision('denied')}
-        >
-          Deny
-        </Button>
-      </div>
+      <DecisionButtons
+        disabled={disabled}
+        canApprove={canApprove}
+        onDecision={onDecision}
+        onApproveAlways={onApproveAlways}
+      />
     </>
   );
 }

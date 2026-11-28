@@ -104,6 +104,11 @@ const ReviewPathSchema = z
 
 const ReviewContentsSchema = z.base64().max(4 * Math.ceil(MAX_REVIEW_FILE_BYTES / 3));
 
+/** What a review asks the instructor to allow. */
+export const ReviewKindSchema = z.enum(['changes', 'data_access']);
+
+export type ReviewKind = z.infer<typeof ReviewKindSchema>;
+
 /** Tags the chat-history marker where the agent's turn that received a review result begins. */
 export const reviewTag = (reviewId: string) => `review:${reviewId}`;
 
@@ -190,17 +195,6 @@ export const ReviewSnapshotSchema = z
   });
 
 export type ReviewSnapshot = z.infer<typeof ReviewSnapshotSchema>;
-
-/**
- * A review the agent requested and whose outcome it has not yet received. PrairieLearn owns the
- * decision and outcome; the agent service owns the snapshot and delivery to the agent.
- */
-export const ReviewSchema = z.strictObject({
-  id: z.uuid(),
-  snapshot: ReviewSnapshotSchema,
-});
-
-export type Review = z.infer<typeof ReviewSchema>;
 
 /** Text clipped to a size limit; `omitted` counts the characters not kept. */
 const ClipSchema = z.object({ text: z.string(), omitted: z.number().int().nonnegative() });
@@ -333,11 +327,13 @@ export type PageLocation = z.infer<typeof PageLocationSchema>;
 export const UserMessageMetadataSchema = z.object({ location: PageLocationSchema.optional() });
 
 /**
- * A `data-review` part, which shows a review in chat history by ID. `autoApproved` records that
- * PrairieLearn approved it when it was submitted, so no one is asked to review it.
+ * A `data-review` part, which shows a review in chat history by ID. A part with no kind is a file
+ * review. `autoApproved` records that PrairieLearn approved it when it was submitted, so no one is
+ * asked to review it.
  */
 export const ReviewPartSchema = z.object({
   reviewId: z.string(),
+  kind: ReviewKindSchema.optional(),
   autoApproved: z.literal(true).optional(),
 });
 
@@ -415,6 +411,50 @@ export function courseDataQuerySchema<Column extends z.ZodType<string>>(column: 
 export const CourseDataQuerySchema = courseDataQuerySchema(z.string());
 
 export type CourseDataQuery = z.infer<typeof CourseDataQuerySchema>;
+
+/** One read of one course dataset: the arguments of the agent's `get_course_data` tool. */
+export const CourseDataRequestSchema = CourseDataQuerySchema.extend({
+  dataset: z.string().describe('Dataset to download, from list_course_datasets.'),
+});
+
+export type CourseDataRequest = z.infer<typeof CourseDataRequestSchema>;
+
+/**
+ * A review the agent requested and whose outcome it has not yet received. PrairieLearn owns the
+ * decision and outcome; the agent service owns what was asked and delivery to the agent.
+ */
+export const ReviewSchema = z.union([
+  z.strictObject({
+    id: z.uuid(),
+    // The agent service leaves this out, as it did before reviews had kinds.
+    kind: z.literal('changes').default('changes'),
+    snapshot: ReviewSnapshotSchema,
+  }),
+  z.strictObject({
+    id: z.uuid(),
+    kind: z.literal('data_access'),
+    request: CourseDataRequestSchema,
+  }),
+]);
+
+export type Review = z.infer<typeof ReviewSchema>;
+
+/** The instructor's decision on one read of course data. The rows never pass through it. */
+export const DataAccessResultSchema = z
+  .strictObject({
+    kind: z.literal('data_access'),
+    decision: z.enum(['approved', 'denied']),
+    /** As for a file review: the instructor denied by sending a chat message. */
+    viaMessage: z.literal(true).optional(),
+  })
+  .refine((result) => result.decision === 'denied' || !result.viaMessage);
+
+export type DataAccessResult = z.infer<typeof DataAccessResultSchema>;
+
+/** What the agent is told about a decided review. A result with no kind is a file review's. */
+export const ReviewResultSchema = z.union([RequestChangesResultSchema, DataAccessResultSchema]);
+
+export type ReviewResult = z.infer<typeof ReviewResultSchema>;
 
 /**
  * A page the agent opens for the instructor: a key from the conversation's page catalog and the

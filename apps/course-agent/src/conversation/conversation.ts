@@ -14,11 +14,15 @@ import {
   type BlockedReason,
   type ConversationLifecycle,
   type ConversationState,
+  type CourseDataRequest,
+  type DataAccessResult,
   type PageCatalog,
   type RequestChangesResult,
-  RequestChangesResultSchema,
-  type Review,
+  type ReviewKind,
   type ReviewPart,
+  type ReviewResult,
+  ReviewResultSchema,
+  type ReviewSchema,
   type ReviewSnapshot,
   type Usage,
   UsageDecisionSchema,
@@ -32,7 +36,7 @@ import {
 } from '@prairielearn/course-agent-types';
 
 import { logEvent, reportError } from '../monitoring.js';
-import { CodexAppServerClient, type TurnInput } from '../sandbox/codex.js';
+import { CodexAppServerClient, type ToolReply, type TurnInput } from '../sandbox/codex.js';
 import type { CourseSource } from '../sandbox/sandbox.js';
 import { SandboxTurn } from '../sandbox/turn.js';
 
@@ -52,12 +56,14 @@ import {
 import {
   buildCatchUp,
   denialMarker,
+  describeDataAccessResult,
   describeDenialMessage,
   describeReviewResult,
   historyBefore,
   messageTag,
   missedTurns,
   nextUserMessage,
+  summarizeDataAccess,
   summarizeReview,
   turnMarker,
 } from './catch-up.js';
@@ -189,19 +195,30 @@ interface Deadline {
 
 /**
  * A review the agent has not yet received the outcome of. PrairieLearn owns the decision and
- * outcome; this record holds the snapshot and the outcome until a turn delivers it.
+ * outcome; this record holds what was asked and the outcome until a turn delivers it.
  */
-interface ReviewRecord {
+type ReviewRecord = {
   id: string;
-  /** Contents are placeholders; per-file KV entries keep durable values small. */
-  snapshot: ReviewSnapshot;
-  result: RequestChangesResult | null;
   /**
    * Set when a delivery turn ends without the agent receiving the result (stopped or failed),
    * so only Resume retries it, even across wakes, rather than repeating a failing delivery.
    */
   waitsForResume: boolean;
-}
+} & (
+  | {
+      /** Absent in records saved before reviews had kinds. */
+      kind?: 'changes';
+      /** Contents are placeholders; per-file KV entries keep durable values small. */
+      snapshot: ReviewSnapshot;
+      result: RequestChangesResult | null;
+    }
+  | {
+      kind: 'data_access';
+      /** The one read the instructor is asked to allow, which the delivery turn makes. */
+      request: CourseDataRequest;
+      result: DataAccessResult | null;
+    }
+);
 
 interface RecordData {
   config: CourseSource & { model: string };
@@ -222,6 +239,8 @@ interface RecordData {
    * the denial with that message, which the browser sends once PrairieLearn records the denial.
    */
   deniedByMessage?: string | null;
+  /** What `deniedByMessage` asked for; absent for a file review. */
+  deniedKind?: ReviewKind | null;
   /** The last user message submitted to Codex; absent in records saved before it was added. */
   submittedMessageId?: string | null;
   /** User messages refused by the usage limit, sent to Codex with the next admitted message. */
@@ -988,6 +1007,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const startup = this.record.sandboxId === null;
     const source = this.record.config;
     const delivered = continuation && review?.result ? review : null;
+    const deniedKind = this.record.deniedKind ?? 'changes';
     const location =
       message && UserMessageMetadataSchema.safeParse(message.metadata ?? {}).data?.location;
     // File parts are left out rather than joined as blank lines.
@@ -1001,12 +1021,16 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         ? {
             tag: reviewTag(delivered.id),
             once: true,
-            text: describeReviewResult(delivered.result, source.type),
+            // An approved read is added once the sandbox is ready to hold it.
+            text:
+              delivered.kind === 'data_access'
+                ? describeDataAccessResult(delivered.result, delivered.request.dataset, null)
+                : describeReviewResult(delivered.result, source.type),
           }
         : {
             tag: messageTag(message!.id),
             text: formatRequest(
-              deniedReviewId ? describeDenialMessage(messageText) : messageText,
+              deniedReviewId ? describeDenialMessage(messageText, deniedKind) : messageText,
               attachments,
               images,
             ),
@@ -1042,8 +1066,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       this.sandbox,
       {
         listCourseDatasets: () => listCourseDatasets(this.prairieLearnContext()),
-        getCourseData: (request) =>
-          getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
+        getCourseData: (request) => this.getCourseData(request),
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
     ));
@@ -1069,7 +1092,17 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         });
         const toWrite = [...attachmentsToWrite(earlier, null, startup), ...attachments];
         if (toWrite.length > 0) await this.sandbox.writeAttachments(this.name, toWrite);
-        if (delivered) await this.advanceLocalBaseline(delivered);
+        if (delivered?.kind === 'data_access') {
+          if (delivered.result?.decision === 'approved') {
+            input.text = describeDataAccessResult(
+              delivered.result,
+              delivered.request.dataset,
+              await this.readApprovedData(delivered.id, delivered.request),
+            );
+          }
+        } else if (delivered) {
+          await this.advanceLocalBaseline(delivered);
+        }
       },
       addCourseFiles:
         startup && !this.record.checkpoint
@@ -1099,18 +1132,26 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       onReady: () => this.setRecord({ ...this.record, lifecycle: { status: 'waiting_for_agent' } }),
       onAccepted: (nativeTurnId) => {
         // The agent now has the denial, so a later message must not deliver it again.
-        if (deniedReviewId) native.emit(denialMarker(deniedReviewId));
+        if (deniedReviewId) native.emit(denialMarker(deniedReviewId, deniedKind));
         this.setRecord({
           ...this.record,
           nativeThreadId,
           threadMayBeBehind: false,
           deniedByMessage: deniedReviewId ? null : this.record.deniedByMessage,
+          deniedKind: deniedReviewId ? null : this.record.deniedKind,
         });
         if (nativeTurnId) this.stash({ nativeTurnId });
         if (delivered?.result) {
           // The agent now has the result: mark the delivery in chat history, so an attempt that
           // fails first leaves no marker, and drop the snapshot so new messages are admitted.
-          native.emit(turnMarker(input.tag, summarizeReview(delivered.result)));
+          native.emit(
+            turnMarker(
+              input.tag,
+              delivered.kind === 'data_access'
+                ? summarizeDataAccess(delivered.result, delivered.request.dataset)
+                : summarizeReview(delivered.result),
+            ),
+          );
           this.settleReview(delivered.id);
         }
       },
@@ -1411,7 +1452,59 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     };
   }
 
-  private reviewFiles(review: ReviewRecord) {
+  /** Serves `get_course_data`; a read the instructor must approve waits as a review. */
+  private async getCourseData(request: CourseDataRequest): Promise<ToolReply> {
+    const turn = this.active;
+    const reply = await getCourseData({
+      ...this.prairieLearnContext(),
+      sandbox: this.sandbox,
+      request,
+    });
+    if (!('approvalRequired' in reply)) return reply;
+    if (this.record.review) {
+      return {
+        success: false,
+        text: 'An earlier request is still waiting for the instructor. Their decision arrives in a later message; ask for this data after that.',
+      };
+    }
+    // A turn that stopped or failed meanwhile can no longer show the request.
+    if (!turn || this.active !== turn || turn.stop || !this.native?.streaming) {
+      return { success: false, text: 'The turn ended before the data was requested.' };
+    }
+    const id = crypto.randomUUID();
+    this.setRecord({
+      ...this.record,
+      review: { id, kind: 'data_access', request, result: null, waitsForResume: false },
+    });
+    this.native.emit({
+      type: 'data-review',
+      id,
+      data: { reviewId: id, kind: 'data_access' } satisfies ReviewPart,
+    });
+    return {
+      success: true,
+      text: 'The instructor approves each read of course data, so nothing was downloaded yet. They now see what this request would read. If they approve, a later message tells you where the rows are. End your turn now, saying in a sentence what you asked to read and why, and make no further tool calls.',
+    };
+  }
+
+  /** Makes an approved read; a failure is told to the agent instead of failing the turn. */
+  private async readApprovedData(reviewId: string, request: CourseDataRequest): Promise<ToolReply> {
+    try {
+      const reply = await getCourseData({
+        ...this.prairieLearnContext(),
+        sandbox: this.sandbox,
+        request,
+        reviewId,
+      });
+      return 'approvalRequired' in reply
+        ? { success: false, text: 'PrairieLearn no longer has this approval.' }
+        : reply;
+    } catch (error) {
+      return { success: false, text: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  private reviewFiles(review: Extract<ReviewRecord, { snapshot: ReviewSnapshot }>) {
     return review.snapshot.additions.map((file, index) => ({
       path: file.path,
       contents: this.ctx.storage.kv.get<string>(reviewFileKey(review.id, index))!,
@@ -1422,14 +1515,16 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private settleReview(reviewId: string) {
     const review = this.record.review;
     if (review?.id !== reviewId) return;
-    review.snapshot.additions.forEach((_, index) =>
-      this.ctx.storage.kv.delete(reviewFileKey(review.id, index)),
-    );
+    if (review.kind !== 'data_access') {
+      review.snapshot.additions.forEach((_, index) =>
+        this.ctx.storage.kv.delete(reviewFileKey(review.id, index)),
+      );
+    }
     this.setRecord({ ...this.record, review: null });
   }
 
   /** Before the agent continues, make saved local files the next review's baseline. */
-  private async advanceLocalBaseline(review: ReviewRecord) {
+  private async advanceLocalBaseline(review: Extract<ReviewRecord, { snapshot: ReviewSnapshot }>) {
     if (review.result?.publication.status !== 'saved_locally') return;
     await this.sandbox.advanceLocalBaseline([
       ...this.reviewFiles(review),
@@ -1438,9 +1533,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /** The review remains available without restoring or waking a sandbox. */
-  getReview(reviewId: string): Review | null {
+  getReview(reviewId: string): z.input<typeof ReviewSchema> | null {
     const review = this.record.review;
     if (review?.id !== reviewId) return null;
+    if (review.kind === 'data_access') {
+      return { id: review.id, kind: review.kind, request: review.request };
+    }
+    // No kind, so a PrairieLearn from before reviews had kinds still reads a file review.
     return { id: review.id, snapshot: { ...review.snapshot, additions: this.reviewFiles(review) } };
   }
 
@@ -1448,23 +1547,33 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * Save PrairieLearn's result and deliver it when the sandbox is free. A result for a review the
    * agent already received is acknowledged again; a different result for this review is refused.
    */
-  recordReviewResult(reviewId: string, result: RequestChangesResult): boolean {
+  recordReviewResult(reviewId: string, result: ReviewResult): boolean {
     const review = this.record.review;
     if (review?.id !== reviewId) return true;
     if (review.result) {
       // Parsing orders keys by schema, so equal results serialize equally.
       return (
-        JSON.stringify(RequestChangesResultSchema.parse(review.result)) ===
-        JSON.stringify(RequestChangesResultSchema.parse(result))
+        JSON.stringify(ReviewResultSchema.parse(review.result)) ===
+        JSON.stringify(ReviewResultSchema.parse(result))
       );
     }
+    // A result of another kind would tell the agent something the instructor did not decide.
+    const held =
+      review.kind === 'data_access'
+        ? 'kind' in result && { ...review, result }
+        : !('kind' in result) && { ...review, result };
+    if (!held) return false;
     if (result.viaMessage) {
       // The browser sends the message next; its turn delivers the denial instead of a turn here.
       this.settleReview(reviewId);
-      this.setRecord({ ...this.record, deniedByMessage: reviewId });
+      this.setRecord({
+        ...this.record,
+        deniedByMessage: reviewId,
+        deniedKind: review.kind ?? 'changes',
+      });
       return true;
     }
-    this.setRecord({ ...this.record, review: { ...review, result } });
+    this.setRecord({ ...this.record, review: held });
     return true;
   }
 
