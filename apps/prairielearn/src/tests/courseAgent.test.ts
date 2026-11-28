@@ -346,7 +346,7 @@ describe('Course agent access and conversation privacy', () => {
     const conversation = await createConversation(owner);
     const requestAutoApproval = (token = 'test-token') =>
       fetch(
-        `${siteUrl}/pl/api/course-agent/conversations/${conversation.agent_conversation_id}/reviews/${crypto.randomUUID()}/auto-approve`,
+        `${siteUrl}/pl/api/course-agent/conversations/${conversation.agent_conversation_id}/reviews/${crypto.randomUUID()}/request-auto-approval`,
         {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },

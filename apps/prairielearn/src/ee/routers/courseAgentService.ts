@@ -48,7 +48,7 @@ const AutoApproveRequestSchemas = {
 };
 
 router.post(
-  '/conversations/:agentId/reviews/:reviewId/auto-approve',
+  '/conversations/:agentId/reviews/:reviewId/request-auto-approval',
   typedAsyncHandler<'plain'>(async (req, res) => {
     const { params } = parseRequest(req, AutoApproveRequestSchemas);
     res.json(await autoApproveReview(params.agentId, params.reviewId));

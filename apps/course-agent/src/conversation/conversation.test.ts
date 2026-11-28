@@ -192,7 +192,7 @@ function stubFetch(handlers: {
 }) {
   const fetch = vi.fn(async (url: string | URL, options: RequestInit) => {
     if (String(url).endsWith('/usage')) return await handlers.usage();
-    if (String(url).endsWith('/auto-approve')) {
+    if (String(url).endsWith('/request-auto-approval')) {
       return await (handlers.review ?? (async () => Response.json({ approved: false })))();
     }
     return await (handlers.model ?? (async () => modelResponse()))(options);
@@ -496,7 +496,9 @@ it('reports every review to PrairieLearn and marks it auto-approved only when Pr
       arguments: {},
     });
     const part = emit.mock.calls.map(([chunk]) => chunk).find((c) => c.type === 'data-review');
-    const reports = fetch.mock.calls.filter(([url]) => String(url).endsWith('/auto-approve'));
+    const reports = fetch.mock.calls.filter(([url]) =>
+      String(url).endsWith('/request-auto-approval'),
+    );
     return { reply, part, reports, reviewId: conversation.state.reviewId! };
   };
 
@@ -504,7 +506,7 @@ it('reports every review to PrairieLearn and marks it auto-approved only when Pr
   expect(approved.reports).toEqual([
     [
       new URL(
-        `https://pl.test/pl/api/course-agent/conversations/test-conversation/reviews/${approved.reviewId}/auto-approve`,
+        `https://pl.test/pl/api/course-agent/conversations/test-conversation/reviews/${approved.reviewId}/request-auto-approval`,
       ),
       expect.objectContaining({ method: 'POST', body: '{}' }),
     ],

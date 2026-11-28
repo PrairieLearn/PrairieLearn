@@ -713,7 +713,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private async requestAutoApproval(reviewId: string) {
     try {
       const response = await this.postPlWebserver(
-        `conversations/${this.name}/reviews/${reviewId}/auto-approve`,
+        `conversations/${this.name}/reviews/${reviewId}/request-auto-approval`,
         {},
         AUTO_APPROVE_TIMEOUT_MS,
       );
