@@ -58,8 +58,8 @@ import { ChatCodeBlock } from './ChatDiff.js';
 import { ConversationStats } from './ConversationStats.js';
 import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
-import { RequestChangesCard } from './RequestChangesCard.js';
-import { AutoApprovedChanges, ToolCalls } from './ToolCalls.js';
+import { AutoApprovedChanges, RequestChangesCard } from './RequestChangesCard.js';
+import { ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
 import { currentPageLocation } from './pageLocation.js';
@@ -1087,7 +1087,12 @@ function Message({
   const renderCard = (card: Card) =>
     card.kind === 'review' ? (
       card.autoApproved ? (
-        <AutoApprovedChanges key={`review-${card.reviewId}`} />
+        <AutoApprovedChanges
+          key={`review-${card.reviewId}`}
+          conversationId={conversationId}
+          reviewId={card.reviewId}
+          onExpand={onToolCallExpand}
+        />
       ) : (
         // One key per review, so the card keeps its state when the marker arrives.
         <RequestChangesCard

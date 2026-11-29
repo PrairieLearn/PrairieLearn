@@ -12,6 +12,7 @@ import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
 import type { ReviewDiffFile } from '../../lib/course-agent/review-diff.js';
 
 import { AutoApproveModal } from './AutoApproveModal.js';
+import { Row, Summary } from './ToolCalls.js';
 
 // The diff renderer and its syntax highlighter are only needed once the review is opened.
 const LazyReviewDiff = lazy(() =>
@@ -26,6 +27,77 @@ function ReviewDiffLoadError() {
     <Alert variant="danger" className="m-3">
       Could not load the changes. Reload this page to try again.
     </Alert>
+  );
+}
+
+// Saving runs in the background; poll until it records a result.
+function refetchWhileSaving(query: {
+  state: { data?: { status: string; result?: RequestChangesResult | null } };
+}) {
+  const data = query.state.data;
+  return data?.status === 'decided' && !data.result ? 2000 : false;
+}
+
+/** A review PrairieLearn approved when the agent submitted it, shown as a row like a tool call. */
+export function AutoApprovedChanges({
+  conversationId,
+  reviewId,
+  onExpand,
+}: {
+  conversationId: string;
+  reviewId: string;
+  /** Called before the row opens, which makes the chat taller. */
+  onExpand: () => void;
+}) {
+  return (
+    <Row
+      summary={
+        <Summary icon="bi-shield-check" running={false} label="Auto-approved changes" note={null} />
+      }
+      onExpand={onExpand}
+    >
+      <AutoApprovedResult conversationId={conversationId} reviewId={reviewId} />
+    </Row>
+  );
+}
+
+/** Mounted only while the row is open, so closed rows don't load their reviews. */
+function AutoApprovedResult({
+  conversationId,
+  reviewId,
+}: {
+  conversationId: string;
+  reviewId: string;
+}) {
+  const trpc = useTRPC();
+  const review = useQuery({
+    ...trpc.courseAgent.getReview.queryOptions({ conversationId, reviewId }),
+    retry: false,
+    refetchInterval: refetchWhileSaving,
+  });
+  const error = getAppError<CourseAgentError['GetReview']>(review.error);
+  const data = review.data;
+  return (
+    <div className="small text-body-secondary">
+      <p className="mb-1">Auto-approve was on, so these changes were approved without a review.</p>
+      {review.isLoading && (
+        <Spinner animation="border" size="sm" role="status">
+          <span className="visually-hidden">Loading the result</span>
+        </Spinner>
+      )}
+      {data?.status === 'decided' &&
+        (data.result ? (
+          <ReviewResult result={data.result} />
+        ) : (
+          <p className="mb-0" role="status">
+            Saving and syncing…
+          </p>
+        ))}
+      {data?.status === 'unavailable' && (
+        <p className="mb-0">This review is no longer available.</p>
+      )}
+      {error && <AppErrorAlert error={error} render={{ UNKNOWN: ({ message }) => message }} />}
+    </div>
   );
 }
 
@@ -52,11 +124,7 @@ export function RequestChangesCard({
   const review = useQuery({
     ...trpc.courseAgent.getReview.queryOptions(reviewInput),
     retry: false,
-    // Saving runs in the background; poll until it records a result.
-    refetchInterval: (query) => {
-      const data = query.state.data;
-      return data?.status === 'decided' && !data.result ? 2000 : false;
-    },
+    refetchInterval: refetchWhileSaving,
   });
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: trpc.courseAgent.getReview.queryKey(reviewInput) });
