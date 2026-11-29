@@ -63,7 +63,10 @@ export function RequestChangesCard({
   const review = useQuery({
     ...trpc.courseAgent.getReview.queryOptions(reviewInput),
     retry: false,
-    refetchInterval: refetchWhileSaving,
+    // The panel can fetch an auto-approved review while the agent is still submitting it, so a
+    // pending answer is stale.
+    refetchInterval: (query) =>
+      autoApproved && query.state.data?.status === 'pending' ? 1000 : refetchWhileSaving(query),
   });
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: trpc.courseAgent.getReview.queryKey(reviewInput) });
@@ -101,8 +104,8 @@ export function RequestChangesCard({
     );
   const actionsDisabled = !pending || decision.isPending;
   const canApprove = !!pending?.diff.files;
-  // An auto-approved review has nothing to show until its result loads.
-  if (autoApproved && review.isLoading) return null;
+  // An auto-approved review has nothing to show until PrairieLearn reports it decided.
+  if (autoApproved && (review.isLoading || pending)) return null;
   return (
     <div className="course-agent-review border rounded-3">
       {data?.status === 'decided' && data.result ? (
