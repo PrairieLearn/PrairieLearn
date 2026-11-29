@@ -48,6 +48,8 @@ For example, an SVG file can be included with:
 
 Canvas drawings in the question and instructor reference answer, including `pl-drawing`, are rendered in a browser and included as PNG images. Question scripts and their declared dependencies run before the canvases are captured. Each panel is rendered separately, so its scripts should initialize drawings within that panel.
 
+A panel uses browser rendering when its rendered HTML contains a `<canvas>` or an executable JavaScript `<script>`, including module scripts. Dependency headers alone, JSON data scripts, and import maps do not trigger rendering, so a plain reference answer does not launch a browser just because its question has drawing dependencies. Once a panel needs rendering, all of its declared dependencies are loaded. If a dependency script creates the entire drawing, include a canvas or an initialization script in the panel itself to trigger rendering.
+
 Scripts may create canvases dynamically, including by appending them to `document.body`. Mathematical expressions explicitly typeset by question elements are restored to TeX before preparing the grading prompt. External `<img>` sources continue through the existing image loader; they do not need to load in the rendering browser. Images used by scripts to draw onto a canvas must still be served through PrairieLearn.
 
 For asynchronous drawing code, register a promise before initialization finishes:

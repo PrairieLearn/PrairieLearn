@@ -13,6 +13,26 @@ import type { PrintAssetScope } from '../../../lib/printing/print-asset-access.j
 
 import { stripHtmlForAiGrading } from './ai-grading-render.js';
 
+// https://mimesniff.spec.whatwg.org/#javascript-mime-type
+const JAVASCRIPT_MIME_TYPES = new Set([
+  'application/ecmascript',
+  'application/javascript',
+  'application/x-ecmascript',
+  'application/x-javascript',
+  'text/ecmascript',
+  'text/javascript',
+  'text/javascript1.0',
+  'text/javascript1.1',
+  'text/javascript1.2',
+  'text/javascript1.3',
+  'text/javascript1.4',
+  'text/javascript1.5',
+  'text/jscript',
+  'text/livescript',
+  'text/x-ecmascript',
+  'text/x-javascript',
+]);
+
 /** Prepare a single panel in isolation so authored IDs and scripts retain their original meaning. */
 export async function prepareCanvasHtmlForAiGrading({
   panelHtml,
@@ -25,7 +45,15 @@ export async function prepareCanvasHtmlForAiGrading({
   urlPrefix: string;
   assetScope: Omit<Extract<PrintAssetScope, { purpose: 'ai_grading' }>, 'purpose'>;
 }): Promise<string> {
-  if (!panelHtml.trim() || !/<(?:canvas|script)\b/i.test(panelHtml + extraHeadersHtml)) {
+  const panel = cheerio.load(panelHtml, null, false);
+  const hasExecutableScript = panel('script')
+    .toArray()
+    .some((script) => {
+      const type = (panel(script).attr('type') ?? '').toLowerCase();
+      return type === '' || type === 'module' || JAVASCRIPT_MIME_TYPES.has(type.trim());
+    });
+  // Shared dependencies alone don't imply that this particular panel needs a browser.
+  if (panel('canvas').length === 0 && !hasExecutableScript) {
     return await stripHtmlForAiGrading(panelHtml);
   }
   const documentHtml = html`

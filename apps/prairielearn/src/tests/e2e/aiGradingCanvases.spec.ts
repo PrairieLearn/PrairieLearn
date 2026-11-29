@@ -45,6 +45,53 @@ const scope = {
   userId: '1',
 };
 
+test('skips browser rendering for static panels and script data despite shared dependencies', async ({
+  baseURL,
+}) => {
+  for (const panelHtml of [
+    '<p>Reference answer</p>',
+    '<p>Reference answer</p><!-- <canvas></canvas><script>draw()</script> -->',
+    `<p>Reference answer</p>
+      <script type="application/json">{"markup":"<canvas></canvas>"}</script>
+      <script type="importmap">{"imports":{}}</script>
+      <script type="text/x-template"><canvas></canvas></script>`,
+  ]) {
+    const result = await prepareCanvasHtmlForAiGrading({
+      urlPrefix: `${baseURL}/pl/course_instance/1/instructor`,
+      assetScope: scope,
+      extraHeadersHtml: '<script>throw new Error("Shared dependencies should not run")</script>',
+      panelHtml,
+    });
+    const $ = cheerio.load(result);
+    expect($('p').text()).toBe('Reference answer');
+    expect($('canvas, script, img')).toHaveLength(0);
+  }
+});
+
+test('renders a script-only panel and loads its header dependencies', async ({ baseURL }) => {
+  const result = await prepareCanvasHtmlForAiGrading({
+    urlPrefix: `${baseURL}/pl/course_instance/1/instructor`,
+    assetScope: scope,
+    extraHeadersHtml: `<script>
+      window.createDiagram = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 2;
+        canvas.height = 2;
+        const context = canvas.getContext('2d');
+        context.fillStyle = 'red';
+        context.fillRect(0, 0, 2, 2);
+        return canvas;
+      };
+    </script>`,
+    panelHtml: '<script type="module">document.body.append(window.createDiagram());</script>',
+  });
+  const $ = cheerio.load(result);
+  expect($('img')).toHaveLength(1);
+  const png = Buffer.from($('img').attr('src')!.split(',')[1], 'base64');
+  const data = await sharp(png).ensureAlpha().raw().toBuffer();
+  expect([...data.subarray(0, 4)]).toEqual([255, 0, 0, 255]);
+});
+
 test('captures inline and dynamically created canvases after registered asynchronous work', async ({
   baseURL,
 }) => {
