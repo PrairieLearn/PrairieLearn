@@ -5,13 +5,20 @@ import { execute, loadSqlEquiv, queryRow, queryRows, queryScalars } from '@prair
 import { IdSchema } from '@prairielearn/zod';
 
 import { makeAssessmentInstance, updateAssessmentInstance } from '../lib/assessment.js';
+import { nextPrintFormLabel } from '../lib/client/printing/print-form-label.js';
 import { VariantSchema } from '../lib/db-types.js';
-import { createPrintForm } from '../lib/print-forms.js';
+import { createPrintForm, ensureInitialPrintForm } from '../lib/printing/print-forms.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import { selectCourseById } from '../models/course.js';
 import { selectPrintFormQuestions } from '../models/print-form-question.js';
-import { selectOptionalPrintForm, selectPrintFormsForUser } from '../models/print-form.js';
+import {
+  archivePrintForm,
+  lockPrintFormQuestionSelections,
+  selectActivePrintFormsForAssessment,
+  selectOptionalPrintForm,
+  selectPrintFormsForAssessment,
+} from '../models/print-form.js';
 
 import { runInTransactionAndRollback } from './helperDb.js';
 import * as helperServer from './helperServer.js';
@@ -23,7 +30,19 @@ describe('print forms', { timeout: 60_000 }, () => {
   beforeAll(helperServer.before());
   afterAll(helperServer.after);
 
-  it('saves independent forms and variants with assessment preferences and ownership', () =>
+  it('versions the first vacant letter slot', () => {
+    const form = (label: string, archived = false) => ({
+      label,
+      archived_at: archived ? new Date() : null,
+    });
+    expect(nextPrintFormLabel([])).toBe('A1');
+    expect(nextPrintFormLabel([form('A1')], 'A1')).toBe('A2');
+    expect(nextPrintFormLabel([form('A')], 'A')).toBe('A2');
+    expect(nextPrintFormLabel([form('A1', true), form('A2')], 'A2')).toBe('A3');
+    expect(nextPrintFormLabel([form('A1'), form('B1'), form('C1', true)])).toBe('C2');
+  });
+
+  it('saves assessment-shared form versions without creating student records', () =>
     runInTransactionAndRollback(async () => {
       const courseInstance = await selectCourseInstanceById('1');
       const course = await selectCourseById(courseInstance.course_id);
@@ -56,7 +75,10 @@ describe('print forms', { timeout: 60_000 }, () => {
         authnUserId: authnUser.id,
       };
 
-      const form = await createPrintForm(options);
+      const form = await ensureInitialPrintForm(options);
+      expect(form.label).toBe('A1');
+      expect((await ensureInitialPrintForm(options)).id).toBe(form.id);
+      expect(form.archived_at).toBeNull();
       const rows = await selectPrintFormQuestions(form.id);
       expect(rows).toHaveLength(1);
       const saved = rows[0].print_form_question;
@@ -80,17 +102,72 @@ describe('print forms', { timeout: 60_000 }, () => {
         await selectOptionalPrintForm({
           printFormId: form.id,
           assessmentId: assessment.id,
-          userId: authnUser.id,
         }),
-      ).toBeNull();
+      ).toEqual(form);
       expect(
-        await selectPrintFormsForUser({ assessmentId: assessment.id, userId: owner.id }),
-      ).toEqual([form]);
-
-      const regenerated = await createPrintForm(options);
+        await selectActivePrintFormsForAssessment({ assessmentId: assessment.id }),
+      ).toContainEqual(form);
+      const rerandomized = await createPrintForm({
+        ...options,
+        userId: authnUser.id,
+        replacesPrintFormId: form.id,
+      });
+      expect(rerandomized).toEqual(form);
+      const rerandomizedQuestions = await selectPrintFormQuestions(form.id);
+      expect(rerandomizedQuestions[0].print_form_question).toMatchObject({
+        id: saved.id,
+        assessment_question_id: saved.assessment_question_id,
+        position: saved.position,
+        question_number: saved.question_number,
+        max_points: saved.max_points,
+      });
+      expect(rerandomizedQuestions[0].print_form_question.variant_id).not.toBe(saved.variant_id);
+      await lockPrintFormQuestionSelections({
+        assessmentId: assessment.id,
+        printFormIds: [form.id],
+      });
+      const regenerated = await createPrintForm({
+        ...options,
+        userId: authnUser.id,
+        replacesPrintFormId: form.id,
+      });
       expect(regenerated.id).not.toBe(form.id);
+      expect(regenerated.label).toBe('A2');
+      expect((await ensureInitialPrintForm(options)).id).toBe(regenerated.id);
+      expect(regenerated.archived_at).toBeNull();
       const regeneratedQuestions = await selectPrintFormQuestions(regenerated.id);
-      expect(regeneratedQuestions[0].print_form_question.variant_id).not.toBe(variant.id);
+      expect(regeneratedQuestions[0].print_form_question.variant_id).not.toBe(
+        rerandomizedQuestions[0].print_form_question.variant_id,
+      );
+      const archived = await selectOptionalPrintForm({
+        printFormId: form.id,
+        assessmentId: assessment.id,
+      });
+      expect(archived).toMatchObject({ id: form.id, label: form.label });
+      expect(archived?.archived_at).not.toBeNull();
+      expect(
+        await selectActivePrintFormsForAssessment({ assessmentId: assessment.id }),
+      ).toContainEqual(regenerated);
+      expect(
+        await selectActivePrintFormsForAssessment({ assessmentId: assessment.id }),
+      ).not.toContainEqual(archived);
+      expect(await selectPrintFormsForAssessment({ assessmentId: assessment.id })).toEqual(
+        expect.arrayContaining([regenerated, archived]),
+      );
+      await expect(
+        createPrintForm({ ...options, replacesPrintFormId: form.id }),
+      ).rejects.toMatchObject({ status: 404 });
+      const formB = await createPrintForm(options);
+      const formC = await createPrintForm(options);
+      expect([formB.label, formC.label]).toEqual(['B1', 'C1']);
+      await archivePrintForm({ printFormId: formC.id, assessmentId: assessment.id });
+      const replacementC = await createPrintForm(options);
+      expect(replacementC.label).toBe('C2');
+      expect(
+        (await selectActivePrintFormsForAssessment({ assessmentId: assessment.id })).map(
+          (activeForm) => activeForm.label,
+        ),
+      ).toEqual(['C2', 'B1', 'A2']);
       expect(
         await queryRow(
           sql.count_student_records,
@@ -105,11 +182,11 @@ describe('print forms', { timeout: 60_000 }, () => {
         assessment_question_id: saved.assessment_question_id,
       });
       const reread = await selectPrintFormQuestions(form.id);
-      expect(reread[0].print_form_question).toEqual(saved);
+      expect(reread[0].print_form_question).toEqual(rerandomizedQuestions[0].print_form_question);
       expect(reread[0].assessment_question.deleted_at).not.toBeNull();
     }));
 
-  it('shares alternative-group and zone selection with student instances without changing saved questions', () =>
+  it('applies alternative-group and zone selection to print forms without changing student instances', () =>
     runInTransactionAndRollback(async () => {
       const courseInstance = await selectCourseInstanceById('1');
       const course = await selectCourseById(courseInstance.course_id);
@@ -122,31 +199,6 @@ describe('print forms', { timeout: 60_000 }, () => {
       await execute(sql.remove_unused_questions, { assessment_id: assessment.id });
       await execute(sql.limit_alternatives, { assessment_id: assessment.id });
       await execute(sql.limit_zones, { assessment_id: assessment.id });
-      const chosen = await queryScalars(
-        sql.select_chosen_questions,
-        {
-          assessment_id: assessment.id,
-          existing_ids: [],
-        },
-        IdSchema,
-      );
-      expect(chosen).toHaveLength(2);
-      const groups = await queryScalars(
-        sql.select_question_groups,
-        { question_ids: chosen },
-        IdSchema,
-      );
-      expect(new Set(groups).size).toBe(2);
-      const retained = await queryScalars(
-        sql.select_chosen_questions,
-        {
-          assessment_id: assessment.id,
-          existing_ids: chosen,
-        },
-        IdSchema,
-      );
-      expect(retained.sort()).toEqual(chosen.sort());
-
       const instanceId = await makeAssessmentInstance({
         assessment,
         user_id: user.id,
@@ -189,5 +241,15 @@ describe('print forms', { timeout: 60_000 }, () => {
       expect(
         formQuestions.map(({ print_form_question }) => print_form_question.question_number),
       ).toEqual(['1', '2']);
+      const groups = await queryScalars(
+        sql.select_question_groups,
+        {
+          question_ids: formQuestions.map(
+            ({ print_form_question }) => print_form_question.assessment_question_id,
+          ),
+        },
+        IdSchema,
+      );
+      expect(new Set(groups).size).toBe(2);
     }));
 });

@@ -1,70 +1,92 @@
-import { QueryClient, useMutation, useQuery } from '@tanstack/react-query';
+import {
+  QueryClient,
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { TRPCClientError } from '@trpc/client';
 import clsx from 'clsx';
-import { filesize } from 'filesize';
-import { parseAsArrayOf, parseAsString, useQueryState } from 'nuqs';
-import { type ChangeEvent, Fragment, useCallback, useRef, useState } from 'react';
-import { Alert, Badge, Button, ButtonGroup, Card, Dropdown, Form, Spinner } from 'react-bootstrap';
-import { useForm } from 'react-hook-form';
+import { parseAsString, useQueryState } from 'nuqs';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, Button, ButtonGroup, Card, Form, Spinner } from 'react-bootstrap';
+import { FormProvider, useForm } from 'react-hook-form';
 import { z } from 'zod';
 
-import { getAppError } from '@prairielearn/trpc/client';
+import { getAppError, renderAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert, QueryClientProviderDebug } from '@prairielearn/trpc/react';
-import { NuqsAdapter, OverlayTrigger } from '@prairielearn/ui';
+import { NuqsAdapter, useModalState } from '@prairielearn/ui';
 import { IdSchema } from '@prairielearn/zod';
 
+import { PrintIdentityFieldsTextSchema } from '../../lib/client/printing/print-cover.js';
 import {
-  MAX_COVER_BYTES,
-  MAX_COVER_FILES,
-  MAX_COVER_PAGES,
-  MAX_PRINT_FORMS,
-} from '../../lib/client/print-packet.js';
+  nextPrintFormLabel,
+  printFormLabelBase,
+} from '../../lib/client/printing/print-form-label.js';
+import { MAX_ACTIVE_PRINT_FORMS } from '../../lib/client/printing/print-form-limits.js';
 import {
-  DEFAULT_PRINT_SETTINGS,
-  PrintIdentityFieldsTextSchema,
-  type PrintSettings,
-  printLayoutSearch,
-} from '../../lib/client/print-preparation.js';
+  MAX_PACKET_PAGES,
+  countPrintSnapshotPages,
+} from '../../lib/client/printing/print-packet.js';
+import { printLayoutSearch } from '../../lib/client/printing/print-preparation.js';
 import {
   type PrintSnapshot,
   STALE_PRINT_SNAPSHOT_MESSAGE,
   capturePrintSnapshot,
   renderPrintSnapshot,
-} from '../../lib/client/print-snapshot.js';
-import type { StaffPrintForm } from '../../lib/client/safe-db-types.js';
-import {
-  getCourseInstanceJobSequenceUrl,
-  getPrintFormUrl,
-  getQuestionUrl,
-} from '../../lib/client/url.js';
+} from '../../lib/client/printing/print-snapshot.js';
+import type { StaffPrintPreparationForm } from '../../lib/client/safe-db-types.js';
+import { getPrintFormUrl } from '../../lib/client/url.js';
 import type { PrintDocument } from '../../lib/printing/index.js';
-import type { QuestionBlockSize } from '../../lib/printing/question-block-size.js';
+import {
+  DEFAULT_PRINT_SETTINGS,
+  PRINT_QUESTION_SELECTION_LOCKED_MESSAGE,
+  type PrintSettings,
+} from '../../lib/printing/print-settings.js';
 import { createAssessmentTrpcClient } from '../../trpc/assessment/client.js';
 import { TRPCProvider, useTRPC } from '../../trpc/assessment/context.js';
+import type { PrintExportsError } from '../../trpc/assessment/print-exports.js';
 import type { PrintFormsError } from '../../trpc/assessment/print-forms.js';
-import type { PrintableAssessmentExportError } from '../../trpc/assessment/printable-assessment-export.js';
 
-import { BookletDownloadModal } from './BookletDownloadModal.js';
-import { type PreviewState, PrintPreview } from './PrintPreview.js';
+import { CombinedPdfDownloadModal } from './components/CombinedPdfDownloadModal.js';
+import { CoverPageCard, type CoverPageFile } from './components/CoverPageCard.js';
+import { FormActionModal, type PendingFormAction } from './components/FormActionModal.js';
+import { PaperLayoutCard } from './components/PaperLayoutCard.js';
+import {
+  PaperSizeChangeModal,
+  type PendingPaperSizeChange,
+} from './components/PaperSizeChangeModal.js';
+import { PreviewEmptyState } from './components/PreviewEmptyState.js';
+import { PrintDownloadMenu } from './components/PrintDownloadMenu.js';
+import {
+  AutomaticExportDownloads,
+  PrintExports,
+  usePrintExports,
+} from './components/PrintExports.js';
+import { PrintFormsCard } from './components/PrintFormsCard.js';
+import { PreviewFrame, type PreviewState } from './components/PrintPreview.js';
+import { QuestionsCard } from './components/QuestionsCard.js';
 
-const BLOCK_SIZE_LABELS: Record<QuestionBlockSize, string> = {
-  auto: 'Fit to content',
-  third: 'One third of a page',
-  half: 'Half a page',
-  full: 'A full page',
-};
+const MAX_CACHED_PREVIEWS = 3;
 
-const SNAPSHOT_PREPARATION_BATCH_SIZE = 3;
+interface CachedPreview {
+  key: string;
+  url: string;
+  document: PrintDocument;
+  state: Extract<PreviewState, { status: 'ready' }>;
+  lastUsed: number;
+}
 
 interface PrintPreparationProps {
   assessmentId: string;
   courseInstanceId: string;
+  displayTimezone: string;
   hasRandomization: boolean;
   groupWork: boolean;
+  canEditPrintForms: boolean;
   requireHonorCode: boolean;
-  forms: StaffPrintForm[];
+  forms: StaffPrintPreparationForm[];
   enrolledStudents: number;
-  defaultCopies: number;
-  renderingAvailable: boolean;
   trpcCsrfToken: string;
   docxCsrfToken: string;
   search: string;
@@ -94,76 +116,167 @@ InstructorAssessmentPrint.displayName = 'InstructorAssessmentPrint';
 function PrintPreparation({
   assessmentId,
   courseInstanceId,
+  displayTimezone,
   hasRandomization,
   groupWork,
+  canEditPrintForms,
   requireHonorCode,
   forms: initialForms,
   enrolledStudents,
-  defaultCopies,
-  renderingAvailable,
   docxCsrfToken,
 }: PrintPreparationProps) {
   const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const forms = useQuery(
-    trpc.printForms.list.queryOptions(undefined, { initialData: initialForms }),
+    trpc.printForms.list.queryOptions(undefined, {
+      initialData: initialForms,
+      refetchOnMount: false,
+    }),
   );
   const [selectedForm, setSelectedForm] = useQueryState('form', parseAsString);
-  const [selectedForms, setSelectedForms] = useQueryState('forms', parseAsArrayOf(parseAsString));
-  const savedFormIds =
-    selectedForms ?? [selectedForm ?? initialForms.at(0)?.id].filter((id): id is string => !!id);
-  const availableFormIds = [...new Set(savedFormIds)]
-    .filter((id) => forms.data.some((form) => form.id === id))
-    .slice(0, MAX_PRINT_FORMS);
-  const formIds = hasRandomization ? availableFormIds : availableFormIds.slice(0, 1);
+  const activeForms = forms.data
+    .filter((form) => form.archived_at === null)
+    .sort((left, right) => {
+      const leftBase = printFormLabelBase(left.label);
+      const rightBase = printFormLabelBase(right.label);
+      return leftBase.length - rightBase.length || leftBase.localeCompare(rightBase);
+    });
+  const mixedPaperSizes = new Set(activeForms.map((form) => form.settings.paperSize)).size > 1;
+  const archivedForms = forms.data.filter((form) => form.archived_at !== null);
+  const formIds = activeForms.map((form) => form.id);
+  const selectedArchivedForm = archivedForms.find((form) => form.id === selectedForm);
   const formId =
-    selectedForm && formIds.includes(selectedForm) ? selectedForm : (formIds.at(0) ?? null);
-  const formLabel = String.fromCharCode(65 + Math.max(0, formIds.indexOf(formId ?? '')));
-  const [formSettings, setFormSettings] = useState<Partial<Record<string, PrintSettings>>>({});
-  const [coverPages, setCoverPages] = useState<{ id: string; file: File }[]>([]);
-  const [copies, setCopies] = useState(defaultCopies);
-  const [showBookletModal, setShowBookletModal] = useState(false);
+    selectedForm && (formIds.includes(selectedForm) || selectedArchivedForm)
+      ? selectedForm
+      : (formIds.at(0) ?? null);
+  const archivedPreviewForm = archivedForms.find((form) => form.id === formId);
+  function formLabel(id: string) {
+    const form = forms.data.find((item) => item.id === id);
+    if (!form) throw new Error('This print form is not available.');
+    return form.label;
+  }
+  const [coverPages, setCoverPages] = useState<CoverPageFile[]>([]);
+  const completedCoverIdsRef = useRef(new Set<string>());
+  const exportCoverIdsRef = useRef(new Map<string, string[]>());
+  const exportFormIdsRef = useRef(new Map<string, string[]>());
+  const coversAwaitingDownload = coverPages.some(({ id }) => !completedCoverIdsRef.current.has(id));
+  useEffect(() => {
+    // Uploaded PDFs live only in this tab until a student-copy PDF includes them.
+    if (!coversAwaitingDownload) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (coverPages.every(({ id }) => completedCoverIdsRef.current.has(id))) return;
+      event.preventDefault();
+      // oxlint-disable-next-line typescript/no-deprecated -- Required for older browsers.
+      event.returnValue = 'prompt';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [coverPages, coversAwaitingDownload]);
+  const [combinedDownload, setCombinedDownload] = useState<{
+    document: PrintDocument;
+    formIds: string[];
+    settingsKey: string;
+    coverPageIds: string[];
+    pageCount: number | null;
+    preparing: boolean;
+    progress: { completed: number; total: number } | null;
+    failure: { message: string; printFormId?: string; formLabel?: string } | null;
+  } | null>(null);
+  const combinedRequestRef = useRef(0);
+  const [combinedSubmitting, setCombinedSubmitting] = useState(false);
+  const combinedReturnFocusRef = useRef<'menu' | 'recent' | { formId: string }>('menu');
+  const formActionModal = useModalState<{
+    action: PendingFormAction;
+    regenerateLocked: boolean;
+    nextLabel: string;
+  }>();
+  const pendingFormAction = formActionModal.data?.action ?? null;
+  const paperSizeModal = useModalState<PendingPaperSizeChange>();
+  const pendingPaperSizeChange = paperSizeModal.data;
+  const [paperSizeApplying, setPaperSizeApplying] = useState(false);
+  const [paperSizeRefreshFailed, setPaperSizeRefreshFailed] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const validForm = forms.data.some((form) => form.id === formId);
   const [document, setDocument] = useState<PrintDocument>('assessment');
   const defaultSettings = { ...DEFAULT_PRINT_SETTINGS, includeHonorCode: requireHonorCode };
-  const [settings, setSettings] = useState<PrintSettings>(defaultSettings);
+  const currentForm = forms.data.find((form) => form.id === formId);
+  const settings = currentForm?.settings ?? defaultSettings;
+  const questionSelectionLocked = currentForm?.question_selection_locked_at != null;
   const [selectedQuestion, setSelectedQuestion] = useState<{ number: string } | null>(null);
   const [reviewOnly, setReviewOnly] = useState(false);
-  const [preview, setPreview] = useState<{ url: string; state: PreviewState } | null>(null);
+  const [dismissedReviewWarning, setDismissedReviewWarning] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ key: string; state: PreviewState } | null>(null);
+  const [cachedPreviews, setCachedPreviews] = useState<CachedPreview[]>([]);
+  const previewUseCountRef = useRef(0);
+  const [previewVersions, setPreviewVersions] = useState<Record<string, number>>({});
   const [previewPending, setPreviewPending] = useState(false);
-  const [preparingPdf, setPreparingPdf] = useState<'packet' | 'booklet' | null>(null);
+  const [preparingPdf, setPreparingPdf] = useState(false);
   const [pdfPreparationProgress, setPdfPreparationProgress] = useState<{
     completed: number;
     total: number;
   } | null>(null);
-  const [pdfPreparationError, setPdfPreparationError] = useState<{
-    target: 'packet' | 'booklet';
-    error: Error;
-  } | null>(null);
+  const [pdfPreparationError, setPdfPreparationError] = useState<Error | null>(null);
   const snapshotsRef = useRef(new Map<string, PrintSnapshot>());
+  const previewGenerationRef = useRef(new Map<string, number>());
   const previewDocumentRef = useRef<{ url: string; doc: Document } | null>(null);
-  const [retry, setRetry] = useState(0);
-  const [snapshotStale, setSnapshotStale] = useState(false);
-  const [exportJobId, setExportJobId] = useQueryState('export', parseAsString);
+  const [staleFormIds, setStaleFormIds] = useState<ReadonlySet<string>>(() => new Set());
+  const staleFormIdsRef = useRef(new Set<string>());
+  const stalePreviewRefreshesRef = useRef(new Map<string, string>());
+  const snapshotStale = formId !== null && staleFormIds.has(formId);
+  const downloadMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const prepareStatusRef = useRef<HTMLDivElement>(null);
+  const settingFocusRef = useRef<HTMLElement | null>(null);
+  const printHeadingRef = useRef<HTMLHeadingElement>(null);
+  const recentExportsRef = useRef<HTMLDetailsElement>(null);
+  const nextFormFocusRef = useRef<string | null>(null);
+  const formToFocusRef = useRef<{ id: string; waitForSelection: boolean } | null>(null);
+  const [formFocusRequest, setFormFocusRequest] = useState(0);
+  const formMethods = useForm<PrintSettings>({
+    defaultValues: settings,
+    values: settings,
+    // A shared form can refresh while this instructor is editing it.
+    resetOptions: { keepDirtyValues: true },
+  });
   const {
-    register,
     handleSubmit,
     reset,
     watch,
+    getValues,
     setValue,
-    formState: { errors, isDirty, isSubmitting },
-  } = useForm<PrintSettings>({ defaultValues: defaultSettings });
-  const includeCoverPage = watch('includeCoverPage');
+    trigger,
+    formState: { dirtyFields, isDirty, isSubmitting },
+  } = formMethods;
   const questionSizes = watch('questionSizes');
   const excludedQuestions = watch('excludedQuestions');
   const excludedQuestionNumbers = new Set(excludedQuestions);
-  const layout = `${printLayoutSearch(settings)}&form_label=${formLabel}`;
+  const layout = printLayoutSearch(settings);
   const printBase = formId
     ? getPrintFormUrl({ courseInstanceId, assessmentId, printFormId: formId })
     : '';
-  const previewUrl = `${printBase}/preview?${layout}&document=${document}`;
+  const savedPreviewUrl = `${printBase}/preview?${layout}&document=${document}`;
+  const [previewUrl, setPreviewUrl] = useState(savedPreviewUrl);
+  const previewSelectionRef = useRef({ formId, document });
+  useEffect(() => {
+    // Switching forms or documents loads that selection; saving settings waits for Update preview.
+    if (
+      previewSelectionRef.current.formId === formId &&
+      previewSelectionRef.current.document === document
+    ) {
+      return;
+    }
+    previewSelectionRef.current = { formId, document };
+    // oxlint-disable-next-line react-you-might-not-need-an-effect/no-derived-state
+    setPreviewUrl(savedPreviewUrl);
+  }, [formId, document, savedPreviewUrl]);
+  const previewIsCurrent = previewUrl === savedPreviewUrl;
+  const activePreviewKey = `${previewUrl}:${previewVersions[previewUrl] ?? 0}`;
+  const previewsToRender = cachedPreviews.some((entry) => entry.key === activePreviewKey)
+    ? cachedPreviews
+    : [...cachedPreviews, { key: activePreviewKey, url: previewUrl, document }];
   const questions = useQuery(
-    trpc.printForms.questions.queryOptions({ printFormId: formId ?? '1' }, { enabled: validForm }),
+    trpc.printForms.questions.queryOptions(
+      validForm && formId ? { printFormId: formId } : skipToken,
+    ),
   );
   const create = useMutation(
     trpc.printForms.create.mutationOptions({
@@ -172,6 +285,31 @@ function PrintPreparation({
       },
     }),
   );
+  const ensureInitial = useMutation(
+    trpc.printForms.ensureInitial.mutationOptions({
+      onSuccess: async () => await forms.refetch(),
+    }),
+  );
+  const initialFormRequestedRef = useRef(false);
+  const ensureInitialMutate = ensureInitial.mutate;
+  useEffect(() => {
+    // The first editor visit creates the A slot; the server handles concurrent visits.
+    if (
+      !canEditPrintForms ||
+      groupWork ||
+      activeForms.length > 0 ||
+      forms.isError ||
+      initialFormRequestedRef.current
+    ) {
+      return;
+    }
+    initialFormRequestedRef.current = true;
+    ensureInitialMutate();
+  }, [activeForms.length, canEditPrintForms, forms.isError, groupWork, ensureInitialMutate]);
+  useEffect(() => {
+    // Keep the URL on the form actually shown, while preserving valid form deep links.
+    if (formId && formId !== selectedForm) void setSelectedForm(formId);
+  }, [formId, selectedForm, setSelectedForm]);
   const regenerate = useMutation(
     trpc.printForms.regenerate.mutationOptions({
       onSuccess: async () => {
@@ -179,67 +317,118 @@ function PrintPreparation({
       },
     }),
   );
-  const packet = useMutation(trpc.printableAssessmentExport.pdf.mutationOptions());
-  const booklet = useMutation(trpc.printableAssessmentExport.pdf.mutationOptions());
-  const exportStatus = useQuery(
-    trpc.printableAssessmentExport.status.queryOptions(
-      { jobSequenceId: exportJobId ?? '1' },
-      {
-        enabled: exportJobId !== null,
-        refetchInterval: (query) =>
-          query.state.data?.status === 'Running' || query.state.data?.status === 'Stopping'
-            ? 2_000
-            : false,
+  const reviseSelection = useMutation(
+    trpc.printForms.reviseSelection.mutationOptions({
+      onSuccess: async () => {
+        await forms.refetch();
       },
-    ),
+    }),
   );
-  const exportNeedsNewPreview = exportStatus.data?.failureMessage === STALE_PRINT_SNAPSHOT_MESSAGE;
-  const exportPending =
-    exportJobId !== null &&
-    (exportStatus.isPending ||
-      exportStatus.data?.status === 'Running' ||
-      exportStatus.data?.status === 'Stopping');
+  const archive = useMutation(
+    trpc.printForms.archive.mutationOptions({
+      onSuccess: async () => {
+        await forms.refetch();
+      },
+    }),
+  );
+  const updateSettings = useMutation(
+    trpc.printForms.updateSettings.mutationOptions({
+      onSuccess: async () => {
+        await forms.refetch();
+      },
+    }),
+  );
+  const setPaperSize = useMutation(trpc.printForms.setPaperSize.mutationOptions());
+  useEffect(() => {
+    // Auto-save temporarily disables the editor; return keyboard focus once it finishes.
+    if (updateSettings.isPending || paperSizeApplying || !settingFocusRef.current) return;
+    const target = settingFocusRef.current;
+    settingFocusRef.current = null;
+    window.requestAnimationFrame(() => {
+      if (target.isConnected && window.document.activeElement === window.document.body) {
+        target.focus();
+      }
+    });
+  }, [updateSettings.isPending, paperSizeApplying]);
+  const packet = useMutation(trpc.printExports.pdf.mutationOptions());
+  const preflight = useMutation(trpc.printExports.preflight.mutationOptions());
+  const printExports = usePrintExports({ onAutomaticExportFinished: finishAutomaticExport });
+  const { exportId, setExportId, displayedExport } = printExports;
   const busy =
+    ensureInitial.isPending ||
     create.isPending ||
     regenerate.isPending ||
+    reviseSelection.isPending ||
+    archive.isPending ||
+    updateSettings.isPending ||
+    paperSizeApplying ||
+    paperSizeRefreshFailed ||
     packet.isPending ||
-    booklet.isPending ||
-    preparingPdf !== null ||
+    preparingPdf ||
     previewPending;
+  const formActionPending = regenerate.isPending || reviseSelection.isPending || archive.isPending;
 
-  function markStaleSnapshot(error: unknown) {
+  function focusAfterDismiss(target: 'link' | 'summary' = 'link') {
+    window.requestAnimationFrame(() => {
+      const details = recentExportsRef.current;
+      const link =
+        target === 'link' && details?.open
+          ? details.querySelector<HTMLAnchorElement>('a[href*="/exports/"]')
+          : null;
+      (link ?? details?.querySelector('summary') ?? printHeadingRef.current)?.focus();
+    });
+  }
+
+  function focusPrepareStatus() {
+    window.requestAnimationFrame(() => prepareStatusRef.current?.focus());
+  }
+
+  function requestFormFocus(id: string, waitForSelection = false) {
+    formToFocusRef.current = { id, waitForSelection };
+    setFormFocusRequest((request) => request + 1);
+  }
+
+  function closeFormAction() {
+    if (formActionPending) return;
+    nextFormFocusRef.current = pendingFormAction?.id ?? null;
+    formActionModal.hide();
+  }
+
+  /** Fixes the modal's wording when it opens, since forms refresh after the action. */
+  function openFormAction(action: PendingFormAction) {
+    formActionModal.showWithData({
+      action,
+      regenerateLocked:
+        action.action === 'regenerate' &&
+        forms.data.some(
+          (form) => form.id === action.id && form.question_selection_locked_at !== null,
+        ),
+      nextLabel: nextPrintFormLabel(forms.data, action.label),
+    });
+  }
+
+  function markStaleSnapshot(error: unknown, ids: string[]) {
     if (error instanceof Error && error.message.includes(STALE_PRINT_SNAPSHOT_MESSAGE)) {
-      snapshotsRef.current.clear();
-      setSnapshotStale(true);
+      for (const id of ids) {
+        discardFormCachedPreviews(id);
+        staleFormIdsRef.current.add(id);
+        stalePreviewRefreshesRef.current.delete(id);
+      }
+      setStaleFormIds(new Set(staleFormIdsRef.current));
+      // Exports use saved settings, so another tab's save also makes previews stale.
+      void forms.refetch();
     }
   }
 
-  function settingsForForm(id: string, appliedSettings = settings): PrintSettings {
-    return {
-      ...appliedSettings,
-      identityFields: appliedSettings.includeCoverPage ? appliedSettings.identityFields : '',
-      questionSizes:
-        id === formId ? appliedSettings.questionSizes : (formSettings[id]?.questionSizes ?? {}),
-      excludedQuestions:
-        id === formId
-          ? appliedSettings.excludedQuestions
-          : (formSettings[id]?.excludedQuestions ?? []),
-    };
+  function settingsForForm(id: string): PrintSettings {
+    const form = forms.data.find((item) => item.id === id);
+    if (!form) throw new Error('This print form is not available.');
+    return form.settings;
   }
 
-  function packetMetadata(
-    ids: string[],
-    copyCount: number,
-    outputDocument: PrintDocument | 'booklet',
-    appliedSettings = settings,
-  ) {
+  function packetMetadata(ids: string[], outputDocument: PrintDocument) {
     return {
-      forms: ids.map((id) => ({
-        printFormId: id,
-        formLabel: String.fromCharCode(65 + formIds.indexOf(id)),
-        settings: settingsForForm(id, appliedSettings),
-      })),
-      copies: copyCount,
+      forms: ids.map((id) => ({ printFormId: id })),
       document: outputDocument,
     };
   }
@@ -251,7 +440,8 @@ function PrintPreparation({
     printDocument: PrintDocument,
   ) {
     const base = getPrintFormUrl({ courseInstanceId, assessmentId, printFormId: id });
-    const url = `${base}/preview?${printLayoutSearch(appliedSettings)}&form_label=${label}&document=${printDocument}`;
+    const url = `${base}/preview?${printLayoutSearch(appliedSettings)}&document=${printDocument}`;
+    const generation = previewGenerationRef.current.get(id) ?? 0;
     const cached = snapshotsRef.current.get(url);
     if (cached) return cached;
     let snapshot: PrintSnapshot;
@@ -265,7 +455,9 @@ function PrintPreparation({
         },
       );
     }
-    snapshotsRef.current.set(url, snapshot);
+    if ((previewGenerationRef.current.get(id) ?? 0) === generation) {
+      snapshotsRef.current.set(url, snapshot);
+    }
     return snapshot;
   }
 
@@ -275,134 +467,345 @@ function PrintPreparation({
     if (metadata.document !== 'answer_key') {
       for (const { file } of coverPages) input.append('coverPages', file);
     }
-    const snapshotRequests = metadata.forms.flatMap((form, index) =>
-      (metadata.document === 'booklet'
-        ? (['assessment', 'answer_key'] as const)
-        : ([metadata.document] as PrintDocument[])
-      )
-        .filter((printDocument) => printDocument !== 'assessment' || index < metadata.copies)
-        .map((printDocument) => ({ form, printDocument })),
-    );
+    const snapshotRequests = metadata.forms;
     setPdfPreparationProgress({ completed: 0, total: snapshotRequests.length });
-    for (let index = 0; index < snapshotRequests.length; index += SNAPSHOT_PREPARATION_BATCH_SIZE) {
-      const batch = snapshotRequests.slice(index, index + SNAPSHOT_PREPARATION_BATCH_SIZE);
-      const snapshots = await Promise.all(
-        batch.map(({ form, printDocument }) =>
-          snapshotFor(form.printFormId, form.formLabel, form.settings, printDocument),
-        ),
+    // Forms render one at a time so one export doesn't hold several shared render slots.
+    for (const [index, form] of snapshotRequests.entries()) {
+      const snapshot = await snapshotFor(
+        form.printFormId,
+        formLabel(form.printFormId),
+        settingsForForm(form.printFormId),
+        metadata.document,
       );
-      for (const [batchIndex, snapshot] of snapshots.entries()) {
-        const { form, printDocument } = batch[batchIndex];
-        input.append(
-          'pages',
-          new File([snapshot.html], `form-${form.formLabel}-${printDocument}.html`),
-        );
-        input.append('snapshotIds', snapshot.id);
-      }
-      setPdfPreparationProgress({
-        completed: index + batch.length,
-        total: snapshotRequests.length,
-      });
+      input.append(
+        'pages',
+        new File([snapshot.html], `form-${formLabel(form.printFormId)}-${metadata.document}.html`),
+      );
+      input.append('snapshotIds', snapshot.id);
+      setPdfPreparationProgress({ completed: index + 1, total: snapshotRequests.length });
     }
     return input;
   }
 
-  async function preparePdfInput(
-    metadata: ReturnType<typeof packetMetadata>,
-    target: 'packet' | 'booklet',
-  ) {
+  async function preparePdfInput(metadata: ReturnType<typeof packetMetadata>) {
     setPdfPreparationError(null);
     setPdfPreparationProgress(null);
-    setPreparingPdf(target);
+    setPreparingPdf(true);
     try {
       return await packetInput(metadata);
     } catch (error) {
-      setPdfPreparationError({
-        target,
-        error:
-          error instanceof Error ? error : new Error('The printable pages could not be prepared.'),
-      });
+      setPdfPreparationError(
+        error instanceof Error ? error : new Error('The printable pages could not be prepared.'),
+      );
       throw error;
     } finally {
-      setPreparingPdf(null);
+      setPreparingPdf(false);
       setPdfPreparationProgress(null);
     }
   }
 
-  function receiveExport(result: Awaited<ReturnType<typeof packet.mutateAsync>>) {
-    void setExportJobId(result.jobSequenceId);
+  function receiveExport(
+    result: { printExportId: string },
+    formIds: string[],
+    includedCoverIds: string[] = [],
+  ) {
+    exportFormIdsRef.current.set(result.printExportId, formIds);
+    if (includedCoverIds.length > 0) {
+      exportCoverIdsRef.current.set(result.printExportId, includedCoverIds);
+    }
+    // Starting an export locks the forms' question selections.
+    void forms.refetch();
+    return printExports.receiveExport(result);
   }
 
-  async function downloadPacket(
-    ids: string[],
-    copyCount: number,
-    outputDocument: PrintDocument | 'booklet',
-  ) {
+  function finishAutomaticExport(id: string, succeeded: boolean, failureMessage: string | null) {
+    if (succeeded) {
+      for (const coverId of exportCoverIdsRef.current.get(id) ?? []) {
+        completedCoverIdsRef.current.add(coverId);
+      }
+    } else if (failureMessage) {
+      markStaleSnapshot(new Error(failureMessage), exportFormIdsRef.current.get(id) ?? []);
+    }
+    exportCoverIdsRef.current.delete(id);
+    exportFormIdsRef.current.delete(id);
+  }
+
+  async function downloadPacket(ids: string[], outputDocument: PrintDocument) {
+    download.reset();
     packet.reset();
+    const includedCoverIds = outputDocument === 'assessment' ? coverPages.map(({ id }) => id) : [];
     try {
       const result = await packet.mutateAsync(
-        await preparePdfInput(packetMetadata(ids, copyCount, outputDocument), 'packet'),
+        await preparePdfInput(packetMetadata(ids, outputDocument)),
       );
-      receiveExport(result);
+      await receiveExport(result, ids, includedCoverIds);
     } catch (error) {
-      markStaleSnapshot(error);
+      markStaleSnapshot(error, ids);
       throw error;
     }
   }
 
+  function closeCombinedDownload(
+    returnFocus: 'menu' | 'recent' | { formId: string } = 'menu',
+    afterSuccess = false,
+  ) {
+    if (!afterSuccess && (packet.isPending || preparingPdf || combinedSubmitting)) return;
+    combinedRequestRef.current += 1;
+    combinedReturnFocusRef.current = returnFocus;
+    setCombinedDownload(null);
+    preflight.reset();
+    packet.reset();
+    setPdfPreparationError(null);
+  }
+
+  async function openCombinedDownload(outputDocument: PrintDocument) {
+    const ids = [...formIds];
+    const selectedForms = ids.map((id) => ({
+      id,
+      label: formLabel(id),
+      settings: settingsForForm(id),
+    }));
+    const settingsKey = JSON.stringify(selectedForms.map((form) => form.settings));
+    const request = ++combinedRequestRef.current;
+    preflight.reset();
+    packet.reset();
+    setPdfPreparationError(null);
+    setCombinedDownload({
+      document: outputDocument,
+      formIds: ids,
+      settingsKey,
+      coverPageIds: coverPages.map(({ id }) => id),
+      pageCount: null,
+      preparing: true,
+      progress: null,
+      failure: null,
+    });
+    const input = new FormData();
+    input.set('formIds', JSON.stringify(ids));
+    input.set('document', outputDocument);
+    if (outputDocument === 'assessment') {
+      for (const { file } of coverPages) input.append('coverPages', file);
+    }
+    try {
+      const result = await preflight.mutateAsync(input);
+      if (request !== combinedRequestRef.current) return;
+      if (result.failure) {
+        setCombinedDownload(
+          (current) => current && { ...current, preparing: false, failure: result.failure },
+        );
+        return;
+      }
+      const pageCounts: number[] = [];
+      setCombinedDownload(
+        (current) => current && { ...current, progress: { completed: 0, total: ids.length } },
+      );
+      for (const [index, form] of selectedForms.entries()) {
+        let snapshot: PrintSnapshot;
+        try {
+          snapshot = await snapshotFor(form.id, form.label, form.settings, outputDocument);
+        } catch (error) {
+          if (request !== combinedRequestRef.current) return;
+          setCombinedDownload(
+            (current) =>
+              current && {
+                ...current,
+                preparing: false,
+                progress: null,
+                failure: {
+                  printFormId: form.id,
+                  formLabel: form.label,
+                  message:
+                    error instanceof Error
+                      ? error.message
+                      : `Form ${form.label} could not be prepared.`,
+                },
+              },
+          );
+          return;
+        }
+        if (request !== combinedRequestRef.current) return;
+        pageCounts.push(countPrintSnapshotPages(snapshot.html));
+        setCombinedDownload(
+          (current) =>
+            current && { ...current, progress: { completed: index + 1, total: ids.length } },
+        );
+      }
+      const pageCount = Math.max(...pageCounts) + result.coverPageCount;
+      setCombinedDownload(
+        (current) =>
+          current && {
+            ...current,
+            preparing: false,
+            progress: null,
+            pageCount: pageCount * ids.length <= MAX_PACKET_PAGES ? pageCount : null,
+            failure:
+              pageCount * ids.length > MAX_PACKET_PAGES
+                ? {
+                    message: `This export would exceed ${MAX_PACKET_PAGES.toLocaleString('en-US')} pages. Download fewer forms.`,
+                  }
+                : null,
+          },
+      );
+    } catch (error) {
+      if (request !== combinedRequestRef.current) return;
+      setCombinedDownload(
+        (current) =>
+          current && {
+            ...current,
+            preparing: false,
+            progress: null,
+            failure:
+              error instanceof TRPCClientError
+                ? null
+                : {
+                    message:
+                      error instanceof Error ? error.message : 'The forms could not be checked.',
+                  },
+          },
+      );
+    }
+  }
+
+  async function downloadCombined() {
+    if (!combinedDownload || combinedSubmitting || combinedDownload.pageCount === null) return;
+    if (
+      JSON.stringify(formIds) !== JSON.stringify(combinedDownload.formIds) ||
+      JSON.stringify(combinedDownload.formIds.map((id) => settingsForForm(id))) !==
+        combinedDownload.settingsKey ||
+      JSON.stringify(coverPages.map(({ id }) => id)) !==
+        JSON.stringify(combinedDownload.coverPageIds)
+    ) {
+      await openCombinedDownload(combinedDownload.document);
+      return;
+    }
+    setCombinedSubmitting(true);
+    try {
+      await downloadPacket(combinedDownload.formIds, combinedDownload.document);
+      closeCombinedDownload('recent', true);
+    } catch {
+      // The modal shows the export error and keeps its download button available for retry.
+    } finally {
+      setCombinedSubmitting(false);
+    }
+  }
+
+  function reuseCachedPreview(url: string) {
+    const key = `${url}:${previewVersions[url] ?? 0}`;
+    const lastUsed = ++previewUseCountRef.current;
+    setCachedPreviews((entries) => {
+      if (!entries.some((entry) => entry.key === key)) return entries;
+      return entries.map((entry) => (entry.key === key ? { ...entry, lastUsed } : entry));
+    });
+  }
+
+  function discardFormCachedPreviews(id: string) {
+    const base = getPrintFormUrl({ courseInstanceId, assessmentId, printFormId: id });
+    const prefix = `${base}/preview?`;
+    previewGenerationRef.current.set(id, (previewGenerationRef.current.get(id) ?? 0) + 1);
+    for (const url of snapshotsRef.current.keys()) {
+      if (url.startsWith(prefix)) snapshotsRef.current.delete(url);
+    }
+    if (previewDocumentRef.current?.url.startsWith(prefix)) previewDocumentRef.current = null;
+    setCachedPreviews((entries) => entries.filter((entry) => !entry.url.startsWith(prefix)));
+  }
+
+  function invalidateFormPreview(id: string, nextSettings: PrintSettings) {
+    const base = getPrintFormUrl({ courseInstanceId, assessmentId, printFormId: id });
+    const nextUrl = `${base}/preview?${printLayoutSearch(nextSettings)}&document=${document}`;
+    const nextVersion = (previewVersions[nextUrl] ?? 0) + 1;
+    discardFormCachedPreviews(id);
+    setPreviewVersions((versions) => ({
+      ...versions,
+      [nextUrl]: nextVersion,
+    }));
+    return { url: nextUrl, key: `${nextUrl}:${nextVersion}` };
+  }
+
   function switchDocument(next: PrintDocument) {
     if (next === document) return;
+    const nextUrl = `${printBase}/preview?${layout}&document=${next}`;
+    reuseCachedPreview(nextUrl);
+    previewSelectionRef.current = { formId, document: next };
+    setPreviewUrl(nextUrl);
     setDocument(next);
     setPreview(null);
   }
 
-  function switchForm(id: string) {
-    if (id === formId) return;
+  function switchForm(id: string, nextSettings?: PrintSettings) {
+    if (id === formId && !nextSettings) return;
 
     void setSelectedForm(id);
-    const next = { ...settingsForForm(id), identityFields: settings.identityFields };
-    setSettings(next);
-    reset(next);
+    const next =
+      nextSettings ?? forms.data.find((form) => form.id === id)?.settings ?? defaultSettings;
+    const base = getPrintFormUrl({ courseInstanceId, assessmentId, printFormId: id });
+    const nextUrl = `${base}/preview?${printLayoutSearch(next)}&document=${document}`;
+    reuseCachedPreview(nextUrl);
+    previewSelectionRef.current = { formId: id, document };
+    setPreviewUrl(nextUrl);
+    reset(next, { keepDirtyValues: false });
     setSelectedQuestion(null);
+    setDismissedReviewWarning(null);
     setPreview(null);
   }
 
   async function addForm() {
-    const result = await create.mutateAsync();
-    void setSelectedForms([...formIds, result.printFormId]);
-    switchForm(result.printFormId);
+    const result = await create.mutateAsync({ settings, sourcePrintFormId: formId ?? undefined });
+    switchForm(result.printFormId, result.settings);
+    requestFormFocus(result.printFormId, true);
   }
 
   async function regenerateForm(id: string) {
     const result = await regenerate.mutateAsync({ printFormId: id });
-    void setSelectedForms(formIds.map((value) => (value === id ? result.printFormId : value)));
-    switchForm(result.printFormId);
+    if (result.printFormId === id) {
+      invalidateFormPreview(id, result.settings);
+      await queryClient.invalidateQueries(
+        trpc.printForms.questions.queryFilter({ printFormId: id }),
+      );
+    }
+    switchForm(result.printFormId, result.settings);
+    return result.printFormId;
   }
 
-  function removeForm(id: string) {
+  async function reviseFormSelection(id: string, questionNumber: string, included: boolean) {
+    const result = await reviseSelection.mutateAsync({ printFormId: id, questionNumber, included });
+    switchForm(result.printFormId, result.settings);
+    return result.printFormId;
+  }
+
+  async function archiveForm(id: string) {
+    await archive.mutateAsync({ printFormId: id });
+    const archivedIndex = formIds.indexOf(id);
     const nextIds = formIds.filter((value) => value !== id);
-    void setSelectedForms(nextIds);
-    if (id === formId) switchForm(nextIds[0]);
+    const nextId =
+      nextIds.at(archivedIndex) ??
+      nextIds.at(archivedIndex - 1) ??
+      activeForms.find((form) => form.id !== id)?.id ??
+      null;
+    if (id === formId) {
+      if (nextId) switchForm(nextId);
+      else void setSelectedForm(null);
+    }
+    return nextId;
   }
   const download = useMutation({
-    mutationFn: async (id: string) => {
-      const label = String.fromCharCode(65 + formIds.indexOf(id));
+    mutationFn: async ({ id, printDocument }: { id: string; printDocument: PrintDocument }) => {
       const base = getPrintFormUrl({ courseInstanceId, assessmentId, printFormId: id });
       const appliedSettings = settingsForForm(id);
-      const search = `${printLayoutSearch(appliedSettings)}&form_label=${label}`;
-      const url = `${base}/preview?${search}&document=assessment`;
+      const search = printLayoutSearch(appliedSettings);
+      const url = `${base}/preview?${search}&document=${printDocument}`;
       const livePreview = previewDocumentRef.current;
       const snapshot =
-        livePreview?.url === url && livePreview.doc.documentElement.dataset.printStatus === 'ready'
-          ? (snapshotsRef.current.get(url) ?? capturePrintSnapshot(livePreview.doc))
-          : await renderPrintSnapshot(url);
+        snapshotsRef.current.get(url) ??
+        (livePreview?.url === url && livePreview.doc.documentElement.dataset.printStatus === 'ready'
+          ? capturePrintSnapshot(livePreview.doc)
+          : await renderPrintSnapshot(url));
       snapshotsRef.current.set(url, snapshot);
       const headers = new Headers({
         Accept: 'application/json',
         'X-CSRF-Token': docxCsrfToken,
         'Content-Type': 'application/octet-stream',
       });
-      const response = await fetch(`${base}/docx?${search}&document=assessment`, {
+      const response = await fetch(`${base}/docx?document=${printDocument}`, {
         method: 'POST',
         headers,
         body: JSON.stringify(snapshot),
@@ -414,942 +817,864 @@ function PrintPreparation({
         }
         throw new Error('The download could not be generated. Review the preview and try again.');
       }
-      receiveExport(z.object({ jobSequenceId: IdSchema }).parse(await response.json()));
+      void receiveExport(z.object({ printExportId: IdSchema }).parse(await response.json()), [id]);
     },
-    onError: (error: Error) => markStaleSnapshot(error),
+    onError: (error: Error, { id }) => markStaleSnapshot(error, [id]),
   });
+
+  function startWordExport(id: string, printDocument: PrintDocument) {
+    packet.reset();
+    setPdfPreparationError(null);
+    focusPrepareStatus();
+    download.mutate({ id, printDocument });
+  }
+  const controlsBusy = isSubmitting || busy || download.isPending;
+  // Form actions can finish before the target button is enabled, so focus it once ready.
+  useEffect(() => {
+    const request = formToFocusRef.current;
+    if (
+      !request ||
+      (request.waitForSelection && request.id !== formId) ||
+      controlsBusy ||
+      isDirty
+    ) {
+      return;
+    }
+    const button = window.document.getElementById(`print-form-${request.id}`);
+    if (!(button instanceof HTMLButtonElement) || button.disabled) return;
+    button.focus();
+    formToFocusRef.current = null;
+  }, [formId, controlsBusy, isDirty, forms.data, formFocusRequest]);
+  const preparingExport = download.isPending || packet.isPending || preparingPdf;
   const onPreviewState = useCallback(
-    (state: PreviewState) => {
-      setPreview({ url: previewUrl, state });
-      if (state.status === 'ready') setSnapshotStale(false);
+    (key: string, url: string, previewDocument: PrintDocument, state: PreviewState) => {
+      if (key !== activePreviewKey) return;
+      setPreview({ key, state });
+      const refreshingStalePreview =
+        formId !== null && stalePreviewRefreshesRef.current.get(formId) === key;
+      if (
+        state.status === 'ready' &&
+        (formId === null || !staleFormIdsRef.current.has(formId) || refreshingStalePreview)
+      ) {
+        const lastUsed = ++previewUseCountRef.current;
+        setCachedPreviews((entries) => {
+          const next = { key, url, document: previewDocument, state, lastUsed };
+          if (entries.some((entry) => entry.key === key)) {
+            return entries.map((entry) => (entry.key === key ? next : entry));
+          }
+          if (entries.length < MAX_CACHED_PREVIEWS) return [...entries, next];
+          const oldest = entries.reduce(
+            (index, entry, current) => (entry.lastUsed < entries[index].lastUsed ? current : index),
+            0,
+          );
+          return [...entries.slice(0, oldest), ...entries.slice(oldest + 1), next];
+        });
+      }
+      if (refreshingStalePreview && formId && state.status !== 'loading') {
+        stalePreviewRefreshesRef.current.delete(formId);
+        if (state.status === 'ready') {
+          staleFormIdsRef.current.delete(formId);
+          setStaleFormIds(new Set(staleFormIdsRef.current));
+        }
+      }
       if (state.status !== 'loading') setPreviewPending(false);
     },
-    [previewUrl],
+    [activePreviewKey, formId],
   );
   const onSnapshotReady = useCallback(
-    (snapshot: PrintSnapshot, doc: Document) => {
-      snapshotsRef.current.set(previewUrl, snapshot);
-      previewDocumentRef.current = { url: previewUrl, doc };
+    (key: string, url: string, snapshot: PrintSnapshot, doc: Document) => {
+      if (key !== activePreviewKey) return;
+      if (
+        formId !== null &&
+        staleFormIdsRef.current.has(formId) &&
+        stalePreviewRefreshesRef.current.get(formId) !== key
+      ) {
+        return;
+      }
+      snapshotsRef.current.set(url, snapshot);
+      previewDocumentRef.current = { url, doc };
     },
-    [previewUrl],
+    [activePreviewKey, formId],
   );
-  const currentPreview = preview?.url === previewUrl ? preview.state : null;
+  const loadedPreview =
+    cachedPreviews.find((entry) => entry.key === activePreviewKey)?.state ??
+    (preview?.key === activePreviewKey ? preview.state : null);
+  const currentPreview = previewIsCurrent ? loadedPreview : null;
   const omitted = new Map(
-    currentPreview?.status === 'ready'
-      ? currentPreview.warnings.map((warning) => [warning.question_number, warning.message])
+    loadedPreview?.status === 'ready'
+      ? loadedPreview.warnings.map((warning) => [warning.question_number, warning.message])
       : [],
   );
   const includedQuestions = questions.data?.filter(
     (question) => !excludedQuestionNumbers.has(question.number),
   );
-  const includedOmittedCount =
-    includedQuestions?.filter((question) => omitted.has(question.number)).length ?? 0;
+  const includedOmittedQuestions =
+    includedQuestions?.filter((question) => omitted.has(question.number)) ?? [];
+  const includedOmittedCount = includedOmittedQuestions.length;
+  const affectedQuestions =
+    includedOmittedCount === 1 ? 'the affected question' : 'the affected questions';
+  const omittedRecovery = !canEditPrintForms
+    ? archivedPreviewForm
+      ? `Ask a course editor to fix ${affectedQuestions}, then reload this page.`
+      : `Ask a course editor to fix or deselect ${affectedQuestions}, then update the preview.`
+    : archivedPreviewForm
+      ? `Fix ${affectedQuestions} in your course, then reload this page. Previous forms cannot be edited.`
+      : questionSelectionLocked
+        ? `Fix ${affectedQuestions} in your course and update the preview, or deselect ${includedOmittedCount === 1 ? 'it' : 'them'} to create a new form version.`
+        : `Fix or deselect ${includedOmittedCount === 1 ? 'it' : 'them'}, then update the preview.`;
   const reviewCount =
     includedQuestions?.filter(
       (question) => question.concerns.length || omitted.has(question.number),
     ).length ?? 0;
+  const reviewWarningKey = JSON.stringify([
+    formId,
+    includedQuestions
+      ?.filter((question) => question.concerns.length || omitted.has(question.number))
+      .map((question) => [question.number, question.concerns, omitted.get(question.number)]),
+  ]);
+  useEffect(() => {
+    // A warning that disappears should be shown again if it returns later.
+    if (reviewCount === 0) setDismissedReviewWarning(null);
+  }, [reviewCount]);
+  const firstReviewQuestion =
+    includedOmittedQuestions.at(0) ??
+    includedQuestions?.find((question) => question.concerns.length > 0);
   const noQuestionsSelected = questions.isSuccess && includedQuestions?.length === 0;
-  const previewHasError =
-    currentPreview?.status === 'error' ||
-    omitted.size > 0 ||
-    snapshotStale ||
-    exportNeedsNewPreview;
+  const previewHasError = currentPreview?.status === 'error' || omitted.size > 0 || snapshotStale;
+  const settingsLocked = controlsBusy || !!archivedPreviewForm || !canEditPrintForms;
+  const canApplySettings =
+    !controlsBusy &&
+    !archivedPreviewForm &&
+    !noQuestionsSelected &&
+    (canEditPrintForms || (!!formId && !isDirty)) &&
+    (!formId || isDirty || !previewIsCurrent || previewHasError) &&
+    !(groupWork && !formId);
+  const canAddForm =
+    canEditPrintForms &&
+    !controlsBusy &&
+    !isDirty &&
+    !groupWork &&
+    hasRandomization &&
+    activeForms.length > 0 &&
+    activeForms.length < MAX_ACTIVE_PRINT_FORMS;
   const canDownload =
+    canEditPrintForms &&
     validForm &&
     !isDirty &&
+    previewIsCurrent &&
     currentPreview?.status === 'ready' &&
     currentPreview.questions > 0 &&
     omitted.size === 0 &&
     !snapshotStale &&
-    !exportNeedsNewPreview &&
-    !exportPending &&
     !download.isPending &&
     !busy;
+  const selectedFormName = formId ? `Form ${formLabel(formId)}` : null;
+  const initialFormError = getAppError<PrintFormsError['ensureInitial']>(ensureInitial.error);
 
-  async function downloadBooklet(studentCount: number) {
-    setCopies(studentCount);
-    booklet.reset();
+  async function applyPaperSizeChange({
+    paperSize,
+    sourceFormId,
+    expectedForms,
+  }: PendingPaperSizeChange) {
+    setPaperSizeApplying(true);
+    const focused = window.document.activeElement;
+    if (focused instanceof HTMLElement && focused.closest('.print-preparation-controls')) {
+      settingFocusRef.current = focused;
+    }
+    const identityDraft = getValues('identityFields');
+    const identityWasDirty = !!dirtyFields.identityFields;
+    let mutationSucceeded = false;
     try {
-      receiveExport(
-        await booklet.mutateAsync(
-          await preparePdfInput(packetMetadata(formIds, studentCount, 'booklet'), 'booklet'),
-        ),
-      );
-      setShowBookletModal(false);
+      const result = await setPaperSize.mutateAsync({
+        printFormId: sourceFormId,
+        paperSize,
+        expectedForms,
+      });
+      mutationSucceeded = true;
+      const latest = await forms.refetch({ throwOnError: true });
+      const replacement = result.replacements.find((form) => form.oldPrintFormId === sourceFormId);
+      const selectedId = replacement?.printFormId ?? sourceFormId;
+      const selected = latest.data?.find((form) => form.id === selectedId);
+      if (!selected) throw new Error('The updated print form could not be loaded.');
+      if (replacement) {
+        switchForm(selectedId, selected.settings);
+      } else {
+        reset(selected.settings, { keepDirtyValues: false });
+      }
+      if (identityWasDirty) {
+        setValue('identityFields', identityDraft, { shouldDirty: true });
+      }
     } catch (error) {
-      markStaleSnapshot(error);
+      if (mutationSucceeded) {
+        setPaperSizeRefreshFailed(true);
+        return;
+      }
+      setValue('paperSize', settings.paperSize, { shouldDirty: true });
+      throw error;
+    } finally {
+      setPaperSizeApplying(false);
+    }
+  }
+
+  function changePaperSize(paperSize: PrintSettings['paperSize']) {
+    if (!formId || archivedPreviewForm) return;
+    const expectedForms = activeForms.map((form) => ({
+      id: form.id,
+      paperSize: form.settings.paperSize,
+      locked: form.question_selection_locked_at !== null,
+    }));
+    const versionedForms = activeForms
+      .filter((form) => form.settings.paperSize !== paperSize && form.question_selection_locked_at)
+      .map((form) => ({
+        previousLabel: form.label,
+        nextLabel: nextPrintFormLabel(forms.data, form.label),
+      }));
+    const change = { paperSize, sourceFormId: formId, expectedForms, versionedForms };
+    if (versionedForms.length > 0) {
+      paperSizeModal.showWithData(change);
+    } else {
+      void applyPaperSizeChange(change).catch(() => {});
+    }
+  }
+
+  function cancelPaperSizeChange() {
+    if (paperSizeApplying) return;
+    const selected = forms.data.find((form) => form.id === pendingPaperSizeChange?.sourceFormId);
+    setValue('paperSize', selected?.settings.paperSize ?? settings.paperSize, {
+      shouldDirty: true,
+    });
+    paperSizeModal.hide();
+  }
+
+  async function saveSetting<K extends keyof PrintSettings>(field: K, value: PrintSettings[K]) {
+    if (!formId || archivedPreviewForm) return;
+    const focused = window.document.activeElement;
+    if (focused instanceof HTMLElement && focused.closest('.print-preparation-controls')) {
+      settingFocusRef.current = focused;
+    }
+    const identityDraft = getValues('identityFields');
+    const saveIdentityDraft =
+      field === 'includeCoverPage' && value === false && !!dirtyFields.identityFields;
+    try {
+      const updated = await updateSettings.mutateAsync({
+        printFormId: formId,
+        settings: {
+          ...settings,
+          [field]: value,
+          ...(saveIdentityDraft
+            ? { identityFields: PrintIdentityFieldsTextSchema.parse(identityDraft) }
+            : {}),
+        },
+        expectedSettings: settings,
+      });
+      reset(updated.settings, { keepDirtyValues: false });
+      if (
+        field !== 'identityFields' &&
+        !saveIdentityDraft &&
+        identityDraft !== updated.settings.identityFields
+      ) {
+        setValue('identityFields', identityDraft, { shouldDirty: true });
+      }
+    } catch (error) {
+      if (field === 'includeCoverPage') {
+        setValue('includeCoverPage', settings.includeCoverPage, { shouldDirty: false });
+        if (saveIdentityDraft) void trigger('identityFields');
+      }
+      // Load the other change so retrying compares against current settings.
+      if (error instanceof TRPCClientError && error.data?.code === 'CONFLICT') {
+        const latest = await forms.refetch();
+        const saved = latest.data?.find((form) => form.id === formId);
+        if (saved && error.message.includes(PRINT_QUESTION_SELECTION_LOCKED_MESSAGE)) {
+          setValue('excludedQuestions', saved.settings.excludedQuestions, { shouldDirty: true });
+        }
+      }
       throw error;
     }
   }
 
   async function applySettings(values: PrintSettings) {
-    values = {
-      ...values,
-      identityFields: values.includeCoverPage
-        ? PrintIdentityFieldsTextSchema.parse(values.identityFields)
-        : values.identityFields,
-    };
+    if (archivedPreviewForm || (!canEditPrintForms && !formId)) return;
+    if (canEditPrintForms) {
+      if (formId) {
+        // Auto-saved fields use saved settings unless an unsuccessful edit is still dirty.
+        const changedFields = (Object.keys(dirtyFields) as (keyof PrintSettings)[]).filter(
+          (field) => dirtyFields[field],
+        );
+        values = {
+          ...settings,
+          ...Object.fromEntries(changedFields.map((field) => [field, values[field]])),
+          identityFields: values.identityFields,
+        };
+      }
+      values = {
+        ...values,
+        identityFields: values.includeCoverPage
+          ? PrintIdentityFieldsTextSchema.parse(values.identityFields)
+          : values.identityFields,
+      };
+    }
     setPreviewPending(true);
     setPreview(null);
-    snapshotsRef.current.clear();
-    if (exportNeedsNewPreview) void setExportJobId(null);
+    if (snapshotStale) void setExportId(null);
     packet.reset();
-    booklet.reset();
     download.reset();
     setPdfPreparationError(null);
     try {
+      let nextFormId = formId;
       if (!formId) {
-        const result = await create.mutateAsync();
-        void setSelectedForms([result.printFormId]);
+        const result = await create.mutateAsync({ settings: values });
         void setSelectedForm(result.printFormId);
-        setFormSettings((previous) => ({ ...previous, [result.printFormId]: values }));
-      } else if (printLayoutSearch(values) === printLayoutSearch(settings)) {
-        await questions.refetch();
+        nextFormId = result.printFormId;
+        values = result.settings;
+      } else if (!canEditPrintForms) {
+        const latest = await forms.refetch({ throwOnError: true });
+        const selected = latest.data?.find((form) => form.id === formId);
+        if (!selected) throw new Error('This print form is no longer available.');
+        values = selected.settings;
+        await questions.refetch({ throwOnError: true });
+      } else {
+        const updated = await updateSettings.mutateAsync({
+          printFormId: formId,
+          settings: values,
+          expectedSettings: settings,
+        });
+        values = updated.settings;
+        if (printLayoutSearch(values) === printLayoutSearch(settings)) {
+          await questions.refetch();
+        }
       }
-      if (formId) setFormSettings((previous) => ({ ...previous, [formId]: values }));
-      setSettings(values);
-      reset(values);
-      setRetry((value) => value + 1);
+      reset(values, { keepDirtyValues: false });
+      if (nextFormId) {
+        const nextPreview = invalidateFormPreview(nextFormId, values);
+        if (snapshotStale) stalePreviewRefreshesRef.current.set(nextFormId, nextPreview.key);
+        setPreviewUrl(nextPreview.url);
+      }
     } catch (error) {
       setPreviewPending(false);
+      if (error instanceof TRPCClientError && error.data?.code === 'CONFLICT') {
+        const latest = await forms.refetch();
+        const saved = latest.data?.find((form) => form.id === formId);
+        if (saved && error.message.includes(PRINT_QUESTION_SELECTION_LOCKED_MESSAGE)) {
+          reset(saved.settings, { keepDirtyValues: false });
+        }
+      }
       throw error;
     }
   }
 
   return (
     <div className="print-preparation">
-      <a
-        className="small mb-3 align-self-start"
-        href={`/pl/course_instance/${courseInstanceId}/instructor/assessment/${assessmentId}/questions`}
-      >
-        <i className="bi bi-arrow-left me-1" aria-hidden="true" /> Back to Questions
-      </a>
-      <h1 className="h4 mb-3">Print assessment</h1>
+      <AutomaticExportDownloads exports={printExports} />
+      <nav aria-label="breadcrumb" className="mb-3">
+        <ol className="breadcrumb mb-0">
+          <li className="breadcrumb-item">
+            <a
+              href={`/pl/course_instance/${courseInstanceId}/instructor/assessment/${assessmentId}/questions`}
+            >
+              Assessment questions
+            </a>
+          </li>
+          <li className="breadcrumb-item active" aria-current="page">
+            <h1 ref={printHeadingRef} className="d-inline fs-6 fw-normal mb-0" tabIndex={-1}>
+              Print assessment
+            </h1>
+          </li>
+        </ol>
+      </nav>
+      {ensureInitial.isPending && (
+        <Alert variant="info" role="status">
+          Creating Form A1…
+        </Alert>
+      )}
+      {initialFormError && (
+        <Alert variant="danger" className="d-flex align-items-center justify-content-between gap-2">
+          <span>
+            Could not create Form A1.{' '}
+            {renderAppError(initialFormError, { UNKNOWN: ({ message }) => message })}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline-danger"
+            disabled={ensureInitial.isPending}
+            onClick={() => ensureInitial.mutate()}
+          >
+            Try again
+          </Button>
+        </Alert>
+      )}
       <AppErrorAlert
         error={getAppError<PrintFormsError['create']>(create.error)}
         render={{ UNKNOWN: ({ message }) => message }}
-        onDismiss={() => create.reset()}
+        onDismiss={() => {
+          create.reset();
+          focusAfterDismiss();
+        }}
       />
       <AppErrorAlert
-        error={getAppError<PrintFormsError['list']>(forms.error)}
+        error={paperSizeRefreshFailed ? null : getAppError<PrintFormsError['list']>(forms.error)}
         render={{ UNKNOWN: ({ message }) => message }}
       />
+      {paperSizeRefreshFailed && (
+        <Alert variant="danger">
+          The paper size was changed, but the updated forms could not be loaded. Reload this page to
+          continue.
+        </Alert>
+      )}
       <AppErrorAlert
         error={getAppError<PrintFormsError['regenerate']>(regenerate.error)}
         render={{ UNKNOWN: ({ message }) => message }}
-        onDismiss={() => regenerate.reset()}
+        onDismiss={() => {
+          regenerate.reset();
+          focusAfterDismiss();
+        }}
       />
       <AppErrorAlert
-        error={getAppError<PrintableAssessmentExportError['pdf']>(
-          pdfPreparationError?.target === 'packet' ? pdfPreparationError.error : packet.error,
-        )}
+        error={getAppError<PrintFormsError['reviseSelection']>(reviseSelection.error)}
+        render={{ UNKNOWN: ({ message }) => message }}
+        onDismiss={() => {
+          reviseSelection.reset();
+          focusAfterDismiss();
+        }}
+      />
+      <AppErrorAlert
+        error={getAppError<PrintFormsError['archive']>(archive.error)}
+        render={{ UNKNOWN: ({ message }) => message }}
+        onDismiss={() => {
+          archive.reset();
+          focusAfterDismiss();
+        }}
+      />
+      <AppErrorAlert
+        error={getAppError<PrintFormsError['updateSettings']>(updateSettings.error)}
+        render={{ UNKNOWN: ({ message }) => message }}
+        onDismiss={() => {
+          updateSettings.reset();
+          focusAfterDismiss();
+        }}
+      />
+      <AppErrorAlert
+        error={getAppError<PrintFormsError['setPaperSize']>(setPaperSize.error)}
+        render={{ UNKNOWN: ({ message }) => message }}
+        onDismiss={() => {
+          setPaperSize.reset();
+          focusAfterDismiss();
+        }}
+      />
+      <AppErrorAlert
+        error={
+          combinedDownload
+            ? null
+            : getAppError<PrintExportsError['pdf']>(pdfPreparationError ?? packet.error)
+        }
         render={{ UNKNOWN: ({ message }) => message }}
         onDismiss={() => {
           packet.reset();
           setPdfPreparationError(null);
+          focusAfterDismiss();
         }}
       />
-      {exportJobId && (
-        <Alert
-          variant={
-            exportStatus.data?.status === 'Error' ||
-            exportStatus.data?.status === 'Stopped' ||
-            exportStatus.isError
-              ? 'danger'
-              : 'info'
-          }
-        >
-          {exportStatus.data?.ready ? (
-            <a href={exportStatus.data.downloadUrl ?? undefined}>
-              Download {exportStatus.data.exportLabel ?? 'prepared file'}
-              {exportStatus.data.sizeBytes !== null &&
-                ` (${filesize(exportStatus.data.sizeBytes, { base: 10, round: 1 })})`}
-            </a>
-          ) : exportStatus.data?.status === 'Error' ? (
-            <>
-              {exportStatus.data.failureMessage ??
-                'The file could not be prepared because of a server error.'}{' '}
-              {exportStatus.data.canViewJobLogs && (
-                <a href={getCourseInstanceJobSequenceUrl(courseInstanceId, exportJobId)}>
-                  View job details
-                </a>
-              )}
-            </>
-          ) : exportStatus.data?.status === 'Stopped' ? (
-            'File preparation was stopped. Try the export again.'
-          ) : exportStatus.isError ? (
-            'Could not check the file preparation status. Refresh the page to try again.'
-          ) : exportStatus.data?.status === 'Success' ? (
-            'This file is no longer available. Prepare it again.'
-          ) : (
-            'Preparing your file in the background. You can return to this page to download it within 24 hours.'
-          )}
-          {!exportPending && (
+      <PrintExports
+        exports={printExports}
+        displayTimezone={displayTimezone}
+        detailsRef={recentExportsRef}
+        onDismiss={focusAfterDismiss}
+      />
+      {groupWork && <Alert variant="info">Printing group assessments is not available yet.</Alert>}
+      {reviewCount > 0 &&
+        (includedOmittedCount > 0 || dismissedReviewWarning !== reviewWarningKey) && (
+          <Alert
+            variant={includedOmittedCount > 0 ? 'danger' : 'warning'}
+            className="d-flex flex-wrap align-items-center justify-content-between gap-2"
+            closeLabel={includedOmittedCount > 0 ? undefined : 'Dismiss question warning'}
+            dismissible={includedOmittedCount === 0}
+            onClose={() => {
+              setDismissedReviewWarning(reviewWarningKey);
+              window.requestAnimationFrame(() => printHeadingRef.current?.focus());
+            }}
+          >
+            <span>
+              {includedOmittedCount > 0
+                ? `${includedOmittedCount} ${includedOmittedCount === 1 ? 'question' : 'questions'} could not be included. ${omittedRecovery}`
+                : `${reviewCount} ${reviewCount === 1 ? 'question' : 'questions'} may need adjustments for paper.`}
+            </span>
             <Button
+              type="button"
               variant="link"
-              size="sm"
-              className="ms-2 p-0"
+              className="p-0"
               onClick={() => {
-                void setExportJobId(null);
+                const target =
+                  firstReviewQuestion &&
+                  window.document.getElementById(
+                    `print-preparation-question-${firstReviewQuestion.number}`,
+                  );
+                target?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'center',
+                });
+                target?.focus({ preventScroll: true });
               }}
             >
-              Dismiss
+              Review questions
             </Button>
-          )}
-        </Alert>
-      )}
-      {groupWork && (
-        <Alert variant="info">
-          Creating printable forms for group assessments is not supported yet.
-        </Alert>
-      )}
-      {!renderingAvailable && (
-        <Alert variant="warning">
-          PDF downloads are not configured on this server. Word downloads may require them for some
-          figures.
-        </Alert>
-      )}
-      {savedFormIds.some((id) => !forms.data.some((form) => form.id === id)) && (
-        <Alert variant="danger">
-          Unavailable forms were removed from the selection. Review the remaining forms or create a
-          new preview.
-        </Alert>
-      )}
-      {reviewCount > 0 && (
-        <Alert
-          variant={includedOmittedCount > 0 ? 'danger' : 'warning'}
-          className="d-flex flex-wrap align-items-center justify-content-between gap-2"
-        >
-          <span>
-            {includedOmittedCount > 0
-              ? `${includedOmittedCount} ${includedOmittedCount === 1 ? 'question' : 'questions'} could not be included. Fix or deselect ${includedOmittedCount === 1 ? 'it' : 'them'} before downloading.`
-              : `${reviewCount} ${reviewCount === 1 ? 'question' : 'questions'} may need adjustments for paper.`}
-          </span>
-          <Button
-            type="button"
-            variant="link"
-            className="p-0"
-            onClick={() =>
-              window.document
-                .getElementById('print-preparation-questions')
-                ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+          </Alert>
+        )}
+      <FormProvider {...formMethods}>
+        <form
+          className="print-preparation-form"
+          noValidate
+          onSubmit={(event) => {
+            if (!canApplySettings) {
+              event.preventDefault();
+              return;
             }
-          >
-            Review questions
-          </Button>
-        </Alert>
-      )}
-      <form
-        className="print-preparation-form"
-        noValidate
-        onSubmit={(event) => {
-          void handleSubmit(applySettings)(event).catch(() => {});
-        }}
-      >
-        <fieldset
-          className="print-preparation-columns"
-          disabled={isSubmitting || busy || download.isPending}
+            event.currentTarget.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
+            void handleSubmit(applySettings)(event).catch(() => {});
+          }}
         >
-          <legend className="visually-hidden">Print settings</legend>
-          <div className="print-preparation-controls">
-            <section
-              className="print-preparation-controls-scroll"
-              aria-label="Print settings and questions"
-            >
-              {hasRandomization && (
-                <Card className="mb-3">
-                  <Card.Body>
-                    <h2 className="h6 mb-2">Print forms</h2>
-                    <p className="small text-muted">
-                      Each form saves its own questions and randomization. Select a form to preview
-                      it. Copies cycle through these forms in order.
-                    </p>
-                    <div className="d-flex flex-column gap-2" role="group" aria-label="Print forms">
-                      {formIds.map((id, index) => {
-                        const label = String.fromCharCode(65 + index);
-                        return (
-                          <div key={id} className="d-flex align-items-center gap-2">
-                            <Button
-                              type="button"
-                              size="sm"
-                              className="flex-grow-1 text-start"
-                              variant={id === formId ? 'primary' : 'outline-secondary'}
-                              aria-pressed={id === formId}
-                              disabled={busy || isDirty || isSubmitting || download.isPending}
-                              onClick={() => switchForm(id)}
-                            >
-                              Form {label}
-                              {id === formId && <span className="float-end">Previewing</span>}
-                            </Button>
-                            <OverlayTrigger
-                              placement="top"
-                              tooltip={{
-                                props: { id: `print-regenerate-${id}` },
-                                body: `Regenerate Form ${label} with new randomization`,
-                              }}
-                            >
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline-secondary"
-                                aria-label={`Regenerate Form ${label}`}
-                                disabled={
-                                  busy || isDirty || isSubmitting || download.isPending || groupWork
-                                }
-                                onClick={() => void regenerateForm(id).catch(() => {})}
-                              >
-                                <i className="bi bi-arrow-clockwise" aria-hidden="true" />
-                              </Button>
-                            </OverlayTrigger>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline-secondary"
-                              aria-label={`Remove Form ${label}`}
-                              disabled={
-                                formIds.length === 1 ||
-                                busy ||
-                                isDirty ||
-                                isSubmitting ||
-                                download.isPending
-                              }
-                              onClick={() => removeForm(id)}
-                            >
-                              <i className="bi bi-x-lg" aria-hidden="true" />
-                            </Button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline-primary"
-                      size="sm"
-                      className="mt-3"
-                      disabled={
-                        busy ||
-                        isDirty ||
-                        isSubmitting ||
-                        download.isPending ||
-                        groupWork ||
-                        formIds.length >= MAX_PRINT_FORMS
-                      }
-                      onClick={() => void addForm().catch(() => {})}
-                    >
-                      <i className="bi bi-plus-lg me-2" aria-hidden="true" /> Add form
-                    </Button>
-                    {isDirty && (
-                      <p className="small text-muted mt-2 mb-0">
-                        Update the preview to apply your changes before switching forms.
-                      </p>
-                    )}
-                    <p className="small text-muted mt-2 mb-0">
-                      Regenerate replaces that form with new randomization. Review its questions and
-                      selections again before printing.
-                    </p>
-                  </Card.Body>
-                </Card>
-              )}
-              <Card className="mb-3">
-                <Card.Body>
-                  <h2 className="h6 mb-3">Paper and layout</h2>
-                  <Form.Group controlId="print-paper-size" className="mb-3">
-                    <Form.Label>Paper size</Form.Label>
-                    <Form.Select
-                      defaultValue={DEFAULT_PRINT_SETTINGS.paperSize}
-                      {...register('paperSize')}
-                    >
-                      <option value="Letter">US Letter · 8.5 × 11 in</option>
-                      <option value="A4">A4 · 210 × 297 mm</option>
-                    </Form.Select>
-                  </Form.Group>
-                  <Form.Group controlId="print-block-size">
-                    <Form.Label>Space per question</Form.Label>
-                    <Form.Select
-                      defaultValue={DEFAULT_PRINT_SETTINGS.blockSize}
-                      {...register('blockSize')}
-                    >
-                      {Object.entries(BLOCK_SIZE_LABELS).map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </Form.Select>
-                    <Form.Text>
-                      Reserve room for written work. Individual questions can override this below.
-                    </Form.Text>
-                  </Form.Group>
-                </Card.Body>
-              </Card>
-              <Card className="mb-3">
-                <Card.Body>
-                  <h2 className="h6 mb-3">Cover page</h2>
-                  <Form.Check
-                    id="print-include-cover"
-                    type="checkbox"
-                    className="mb-3"
-                    label="Include default cover page"
-                    defaultChecked={DEFAULT_PRINT_SETTINGS.includeCoverPage}
-                    {...register('includeCoverPage')}
+          <fieldset className="print-preparation-columns">
+            <legend className="visually-hidden">Print settings</legend>
+            <div className="print-preparation-controls">
+              <section
+                className="print-preparation-controls-scroll"
+                aria-label="Print settings and questions"
+              >
+                <PrintFormsCard
+                  activeForms={activeForms}
+                  archivedForms={archivedForms}
+                  formId={formId}
+                  showCurrentForms={hasRandomization || formIds.length > 0}
+                  canEditPrintForms={canEditPrintForms}
+                  hasRandomization={hasRandomization}
+                  groupWork={groupWork}
+                  canAddForm={canAddForm}
+                  actionsDisabled={busy || isDirty || isSubmitting || download.isPending}
+                  isDirty={isDirty}
+                  onSwitchForm={switchForm}
+                  onAddForm={() => void addForm().catch(() => {})}
+                  onRegenerate={({ id, label }) =>
+                    openFormAction({ action: 'regenerate', id, label })
+                  }
+                  onArchive={({ id, label }) => openFormAction({ action: 'archive', id, label })}
+                />
+                <PaperLayoutCard
+                  settings={settings}
+                  settingsLocked={settingsLocked}
+                  mixedPaperSizes={mixedPaperSizes}
+                  canEditPrintForms={canEditPrintForms}
+                  isPreviousForm={!!archivedPreviewForm}
+                  saveSetting={saveSetting}
+                  onChangePaperSize={changePaperSize}
+                />
+                <CoverPageCard
+                  settings={settings}
+                  settingsLocked={settingsLocked}
+                  controlsBusy={controlsBusy}
+                  canEditPrintForms={canEditPrintForms}
+                  coverPages={coverPages}
+                  setCoverPages={setCoverPages}
+                  uploadError={uploadError}
+                  setUploadError={setUploadError}
+                  saveSetting={saveSetting}
+                />
+                {validForm && (
+                  <QuestionsCard
+                    questions={questions.data}
+                    questionsError={questions.error}
+                    questionsPending={questions.isPending}
+                    includedQuestions={includedQuestions}
+                    excludedQuestions={excludedQuestions}
+                    questionSizes={questionSizes}
+                    omitted={omitted}
+                    includedOmittedCount={includedOmittedCount}
+                    omittedRecovery={omittedRecovery}
+                    reviewCount={reviewCount}
+                    reviewOnly={reviewOnly}
+                    setReviewOnly={setReviewOnly}
+                    selectedQuestion={selectedQuestion}
+                    setSelectedQuestion={setSelectedQuestion}
+                    questionSelectionLocked={questionSelectionLocked}
+                    isPreviousForm={!!archivedPreviewForm}
+                    isDirty={isDirty}
+                    settingsLocked={settingsLocked}
+                    controlsBusy={controlsBusy}
+                    canEditPrintForms={canEditPrintForms}
+                    courseInstanceId={courseInstanceId}
+                    saveSetting={saveSetting}
+                    onReviseSelection={(questionNumber, included) => {
+                      if (!formId) return;
+                      openFormAction({
+                        action: 'reviseSelection',
+                        id: formId,
+                        label: formLabel(formId),
+                        questionNumber,
+                        included,
+                      });
+                    }}
                   />
-                  {includeCoverPage && (
-                    <Form.Group controlId="print-identity-fields">
-                      <Form.Label>Additional student information</Form.Label>
-                      <Form.Control
-                        as="textarea"
-                        rows={2}
-                        defaultValue={DEFAULT_PRINT_SETTINGS.identityFields}
-                        aria-describedby="print-identity-help"
-                        aria-invalid={!!errors.identityFields}
-                        aria-errormessage={
-                          errors.identityFields ? 'print-identity-error' : undefined
-                        }
-                        isInvalid={!!errors.identityFields}
-                        {...register('identityFields', {
-                          validate: (value) => {
-                            const result = PrintIdentityFieldsTextSchema.safeParse(value);
-                            return result.success || result.error.issues[0].message;
-                          },
-                        })}
-                      />
-                      <Form.Control.Feedback type="invalid" id="print-identity-error">
-                        {errors.identityFields?.message}
-                      </Form.Control.Feedback>
-                      <Form.Text id="print-identity-help">
-                        One label per line. Name and Date are always included. Instructions come
-                        from the assessment.
-                      </Form.Text>
-                    </Form.Group>
-                  )}
-                  {includeCoverPage && (
-                    <Form.Check
-                      id="print-grading-table"
-                      className="mt-3"
-                      label="Include grading table"
-                      defaultChecked={DEFAULT_PRINT_SETTINGS.includeGradingTable}
-                      {...register('includeGradingTable')}
-                    />
-                  )}
-                  {includeCoverPage && (
-                    <div className="mt-3">
-                      <Form.Check
-                        id="print-honor-code"
-                        label="Include academic integrity pledge"
-                        aria-describedby="print-honor-code-help"
-                        defaultChecked={defaultSettings.includeHonorCode}
-                        {...register('includeHonorCode')}
-                      />
-                      <Form.Text id="print-honor-code-help">
-                        Uses the assessment’s honor code, or the standard pledge if none is
-                        configured.
-                      </Form.Text>
-                    </div>
-                  )}
-                  <Form.Group controlId="print-cover-pages" className="mt-3">
-                    <Form.Label>Custom cover pages (PDF)</Form.Label>
-                    <Form.Control
-                      type="file"
-                      accept="application/pdf,.pdf"
-                      disabled={packet.isPending || download.isPending}
-                      aria-describedby="print-cover-pages-help"
-                      aria-invalid={!!uploadError}
-                      aria-errormessage={uploadError ? 'print-cover-pages-error' : undefined}
-                      isInvalid={!!uploadError}
-                      multiple
-                      onChange={(event: ChangeEvent<HTMLInputElement>) => {
-                        const next = [
-                          ...coverPages,
-                          ...Array.from(event.target.files ?? [], (file) => ({
-                            id: crypto.randomUUID(),
-                            file,
-                          })),
-                        ];
-                        event.target.value = '';
-                        if (next.some(({ file }) => !file.name.toLowerCase().endsWith('.pdf'))) {
-                          setUploadError(
-                            'Files were not added. Choose PDF files for your custom cover pages.',
-                          );
-                        } else if (
-                          next.length > MAX_COVER_FILES ||
-                          next.reduce((sum, { file }) => sum + file.size, 0) > MAX_COVER_BYTES
-                        ) {
-                          setUploadError(
-                            'Files were not added. Use up to 10 PDFs, totaling no more than 10 MB.',
-                          );
-                        } else {
-                          setCoverPages(next);
-                          setUploadError(null);
-                        }
-                      }}
-                    />
-                    <Form.Control.Feedback type="invalid" id="print-cover-pages-error">
-                      {uploadError}
-                    </Form.Control.Feedback>
-                    <Form.Text id="print-cover-pages-help">
-                      Every student copy includes all uploaded pages, in this order, before the
-                      questions{includeCoverPage ? ' and after the default cover' : ''}. Answer keys
-                      exclude uploaded pages. Up to {MAX_COVER_FILES} PDFs, 10 MB total, and{' '}
-                      {MAX_COVER_PAGES} pages.
-                    </Form.Text>
-                  </Form.Group>
-                  {coverPages.length > 0 && (
+                )}
+              </section>
+              <div className="print-preparation-actions" hidden={!canEditPrintForms && !formId}>
+                {noQuestionsSelected && (
+                  <p className="small text-danger mb-2" role="alert">
+                    {canEditPrintForms
+                      ? 'Select at least one question to download an assessment.'
+                      : 'Ask a course editor to select at least one question before downloading.'}
+                  </p>
+                )}
+                <Button
+                  type="submit"
+                  className={clsx('w-100', { disabled: !canApplySettings })}
+                  aria-disabled={!canApplySettings}
+                >
+                  {isSubmitting ? (
                     <>
-                      <ol className="small ps-3 mt-2 mb-1">
-                        {coverPages.map(({ id, file }) => (
-                          <li key={id}>
-                            <div className="d-flex align-items-center gap-2">
-                              <span className="text-break flex-grow-1">{file.name}</span>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="link"
-                                aria-label={`Remove cover ${file.name}`}
-                                disabled={packet.isPending || download.isPending}
-                                onClick={() =>
-                                  setCoverPages((files) => files.filter((cover) => cover.id !== id))
-                                }
-                              >
-                                Remove
-                              </Button>
-                            </div>
-                          </li>
-                        ))}
-                      </ol>
-                      <p className="small text-muted mb-0">
-                        Files are kept in this tab until export. Re-add them if you reload the page.
-                        Download the booklet PDF to inspect all student copies with their uploaded
-                        pages.
-                      </p>
+                      <Spinner size="sm" className="me-2" />
+                      Preparing…
+                    </>
+                  ) : (
+                    <>
+                      <i className="bi bi-arrow-clockwise me-2" aria-hidden="true" />
+                      {formId ? 'Update preview' : 'Create preview'}
                     </>
                   )}
-                </Card.Body>
-              </Card>
-              {validForm && (
-                <Card id="print-preparation-questions" className="mb-3">
-                  <Card.Header className="bg-white d-flex flex-wrap align-items-center justify-content-between gap-3 py-3">
-                    <div>
-                      <h2 className="h6 mb-1">
-                        Questions in this form{' '}
-                        {questions.data && (
-                          <span className="text-muted">({questions.data.length})</span>
-                        )}
-                      </h2>
-                      {includedQuestions && (
-                        <p className="small fw-semibold mb-2">
-                          {includedQuestions.length} of {questions.data?.length} selected ·{' '}
-                          {includedQuestions.reduce(
-                            (total, question) => total + question.points,
-                            0,
-                          )}{' '}
-                          points
-                        </p>
-                      )}
-                      <p className="small text-muted mb-0">
-                        Review flags are suggestions based on question content. Check the preview
-                        for layout and complete instructions.
-                      </p>
-                    </div>
-                    {reviewCount > 0 && (
-                      <Form.Check
-                        type="switch"
-                        id="print-review-only"
-                        label={`Show only items to review (${reviewCount})`}
-                        checked={reviewOnly}
-                        onChange={(event) => setReviewOnly(event.target.checked)}
-                      />
-                    )}
-                  </Card.Header>
-                  <AppErrorAlert
-                    error={getAppError<PrintFormsError['questions']>(questions.error)}
-                    render={{ UNKNOWN: ({ message }) => message }}
-                  />
-                  {questions.isPending && (
-                    <div className="p-3" role="status">
-                      <Spinner size="sm" className="me-2" />
-                      Checking question content…
-                    </div>
-                  )}
-                  {includedOmittedCount > 0 && (
-                    <Alert variant="danger" className="m-3">
-                      {includedOmittedCount}{' '}
-                      {includedOmittedCount === 1 ? 'question cannot' : 'questions cannot'} be
-                      printed. Fix or deselect {includedOmittedCount === 1 ? 'it' : 'them'} before
-                      printing the assessment.
-                    </Alert>
-                  )}
-                  {questions.data
-                    ?.filter(
-                      (question) =>
-                        !reviewOnly ||
-                        reviewCount === 0 ||
-                        (!excludedQuestionNumbers.has(question.number) &&
-                          (question.concerns.length > 0 || omitted.has(question.number))),
-                    )
-                    .map((question) => {
-                      const excluded = excludedQuestionNumbers.has(question.number);
-                      const error = excluded ? undefined : omitted.get(question.number);
-                      return (
-                        <div
-                          key={question.number}
-                          role="group"
-                          aria-label={`Question ${question.number}: ${question.title}`}
-                          className={clsx('print-preparation-question', {
-                            'bg-danger-subtle': error,
-                            'bg-body-tertiary': excluded,
-                            'print-preparation-question-selected':
-                              selectedQuestion?.number === question.number,
-                          })}
-                        >
-                          <Form.Check
-                            type="checkbox"
-                            id={`print-question-include-${question.number}`}
-                            className="print-preparation-question-include"
-                            aria-label={`Include question ${question.number}`}
-                            checked={!excluded}
-                            onChange={(event) => {
-                              setValue(
-                                'excludedQuestions',
-                                event.target.checked
-                                  ? excludedQuestions.filter((number) => number !== question.number)
-                                  : [...excludedQuestions, question.number].sort((a, b) =>
-                                      a.localeCompare(b, undefined, { numeric: true }),
-                                    ),
-                                { shouldDirty: true },
-                              );
-                              if (selectedQuestion?.number === question.number) {
-                                setSelectedQuestion(null);
-                              }
-                            }}
-                          />
-                          <span className="print-preparation-question-number">
-                            {question.number}
-                          </span>
-                          <div className="print-preparation-question-title">
-                            <Button
-                              type="button"
-                              variant="link"
-                              className="p-0 text-start fw-semibold text-decoration-none"
-                              disabled={!!error || excluded}
-                              onClick={() => {
-                                setSelectedQuestion({ number: question.number });
-                                window.document
-                                  .querySelector('.print-preparation-preview-card')
-                                  ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                              }}
-                            >
-                              {question.title}
-                            </Button>
-                            <div className="text-muted small mt-1">{question.points} points</div>
-                          </div>
-                          {(error || question.concerns.length > 0) && (
-                            <div className="print-preparation-question-review small">
-                              {error ? (
-                                <>
-                                  <Badge bg="danger" className="mb-1">
-                                    Omitted
-                                  </Badge>
-                                  <div>{error}</div>
-                                </>
-                              ) : (
-                                <>
-                                  <Badge bg="warning" text="dark" className="mb-1">
-                                    Review printability
-                                  </Badge>
-                                  <div>{question.concerns.join(' ')}</div>
-                                </>
-                              )}
-                            </div>
-                          )}
-                          <Form.Group
-                            controlId={`print-question-space-${question.number}`}
-                            className="print-preparation-question-space"
-                          >
-                            <Form.Label className="small mb-0">Spacing</Form.Label>
-                            <Form.Select
-                              size="sm"
-                              disabled={!!error || excluded}
-                              aria-label={`Spacing for question ${question.number}`}
-                              value={questionSizes[question.number] ?? ''}
-                              onChange={(event) => {
-                                // Homework labels contain dots, which register() treats as nested paths.
-                                setValue(
-                                  'questionSizes',
-                                  {
-                                    ...questionSizes,
-                                    [question.number]: event.target
-                                      .value as PrintSettings['questionSizes'][string],
-                                  },
-                                  { shouldDirty: true },
-                                );
-                              }}
-                            >
-                              <option value="">Automatic</option>
-                              {Object.entries(BLOCK_SIZE_LABELS).map(([value, label]) => (
-                                <option key={value} value={value}>
-                                  {label}
-                                </option>
-                              ))}
-                            </Form.Select>
-                            <a
-                              href={getQuestionUrl({
-                                courseInstanceId,
-                                questionId: question.questionId,
-                              })}
-                              className="small text-nowrap"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              aria-label={`Edit question ${question.number} (opens in a new tab)`}
-                            >
-                              Edit question
-                            </a>
-                          </Form.Group>
-                        </div>
-                      );
-                    })}
-                  {questions.data?.length === 0 && (
-                    <p className="p-3 mb-0 text-muted">
-                      There are no questions in this form. Add questions to the assessment before
-                      printing.
-                    </p>
-                  )}
-                </Card>
-              )}
-            </section>
-            <div className="print-preparation-actions">
-              {noQuestionsSelected && (
-                <p className="small text-danger mb-2" role="alert">
-                  Select at least one question to prepare an assessment.
-                </p>
-              )}
-              <Button
-                type="submit"
-                className="w-100"
-                disabled={
-                  isSubmitting ||
-                  busy ||
-                  noQuestionsSelected ||
-                  (!!formId && !isDirty && !previewHasError) ||
-                  (groupWork && !formId)
-                }
-              >
-                {isSubmitting ? (
-                  <>
-                    <Spinner size="sm" className="me-2" />
-                    Preparing…
-                  </>
-                ) : (
-                  <>
-                    <i className="bi bi-arrow-clockwise me-2" aria-hidden="true" />
-                    {formId ? 'Update preview' : 'Create preview'}
-                  </>
-                )}
-              </Button>
+                </Button>
+              </div>
             </div>
-          </div>
-          <div className="print-preparation-workspace">
-            <Card className="print-preparation-preview-card">
-              <Card.Header className="bg-white d-flex flex-wrap align-items-center justify-content-between gap-2 py-3">
-                <div className="d-flex flex-wrap align-items-center gap-3">
-                  <div className="d-flex align-items-center gap-2">
-                    <h2 className="h6 mb-0">Preview</h2>
-                    {hasRandomization && (
-                      <Form.Select
-                        size="sm"
-                        className="w-auto"
-                        aria-label="Preview form"
-                        value={formId ?? ''}
-                        disabled={isDirty || formIds.length < 2}
-                        onChange={(event) => switchForm(event.target.value)}
-                      >
-                        {formIds.length === 0 && <option value="">Form A</option>}
-                        {formIds.map((id, index) => (
-                          <option key={id} value={id}>
-                            Form {String.fromCharCode(65 + index)}
-                          </option>
-                        ))}
-                      </Form.Select>
-                    )}
-                  </div>
-                  <ButtonGroup size="sm" aria-label="Preview document">
-                    <Button
-                      type="button"
-                      variant={document === 'assessment' ? 'primary' : 'outline-secondary'}
-                      aria-pressed={document === 'assessment'}
-                      onClick={() => switchDocument('assessment')}
-                    >
-                      Student copy
-                    </Button>
-                    <Button
-                      type="button"
-                      variant={document === 'answer_key' ? 'primary' : 'outline-secondary'}
-                      aria-pressed={document === 'answer_key'}
-                      onClick={() => switchDocument('answer_key')}
-                    >
-                      Answer key
-                    </Button>
-                  </ButtonGroup>
-                </div>
-                <div className="small text-muted d-flex align-items-center gap-3">
-                  {currentPreview?.status === 'ready' && (
-                    <span role="status">
-                      {currentPreview.pages} {currentPreview.pages === 1 ? 'page' : 'pages'} ·{' '}
-                      {currentPreview.questions}{' '}
-                      {currentPreview.questions === 1 ? 'question' : 'questions'} ·{' '}
-                      {currentPreview.points} {currentPreview.points === 1 ? 'point' : 'points'}
-                    </span>
-                  )}
-                  {validForm && (
-                    <a
-                      href={previewUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      aria-label="Open preview in a new tab"
-                    >
-                      <i className="bi bi-box-arrow-up-right" aria-hidden="true" />
-                    </a>
-                  )}
-                </div>
-              </Card.Header>
-              {isDirty && (
-                <div className="px-3 py-2 bg-warning-subtle small" role="status">
-                  The preview shows your last applied settings. Select Update preview to see your
-                  changes or download files.
-                </div>
-              )}
-              {validForm ? (
-                <PrintPreview
-                  key={`${previewUrl}:${retry}`}
-                  url={previewUrl}
-                  document={document}
-                  paperWidth={settings.paperSize === 'Letter' ? 816 : 794}
-                  selectedQuestion={selectedQuestion}
-                  onStateChange={onPreviewState}
-                  onSnapshotReady={onSnapshotReady}
-                />
-              ) : (
-                <div className="print-preparation-empty">
-                  <i
-                    className="bi bi-file-earmark-text display-4 text-primary mb-3"
-                    aria-hidden="true"
-                  />
-                  <h3 className="h5">Your printable assessment starts here</h3>
-                  <p className="text-muted mb-0">
-                    Choose your layout, then create a preview.
-                    <br />
-                    Review the questions before downloading.
-                  </p>
-                </div>
-              )}
-              <Card.Footer className="bg-white p-3">
-                <div className="d-flex flex-wrap align-items-center justify-content-between gap-3">
-                  <div className="print-preparation-download-help text-muted small">
-                    Word exports exclude uploaded cover pages. Formatting and page breaks may differ
-                    from the preview and between apps.
-                  </div>
-                  <div className="position-relative ms-auto flex-shrink-0">
-                    <div
-                      className={clsx('print-preparation-download', {
-                        invisible: download.isPending || packet.isPending,
-                      })}
-                    >
-                      <Dropdown drop="up" align="end">
-                        <Dropdown.Toggle id="print-download-menu" size="sm" disabled={!canDownload}>
-                          <i className="bi bi-download me-2" aria-hidden="true" />
-                          Download
-                        </Dropdown.Toggle>
-                        <Dropdown.Menu>
-                          {formIds.map((id, index) => {
-                            const label = String.fromCharCode(65 + index);
-                            return (
-                              <Fragment key={id}>
-                                {index > 0 && <Dropdown.Divider />}
-                                <Dropdown.Item
-                                  disabled={!renderingAvailable}
-                                  onClick={() =>
-                                    void downloadPacket([id], 1, 'assessment').catch(() => {})
-                                  }
-                                >
-                                  Download Form {label} (PDF)
-                                </Dropdown.Item>
-                                <Dropdown.Item onClick={() => download.mutate(id)}>
-                                  Download Form {label} Word (.docx)
-                                </Dropdown.Item>
-                                <Dropdown.Item
-                                  disabled={!renderingAvailable}
-                                  onClick={() =>
-                                    void downloadPacket([id], 1, 'answer_key').catch(() => {})
-                                  }
-                                >
-                                  Download Form {label} answer key (PDF)
-                                </Dropdown.Item>
-                              </Fragment>
-                            );
-                          })}
-                          <Dropdown.Divider />
-                          {formIds.length > 1 && (
-                            <Dropdown.Item
-                              disabled={!renderingAvailable}
-                              onClick={() =>
-                                void downloadPacket(formIds, formIds.length, 'assessment').catch(
-                                  () => {},
-                                )
-                              }
-                            >
-                              Download all forms (PDF)
-                            </Dropdown.Item>
+            <div className="print-preparation-workspace">
+              <Card className="print-preparation-preview-card">
+                <Card.Header className="bg-white d-flex flex-wrap align-items-center justify-content-between gap-2 py-3">
+                  <div className="d-flex flex-wrap align-items-center gap-3">
+                    <div className="d-flex align-items-center gap-2">
+                      <h2 className="h6 mb-0">Preview</h2>
+                      {(formIds.length > 1 || archivedPreviewForm) && (
+                        <Form.Select
+                          size="sm"
+                          className="w-auto"
+                          aria-label="Preview form"
+                          value={formId ?? ''}
+                          disabled={
+                            controlsBusy || isDirty || (formIds.length < 2 && !archivedPreviewForm)
+                          }
+                          onChange={(event) => switchForm(event.target.value)}
+                        >
+                          {formIds.length === 0 && <option value="">No current forms</option>}
+                          {formIds.map((id) => (
+                            <option key={id} value={id}>
+                              Form {formLabel(id)}
+                            </option>
+                          ))}
+                          {archivedPreviewForm && (
+                            <option value={archivedPreviewForm.id}>
+                              Previous Form {archivedPreviewForm.label}
+                            </option>
                           )}
-                          <Dropdown.Item
-                            disabled={!renderingAvailable}
-                            onClick={() => {
-                              booklet.reset();
-                              setPdfPreparationError(null);
-                              setShowBookletModal(true);
-                            }}
-                          >
-                            Download booklet PDF…
-                          </Dropdown.Item>
-                        </Dropdown.Menu>
-                      </Dropdown>
+                        </Form.Select>
+                      )}
                     </div>
-                    {(download.isPending || packet.isPending || preparingPdf === 'packet') && (
-                      <div
-                        className="position-absolute top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center small"
-                        role="status"
+                    <ButtonGroup size="sm" aria-label="Preview document">
+                      <Button
+                        type="button"
+                        variant={document === 'assessment' ? 'primary' : 'outline-secondary'}
+                        aria-pressed={document === 'assessment'}
+                        disabled={controlsBusy}
+                        onClick={() => switchDocument('assessment')}
                       >
-                        <Spinner size="sm" className="me-2" aria-hidden="true" />
-                        {preparingPdf === 'packet' && pdfPreparationProgress
-                          ? `Preparing documents ${pdfPreparationProgress.completed} of ${pdfPreparationProgress.total}…`
-                          : 'Generating…'}
-                      </div>
-                    )}
+                        Student copy
+                      </Button>
+                      <Button
+                        type="button"
+                        variant={document === 'answer_key' ? 'primary' : 'outline-secondary'}
+                        aria-pressed={document === 'answer_key'}
+                        disabled={controlsBusy}
+                        onClick={() => switchDocument('answer_key')}
+                      >
+                        Answer key
+                      </Button>
+                    </ButtonGroup>
                   </div>
-                </div>
-                {download.isError && (
-                  <Alert variant="danger" className="mt-2 mb-0">
-                    {download.error.message}
-                  </Alert>
+                  {currentPreview?.status === 'ready' && (
+                    <div className="small text-muted">
+                      <span role="status">
+                        {currentPreview.pages} {currentPreview.pages === 1 ? 'page' : 'pages'} ·{' '}
+                        {currentPreview.questions}{' '}
+                        {currentPreview.questions === 1 ? 'question' : 'questions'} ·{' '}
+                        {currentPreview.points} {currentPreview.points === 1 ? 'point' : 'points'}
+                      </span>
+                    </div>
+                  )}
+                  <div className="d-flex flex-wrap align-items-center justify-content-end gap-2 ms-auto">
+                    <div
+                      ref={prepareStatusRef}
+                      id="print-prepare-status"
+                      className="print-preparation-status small text-muted"
+                      role={
+                        !preparingExport &&
+                        (download.isError || (exportId && displayedExport?.status === 'failed'))
+                          ? 'alert'
+                          : 'status'
+                      }
+                      tabIndex={-1}
+                    >
+                      {preparingExport ? (
+                        <span className="d-flex align-items-center gap-2">
+                          <Spinner size="sm" aria-hidden="true" />
+                          <span>
+                            {preparingPdf && pdfPreparationProgress
+                              ? `Preparing documents ${pdfPreparationProgress.completed} of ${pdfPreparationProgress.total}…`
+                              : 'Generating…'}
+                          </span>
+                        </span>
+                      ) : download.isError ? (
+                        <span className="text-danger">{download.error.message}</span>
+                      ) : !combinedDownload && pdfPreparationError ? (
+                        <span className="text-danger">{pdfPreparationError.message}</span>
+                      ) : packet.isError ? (
+                        <span className="text-danger">{packet.error.message}</span>
+                      ) : exportId && displayedExport?.status === 'succeeded' ? (
+                        <span className="visually-hidden">File ready.</span>
+                      ) : exportId && displayedExport?.status === 'failed' ? (
+                        <span className="text-danger">
+                          {displayedExport.failureMessage ?? 'The file could not be prepared.'}
+                        </span>
+                      ) : exportId && displayedExport?.status === 'expired' ? (
+                        'This file has expired.'
+                      ) : exportId ? (
+                        printExports.automaticExportIds.includes(exportId) ? (
+                          'Preparing file… It will download automatically.'
+                        ) : (
+                          'Preparing file…'
+                        )
+                      ) : null}
+                    </div>
+                    <PrintDownloadMenu
+                      buttonRef={downloadMenuButtonRef}
+                      hidden={!canEditPrintForms}
+                      canDownload={canDownload}
+                      selectedFormName={selectedFormName}
+                      hasMultipleForms={formIds.length > 1}
+                      mixedPaperSizes={mixedPaperSizes}
+                      onDownloadPdf={(printDocument) => {
+                        if (!formId) return;
+                        focusPrepareStatus();
+                        void downloadPacket([formId], printDocument).catch(() => {});
+                      }}
+                      onDownloadWord={(printDocument) => {
+                        if (formId) startWordExport(formId, printDocument);
+                      }}
+                      onOpenCombined={(printDocument) => void openCombinedDownload(printDocument)}
+                    />
+                  </div>
+                </Card.Header>
+                {(isDirty || !previewIsCurrent) && (
+                  <div className="px-3 py-2 bg-warning-subtle small" role="status">
+                    The preview shows your last applied settings.{' '}
+                    {isDirty
+                      ? 'Save your changes, then update the preview to see them or download files.'
+                      : 'Select Update preview to see your saved changes or download files.'}
+                  </div>
                 )}
-              </Card.Footer>
-            </Card>
-          </div>
-        </fieldset>
-      </form>
-      <BookletDownloadModal
-        show={showBookletModal}
-        students={copies}
+                {validForm ? (
+                  <div className="print-preparation-preview-stack">
+                    {previewsToRender.map((entry) => (
+                      <PreviewFrame
+                        key={entry.key}
+                        cacheKey={entry.key}
+                        url={entry.url}
+                        document={entry.document}
+                        active={entry.key === activePreviewKey}
+                        selectedQuestion={entry.key === activePreviewKey ? selectedQuestion : null}
+                        onStateChange={onPreviewState}
+                        onSnapshotReady={onSnapshotReady}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <PreviewEmptyState
+                    canEditPrintForms={canEditPrintForms}
+                    creatingInitialForm={ensureInitial.isPending}
+                    initialFormFailed={ensureInitial.isError}
+                  />
+                )}
+                {canEditPrintForms && (
+                  <Card.Footer className="bg-white p-3">
+                    <div className="print-preparation-download-help text-muted small">
+                      Word exports exclude uploaded cover pages. Formatting and page breaks may
+                      differ from the preview and between apps.
+                    </div>
+                  </Card.Footer>
+                )}
+              </Card>
+            </div>
+          </fieldset>
+        </form>
+      </FormProvider>
+      <CombinedPdfDownloadModal
+        show={combinedDownload !== null}
+        document={combinedDownload?.document ?? 'assessment'}
+        formCount={combinedDownload?.formIds.length ?? 0}
         enrolledStudents={enrolledStudents}
-        formLabels={formIds.map((_, index) => String.fromCharCode(65 + index))}
-        pending={booklet.isPending || preparingPdf === 'booklet'}
-        progress={preparingPdf === 'booklet' ? pdfPreparationProgress : null}
-        error={
-          pdfPreparationError?.target === 'booklet' ? pdfPreparationError.error : booklet.error
-        }
-        onHide={() => {
-          setShowBookletModal(false);
-          booklet.reset();
-          setPdfPreparationError(null);
+        pageCount={combinedDownload?.pageCount ?? null}
+        preparing={combinedDownload?.preparing ?? false}
+        downloading={packet.isPending || preparingPdf || combinedSubmitting}
+        progress={combinedDownload?.progress ?? null}
+        failure={combinedDownload?.failure ?? null}
+        error={preflight.error ?? pdfPreparationError ?? packet.error}
+        onHide={() => closeCombinedDownload()}
+        onExited={() => {
+          const target = combinedReturnFocusRef.current;
+          if (target === 'recent') focusAfterDismiss('summary');
+          else if (target === 'menu') downloadMenuButtonRef.current?.focus();
+          else requestFormFocus(target.formId, true);
         }}
-        onDownload={(students) => void downloadBooklet(students).catch(() => {})}
+        onReviewForm={(id) => {
+          closeCombinedDownload({ formId: id });
+          switchForm(id);
+        }}
+        onDownload={() => void downloadCombined()}
+      />
+      <PaperSizeChangeModal
+        show={paperSizeModal.show}
+        change={pendingPaperSizeChange}
+        applying={paperSizeApplying}
+        onExited={paperSizeModal.onExited}
+        onCancel={cancelPaperSizeChange}
+        onApply={(change) => {
+          void applyPaperSizeChange(change)
+            .catch(() => {})
+            .finally(() => paperSizeModal.hide());
+        }}
+      />
+      <FormActionModal
+        show={formActionModal.show}
+        action={pendingFormAction}
+        pending={formActionPending}
+        regenerateLocked={formActionModal.data?.regenerateLocked ?? false}
+        hasRandomization={hasRandomization}
+        nextLabel={formActionModal.data?.nextLabel ?? null}
+        onCancel={closeFormAction}
+        onExited={() => {
+          formActionModal.onExited();
+          const id = nextFormFocusRef.current;
+          nextFormFocusRef.current = null;
+          if (id) requestFormFocus(id);
+        }}
+        onConfirm={(action) => {
+          void (async () => {
+            try {
+              nextFormFocusRef.current =
+                action.action === 'regenerate'
+                  ? await regenerateForm(action.id)
+                  : action.action === 'reviseSelection'
+                    ? await reviseFormSelection(action.id, action.questionNumber, action.included)
+                    : await archiveForm(action.id);
+            } catch {
+              nextFormFocusRef.current = action.id;
+            } finally {
+              formActionModal.hide();
+            }
+          })();
+        }}
       />
     </div>
   );

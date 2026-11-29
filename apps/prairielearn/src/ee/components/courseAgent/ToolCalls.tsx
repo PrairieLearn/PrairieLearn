@@ -1,12 +1,24 @@
 import clsx from 'clsx';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Spinner } from 'react-bootstrap';
 
 import type { Clip, ToolCall } from '@prairielearn/course-agent-types';
 
 import { Disclosure } from '../ai/ChatParts.js';
 
-type Verb = 'read' | 'list' | 'search' | 'browse' | 'run' | 'edit' | 'create' | 'delete' | 'call';
+import { ChatDiff, preloadDiffHighlighting } from './ChatDiff.js';
+
+type Verb =
+  | 'read'
+  | 'list'
+  | 'search'
+  | 'browse'
+  | 'run'
+  | 'edit'
+  | 'create'
+  | 'delete'
+  | 'call'
+  | 'summarize';
 
 const VERBS: Record<Verb, [running: string, done: string]> = {
   read: ['Reading', 'Read'],
@@ -18,6 +30,7 @@ const VERBS: Record<Verb, [running: string, done: string]> = {
   create: ['Creating', 'Created'],
   delete: ['Deleting', 'Deleted'],
   call: ['Calling', 'Called'],
+  summarize: ['Summarizing', 'Summarized'],
 };
 
 /** Codex runs commands through a login shell; the inner script is what the agent wrote. */
@@ -84,6 +97,12 @@ function category(call: ToolCall): {
         icon: 'bi-plug',
         group: (n) => `Called ${toolName(call)} ${n} times`,
       };
+    case 'compaction':
+      return {
+        key: 'compaction',
+        icon: 'bi-arrows-collapse',
+        group: (n) => `Summarized earlier conversation ${n} times`,
+      };
   }
 }
 
@@ -139,6 +158,8 @@ function describe(call: ToolCall): { verb: Verb; subject: ReactNode; meta?: stri
     case 'tool':
       if (call.server === 'web') return describeWeb(call.tool, call.arguments.text);
       return { verb: 'call', subject: <Code>{toolName(call)}</Code> };
+    case 'compaction':
+      return { verb: 'summarize', subject: 'earlier conversation' };
   }
 }
 
@@ -258,6 +279,16 @@ function ToolCallRow({
 }) {
   const running = statusOf(call, live) === 'running';
   const { verb, subject, meta } = describe(call);
+  const editedPaths =
+    call.kind === 'fileChange' ? call.changes.map((change) => change.path).join('\n') : '';
+  // An edit's changes stay hidden until the row is expanded. Loading their language's highlighting
+  // now means they are colored as soon as they're shown.
+  useEffect(() => {
+    if (editedPaths === '') return;
+    // This starts a download; no data goes to a parent.
+    // oxlint-disable-next-line react-you-might-not-need-an-effect/no-pass-data-to-parent
+    for (const path of editedPaths.split('\n')) preloadDiffHighlighting(path);
+  }, [editedPaths]);
   return (
     <Row
       summary={
@@ -366,9 +397,12 @@ function ToolCallDetails({ call }: { call: ToolCall }) {
                   +{change.added} −{change.removed}
                 </span>
               </div>
-              <Output label={`Changes to ${change.path}`} clip={change.diff}>
-                <DiffLines diff={change.diff.text} />
-              </Output>
+              <ChatDiff
+                text={change.diff.text}
+                path={change.path}
+                change={FILE_CHANGES[change.change]}
+              />
+              <ClipNote clip={change.diff} />
             </div>
           ))}
           {call.omittedChanges > 0 && (
@@ -392,28 +426,17 @@ function ToolCallDetails({ call }: { call: ToolCall }) {
           {call.error && <div className="small text-danger">{call.error}</div>}
         </>
       );
+    case 'compaction':
+      return (
+        <div className="small text-body-secondary">
+          The conversation got long, so the agent replaced earlier messages with a summary to make
+          room. It may not remember every detail from before this point.
+        </div>
+      );
   }
 }
 
-function DiffLines({ diff }: { diff: string }) {
-  return diff
-    .replace(/\n$/, '')
-    .split('\n')
-    .map((line, i) => (
-      <div
-        // Diff lines have no identity beyond their position.
-        // oxlint-disable-next-line react/no-array-index-key
-        key={i}
-        className={clsx({
-          'bg-success-subtle': line.startsWith('+'),
-          'bg-danger-subtle': line.startsWith('-'),
-          'text-body-secondary': line.startsWith('@@'),
-        })}
-      >
-        {line || ' '}
-      </div>
-    ));
-}
+const FILE_CHANGES = { add: 'added', delete: 'deleted', update: 'modified' } as const;
 
 /** A scrollable, keyboard-focusable block of text, noting what history did not keep. */
 function Output({
@@ -438,13 +461,18 @@ function Output({
       >
         {children}
       </pre>
-      {clip && clip.omitted > 0 && (
-        <div className="small text-body-secondary">
-          {clip.text
-            ? `${clip.omitted.toLocaleString()} characters not shown`
-            : `Not kept in this conversation (${clip.omitted.toLocaleString()} characters)`}
-        </div>
-      )}
+      <ClipNote clip={clip} />
+    </div>
+  );
+}
+
+function ClipNote({ clip }: { clip: Clip | null }) {
+  if (!clip || clip.omitted === 0) return null;
+  return (
+    <div className="small text-body-secondary">
+      {clip.text
+        ? `${clip.omitted.toLocaleString()} characters not shown`
+        : `Not kept in this conversation (${clip.omitted.toLocaleString()} characters)`}
     </div>
   );
 }

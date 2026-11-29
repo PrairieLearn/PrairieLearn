@@ -14,11 +14,22 @@ import {
   BLANK_NAME_PLACEHOLDER,
   DEFAULT_ASSESSMENT_INSTRUCTIONS,
   HONOR_CODE_HEADING,
+  PRINT_FOOTER_SEPARATOR,
   answerKeyDescription,
   getPrintCoverFields,
-  getPrintFooterLabel,
+  getPrintFooter,
 } from '../../lib/printing/print-cover.js';
 import type { ResLocalsForPage } from '../../lib/res-locals.js';
+
+function cssContent(value: string) {
+  // Keep nonbreaking footer spaces while escaping CSS and HTML delimiters in the style tag.
+  return unsafeHtml(
+    JSON.stringify(value.replaceAll(/[ \t\r\n\f]+/g, ' '))
+      .replaceAll('<', '\\3c ')
+      .replaceAll('>', '\\3e ')
+      .replaceAll('&', '\\26 '),
+  );
+}
 
 export function InstructorAssessmentPrintForm({
   resLocals,
@@ -39,7 +50,7 @@ export function InstructorAssessmentPrintForm({
 }: {
   resLocals: ResLocalsForPage<'print-form'>;
   document: 'assessment' | 'answer_key';
-  formLabel?: string;
+  formLabel: string;
   paperSize: PaperSize;
   includeCoverPage: boolean;
   includeGradingTable: boolean;
@@ -55,9 +66,9 @@ export function InstructorAssessmentPrintForm({
 }) {
   const isAnswerKey = document === 'answer_key';
   const documentLabel = isAnswerKey ? 'Answer key' : resLocals.assessment.type;
-  const footerLabel = getPrintFooterLabel({
+  const footer = getPrintFooter({
+    resLocals,
     document,
-    formId: resLocals.print_form.id,
     formLabel,
   });
   const { width: paperWidth, height: paperHeight } = PAPER_DIMENSIONS[paperSize];
@@ -67,7 +78,7 @@ export function InstructorAssessmentPrintForm({
       lang="en"
       data-print-form-id="${resLocals.print_form.id}"
       data-print-document="${document}"
-      data-print-form-label="${formLabel ?? ''}"
+      data-print-form-label="${formLabel}"
       data-print-include-cover="${includeCoverPage}"
       data-print-status="loading"
       data-print-question-count="${questionHtmls.length}"
@@ -80,8 +91,9 @@ export function InstructorAssessmentPrintForm({
           resLocals,
           pageTitle: isAnswerKey
             ? `${resLocals.assessment_label} answer key`
-            : `${resLocals.assessment_label} printable assessment`,
+            : `${resLocals.assessment_label} student copy`,
         })}
+        <meta name="referrer" content="no-referrer" />
         <script>
           document.urlPrefix = '${resLocals.urlPrefix}';
           window.PagedConfig = { auto: false };
@@ -115,9 +127,24 @@ export function InstructorAssessmentPrintForm({
         ${unsafeHtml(extraHeadersHtml)} ${compiledStylesheetTag('assessment-printing.css')}
         <style>
           @page {
+            @bottom-left {
+              color: #555;
+              content: ${cssContent(footer.left)};
+              font-family: system-ui, sans-serif;
+              font-size: 8pt;
+            }
+
+            @bottom-center {
+              color: #555;
+              content: ${cssContent(footer.center)};
+              font-family: system-ui, sans-serif;
+              font-size: 8pt;
+            }
+
             @bottom-right {
               color: #555;
-              content: '${footerLabel}  |  Page ' counter(page) ' of ' counter(pages);
+              content: ${cssContent(`${footer.right}${PRINT_FOOTER_SEPARATOR}Page `)} counter(page)
+                ' of ' counter(pages);
               font-family: system-ui, sans-serif;
               font-size: 8pt;
             }
@@ -186,8 +213,8 @@ export function InstructorAssessmentPrintForm({
                         <dd>${maxPoints}</dd>
                       </div>
                       <div>
-                        <dt>${formLabel ? 'Form' : 'Form ID'}</dt>
-                        <dd>${formLabel ?? resLocals.print_form.id}</dd>
+                        <dt>Form</dt>
+                        <dd>${formLabel}</dd>
                       </div>
                     </dl>
 
@@ -200,7 +227,7 @@ export function InstructorAssessmentPrintForm({
                       </h2>
                       ${
                         isAnswerKey
-                          ? html`<p>${answerKeyDescription(resLocals.print_form.id, formLabel)}</p>`
+                          ? html`<p>${answerKeyDescription(formLabel)}</p>`
                           : html`<ol>
                               ${DEFAULT_ASSESSMENT_INSTRUCTIONS.map((instruction) => html`<li>${instruction}</li>`)}
                             </ol>`
@@ -251,17 +278,6 @@ export function InstructorAssessmentPrintForm({
                           `
                         : ''
                     }
-
-                    <footer>
-                      ${resLocals.course_instance.long_name ?? resLocals.course_instance.short_name}
-                      <span
-                        >${getPrintFooterLabel({
-                          document: 'assessment',
-                          formId: resLocals.print_form.id,
-                          formLabel,
-                        })}</span
-                      >
-                    </footer>
                   </article>
                 `
               : ''

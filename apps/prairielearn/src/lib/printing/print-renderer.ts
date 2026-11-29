@@ -2,11 +2,11 @@ import * as https from 'node:https';
 
 import { type Browser, type BrowserContext, chromium } from 'playwright';
 
-import { ValueType, getCounter, getHistogram, metrics } from '@prairielearn/opentelemetry';
+import { HttpStatusError } from '@prairielearn/error';
+import { ValueType, getHistogram, metrics } from '@prairielearn/opentelemetry';
 
 import { config } from '../config.js';
 
-import { createPdfOutput } from './pdf-output.js';
 import {
   PRINT_ASSET_TOKEN_HEADER,
   type PrintAssetScope,
@@ -16,18 +16,9 @@ import {
 import type { PrintablePageOutput } from './printable-page-output.js';
 import { RenderQueue } from './render-queue.js';
 
-const QUESTION_BLOCK_SIZE_OVERFLOW_ERROR_CODE = 'question-block-size-overflow';
-
-export class QuestionBlockSizeOverflowError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = 'QuestionBlockSizeOverflowError';
-  }
-}
-
 const DEFAULT_RENDER_TIMEOUT_MS = 45_000;
-const DEFAULT_MAX_QUEUED_RENDERS = 50;
-const DEFAULT_CLOUDFLARE_MAX_QUEUED_RENDERS = 50;
+const DEFAULT_MAX_QUEUED_RENDERS = 16;
+const DEFAULT_CLOUDFLARE_MAX_QUEUED_RENDERS = 64;
 const DEFAULT_CLOUDFLARE_CONCURRENT_RENDERS = 4;
 const CLOUDFLARE_KEEP_ALIVE_MS = 180_000;
 const DEFAULT_CONTEXT_CLOSE_GRACE_MS = 5_000;
@@ -120,7 +111,6 @@ export interface RenderPageOptions {
   signal?: AbortSignal;
 }
 
-export type RenderPdfOptions = RenderPageOptions;
 type ActiveRenderPageOptions = RenderPageOptions & {
   assetAccess?: { token: string; scope: PrintAssetScope };
 };
@@ -148,18 +138,11 @@ export class PrintRenderer {
     this.cloudflare = cloudflare;
     this.defaultTimeoutMs = timeoutMs;
     this.contextCloseGraceMs = contextCloseGraceMs;
-    const waitingLimit =
-      maxQueuedRenders ??
-      (cloudflare ? DEFAULT_CLOUDFLARE_MAX_QUEUED_RENDERS : DEFAULT_MAX_QUEUED_RENDERS);
     this.worker = new RenderQueue(
       maxConcurrentRenders ?? (cloudflare ? DEFAULT_CLOUDFLARE_CONCURRENT_RENDERS : 1),
-      waitingLimit,
-      Math.floor(waitingLimit / 4),
+      maxQueuedRenders ??
+        (cloudflare ? DEFAULT_CLOUDFLARE_MAX_QUEUED_RENDERS : DEFAULT_MAX_QUEUED_RENDERS),
     );
-  }
-
-  renderPdf(options: RenderPdfOptions): Promise<Buffer> {
-    return this.render(options, createPdfOutput());
   }
 
   render<T>(options: RenderPageOptions, output: PrintablePageOutput<T>): Promise<T> {
@@ -168,59 +151,28 @@ export class PrintRenderer {
       ? beginPrintAssetAccess(options.assetScope, config.secretKey)
       : null;
     const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs;
-    const kind = output.label === 'preview' ? 'preview' : 'export';
-    const meter = metrics.getMeter('prairielearn');
-    const queueWait = getHistogram(meter, 'print.render.queue_wait', {
-      unit: 'milliseconds',
-      valueType: ValueType.DOUBLE,
-    });
-    const duration = getHistogram(meter, 'print.render.duration', {
-      unit: 'milliseconds',
-      valueType: ValueType.DOUBLE,
-    });
-    const failures = getCounter(meter, 'print.render.failures', { valueType: ValueType.INT });
-    const load = this.worker.getLoad();
-    getHistogram(meter, 'print.render.waiting', { valueType: ValueType.INT }).record(load.waiting, {
-      kind,
-    });
-    getHistogram(meter, 'print.render.active', { valueType: ValueType.INT }).record(load.active, {
-      kind,
-    });
-    const startedAt = performance.now();
-    let acquiredAt: number | null = null;
-    return this.worker
-      .run(
-        (queueWaitMs) => {
-          acquiredAt = performance.now();
-          queueWait.record(queueWaitMs, { kind });
-          if (this.closed) throw new Error('The print renderer has been closed');
-          const remainingTimeoutMs = timeoutMs === 0 ? 0 : Math.max(1, timeoutMs - queueWaitMs);
-          return this.renderWithPermit(
-            {
-              ...options,
-              timeoutMs: remainingTimeoutMs,
-              ...(access ? { assetAccess: access } : {}),
-            },
-            output,
-          );
-        },
-        timeoutMs,
-        output.label,
-        kind,
-        options.signal,
-      )
-      .catch((error: unknown) => {
-        if (acquiredAt === null) queueWait.record(performance.now() - startedAt, { kind });
-        failures.add(1, { kind });
-        throw error;
-      })
-      .finally(() => {
-        duration.record(performance.now() - startedAt, { kind });
-        getHistogram(meter, 'print.render.rss', {
-          unit: 'bytes',
-          valueType: ValueType.INT,
-        }).record(process.memoryUsage().rss, { kind });
-      });
+    return this.worker.run(
+      (queueWaitMs) => {
+        // Rising queue waits mean previews and exports need more rendering capacity.
+        getHistogram(metrics.getMeter('prairielearn'), 'print.render.queue_wait', {
+          unit: 'milliseconds',
+          valueType: ValueType.DOUBLE,
+        }).record(queueWaitMs, { output: output.label });
+        if (this.closed) throw new Error('The print renderer has been closed');
+        const remainingTimeoutMs = timeoutMs === 0 ? 0 : Math.max(1, timeoutMs - queueWaitMs);
+        return this.renderWithPermit(
+          {
+            ...options,
+            timeoutMs: remainingTimeoutMs,
+            ...(access ? { assetAccess: access } : {}),
+          },
+          output,
+        );
+      },
+      timeoutMs,
+      output.label,
+      options.signal,
+    );
   }
 
   /** Rejects queued renders and gives the browser five seconds to close. Further renders are refused. */
@@ -349,7 +301,10 @@ export class PrintRenderer {
         : setTimeout(
             () =>
               deadlineController.abort(
-                new Error(`Timed out after ${timeoutMs} ms rendering the ${output.label}`),
+                new HttpStatusError(
+                  504,
+                  `Timed out after ${timeoutMs} ms rendering the ${output.label}`,
+                ),
               ),
             remainingTimeoutMs(),
           );
@@ -376,7 +331,9 @@ export class PrintRenderer {
     const render = async () => {
       signal.throwIfAborted();
       const context = await browser.newContext({
-        ignoreHTTPSErrors: true,
+        // Local Chromium fetches assets from this server, which may use a self-signed
+        // certificate in development. Cloudflare only loads public assets from the real host.
+        ignoreHTTPSErrors: !this.cloudflare,
         serviceWorkers: 'block',
         javaScriptEnabled: runScripts,
         ...(output.deviceScaleFactor ? { deviceScaleFactor: output.deviceScaleFactor } : {}),
@@ -478,14 +435,11 @@ export class PrintRenderer {
       const printState = await page.evaluate(() => ({
         status: document.documentElement.dataset.printStatus ?? null,
         error: document.documentElement.dataset.printError ?? null,
-        errorCode: document.documentElement.dataset.printErrorCode ?? null,
       }));
       if (printState.status === 'error') {
-        const message = `The printable page failed: ${printState.error ?? 'No pagination error was provided'}`;
-        if (printState.errorCode === QUESTION_BLOCK_SIZE_OVERFLOW_ERROR_CODE) {
-          throw new QuestionBlockSizeOverflowError(message);
-        }
-        throw new Error(message);
+        throw new Error(
+          `The printable page failed: ${printState.error ?? 'No pagination error was provided'}`,
+        );
       }
       if (printState.status !== 'ready') {
         throw new Error(`The printable page reported an unexpected status: ${printState.status}`);
@@ -509,8 +463,9 @@ export class PrintRenderer {
       clearDeadline();
       assetController.abort();
       const openContext = state.context;
-      // A context created after cancellation may still be pending, so discard its browser.
-      if (signal.aborted && !openContext) this.discardBrowser(browser);
+      // A context still being created at the deadline may never arrive, so discard its browser.
+      // Other aborts leave the shared browser alone: render() closes a late context itself.
+      if (deadlineController.signal.aborted && !openContext) this.discardBrowser(browser);
       if (openContext) {
         await this.discardContext(browser, openContext);
       }

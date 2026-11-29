@@ -38,11 +38,22 @@ from sympy.printing.str import StrPrinter
 from prairielearn.misc_utils import full_unidecode
 
 STANDARD_OPERATORS = ("( )", "+", "-", "*", "/", "^", "**", "!")
-SET_NOTATION_OPERATORS = ("U", "&", "{ }", "[ , ]", "( , ]", "[ , )", "( , )")
+SET_NOTATION_OPERATORS = (
+    "U",
+    "&",
+    "\\",
+    "\u2216",
+    "{ }",
+    "[ , ]",
+    "( , ]",
+    "[ , )",
+    "( , )",
+)
 SYMPY_PARSE_ERROR_WITHOUT_LOCATION = (
     "Your answer has a syntax error. "
     "This issue might be caused by mismatched parentheses or some other misplaced symbol."
 )
+_SET_DIFFERENCE_TRANSLATION = str.maketrans({"\\": "-", "\u2216": "-"})
 
 SympyMapT = dict[str, sympy.Basic | complex]
 _FrozenSympyMapT = FrozenDict[str, sympy.Basic | complex]
@@ -1121,7 +1132,10 @@ def _evaluate_with_source(
         HasParseError: If the expression cannot be parsed.
         BaseSympyError: If the expression cannot be evaluated.
     """
-    normalized_expr, char_offsets = _normalize_expr(expr)
+    expr_to_normalize = (
+        expr.translate(_SET_DIFFERENCE_TRANSLATION) if allow_sets else expr
+    )
+    normalized_expr, char_offsets = _normalize_expr(expr_to_normalize)
     _validate_multiplication(expr, normalized_expr, char_offsets)
 
     # Check for escape and comment characters after normalization, since some
@@ -1575,7 +1589,7 @@ def _find_type_error_offset(expr: str, offsets: list[int], exc: TypeError) -> in
 
 
 def sympy_to_json(
-    a: sympy.Expr | sympy.Set,
+    a: sympy.Expr | sympy.Set | sympy.Tuple,
     *,
     allow_complex: bool = True,
     allow_trig_functions: bool = True,
@@ -1588,7 +1602,13 @@ def sympy_to_json(
 
     Raises:
         HasSetNotationError: If the expression is a set and `allow_sets` is `False`.
+        ValueError: If the expression contains a SymPy tuple.
     """
+    if a.has(sympy.Tuple):
+        raise ValueError(
+            "SymPy Tuple values are not supported by PrairieLearn serialization. Use separate inputs for point coordinates."
+        )
+
     if isinstance(a, sympy.Set) and not allow_sets:
         raise HasSetNotationError
 

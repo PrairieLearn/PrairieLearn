@@ -7,7 +7,12 @@ import * as unzipper from 'unzipper';
 import { syncCourse } from '../../helperCourse.js';
 import { createTest, expect } from '../fixtures.js';
 
-import { createPrintableForm, downloadPrintableWord, waitForPrintablePage } from './utils.js';
+import {
+  createPrintableForm,
+  downloadPrintableWord,
+  savePrintSettings,
+  waitForPrintablePage,
+} from './utils.js';
 
 const test = createTest({ features: { 'printable-assessments': true } });
 
@@ -36,12 +41,16 @@ test('reports omitted questions and exports the selected Word content', async ({
     courseInstance,
     'exam24-printingOmittedQuestion',
   );
-  const query = 'paper_size=Letter&identity_field=Section&identity_field=Student+ID';
+  const query = await savePrintSettings(printForm, { identityFields: 'Section\nStudent ID' });
 
   await page.goto(`${printUrl}/preview?${query}`);
   await waitForPrintablePage(page);
   const warnings = await readWarnings(page);
-  expect(warnings.map((warning) => warning.code)).toEqual(['broken_variant']);
+  expect(warnings.map((warning) => warning.code)).toEqual([
+    'broken_variant',
+    'unsupported_question_type',
+  ]);
+  expect(warnings[1].message).toContain('question type that printing does not support');
   for (const warning of warnings) {
     expect(warning).toMatchObject({
       question_number: expect.any(String),
@@ -58,7 +67,7 @@ test('reports omitted questions and exports the selected Word content', async ({
     expect(printedQuestionNumbers).not.toContain(warning.question_number);
   }
 
-  const incomplete = await downloadPrintableWord(page, printUrl, query);
+  const incomplete = await downloadPrintableWord(page, printUrl);
   expect(incomplete.status()).toBe(400);
   expect((await incomplete.json()).error).toContain('has missing or unprintable questions');
 
@@ -67,8 +76,8 @@ test('reports omitted questions and exports the selected Word content', async ({
     brokenOnlyQuery.append('exclude_question', number!);
   }
   const emptyPreview = await page.request.get(`${printUrl}/preview?${brokenOnlyQuery}`);
-  expect(emptyPreview.status()).toBe(422);
-  expect(await emptyPreview.text()).toContain('No questions could be rendered');
+  expect(emptyPreview.status()).toBe(200);
+  expect(await emptyPreview.text()).toContain('data-print-question-count="0"');
 
   const retainedQuestionNumber = await page
     .locator('.pagedjs_page .printing-question')
@@ -78,15 +87,16 @@ test('reports omitted questions and exports the selected Word content', async ({
   const excludedQuestionNumber = printedQuestionNumbers.find(
     (number) => number !== retainedQuestionNumber,
   )!;
-  const selectedQuery = new URLSearchParams(query);
-  selectedQuery.append('exclude_question', excludedQuestionNumber);
-  for (const warning of warnings) {
-    selectedQuery.append('exclude_question', warning.question_number);
-  }
+  const selectedQuery = await savePrintSettings(printForm, {
+    excludedQuestions: [
+      excludedQuestionNumber,
+      ...warnings.map((warning) => warning.question_number),
+    ],
+  });
   await page.goto(`${printUrl}/preview?${selectedQuery}`);
   await waitForPrintablePage(page);
   expect(await readWarnings(page)).toEqual([]);
-  const documentResponse = await downloadPrintableWord(page, printUrl, String(selectedQuery));
+  const documentResponse = await downloadPrintableWord(page, printUrl);
   expect(documentResponse.status()).toBe(200);
   expect(documentResponse.headers()['content-type']).toContain(DOCX_CONTENT_TYPE);
   expect(documentResponse.headers()['content-disposition']).toMatch(
@@ -105,23 +115,39 @@ test('reports omitted questions and exports the selected Word content', async ({
   expect(documentXml).toContain('<m:oMath>');
   expect(documentXml).toContain('Consider two numbers');
   expect(documentXml.match(/<w:pageBreakBefore\/>/g)).toHaveLength(1);
-  for (const label of ['Name', 'Section', 'Student ID', 'Date', `Form ID ${printForm.id}`]) {
+  for (const label of ['Name', 'Section', 'Student ID', 'Date', 'FORM', printForm.label]) {
     expect(documentXml).toContain(label);
   }
+});
+
+test('shows the omitted questions when none can be printed', async ({ page, courseInstance }) => {
+  const { printUrl } = await createPrintableForm(courseInstance, 'exam24-printingOmittedQuestion');
+  await page.goto(
+    `${printUrl}/preview?paper_size=Letter&include_cover=false&exclude_question=1&exclude_question=2`,
+  );
+  await waitForPrintablePage(page);
+  expect((await readWarnings(page)).map((warning) => warning.code)).toEqual([
+    'broken_variant',
+    'unsupported_question_type',
+  ]);
+  await expect(page.locator(':root')).toHaveAttribute('data-print-question-count', '0');
+
+  await page.goto(
+    `${printUrl}/preview?paper_size=Letter&include_cover=false&exclude_question=1&exclude_question=2&document=answer_key`,
+  );
+  await waitForPrintablePage(page);
+  await expect(page.locator(':root')).toHaveAttribute('data-print-question-count', '0');
 });
 
 test('prints representative controls, editable Word content, and an ordered answer key', async ({
   page,
   courseInstance,
 }) => {
-  const { printUrl } = await createPrintableForm(courseInstance, 'exam23-printing');
-  await page.goto(`${printUrl}/preview?paper_size=Letter`);
-  await waitForPrintablePage(page);
-  const search = new URLSearchParams({ paper_size: 'Letter' });
-  for (const warning of await readWarnings(page)) {
-    search.append('exclude_question', warning.question_number);
-  }
-
+  const { printUrl, printForm } = await createPrintableForm(
+    courseInstance,
+    'exam25-printingAutomated',
+  );
+  const search = await savePrintSettings(printForm, {});
   await page.goto(`${printUrl}/preview?${search}`);
   await waitForPrintablePage(page);
   const questions = page.locator('.pagedjs_page .printing-question');
@@ -167,7 +193,7 @@ test('prints representative controls, editable Word content, and an ordered answ
     })),
   ).toEqual({ background: 'rgb(247, 247, 247)', border: 'solid' });
 
-  const response = await downloadPrintableWord(page, printUrl, String(search));
+  const response = await downloadPrintableWord(page, printUrl);
   expect(response.status()).toBe(200);
   const archive = await unzipper.Open.buffer(await response.body());
   const documentXml = (
@@ -199,8 +225,11 @@ test('prints representative controls, editable Word content, and an ordered answ
 });
 
 test('rejects changed Word source before queuing an export', async ({ page, courseInstance }) => {
-  const { printUrl } = await createPrintableForm(courseInstance, 'exam20-assessmentTools');
-  const query = 'paper_size=Letter';
+  const { printUrl, printForm } = await createPrintableForm(
+    courseInstance,
+    'exam20-assessmentTools',
+  );
+  const query = await savePrintSettings(printForm, {});
   await page.goto(`${printUrl}/preview?${query}`);
   await waitForPrintablePage(page);
   await page.evaluate(() => {
@@ -210,7 +239,7 @@ test('rejects changed Word source before queuing an export', async ({ page, cour
     element.textContent = JSON.stringify(source);
   });
 
-  const response = await downloadPrintableWord(page, printUrl, query);
+  const response = await downloadPrintableWord(page, printUrl);
   expect(response.status()).toBe(400);
   expect((await response.json()).error).toContain('This print preview has expired or changed');
 });
@@ -226,13 +255,16 @@ test('preserves literal dollar patterns in Word exports', async ({
   try {
     await fs.writeFile(questionPath, `${original}\n<pre>${text}</pre>\n`);
     await syncCourse(testCoursePath);
-    const { printUrl } = await createPrintableForm(courseInstance, 'exam20-assessmentTools');
-    const query = 'paper_size=Letter';
+    const { printUrl, printForm } = await createPrintableForm(
+      courseInstance,
+      'exam20-assessmentTools',
+    );
+    const query = await savePrintSettings(printForm, {});
     await page.goto(`${printUrl}/preview?${query}`);
     await waitForPrintablePage(page);
     await expect(page.locator('.pagedjs_page').getByText(text, { exact: true })).toBeVisible();
 
-    const response = await downloadPrintableWord(page, printUrl, query);
+    const response = await downloadPrintableWord(page, printUrl);
     expect(response.status()).toBe(200);
     expect(response.headers()['content-type']).toContain(DOCX_CONTENT_TYPE);
   } finally {
@@ -246,7 +278,11 @@ test('omits failed question and answer-key renders and recovers after a correcti
   courseInstance,
   testCoursePath,
 }) => {
-  const { printUrl } = await createPrintableForm(courseInstance, 'exam20-assessmentTools');
+  const { printUrl, printForm } = await createPrintableForm(
+    courseInstance,
+    'exam20-assessmentTools',
+  );
+  const search = await savePrintSettings(printForm, {});
   const serverPath = path.join(testCoursePath, 'questions/addNumbers/server.py');
   const original = await fs.readFile(serverPath, 'utf8');
   try {
@@ -263,7 +299,7 @@ test('omits failed question and answer-key renders and recovers after a correcti
         panel === 'question' ? ['render_error'] : [],
       );
 
-      const query = 'paper_size=Letter&document=answer_key';
+      const query = `${search}&document=answer_key`;
       const answerKey = await page.goto(`${printUrl}/preview?${query}`);
       expect(answerKey!.status()).toBe(200);
       await waitForPrintablePage(page);
@@ -273,7 +309,7 @@ test('omits failed question and answer-key renders and recovers after a correcti
       ]);
       await expect(page.getByText('Consider two numbers')).toHaveCount(0);
 
-      const incomplete = await downloadPrintableWord(page, printUrl, query);
+      const incomplete = await downloadPrintableWord(page, printUrl, 'answer_key');
       expect(incomplete.status()).toBe(400);
       expect((await incomplete.json()).error).toContain('has missing or unprintable questions');
 
@@ -281,21 +317,15 @@ test('omits failed question and answer-key renders and recovers after a correcti
       await page.goto(`${printUrl}/preview?${selectedQuery}`);
       await waitForPrintablePage(page);
       expect(await readWarnings(page)).toEqual([]);
-      const selectedDocument = await downloadPrintableWord(page, printUrl, selectedQuery);
-      expect(selectedDocument.status()).toBe(200);
     }
   } finally {
     await fs.writeFile(serverPath, original);
     await syncCourse(testCoursePath);
   }
-  await page.goto(`${printUrl}/preview?paper_size=Letter&document=answer_key`);
+  await page.goto(`${printUrl}/preview?${search}&document=answer_key`);
   await waitForPrintablePage(page);
   expect(await readWarnings(page)).toEqual([]);
   await expect(page.getByText('Consider two numbers')).toBeVisible();
-  const recovered = await downloadPrintableWord(
-    page,
-    printUrl,
-    'paper_size=Letter&document=answer_key',
-  );
+  const recovered = await downloadPrintableWord(page, printUrl, 'answer_key');
   expect(recovered.status()).toBe(200);
 });

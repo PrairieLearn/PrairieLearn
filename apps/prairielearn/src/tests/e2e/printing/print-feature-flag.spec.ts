@@ -1,6 +1,9 @@
+import { randomUUID } from 'node:crypto';
+
+import { deleteFromS3, uploadToS3 } from '../../../lib/aws.js';
 import { features } from '../../../lib/features/index.js';
-import { queuePrintExport } from '../../../lib/print-export-jobs.js';
-import { getPrintableFormQuestionIds } from '../../../lib/printing/index.js';
+import { getFileStoreS3Bucket } from '../../../lib/file-store.js';
+import { finishPrintExport, insertPrintExport } from '../../../models/print-export.js';
 import { getConfiguredUser } from '../../utils/auth.js';
 import { expect, test } from '../fixtures.js';
 
@@ -8,65 +11,52 @@ import { createPrintableForm } from './utils.js';
 
 test('hides Print and blocks printable pages when the feature is disabled', async ({
   page,
-  baseURL,
   courseInstance,
-  enableFeatureFlag,
 }) => {
-  test.setTimeout(90_000);
-  await enableFeatureFlag('printable-assessments');
-  const { printForm, printUrl } = await createPrintableForm(
-    courseInstance,
-    'exam20-assessmentTools',
-  );
-  const assessmentBase = `/pl/course_instance/${courseInstance.id}/instructor/assessment/${printForm.assessment_id}`;
-  const previewUrl = `${printUrl}/preview?paper_size=Letter&form_label=A`;
-  const preview = await page.request.get(previewUrl);
-  expect(preview.status()).toBe(200);
-  const user = await getConfiguredUser();
-  const jobSequenceId = await queuePrintExport({
-    owner: {
+  await features.enable('printable-assessments');
+  let outputKey: string | null = null;
+  try {
+    const { printForm, printUrl } = await createPrintableForm(
+      courseInstance,
+      'exam17-mixedRealTimeGrading',
+    );
+    const assessmentBase = `/pl/course_instance/${courseInstance.id}/instructor/assessment/${printForm.assessment_id}`;
+    const previewUrl = `${printUrl}/preview?paper_size=Letter`;
+    const preview = await page.request.get(previewUrl);
+    expect(preview.status()).toBe(200);
+    const user = await getConfiguredUser();
+    const printExportId = await insertPrintExport({
       assessmentId: printForm.assessment_id,
-      authnUserId: user.id,
-      courseId: courseInstance.course_id,
-      courseInstanceId: courseInstance.id,
       userId: user.id,
-    },
-    work: {
+      authnUserId: user.id,
       format: 'pdf',
-      document: 'assessment',
-      copies: 1,
       filename: 'test-export.pdf',
-      snapshots: [
-        {
-          formLabel: 'A',
-          printDocument: 'assessment',
-          localPreviewUrl: new URL(previewUrl, baseURL).href,
-          html: await preview.text(),
-          assetScope: {
-            courseInstanceId: courseInstance.id,
-            assessmentId: printForm.assessment_id,
-            printFormId: printForm.id,
-            printFormQuestionIds: await getPrintableFormQuestionIds(printForm.id, new Set()),
-            authnUserId: user.id,
-            userId: user.id,
-          },
-        },
-      ],
-      covers: [],
-    },
-  });
-  const exportUrl = `${assessmentBase}/print_preparation/exports/${jobSequenceId}.pdf`;
+      label: 'Form A PDF',
+      inputKey: 'unused',
+    });
+    outputKey = `print-exports/test-${randomUUID()}/output.pdf`;
+    const contents = Buffer.from('%PDF-1.4\n');
+    await uploadToS3(getFileStoreS3Bucket(), outputKey, null, false, contents);
+    await finishPrintExport(printExportId, {
+      status: 'succeeded',
+      outputKey,
+      sizeBytes: contents.length,
+    });
+    const exportUrl = `${assessmentBase}/print/exports/${printExportId}`;
 
-  await expect
-    .poll(async () => (await page.request.get(exportUrl)).status(), { timeout: 60_000 })
-    .toBe(200);
+    expect((await page.request.get(exportUrl)).status()).toBe(200);
 
-  await features.disable('printable-assessments');
+    await features.disable('printable-assessments');
 
-  await page.goto(`${assessmentBase}/questions`);
-  await expect(page.getByRole('button', { name: 'Print', exact: true })).toHaveCount(0);
+    await page.goto(`${assessmentBase}/questions`);
+    await expect(page.getByRole('link', { name: 'Print', exact: true })).toHaveCount(0);
 
-  expect((await page.request.get(`${assessmentBase}/print_preparation`)).status()).toBe(404);
-  expect((await page.request.get(exportUrl)).status()).toBe(404);
-  expect((await page.request.get(previewUrl)).status()).toBe(404);
+    expect((await page.request.get(`${assessmentBase}/print`)).status()).toBe(404);
+    expect((await page.request.get(exportUrl)).status()).toBe(404);
+    expect((await page.request.get(previewUrl)).status()).toBe(404);
+  } finally {
+    // A database grant outranks the config overrides other printing tests on this worker use.
+    await features.delete('printable-assessments');
+    if (outputKey) await deleteFromS3(getFileStoreS3Bucket(), outputKey);
+  }
 });

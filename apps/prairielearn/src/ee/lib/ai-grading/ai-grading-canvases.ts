@@ -5,7 +5,7 @@ import { html, unsafeHtml } from '@prairielearn/html';
 
 import { BaseHeadContents } from '../../../components/HeadContents.js';
 import { compiledScriptTag, nodeModulesAssetPath } from '../../../lib/assets.js';
-import { serializePrintDocument } from '../../../lib/client/print-document.js';
+import { serializePrintDocument } from '../../../lib/client/printing/print-document.js';
 import { initializeQuestionRendering } from '../../../lib/client/question-rendering.js';
 import { config } from '../../../lib/config.js';
 import { getPrintRenderer } from '../../../lib/printing/index.js';

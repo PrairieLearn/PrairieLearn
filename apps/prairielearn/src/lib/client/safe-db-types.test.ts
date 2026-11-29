@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import type z from 'zod';
 
+import { DEFAULT_PRINT_SETTINGS } from '../printing/print-settings.js';
+
 import {
   AdminInstitutionSchema,
   AdminInstitutionWithSettingsSchema,
@@ -274,9 +276,13 @@ const minimalStudentAssessmentInstance: z.input<typeof StudentAssessmentInstance
 };
 
 const minimalStaffPrintForm: z.input<typeof StaffPrintFormSchema> = {
+  archived_at: null,
   assessment_id: '2',
   created_at: new Date(),
   id: '10',
+  label: 'A',
+  question_selection_locked_at: null,
+  settings: DEFAULT_PRINT_SETTINGS,
 };
 
 const minimalStudentAssessmentInstanceAuthzResult: z.input<

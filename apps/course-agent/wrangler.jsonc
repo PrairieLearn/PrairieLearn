@@ -12,7 +12,9 @@
     "USER_IDLE_SECONDS": "600",
     // A Cloudflare instance type: lite or standard-1 through standard-4.
     "SANDBOX_INSTANCE_TYPE": "standard-2",
-    "SENTRY_ENVIRONMENT": "development"
+    "SENTRY_ENVIRONMENT": "development",
+    // The PrairieLearn origin that receives usage reports and the Worker's other requests.
+    "PL_SERVICE_URL": "http://localhost:3000"
   },
   "version_metadata": {
     "binding": "VERSION_METADATA"
@@ -81,7 +83,8 @@
         "USER_IDLE_SECONDS": "600",
         // A Cloudflare instance type: lite or standard-1 through standard-4.
         "SANDBOX_INSTANCE_TYPE": "standard-2",
-        "SENTRY_ENVIRONMENT": "staging"
+        "SENTRY_ENVIRONMENT": "staging",
+        "PL_SERVICE_URL": "https://staging.prairielearn.com"
       },
       "secrets": {
         "required": ["PL_SERVICE_TOKEN", "OPENAI_API_KEY", "GITHUB_READ_TOKEN"]
@@ -99,9 +102,22 @@
           }
         ]
       },
+      "exports": {
+        "Conversation": {
+          "type": "durable-object",
+          "storage": "sqlite"
+        },
+        "CourseSandbox": {
+          "type": "durable-object",
+          "storage": "sqlite",
+          "container": "course-agent-staging"
+        }
+      },
+      // Container application names are unique per account, so each environment's includes
+      // the environment.
       "containers": [
         {
-          "name": "course-agent",
+          "name": "course-agent-staging",
           "scheduling_policy": "durable_object",
           "observability": { "logs": { "enabled": true } },
           "images": {
@@ -130,7 +146,8 @@
         "USER_IDLE_SECONDS": "600",
         // A Cloudflare instance type: lite or standard-1 through standard-4.
         "SANDBOX_INSTANCE_TYPE": "standard-2",
-        "SENTRY_ENVIRONMENT": "production"
+        "SENTRY_ENVIRONMENT": "production",
+        "PL_SERVICE_URL": "https://us.prairielearn.com"
       },
       "secrets": {
         "required": ["PL_SERVICE_TOKEN", "OPENAI_API_KEY", "GITHUB_READ_TOKEN"]
@@ -148,9 +165,22 @@
           }
         ]
       },
+      "exports": {
+        "Conversation": {
+          "type": "durable-object",
+          "storage": "sqlite"
+        },
+        "CourseSandbox": {
+          "type": "durable-object",
+          "storage": "sqlite",
+          "container": "course-agent-production"
+        }
+      },
+      // Container application names are unique per account, so each environment's includes
+      // the environment.
       "containers": [
         {
-          "name": "course-agent",
+          "name": "course-agent-production",
           "scheduling_policy": "durable_object",
           "observability": { "logs": { "enabled": true } },
           "images": {

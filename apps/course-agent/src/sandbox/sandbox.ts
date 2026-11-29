@@ -16,11 +16,19 @@ import {
   ReviewSnapshotSchema,
 } from '@prairielearn/course-agent-types';
 
-import { logEvent } from '../monitoring.js';
+import {
+  type Attachment,
+  UPLOADS_DIR,
+  attachmentPath,
+  uploadKey,
+} from '../conversation/attachments.js';
+import { logEvent, reportError } from '../monitoring.js';
 
-import { modelRequestRefusal, prepareSearchRequest } from './model-requests.js';
+import { codexRequestKind, modelRequestRefusal, prepareSearchRequest } from './model-requests.js';
 
 const SESSION = '/workspace/session';
+// Downloaded course data and the agent's analysis scripts.
+const COURSE_DATA = `${SESSION}/course-data`;
 // Installed by the image from container/codex-config.toml.
 const CODEX_CONFIG = '/etc/course-agent/codex-config.toml';
 // The image's unprivileged user. Checkpoints record file ownership by ID, so the ID must not change.
@@ -80,6 +88,46 @@ async function githubReviewBase(git: (...args: string[]) => Promise<string>, bra
 export type CourseSource =
   | { type: 'github'; repository: string; branch: string }
   | { type: 'local'; archiveKey: string; directory: string };
+
+/** How a new sandbox got its course files, and how long each step took. */
+type CourseFilesSource =
+  | { source: 'local' }
+  // `snapshotMs` is null when no snapshot was saved from this clone.
+  | { source: 'clone'; cloneMs: number; snapshotMs: number | null }
+  | { source: 'snapshot'; restoreMs: number; fetchMs: number; checkoutMs: number };
+
+// Saving and restoring each took about 4 seconds for a 370 MB repository in local testing. A
+// transfer that stalls must not hold up the conversation, which can start without a snapshot.
+const SNAPSHOT_TRANSFER_TIMEOUT_MS = 2 * 60 * 1000;
+// A snapshot older than this is replaced by a fresh clone. Otherwise each conversation would fetch
+// everything the branch gained since the first save, and the snapshot would keep files the course
+// has since deleted indefinitely. The `repository-snapshots/` lifecycle rule must be longer.
+const SNAPSHOT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+
+/** A course's snapshot record, as a new sandbox found it before restoring or cloning. */
+interface RepositorySnapshotLookup {
+  key: string;
+  /** Null when no snapshot has been saved. */
+  saved: { etag: string; uploaded: Date; backup: DirectoryBackupRecord } | null;
+}
+
+/**
+ * Where the record of a snapshot is stored. The archive library names each archive itself, so a
+ * new sandbox finds its archive through this record.
+ *
+ * A snapshot belongs to one course. Repository names can change hands: if another course's
+ * repository later took this name, a record found by name alone would hand that course this
+ * one's files. The repository name is used exactly as configured, because a snapshot's remote URL
+ * carries the spelling it was cloned with and the GitHub proxy accepts only the spelling of the
+ * conversation it serves.
+ */
+function repositorySnapshotKey(
+  courseId: string,
+  { repository, branch }: { repository: string; branch: string },
+) {
+  return `repository-snapshots/${courseId}/${repository}@${branch}.json`;
+}
+
 // The named types ctx.container.start() accepts; it rejects `basic`.
 // https://developers.cloudflare.com/containers/configuration/scheduling-policy/#choose-an-instance-size-at-runtime
 const InstanceTypeSchema = z.enum(['lite', 'standard-1', 'standard-2', 'standard-3', 'standard-4']);
@@ -124,8 +172,6 @@ export class CourseAgentGitHubOutbound extends WorkerEntrypoint<
   }
 }
 
-const OPENAI_API = 'https://api.openai.com';
-
 /**
  * Only the conversation's pinned model and web browsing are available; the API key stays outside
  * the container. OpenAI runs searches and reads pages, so the container never connects to other
@@ -133,7 +179,7 @@ const OPENAI_API = 'https://api.openai.com';
  */
 export class CourseAgentModelOutbound extends WorkerEntrypoint<
   Env,
-  { model: string; sandboxId: string }
+  { model: string; sandboxId: string; conversationId: string; executionId: string }
 > {
   override async fetch(request: Request) {
     const url = new URL(request.url);
@@ -145,16 +191,8 @@ export class CourseAgentModelOutbound extends WorkerEntrypoint<
     return new Response('Forbidden', { status: 403 });
   }
 
-  private openai(path: string, body: unknown) {
-    return fetch(`${OPENAI_API}${path}`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${this.env.OPENAI_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-      redirect: 'manual',
-    });
+  private get conversation() {
+    return this.env.Conversation.getByName(this.ctx.props.conversationId);
   }
 
   private async responses(request: Request) {
@@ -162,17 +200,24 @@ export class CourseAgentModelOutbound extends WorkerEntrypoint<
       model?: string;
       input?: { role?: string }[];
       tools?: unknown;
+      background?: unknown;
+      service_tier?: unknown;
     };
     if (body.model !== this.ctx.props.model) return new Response('Forbidden', { status: 403 });
     const refusal = modelRequestRefusal(body);
     if (refusal) return new Response(refusal, { status: 403 });
+    const compaction = codexRequestKind(body) === 'compaction';
     // Later requests in a turn end with tool output; only the role is read, never the content.
-    const firstOfTurn = body.input?.at(-1)?.role === 'user';
+    // Local compaction ends with a user-role summarization prompt, so it is excluded by kind.
+    const firstOfTurn = !compaction && body.input?.at(-1)?.role === 'user';
     const started = Date.now();
     if (firstOfTurn) logEvent('model_request_sent', { sandboxId: this.ctx.props.sandboxId });
-    const response = await this.openai('/v1/responses', body);
-    if (firstOfTurn) {
-      logEvent('model_response_started', {
+    const response = await this.conversation.proxyModelRequest(
+      JSON.stringify(body),
+      this.ctx.props.executionId,
+    );
+    if (firstOfTurn || compaction) {
+      logEvent(compaction ? 'model_compaction_started' : 'model_response_started', {
         sandboxId: this.ctx.props.sandboxId,
         status: response.status,
         elapsedMs: Date.now() - started,
@@ -190,8 +235,11 @@ export class CourseAgentModelOutbound extends WorkerEntrypoint<
       return Response.json({ output: prepared.refusal });
     }
     const started = Date.now();
-    const response = await this.openai('/v1/alpha/search', prepared.forward);
-    // OpenAI bills hosted search per call; the response carries no usage to meter.
+    const response = await this.conversation.proxySearchRequest(
+      JSON.stringify(prepared.forward),
+      prepared.operations,
+      this.ctx.props.executionId,
+    );
     logEvent('web_search', {
       sandboxId: this.ctx.props.sandboxId,
       operations: prepared.operations,
@@ -227,6 +275,16 @@ export class CourseSandbox extends DurableObject<Env> {
   private get backups() {
     return new DirectoryBackup(this.container, this.ctx.exports.DirectoryBackupGateway, {
       binding: 'CHECKPOINTS',
+      prefix: 'checkpoints/',
+    });
+  }
+
+  // Kept apart from checkpoints, which belong to one conversation and are deleted with it.
+  // A branch's snapshot is shared by every conversation on that branch.
+  private get repositorySnapshots() {
+    return new DirectoryBackup(this.container, this.ctx.exports.DirectoryBackupGateway, {
+      binding: 'CHECKPOINTS',
+      prefix: 'repository-snapshots/',
     });
   }
 
@@ -265,12 +323,6 @@ export class CourseSandbox extends DurableObject<Env> {
         this.ctx.exports.CourseAgentGitHubOutbound({ props: { repository: config.repository } }),
       );
     }
-    await this.container.interceptOutboundHttp(
-      'model.internal:80',
-      this.ctx.exports.CourseAgentModelOutbound({
-        props: { model: config.model, sandboxId: this.ctx.id.name },
-      }),
-    );
     if (checkpoint) {
       await this.backups.restore(checkpoint);
       // The agent owns its home and may have deleted .codex.
@@ -287,6 +339,8 @@ export class CourseSandbox extends DurableObject<Env> {
         CODEX_CONFIG,
         `${SESSION}/home/.codex/config.toml`,
       ]);
+      // The agent may also have deleted its course data directory.
+      await this.exec(['mkdir', '-p', COURSE_DATA], AGENT_USER);
       // addCourseFiles() locks a fresh workspace once its files are in place.
       await this.lockSession();
     } else {
@@ -295,6 +349,7 @@ export class CourseSandbox extends DurableObject<Env> {
         ['install', '-D', '-m', '0644', CODEX_CONFIG, `${SESSION}/home/.codex/config.toml`],
         AGENT_USER,
       );
+      await this.exec(['mkdir', '-p', COURSE_DATA], AGENT_USER);
     }
     this.freshContainer = true;
     // Returned rather than only logged: this Durable Object's logs can arrive late or not at all
@@ -307,8 +362,26 @@ export class CourseSandbox extends DurableObject<Env> {
     await this.exec(['chown', 'root:root', SESSION]);
   }
 
-  /** Unpack the local snapshot or clone the repository into a freshly prepared workspace. */
-  async addCourseFiles(config: CourseSource) {
+  /**
+   * Route the model through the conversation for this turn. Each turn gets a new execution ID, so
+   * a request made after its turn ends is refused until the next turn starts.
+   */
+  async authorizeModel(config: { model: string; conversationId: string; executionId: string }) {
+    await this.container.interceptOutboundHttp(
+      'model.internal:80',
+      this.ctx.exports.CourseAgentModelOutbound({
+        props: { ...config, sandboxId: this.ctx.id.name },
+      }),
+    );
+  }
+
+  /**
+   * Unpack the local snapshot, or restore or clone the repository, into a freshly prepared
+   * workspace. Without a course ID, which an older PrairieLearn does not send, the repository is
+   * cloned and no snapshot is read or saved.
+   */
+  async addCourseFiles(config: CourseSource, courseId?: string): Promise<CourseFilesSource> {
+    let loaded: CourseFilesSource;
     if (config.type === 'local') {
       const archive = await this.env.CHECKPOINTS.get(config.archiveKey);
       if (!archive) throw new Error('The local course snapshot is missing');
@@ -353,26 +426,177 @@ export class CourseSandbox extends DurableObject<Env> {
         ['ln', '-s', `repository/${config.directory}`, `${SESSION}/course`],
         AGENT_USER,
       );
+      loaded = { source: 'local' };
     } else {
-      // Reviews only need the branch tip, and later fetches still work from a shallow clone.
-      // Full history made large course repositories take most of startup to clone.
+      const lookup = courseId
+        ? await this.findRepositorySnapshot(repositorySnapshotKey(courseId, config))
+        : null;
+      const saved = lookup?.saved;
+      const restored =
+        saved && Date.now() - saved.uploaded.getTime() < SNAPSHOT_MAX_AGE_MS
+          ? await this.restoreRepository(config, saved.backup)
+          : null;
+      loaded = restored ?? (await this.cloneRepository(config, lookup));
+    }
+    await this.lockSession();
+    return loaded;
+  }
+
+  private async cloneRepository(
+    source: { repository: string; branch: string },
+    snapshotLookup: RepositorySnapshotLookup | null,
+  ): Promise<CourseFilesSource> {
+    const started = Date.now();
+    // Reviews only need the branch tip, and later fetches still work from a shallow clone.
+    // Full history made large course repositories take most of startup to clone.
+    // The agent's instructions say the clone is shallow and how to deepen it when a request
+    // needs history; keep them in step with this.
+    await this.exec(
+      [
+        'git',
+        'clone',
+        '--depth',
+        '1',
+        '--single-branch',
+        '--branch',
+        source.branch,
+        '--',
+        `http://repository.internal/${source.repository}.git`,
+        `${SESSION}/course`,
+      ],
+      AGENT_USER,
+    );
+    const cloneMs = Date.now() - started;
+    const snapshotMs = snapshotLookup ? await this.saveRepositorySnapshot(snapshotLookup) : null;
+    return { source: 'clone', cloneMs, snapshotMs };
+  }
+
+  /**
+   * Archive the Git directory of the clone just made, for the course's later sandboxes on this
+   * branch to restore. This must run before the agent does: only then does the directory hold nothing but
+   * what GitHub served. The working tree is left out because it is several times larger and a
+   * sandbox checks it out locally in seconds. Returns how long saving took, or null if it failed.
+   */
+  private async saveRepositorySnapshot({ key, saved }: RepositorySnapshotLookup) {
+    const started = Date.now();
+    try {
+      const snapshot = await this.repositorySnapshots.backup({
+        dir: `${SESSION}/course/.git`,
+        name: key,
+        signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
+      });
+      // The record is written only if it is still the one this sandbox found before cloning.
+      // When several sandboxes clone to replace the same record, the first one's snapshot stays:
+      // replacing it too would fail the restores already reading it.
+      const published = await this.env.CHECKPOINTS.put(key, JSON.stringify(snapshot), {
+        onlyIf: saved ? { etagMatches: saved.etag } : new Headers({ 'If-None-Match': '*' }),
+      });
+      if (!published) {
+        await this.repositorySnapshots.delete(snapshot);
+      } else if (saved) {
+        // A sandbox restoring the replaced archive fails that restore, clones, and then finds
+        // this record already replaced, so it keeps this snapshot.
+        await this.repositorySnapshots.delete(saved.backup);
+      }
+      return Date.now() - started;
+    } catch (error) {
+      // The clone is already in place, so the conversation can start without a snapshot.
+      reportError(error);
+      return null;
+    }
+  }
+
+  /**
+   * Read the snapshot record that the key names. Returns null if it cannot be read, so the
+   * sandbox clones without replacing a record it could not see.
+   */
+  private async findRepositorySnapshot(key: string): Promise<RepositorySnapshotLookup | null> {
+    try {
+      const record = await this.env.CHECKPOINTS.get(key);
+      return {
+        key,
+        saved: record && {
+          etag: record.etag,
+          uploaded: record.uploaded,
+          backup: await record.json<DirectoryBackupRecord>(),
+        },
+      };
+    } catch (error) {
+      reportError(error);
+      return null;
+    }
+  }
+
+  /**
+   * Restore a snapshot, then fetch and check out the branch tip, which downloads only what changed
+   * since the snapshot was saved. The result matches a fresh clone except that objects the branch
+   * no longer uses stay in the object store, and the reflog still names the snapshot's commit.
+   * Returns null when the caller should clone instead.
+   */
+  private async restoreRepository(
+    source: { repository: string; branch: string },
+    snapshot: DirectoryBackupRecord,
+  ): Promise<CourseFilesSource | null> {
+    const course = `${SESSION}/course`;
+    const { branch } = source;
+    try {
+      const started = Date.now();
+      await this.exec(['mkdir', course], AGENT_USER);
+      await this.repositorySnapshots.restore(snapshot, {
+        dir: `${course}/.git`,
+        signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
+      });
+      const restored = Date.now();
+      // An explicit refspec keeps a branch name that starts with `-` from being read as an option.
       await this.exec(
         [
           'git',
-          'clone',
+          '-C',
+          course,
+          'fetch',
           '--depth',
           '1',
-          '--single-branch',
-          '--branch',
-          config.branch,
-          '--',
-          `http://repository.internal/${config.repository}.git`,
-          `${SESSION}/course`,
+          'origin',
+          `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
         ],
         AGENT_USER,
       );
+      const fetched = Date.now();
+      await this.exec(
+        ['git', '-C', course, 'reset', '--hard', `refs/remotes/origin/${branch}`],
+        AGENT_USER,
+      );
+      return {
+        source: 'snapshot',
+        restoreMs: restored - started,
+        fetchMs: fetched - restored,
+        checkoutMs: Date.now() - fetched,
+      };
+    } catch (error) {
+      // A snapshot only saves time, so one that cannot be restored or fetched must not fail
+      // startup. Cloning still works without it, and a slow clone replaces it.
+      reportError(error);
+      await this.exec(['rm', '-rf', course]);
+      return null;
     }
-    await this.lockSession();
+  }
+
+  /**
+   * Copy uploaded attachments into the sandbox as root-owned files the agent can read but not
+   * change. Uploads that have since expired are skipped; a new message's were checked on arrival.
+   */
+  async writeAttachments(conversationId: string, attachments: Attachment[]) {
+    const paths = attachments.map(attachmentPath);
+    await this.exec(['mkdir', '-p', ...paths.map((path) => path.slice(0, path.lastIndexOf('/')))]);
+    // A restored sandbox copies every earlier attachment, so the copies run concurrently.
+    const files = new Files(this.container);
+    await Promise.all(
+      attachments.map(async (attachment, index) => {
+        const upload = await this.env.CHECKPOINTS.get(uploadKey(conversationId, attachment.id));
+        if (upload) await files.writeFile(paths[index], upload.body);
+      }),
+    );
+    await this.exec(['chmod', '-R', 'a+rX,go-w', UPLOADS_DIR]);
   }
 
   /**
@@ -575,6 +799,21 @@ export class CourseSandbox extends DurableObject<Env> {
     const hash = Array.from(new Uint8Array(digest), (byte) =>
       byte.toString(16).padStart(2, '0'),
     ).join('');
+    // Codex tells the model the date and zone of the system clock, and commands the agent runs
+    // print times in it. A missing zone, or one the image does not know, sets the clock to UTC,
+    // replacing an earlier runner's zone. The clock only affects how times read, so a failure to
+    // set it is reported rather than failing the turn.
+    try {
+      await this.exec([
+        'sh',
+        '-c',
+        'zone=$1; test -f "/usr/share/zoneinfo/$zone" || zone=Etc/UTC; ln -sfn "/usr/share/zoneinfo/$zone" /etc/localtime && echo "$zone" > /etc/timezone',
+        'sh',
+        request.headers.get('X-Course-Timezone') ?? 'Etc/UTC',
+      ]);
+    } catch (error) {
+      reportError(error, { step: 'set_timezone' });
+    }
     const started = Date.now();
     this.process = await this.container.exec(
       [
@@ -669,6 +908,13 @@ export class CourseSandbox extends DurableObject<Env> {
       dir: SESSION,
       exclude: ['home/.cache', '**/node_modules', 'home/.codex/auth.json'],
     });
+  }
+
+  /** Saves downloaded course data outside the course checkout; returns the file path. */
+  async writeCourseData(dataset: string, contents: ReadableStream<Uint8Array>) {
+    const path = `${COURSE_DATA}/${dataset}-${crypto.randomUUID().slice(0, 8)}.jsonl`;
+    await new Files(this.container).writeFile(path, contents, { user: AGENT_UID_GID });
+    return path;
   }
 
   async deleteCheckpoint(checkpoint: DirectoryBackupRecord) {
