@@ -47,7 +47,7 @@ function unwrapShell(command: string) {
 }
 
 /** The narrow chat panel would truncate a full path before its file name. */
-export function FileName({ path }: { path: string }) {
+function FileName({ path }: { path: string }) {
   return <Code title={path}>{path.split('/').slice(-2).join('/')}</Code>;
 }
 

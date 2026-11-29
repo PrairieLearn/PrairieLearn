@@ -1403,15 +1403,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     this.native?.emit({
       type: 'data-review',
       id,
-      data: {
-        reviewId: id,
-        ...(autoApproved
-          ? {
-              autoApproved,
-              paths: [...snapshot.additions, ...snapshot.deletions].map((file) => file.path),
-            }
-          : {}),
-      } satisfies ReviewPart,
+      data: { reviewId: id, ...(autoApproved ? { autoApproved } : {}) } satisfies ReviewPart,
     });
     return {
       success: true,

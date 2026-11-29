@@ -1091,7 +1091,7 @@ function Message({
         key={`review-${card.reviewId}`}
         conversationId={conversationId}
         reviewId={card.reviewId}
-        autoApproved={card.autoApproved ? { paths: card.paths } : undefined}
+        autoApproved={card.autoApproved}
         canResume={awaitingReviewId === card.reviewId}
         onApprovedOnce={onApprovedOnce}
         onAlwaysApprove={onAlwaysApprove}
@@ -1138,10 +1138,10 @@ function Message({
     } else if (isReloadPart(part)) {
       rendered.push(<ReloadCard key={key} />);
     } else if (part.type === 'data-review') {
-      const { reviewId, autoApproved, paths } = ReviewPartSchema.parse(part.data);
+      const { reviewId, autoApproved } = ReviewPartSchema.parse(part.data);
       // An auto-approved review waits for no decision, so its card shows while the review loads.
       if (autoApproved || reviewId !== hiddenReviewId) {
-        cards.push({ kind: 'review', reviewId, autoApproved, paths });
+        cards.push({ kind: 'review', reviewId, autoApproved });
       }
     } else if (part.type === 'data-input-request') {
       const request = InputRequestPartSchema.safeParse(part.data).data;

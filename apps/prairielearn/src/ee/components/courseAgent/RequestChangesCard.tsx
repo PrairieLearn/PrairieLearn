@@ -12,7 +12,6 @@ import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
 import type { ReviewDiffFile } from '../../lib/course-agent/review-diff.js';
 
 import { AutoApproveModal } from './AutoApproveModal.js';
-import { FileName } from './ToolCalls.js';
 
 // The diff renderer and its syntax highlighter are only needed once the review is opened.
 const LazyReviewDiff = lazy(() =>
@@ -48,11 +47,8 @@ export function RequestChangesCard({
 }: {
   conversationId: string;
   reviewId: string;
-  /**
-   * PrairieLearn approved this review when the agent submitted it. `paths` is missing from reviews
-   * recorded before auto-approved reviews listed their paths.
-   */
-  autoApproved?: { paths?: string[] };
+  /** PrairieLearn approved this review when the agent submitted it, so it only shows the result. */
+  autoApproved?: boolean;
   /** The agent is idle but has not received this review's result, for example after Stop. */
   canResume: boolean;
   /** The instructor approved this review alone, which is when auto-approve is worth offering. */
@@ -105,9 +101,10 @@ export function RequestChangesCard({
     );
   const actionsDisabled = !pending || decision.isPending;
   const canApprove = !!pending?.diff.files;
+  // An auto-approved review has nothing to show until its result loads.
+  if (autoApproved && review.isLoading) return null;
   return (
     <div className="course-agent-review border rounded-3">
-      {autoApproved && <AutoApprovedLabel paths={autoApproved.paths} />}
       {data?.status === 'decided' && data.result ? (
         <ReviewResult result={data.result} />
       ) : autoApproved ? null : (
@@ -193,24 +190,6 @@ export function RequestChangesCard({
           render={{ UNKNOWN: ({ message }) => message }}
         />
       )}
-    </div>
-  );
-}
-
-function AutoApprovedLabel({ paths }: { paths?: string[] }) {
-  return (
-    <div className="d-flex align-items-center gap-2 mb-2 small text-body-secondary overflow-hidden">
-      <i className="bi bi-shield-check flex-shrink-0" aria-hidden="true" />
-      <span className="text-truncate">
-        Auto-approved{' '}
-        {paths?.length === 1 ? (
-          <FileName path={paths[0]} />
-        ) : paths ? (
-          `${paths.length} files`
-        ) : (
-          'changes'
-        )}
-      </span>
     </div>
   );
 }
