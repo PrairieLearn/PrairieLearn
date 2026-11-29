@@ -58,7 +58,7 @@ import { ChatCodeBlock } from './ChatDiff.js';
 import { ConversationStats } from './ConversationStats.js';
 import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
-import { AutoApprovedChanges, RequestChangesCard } from './RequestChangesCard.js';
+import { RequestChangesCard } from './RequestChangesCard.js';
 import { ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
@@ -1086,24 +1086,16 @@ function Message({
     | { kind: 'input'; key: string; request: InputRequestPart };
   const renderCard = (card: Card) =>
     card.kind === 'review' ? (
-      card.autoApproved ? (
-        <AutoApprovedChanges
-          key={`review-${card.reviewId}`}
-          conversationId={conversationId}
-          reviewId={card.reviewId}
-          onExpand={onToolCallExpand}
-        />
-      ) : (
-        // One key per review, so the card keeps its state when the marker arrives.
-        <RequestChangesCard
-          key={`review-${card.reviewId}`}
-          conversationId={conversationId}
-          reviewId={card.reviewId}
-          canResume={awaitingReviewId === card.reviewId}
-          onApprovedOnce={onApprovedOnce}
-          onAlwaysApprove={onAlwaysApprove}
-        />
-      )
+      // One key per review, so the card keeps its state when the marker arrives.
+      <RequestChangesCard
+        key={`review-${card.reviewId}`}
+        conversationId={conversationId}
+        reviewId={card.reviewId}
+        autoApproved={card.autoApproved ? { paths: card.paths } : undefined}
+        canResume={awaitingReviewId === card.reviewId}
+        onApprovedOnce={onApprovedOnce}
+        onAlwaysApprove={onAlwaysApprove}
+      />
     ) : (
       <InputRequestCard
         key={card.key}
@@ -1146,10 +1138,10 @@ function Message({
     } else if (isReloadPart(part)) {
       rendered.push(<ReloadCard key={key} />);
     } else if (part.type === 'data-review') {
-      const { reviewId, autoApproved } = ReviewPartSchema.parse(part.data);
-      // An auto-approved review waits for no decision, so its line shows while the review loads.
+      const { reviewId, autoApproved, paths } = ReviewPartSchema.parse(part.data);
+      // An auto-approved review waits for no decision, so its card shows while the review loads.
       if (autoApproved || reviewId !== hiddenReviewId) {
-        cards.push({ kind: 'review', reviewId, autoApproved });
+        cards.push({ kind: 'review', reviewId, autoApproved, paths });
       }
     } else if (part.type === 'data-input-request') {
       const request = InputRequestPartSchema.safeParse(part.data).data;

@@ -47,7 +47,7 @@ function unwrapShell(command: string) {
 }
 
 /** The narrow chat panel would truncate a full path before its file name. */
-function FileName({ path }: { path: string }) {
+export function FileName({ path }: { path: string }) {
   return <Code title={path}>{path.split('/').slice(-2).join('/')}</Code>;
 }
 
@@ -200,7 +200,7 @@ function statusNote(call: ToolCall, live: boolean) {
 }
 
 /** The collapsed line: icon or spinner, label, and status in text as well as colour. */
-export function Summary({
+function Summary({
   icon,
   running,
   label,
@@ -244,7 +244,7 @@ export function Summary({
   );
 }
 
-export function Row({
+function Row({
   summary,
   onExpand,
   children,

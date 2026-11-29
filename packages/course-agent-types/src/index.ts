@@ -334,11 +334,13 @@ export const UserMessageMetadataSchema = z.object({ location: PageLocationSchema
 
 /**
  * A `data-review` part, which shows a review in chat history by ID. `autoApproved` records that
- * PrairieLearn approved it when it was submitted, so no one is asked to review it.
+ * PrairieLearn approved it when it was submitted, so no one is asked to review it. An auto-approved
+ * review also lists its paths, since a decided review no longer has its snapshot.
  */
 export const ReviewPartSchema = z.object({
   reviewId: z.string(),
   autoApproved: z.literal(true).optional(),
+  paths: z.array(z.string()).optional(),
 });
 
 export type ReviewPart = z.infer<typeof ReviewPartSchema>;

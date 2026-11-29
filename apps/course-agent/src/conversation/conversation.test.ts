@@ -511,7 +511,11 @@ it('reports every review to PrairieLearn and marks it auto-approved only when Pr
       expect.objectContaining({ method: 'POST', body: '{}' }),
     ],
   ]);
-  expect(approved.part).toHaveProperty('data', { reviewId: approved.reviewId, autoApproved: true });
+  expect(approved.part).toHaveProperty('data', {
+    reviewId: approved.reviewId,
+    autoApproved: true,
+    paths: ['question.html'],
+  });
 
   const asked = await submitReview(async () => Response.json({ approved: false }));
   expect(asked.reports).toHaveLength(1);

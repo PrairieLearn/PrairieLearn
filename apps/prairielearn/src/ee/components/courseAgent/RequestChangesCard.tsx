@@ -12,7 +12,7 @@ import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
 import type { ReviewDiffFile } from '../../lib/course-agent/review-diff.js';
 
 import { AutoApproveModal } from './AutoApproveModal.js';
-import { Row, Summary } from './ToolCalls.js';
+import { FileName } from './ToolCalls.js';
 
 // The diff renderer and its syntax highlighter are only needed once the review is opened.
 const LazyReviewDiff = lazy(() =>
@@ -38,78 +38,21 @@ function refetchWhileSaving(query: {
   return data?.status === 'decided' && !data.result ? 2000 : false;
 }
 
-/** A review PrairieLearn approved when the agent submitted it, shown as a row like a tool call. */
-export function AutoApprovedChanges({
-  conversationId,
-  reviewId,
-  onExpand,
-}: {
-  conversationId: string;
-  reviewId: string;
-  /** Called before the row opens, which makes the chat taller. */
-  onExpand: () => void;
-}) {
-  return (
-    <Row
-      summary={
-        <Summary icon="bi-shield-check" running={false} label="Auto-approved changes" note={null} />
-      }
-      onExpand={onExpand}
-    >
-      <AutoApprovedResult conversationId={conversationId} reviewId={reviewId} />
-    </Row>
-  );
-}
-
-/** Mounted only while the row is open, so closed rows don't load their reviews. */
-function AutoApprovedResult({
-  conversationId,
-  reviewId,
-}: {
-  conversationId: string;
-  reviewId: string;
-}) {
-  const trpc = useTRPC();
-  const review = useQuery({
-    ...trpc.courseAgent.getReview.queryOptions({ conversationId, reviewId }),
-    retry: false,
-    refetchInterval: refetchWhileSaving,
-  });
-  const error = getAppError<CourseAgentError['GetReview']>(review.error);
-  const data = review.data;
-  return (
-    <div className="small text-body-secondary">
-      <p className="mb-1">Auto-approve was on, so these changes were approved without a review.</p>
-      {review.isLoading && (
-        <Spinner animation="border" size="sm" role="status">
-          <span className="visually-hidden">Loading the result</span>
-        </Spinner>
-      )}
-      {data?.status === 'decided' &&
-        (data.result ? (
-          <ReviewResult result={data.result} />
-        ) : (
-          <p className="mb-0" role="status">
-            Saving and syncing…
-          </p>
-        ))}
-      {data?.status === 'unavailable' && (
-        <p className="mb-0">This review is no longer available.</p>
-      )}
-      {error && <AppErrorAlert error={error} render={{ UNKNOWN: ({ message }) => message }} />}
-    </div>
-  );
-}
-
 export function RequestChangesCard({
   conversationId,
   reviewId,
+  autoApproved,
   canResume,
   onApprovedOnce,
   onAlwaysApprove,
 }: {
   conversationId: string;
   reviewId: string;
+  /**
+   * PrairieLearn approved this review when the agent submitted it. `paths` is missing from reviews
+   * recorded before auto-approved reviews listed their paths.
+   */
+  autoApproved?: { paths?: string[] };
   /** The agent is idle but has not received this review's result, for example after Stop. */
   canResume: boolean;
   /** The instructor approved this review alone, which is when auto-approve is worth offering. */
@@ -164,9 +107,10 @@ export function RequestChangesCard({
   const canApprove = !!pending?.diff.files;
   return (
     <div className="course-agent-review border rounded-3">
+      {autoApproved && <AutoApprovedLabel paths={autoApproved.paths} />}
       {data?.status === 'decided' && data.result ? (
         <ReviewResult result={data.result} />
-      ) : (
+      ) : autoApproved ? null : (
         <ReviewActions
           disabled={actionsDisabled}
           canApprove={canApprove}
@@ -177,12 +121,14 @@ export function RequestChangesCard({
         />
       )}
       {data?.status === 'decided' && !data.result && (
-        <p className="small text-muted mt-2 mb-0" role="status">
+        <p className={clsx('small text-muted mb-0', !autoApproved && 'mt-2')} role="status">
           Saving and syncing…
         </p>
       )}
       {data?.status === 'unavailable' && (
-        <p className="small text-muted mt-2 mb-0">This review is no longer available.</p>
+        <p className={clsx('small text-muted mb-0', !autoApproved && 'mt-2')}>
+          This review is no longer available.
+        </p>
       )}
       {/* The composer delivers a denial by message again when the instructor resends it. */}
       {canResume && data?.status === 'decided' && data.result && !data.result.viaMessage && (
@@ -247,6 +193,24 @@ export function RequestChangesCard({
           render={{ UNKNOWN: ({ message }) => message }}
         />
       )}
+    </div>
+  );
+}
+
+function AutoApprovedLabel({ paths }: { paths?: string[] }) {
+  return (
+    <div className="d-flex align-items-center gap-2 mb-1 small text-body-secondary overflow-hidden">
+      <i className="bi bi-shield-check flex-shrink-0" aria-hidden="true" />
+      <span className="text-truncate">
+        Auto-approved{' '}
+        {paths?.length === 1 ? (
+          <FileName path={paths[0]} />
+        ) : paths ? (
+          `${paths.length} files`
+        ) : (
+          'changes'
+        )}
+      </span>
     </div>
   );
 }
