@@ -10,6 +10,7 @@ import {
   type SyntheticEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -611,6 +612,12 @@ function Chat({
     latest?.role === 'assistant' &&
     latest.parts.some((part) => part.type === 'data-input-request');
   const stickToBottom = useStickToBottom({ initial: 'instant', resize: 'smooth' });
+  // The offer strip resizes the conversation, and the scroll library would read the browser's
+  // adjustment as the instructor scrolling up and stop following new messages.
+  useLayoutEffect(() => {
+    if (stickToBottom.state.escapedFromLock) return;
+    stickToBottom.state.scrollTop = stickToBottom.state.targetScrollTop;
+  }, [showAutoApproveOffer, stickToBottom.state]);
   // A stable transform lets memoized Markdown blocks skip re-rendering.
   const linkTransform = useMemo(() => courseFileLinkTransform(courseId), [courseId]);
 
