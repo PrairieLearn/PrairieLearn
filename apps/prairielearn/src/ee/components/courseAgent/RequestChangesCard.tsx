@@ -199,7 +199,7 @@ export function RequestChangesCard({
 
 function AutoApprovedLabel({ paths }: { paths?: string[] }) {
   return (
-    <div className="d-flex align-items-center gap-2 mb-1 small text-body-secondary overflow-hidden">
+    <div className="d-flex align-items-center gap-2 mb-2 small text-body-secondary overflow-hidden">
       <i className="bi bi-shield-check flex-shrink-0" aria-hidden="true" />
       <span className="text-truncate">
         Auto-approved{' '}
