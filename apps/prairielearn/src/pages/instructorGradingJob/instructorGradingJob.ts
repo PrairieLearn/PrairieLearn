@@ -1,13 +1,12 @@
-import type * as stream from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { NoSuchKey, S3 } from '@aws-sdk/client-s3';
+import { NoSuchKey } from '@aws-sdk/client-s3';
 import { Router } from 'express';
 
 import { HttpStatusError } from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
 
-import { makeS3ClientConfig } from '../../lib/aws.js';
+import { getFromS3, getStorageErrorCause } from '../../lib/aws.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
 import { selectAndAuthzVariant } from '../../models/variant.js';
 
@@ -107,21 +106,19 @@ router.get(
 
     res.attachment(file);
 
-    const s3 = new S3(makeS3ClientConfig());
     try {
-      const s3Object = await s3.getObject({
-        Bucket: grading_job.s3_bucket,
-        Key: `${grading_job.s3_root_key}/${file}`,
-      });
-
-      if (s3Object.Body === undefined) {
-        throw new Error(
-          `S3 object ${grading_job.s3_bucket}/${grading_job.s3_root_key}/${file} has no body.`,
-        );
-      }
-      return pipeline(s3Object.Body as stream.Readable, res);
+      const object = await getFromS3(
+        grading_job.s3_bucket,
+        `${grading_job.s3_root_key}/${file}`,
+        false,
+      );
+      return pipeline(object, res);
     } catch (err) {
-      if (err instanceof NoSuchKey) {
+      const cause = getStorageErrorCause(err);
+      if (
+        cause instanceof NoSuchKey ||
+        (cause instanceof Error && 'code' in cause && cause.code === 'ENOENT')
+      ) {
         res.status(404).send();
       } else {
         throw err;

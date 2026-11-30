@@ -1,12 +1,15 @@
+import { once } from 'node:events';
 import { type Readable } from 'node:stream';
+import { buffer as streamToBuffer } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
 import * as path from 'path';
 
 import { S3 } from '@aws-sdk/client-s3';
 import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
 import { Upload } from '@aws-sdk/lib-storage';
-import { type NodeJsClient } from '@smithy/types';
 import debugfn from 'debug';
+import { Disk } from 'flydrive';
+import { S3Driver } from 'flydrive/drivers/s3';
 import fs from 'fs-extra';
 
 import { makeAwsConfigProvider } from '@prairielearn/aws';
@@ -26,9 +29,25 @@ const awsConfigProvider = makeAwsConfigProvider({
   getS3ClientConfig: () => ({}),
 });
 
-export const makeS3ClientConfig = awsConfigProvider.makeS3ClientConfig;
+const makeS3ClientConfig = awsConfigProvider.makeS3ClientConfig;
 
 export const makeAwsClientConfig = awsConfigProvider.makeAwsClientConfig;
+
+export function makeStorageDisk(bucket: string): Disk {
+  if (!config.runningInEc2) return makeLocalStorageDisk(bucket);
+  return new Disk(
+    new S3Driver({
+      ...makeS3ClientConfig({ maxAttempts: 3 }),
+      bucket,
+      visibility: 'private',
+      supportsACL: false,
+    }),
+  );
+}
+
+export function getStorageErrorCause(error: unknown): unknown {
+  return error instanceof Error && error.cause instanceof Error ? error.cause : error;
+}
 
 /**
  * Upload a local file or directory to S3.
@@ -109,23 +128,7 @@ export async function downloadFromS3(s3Bucket: string, s3Path: string, localPath
   debug(`downloadFromS3: creating containing directory for file localPath=${localPath}`);
   await fs.promises.mkdir(path.dirname(localPath), { recursive: true });
 
-  if (!config.runningInEc2) {
-    await pipeline(
-      await makeLocalStorageDisk(s3Bucket).getStream(s3Path),
-      fs.createWriteStream(localPath),
-    );
-    return;
-  }
-
-  const s3 = new S3(makeS3ClientConfig()) as NodeJsClient<S3>;
-  const res = await s3.getObject({
-    Bucket: s3Bucket,
-    Key: s3Path,
-  });
-  if (res.Body === undefined) {
-    throw new Error('No data returned from S3');
-  }
-  const s3Stream = res.Body;
+  const s3Stream = await getFromS3(s3Bucket, s3Path, false);
   const fileStream = fs.createWriteStream(localPath);
 
   await pipeline(s3Stream, fileStream);
@@ -172,20 +175,14 @@ export async function getFromS3(
   key: string,
   buffer = true,
 ): Promise<Buffer | Readable> {
-  if (!config.runningInEc2) {
-    const disk = makeLocalStorageDisk(bucket);
-    if (buffer) return Buffer.from(await disk.getBytes(key));
-    return await disk.getStream(key);
-  }
-
-  const s3 = new S3(makeS3ClientConfig()) as NodeJsClient<S3>;
-  const res = await s3.getObject({ Bucket: bucket, Key: key });
-  if (!res.Body) throw new Error('No data returned from S3');
+  const stream = await makeStorageDisk(bucket).getStream(key);
+  // The filesystem driver returns before opening the file, so surface missing-file errors here.
+  if (!config.runningInEc2) await once(stream, 'open');
   logger.verbose(`Fetched data from s3://${bucket}/${key}`);
 
   if (buffer) {
-    return Buffer.from(await res.Body.transformToByteArray());
+    return await streamToBuffer(stream);
   } else {
-    return res.Body;
+    return stream;
   }
 }

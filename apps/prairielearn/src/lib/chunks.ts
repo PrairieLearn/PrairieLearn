@@ -21,7 +21,7 @@ import { getCourseCommitHash, getLockNameForCoursePath } from '../models/course.
 import * as courseDB from '../sync/course-db.js';
 import { type CourseData } from '../sync/course-db.js';
 
-import { downloadFromS3, uploadStreamToS3 } from './aws.js';
+import { downloadFromS3, getStorageErrorCause, uploadStreamToS3 } from './aws.js';
 import { chalk } from './chalk.js';
 import { config } from './config.js';
 import {
@@ -1087,9 +1087,13 @@ const ensureChunk = async (courseId: string, chunk: DatabaseChunk) => {
     await downloadFromS3(config.chunksS3Bucket, s3KeyForChunk(courseId, chunk.uuid), downloadPath);
   } catch (error) {
     // Missing keys can return 403 when bucket listing isn't permitted.
+    const cause = getStorageErrorCause(error);
     if (
-      !(error instanceof S3ServiceException) ||
-      (error.$metadata.httpStatusCode !== 404 && error.name !== 'AccessDenied')
+      !(
+        cause instanceof S3ServiceException &&
+        (cause.$metadata.httpStatusCode === 404 || cause.name === 'AccessDenied')
+      ) &&
+      !(cause instanceof Error && 'code' in cause && cause.code === 'ENOENT')
     ) {
       throw error;
     }
