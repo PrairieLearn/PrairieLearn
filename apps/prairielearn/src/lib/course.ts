@@ -18,7 +18,7 @@ import {
   updateCourseCommitHash,
   updateCourseSyncConfiguration,
 } from '../models/course.js';
-import { syncQuestionQid, syncQuestionTitle } from '../models/question.js';
+import { softDeleteQuestions, syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 import { assessmentDependenciesRequireFullSync } from '../sync/assessmentDependencies.js';
 import { type AssessmentEdit, planAssessmentEditSync } from '../sync/assessmentEdit.js';
@@ -31,6 +31,7 @@ import * as courseDB from '../sync/course-db.js';
 import { syncAssessmentEdit } from '../sync/fromDisk/assessments.js';
 import * as infofile from '../sync/infofile.js';
 import { planQuestionAssessmentSync } from '../sync/questionAssessmentSync.js';
+import { type QuestionDeletion, planQuestionDeletion } from '../sync/questionDeleteSync.js';
 import { type QuestionRenameScope } from '../sync/questionRenameSync.js';
 import {
   getQuestionSyncPlan,
@@ -96,6 +97,7 @@ export async function syncCourseFromDisk({
   editedPaths = [],
   renameScope,
   newQuestion,
+  questionDeletion,
   assessmentEdit,
   questionAssessmentEdit,
   forceFull = false,
@@ -109,6 +111,7 @@ export async function syncCourseFromDisk({
   editedPaths?: string[];
   renameScope?: QuestionRenameScope | null;
   newQuestion?: { qid: string; uuid: string };
+  questionDeletion?: QuestionDeletion;
   assessmentEdit?: AssessmentEdit;
   questionAssessmentEdit?: string;
   forceFull?: boolean;
@@ -176,18 +179,72 @@ export async function syncCourseFromDisk({
         return { status: 'complete', hadJsonErrors: false };
       }
     }
-    let questionChanges = canPlanPartialSync
-      ? await getQuestionSyncPlan({
-          course,
-          oldHash: startGitHash,
-          newHash: endGitHash,
-          editedPaths,
-          renameScope,
-          newQuestion,
-          questionAssessmentEdit,
-          allowAssessmentRecovery: expectedRevision !== undefined && !checkExternalDependencies,
-        })
-      : null;
+    if (
+      canPlanPartialSync &&
+      startGitHash &&
+      expectedRevision &&
+      questionDeletion &&
+      (await features.enabled('partial-course-sync', {
+        course_id: course.id,
+        institution_id: course.institution_id,
+      }))
+    ) {
+      const deletion = await planQuestionDeletion({
+        course,
+        oldHash: startGitHash,
+        newHash: endGitHash,
+        deletion: questionDeletion,
+        sharingEnabled: configuration.features['question-sharing'],
+      });
+      if (deletion) {
+        job.info(`Syncing question deletions: ${deletion.qids.join(', ')}`);
+        const prepared = config.chunksGenerator
+          ? await chunks.prepareQuestionContentChunks({
+              coursePath: course.path,
+              courseId: course.id,
+              qids: [],
+              deletedQids: deletion.qids,
+            })
+          : undefined;
+        await sqldb.runInTransactionAsync(async () => {
+          await softDeleteQuestions(course.id, deletion.questionIds);
+          for (const assessment of deletion.assessments) {
+            await syncAssessmentEdit({
+              ...assessment,
+              courseId: course.id,
+              settingsChanged: false,
+              syncStructure: true,
+              syncTools: true,
+              syncOrder: false,
+              setId: null,
+              moduleId: null,
+            });
+          }
+          if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
+          await updateCourseCommitHash(course);
+          await updateCourseSyncConfiguration(course.id, configuration);
+        });
+        for (const assessment of deletion.assessments) {
+          for (const warning of assessment.assessment.warnings) job.warn(warning);
+        }
+        if (prepared) chunks.logChunkChangesToJob(prepared.changes, job);
+        if (config.devMode) flushElementCache();
+        return { status: 'complete', hadJsonErrors: false };
+      }
+    }
+    let questionChanges =
+      canPlanPartialSync && !questionDeletion
+        ? await getQuestionSyncPlan({
+            course,
+            oldHash: startGitHash,
+            newHash: endGitHash,
+            editedPaths,
+            renameScope,
+            newQuestion,
+            questionAssessmentEdit,
+            allowAssessmentRecovery: expectedRevision !== undefined && !checkExternalDependencies,
+          })
+        : null;
 
     if (
       questionChanges !== null &&
