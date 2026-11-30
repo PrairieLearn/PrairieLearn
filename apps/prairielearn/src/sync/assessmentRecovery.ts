@@ -18,6 +18,7 @@ import {
 } from '../models/assessment.js';
 import { selectLiveQuestionsByQids } from '../models/question.js';
 import { AssessmentJsonSchema } from '../schemas/infoAssessment.js';
+import { CourseJsonSchema } from '../schemas/infoCourse.js';
 import { type QuestionJson } from '../schemas/infoQuestion.js';
 
 import { prepareLocalAssessmentStructure } from './assessmentEdit.js';
@@ -113,6 +114,24 @@ export async function planAssessmentRecovery({
   let unknownSetId: string | null = null;
   const ids = plans.map(({ assessmentId }) => assessmentId);
   if (!(await hasOtherErroredAssessments(course.id, ids))) {
+    const courseInfo = await loadInfoFile<unknown>({
+      coursePath: course.path,
+      filePath: 'infoCourse.json',
+    });
+    if (!courseInfo || hasErrors(courseInfo)) return null;
+    const authored = CourseJsonSchema.safeParse(courseInfo.data);
+    if (!authored.success) return null;
+    const authoredSets = new Set(authored.data.assessmentSets?.map(({ name }) => name));
+    const destinationIds = new Set(plans.map(({ setId }) => setId));
+    // Full sync can finally remove unused built-in sets after the last error clears.
+    const builtInSets = sets.filter(
+      ({ id, implicit, name }) => !implicit && !authoredSets.has(name) && !destinationIds.has(id),
+    );
+    const retained = await Promise.all(
+      builtInSets.map(({ id }) => assessmentSetUsedOutside(id, ids)),
+    );
+    if (retained.some((inUse) => !inUse)) return null;
+
     const implicitSets = sets.filter(({ implicit }) => implicit);
     if (implicitSets.length > 0) {
       const [unknown] = implicitSets;
