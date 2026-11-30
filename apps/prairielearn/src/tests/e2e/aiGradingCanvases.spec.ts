@@ -50,6 +50,7 @@ test('skips browser rendering for static panels and script data despite shared d
 }) => {
   for (const panelHtml of [
     '<p>Reference answer</p>',
+    '<p>Reference answer</p><div class="widget-root"></div>',
     '<p>Reference answer</p><!-- <canvas></canvas><script>draw()</script> -->',
     `<p>Reference answer</p>
       <script type="application/json">{"markup":"<canvas></canvas>"}</script>

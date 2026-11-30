@@ -18,6 +18,42 @@ describe('stripHtmlForAiGrading', () => {
     expect(await stripHtmlForAiGrading(html)).toBe('');
   });
 
+  it('uses a cautious notice for a script-initialized widget container', async () => {
+    const html = '<div class="widget-root"></div><script>initialize()</script>';
+    const preview = await stripHtmlForAiGrading(html, { showCanvasPlaceholders: true });
+
+    expect(preview).toBe('<p>JavaScript-generated drawings may not appear in this preview.</p>');
+    expect(await stripHtmlForAiGrading(html)).toBe('');
+  });
+
+  it.each(['', 'module', 'text/javascript'])(
+    'uses a cautious preview notice for script-only content with type %j',
+    async (type) => {
+      const html = `<p>Question text</p><script type="${type}">initialize()</script>`;
+      const preview = cheerio.load(
+        await stripHtmlForAiGrading(html, { showCanvasPlaceholders: true }),
+      );
+
+      expect(preview('p').last().text()).toBe(
+        'JavaScript-generated drawings may not appear in this preview.',
+      );
+      expect(preview('script')).toHaveLength(0);
+      expect(await stripHtmlForAiGrading(html)).toBe('<p>Question text</p>');
+    },
+  );
+
+  it('does not add preview notices for script data or hidden drawings', async () => {
+    const preview = await stripHtmlForAiGrading(
+      `<p>Question text</p>
+       <script type="application/json">{"markup":"<canvas></canvas>"}</script>
+       <script type="importmap">{"imports":{}}</script>
+       <div aria-hidden="true"><div><canvas></canvas></div></div>`,
+      { showCanvasPlaceholders: true },
+    );
+
+    expect(preview).toBe('<p>Question text</p>');
+  });
+
   it('preserves block boundaries and meaningful attributes when collapsing wrappers', async () => {
     const result = await stripHtmlForAiGrading(
       `<div><div><img src="diagram.png" alt="Diagram"></div></div>

@@ -3,6 +3,36 @@ import { type Element, isTag, isText } from 'domhandler';
 
 import { formatHtmlWithPrettier } from '../../../lib/prettier.js';
 
+// https://mimesniff.spec.whatwg.org/#javascript-mime-type
+const JAVASCRIPT_MIME_TYPES = new Set([
+  'application/ecmascript',
+  'application/javascript',
+  'application/x-ecmascript',
+  'application/x-javascript',
+  'text/ecmascript',
+  'text/javascript',
+  'text/javascript1.0',
+  'text/javascript1.1',
+  'text/javascript1.2',
+  'text/javascript1.3',
+  'text/javascript1.4',
+  'text/javascript1.5',
+  'text/jscript',
+  'text/livescript',
+  'text/x-ecmascript',
+  'text/x-javascript',
+]);
+
+/** Checks script types without trying to infer what their JavaScript does. */
+export function hasExecutableScript($: cheerio.CheerioAPI): boolean {
+  return $('script')
+    .toArray()
+    .some((script) => {
+      const type = ($(script).attr('type') ?? '').trim().toLowerCase();
+      return type === '' || type === 'module' || JAVASCRIPT_MIME_TYPES.has(type);
+    });
+}
+
 /**
  * These attributes are chosen to be preserved because they can influence the
  * interpretation of both the correct answer and a submitted response. Specifically,
@@ -100,6 +130,18 @@ export async function stripHtmlForAiGrading(
 ) {
   const $ = cheerio.load(html, null, false);
 
+  $('[aria-hidden="true"]').remove();
+  if (showCanvasPlaceholders) {
+    const hasDrawing = $('canvas').length > 0;
+    const hasScript = hasExecutableScript($);
+    const placeholder =
+      'Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.';
+    $('canvas').replaceWith(placeholder);
+    if (!hasDrawing && hasScript) {
+      $.root().append('<p>JavaScript-generated drawings may not appear in this preview.</p>');
+    }
+  }
+
   // Remove elements that are guaranteed to be irrelevant to grading.
   $('script').remove();
   $('style').remove();
@@ -111,23 +153,11 @@ export async function stripHtmlForAiGrading(
   $('*').each((_, el) => {
     if (!isTag(el)) return;
 
-    // Remove elements that are hidden from screen readers.
-    if (el.attribs['aria-hidden'] === 'true') {
-      $(el).remove();
-      return;
-    }
-
     delete el.attribs.id;
     delete el.attribs.class;
     stripStyleAttribute($, el);
     stripBootstrapAttributes(el);
   });
-
-  if (showCanvasPlaceholders) {
-    $('canvas').replaceWith(
-      'Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.',
-    );
-  }
 
   // Remove elements that have neither text content nor images.
   $('*').each((_, el) => {
