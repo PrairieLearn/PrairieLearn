@@ -11,6 +11,8 @@ import { pullAndUpdateCourse } from '../lib/course.js';
 import { ChunkSchema } from '../lib/db-types.js';
 import { QuestionAddEditor, QuestionCopyEditor } from '../lib/editors.js';
 import { features } from '../lib/features/index.js';
+import { selectAssessmentSetsForCourse } from '../models/assessment-set.js';
+import { selectAssessmentByTid } from '../models/assessment.js';
 import * as courseModel from '../models/course.js';
 import { getCourseCommitHash, selectCourseById } from '../models/course.js';
 import { selectQuestionByQid, selectQuestionByUuid } from '../models/question.js';
@@ -40,9 +42,23 @@ async function sync() {
 }
 
 beforeAll(async () => {
-  fixture = await createCourseRepoFixture(
-    path.join(import.meta.dirname, 'testFileEditor/courseTemplate'),
-  );
+  fixture = await createCourseRepoFixture({
+    populateOrigin: async (origin) => {
+      await fs.copy(path.join(import.meta.dirname, 'testFileEditor/courseTemplate'), origin);
+      const courseFile = path.join(origin, 'infoCourse.json');
+      await fs.writeJson(courseFile, {
+        ...(await fs.readJson(courseFile)),
+        assessmentSets: [{ name: 'Custom', abbreviation: 'C', heading: 'Custom', color: 'blue1' }],
+      });
+      const assessments = path.join(origin, 'courseInstances/Fa18/assessments');
+      await fs.outputJson(path.join(assessments, 'Catalog/infoAssessment.json'), {
+        ...(await fs.readJson(path.join(assessments, 'HW1/infoAssessment.json'))),
+        uuid: randomUUID(),
+        set: 'Quiz',
+        number: '3',
+      });
+    },
+  });
   config.fileEditorUseGit = true;
   config.chunksGenerator = true;
   await helperServer.before(fixture.courseLiveDir)();
@@ -58,6 +74,44 @@ afterAll(async () => {
   } finally {
     await fs.remove(fixture.baseDir);
   }
+});
+
+it('uses full sync when recovering the last error removes a built-in assessment set', async () => {
+  const relativeFile = 'courseInstances/Fa18/assessments/Catalog/infoAssessment.json';
+  const file = path.join(fixture.courseOriginDir, relativeFile);
+  await fs.writeJson(file, {
+    ...(await fs.readJson(file)),
+    set: 'Custom',
+    zones: [{ questions: [{ id: 'missing-catalog-qid', points: 1 }] }],
+  });
+  await execa('git', ['add', relativeFile], { cwd: fixture.courseOriginDir });
+  await execa('git', ['commit', '-m', 'Change the set and reference a missing question'], {
+    cwd: fixture.courseOriginDir,
+  });
+  await sync();
+  const target = () => selectAssessmentByTid({ course_instance_id: '1', tid: 'Catalog' });
+  assert.include((await target()).sync_errors!, 'missing-catalog-qid');
+  assert.include(
+    (await selectAssessmentSetsForCourse('1')).map(({ name }) => name),
+    'Quiz',
+  );
+
+  const user = await selectUserById('1');
+  const course = await selectCourseById('1');
+  const editor = new QuestionAddEditor({
+    locals: { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
+    qid: 'missing-catalog-qid',
+    title: 'Recovered question',
+  });
+  const load = vi.spyOn(courseDB, 'loadFullCourse');
+  await editor.executeWithServerJob(await editor.prepareServerJob());
+
+  expect(load).toHaveBeenCalledOnce();
+  assert.isNull((await target()).sync_errors);
+  assert.notInclude(
+    (await selectAssessmentSetsForCourse('1')).map(({ name }) => name),
+    'Quiz',
+  );
 });
 
 it.each(['create', 'copy'] as const)(
