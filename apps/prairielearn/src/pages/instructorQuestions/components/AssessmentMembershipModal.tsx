@@ -5,14 +5,13 @@ import { Button, Modal } from 'react-bootstrap';
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert } from '@prairielearn/trpc/react';
 
-import type { SafeQuestionsPageData } from '../../../components/QuestionsTable.shared.js';
 import type { PublicCourseInstance } from '../../../lib/client/safe-db-types.js';
 import { useTRPC } from '../../../trpc/course/context.js';
 import type { QuestionsError } from '../../../trpc/course/questions.js';
 
 import { AssessmentChecklist } from './AssessmentChecklist.js';
 import { BulkQuestionErrorAlert } from './BulkQuestionErrorAlert.js';
-import { SelectedQuestionList } from './SelectedQuestionList.js';
+import { type SelectedQuestion, SelectedQuestionList } from './SelectedQuestionList.js';
 import { useInvalidateQuestionsList } from './useInvalidateQuestionsList.js';
 
 type Mode = 'add' | 'remove';
@@ -58,6 +57,14 @@ const MODE_CONFIG: Record<Mode, ModeConfig> = {
   },
 };
 
+const ADD_SINGLE_QUESTION_CONFIG: ModeConfig = {
+  ...MODE_CONFIG.add,
+  title: 'Add question to assessments',
+  noChangeMessage: 'This question was already present in the chosen assessments.',
+  successVerb: 'Added question to',
+  partialSkipMessage: 'This question was already present in some of the chosen assessments.',
+};
+
 /**
  * Add or remove the selected questions to/from assessments in a chosen course
  * instance. The add and remove flows are structurally identical — they differ
@@ -69,7 +76,6 @@ export function AssessmentMembershipModal({
   show,
   onHide,
   selectedQuestions,
-  questionIds,
   courseInstances,
   currentCourseInstanceId,
   urlPrefix,
@@ -79,18 +85,24 @@ export function AssessmentMembershipModal({
   mode: Mode;
   show: boolean;
   onHide: () => void;
-  selectedQuestions: SafeQuestionsPageData[];
-  questionIds: string[];
+  selectedQuestions: SelectedQuestion[];
   courseInstances: PublicCourseInstance[];
   currentCourseInstanceId?: string;
   urlPrefix: string;
-  clearSelection: () => void;
+  clearSelection?: () => void;
   onActionSuccess: (message: string) => void;
 }) {
-  const config = MODE_CONFIG[mode];
+  const config =
+    mode === 'add' && selectedQuestions.length === 1
+      ? ADD_SINGLE_QUESTION_CONFIG
+      : MODE_CONFIG[mode];
+  const questionIds = selectedQuestions.map((question) => question.id);
   const trpc = useTRPC();
   const invalidateQuestionsList = useInvalidateQuestionsList();
-  const initialCourseInstanceId = currentCourseInstanceId ?? courseInstances.at(0)?.id ?? '';
+  const initialCourseInstanceId =
+    courseInstances.find((instance) => instance.id === currentCourseInstanceId)?.id ??
+    courseInstances.at(0)?.id ??
+    '';
   const [courseInstanceId, setCourseInstanceId] = useState(() => initialCourseInstanceId);
   const [selectedAssessmentIds, setSelectedAssessmentIds] = useState<Set<string>>(() => new Set());
 
@@ -143,7 +155,7 @@ export function AssessmentMembershipModal({
         }
       }
       onActionSuccess(parts.join(' '));
-      clearSelection();
+      clearSelection?.();
       onHide();
     },
   });

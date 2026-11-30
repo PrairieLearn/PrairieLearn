@@ -4,7 +4,8 @@ import path from 'node:path';
 
 import type { Locator, Page } from '@playwright/test';
 
-import { getCourseAdminQuestionsUrl } from '../../lib/client/url.js';
+import { getCourseAdminQuestionsUrl, getQuestionPreviewUrl } from '../../lib/client/url.js';
+import { selectQuestionByQid } from '../../models/question.js';
 import { syncCourse } from '../helperCourse.js';
 
 import { expect, test } from './fixtures.js';
@@ -121,6 +122,72 @@ async function selectQuestions(page: Page, qids: string[]) {
     page.getByText(new RegExp(`Selected ${qids.length} of \\d+ questions?`)),
   ).toBeVisible();
 }
+
+test.describe('Adding a question from preview', () => {
+  test('adds the question to an assessment from the course instance preview', async ({
+    page,
+    testCoursePath,
+    courseInstance,
+  }) => {
+    const suffix = uniqueSuffix();
+    const assessmentTid = `hw-preview-question-${suffix}`;
+    const assessmentNumber = `9${suffix.slice(0, 4)}`;
+    await writeBulkAssessment({ testCoursePath, tid: assessmentTid, number: assessmentNumber });
+
+    const question = await selectQuestionByQid({
+      qid: 'addNumbers',
+      course_id: courseInstance.course_id,
+    });
+    await page.goto(
+      getQuestionPreviewUrl({
+        courseId: courseInstance.course_id,
+        courseInstanceId: courseInstance.id,
+        questionId: question.id,
+      }),
+    );
+    await page.getByRole('button', { name: 'Add to assessments', exact: true }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'Add question to assessments' });
+    await expect(dialog.getByLabel('Course instance')).toHaveValue(courseInstance.id);
+    await expandAssessmentGroups(dialog);
+    await dialog.getByRole('checkbox', { name: `HW${assessmentNumber}` }).check();
+    await dialog.getByRole('button', { name: 'Add to 1 assessment' }).click();
+
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText('Added question to 1 assessment.', { exact: true })).toBeVisible();
+    const assessment = await readInfoAssessment(testCoursePath, assessmentTid);
+    expect(assessment.zones[1].questions).toEqual([{ id: 'addNumbers', autoPoints: 1 }]);
+  });
+
+  test('offers the picker on the course preview to editors only', async ({
+    page,
+    baseURL,
+    courseInstance,
+  }) => {
+    const question = await selectQuestionByQid({
+      qid: 'addNumbers',
+      course_id: courseInstance.course_id,
+    });
+    await page.goto(
+      getQuestionPreviewUrl({ courseId: courseInstance.course_id, questionId: question.id }),
+    );
+
+    const addButton = page.getByRole('button', { name: 'Add to assessments', exact: true });
+    await addButton.click();
+    const dialog = page.getByRole('dialog', { name: 'Add question to assessments' });
+    await dialog.getByLabel('Course instance').selectOption(courseInstance.id);
+    await expandAssessmentGroups(dialog);
+    await expect(dialog.getByRole('checkbox', { name: /^HW1\b/ })).toBeVisible();
+
+    await page
+      .context()
+      .addCookies([{ name: 'pl2_requested_course_role', value: 'Previewer', url: baseURL }]);
+    await page.reload();
+
+    await expect(page.getByRole('heading', { name: 'Staff information' })).toBeVisible();
+    await expect(addButton).toHaveCount(0);
+  });
+});
 
 test.describe('Bulk question table actions', () => {
   test('can change the topic for selected questions and restore it', async ({
