@@ -941,12 +941,14 @@ export async function prepareQuestionContentChunks({
   qids,
   commitHash,
   replacedQids = qids,
+  deletedQids = [],
 }: {
   coursePath: string;
   courseId: string;
   qids: string[];
   commitHash: string;
   replacedQids?: string[];
+  deletedQids?: string[];
 }): Promise<PreparedChunks> {
   const updatedChunks: ChunkMetadata[] = qids.map((qid) => ({
     type: 'question',
@@ -954,12 +956,19 @@ export async function prepareQuestionContentChunks({
   }));
   const replacedChunkIds = await sqldb.queryScalars(
     sql.select_current_question_chunk_ids,
-    { course_id: courseId, qids: replacedQids },
+    { course_id: courseId, qids: [...replacedQids, ...deletedQids] },
     IdSchema,
   );
   return {
-    changes: { updatedChunks, deletedChunks: [], replacedChunkIds },
-    generatedChunks: await createAndUploadChunks(coursePath, courseId, updatedChunks),
+    changes: {
+      updatedChunks,
+      deletedChunks: deletedQids.map((qid) => ({ type: 'question', questionName: qid })),
+      replacedChunkIds,
+    },
+    generatedChunks:
+      updatedChunks.length === 0
+        ? []
+        : await createAndUploadChunks(coursePath, courseId, updatedChunks),
     commitHash,
   };
 }
