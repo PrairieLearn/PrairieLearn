@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   type CursorIterator,
   execute,
+  executeRow,
   loadSqlEquiv,
   queryCursor,
   queryOptionalRow,
@@ -34,6 +35,18 @@ export async function selectOptionalAssessmentById(
   assessment_id: string,
 ): Promise<Assessment | null> {
   return await queryOptionalRow(sql.select_assessment_by_id, { assessment_id }, AssessmentSchema);
+}
+
+export async function syncAssessmentTitle({
+  assessment_id,
+  course_id,
+  title,
+}: {
+  assessment_id: string;
+  course_id: string;
+  title: string;
+}) {
+  await executeRow(sql.sync_assessment_title, { assessment_id, course_id, title });
 }
 
 /**
