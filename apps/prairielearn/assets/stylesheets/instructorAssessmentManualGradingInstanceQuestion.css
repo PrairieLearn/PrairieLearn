@@ -43,11 +43,15 @@
 
 /*
  * Sticky elements stop at the scrolling pane's padding, which would leave a
- * strip of the rubric showing below the editor's bottom bar.
+ * strip of the rubric showing beyond the editor's header and bottom bar.
  */
 @container manual-grading (min-width: 1100px) {
   .instance-question-manual-grading-question .rubric-editor-actions {
     bottom: -1rem;
+  }
+
+  .instance-question-manual-grading-question .rubric-editor-header {
+    top: -1rem;
   }
 }
 
