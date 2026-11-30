@@ -517,6 +517,11 @@ input.form-check-input:disabled {
   z-index: 3;
 }
 
+/* The bottom bar's top border closes the table, so the last row doesn't draw a second line. */
+.rubric-editor-table > tbody > tr:last-child > * {
+  border-bottom-width: 0;
+}
+
 /* The rubric editor's table scrolls sideways; keep each row's actions in view. */
 .rubric-actions-cell {
   position: sticky;
