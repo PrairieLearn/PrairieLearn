@@ -1,10 +1,14 @@
 import { z } from 'zod';
 
-import { loadSqlEquiv, queryOptionalRow } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryOptionalRow, queryRows } from '@prairielearn/postgres';
 import { generateSignedToken, getCheckedSignedTokenData } from '@prairielearn/signed-token';
 import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 
-import type { ExamGraceClientContext, ExamGraceSource } from './client/exam-grace.js';
+import {
+  EXAM_GRACE_SERVER_DURATION_MS,
+  type ExamGraceClientContext,
+  type ExamGraceSource,
+} from './client/exam-grace.js';
 import { config } from './config.js';
 import {
   type Assessment,
@@ -90,12 +94,8 @@ export async function resolveExamGraceDeadline({
   examAccessEnd: Date | null;
 }) {
   const expiry = effectiveDeadline(assessmentInstance.date_limit, examAccessEnd);
-  if (!expiry) return null;
-  if (
-    examAccessEnd === null &&
-    (assessmentInstance.mode !== 'Exam' || assessmentInstance.date_limit === null)
-  ) {
-    return { ...expiry, reservationId: null };
+  if (examAccessEnd === null && assessmentInstance.mode !== 'Exam') {
+    return expiry === null ? null : { ...expiry, reservationId: null };
   }
   const reservation = await queryOptionalRow(
     sql.select_optional_reservation,
@@ -117,7 +117,50 @@ export async function resolveExamGraceDeadline({
       reservationId: reservation.id,
     };
   }
-  return { ...expiry, reservationId: reservation?.id ?? null };
+  return expiry === null ? null : { ...expiry, reservationId: reservation?.id ?? null };
+}
+
+/** The caller must hold the assessment lock through the decision to close the assessment. */
+export async function isExamGracePeriodActive({
+  assessmentInstance,
+  now,
+}: {
+  assessmentInstance: AssessmentInstance;
+  now: Date;
+}): Promise<boolean> {
+  const isWithinWindow = (deadline: Date) =>
+    deadline <= now && now.getTime() < deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
+  if (
+    assessmentInstance.mode !== 'Exam' &&
+    (!assessmentInstance.date_limit || !isWithinWindow(assessmentInstance.date_limit))
+  ) {
+    return false;
+  }
+  const contexts = await queryRows(
+    sql.select_auto_close_contexts,
+    {
+      assessment_id: assessmentInstance.assessment_id,
+      user_id: assessmentInstance.user_id,
+      group_id: assessmentInstance.team_id,
+    },
+    z.object({
+      institution_id: IdSchema,
+      course_id: IdSchema,
+      course_instance_id: IdSchema,
+      user_id: IdSchema,
+    }),
+  );
+  for (const context of contexts) {
+    if (!(await features.enabled('exam-grace-period', context))) continue;
+    const expiry = await resolveExamGraceDeadline({
+      assessmentId: assessmentInstance.assessment_id,
+      assessmentInstance,
+      userId: context.user_id,
+      examAccessEnd: null,
+    });
+    if (expiry !== null && isWithinWindow(expiry.deadline)) return true;
+  }
+  return false;
 }
 
 async function enabled(course: Course, courseInstance: CourseInstance, authnUser: User) {
