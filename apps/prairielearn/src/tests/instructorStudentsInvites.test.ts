@@ -3,24 +3,29 @@ import { z } from 'zod';
 
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 
+import { makeAssessmentInstance, setAssessmentInstanceScore } from '../lib/assessment.js';
 import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
+import { getStudentEnrollmentUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import type { CourseInstance, StudentLabel } from '../lib/db-types.js';
+import { selectAssessmentByTid } from '../models/assessment.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import {
   ensureUncheckedEnrollment,
   inviteStudentByUid,
   selectOptionalEnrollmentByUid,
+  setEnrollmentStatus,
 } from '../models/enrollment.js';
 import * as studentLabels from '../models/student-label.js';
 
+import { fetchCheerio } from './helperClient.js';
 import * as helperServer from './helperServer.js';
 import { getOrCreateUser } from './utils/auth.js';
 
 const studentsPath = '/pl/course_instance/1/instructor/instance_admin/students';
 const authzData = dangerousFullSystemAuthz();
 
-describe('Invite students with labels', { concurrent: false }, () => {
+describe('Instructor student invitations', { concurrent: false }, () => {
   let courseInstance: CourseInstance;
   let labels: StudentLabel[];
 
@@ -69,6 +74,51 @@ describe('Invite students with labels', { concurrent: false }, () => {
       requiredRole: ['System'],
     });
   }
+
+  test('shows a student’s grades on their profile while re-invited', async () => {
+    const name = 'Returning Student';
+    const { id: userId, uid } = await getOrCreateUser({
+      uid: 'returning-student@example.com',
+      name,
+      uin: null,
+    });
+    const enrollmentOptions = { courseInstance, authzData, requiredRole: ['System' as const] };
+    const invitation = await inviteStudentByUid({ ...enrollmentOptions, uid });
+    const url = `http://localhost:${config.serverPort}${getStudentEnrollmentUrl(courseInstance.id, invitation.id)}`;
+    const firstInvitation = await fetchCheerio(url);
+    assert.isTrue(firstInvitation.ok);
+    assert.notInclude(await firstInvitation.text(), name);
+
+    const enrollment = await ensureUncheckedEnrollment({
+      ...enrollmentOptions,
+      userId,
+      actionDetail: 'implicit_joined',
+    });
+    assert.isNotNull(enrollment);
+    const assessment = await selectAssessmentByTid({
+      course_instance_id: courseInstance.id,
+      tid: 'hw20-afterCompleteVisibility',
+    });
+    const assessmentInstanceId = await makeAssessmentInstance({
+      assessment,
+      user_id: userId,
+      authn_user_id: userId,
+      mode: 'Public',
+      time_limit_min: null,
+      date: new Date(),
+      client_fingerprint_id: null,
+    });
+    await setAssessmentInstanceScore(assessmentInstanceId, 50, userId);
+    await setEnrollmentStatus({ enrollment, status: 'left', authzData, requiredRole: ['System'] });
+    await inviteStudentByUid({ ...enrollmentOptions, uid });
+
+    const { $, ok } = await fetchCheerio(url);
+    assert.isTrue(ok);
+    assert.include($('h2').text(), name);
+    assert.equal($('h2 .badge').text(), 'Invited');
+    assert.equal($('[data-testid="scorebar"]').text(), '50%');
+    assert.lengthOf($('button:contains("View gradebook as student")'), 0);
+  });
 
   test('adds multiple labels to each pending invitation and deduplicates label IDs', async () => {
     const uids = ['label-invite-1@example.com', 'label-invite-2@example.com'];
