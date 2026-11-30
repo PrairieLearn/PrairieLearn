@@ -10,6 +10,7 @@ import { contains } from '@prairielearn/path-utils';
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
+import { syncAssessmentTitle } from '../models/assessment.js';
 import {
   getCourseCommitHash,
   getLockNameForCoursePath,
@@ -20,6 +21,7 @@ import {
 import { syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 import { assessmentDependenciesRequireFullSync } from '../sync/assessmentDependencies.js';
+import { type AssessmentTitleEdit, planAssessmentTitleSync } from '../sync/assessmentTitle.js';
 import * as courseDB from '../sync/course-db.js';
 import * as infofile from '../sync/infofile.js';
 import { type QuestionRenameScope } from '../sync/questionRenameSync.js';
@@ -87,6 +89,7 @@ export async function syncCourseFromDisk({
   editedPaths = [],
   renameScope,
   newQuestion,
+  assessmentTitleEdit,
   forceFull = false,
   checkExternalDependencies = false,
 }: {
@@ -98,6 +101,7 @@ export async function syncCourseFromDisk({
   editedPaths?: string[];
   renameScope?: QuestionRenameScope | null;
   newQuestion?: { qid: string; uuid: string };
+  assessmentTitleEdit?: AssessmentTitleEdit;
   forceFull?: boolean;
   checkExternalDependencies?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
@@ -119,17 +123,48 @@ export async function syncCourseFromDisk({
     if (configurationChanged) {
       job.info('Sync configuration changed; reprocessing all course metadata');
     }
-    let questionChanges =
-      config.fileEditorUseGit && !forceFull && !configurationChanged
-        ? await getQuestionSyncPlan({
-            course,
-            oldHash: startGitHash,
-            newHash: endGitHash,
-            editedPaths,
-            renameScope,
-            newQuestion,
-          })
-        : null;
+    const canPlanPartialSync = config.fileEditorUseGit && !forceFull && !configurationChanged;
+    if (
+      canPlanPartialSync &&
+      startGitHash &&
+      expectedRevision &&
+      assessmentTitleEdit &&
+      (await features.enabled('partial-course-sync', {
+        course_id: course.id,
+        institution_id: course.institution_id,
+      }))
+    ) {
+      const change = await planAssessmentTitleSync({
+        course,
+        oldHash: startGitHash,
+        newHash: endGitHash,
+        edit: assessmentTitleEdit,
+        editedPaths,
+      });
+      if (change) {
+        job.info('Syncing assessment title');
+        await sqldb.runInTransactionAsync(async () => {
+          await syncAssessmentTitle({
+            course_id: course.id,
+            assessment_id: change.assessmentId,
+            title: change.title,
+          });
+          await updateCourseCommitHash(course);
+          await updateCourseSyncConfiguration(course.id, configuration);
+        });
+        return { status: 'complete', hadJsonErrors: false };
+      }
+    }
+    let questionChanges = canPlanPartialSync
+      ? await getQuestionSyncPlan({
+          course,
+          oldHash: startGitHash,
+          newHash: endGitHash,
+          editedPaths,
+          renameScope,
+          newQuestion,
+        })
+      : null;
 
     if (
       questionChanges !== null &&

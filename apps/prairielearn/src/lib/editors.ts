@@ -25,6 +25,7 @@ import {
 } from '../models/course.js';
 import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
+import { type AssessmentTitleEdit, readAssessmentTitleChange } from '../sync/assessmentTitle.js';
 import * as courseDB from '../sync/course-db.js';
 import { type QuestionRenameScope, getQuestionRenameScope } from '../sync/questionRenameSync.js';
 import { changesOnlyQuestionContentOrTitles } from '../sync/sharing.js';
@@ -233,7 +234,13 @@ export abstract class Editor {
 
   async executeWithServerJob(
     serverJob: ServerJobExecutor,
-    { beforeWrite }: { beforeWrite?: (job: ServerJob) => Promise<void> } = {},
+    {
+      beforeWrite,
+      assessmentTitleEdit,
+    }: {
+      beforeWrite?: (job: ServerJob) => Promise<void>;
+      assessmentTitleEdit?: AssessmentTitleEdit;
+    } = {},
   ) {
     // We deliberately use `executeUnsafe` here because we want to wait
     // for the edit to complete during the request during which it was
@@ -360,7 +367,14 @@ export abstract class Editor {
           if (
             startGitHash &&
             isDeepStrictEqual(this.course.sync_configuration, configuration) &&
-            (await changesOnlyQuestionContentOrTitles(this.course.path, startGitHash, revision))
+            ((await changesOnlyQuestionContentOrTitles(this.course.path, startGitHash, revision)) ||
+              (assessmentTitleEdit &&
+                (await readAssessmentTitleChange({
+                  coursePath: this.course.path,
+                  oldHash: startGitHash,
+                  newHash: revision,
+                  infoPath: assessmentTitleEdit.infoPath,
+                }))))
           ) {
             return;
           }
@@ -428,6 +442,7 @@ export abstract class Editor {
               editedPaths: job.data.saveSucceeded ? [...editedPaths] : [],
               renameScope: job.data.saveSucceeded ? renameScope : undefined,
               newQuestion: job.data.saveSucceeded ? newQuestion : undefined,
+              assessmentTitleEdit: job.data.saveSucceeded ? assessmentTitleEdit : undefined,
             }),
             job,
           );
