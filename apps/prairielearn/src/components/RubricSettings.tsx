@@ -1137,7 +1137,7 @@ export function RubricSettings({
                 {isKeyboardDrag &&
                   ' Use the arrow keys to move it, space or enter to drop it, or escape to cancel.'}
               </div>
-              <table className="table table-sm border-bottom mb-3" aria-label="Rubric items">
+              <table className="table table-sm rubric-editor-table mb-0" aria-label="Rubric items">
                 <thead>
                   <tr className="table-light fw-bold">
                     <td style={{ width: '1px' }} />
@@ -1335,7 +1335,7 @@ export function RubricSettings({
           {/* Stays at the bottom of the screen while the rubric scrolls, so the
               totals and Save are always in reach. */}
           <div className="rubric-editor-actions d-flex flex-wrap align-items-center gap-2 py-2 px-2 mx-n2 mb-n2 bg-body border-top">
-            <div className="d-flex flex-wrap column-gap-4 row-gap-1 small me-auto">
+            <div className="d-flex flex-wrap column-gap-4 row-gap-1 me-auto">
               <span>
                 <span className="fw-semibold">Max score from items:</span> {totalPositive} /{' '}
                 {maxPoints} points
