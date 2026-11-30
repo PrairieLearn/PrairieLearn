@@ -20,7 +20,7 @@ import { syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 import { type AssessmentEdit, planAssessmentEditSync } from '../sync/assessmentEdit.js';
 import * as courseDB from '../sync/course-db.js';
-import { syncAssessmentStructure } from '../sync/fromDisk/assessments.js';
+import { syncAssessmentEdit } from '../sync/fromDisk/assessments.js';
 import * as infofile from '../sync/infofile.js';
 import {
   getQuestionSyncPlan,
@@ -146,7 +146,9 @@ export async function syncCourseFromDisk({
         });
         if (change) {
           job.info(
-            change.kind === 'title' ? 'Syncing assessment title' : 'Syncing assessment zones',
+            change.kind === 'title'
+              ? 'Syncing assessment title'
+              : 'Syncing assessment settings and structure',
           );
           await sqldb.runInTransactionAsync(async () => {
             if (change.kind === 'title') {
@@ -156,11 +158,11 @@ export async function syncCourseFromDisk({
                 title: change.title,
               });
             } else {
-              await syncAssessmentStructure({ ...change, courseId: course.id });
+              await syncAssessmentEdit({ ...change, courseId: course.id });
             }
             await publishCourseSyncState(course.id, endGitHash, fingerprint);
           });
-          if (change.kind === 'zones') {
+          if (change.kind === 'assessment') {
             for (const warning of change.assessment.warnings) job.warn(warning);
           }
           return { status: 'complete', hadJsonErrors: false };

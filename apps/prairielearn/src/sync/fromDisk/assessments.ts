@@ -409,7 +409,35 @@ function getParamsForAssessment(
   if (infofile.hasErrors(assessmentInfoFile)) return null;
 
   return {
+    ...getAssessmentSettingsParams(assessment),
     type: assessment.type,
+    set_name: assessment.set,
+    assessment_module_name: assessment.module,
+    team_work: groups != null,
+    group_max_size: groups?.maxMembers ?? null,
+    group_min_size: groups?.minMembers ?? null,
+    student_group_create: groups?.studentPermissions.canCreateGroup ?? false,
+    student_group_choose_name: groups?.studentPermissions.canNameGroup ?? true,
+    student_group_join: groups?.studentPermissions.canJoinGroup ?? false,
+    student_group_leave: groups?.studentPermissions.canLeaveGroup ?? false,
+
+    comment: assessment.comment,
+    has_roles: groupRoles.length > 0,
+    json_can_view: groups?.rolePermissions.canView ?? [],
+    json_can_submit: groups?.rolePermissions.canSubmit ?? [],
+    modern_access_control: assessment.allowAccess == null,
+    allowAccess,
+    zones,
+    alternativePools,
+    groupRoles,
+    // Needed when deleting unused alternative pools
+    lastAlternativePoolNumber: alternativePoolNumber,
+    share_source_publicly: assessment.shareSourcePublicly,
+  };
+}
+
+function getAssessmentSettingsParams(assessment: AssessmentJson) {
+  return {
     number: assessment.number,
     title: assessment.title,
     multiple_instance: assessment.multipleInstance,
@@ -431,32 +459,10 @@ function getParamsForAssessment(
     auto_close: assessment.autoClose,
     max_points: assessment.maxPoints,
     max_bonus_points: assessment.maxBonusPoints,
-    set_name: assessment.set,
-    assessment_module_name: assessment.module,
     text: assessment.text,
     constant_question_value: assessment.constantQuestionValue,
-    team_work: groups != null,
-    group_max_size: groups?.maxMembers ?? null,
-    group_min_size: groups?.minMembers ?? null,
-    student_group_create: groups?.studentPermissions.canCreateGroup ?? false,
-    student_group_choose_name: groups?.studentPermissions.canNameGroup ?? true,
-    student_group_join: groups?.studentPermissions.canJoinGroup ?? false,
-    student_group_leave: groups?.studentPermissions.canLeaveGroup ?? false,
-
     advance_score_perc: assessment.advanceScorePerc,
-    comment: assessment.comment,
-    has_roles: groupRoles.length > 0,
-    json_can_view: groups?.rolePermissions.canView ?? [],
-    json_can_submit: groups?.rolePermissions.canSubmit ?? [],
-    modern_access_control: assessment.allowAccess == null,
-    allowAccess,
-    zones,
-    alternativePools,
-    groupRoles,
     grade_rate_minutes: assessment.gradeRateMinutes,
-    // Needed when deleting unused alternative pools
-    lastAlternativePoolNumber: alternativePoolNumber,
-    share_source_publicly: assessment.shareSourcePublicly,
     show_question_titles: assessment.showQuestionTitles ?? assessment.type === 'Homework',
   };
 }
@@ -582,34 +588,67 @@ export async function sync(
   });
 }
 
-export async function syncAssessmentStructure({
+export async function syncAssessmentEdit({
   courseId,
   assessmentId,
+  courseInstanceId,
   tid,
   assessment,
   questionIds,
   displayTimezone,
+  settingsChanged,
+  syncStructure,
+  syncTools,
+  syncOrder,
+  setId,
+  moduleId,
 }: {
   courseId: string;
   assessmentId: string;
+  courseInstanceId: string;
   tid: string;
   assessment: AssessmentInfoFile;
   questionIds: Record<string, string>;
   displayTimezone: string;
+  settingsChanged: boolean;
+  syncStructure: boolean;
+  syncTools: boolean;
+  syncOrder: boolean;
+  setId: string | null;
+  moduleId: string | null;
 }) {
-  const params = getParamsForAssessment(assessment, questionIds, displayTimezone);
-  if (!params) throw new Error('Cannot sync the structure of an invalid assessment');
-  await sqldb.executeRow(sql.update_assessment_structure_metadata, {
-    assessment_id: assessmentId,
-    title: params.title,
-    warnings: infofile.stringifyWarnings(assessment),
-  });
-  await sqldb.execute(sql.sync_assessment_structure, {
-    assessment_id: assessmentId,
-    course_id: courseId,
-    params: JSON.stringify(params),
-  });
-  await syncAssessmentTools({ [tid]: assessment }, { [tid]: assessmentId });
+  if (!assessment.data || infofile.hasErrors(assessment)) {
+    throw new Error('Cannot sync an invalid assessment');
+  }
+  const warnings = infofile.stringifyWarnings(assessment);
+  if (settingsChanged) {
+    await sqldb.executeRow(sql.update_assessment_settings, {
+      assessment_id: assessmentId,
+      settings: JSON.stringify(getAssessmentSettingsParams(assessment.data)),
+      set_id: setId,
+      module_id: moduleId,
+      warnings,
+    });
+  } else {
+    await sqldb.executeRow(sql.update_assessment_structure_metadata, {
+      assessment_id: assessmentId,
+      title: assessment.data.title,
+      warnings,
+    });
+  }
+  if (syncStructure) {
+    const params = getParamsForAssessment(assessment, questionIds, displayTimezone);
+    if (!params) throw new Error('Cannot sync the structure of an invalid assessment');
+    await sqldb.execute(sql.sync_assessment_structure, {
+      assessment_id: assessmentId,
+      course_id: courseId,
+      params: JSON.stringify(params),
+    });
+  }
+  if (syncTools) await syncAssessmentTools({ [tid]: assessment }, { [tid]: assessmentId });
+  if (syncOrder) {
+    await sqldb.execute(sql.sync_assessment_order, { course_instance_id: courseInstanceId });
+  }
 }
 
 async function syncAssessmentTools(
