@@ -145,18 +145,29 @@ test.describe('Adding a question from preview', () => {
         questionId: question.id,
       }),
     );
-    await page.getByRole('button', { name: 'Add to assessments', exact: true }).click();
+    const addButton = page.getByRole('button', { name: 'Add to assessments', exact: true });
+    await addButton.click();
 
     const dialog = page.getByRole('dialog', { name: 'Add question to assessments' });
     await expect(dialog.getByLabel('Course instance')).toHaveValue(courseInstance.id);
+    await expect(dialog.getByText('1 selected question', { exact: true })).toHaveCount(0);
+    await expect(dialog.getByText('Add two numbers', { exact: true })).toHaveCount(0);
+    await expect(dialog.getByText('addNumbers', { exact: true })).toHaveCount(0);
     await expandAssessmentGroups(dialog);
-    await dialog.getByRole('checkbox', { name: `HW${assessmentNumber}` }).check();
+    const assessmentCheckbox = dialog.getByRole('checkbox', { name: `HW${assessmentNumber}` });
+    await expect(assessmentCheckbox).toBeVisible();
+    await expect(assessmentCheckbox).not.toHaveAccessibleName(/\bAlready added\b/);
+    await assessmentCheckbox.check();
     await dialog.getByRole('button', { name: 'Add to 1 assessment' }).click();
 
     await expect(dialog).toBeHidden();
     await expect(page.getByText('Added question to 1 assessment.', { exact: true })).toBeVisible();
     const assessment = await readInfoAssessment(testCoursePath, assessmentTid);
     expect(assessment.zones[1].questions).toEqual([{ id: 'addNumbers', autoPoints: 1 }]);
+
+    await addButton.click();
+    await expandAssessmentGroups(dialog);
+    await expect(assessmentCheckbox).toHaveAccessibleName(/\bAlready added\b/);
   });
 
   test('offers the picker on the course preview to editors only', async ({
@@ -329,6 +340,7 @@ test.describe('Bulk question table actions', () => {
     const addModal = page.getByRole('dialog', { name: 'Add selected questions to assessments' });
     await expect(addModal).toBeVisible();
     await expect(addModal.getByLabel('Course instance')).toHaveValue(courseInstance.id);
+    await expect(addModal.getByText('2 selected questions', { exact: true })).toBeVisible();
     await expandAssessmentGroups(addModal);
     await addModal.getByRole('checkbox', { name: assessmentLabel }).check();
     await addModal.getByRole('button', { name: 'Add to 1 assessment' }).click();

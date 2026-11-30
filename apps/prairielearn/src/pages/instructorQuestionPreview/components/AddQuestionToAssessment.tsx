@@ -55,6 +55,7 @@ export function AddQuestionToAssessment({
             mode="add"
             show={show}
             selectedQuestions={[question]}
+            showSelectedQuestions={false}
             courseInstances={courseInstances}
             currentCourseInstanceId={courseInstanceId}
             urlPrefix={urlPrefix}

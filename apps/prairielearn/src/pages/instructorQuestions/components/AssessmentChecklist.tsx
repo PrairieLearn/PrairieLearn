@@ -20,6 +20,7 @@ export function AssessmentChecklist({
   selectedAssessmentIds,
   onToggle,
   emptyMessage,
+  showAlreadyAdded,
 }: {
   idPrefix: string;
   assessments: AssessmentChecklistItem[];
@@ -27,6 +28,7 @@ export function AssessmentChecklist({
   selectedAssessmentIds: Set<string>;
   onToggle: (assessmentId: string) => void;
   emptyMessage: string;
+  showAlreadyAdded: boolean;
 }) {
   // Group assessments by set, preserving the query order (already sorted by set
   // number, then assessment order).
@@ -78,6 +80,12 @@ export function AssessmentChecklist({
                         {assessment.label}
                       </span>
                       {assessment.title ? ` ${assessment.title}` : ''}
+                      {showAlreadyAdded && assessment.allQuestionsPresent && (
+                        <>
+                          {' '}
+                          <span className="ms-2 small text-body-secondary">Already added</span>
+                        </>
+                      )}
                     </label>
                   </div>
                 );

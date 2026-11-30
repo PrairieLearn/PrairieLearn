@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button, Modal } from 'react-bootstrap';
 
@@ -76,6 +76,7 @@ export function AssessmentMembershipModal({
   show,
   onHide,
   selectedQuestions,
+  showSelectedQuestions = true,
   courseInstances,
   currentCourseInstanceId,
   urlPrefix,
@@ -86,18 +87,18 @@ export function AssessmentMembershipModal({
   show: boolean;
   onHide: () => void;
   selectedQuestions: SelectedQuestion[];
+  showSelectedQuestions?: boolean;
   courseInstances: PublicCourseInstance[];
   currentCourseInstanceId?: string;
   urlPrefix: string;
   clearSelection?: () => void;
   onActionSuccess: (message: string) => void;
 }) {
-  const config =
-    mode === 'add' && selectedQuestions.length === 1
-      ? ADD_SINGLE_QUESTION_CONFIG
-      : MODE_CONFIG[mode];
+  const isAddingSingleQuestion = mode === 'add' && selectedQuestions.length === 1;
+  const config = isAddingSingleQuestion ? ADD_SINGLE_QUESTION_CONFIG : MODE_CONFIG[mode];
   const questionIds = selectedQuestions.map((question) => question.id);
   const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const invalidateQuestionsList = useInvalidateQuestionsList();
   const initialCourseInstanceId =
     courseInstances.find((instance) => instance.id === currentCourseInstanceId)?.id ??
@@ -142,7 +143,10 @@ export function AssessmentMembershipModal({
   const mutation = useMutation({
     ...mutationOptions,
     onSuccess: async ({ results, affectedAssessmentCount }) => {
-      await invalidateQuestionsList();
+      await Promise.all([
+        invalidateQuestionsList(),
+        queryClient.invalidateQueries(trpc.questions.listAssessments.queryFilter()),
+      ]);
       const parts: string[] = [];
       if (affectedAssessmentCount === 0) {
         parts.push(config.noChangeMessage);
@@ -211,10 +215,11 @@ export function AssessmentMembershipModal({
           isLoading={assessmentsQuery.isLoading}
           selectedAssessmentIds={selectedAssessmentIds}
           emptyMessage={config.emptyMessage}
+          showAlreadyAdded={isAddingSingleQuestion}
           onToggle={toggleAssessment}
         />
 
-        <SelectedQuestionList questions={selectedQuestions} />
+        {showSelectedQuestions && <SelectedQuestionList questions={selectedQuestions} />}
         <BulkQuestionErrorAlert error={appError} urlPrefix={urlPrefix} />
       </Modal.Body>
       <Modal.Footer>
