@@ -33,6 +33,11 @@ import { syncQuestionTags } from './fromDisk/tags.js';
 import { syncTopics } from './fromDisk/topics.js';
 import { type InfoFile } from './infofile.js';
 import {
+  type QuestionAssessmentChange,
+  isPrivateQuestion,
+  questionAssessmentFields,
+} from './questionAssessmentSync.js';
+import {
   type QuestionRenameScope,
   getQuestionRenameScope,
   verifyQuestionRename,
@@ -62,9 +67,17 @@ const deprecatedSettingPaths = [
   'externalGradingOptions.enabled',
 ] as const;
 
-function fieldsOutsideQuestionSettings(data: Record<string, unknown>) {
+function fieldsOutsideQuestionSettings(
+  data: Record<string, unknown>,
+  includeAssessmentFields: boolean,
+) {
   return {
-    fields: omit(data, questionSettingsFields),
+    fields: omit(
+      data,
+      includeAssessmentFields
+        ? [...questionSettingsFields, ...questionAssessmentFields]
+        : questionSettingsFields,
+    ),
     // Compare authored values so parsing defaults cannot hide deprecated-field edits.
     deprecatedSettings: deprecatedSettingPaths.map((field) => get(data, field)),
   };
@@ -96,6 +109,7 @@ export type QuestionSyncChange =
       qid: string;
       info: InfoFile<QuestionJson>;
       catalogs: QuestionCatalogSync | null;
+      assessmentChange?: QuestionAssessmentChange;
     }
   | {
       kind: 'metadata';
@@ -114,6 +128,7 @@ export async function getQuestionSyncPlan({
   editedPaths = [],
   renameScope,
   newQuestion,
+  questionAssessmentEdit,
 }: {
   course: Course;
   oldHash: string | null;
@@ -121,6 +136,7 @@ export async function getQuestionSyncPlan({
   editedPaths?: string[];
   renameScope?: QuestionRenameScope | null;
   newQuestion?: { qid: string; uuid: string };
+  questionAssessmentEdit?: string;
 }): Promise<QuestionSyncChange[] | null> {
   if (!oldHash) return null;
   const institution = await selectInstitutionForCourse({ course_id: course.id });
@@ -269,11 +285,14 @@ export async function getQuestionSyncPlan({
           return null;
         }
         // Even unapplied preferences in the failed file can leave errors on assessments.
-        // Use full sync until those assessments can be revalidated selectively.
+        // Keep recovery in full sync when assessments may need updated diagnostics or points.
         if (
           question.preferences_schema != null ||
           info.data?.preferences != null ||
-          parsed.data.preferences != null
+          parsed.data.preferences != null ||
+          (info.data &&
+            info.errors.length === 0 &&
+            info.data.gradingMethod !== question.grading_method)
         ) {
           return null;
         }
@@ -337,18 +356,57 @@ export async function getQuestionSyncPlan({
         topic: newTopic,
         ...newRemainingFields
       } = loaded.data;
+      const includeAssessmentFields = questionAssessmentEdit === absolutePath;
+      const gradingEdited =
+        includeAssessmentFields &&
+        !isDeepStrictEqual(oldRemainingFields.gradingMethod, newRemainingFields.gradingMethod);
+      const preferencesEdited =
+        includeAssessmentFields &&
+        !isDeepStrictEqual(oldRemainingFields.preferences, newRemainingFields.preferences);
+      let assessmentChange: QuestionAssessmentChange | undefined;
+      if (gradingEdited || preferencesEdited) {
+        const oldQuestion = QuestionJsonSchema.safeParse(parsed.data);
+        if (
+          !oldQuestion.success ||
+          oldQuestion.data.gradingMethod !== question.grading_method ||
+          !isDeepStrictEqual(oldQuestion.data.preferences ?? null, question.preferences_schema) ||
+          (gradingEdited &&
+            (oldQuestion.data.gradingMethod === 'External' ||
+              validated.data.gradingMethod === 'External')) ||
+          !(await isPrivateQuestion(question))
+        ) {
+          return null;
+        }
+        const gradingMethodChanged = validated.data.gradingMethod !== question.grading_method;
+        const preferencesChanged = !isDeepStrictEqual(
+          validated.data.preferences ?? null,
+          question.preferences_schema,
+        );
+        if (gradingMethodChanged || preferencesChanged) {
+          assessmentChange = {
+            questionId: question.id,
+            qid: question.qid,
+            gradingMethodChanged,
+            preferencesChanged,
+            preferences: validated.data.preferences,
+          };
+        }
+      }
       if (
         !isDeepStrictEqual(
-          fieldsOutsideQuestionSettings(oldRemainingFields),
-          fieldsOutsideQuestionSettings(newRemainingFields),
+          fieldsOutsideQuestionSettings(oldRemainingFields, includeAssessmentFields),
+          fieldsOutsideQuestionSettings(newRemainingFields, includeAssessmentFields),
         )
       ) {
         return null;
       }
-      const settingsChanged = !isDeepStrictEqual(
-        pick(oldRemainingFields, questionSettingsFields),
-        pick(newRemainingFields, questionSettingsFields),
-      );
+      const settingsChanged =
+        gradingEdited ||
+        preferencesEdited ||
+        !isDeepStrictEqual(
+          pick(oldRemainingFields, questionSettingsFields),
+          pick(newRemainingFields, questionSettingsFields),
+        );
       const tagsChanged = !isDeepStrictEqual(oldTags, newTags);
       const topicChanged = oldTopic !== newTopic;
       let catalogs: QuestionCatalogSync | null = null;
@@ -372,7 +430,13 @@ export async function getQuestionSyncPlan({
         ) {
           return null;
         }
-        plan.set(question.qid, { kind: 'settings', qid: question.qid, info, catalogs });
+        plan.set(question.qid, {
+          kind: 'settings',
+          qid: question.qid,
+          info,
+          catalogs,
+          assessmentChange,
+        });
       } else if (catalogs) {
         plan.set(question.qid, {
           kind: 'metadata',
