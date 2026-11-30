@@ -517,6 +517,11 @@ input.form-check-input:disabled {
   z-index: 3;
 }
 
+/* A thicker line between top-level groups in the rubric editor. */
+.table > tbody > tr.rubric-block-end > * {
+  border-bottom-width: 2px;
+}
+
 /* The bottom bar's top border closes the table, so the last row doesn't draw a second line. */
 .rubric-editor-table > tbody > tr:last-child > * {
   border-bottom-width: 0;
