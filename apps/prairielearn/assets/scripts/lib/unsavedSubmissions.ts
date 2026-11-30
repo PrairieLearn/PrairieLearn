@@ -23,7 +23,7 @@ export function initializeUnsavedSubmissions(
 
   const readSnapshot = async () => {
     const captured = getQuestionFormData(form);
-    if (!isQuestionFormDirty(form, captured)) return null;
+    if (!isQuestionFormDirty(form, captured) && lastCaptureGeneration === undefined) return null;
     const formData: Record<string, string | string[]> = Object.fromEntries(
       Array.from(new Set(captured.keys()))
         .sort()
