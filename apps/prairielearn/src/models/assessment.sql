@@ -401,6 +401,7 @@ FROM
 
 -- BLOCK select_assessment_paths_with_sync_errors
 SELECT
+  a.id AS assessment_id,
   ci.short_name AS course_instance_short_name,
   a.tid AS assessment_directory
 FROM
@@ -413,3 +414,19 @@ WHERE
   AND a.tid IS NOT NULL
   AND ci.short_name IS NOT NULL
   AND NULLIF(a.sync_errors, '') IS NOT NULL;
+
+-- BLOCK has_other_errored_assessments
+SELECT
+  EXISTS (
+    SELECT
+      1
+    FROM
+      assessments AS a
+      JOIN course_instances AS ci ON ci.id = a.course_instance_id
+    WHERE
+      ci.course_id = $course_id
+      AND ci.deleted_at IS NULL
+      AND a.deleted_at IS NULL
+      AND NULLIF(a.sync_errors, '') IS NOT NULL
+      AND NOT (a.id = ANY ($assessment_ids::bigint[]))
+  );
