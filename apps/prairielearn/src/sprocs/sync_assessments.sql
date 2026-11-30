@@ -326,43 +326,8 @@ BEGIN
         );
     END LOOP;
 
-    -- Now that all assessments have numbers, make a second pass over them to
-    -- assign every assessment an order_by attribute. This computes the natural
-    -- ordering over all assessments.
-    -- Source: http://www.rhodiumtoad.org.uk/junk/naturalsort.sql
-    UPDATE assessments AS a
-    SET order_by = assessments_with_ordinality.order_by
-    FROM (
-        SELECT
-            tid,
-            row_number() OVER (
-                ORDER BY (
-                    SELECT
-                        string_agg(
-                            convert_to(
-                                coalesce(
-                                    r[2],
-                                    length(length(r[1])::text) || length(r[1])::text || r[1]
-                                ),
-                                'SQL_ASCII'
-                            ),
-                            '\x00'
-                        )
-                    FROM
-                        regexp_matches(number, '0*([0-9]+)|([^0-9]+)', 'g') r
-                ) ASC,
-                -- In case two assessments have the same number, fall back to
-                -- ordering by the ID to ensure a stable sort.
-                id ASC
-            ) AS order_by
-        FROM assessments
-        WHERE
-            course_instance_id = syncing_course_instance_id
-            AND deleted_at IS NULL
-    ) AS assessments_with_ordinality
-    WHERE
-        a.tid = assessments_with_ordinality.tid
-        AND a.course_instance_id = syncing_course_instance_id;
+    -- Ordering depends on the final set of numbers in the instance.
+    PERFORM sync_assessment_order(syncing_course_instance_id);
 
     -- Second pass: add errors and warnings where needed
     -- Also add an assessment_set_id if we don't have one yet, to
