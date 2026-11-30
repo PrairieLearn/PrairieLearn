@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { type ReactNode, Suspense, lazy, useState } from 'react';
+import { Fragment, type ReactNode, Suspense, lazy, useState } from 'react';
 import { Alert, Button, Modal, Spinner } from 'react-bootstrap';
 
 import type { RequestChangesResult } from '@prairielearn/course-agent-types';
@@ -12,6 +12,7 @@ import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
 import type { ReviewDiffFile } from '../../lib/course-agent/review-diff.js';
 
 import { AutoApproveModal } from './AutoApproveModal.js';
+import { AutoApproved } from './ToolCalls.js';
 
 // The diff renderer and its syntax highlighter are only needed once the review is opened.
 const LazyReviewDiff = lazy(() =>
@@ -130,34 +131,43 @@ export function RequestChangesCard({
       render={{ UNKNOWN: ({ message }) => message }}
     />
   );
-  if (data?.status !== 'unavailable' && data?.kind === 'data_access') {
-    const approved = data.status === 'decided' && data.result.decision === 'approved';
+  if (data?.status === 'decided' && data.kind === 'data_access') {
+    const approved = data.result.decision === 'approved';
     return (
       <div className="course-agent-review border rounded-3">
         <div className="d-flex align-items-center gap-2">
-          <i className="bi bi-file-earmark-spreadsheet text-body-secondary" aria-hidden="true" />
-          <span className="text-break">Read {data.dataset}</span>
-          {data.status === 'decided' && (
-            <span className="small text-body-secondary ms-auto flex-shrink-0" role="status">
-              <i
-                className={clsx('bi me-1', approved ? 'bi-check-lg' : 'bi-x-lg')}
-                aria-hidden="true"
-              />
-              {approved ? 'Approved' : 'Denied'}
-            </span>
-          )}
-        </div>
-        {data.status === 'pending' && (
-          <div className="mt-2">
-            <DecisionButtons
-              disabled={decision.isPending}
-              canApprove
-              onDecision={decide}
-              onApproveAlways={() => setConfirmingAlways(true)}
+          <i className="bi bi-table text-body-secondary" aria-hidden="true" />
+          <span className="text-break">Access to {formatDatasets(data.datasets)}</span>
+          <span className="small text-body-secondary ms-auto flex-shrink-0" role="status">
+            <i
+              className={clsx('bi me-1', approved ? 'bi-check-lg' : 'bi-x-lg')}
+              aria-hidden="true"
             />
-          </div>
-        )}
+            {approved ? 'Approved' : 'Denied'}
+          </span>
+        </div>
         {resumeNotice}
+        {failureAlert}
+      </div>
+    );
+  }
+  if (data?.status === 'pending' && data.kind === 'data_access') {
+    return (
+      <div className="course-agent-review border rounded-3">
+        <div className="d-flex align-items-baseline gap-2">
+          <i className="bi bi-table text-body-secondary" aria-hidden="true" />
+          <span className="text-break">
+            The agent would like to access <DatasetNames datasets={data.datasets} />
+          </span>
+        </div>
+        <div className="mt-2">
+          <DecisionButtons
+            disabled={decision.isPending}
+            canApprove
+            onDecision={decide}
+            onApproveAlways={() => setConfirmingAlways(true)}
+          />
+        </div>
         {autoApproveModal}
         {failureAlert}
       </div>
@@ -183,7 +193,7 @@ export function RequestChangesCard({
         </p>
       )}
       {data?.status === 'unavailable' && (
-        <p className="small text-muted mt-2 mb-0">This review is no longer available.</p>
+        <p className="small text-muted mt-2 mb-0">{UNAVAILABLE}</p>
       )}
       {resumeNotice}
       {/* A diff can fail transiently, for example while the course is locked by another save. */}
@@ -448,4 +458,70 @@ function ReviewResult({ result }: { result: RequestChangesResult }) {
       )}
     </div>
   );
+}
+
+const UNAVAILABLE = 'This review is no longer available.';
+
+/** A chat part for a review that can no longer be read, such as one saved before reviews had kinds. */
+export function UnavailableReview() {
+  return (
+    <div className="course-agent-review border rounded-3">
+      <p className="small text-muted mb-0">{UNAVAILABLE}</p>
+    </div>
+  );
+}
+
+/** A data access request PrairieLearn approved for the instructor; it names the datasets. */
+export function AutoApprovedAccess({
+  conversationId,
+  reviewId,
+}: {
+  conversationId: string;
+  reviewId: string;
+}) {
+  const trpc = useTRPC();
+  const review = useQuery({
+    ...trpc.courseAgent.getReview.queryOptions({ conversationId, reviewId }),
+    retry: false,
+  });
+  const datasets =
+    review.data?.status === 'decided' && review.data.kind === 'data_access'
+      ? review.data.datasets
+      : null;
+  return (
+    <AutoApproved
+      label={
+        datasets ? `Auto-approved access to ${formatDatasets(datasets)}` : 'Auto-approved access'
+      }
+    />
+  );
+}
+
+/** A dataset's name as the instructor reads it, such as "Course instances". */
+function datasetLabel(name: string) {
+  const words = name.replaceAll('_', ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function datasetParts(datasets: string[]) {
+  return new Intl.ListFormat('en', { type: 'conjunction' }).formatToParts(
+    datasets.map(datasetLabel),
+  );
+}
+
+/** Dataset names joined as a sentence would, such as "Questions, Assessments, and Submissions". */
+function formatDatasets(datasets: string[]) {
+  return datasetParts(datasets)
+    .map((part) => part.value)
+    .join('');
+}
+
+function DatasetNames({ datasets }: { datasets: string[] }) {
+  return datasetParts(datasets).map((part, index) => (
+    // The parts are fixed for a given list, so their positions are stable keys.
+    // oxlint-disable-next-line react/no-array-index-key
+    <Fragment key={index}>
+      {part.type === 'element' ? <strong>{part.value}</strong> : part.value}
+    </Fragment>
+  ));
 }

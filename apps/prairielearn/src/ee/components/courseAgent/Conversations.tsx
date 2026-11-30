@@ -57,7 +57,7 @@ import { ChatCodeBlock } from './ChatDiff.js';
 import { ConversationStats } from './ConversationStats.js';
 import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
-import { RequestChangesCard } from './RequestChangesCard.js';
+import { AutoApprovedAccess, RequestChangesCard, UnavailableReview } from './RequestChangesCard.js';
 import { AutoApproved, ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
@@ -1082,7 +1082,15 @@ function Message({
   const renderCard = (card: Card) =>
     card.kind === 'review' ? (
       card.review.autoApproved ? (
-        <AutoApproved key={`review-${card.review.reviewId}`} label="Auto-approved changes" />
+        card.review.kind === 'data_access' ? (
+          <AutoApprovedAccess
+            key={`review-${card.review.reviewId}`}
+            conversationId={conversationId}
+            reviewId={card.review.reviewId}
+          />
+        ) : (
+          <AutoApproved key={`review-${card.review.reviewId}`} label="Auto-approved changes" />
+        )
       ) : (
         // One key per review, so the card keeps its state when the marker arrives.
         <RequestChangesCard
@@ -1136,10 +1144,9 @@ function Message({
     } else if (isReloadPart(part)) {
       rendered.push(<ReloadCard key={key} />);
     } else if (part.type === 'data-review') {
-      const review = ReviewPartSchema.parse(part.data);
-      if (review.autoApproved && review.kind === 'data_access') {
-        // The read was made where the agent asked for it, so its line stays in place.
-        rendered.push(<AutoApproved key={key} label={`Auto-approved read of ${review.dataset}`} />);
+      const review = ReviewPartSchema.safeParse(part.data).data;
+      if (!review) {
+        rendered.push(<UnavailableReview key={key} />);
       } else if (review.autoApproved || review.reviewId !== hiddenReviewId) {
         // An auto-approved review waits for no decision, so its line shows while the review loads.
         cards.push({ kind: 'review', review });
