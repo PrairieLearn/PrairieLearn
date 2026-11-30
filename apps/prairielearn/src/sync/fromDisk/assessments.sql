@@ -210,6 +210,30 @@ SET
   advance_score_perc = ($settings::jsonb ->> 'advance_score_perc')::double precision,
   assessment_set_id = COALESCE($set_id, a.assessment_set_id),
   assessment_module_id = COALESCE($module_id, a.assessment_module_id),
+  config = CASE
+    WHEN $recovery_metadata::jsonb IS NULL THEN a.config
+    ELSE NULL
+  END,
+  json_comment = CASE
+    WHEN $recovery_metadata::jsonb IS NULL THEN a.json_comment
+    ELSE $recovery_metadata::jsonb -> 'comment'
+  END,
+  json_can_view = CASE
+    WHEN $recovery_metadata::jsonb IS NULL THEN a.json_can_view
+    ELSE ARRAY[]::text[]
+  END,
+  json_can_submit = CASE
+    WHEN $recovery_metadata::jsonb IS NULL THEN a.json_can_submit
+    ELSE ARRAY[]::text[]
+  END,
+  modern_access_control = CASE
+    WHEN $recovery_metadata::jsonb IS NULL THEN a.modern_access_control
+    ELSE TRUE
+  END,
+  sync_errors = CASE
+    WHEN $recovery_metadata::jsonb IS NULL THEN a.sync_errors
+    ELSE NULL
+  END,
   sync_warnings = $warnings
 WHERE
   a.id = $assessment_id

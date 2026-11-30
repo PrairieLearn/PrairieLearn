@@ -428,6 +428,7 @@ FROM
 
 -- BLOCK select_assessment_paths_with_sync_errors
 SELECT
+  a.id AS assessment_id,
   ci.short_name AS course_instance_short_name,
   a.short_name AS assessment_short_name,
   a.sync_errors
