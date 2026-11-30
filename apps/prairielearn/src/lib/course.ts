@@ -9,6 +9,7 @@ import * as sqldb from '@prairielearn/postgres';
 import { assertNever } from '@prairielearn/utils';
 import { IdSchema } from '@prairielearn/zod';
 
+import { syncAssessmentTitle } from '../models/assessment.js';
 import {
   getCourseCommitHash,
   getLockNameForCoursePath,
@@ -17,6 +18,7 @@ import {
 } from '../models/course.js';
 import { syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
+import { type AssessmentTitleEdit, planAssessmentTitleSync } from '../sync/assessmentTitle.js';
 import * as courseDB from '../sync/course-db.js';
 import * as infofile from '../sync/infofile.js';
 import {
@@ -81,6 +83,7 @@ export async function syncCourseFromDisk({
   job,
   preparedCourseData,
   editedPaths = [],
+  assessmentTitleEdit,
   forceFull = false,
   fromWorkingTree = false,
 }: {
@@ -90,6 +93,7 @@ export async function syncCourseFromDisk({
   job: ServerJob;
   preparedCourseData?: PreparedCourseData;
   editedPaths?: string[];
+  assessmentTitleEdit?: AssessmentTitleEdit;
   forceFull?: boolean;
   fromWorkingTree?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
@@ -119,90 +123,119 @@ export async function syncCourseFromDisk({
       `Sync fingerprint changed (${changedKeys.join(', ')}); reprocessing all course metadata`,
     );
   }
-  const questionChanges =
-    !fromWorkingTree &&
-    fingerprint &&
-    !forceFull &&
-    !previousState?.incomplete &&
-    changedKeys.length === 0
-      ? await withSyncFeatures(() =>
-          getQuestionSyncPlan({
+  const partial = await withSyncFeatures(
+    async (): Promise<{
+      status: 'complete';
+      hadJsonErrors: boolean;
+    } | null> => {
+      const canPlanPartialSync =
+        !fromWorkingTree &&
+        fingerprint &&
+        !forceFull &&
+        !previousState?.incomplete &&
+        changedKeys.length === 0;
+      if (canPlanPartialSync && startGitHash && expectedRevision && assessmentTitleEdit) {
+        const change = await planAssessmentTitleSync({
+          course,
+          oldHash: startGitHash,
+          newHash: endGitHash,
+          edit: assessmentTitleEdit,
+          editedPaths,
+        });
+        if (change) {
+          job.info('Syncing assessment title');
+          await sqldb.runInTransactionAsync(async () => {
+            await syncAssessmentTitle({
+              course_id: course.id,
+              assessment_id: change.assessmentId,
+              title: change.title,
+            });
+            await publishCourseSyncState(course.id, endGitHash, fingerprint);
+          });
+          return { status: 'complete', hadJsonErrors: false };
+        }
+      }
+      const questionChanges = canPlanPartialSync
+        ? await getQuestionSyncPlan({
             course,
             oldHash: startGitHash,
             newHash: endGitHash,
             editedPaths,
-          }),
-        )
-      : null;
-
-  if (questionChanges !== null) {
-    const qids = questionChanges.map((change) => change.qid);
-    job.info(`Syncing question changes: ${qids.join(', ') || 'no changes'}`);
-    const prepared =
-      config.chunksGenerator && qids.length > 0
-        ? await chunks.prepareQuestionContentChunks({
-            coursePath: course.path,
-            courseId: course.id,
-            qids,
-            commitHash: endGitHash,
-            replacedQids: questionChanges.map((change) =>
-              change.kind === 'rename' ? change.oldQid : change.qid,
-            ),
           })
-        : undefined;
-    await sqldb.runInTransactionAsync(async () => {
-      await syncNewQuestions(
-        course,
-        questionChanges.filter((change) => change.kind === 'create'),
-      );
-      for (const change of questionChanges) {
-        switch (change.kind) {
-          case 'content':
-          case 'create':
-            break;
-          case 'title':
-            await syncQuestionTitle({
-              course_id: course.id,
-              qid: change.qid,
-              title: change.title,
-            });
-            break;
-          case 'recover':
-          case 'settings':
-            job.info(`Reprocessing question metadata: ${change.qid}`);
-            await syncQuestionInfo(course, change);
-            for (const error of change.info.errors) job.error(error);
-            for (const warning of change.info.warnings) job.warn(warning);
-            break;
-          case 'rename':
-            await syncQuestionQid({
-              course_id: course.id,
-              old_qid: change.oldQid,
-              qid: change.qid,
-              title: change.title,
-            });
-            break;
-          case 'metadata':
-            await syncQuestionMetadata(course, change);
-            break;
-          default:
-            assertNever(change);
-        }
+        : null;
+
+      if (questionChanges !== null) {
+        const qids = questionChanges.map((change) => change.qid);
+        job.info(`Syncing question changes: ${qids.join(', ') || 'no changes'}`);
+        const prepared =
+          config.chunksGenerator && qids.length > 0
+            ? await chunks.prepareQuestionContentChunks({
+                coursePath: course.path,
+                courseId: course.id,
+                qids,
+                commitHash: endGitHash,
+                replacedQids: questionChanges.map((change) =>
+                  change.kind === 'rename' ? change.oldQid : change.qid,
+                ),
+              })
+            : undefined;
+        await sqldb.runInTransactionAsync(async () => {
+          await syncNewQuestions(
+            course,
+            questionChanges.filter((change) => change.kind === 'create'),
+          );
+          for (const change of questionChanges) {
+            switch (change.kind) {
+              case 'content':
+              case 'create':
+                break;
+              case 'title':
+                await syncQuestionTitle({
+                  course_id: course.id,
+                  qid: change.qid,
+                  title: change.title,
+                });
+                break;
+              case 'recover':
+              case 'settings':
+                job.info(`Reprocessing question metadata: ${change.qid}`);
+                await syncQuestionInfo(course, change);
+                for (const error of change.info.errors) job.error(error);
+                for (const warning of change.info.warnings) job.warn(warning);
+                break;
+              case 'rename':
+                await syncQuestionQid({
+                  course_id: course.id,
+                  old_qid: change.oldQid,
+                  qid: change.qid,
+                  title: change.title,
+                });
+                break;
+              case 'metadata':
+                await syncQuestionMetadata(course, change);
+                break;
+              default:
+                assertNever(change);
+            }
+          }
+          if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
+          await publishCourseSyncState(course.id, endGitHash, fingerprint);
+        });
+        if (prepared) chunks.logChunkChangesToJob(prepared.changes, job);
+        if (config.devMode) flushElementCache();
+        return {
+          status: 'complete',
+          hadJsonErrors: questionChanges.some(
+            (change) =>
+              (change.kind === 'recover' || change.kind === 'settings') &&
+              infofile.hasErrors(change.info),
+          ),
+        };
       }
-      if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
-      await publishCourseSyncState(course.id, endGitHash, fingerprint);
-    });
-    if (prepared) chunks.logChunkChangesToJob(prepared.changes, job);
-    if (config.devMode) flushElementCache();
-    return {
-      status: 'complete',
-      hadJsonErrors: questionChanges.some(
-        (change) =>
-          (change.kind === 'recover' || change.kind === 'settings') &&
-          infofile.hasErrors(change.info),
-      ),
-    };
-  }
+      return null;
+    },
+  );
+  if (partial) return partial;
 
   job.info('Using full course sync');
   const data =
