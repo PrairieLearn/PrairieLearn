@@ -201,11 +201,16 @@ export function openRubricEditor() {
   });
 }
 
-function formatPoints(points: number, usePercentage: boolean, maxRubricPoints: number) {
+/** "+2" or "-0.5", or a percentage of the rubric's points. */
+function formatSignedPoints(points: number, usePercentage: boolean, maxRubricPoints: number) {
   const displayed = usePercentage
     ? Math.round((points * 10000) / maxRubricPoints) / 100
     : Math.round(points * 100) / 100;
-  return `[${points >= 0 ? '+' : ''}${displayed}${usePercentage ? '%' : ''}]`;
+  return `${points >= 0 ? '+' : ''}${displayed}${usePercentage ? '%' : ''}`;
+}
+
+function formatPoints(points: number, usePercentage: boolean, maxRubricPoints: number) {
+  return `[${formatSignedPoints(points, usePercentage, maxRubricPoints)}]`;
 }
 
 function RubricTree({ nodes, ...props }: RubricTreeProps & { nodes: RubricTreeNode[] }) {
@@ -228,6 +233,7 @@ function RubricTree({ nodes, ...props }: RubricTreeProps & { nodes: RubricTreeNo
       <RubricGroup
         key={node.item.id}
         node={node}
+        isTopLevel={parent == null}
         collapsed={collapsedGroupIds.has(node.item.id)}
         renderNode={renderNode}
         onToggleCollapsed={() => toggleCollapsed(node.item.id)}
@@ -254,6 +260,7 @@ function RubricTree({ nodes, ...props }: RubricTreeProps & { nodes: RubricTreeNo
 
 function RubricGroup({
   node,
+  isTopLevel,
   collapsed,
   onToggleCollapsed,
   renderNode,
@@ -263,6 +270,7 @@ function RubricGroup({
   context,
 }: RubricTreeProps & {
   node: RubricTreeNode;
+  isTopLevel: boolean;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   renderNode: (
@@ -281,11 +289,13 @@ function RubricGroup({
   const childrenId = `rubric-group-${context}-${item.id}`;
 
   return (
-    <div className="pb-1" data-testid="rubric-group">
+    // Top-level groups get extra space above them, to set them apart.
+    <div className={clsx('pb-1', isTopLevel && 'mt-2')} data-testid="rubric-group">
       <button
         type="button"
-        // Same size and padding as item rows, so group and item text line up.
-        className="btn w-100 d-flex align-items-start gap-2 text-start px-1 py-0 border-0"
+        // Same text size as item rows, so group and item text line up, and
+        // shaded like group headers in the rubric editor.
+        className="btn w-100 d-flex align-items-start gap-2 text-start px-1 py-1 border-0 rounded bg-body-tertiary"
         aria-expanded={!collapsed}
         aria-controls={childrenId}
         onClick={onToggleCollapsed}
@@ -317,13 +327,15 @@ function RubricGroup({
           )}
         </span>
         {selectedLeaves.length > 0 && (
+          // A labeled total in a pill, so it isn't mistaken for an item's own points.
           <span
-            className={clsx('text-nowrap', `text-${selectedPoints >= 0 ? 'success' : 'danger'}`)}
+            className="badge rounded-pill bg-body border text-body-secondary fw-normal text-nowrap"
+            data-testid="rubric-group-total"
           >
-            {collapsed && (
-              <span className="small text-muted me-1">{selectedLeaves.length} selected</span>
-            )}
-            <strong>{formatPoints(selectedPoints, usePercentage, maxRubricPoints)}</strong>
+            {collapsed ? `${selectedLeaves.length} selected · ` : ''}Total{' '}
+            <strong className={`text-${selectedPoints >= 0 ? 'success' : 'danger'}`}>
+              {formatSignedPoints(selectedPoints, usePercentage, maxRubricPoints)}
+            </strong>
           </span>
         )}
       </button>
