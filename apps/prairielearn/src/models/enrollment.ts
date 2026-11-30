@@ -528,13 +528,11 @@ export async function selectOptionalEnrollmentByUid({
  */
 async function _inviteExistingEnrollment({
   lockedEnrollment,
-  pendingUid,
   authzData,
   requiredRole,
   actionDetail = 'invited',
 }: {
   lockedEnrollment: Enrollment;
-  pendingUid: string;
   authzData: AuthzDataWithEffectiveUser;
   requiredRole: ('Student Data Editor' | 'System')[];
   actionDetail?: 'invited' | 'invited_by_manual_sync';
@@ -546,7 +544,7 @@ async function _inviteExistingEnrollment({
 
   const newEnrollment = await queryRow(
     sql.invite_existing_enrollment,
-    { enrollment_id: lockedEnrollment.id, pending_uid: pendingUid },
+    { enrollment_id: lockedEnrollment.id },
     EnrollmentSchema,
   );
 
@@ -557,7 +555,6 @@ async function _inviteExistingEnrollment({
     rowId: newEnrollment.id,
     oldRow: lockedEnrollment,
     newRow: newEnrollment,
-    subjectUserId: null,
     agentUserId: authzData.user.id,
     agentAuthnUserId: authzData.authn_user.id,
   });
@@ -631,7 +628,6 @@ export async function inviteStudentByUid({
       const lockedEnrollment = await _selectAndLockEnrollment(existingEnrollment.id);
       return await _inviteExistingEnrollment({
         lockedEnrollment,
-        pendingUid: uid,
         authzData,
         requiredRole,
         actionDetail,
@@ -943,16 +939,14 @@ export async function deleteEnrollment({
 }
 
 /**
- * Invites an enrollment by id, given a pending uid.
+ * Invites an existing enrollment by id.
  */
 export async function inviteEnrollment({
   enrollment,
-  pendingUid,
   authzData,
   requiredRole,
 }: {
   enrollment: Enrollment;
-  pendingUid: string;
   authzData: AuthzDataWithEffectiveUser;
   requiredRole: 'Student Data Editor'[];
 }): Promise<Enrollment> {
@@ -961,7 +955,6 @@ export async function inviteEnrollment({
 
     return await _inviteExistingEnrollment({
       lockedEnrollment,
-      pendingUid,
       authzData,
       requiredRole,
     });
