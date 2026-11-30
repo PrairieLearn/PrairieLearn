@@ -94,10 +94,15 @@ type CourseFilesSource =
   | { source: 'local' }
   // `snapshotMs` is null when no snapshot was saved from this clone.
   | { source: 'clone'; cloneMs: number; snapshotMs: number | null }
-  | { source: 'snapshot'; restoreMs: number; fetchMs: number; checkoutMs: number };
+  | {
+      source: 'snapshot';
+      restoreMs: number;
+      refreshMs: number;
+      fetchMs: number;
+      checkoutMs: number;
+    };
 
-// Saving and restoring each took about 4 seconds for a 370 MB repository in local testing. A
-// transfer that stalls must not hold up the conversation, which can start without a snapshot.
+// A transfer that stalls must not hold up the conversation, which can start without a snapshot.
 const SNAPSHOT_TRANSFER_TIMEOUT_MS = 2 * 60 * 1000;
 // A snapshot older than this is replaced by a fresh clone. Otherwise each conversation would fetch
 // everything the branch gained since the first save, and the snapshot would keep files the course
@@ -113,7 +118,9 @@ interface RepositorySnapshotLookup {
 
 /**
  * Where the record of a snapshot is stored. The archive library names each archive itself, so a
- * new sandbox finds its archive through this record.
+ * new sandbox finds its archive through this record. Records under `checkouts/` name archives of
+ * the whole checkout; records directly under the course ID name archives of only `.git`, which this
+ * version neither reads nor writes, and which expire with the prefix's lifecycle rule.
  *
  * A snapshot belongs to one course. Repository names can change hands: if another course's
  * repository later took this name, a record found by name alone would hand that course this
@@ -125,7 +132,7 @@ function repositorySnapshotKey(
   courseId: string,
   { repository, branch }: { repository: string; branch: string },
 ) {
-  return `repository-snapshots/${courseId}/${repository}@${branch}.json`;
+  return `repository-snapshots/checkouts/${courseId}/${repository}@${branch}.json`;
 }
 
 // The named types ctx.container.start() accepts; it rejects `basic`.
@@ -309,6 +316,7 @@ export class CourseSandbox extends DurableObject<Env> {
   ) {
     if (this.container.running) throw new Error('Refusing to reinitialize a running sandbox');
     const instance = InstanceTypeSchema.parse(this.env.SANDBOX_INSTANCE_TYPE);
+    const started = Date.now();
     // The default `lite` (256 MiB) is too small for Codex and course tooling, and running out of
     // memory restarts the instance, losing unsaved edits.
     this.container.start({
@@ -317,6 +325,7 @@ export class CourseSandbox extends DurableObject<Env> {
       instance,
     });
     await this.container.setInactivityTimeout(MAX_CONTAINER_INACTIVITY_SECONDS * 1000);
+    const containerStarted = Date.now();
     if (config.type !== 'local') {
       await this.container.interceptOutboundHttp(
         'repository.internal:80',
@@ -354,7 +363,11 @@ export class CourseSandbox extends DurableObject<Env> {
     this.freshContainer = true;
     // Returned rather than only logged: this Durable Object's logs can arrive late or not at all
     // while its container keeps it busy, so the conversation logs startup instead.
-    return { instance };
+    return {
+      instance,
+      containerStartMs: containerStarted - started,
+      setupMs: Date.now() - containerStarted,
+    };
   }
 
   /** Keep the parent root-owned so the agent cannot rename or replace course/home directories. */
@@ -472,16 +485,17 @@ export class CourseSandbox extends DurableObject<Env> {
   }
 
   /**
-   * Archive the Git directory of the clone just made, for the course's later sandboxes on this
-   * branch to restore. This must run before the agent does: only then does the directory hold nothing but
-   * what GitHub served. The working tree is left out because it is several times larger and a
-   * sandbox checks it out locally in seconds. Returns how long saving took, or null if it failed.
+   * Archive the clone just made, working tree included, for the course's later sandboxes on this
+   * branch to restore. This must run before the agent does: only then does the directory hold
+   * nothing but what GitHub served. The working tree makes the archive a few times larger, but
+   * checking it out again took most of a restored sandbox's startup for a large course. Returns
+   * how long saving took, or null if it failed.
    */
   private async saveRepositorySnapshot({ key, saved }: RepositorySnapshotLookup) {
     const started = Date.now();
     try {
       const snapshot = await this.repositorySnapshots.backup({
-        dir: `${SESSION}/course/.git`,
+        dir: `${SESSION}/course`,
         name: key,
         signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
       });
@@ -528,10 +542,10 @@ export class CourseSandbox extends DurableObject<Env> {
   }
 
   /**
-   * Restore a snapshot, then fetch and check out the branch tip, which downloads only what changed
-   * since the snapshot was saved. The result matches a fresh clone except that objects the branch
-   * no longer uses stay in the object store, and the reflog still names the snapshot's commit.
-   * Returns null when the caller should clone instead.
+   * Restore a snapshot, then fetch and check out the branch tip, which downloads and rewrites only
+   * what changed since the snapshot was saved. The result matches a fresh clone except that objects
+   * the branch no longer uses stay in the object store, and the reflog still names the snapshot's
+   * commit. Returns null when the caller should clone instead.
    */
   private async restoreRepository(
     source: { repository: string; branch: string },
@@ -541,12 +555,16 @@ export class CourseSandbox extends DurableObject<Env> {
     const { branch } = source;
     try {
       const started = Date.now();
-      await this.exec(['mkdir', course], AGENT_USER);
       await this.repositorySnapshots.restore(snapshot, {
-        dir: `${course}/.git`,
+        dir: course,
         signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
       });
       const restored = Date.now();
+      // The index records each file's inode and change time in the sandbox that saved it, which
+      // differ for every restored file. Refreshing compares contents once, so the checkout below
+      // rewrites only the files the branch changed rather than all of them.
+      await this.exec(['git', '-C', course, 'update-index', '-q', '--refresh'], AGENT_USER);
+      const refreshed = Date.now();
       // An explicit refspec keeps a branch name that starts with `-` from being read as an option.
       await this.exec(
         [
@@ -569,7 +587,8 @@ export class CourseSandbox extends DurableObject<Env> {
       return {
         source: 'snapshot',
         restoreMs: restored - started,
-        fetchMs: fetched - restored,
+        refreshMs: refreshed - restored,
+        fetchMs: fetched - refreshed,
         checkoutMs: Date.now() - fetched,
       };
     } catch (error) {
