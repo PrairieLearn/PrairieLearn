@@ -10,6 +10,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import {
+  type AutoApproveResponse,
   type RequestChangesResult,
   RequestChangesResultSchema,
   type Review,
@@ -269,13 +270,17 @@ export async function postReviewDecision({
 }
 
 /**
- * Approve a review the conversation submitted while its owner chose "Always approve". The owner
- * must still be able to use the course agent in the course; the approval is then theirs, with the
- * same checks and saving as when they click "Approve once".
+ * Answers the agent service's request to auto-approve a review the agent just submitted. If the
+ * conversation auto-approves, and its owner can still use the course agent in the course, the
+ * review is approved as theirs, with the same checks and saving as when they click "Approve once".
  */
-export async function approveReviewAutomatically(agentConversationId: string, reviewId: string) {
+export async function autoApproveReview(
+  agentConversationId: string,
+  reviewId: string,
+): Promise<AutoApproveResponse> {
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentConversationId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
+  if (conversation.approval_mode !== 'always_approve') return { approved: false };
   const user = await selectUserById(conversation.user_id);
   const { authzData, course, institution } = await constructCourseOrInstanceContext({
     user,
@@ -299,9 +304,9 @@ export async function approveReviewAutomatically(agentConversationId: string, re
       },
     }))
   ) {
-    throw new HttpStatusError(403, 'The conversation owner cannot use the course agent here.');
+    return { approved: false };
   }
-  return await postReviewDecision({
+  await postReviewDecision({
     course,
     conversation,
     user,
@@ -312,6 +317,7 @@ export async function approveReviewAutomatically(agentConversationId: string, re
     reviewId,
     decision: 'approved',
   });
+  return { approved: true };
 }
 
 async function applyChanges(
