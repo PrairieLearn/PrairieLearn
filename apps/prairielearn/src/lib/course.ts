@@ -21,8 +21,9 @@ import {
 import { syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 import { assessmentDependenciesRequireFullSync } from '../sync/assessmentDependencies.js';
-import { type AssessmentTitleEdit, planAssessmentTitleSync } from '../sync/assessmentTitle.js';
+import { type AssessmentEdit, planAssessmentEditSync } from '../sync/assessmentEdit.js';
 import * as courseDB from '../sync/course-db.js';
+import { syncAssessmentStructure } from '../sync/fromDisk/assessments.js';
 import * as infofile from '../sync/infofile.js';
 import { type QuestionRenameScope } from '../sync/questionRenameSync.js';
 import {
@@ -101,7 +102,7 @@ export async function syncCourseFromDisk({
   editedPaths?: string[];
   renameScope?: QuestionRenameScope | null;
   newQuestion?: { qid: string; uuid: string };
-  assessmentEdit?: AssessmentTitleEdit;
+  assessmentEdit?: AssessmentEdit;
   forceFull?: boolean;
   checkExternalDependencies?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
@@ -134,24 +135,32 @@ export async function syncCourseFromDisk({
         institution_id: course.institution_id,
       }))
     ) {
-      const change = await planAssessmentTitleSync({
+      const change = await planAssessmentEditSync({
         course,
         oldHash: startGitHash,
         newHash: endGitHash,
         edit: assessmentEdit,
         editedPaths,
+        sharingEnabled: configuration.features['question-sharing'],
       });
       if (change) {
-        job.info('Syncing assessment title');
+        job.info(change.kind === 'title' ? 'Syncing assessment title' : 'Syncing assessment zones');
         await sqldb.runInTransactionAsync(async () => {
-          await syncAssessmentTitle({
-            course_id: course.id,
-            assessment_id: change.assessmentId,
-            title: change.title,
-          });
+          if (change.kind === 'title') {
+            await syncAssessmentTitle({
+              course_id: course.id,
+              assessment_id: change.assessmentId,
+              title: change.title,
+            });
+          } else {
+            await syncAssessmentStructure({ ...change, courseId: course.id });
+          }
           await updateCourseCommitHash(course);
           await updateCourseSyncConfiguration(course.id, configuration);
         });
+        if (change.kind === 'zones') {
+          for (const warning of change.assessment.warnings) job.warn(warning);
+        }
         return { status: 'complete', hadJsonErrors: false };
       }
     }
