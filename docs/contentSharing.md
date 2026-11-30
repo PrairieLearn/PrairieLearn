@@ -6,6 +6,8 @@ To allow instructors to share their course content with others and to avoid inst
 
 You can use a shared question by referencing it from an assessment, or by copying it when source copying is allowed. A reference uses the question maintained in the source course; a copy is a separate question in your course that you can edit independently.
 
+Referencing questions from another course requires question sharing to be enabled for your course. You can reference a question that is shared publicly with `"sharePublicly": true`, or one that is in a sharing set that has been shared with your course. A question that only has `"shareSourcePublicly": true` cannot be referenced; copy it instead.
+
 ### Using a question by reference
 
 To refer to a question from another course, use the question ID (qid) prefixed by the `@` symbol and the sharing name of the other course. For example, to use the question `addNumbers` from the course with sharing name `test-course`, you would put `@test-course/addNumbers` into your `assessmentInfo.json`. In the context of the `assessmentInfo.json`, this may look like:
@@ -25,11 +27,13 @@ To refer to a question from another course, use the question ID (qid) prefixed b
 }
 ```
 
+If the referenced course or question doesn't exist, or the question isn't shared with your course, the assessment will have a sync error.
+
 ### Copying a shared question
 
-When a question's source code is shared with your course, you can make a copy to edit independently. On the question's Settings page, choose **Make a copy** and select the destination course. Changes to your copy do not affect the source question, and later changes to the source are not automatically applied to your copy.
+When a question's source code is shared publicly with `"shareSourcePublicly": true`, you can make a copy to edit independently. On the question's public preview page, choose **Copy question** and select the destination course. You can copy into any course where you have editor permissions. Changes to your copy do not affect the source question, and later changes to the source are not automatically applied to your copy.
 
-When you copy a question into another course, PrairieLearn records its source in `copiedFrom` and removes the copied `authors` list. This also applies to questions copied when adopting a course instance. Copying within the same course preserves existing authors and `copiedFrom`.
+When you copy a question into another course, PrairieLearn records its source in `copiedFrom` and removes the copied `authors` list. This also applies to questions copied when adopting a course instance. Copying within the same course preserves existing authors and `copiedFrom`. Every copy, including one made within the same course, has `sharePublicly`, `shareSourcePublicly`, and `sharingSets` removed, so the copy is not shared until you share it again.
 
 ### Question-copy provenance
 
@@ -55,25 +59,25 @@ You can edit or remove this field. It records the declared source of a copy; it 
 
 ### Sharing names
 
-In order for another course to use questions from your course in their assessments, you must choose a _sharing name_ for your course that they will use as a prefix to your question IDs. This sharing name will be unique across all PrairieLearn instances. Sharing names must be 1–64 characters long and contain only ASCII letters, digits, hyphens, or underscores. It is recommended that you choose something short but descriptive. For example, if you're teaching a calculus course at a university that goes by the abbreviation "XYZ", then you could choose the sharing name "xyz-calculus". Then other courses will use questions from your course with the syntax `@xyz-calculus/qid`.
+In order for another course to use questions from your course in their assessments, you must choose a _sharing name_ for your course that they will use as a prefix to your question IDs. No other course on the same PrairieLearn server can use the same sharing name. Sharing names must be 1–64 characters long and contain only ASCII letters, digits, hyphens, or underscores. It is recommended that you choose something short but descriptive. For example, if you're teaching a calculus course at a university that goes by the abbreviation "XYZ", then you could choose the sharing name "xyz-calculus". Then other courses will use questions from your course with the syntax `@xyz-calculus/qid`.
 
-Course owners can choose or change the sharing name on the "Sharing" tab of the course settings page. An existing sharing name can be changed only while no question in the course is shared publicly (including source-code sharing) or included in a sharing set. This restriction protects references to shared questions in other courses, even if no other course is currently using them.
+Course owners can choose or change the sharing name on the "Sharing" tab of the course settings page. This tab is only shown when question sharing is enabled for the course. An existing sharing name can be changed only while no question in the course is shared publicly (including source-code sharing) or included in a sharing set. This restriction protects references to shared questions in other courses, even if no other course is currently using them.
 
 ### Two ways to share: publicly or through "Sharing sets"
 
 Questions can either be shared publicly so that anyone can preview the questions and use them in their course, or shared only to specific other courses using sharing sets.
 
-Any question that is marked for sharing will be considered and displayed as being published for free use under a Creative Commons license ([CC-BY-NC-ND](https://www.creativecommons.org/licenses/by-nc-nd/4.0/) for `"sharePublicly": true`, [CC-BY-NC](https://www.creativecommons.org/licenses/by-nc/4.0/) for `"shareSourcePublicly": true`). This license is granted in addition to the [User Content License](https://www.prairielearn.com/legal/terms#3-user-content-license-grant) described by the PrairieLearn Terms of Service. We recommend adding an `authors` field to the [metadata](question/overview.md#metadata-infojson) of shared questions to allow attribution of the original author(s).
+Any question that is shared publicly will be considered as being published for free use under a Creative Commons license ([CC-BY-NC-ND](https://www.creativecommons.org/licenses/by-nc-nd/4.0/) for `"sharePublicly": true`, [CC-BY-NC](https://www.creativecommons.org/licenses/by-nc/4.0/) for `"shareSourcePublicly": true`). This license is granted in addition to the [User Content License](https://www.prairielearn.com/legal/terms#3-user-content-license-grant) described by the PrairieLearn Terms of Service. We recommend adding an `authors` field to the [metadata](question/overview.md#metadata-infojson) of shared questions to allow attribution of the original author(s).
 
 ### Sharing sets
 
-Access to shared questions which are not shared publicly is controlled through **sharing sets**. A sharing set is a named set of questions which you can share to another course all at once. The sharing set system exists so that course owners may differentially share different sets of their questions. For example, an instructor may want to share some questions only with other courses in their department, and other questions with anyone using PrairieLearn. Sharing sets are created by adding them to the [`infoCourse.json` file](course/index.md#sharing-sets).
+Access to shared questions which are not shared publicly is controlled through **sharing sets**. A sharing set is a named set of questions which you can share to another course all at once. The sharing set system exists so that course owners may differentially share different sets of their questions. For example, an instructor may want to share some questions only with other courses in their department, and other questions with anyone using PrairieLearn. Sharing sets are created on the "Sharing" tab of the course settings page, or by adding them to the [`infoCourse.json` file](course/index.md#sharing-sets).
 
 ### Sharing a sharing set with another course
 
-For security reasons, establishing the connection for one course to share questions with another course requires coordinated action by owners of the course sharing the questions (which we will refer to hereafter as the "sharing course") and the course that is using the questions that are being shared ('which we will refer to hereafter as the "consuming course")
+For security reasons, establishing the connection for one course to share questions with another course requires coordinated action by owners of the course sharing the questions (which we will refer to hereafter as the "sharing course") and the course that is using the questions that are being shared (which we will refer to hereafter as the "consuming course").
 
-To allow someone to share their questions with your course, you must provide them with the "Sharing Token" listed on the "Sharing" tab of your instructor settings page. Then the sharing course must use the sharing token which you provide to them to add your course as a consumer of one of their sharing sets.
+To allow someone to share their questions with your course, an owner of your course must provide them with the "Sharing Token" listed on the "Sharing" tab of your course settings page. Then an owner of the sharing course must use the sharing token which you provide to them to add your course as a consumer of one of their sharing sets. If you regenerate your sharing token, the old token can no longer be used to add your course to sharing sets, but sharing sets that your course has already been added to are not affected. There is currently no way to remove a consuming course from a sharing set.
 
 ### Client and server files
 
@@ -87,40 +91,50 @@ Just as anyone with access to a question in your course can access any file in `
 
 ### Steps to share a question to a course, using a sharing set
 
-**Note:** Once a question is added to a sharing set, the question cannot be renamed, deleted, or removed from the sharing set because doing so could break the assessments of people who have used the shared question.
+**Note:** Once a question in a sharing set is used in an assessment in another course, the question cannot be renamed or deleted. It also cannot be removed from a sharing set while a course that was given access through that sharing set uses it in an assessment. This applies even if the question is also shared publicly. These restrictions prevent breaking the assessments of people who have used the shared question. Changes that violate them cause the course sync to fail.
 
 1. On your course settings page, visit the "Sharing" tab.
 2. Choose a sharing name for your course.
-3. Create a sharing set by adding it to your course's `infoCourse.json` file.
-4. Have the instructor or the course you would like to share your question with visit the "Sharing" tab on their course settings page and provide you with their course's sharing token.
+3. Create a sharing set on the "Sharing" tab, or by adding it to your course's `infoCourse.json` file.
+4. Have an owner of the course you would like to share your question with visit the "Sharing" tab on their course settings page and provide you with their course's sharing token.
 5. Use the provided sharing token to add the other instructor's course as a consumer of the sharing set you created.
-6. Add the sharing set to the `sharingSets` list in `info.json` file of the questions you would like to share.
+6. Add the sharing set to the `sharingSets` list in the `info.json` file of the questions you would like to share, or select it on the question's settings page.
 7. The course you have shared the question with may now use it by referencing it in their assessments.
 
 ### Steps to share a question publicly
 
-**Note:** Once a question is publicly shared, the question cannot be renamed, deleted, or un-publicly shared because doing so could break the assessments of people who have used the shared question. Sharing the source code of a question may be un-done.
+**Note:** Once a publicly shared question is used in an assessment in another course, the question cannot be renamed, deleted, or un-publicly shared because doing so could break the assessments of people who have used the shared question. A question that is used in a publicly shared assessment in your own course also cannot be un-publicly shared unless it keeps `"shareSourcePublicly": true`. Changes that violate these restrictions cause the course sync to fail. Sharing the source code of a question may be un-done, but a question used in a publicly shared assessment must keep `"sharePublicly": true` or `"shareSourcePublicly": true` (see [Sharing assessments](#sharing-assessments)).
 
 1. On your course settings page, visit the "Sharing" tab.
 2. Choose a sharing name for your course.
-3. Add `"sharePublicly": true` to the `info.json` file of questions you would like to share publicly.
+3. Add `"sharePublicly": true` to the `info.json` file of questions you would like to share publicly, or check "Share publicly" on the question's settings page.
 4. Optionally, add `"shareSourcePublicly": true` to the `info.json` file if you would like people to also be able to view and copy the source code of your question.
-5. Anyone with a PrairieLearn account may preview your question, and any PrairieLearn course may now use it by referencing it in their assessments.
+5. Anyone with a PrairieLearn account may preview your question, and any PrairieLearn course with question sharing enabled may now use it by referencing it in their assessments. A link to your course's public questions page is shown on the "Sharing" tab.
+
+Questions with only `"shareSourcePublicly": true` can also be previewed by anyone with a PrairieLearn account, and their files can be viewed, downloaded, and copied, but other courses cannot reference them in assessments.
+
+### Sharing restrictions
+
+- Sharing settings (`sharePublicly`, `shareSourcePublicly`, and `sharingSets`) are only supported for v3 questions.
+- [Draft questions](question/ai-generation.md) cannot be added to sharing sets or shared publicly.
+- Every sharing set listed in a question's `sharingSets` must be declared in `infoCourse.json`.
+- If question sharing is not enabled for your course, using any of these sharing settings, or `shareSourcePublicly` on an assessment or course instance, causes a sync error.
+- A sharing set cannot be removed from `infoCourse.json` once it contains questions or has been shared with another course. See [Sharing sets](course/index.md#sharing-sets).
 
 ## Sharing assessments
 
-You may also publicly share whole assessments, provided that every question referenced by the assessment is also publicly shared. When an assessment is shared, the public URL for it can be found on the assessment settings page.
+You may also publicly share whole assessments, provided that every question referenced by the assessment is also publicly shared. When an assessment is shared, anyone with a PrairieLearn account can view its question list and its files, and the public URL for it can be found on the assessment settings page. Copying assessments into another course is done by copying a [shared course instance](#sharing-course-instances).
 
 ### Steps to share an assessment
 
-1. Ensure that all questions on the assessment have `"sharePublicly": true` or `"shareSourcePublicly": true`. This is to enable others to copy your assessment into their course and maintain access to all of its questions. When a publicly shared assessment is copied to another course, questions which only have `"shareSourcePublicly": true` will also be copied, while questions that have `"sharePublicly": true` will not be copied, instead the `infoAssessment.json` will reference the question in the sharing course.
-2. Add `"shareSourcePublicly": true` to the `infoAssessment.json` file of the assessment that you would like to be publicly shared.
+1. Ensure that all questions on the assessment have `"sharePublicly": true` or `"shareSourcePublicly": true`. This is to enable others to copy your assessment into their course and maintain access to all of its questions. When a shared course instance is copied to another course, questions which only have `"shareSourcePublicly": true` will also be copied, while questions that have `"sharePublicly": true` will not be copied, instead the `infoAssessment.json` will reference the question in the sharing course.
+2. Add `"shareSourcePublicly": true` to the `infoAssessment.json` file of the assessment that you would like to be publicly shared, or check "Share source publicly" on the assessment's settings page.
 
 ## Sharing course instances
 
-If every assessment in a course instance is shared, the course instance can also be marked as publicly shared. When a course instance is shared, the public URL for it can be found on the course instance settings page.
+If every assessment in a course instance is shared, the course instance can also be marked as publicly shared. When a course instance is shared, the public URL for it can be found on the course instance settings page. Anyone with a PrairieLearn account can copy a shared course instance, including its assessments, into a course where they have editor permissions. The copy does not keep `shareSourcePublicly` on the course instance or its assessments.
 
 ### Steps to share a course instance
 
 1. Ensure that all assessments in the course instance have `"shareSourcePublicly": true`.
-2. Add `"shareSourcePublicly": true` to the `infoCourseInstance.json` file of the course instance that you would like to be publicly shared.
+2. Add `"shareSourcePublicly": true` to the `infoCourseInstance.json` file of the course instance that you would like to be publicly shared, or check "Share source publicly" on the course instance's settings page.
