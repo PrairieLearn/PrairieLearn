@@ -263,8 +263,12 @@ groupB,three@example.com
 groupB,four@example.com`}
           </pre>
           <p>
-            The <code>group_name</code> column should be a unique identifier for each group. To
-            change the grouping, link uids to the group name.
+            The <code>group_name</code> column should be a unique identifier for each group.
+            Uploading adds students to groups, creating groups as needed.
+          </p>
+          <p>
+            Students who are already in a group can't be reassigned by uploading. To move them, edit
+            their groups individually instead.
           </p>
           <div className="mb-3">
             <label className="form-label" htmlFor="uploadAssessmentGroupsFileInput">
