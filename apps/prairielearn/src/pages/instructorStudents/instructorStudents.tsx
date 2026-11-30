@@ -5,7 +5,6 @@ import asyncHandler from 'express-async-handler';
 import z from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
-import { callScalar, runInTransactionAsync } from '@prairielearn/postgres';
 import { Hydrate } from '@prairielearn/react/server';
 import * as Sentry from '@prairielearn/sentry';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
@@ -14,40 +13,32 @@ import { IdSchema, UniqueUidsFromStringSchema, parseRequestBody } from '@prairie
 
 import { InsufficientCoursePermissionsCardPage } from '../../components/InsufficientCoursePermissionsCard.js';
 import { PageLayout } from '../../components/PageLayout.js';
-import type { AuthzDataWithEffectiveUser } from '../../lib/authz-data-lib.js';
 import { extractPageContext } from '../../lib/client/page-context.js';
 import { StaffEnrollmentSchema, StaffStudentLabelSchema } from '../../lib/client/safe-db-types.js';
 import { getSelfEnrollmentLinkUrl, getStudentCourseInstanceUrl } from '../../lib/client/url.js';
 import { config } from '../../lib/config.js';
 import { getCourseOwners } from '../../lib/course.js';
-import type { CourseInstance, StudentLabel } from '../../lib/db-types.js';
 import { getOriginalHash } from '../../lib/editorUtil.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
-import { type ServerJobLogger, createServerJob } from '../../lib/server-jobs.js';
-import { applyStudentSyncLabels, parseStudentSyncCsv } from '../../lib/student-sync.js';
+import { createServerJob } from '../../lib/server-jobs.js';
+import {
+  type InviteCounts,
+  parseStudentSyncCsv,
+  processInvitations,
+} from '../../lib/student-sync.js';
 import { getCanonicalHost, getUrl } from '../../lib/url.js';
 import { createAuthzMiddleware } from '../../middlewares/authzHelper.js';
 import {
   deleteEnrollment,
-  inviteStudentByUid,
-  reenrollEnrollmentFromSync,
   removeEnrollmentFromSync,
   selectOptionalEnrollmentByUid,
   selectUsersAndEnrollmentsForCourseInstance,
 } from '../../models/enrollment.js';
-import {
-  addLabelToEnrollment,
-  selectStudentLabelsInCourseInstance,
-} from '../../models/student-label.js';
-import { selectOptionalUserByUid } from '../../models/user.js';
+import { selectStudentLabelsInCourseInstance } from '../../models/student-label.js';
 import { MAX_STUDENT_LABELS_PER_COURSE_INSTANCE } from '../../schemas/infoCourseInstance.js';
 
 import { InstructorStudents } from './instructorStudents.html.js';
-import {
-  StudentRowSchema,
-  SyncCsvSchema,
-  type SyncLabelUpdate,
-} from './instructorStudents.shared.js';
+import { StudentRowSchema, SyncCsvSchema } from './instructorStudents.shared.js';
 
 const router = Router();
 
@@ -117,183 +108,6 @@ const SyncStudentsBodySchema = z.object({
 });
 
 const BodySchema = z.discriminatedUnion('__action', [InviteUidsBodySchema, SyncStudentsBodySchema]);
-
-interface InviteCounts {
-  labeledExisting: number;
-  invited: number;
-  unblocked: number;
-  reenrolled: number;
-  skippedInstructor: number;
-  skippedAlreadyInvited: number;
-  skippedAlreadyJoined: number;
-  skippedAlreadyBlocked: number;
-  skippedAlreadyRemoved: number;
-  errors: number;
-}
-
-async function processInvitations({
-  uids,
-  courseInstance,
-  authzData,
-  job,
-  counts,
-  skipBlocked,
-  allowReenroll,
-  actionDetail = 'invited',
-  labels = [],
-  syncLabels,
-}: {
-  uids: string[];
-  courseInstance: CourseInstance;
-  authzData: AuthzDataWithEffectiveUser;
-  job: ServerJobLogger;
-  counts: InviteCounts;
-  /**
-   * If true, skips students who are currently blocked. This is useful for `invite_uids`.
-   * If false, blocked students can be handled by `allowReenroll` in `sync_students`.
-   */
-  skipBlocked: boolean;
-  /**
-   * If true, re-enrolls blocked/removed students. This is useful for `sync_students`.
-   * If false, skips blocked/removed students. This is useful for `invite_uids`.
-   */
-  allowReenroll: boolean;
-  actionDetail?: 'invited' | 'invited_by_manual_sync';
-  labels?: StudentLabel[];
-  syncLabels?: { updates: Map<string, SyncLabelUpdate>; labelsById: Map<string, StudentLabel> };
-}): Promise<void> {
-  for (const uid of uids) {
-    try {
-      const user = await selectOptionalUserByUid(uid);
-      if (user) {
-        const isInstructor = await callScalar(
-          'users_is_instructor_in_course_instance',
-          [user.id, courseInstance.id],
-          z.boolean(),
-        );
-        if (isInstructor) {
-          job.info(`${uid}: Skipped (instructor)`);
-          counts.skippedInstructor++;
-          continue;
-        }
-      }
-
-      const update = syncLabels?.updates.get(uid);
-      if (update && syncLabels) {
-        const status = await applyStudentSyncLabels({
-          update,
-          courseInstance,
-          authzData,
-          labelsById: syncLabels.labelsById,
-        });
-        if (status === 'blocked') {
-          job.info(`${uid}: Unblocked`);
-          counts.unblocked++;
-        } else if (status === 'removed') {
-          job.info(`${uid}: Reenrolled`);
-          counts.reenrolled++;
-        } else if (status === 'joined' || status === 'invited') {
-          job.info(`${uid}: Labels updated`);
-          counts.labeledExisting++;
-        } else {
-          job.info(`${uid}: Invited`);
-          counts.invited++;
-        }
-        continue;
-      }
-
-      const existingEnrollment = await selectOptionalEnrollmentByUid({
-        courseInstance,
-        uid,
-        requiredRole: ['Student Data Viewer'],
-        authzData,
-      });
-
-      if (
-        existingEnrollment &&
-        ['joined', 'invited'].includes(existingEnrollment.status) &&
-        labels.length > 0
-      ) {
-        await runInTransactionAsync(async () => {
-          for (const label of labels) {
-            await addLabelToEnrollment({ enrollment: existingEnrollment, label, authzData });
-          }
-        });
-        job.info(
-          `${uid}: Applied selected labels (already ${existingEnrollment.status === 'joined' ? 'enrolled' : 'invited'})`,
-        );
-        counts.labeledExisting++;
-        continue;
-      }
-
-      if (existingEnrollment?.status === 'joined') {
-        job.info(`${uid}: Skipped (already enrolled)`);
-        counts.skippedAlreadyJoined++;
-        continue;
-      }
-      if (existingEnrollment?.status === 'invited') {
-        job.info(`${uid}: Skipped (already invited)`);
-        counts.skippedAlreadyInvited++;
-        continue;
-      }
-      if (skipBlocked && existingEnrollment?.status === 'blocked') {
-        job.info(`${uid}: Skipped (blocked)`);
-        counts.skippedAlreadyBlocked++;
-        continue;
-      }
-      if (!allowReenroll && existingEnrollment?.status === 'removed') {
-        job.info(`${uid}: Skipped (removed)`);
-        counts.skippedAlreadyRemoved++;
-        continue;
-      }
-
-      if (allowReenroll && existingEnrollment?.status === 'blocked') {
-        await reenrollEnrollmentFromSync({
-          enrollment: existingEnrollment,
-          authzData,
-          requiredRole: ['Student Data Editor'],
-        });
-        job.info(`${uid}: Unblocked`);
-        counts.unblocked++;
-        continue;
-      }
-
-      if (allowReenroll && existingEnrollment?.status === 'removed') {
-        await reenrollEnrollmentFromSync({
-          enrollment: existingEnrollment,
-          authzData,
-          requiredRole: ['Student Data Editor'],
-        });
-        job.info(`${uid}: Reenrolled`);
-        counts.reenrolled++;
-        continue;
-      }
-
-      // Keep each invitation and its labels atomic while allowing other students in the batch to succeed.
-      await runInTransactionAsync(async () => {
-        const enrollment = await inviteStudentByUid({
-          courseInstance,
-          uid,
-          requiredRole: ['Student Data Editor'],
-          authzData,
-          actionDetail,
-        });
-        for (const label of labels) {
-          await addLabelToEnrollment({ enrollment, label, authzData });
-        }
-      });
-      job.info(`${uid}: Invited`);
-      counts.invited++;
-    } catch (error) {
-      if (actionDetail === 'invited_by_manual_sync' && !(error instanceof HttpStatusError)) {
-        Sentry.captureException(error);
-      }
-      const message = error instanceof Error ? error.message : 'Unknown error';
-      job.error(`${uid}: Error - ${message}`);
-      counts.errors++;
-    }
-  }
-}
 
 router.post(
   '/',
