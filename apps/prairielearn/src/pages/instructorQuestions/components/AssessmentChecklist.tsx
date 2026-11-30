@@ -82,12 +82,6 @@ export function AssessmentChecklist({
                         {assessment.label}
                       </span>
                       {assessment.title ? ` ${assessment.title}` : ''}
-                      {alreadyAdded && (
-                        <>
-                          {' '}
-                          <span className="ms-2 small text-body-secondary">Already added</span>
-                        </>
-                      )}
                     </label>
                   </div>
                 );
