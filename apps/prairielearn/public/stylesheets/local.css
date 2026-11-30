@@ -535,12 +535,9 @@ input.form-check-input:disabled {
 }
 
 /*
- * A rubric item's grading key. An automatic key shows as a faint placeholder in
- * a dashed box, so it reads as a default rather than a key someone chose.
+ * A rubric item's grading key. An automatic key shows as a faint placeholder,
+ * so it reads as a default rather than a key someone chose.
  */
-.rubric-key-input:placeholder-shown {
-  border-style: dashed;
-}
 .rubric-key-input::placeholder {
   color: var(--bs-tertiary-color);
   font-style: italic;
