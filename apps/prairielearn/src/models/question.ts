@@ -102,6 +102,10 @@ export async function selectQuestionByQid({
   return await queryRow(sql.select_question_by_qid, { qid, course_id }, QuestionSchema);
 }
 
+export async function selectLiveQuestionsByQids(course_id: string, qids: string[]) {
+  return await queryRows(sql.select_live_questions_by_qids, { course_id, qids }, QuestionSchema);
+}
+
 export async function selectOptionalQuestionByQid({
   qid,
   course_id,

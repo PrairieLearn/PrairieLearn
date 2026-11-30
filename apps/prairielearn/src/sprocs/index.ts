@@ -33,6 +33,7 @@ export async function init() {
       'server_loads_current.sql',
       'server_usage_current.sql',
       'sync_questions.sql',
+      'sync_assessment_structure.sql',
       'sync_assessments.sql',
       'sync_access_control.sql',
       'sync_enrollment_access_control.sql',
