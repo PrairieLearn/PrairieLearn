@@ -321,7 +321,7 @@ it.each(['upload', 'database'] as const)(
       });
       await next.executeWithServerJob(await next.prepareServerJob());
     }
-    expect(load).toHaveBeenCalledTimes(failure === 'upload' ? 1 : 0);
+    expect(load).not.toHaveBeenCalled();
     const created = await selectQuestionByUuid({ course_id: course.id, uuid: editor.uuid });
     assert.equal(
       (await selectCourseById(course.id)).commit_hash,

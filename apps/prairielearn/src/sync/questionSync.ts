@@ -70,6 +70,7 @@ export type QuestionSyncChange =
     }
   | {
       kind: 'rename';
+      assessmentPaths: string[];
       oldQid: string;
       qid: string;
       title: string;
@@ -310,6 +311,7 @@ export async function getQuestionSyncPlan({
   newHash,
   editedPaths = [],
   questionAssessmentEdit,
+  pullAssessmentPaths,
   allowAssessmentRecovery = false,
 }: {
   course: Course;
@@ -317,6 +319,7 @@ export async function getQuestionSyncPlan({
   newHash: string;
   editedPaths?: string[];
   questionAssessmentEdit?: string;
+  pullAssessmentPaths?: string[];
   allowAssessmentRecovery?: boolean;
 }): Promise<QuestionSyncChange[] | null> {
   if (!oldHash) return null;
@@ -326,6 +329,7 @@ export async function getQuestionSyncPlan({
   const changes = await readQuestionContentChanges(course.path, oldHash, newHash, { editedFiles });
   if (!changes) return null;
   const files = new Set([...changes.keys(), ...editedFiles]);
+  for (const file of pullAssessmentPaths ?? []) files.delete(file);
   if (files.size === 0) return [];
 
   const plan = new Map<string, QuestionSyncChange>();
@@ -351,6 +355,7 @@ export async function getQuestionSyncPlan({
     if (!rename) return null;
     plan.set(newQid, {
       kind: 'rename',
+      assessmentPaths: rename.assessmentPaths,
       oldQid,
       qid: newQid,
       title: rename.title,
@@ -439,7 +444,8 @@ export async function getQuestionSyncPlan({
           file,
           question.qid,
           previous,
-          questionAssessmentEdit === path.join(course.path, file),
+          pullAssessmentPaths !== undefined ||
+            questionAssessmentEdit === path.join(course.path, file),
         );
     if (!change) return null;
     plan.set(question.qid, change);

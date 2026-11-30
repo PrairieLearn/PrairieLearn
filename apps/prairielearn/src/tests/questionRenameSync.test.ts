@@ -217,7 +217,7 @@ describe('question QID sync with real Git and a course subdirectory', () => {
   );
 
   it.each(['upload', 'database'] as const)(
-    'recovers a pushed rename and accumulated content on full pull after a %s failure',
+    'recovers a pushed rename and accumulated content on pull after a %s failure',
     async (failure) => {
       const otherQid = `other-${failure}`;
       const otherPath = path.join(fixture.courseOriginDir, 'questions', otherQid);
@@ -267,7 +267,7 @@ describe('question QID sync with real Git and a course subdirectory', () => {
       });
       await jobPromise;
       qid = operation.newQid;
-      expect(operation.load).toHaveBeenCalled();
+      expect(operation.load).not.toHaveBeenCalled();
       assert.equal((await selectQuestionByQid({ course_id: '1', qid })).id, operation.question.id);
       assert.equal(
         (await selectCourseById('1')).commit_hash,

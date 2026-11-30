@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import * as sqldb from '@prairielearn/postgres';
+import { IdSchema } from '@prairielearn/zod';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
@@ -29,6 +30,21 @@ export async function selectAssessmentQuestionByQuestionId({
     sql.select_assessment_question_by_question_id,
     { assessment_id, question_id },
     AssessmentQuestionSchema,
+  );
+}
+
+export async function selectAssessmentsWithStaleImports(
+  expectedQuestions: {
+    assessment_id: string;
+    question_id: string;
+    number: number;
+    has_split_points: boolean;
+  }[],
+) {
+  return await sqldb.queryScalars(
+    sql.select_assessments_with_stale_imports,
+    { expected_questions: JSON.stringify(expectedQuestions) },
+    IdSchema,
   );
 }
 

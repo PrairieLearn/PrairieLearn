@@ -50,6 +50,7 @@ import { selectTagsByQuestionId } from '../models/tags.js';
 import { selectTopicsByCourseId } from '../models/topics.js';
 import { selectOrInsertUserByUid } from '../models/user.js';
 import { type ZoneAssessmentJsonInput } from '../schemas/infoAssessment.js';
+import { planExternalAssessmentSync } from '../sync/assessmentDependencies.js';
 import * as courseDB from '../sync/course-db.js';
 import * as assessmentSync from '../sync/fromDisk/assessments.js';
 import * as questionSync from '../sync/questionSync.js';
@@ -1323,7 +1324,7 @@ describe('content-only question save', () => {
     );
   });
 
-  async function prepareSharedAssessment() {
+  async function prepareSharedAssessment({ available = true, splitPoints = false } = {}) {
     await features.enable('question-sharing');
     const sourceData = util.getCourseData();
     sourceData.courseInstances = {};
@@ -1331,7 +1332,7 @@ describe('content-only question save', () => {
       shared: {
         ...sourceData.questions[util.QUESTION_ID],
         uuid: randomUUID(),
-        sharePublicly: true,
+        sharePublicly: available,
         preferences: { mode: { type: 'string', enum: ['a', 'b'], default: 'a' } },
       },
     };
@@ -1354,7 +1355,7 @@ describe('content-only question save', () => {
         {
           questions: [
             {
-              points: 10,
+              ...(splitPoints ? { autoPoints: 7, manualPoints: 3 } : { points: 10 }),
               alternatives: [
                 { id: util.QUESTION_ID },
                 { id: '@source/shared', preferences: { mode: 'a' } },
@@ -1413,6 +1414,7 @@ describe('content-only question save', () => {
         mode: { type: 'string', enum: ['b'], default: 'b' },
       };
       await util.overwriteAndSyncCourseData(sourceData, sourceDir);
+      assert.isNull(await planExternalAssessmentSync(beforeCourse, true));
       assert.deepEqual(
         await util.dumpTableWithSchema('assessments', AssessmentSchema),
         beforeAssessments,
@@ -1436,8 +1438,144 @@ describe('content-only question save', () => {
     });
   });
 
-  it('uses full sync on pull and only rebuilds the changed question chunk', async () => {
-    config.fileEditorUseGit = false;
+  it.each([true, false])(
+    'reconciles an unavailable import with sharing validation enabled=%s',
+    async (checkSharingOnSync) => {
+      await withConfig({ checkSharingOnSync }, async () => {
+        const { sourceId } = await prepareSharedAssessment({ available: false });
+        const previousError = (await util.dumpTableWithSchema('assessments', AssessmentSchema))[0]
+          .sync_errors;
+        if (checkSharingOnSync) assert.isNotNull(previousError);
+        else assert.isNull(previousError);
+        const source = await selectQuestionByQid({ course_id: sourceId, qid: 'shared' });
+        assert.isFalse(
+          (await util.dumpTableWithSchema('assessment_questions', AssessmentQuestionSchema)).some(
+            (aq) => aq.question_id === source.id && aq.deleted_at === null,
+          ),
+        );
+        await questionModel.updateQuestion({
+          question_id: source.id,
+          patch: { share_publicly: true },
+        });
+        const load = vi.spyOn(courseDB, 'loadFullCourse');
+        await sync();
+        expect(load).toHaveBeenCalledOnce();
+        assert.isNull(
+          (await util.dumpTableWithSchema('assessments', AssessmentSchema))[0].sync_errors,
+        );
+        assert.isTrue(
+          (await util.dumpTableWithSchema('assessment_questions', AssessmentQuestionSchema)).some(
+            (aq) => aq.question_id === source.id && aq.deleted_at === null,
+          ),
+        );
+      });
+    },
+  );
+
+  it('keeps partial sync when imported preferences stay compatible after their default changes', async () => {
+    await withConfig({ checkSharingOnSync: true }, async () => {
+      const { sourceData, sourceDir } = await prepareSharedAssessment();
+      sourceData.questions.shared.preferences = {
+        mode: { type: 'string', enum: ['a', 'b'], default: 'b' },
+      };
+      await util.overwriteAndSyncCourseData(sourceData, sourceDir);
+      const before = await util.dumpTableWithSchema('assessments', AssessmentSchema);
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      await sync();
+      expect(load).not.toHaveBeenCalled();
+      assert.deepEqual(await util.dumpTableWithSchema('assessments', AssessmentSchema), before);
+    });
+  });
+
+  it('relinks the assessment when the shared reference resolves to a new question ID', async () => {
+    await withConfig({ checkSharingOnSync: true }, async () => {
+      const { sourceData, sourceDir, sourceId } = await prepareSharedAssessment();
+      const [{ id: assessmentId }] = await util.dumpTableWithSchema(
+        'assessments',
+        AssessmentSchema,
+      );
+      const original = await selectQuestionByQid({ course_id: sourceId, qid: 'shared' });
+      const selectLink = (question_id: string) =>
+        selectAssessmentQuestionByQuestionId({ assessment_id: assessmentId, question_id });
+      assert.isNull((await selectLink(original.id)).deleted_at);
+
+      sourceData.questions.shared.uuid = randomUUID();
+      await util.overwriteAndSyncCourseData(sourceData, sourceDir);
+      const replacement = await selectQuestionByQid({ course_id: sourceId, qid: 'shared' });
+      assert.notEqual(replacement.id, original.id);
+
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      await sync();
+      expect(load).not.toHaveBeenCalled();
+      assert.isNotNull((await selectLink(original.id)).deleted_at);
+      assert.isNull((await selectLink(replacement.id)).deleted_at);
+    });
+  });
+
+  it.each([false, true])(
+    'reconciles a shared grading-method change according to the explicit point split (%s)',
+    async (splitPoints) => {
+      await withConfig({ checkSharingOnSync: true }, async () => {
+        const { sourceData, sourceDir, sourceId } = await prepareSharedAssessment({ splitPoints });
+        const [{ id: assessment_id }] = await util.dumpTableWithSchema(
+          'assessments',
+          AssessmentSchema,
+        );
+        const source = await selectQuestionByQid({ course_id: sourceId, qid: 'shared' });
+        const linkedQuestion = { assessment_id, question_id: source.id };
+        expect(await selectAssessmentQuestionByQuestionId(linkedQuestion)).toMatchObject({
+          max_auto_points: splitPoints ? 7 : 10,
+          max_manual_points: splitPoints ? 3 : 0,
+        });
+
+        sourceData.questions.shared.gradingMethod = 'Manual';
+        await util.overwriteAndSyncCourseData(sourceData, sourceDir);
+        const load = vi.spyOn(courseDB, 'loadFullCourse');
+        await sync();
+        expect(load).not.toHaveBeenCalled();
+        expect(await selectAssessmentQuestionByQuestionId(linkedQuestion)).toMatchObject({
+          max_auto_points: splitPoints ? 7 : 0,
+          max_manual_points: splitPoints ? 3 : 10,
+        });
+      });
+    },
+  );
+
+  it.each(['access', 'deletion', 'rename'] as const)(
+    'uses full sync when an imported reference becomes unavailable through %s',
+    async (reason) => {
+      await withConfig({ checkSharingOnSync: true }, async () => {
+        const { sourceData, sourceDir, sourceId } = await prepareSharedAssessment();
+        const source = await selectQuestionByQid({ course_id: sourceId, qid: 'shared' });
+        if (reason === 'rename') {
+          sourceData.questions.renamed = sourceData.questions.shared;
+          delete sourceData.questions.shared;
+          // Exercise a stale consumer reference even if producer-side checks normally reject it.
+          await withConfig({ checkSharingOnSync: false }, () =>
+            util.overwriteAndSyncCourseData(sourceData, sourceDir),
+          );
+          assert.equal(
+            (await selectQuestionByQid({ course_id: sourceId, qid: 'renamed' })).id,
+            source.id,
+          );
+        } else {
+          await questionModel.updateQuestion({
+            question_id: source.id,
+            patch: reason === 'access' ? { share_publicly: false } : { deleted_at: new Date() },
+          });
+        }
+        const load = vi.spyOn(courseDB, 'loadFullCourse');
+        await sync();
+        expect(load).toHaveBeenCalledOnce();
+        assert.include(
+          (await util.dumpTableWithSchema('assessments', AssessmentSchema))[0].sync_errors!,
+          '@source/shared',
+        );
+      });
+    },
+  );
+
+  it('uses partial sync on pull and only rebuilds the changed question chunk', async () => {
     const beforeChunks = await chunks.selectChunksForCourse(courseId);
     await fs.writeFile(
       path.join(fixture.courseOriginDir, 'questions', qid, 'question.html'),
@@ -1447,13 +1585,17 @@ describe('content-only question save', () => {
     await execa('git', ['commit', '-m', 'Remote edit'], { cwd: fixture.courseOriginDir });
     assert.equal(await fs.readFile(filePath, 'utf8'), originContents);
     const load = vi.spyOn(courseDB, 'loadFullCourse');
+    const readInfo = vi.spyOn(courseDB, 'loadInfoFile');
     const { jobPromise } = await pullAndUpdateCourse({
       course: await selectCourseById(courseId),
       userId: user.id,
       authnUserId: user.id,
     });
     await jobPromise;
-    expect(load).toHaveBeenCalledOnce();
+    expect(load).not.toHaveBeenCalled();
+    assert.isFalse(
+      readInfo.mock.calls.some(([{ filePath }]) => filePath.endsWith('infoAssessment.json')),
+    );
     assert.equal(
       (await selectCourseById(courseId)).commit_hash,
       await getCourseCommitHash(courseDir),

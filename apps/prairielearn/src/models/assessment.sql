@@ -53,6 +53,19 @@ WHERE
   AND course_instance_id = $course_instance_id
   AND deleted_at IS NULL;
 
+-- BLOCK select_assessment_by_path
+SELECT
+  a.id
+FROM
+  assessments AS a
+  JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
+WHERE
+  ci.course_id = $course_id
+  AND ci.short_name = $short_name
+  AND ci.deleted_at IS NULL
+  AND a.tid = $tid
+  AND a.deleted_at IS NULL;
+
 -- BLOCK select_assessment_by_uuid
 SELECT
   *
@@ -398,6 +411,48 @@ SELECT
   ) AS min_total
 FROM
   zone_totals;
+
+-- BLOCK select_assessments_with_external_dependencies
+SELECT
+  a.id,
+  ci.short_name,
+  a.tid,
+  NULLIF(a.sync_errors, '') IS NOT NULL AS has_sync_errors,
+  EXISTS (
+    SELECT
+      1
+    FROM
+      assessment_questions AS aq
+      JOIN questions AS q ON q.id = aq.question_id
+    WHERE
+      aq.assessment_id = a.id
+      AND aq.deleted_at IS NULL
+      AND q.qid LIKE '@%'
+  ) AS has_import_placeholders
+FROM
+  assessments AS a
+  JOIN course_instances AS ci ON ci.id = a.course_instance_id
+WHERE
+  ci.course_id = $course_id
+  AND ci.deleted_at IS NULL
+  AND a.deleted_at IS NULL
+  AND (
+    NULLIF(a.sync_errors, '') IS NOT NULL
+    OR EXISTS (
+      SELECT
+        1
+      FROM
+        assessment_questions AS aq
+        JOIN questions AS q ON q.id = aq.question_id
+      WHERE
+        aq.assessment_id = a.id
+        AND aq.deleted_at IS NULL
+        AND (
+          q.course_id != $course_id
+          OR q.qid LIKE '@%'
+        )
+    )
+  );
 
 -- BLOCK select_assessment_paths_with_sync_errors
 SELECT
