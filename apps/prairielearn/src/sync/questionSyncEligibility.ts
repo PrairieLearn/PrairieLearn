@@ -17,6 +17,7 @@ export function isQuestionQidEligibleForSync(qid: string): boolean {
 export async function hasErroredAssessmentsReferencingQids(
   course: Course,
   qids: ReadonlySet<string>,
+  { requireReadable = false }: { requireReadable?: boolean } = {},
 ): Promise<boolean> {
   const assessments = await selectAssessmentPathsWithSyncErrors(course.id);
   for (const assessment of assessments) {
@@ -31,7 +32,10 @@ export async function hasErroredAssessmentsReferencingQids(
       ),
     });
     const parsed = AssessmentJsonSchema.safeParse(info?.data);
-    if (!parsed.success) continue;
+    if (!parsed.success) {
+      if (requireReadable) return true;
+      continue;
+    }
     if ([...collectAssessmentQids(parsed.data)].some((qid) => qids.has(qid))) return true;
   }
   return false;
