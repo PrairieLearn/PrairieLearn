@@ -603,6 +603,7 @@ export async function syncAssessmentEdit({
   syncOrder,
   setId,
   moduleId,
+  recover = false,
 }: {
   courseId: string;
   assessmentId: string;
@@ -617,6 +618,7 @@ export async function syncAssessmentEdit({
   syncOrder: boolean;
   setId: string | null;
   moduleId: string | null;
+  recover?: boolean;
 }) {
   if (!assessment.data || infofile.hasErrors(assessment)) {
     throw new Error('Cannot sync an invalid assessment');
@@ -629,6 +631,7 @@ export async function syncAssessmentEdit({
       set_id: setId,
       module_id: moduleId,
       warnings,
+      recovery_metadata: recover ? JSON.stringify({ comment: assessment.data.comment }) : null,
     });
   } else {
     await sqldb.executeRow(sql.update_assessment_structure_metadata, {
@@ -648,8 +651,12 @@ export async function syncAssessmentEdit({
   }
   if (syncTools) await syncAssessmentTools({ [tid]: assessment }, { [tid]: assessmentId });
   if (syncOrder) {
-    await sqldb.execute(sql.sync_assessment_order, { course_instance_id: courseInstanceId });
+    await syncAssessmentOrder(courseInstanceId);
   }
+}
+
+export async function syncAssessmentOrder(courseInstanceId: string) {
+  await sqldb.execute(sql.sync_assessment_order, { course_instance_id: courseInstanceId });
 }
 
 async function syncAssessmentTools(

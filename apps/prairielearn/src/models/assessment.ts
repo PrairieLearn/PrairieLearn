@@ -341,6 +341,7 @@ export async function selectAssessmentPathsWithSyncErrors(course_id: string) {
     sql.select_assessment_paths_with_sync_errors,
     { course_id },
     z.object({
+      assessment_id: IdSchema,
       course_instance_short_name: z.string(),
       assessment_directory: z.string(),
       sync_errors: z.string(),
