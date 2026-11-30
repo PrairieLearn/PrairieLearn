@@ -1511,7 +1511,11 @@ function KeyBindingInput({
       <input
         ref={inputRef}
         type="text"
-        className={clsx('form-control text-center', error && 'is-invalid')}
+        className={clsx(
+          'form-control text-center rubric-key-input',
+          customKey && 'fw-semibold',
+          error && 'is-invalid',
+        )}
         // Bootstrap's invalid icon would cover the key in such a narrow box.
         style={{ width: '3rem', paddingInline: '0.25rem', backgroundImage: 'none' }}
         maxLength={1}
