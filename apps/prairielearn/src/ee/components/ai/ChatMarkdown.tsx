@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { Fragment, type ReactNode, createElement } from 'react';
+import { createElement } from 'react';
 import type { UrlTransform } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import {
@@ -40,30 +40,9 @@ const PLAIN_TAGS = [
   'strong',
 ] as const;
 
-// Lets a path in inline code wrap after each slash. Table cells keep words
-// whole, so without this `Cs101IntroToPython/hw02BooleanVariables` would stay on
-// one line and stretch its column; with it, the path wraps as
-// `Cs101IntroToPython/` and `hw02BooleanVariables`.
-function breakAfterSlashes(children: ReactNode) {
-  if (typeof children !== 'string') return children;
-  let offset = 0;
-  return children.split(/(?<=\/)/).map((part) => {
-    const start = offset;
-    offset += part.length;
-    return (
-      <Fragment key={start}>
-        {start > 0 && <wbr />}
-        {part}
-      </Fragment>
-    );
-  });
-}
-
 const components: Components = {
   ...Object.fromEntries(PLAIN_TAGS.map((tag) => [tag, tag])),
-  inlineCode: ({ node: _node, className: _className, children, ...props }) => (
-    <code {...props}>{breakAfterSlashes(children)}</code>
-  ),
+  inlineCode: ({ node: _node, className: _className, ...props }) => <code {...props} />,
   // `pre` is left to Streamdown: it only marks its child as a block, and
   // `code` then renders the whole code block.
   code: ({ className, children }) => (
