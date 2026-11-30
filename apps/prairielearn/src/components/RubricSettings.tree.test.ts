@@ -151,7 +151,7 @@ describe('projectDrop', () => {
     isCollapsed: (i: number) => boolean = none,
   ) => {
     const result = projectDrop(list, { activeIdx, overIdx, depthOffset, isCollapsed });
-    return result && shape(result.rows);
+    return 'blocked' in result ? result.blocked : shape(result.rows);
   };
 
   it('reorders rows at their own depth', () => {
@@ -180,12 +180,14 @@ describe('projectDrop', () => {
     const deep = rows('G g', '  G h', '    a', 'G i', '  b');
     // Inside `h`, the item in `i` would be 4 levels deep, so `i` stops in `g`.
     assert.deepEqual(drop(deep, 3, 3, 2), ['g', '  h', '    a', '  i', '    b']);
-    assert.isNull(
-      projectDrop(deep, { activeIdx: 3, overIdx: 2, depthOffset: 0, isCollapsed: none }),
-    );
+    assert.equal(drop(deep, 3, 2), 'Rubrics can have at most 3 levels.');
     const ruled = rows('G r 1-1', '  a', 'G g', '  b');
     assert.deepEqual(drop(ruled, 2, 2, 1), ['r', '  a', 'g', '  b']);
     assert.deepEqual(drop(rows('G r 1-1', '  a', 'b'), 2, 2, 1), ['r', '  a', '  b']);
+    assert.equal(
+      drop(rows('G r 1-1', '  a', '  b', 'G g', '  c'), 3, 1),
+      "Groups can't go inside a group with a rule.",
+    );
   });
 
   it("doesn't drop into a collapsed group", () => {
@@ -197,13 +199,6 @@ describe('projectDrop', () => {
   });
 
   it('rejects dropping a row inside itself', () => {
-    assert.isNull(
-      projectDrop(rows('G g', '  a'), {
-        activeIdx: 0,
-        overIdx: 1,
-        depthOffset: 0,
-        isCollapsed: none,
-      }),
-    );
+    assert.equal(drop(rows('G g', '  a'), 0, 1), "A group can't go inside itself.");
   });
 });

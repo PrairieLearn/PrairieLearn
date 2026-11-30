@@ -123,14 +123,12 @@ test.describe('Manual grading rubric submission panel update', () => {
       .getByRole('textbox', { name: 'Description' })
       .fill('Full credit for correct solution');
 
-    await page.locator('#rubric-setting').getByRole('button', { name: 'Save' }).click();
-    await expect(page.locator('#rubric-setting').getByText('Rubric saved')).toBeVisible({
-      timeout: 10000,
-    });
-
     // The grading sidebar is hidden while the rubric editor is open, to give the editor room.
     await expect(page.locator('.instance-question-manual-grading-sidebar')).toBeHidden();
-    await page.locator('#rubric-editor').getByRole('button', { name: 'Back to grading' }).click();
+
+    // Saving closes the editor and returns to grading.
+    await page.locator('#rubric-setting').getByRole('button', { name: 'Save' }).click();
+    await expect(page.locator('#rubric-editor')).toBeHidden({ timeout: 10000 });
     await expect(
       page.locator('.js-main-grading-panel .js-selectable-rubric-item').first(),
     ).toBeVisible();
