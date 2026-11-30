@@ -517,6 +517,16 @@ input.form-check-input:disabled {
   z-index: 3;
 }
 
+/* On the grading page, the editor's header and its rubric actions stay at the top while it scrolls. */
+.rubric-editor-header {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  /* The card header's own background is translucent; layer it over the page color. */
+  background-color: var(--bs-body-bg);
+  background-image: linear-gradient(var(--bs-card-cap-bg), var(--bs-card-cap-bg));
+}
+
 /* A thicker line between top-level groups in the rubric editor. */
 .table > tbody > tr.rubric-block-end > * {
   border-bottom-width: 2px;
