@@ -812,8 +812,10 @@ export function RubricSettings({
   return (
     <div
       id="rubric-editor"
-      className="card overflow-hidden mb-3"
-      style={{ scrollMarginTop: '10px' }}
+      className="card mb-3"
+      // `clip` keeps the rounded corners without making the card a scroll
+      // container, which would stop the bottom bar from sticking to the screen.
+      style={{ scrollMarginTop: '10px', overflow: 'clip' }}
     >
       <input type="hidden" name="__csrf_token" value={csrfToken} />
       <input type="hidden" name="__action" value="modify_rubric_settings" />
@@ -1255,40 +1257,6 @@ export function RubricSettings({
                     />
                   )}
                 </tbody>
-                <tfoot className="table-light">
-                  <tr>
-                    <td colSpan={columnCount}>
-                      <div className="d-flex flex-wrap column-gap-4 row-gap-1 small">
-                        <span>
-                          <span className="fw-semibold">Max score from items:</span> {totalPositive}{' '}
-                          / {maxPoints} points
-                          {maxPointsShortfall > 0 && rubricItems.length > 0 && (
-                            <span className="ms-2">
-                              <WarningIndicator
-                                tooltipId="rubric-max-shortfall"
-                                label={`${maxPointsShortfall} below maximum`}
-                                body={`Selecting items can reach at most ${totalPositive} of the ${maxPoints} points for this question.`}
-                              />
-                            </span>
-                          )}
-                        </span>
-                        <span>
-                          <span className="fw-semibold">Min score from items:</span> {totalNegative}{' '}
-                          / {minRubricScore} points
-                          {minPointsShortfall > 0 && rubricItems.length > 0 && (
-                            <span className="ms-2">
-                              <WarningIndicator
-                                tooltipId="rubric-min-shortfall"
-                                label={`${minPointsShortfall} above minimum`}
-                                body={`Selecting items can go down to ${totalNegative} points, above the minimum score of ${minRubricScore}.`}
-                              />
-                            </span>
-                          )}
-                        </span>
-                      </div>
-                    </td>
-                  </tr>
-                </tfoot>
               </table>
               <DragOverlay dropAnimation={null}>
                 {activeDragIdx === -1 ? null : (
@@ -1329,7 +1297,37 @@ export function RubricSettings({
             </Alert>
           )}
 
-          <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
+          {/* Stays at the bottom of the screen while the rubric scrolls, so the
+              totals and Save are always in reach. */}
+          <div className="rubric-editor-actions d-flex flex-wrap align-items-center gap-2 py-2 px-2 mx-n2 mb-n2 bg-body border-top">
+            <div className="d-flex flex-wrap column-gap-4 row-gap-1 small me-auto">
+              <span>
+                <span className="fw-semibold">Max score from items:</span> {totalPositive} /{' '}
+                {maxPoints} points
+                {maxPointsShortfall > 0 && rubricItems.length > 0 && (
+                  <span className="ms-2">
+                    <WarningIndicator
+                      tooltipId="rubric-max-shortfall"
+                      label={`${maxPointsShortfall} below maximum`}
+                      body={`Selecting items can reach at most ${totalPositive} of the ${maxPoints} points for this question.`}
+                    />
+                  </span>
+                )}
+              </span>
+              <span>
+                <span className="fw-semibold">Min score from items:</span> {totalNegative} /{' '}
+                {minRubricScore} points
+                {minPointsShortfall > 0 && rubricItems.length > 0 && (
+                  <span className="ms-2">
+                    <WarningIndicator
+                      tooltipId="rubric-min-shortfall"
+                      label={`${minPointsShortfall} above minimum`}
+                      body={`Selecting items can go down to ${totalNegative} points, above the minimum score of ${minRubricScore}.`}
+                    />
+                  </span>
+                )}
+              </span>
+            </div>
             <Modal
               show={showImportModal}
               size="lg"
@@ -1387,7 +1385,8 @@ export function RubricSettings({
               </Modal.Footer>
             </Modal>
             {hasCourseInstancePermissionEdit && (
-              <div className="ms-auto d-flex gap-2">
+              <div className="d-flex align-items-center gap-2">
+                {isDirty && <span className="small text-muted">Unsaved changes</span>}
                 <Modal
                   show={showDeleteConfirmModal}
                   onHide={() => setShowDeleteConfirmModal(false)}
