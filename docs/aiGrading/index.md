@@ -48,6 +48,8 @@ For example, an SVG file can be included with:
 
 Canvas drawings in the question and instructor reference answer, including `pl-drawing`, are rendered in a browser and included as PNG images. Question scripts and their declared dependencies run before the canvases are captured. Each panel is rendered separately, so its scripts should initialize drawings within that panel.
 
+Canvas layers with the same displayed bounds and positioning container can be combined into one PNG. A loaded PrairieLearn or inline image aligned with a canvas can also be included in the combined image, for example when a canvas draws highlights over a base image.
+
 A panel uses browser rendering when its rendered HTML contains a `<canvas>` or an executable JavaScript `<script>`, including module scripts. Executable panel scripts trigger rendering conservatively, without inspecting their code to predict whether they create a drawing. Dependency headers alone, JSON data scripts, and import maps do not trigger rendering, so a plain reference answer does not launch a browser just because its question has drawing dependencies. Once a panel needs rendering, all of its declared dependencies are loaded. If a dependency script creates the entire drawing, include a canvas or an initialization script in the panel itself to trigger rendering.
 
 The AI grading preview does not run question scripts. It shows a drawing placeholder for each canvas. When a panel has executable scripts but no recognized drawing, it instead notes that JavaScript-generated drawings may not appear in the preview. These preview notices are not included in the actual grading prompt.

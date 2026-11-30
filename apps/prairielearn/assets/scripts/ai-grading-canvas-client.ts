@@ -37,6 +37,7 @@ async function prepareCanvases(): Promise<void> {
     throw new Error(document.documentElement.dataset.printError);
   }
   replaceCanvasesWithImages(source, {
+    combineLayers: true,
     maxPixels: 16_000_000,
     maxTotalBytes: 10 * 1024 * 1024,
     maxCanvases: 32,

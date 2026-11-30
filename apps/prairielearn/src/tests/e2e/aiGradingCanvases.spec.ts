@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import * as cheerio from 'cheerio';
 import Mustache from 'mustache';
@@ -17,6 +18,7 @@ import {
   nodeModulesAssetPath,
 } from '../../lib/assets.js';
 import { config } from '../../lib/config.js';
+import { EXAMPLE_COURSE_PATH, REPOSITORY_ROOT_PATH } from '../../lib/paths.js';
 import { selectAssessmentByTid } from '../../models/assessment.js';
 import { getConfiguredUser } from '../utils/auth.js';
 
@@ -92,6 +94,91 @@ test('renders a script-only panel and loads its header dependencies', async ({ b
   const data = await sharp(png).ensureAlpha().raw().toBuffer();
   expect([...data.subarray(0, 4)]).toEqual([255, 0, 0, 255]);
 });
+
+test('captures the Excalidraw starter scene as one image', async ({ baseURL }) => {
+  const [template, initialContent] = await Promise.all([
+    readFile(
+      join(REPOSITORY_ROOT_PATH, 'apps/prairielearn/elements/pl-excalidraw/pl-excalidraw.mustache'),
+      'utf8',
+    ),
+    readFile(
+      join(
+        EXAMPLE_COURSE_PATH,
+        'questions/element/excalidraw/clientFilesQuestion/starter.excalidraw',
+      ),
+      'utf8',
+    ),
+  ]);
+  const metadata = Buffer.from(
+    JSON.stringify({
+      initial_content: initialContent,
+      read_only: true,
+      width: '100%',
+      height: '460px',
+    }),
+  ).toString('base64');
+  const result = await prepareCanvasHtmlForAiGrading({
+    urlPrefix: `${baseURL}/pl/course_instance/1/instructor`,
+    assetScope: scope,
+    panelHtml: Mustache.render(
+      template,
+      { show_widget: true, uuid: 'starter', metadata },
+      undefined,
+      {
+        escape: (value) => value,
+      },
+    ),
+    extraHeadersHtml: `
+      <link rel="stylesheet" href="${nodeModulesAssetPath('@prairielearn/excalidraw-builds/dist/index.css')}">
+      <script type="importmap">${JSON.stringify({
+        imports: {
+          'pl-excalidraw-js': coreElementAssetPath('pl-excalidraw/pl-excalidraw.js'),
+          '@prairielearn/excalidraw-builds': nodeModulesAssetPath(
+            '@prairielearn/excalidraw-builds/dist/index.js',
+          ),
+        },
+      })}</script>`,
+  });
+  expect(cheerio.load(result)('img')).toHaveLength(1);
+});
+
+for (const base of ['canvas', 'img']) {
+  test(`combines a ${base} with a stacked highlight canvas in paint order`, async ({ baseURL }) => {
+    const result = await prepareCanvasHtmlForAiGrading({
+      urlPrefix: `${baseURL}/pl/course_instance/1/instructor`,
+      assetScope: scope,
+      extraHeadersHtml: '',
+      panelHtml: `
+        <div style="position: relative; width: 20px; height: 10px">
+          <canvas id="overlay" width="20" height="10" style="position: absolute; inset: 0; z-index: 2; border: 0"></canvas>
+          <div id="base-wrapper"></div>
+        </div>
+        <script>
+          const base = document.createElement('canvas');
+          base.width = 20;
+          base.height = 10;
+          const baseContext = base.getContext('2d');
+          baseContext.fillStyle = 'blue';
+          baseContext.fillRect(0, 0, 20, 10);
+          const layer = ${JSON.stringify(base)} === 'canvas' ? base : new Image();
+          if (layer !== base) layer.src = base.toDataURL();
+          layer.setAttribute('aria-label', 'Base drawing');
+          layer.style.cssText = 'position: absolute; inset: 0; z-index: 1; border: 0';
+          document.getElementById('base-wrapper').append(layer);
+          const highlight = document.getElementById('overlay').getContext('2d');
+          highlight.fillStyle = 'yellow';
+          highlight.fillRect(0, 0, 10, 10);
+        </script>`,
+    });
+    const $ = cheerio.load(result);
+    expect($('img')).toHaveLength(1);
+    expect($('img').attr('alt')).toBe('Base drawing');
+    const png = Buffer.from($('img').attr('src')!.split(',')[1], 'base64');
+    const pixels = await sharp(png).ensureAlpha().raw().toBuffer();
+    expect([...pixels.subarray(0, 4)]).toEqual([255, 255, 0, 255]);
+    expect([...pixels.subarray(40, 44)]).toEqual([0, 0, 255, 255]);
+  });
+}
 
 test('captures inline and dynamically created canvases after registered asynchronous work', async ({
   baseURL,
