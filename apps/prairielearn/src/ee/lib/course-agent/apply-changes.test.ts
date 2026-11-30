@@ -74,6 +74,7 @@ vi.mock('./client.js', () => ({
 vi.mock('./review-diff.js', () => ({ createReviewDiff: vi.fn(async () => []) }));
 
 const PUBLISHED = {
+  kind: 'changes',
   decision: 'approved',
   publication: { status: 'published' },
   sync: { status: 'succeeded' },
@@ -208,7 +209,12 @@ it.each(modes)('saves an approved $type snapshot and delivers its result', async
     expect(FileDeleteEditor).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ deletePath: path.join(course.path, 'old.html') }),
     );
-    const result = { decision: 'approved', publication: mode.publication, sync: PUBLISHED.sync };
+    const result = {
+      kind: 'changes',
+      decision: 'approved',
+      publication: mode.publication,
+      sync: PUBLISHED.sync,
+    };
     expect(deliverCourseAgentReviewResult).toHaveBeenCalledExactlyOnceWith(
       conversation.agent_conversation_id,
       review.id,
@@ -238,7 +244,7 @@ it('approves a submitted review as the owner only on auto-approve, while they ca
         courseAgentServiceToken: ['token'],
         features: { 'course-agent': true },
       },
-      () => autoApproveReview(conversation.agent_conversation_id, review.id),
+      () => autoApproveReview(conversation.agent_conversation_id, review.id, 'changes'),
     );
   await expect(report()).resolves.toEqual({ approved: false });
 
@@ -284,6 +290,7 @@ it('denies an unreadable review without starting a save job', async () => {
     conversation.agent_conversation_id,
     review.id,
     {
+      kind: 'changes',
       decision: 'denied',
       publication: { status: 'not_attempted' },
       sync: { status: 'not_attempted' },
@@ -292,40 +299,87 @@ it('denies an unreadable review without starting a save job', async () => {
   expect(prepareJob).not.toHaveBeenCalled();
 });
 
-it('records a decision on a read of course data with its dataset and no save job', async () => {
+it('records a data access decision at once, with its kind and no save job', async () => {
   const id = crypto.randomUUID();
-  vi.mocked(getCourseAgentReview).mockResolvedValue({
-    id,
-    kind: 'data_access',
-    dataset: 'submissions',
-  });
+  const datasets = ['submissions', 'assessments'];
+  vi.mocked(getCourseAgentReview).mockResolvedValue({ id, kind: 'data_access', datasets });
   expect(await getReview(course, conversation, id)).toEqual({
     kind: 'data_access',
     status: 'pending',
-    dataset: 'submissions',
+    datasets,
   });
   await expect(decide('approved', id)).resolves.toEqual({ decision: 'approved' });
-  const result = { kind: 'data_access', dataset: 'submissions', decision: 'approved' };
+  const result = { kind: 'data_access', datasets, decision: 'approved' };
   expect(deliverCourseAgentReviewResult).toHaveBeenCalledExactlyOnceWith(
     conversation.agent_conversation_id,
     id,
     result,
   );
   expect(prepareJob).not.toHaveBeenCalled();
+  expect(
+    await selectOptionalCourseAgentReview({
+      course_agent_conversation_id: conversation.id,
+      agent_review_id: id,
+    }),
+  ).toMatchObject({ kind: 'data_access', job_sequence_id: null, result });
   // The agent has its result, so the card is drawn from what PrairieLearn recorded.
   vi.mocked(getCourseAgentReview).mockResolvedValue(null);
   expect(await getReview(course, conversation, id)).toEqual({
     kind: 'data_access',
     status: 'decided',
-    dataset: 'submissions',
+    datasets,
     result,
   });
   await expect(decide('denied', id)).rejects.toThrow('already has a different decision');
 });
 
+it('refuses a data access request for an unknown dataset in either mode, recording nothing', async () => {
+  const id = crypto.randomUUID();
+  vi.mocked(getCourseAgentReview).mockResolvedValue({
+    id,
+    kind: 'data_access',
+    datasets: ['submissions', 'grades'],
+  });
+  for (const approval_mode of ['approval_required', 'always_approve'] as const) {
+    conversation = await updateCourseAgentConversationApprovalMode({ conversation, approval_mode });
+    await expect(
+      autoApproveReview(conversation.agent_conversation_id, id, 'data_access'),
+    ).rejects.toMatchObject({ status: 400, message: expect.stringContaining('grades') });
+  }
+  expect(
+    await selectOptionalCourseAgentReview({
+      course_agent_conversation_id: conversation.id,
+      agent_review_id: id,
+    }),
+  ).toBeNull();
+
+  conversation = await updateCourseAgentConversationApprovalMode({
+    conversation,
+    approval_mode: 'approval_required',
+  });
+  vi.mocked(getCourseAgentReview).mockResolvedValue({
+    id,
+    kind: 'data_access',
+    datasets: ['submissions'],
+  });
+  await expect(
+    autoApproveReview(conversation.agent_conversation_id, id, 'data_access'),
+  ).resolves.toEqual({ approved: false });
+});
+
+it('shows a review recorded before reviews had kinds as unavailable', async () => {
+  await decide('denied');
+  await execute(
+    "UPDATE course_agent_reviews SET result = result - 'kind' WHERE agent_review_id = $agent_review_id",
+    { agent_review_id: review.id },
+  );
+  expect(await getReview(course, conversation, review.id)).toEqual({ status: 'unavailable' });
+});
+
 it('delivers a denial sent by message before the message is sent', async () => {
   await expect(decide('denied', review.id, true)).resolves.toEqual({ decision: 'denied' });
   const result = {
+    kind: 'changes',
     decision: 'denied',
     publication: { status: 'not_attempted' },
     sync: { status: 'not_attempted' },
@@ -402,6 +456,7 @@ it('reports a save whose sync failed afterward', async () => {
   await withConfig({ fileEditorUseGit: true }, () => decide('approved'));
   await vi.waitFor(() => expect(deliverCourseAgentReviewResult).toHaveBeenCalledOnce());
   expect(vi.mocked(deliverCourseAgentReviewResult).mock.calls[0][2]).toEqual({
+    kind: 'changes',
     decision: 'approved',
     publication: { status: 'published' },
     sync: { status: 'failed', error: 'Invalid question configuration' },
@@ -450,6 +505,7 @@ it('rebuilds a result from a finished job when the saving process stopped', asyn
   await insertCourseAgentReview({
     course_agent_conversation_id: conversation.id,
     agent_review_id: review.id,
+    kind: 'changes',
     decision: 'approved',
     job_sequence_id: sequence.id,
     result: null,
@@ -487,6 +543,7 @@ it('sends unacknowledged results before resuming the agent', async () => {
 it('settles a review whose save job was stopped before writing', () => {
   sequence.jobs[0] = { ...sequence.jobs[0], status: 'Stopped', output: 'Stopped by user' };
   expect(getReviewJobResult(sequence, 'github')).toEqual({
+    kind: 'changes',
     decision: 'approved',
     publication: { status: 'failed', error: 'Stopped by user' },
     sync: { status: 'not_attempted' },
@@ -502,6 +559,7 @@ it('reports an unknown outcome for a save job the abandoned-job sweeper ended', 
     error_message: 'Job abandoned by server',
   };
   expect(getReviewJobResult(sequence, 'github')).toEqual({
+    kind: 'changes',
     decision: 'approved',
     publication: { status: 'unknown' },
     sync: { status: 'unknown' },

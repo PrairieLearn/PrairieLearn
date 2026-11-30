@@ -1,9 +1,9 @@
 import { timingSafeEqual } from 'node:crypto';
 
-import { Router } from 'express';
+import { type ErrorRequestHandler, Router } from 'express';
 import { z } from 'zod';
 
-import { UsageReportSchema } from '@prairielearn/course-agent-types';
+import { AutoApproveRequestSchema, UsageReportSchema } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import { parseRequest } from '@prairielearn/zod';
 
@@ -44,15 +44,24 @@ router.post(
 const AutoApproveRequestSchemas = {
   params: z.strictObject({ agentId: z.uuid(), reviewId: z.uuid() }),
   query: z.strictObject({}),
-  body: z.strictObject({}),
+  body: AutoApproveRequestSchema,
 };
 
 router.post(
   '/conversations/:agentId/reviews/:reviewId/request-auto-approval',
   typedAsyncHandler<'plain'>(async (req, res) => {
-    const { params } = parseRequest(req, AutoApproveRequestSchemas);
-    res.json(await autoApproveReview(params.agentId, params.reviewId));
+    const { params, body } = parseRequest(req, AutoApproveRequestSchemas);
+    res.json(await autoApproveReview(params.agentId, params.reviewId, body.kind));
   }),
 );
+
+// The service shows a refusal's message to the agent, so client errors are sent as JSON.
+router.use(((err, req, res, next) => {
+  if (err instanceof HttpStatusError && err.status < 500 && !res.headersSent) {
+    res.status(err.status).send({ message: err.message });
+    return;
+  }
+  next(err);
+}) satisfies ErrorRequestHandler);
 
 export default router;

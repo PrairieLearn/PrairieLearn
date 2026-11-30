@@ -3,7 +3,8 @@
  * agent service owns what was asked and delivering the result to the agent. A result is recorded
  * before it is sent, so a failed send is retried by the sweeper or by Resume, never lost.
  *
- * A review asks to save file changes or to read course data; an approved read has no job.
+ * A review asks to save file changes (`changes`) or for access to course datasets (`data_access`).
+ * A data access decision has no job: an approval only lets the agent read those datasets.
  *
  * Local editing writes the approved files and syncs from disk. Git editing writes,
  * commits, and pushes the approved files, then syncs from disk. Both use the editor's job.
@@ -15,6 +16,7 @@ import {
   type AutoApproveResponse,
   type RequestChangesResult,
   type Review,
+  type ReviewKind,
   type ReviewResult,
   ReviewResultSchema,
   type ReviewSnapshot,
@@ -47,6 +49,7 @@ import {
   updateCourseAgentReviewResult,
   updateCourseAgentReviewStuckReported,
 } from '../../models/course-agent-review.js';
+import { COURSE_DATA_DATASETS, isCourseDataset } from '../../routers/courseAgentData/datasets.js';
 
 import { courseAgentEnabled } from './access.js';
 import {
@@ -65,6 +68,7 @@ const jobDescriptions = {
 const MAX_DIAGNOSTICS_LENGTH = 16_000;
 
 const DENIED: RequestChangesResult = {
+  kind: 'changes',
   decision: 'denied',
   publication: { status: 'not_attempted' },
   sync: { status: 'not_attempted' },
@@ -72,6 +76,7 @@ const DENIED: RequestChangesResult = {
 
 /** An approval whose save was lost before it recorded how far it got. */
 const UNKNOWN: RequestChangesResult = {
+  kind: 'changes',
   decision: 'approved',
   publication: { status: 'unknown' },
   sync: { status: 'unknown' },
@@ -110,7 +115,8 @@ function verifyReviewBinding(
 
 /**
  * A pending file review shows its diff, generated from immutable local Git objects and saved
- * bytes, and a decided one its result. A data access review names its dataset.
+ * bytes, and a decided one its result. A data access review names its datasets. A row recorded
+ * before reviews had kinds is unavailable.
  */
 export async function getReview(
   course: Pick<Course, 'path' | 'repository' | 'branch'>,
@@ -122,21 +128,25 @@ export async function getReview(
     agent_review_id: reviewId,
   });
   if (decided) {
-    const result = ReviewResultSchema.nullable().parse(decided.result);
-    if (result && 'kind' in result) {
+    const result = ReviewResultSchema.nullable().safeParse(decided.result).data;
+    if (decided.kind === 'data_access' && result?.kind === 'data_access') {
       return {
-        kind: result.kind,
+        kind: 'data_access' as const,
         status: 'decided' as const,
-        dataset: result.dataset,
+        datasets: result.datasets,
         result,
       };
     }
-    return { kind: 'changes' as const, status: 'decided' as const, result };
+    // A file review's result is recorded once its save job finishes.
+    if (decided.kind === 'changes' && (result === null || result?.kind === 'changes')) {
+      return { kind: 'changes' as const, status: 'decided' as const, result };
+    }
+    return { status: 'unavailable' as const };
   }
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) return { status: 'unavailable' as const };
   if (review.kind === 'data_access') {
-    return { kind: review.kind, status: 'pending' as const, dataset: review.dataset };
+    return { kind: review.kind, status: 'pending' as const, datasets: review.datasets };
   }
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
@@ -164,7 +174,7 @@ function matchDecision(
 ) {
   // The browser sends the message only after this succeeds, and only a denial via message
   // leaves the agent waiting for it; after any other decision the agent is busy continuing.
-  if (viaMessage && !ReviewResultSchema.nullable().parse(review.result)?.viaMessage) {
+  if (viaMessage && !ReviewResultSchema.nullable().safeParse(review.result).data?.viaMessage) {
     throw new HttpStatusError(
       409,
       `This request was already ${review.decision}, so your message was not sent. Send it again once the course agent continues.`,
@@ -220,16 +230,17 @@ export async function postReviewDecision({
   }
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) throw new HttpStatusError(409, 'This review is no longer pending.');
-  // A denial, and either decision on a read, has its result at once: there is nothing to save.
+  // A denial, and either decision on data access, has its result at once: there is nothing to save.
   if (review.kind === 'data_access' || decision === 'denied') {
     const result: ReviewResult = {
       ...(review.kind === 'data_access'
-        ? { kind: review.kind, dataset: review.dataset, decision }
+        ? { kind: review.kind, datasets: review.datasets, decision }
         : DENIED),
       ...(viaMessage ? { viaMessage: true as const } : {}),
     };
     const row = await insertCourseAgentReview({
       ...key,
+      kind: review.kind,
       decision,
       job_sequence_id: null,
       result,
@@ -270,6 +281,7 @@ export async function postReviewDecision({
   const serverJob = await editor.prepareServerJob();
   const row = await insertCourseAgentReview({
     ...key,
+    kind: review.kind,
     decision,
     job_sequence_id: serverJob.jobSequenceId,
     result: null,
@@ -285,17 +297,37 @@ export async function postReviewDecision({
   return { decision };
 }
 
+/** Refuses a data access request that could never be approved, before anyone is asked. */
+function checkDataAccessRequest(review: Extract<Review, { kind: 'data_access' }>) {
+  const unknown = review.datasets.filter((name) => !isCourseDataset(name));
+  if (unknown.length > 0) {
+    throw new HttpStatusError(
+      400,
+      `Unknown datasets: ${unknown.join(', ')}. Datasets: ${Object.keys(COURSE_DATA_DATASETS).join(', ')}.`,
+    );
+  }
+}
+
 /**
- * Answers the agent service's request to auto-approve a review the agent just submitted. If the
+ * Answers the agent service's request to auto-approve a review the agent just submitted. A data
+ * access request is checked first in either mode, and one that fails is refused with a 400. If the
  * conversation auto-approves, and its owner can still use the course agent in the course, the
  * review is approved as theirs, with the same checks and saving as when they click "Approve once".
  */
 export async function autoApproveReview(
   agentConversationId: string,
   reviewId: string,
+  kind: ReviewKind,
 ): Promise<AutoApproveResponse> {
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentConversationId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
+  if (kind === 'data_access') {
+    const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
+    if (review?.kind !== 'data_access') {
+      throw new HttpStatusError(409, 'This review is no longer pending.');
+    }
+    checkDataAccessRequest(review);
+  }
   if (conversation.approval_mode !== 'always_approve') return { approved: false };
   const user = await selectUserById(conversation.user_id);
   const { authzData, course, institution } = await constructCourseOrInstanceContext({
@@ -434,6 +466,7 @@ export function getReviewJobResult(
   if (data.courseAgentConflict) {
     const { paths } = ReviewConflictSchema.parse(data.courseAgentConflict);
     return {
+      kind: 'changes',
       decision: 'approved',
       publication: { status: 'conflict', paths },
       sync: { status: 'not_attempted' },
@@ -441,12 +474,14 @@ export function getReviewJobResult(
   }
   if (!data.saveSucceeded) {
     return {
+      kind: 'changes',
       decision: 'approved',
       publication: { status: 'failed', error: diagnostics },
       sync: { status: 'not_attempted' },
     };
   }
   return {
+    kind: 'changes',
     decision: 'approved',
     publication: { status: mode === 'github' ? 'published' : 'saved_locally' },
     sync: data.syncSucceeded ? { status: 'succeeded' } : { status: 'failed', error: diagnostics },

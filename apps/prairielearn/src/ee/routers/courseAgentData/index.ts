@@ -63,7 +63,8 @@ router.post(
     const body = dataset.querySchema.safeParse(req.body);
     if (!body.success) throw new HttpStatusError(400, z.prettifyError(body.error));
 
-    // Unless the conversation auto-approves, the instructor approves each read as a review.
+    // An approved access request lists the datasets the agent may read; the Worker names it only
+    // during the turn it was approved for.
     const conversation = await selectOptionalCourseAgentConversationByAgentId(
       req.get('X-Course-Agent-Conversation') ?? '',
     );
@@ -76,16 +77,15 @@ router.post(
             course_agent_conversation_id: conversation.id,
             agent_review_id: reviewId,
           });
-    const decided = DataAccessResultSchema.safeParse(review?.result).data;
-    const approved =
-      conversation.approval_mode === 'always_approve' ||
-      (decided?.decision === 'approved' && decided.dataset === name);
-    if (!approved) {
-      res.status(403).send({
-        message: 'The instructor has to approve this read of course data.',
-        approvalRequired: true,
-      });
-      return;
+    const access =
+      review?.kind === 'data_access' && review.decision === 'approved'
+        ? DataAccessResultSchema.safeParse(review.result).data
+        : undefined;
+    if (!access?.datasets.includes(name)) {
+      throw new HttpStatusError(
+        403,
+        `Access to the ${name} dataset has not been approved in this turn. Call request_data_access with every dataset you need first.`,
+      );
     }
 
     const { rawSqlQuery, params } = selectCourseDatasetRowsQuery(dataset.query, body.data);

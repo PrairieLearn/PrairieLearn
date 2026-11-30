@@ -6,6 +6,7 @@ columns
     delivery_expired_at: timestamp with time zone
     id: bigint not null default nextval('course_agent_reviews_id_seq'::regclass)
     job_sequence_id: bigint
+    kind: enum_course_agent_review_kind not null default 'changes'::enum_course_agent_review_kind
     result: jsonb
     result_delivered_at: timestamp with time zone
     stuck_delivery_reported_at: timestamp with time zone

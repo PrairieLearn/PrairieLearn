@@ -2,10 +2,7 @@ import { afterAll, assert, beforeAll, describe, it, test } from 'vitest';
 
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
-import {
-  insertCourseAgentConversation,
-  updateCourseAgentConversationApprovalMode,
-} from '../ee/models/course-agent-conversation.js';
+import { insertCourseAgentConversation } from '../ee/models/course-agent-conversation.js';
 import { insertCourseAgentReview } from '../ee/models/course-agent-review.js';
 import { COURSE_DATA_DATASETS } from '../ee/routers/courseAgentData/datasets.js';
 import { config } from '../lib/config.js';
@@ -59,26 +56,52 @@ async function getRows(url: string, headers: Record<string, string>, body: unkno
     .map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
-function serviceHeaders(agentConversationId: string) {
-  return {
-    Authorization: `Bearer ${SERVICE_TOKEN}`,
-    'X-Course-Agent-Conversation': agentConversationId,
-  };
-}
-
-/**
- * Headers for the course agent service acting in a new conversation of this user. The conversation
- * auto-approves, so its reads need no review.
- */
-async function conversationHeaders(user_id: string) {
-  const { agent_conversation_id } = await insertCourseAgentConversation({
+function insertConversation(user_id: string) {
+  return insertCourseAgentConversation({
     course_id: '1',
     user_id,
     agent_conversation_id: crypto.randomUUID(),
     title: 'Test',
-    approval_mode: 'always_approve',
+    approval_mode: 'approval_required',
   });
-  return serviceHeaders(agent_conversation_id);
+}
+
+/** Records a decided data access request and returns its ID. */
+async function insertDataAccess(
+  course_agent_conversation_id: string,
+  datasets: string[],
+  decision: 'approved' | 'denied' = 'approved',
+) {
+  const agent_review_id = crypto.randomUUID();
+  await insertCourseAgentReview({
+    course_agent_conversation_id,
+    agent_review_id,
+    kind: 'data_access',
+    decision,
+    job_sequence_id: null,
+    result: { kind: 'data_access', datasets, decision },
+  });
+  return agent_review_id;
+}
+
+function serviceHeaders(agentConversationId: string, reviewId?: string) {
+  return {
+    Authorization: `Bearer ${SERVICE_TOKEN}`,
+    'X-Course-Agent-Conversation': agentConversationId,
+    ...(reviewId ? { 'X-Course-Agent-Review': reviewId } : {}),
+  };
+}
+
+/**
+ * Headers for the course agent service acting in a new conversation of this user, holding an
+ * approved request for access to every dataset.
+ */
+async function conversationHeaders(user_id: string) {
+  const conversation = await insertConversation(user_id);
+  return serviceHeaders(
+    conversation.agent_conversation_id,
+    await insertDataAccess(conversation.id, Object.keys(COURSE_DATA_DATASETS)),
+  );
 }
 
 async function staffHeaders(uid: string, course_role: 'Owner' | 'Editor') {
@@ -261,54 +284,31 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     });
   });
 
-  test('a read waits for the instructor unless the conversation auto-approves', async function () {
+  test('serves rows only for an approved access request of this conversation that lists the dataset', async function () {
     const user = await insertCoursePermissionsByUserUid({
       course_id: '1',
       uid: 'asks-first@example.com',
       course_role: 'Owner',
       authn_user_id: '1',
     });
-    const conversation = await insertCourseAgentConversation({
-      course_id: '1',
-      user_id: user.id,
-      agent_conversation_id: crypto.randomUUID(),
-      title: 'Test',
-      approval_mode: 'approval_required',
-    });
-    const headers = serviceHeaders(conversation.agent_conversation_id);
+    const conversation = await insertConversation(user.id);
+    const other = await insertConversation(user.id);
+    const headers = (reviewId?: string) =>
+      serviceHeaders(conversation.agent_conversation_id, reviewId);
     const url = `${dataUrl}/submissions`;
-    const request = {
-      select: ['id'],
-      filters: [{ column: 'qid', op: 'eq' as const, value: 'addNumbers' }],
-    };
+    const request = { select: ['id'] };
 
-    const unapproved = await post(url, headers, request);
+    const unapproved = await post(url, headers(), request);
     assert.equal(unapproved.status, 403);
-    assert.isTrue((await unapproved.json()).approvalRequired);
-    // A request PrairieLearn would refuse anyway is never shown to the instructor.
-    assert.equal((await post(url, headers, { select: ['nope'] })).status, 400);
+    assert.include((await unapproved.json()).message, 'request_data_access');
+    const denied = await insertDataAccess(conversation.id, ['submissions'], 'denied');
+    assert.equal((await post(url, headers(denied), request)).status, 403);
+    const elsewhere = await insertDataAccess(other.id, ['submissions']);
+    assert.equal((await post(url, headers(elsewhere), request)).status, 403);
 
-    const decide = async (decision: 'approved' | 'denied') => {
-      const agent_review_id = crypto.randomUUID();
-      await insertCourseAgentReview({
-        course_agent_conversation_id: conversation.id,
-        agent_review_id,
-        decision,
-        job_sequence_id: null,
-        result: { kind: 'data_access', dataset: 'submissions', decision },
-      });
-      return { ...headers, 'X-Course-Agent-Review': agent_review_id };
-    };
-    assert.equal((await post(url, await decide('denied'), request)).status, 403);
-    const approved = await decide('approved');
-    await getRows(url, approved, request);
-    // The approval names one dataset.
-    assert.equal((await post(`${dataUrl}/variants`, approved, request)).status, 403);
-
-    await updateCourseAgentConversationApprovalMode({
-      conversation,
-      approval_mode: 'always_approve',
-    });
-    await getRows(url, headers, { select: ['id'] });
+    const approved = await insertDataAccess(conversation.id, ['submissions', 'assessments']);
+    await getRows(url, headers(approved), request);
+    await getRows(`${dataUrl}/assessments`, headers(approved), request);
+    assert.equal((await post(`${dataUrl}/variants`, headers(approved), request)).status, 403);
   });
 });

@@ -3,6 +3,7 @@ INSERT INTO
   course_agent_reviews (
     course_agent_conversation_id,
     agent_review_id,
+    kind,
     decision,
     job_sequence_id,
     result
@@ -11,6 +12,7 @@ VALUES
   (
     $course_agent_conversation_id,
     $agent_review_id,
+    $kind,
     $decision,
     $job_sequence_id,
     $result

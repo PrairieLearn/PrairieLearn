@@ -350,7 +350,7 @@ describe('Course agent access and conversation privacy', () => {
         {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-          body: '{}',
+          body: JSON.stringify({ kind: 'changes' }),
         },
       );
     expect((await requestAutoApproval('wrong')).status).toBe(401);
