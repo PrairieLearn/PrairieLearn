@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { Fragment, type ReactNode, Suspense, lazy, useState } from 'react';
 import { Alert, Button, Modal, Spinner } from 'react-bootstrap';
 
-import type { RequestChangesResult } from '@prairielearn/course-agent-types';
+import type { RequestChangesResult, ReviewKind } from '@prairielearn/course-agent-types';
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert } from '@prairielearn/trpc/react';
 
@@ -33,12 +33,15 @@ function ReviewDiffLoadError() {
 export function RequestChangesCard({
   conversationId,
   reviewId,
+  kind,
   canResume,
   onApprovedOnce,
   onAlwaysApprove,
 }: {
   conversationId: string;
   reviewId: string;
+  /** From the chat part, when there is one, so the right card shows while the review loads. */
+  kind?: ReviewKind;
   /** The agent is idle but has not received this review's result, for example after Stop. */
   canResume: boolean;
   /** The instructor approved this review alone, which is when auto-approve is worth offering. */
@@ -131,14 +134,27 @@ export function RequestChangesCard({
       render={{ UNKNOWN: ({ message }) => message }}
     />
   );
+  if (!data && kind === 'data_access') {
+    return (
+      <div className="course-agent-review border rounded-3">
+        <div className="d-flex align-items-center gap-2 text-body-secondary">
+          <i className="bi bi-table" aria-hidden="true" />
+          <span role="status">Loading request…</span>
+        </div>
+        {failureAlert}
+      </div>
+    );
+  }
   if (data?.status === 'decided' && data.kind === 'data_access') {
     const approved = data.result.decision === 'approved';
     return (
-      <div className="course-agent-review border rounded-3">
-        <div className="d-flex align-items-center gap-2">
-          <i className="bi bi-table text-body-secondary" aria-hidden="true" />
+      <div>
+        <div className="d-flex align-items-center gap-2 small text-body-secondary">
+          {/* Takes a tool row's chevron space, so the icons line up. */}
+          <i className="bi bi-chevron-right small flex-shrink-0 invisible" aria-hidden="true" />
+          <i className="bi bi-table" aria-hidden="true" />
           <span className="text-break">Access to {formatDatasets(data.datasets)}</span>
-          <span className="small text-body-secondary ms-auto flex-shrink-0" role="status">
+          <span className="ms-auto flex-shrink-0" role="status">
             <i
               className={clsx('bi me-1', approved ? 'bi-check-lg' : 'bi-x-lg')}
               aria-hidden="true"

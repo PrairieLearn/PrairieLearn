@@ -1082,21 +1082,14 @@ function Message({
   const renderCard = (card: Card) =>
     card.kind === 'review' ? (
       card.review.autoApproved ? (
-        card.review.kind === 'data_access' ? (
-          <AutoApprovedAccess
-            key={`review-${card.review.reviewId}`}
-            conversationId={conversationId}
-            reviewId={card.review.reviewId}
-          />
-        ) : (
-          <AutoApproved key={`review-${card.review.reviewId}`} label="Auto-approved changes" />
-        )
+        <AutoApproved key={`review-${card.review.reviewId}`} label="Auto-approved changes" />
       ) : (
         // One key per review, so the card keeps its state when the marker arrives.
         <RequestChangesCard
           key={`review-${card.review.reviewId}`}
           conversationId={conversationId}
           reviewId={card.review.reviewId}
+          kind={card.review.kind}
           canResume={awaitingReviewId === card.review.reviewId}
           onApprovedOnce={onApprovedOnce}
           onAlwaysApprove={onAlwaysApprove}
@@ -1147,6 +1140,15 @@ function Message({
       const review = ReviewPartSchema.safeParse(part.data).data;
       if (!review) {
         rendered.push(<UnavailableReview key={key} />);
+      } else if (review.autoApproved && review.kind === 'data_access') {
+        // The turn went on to read the data, so the line stays where access was given.
+        rendered.push(
+          <AutoApprovedAccess
+            key={key}
+            conversationId={conversationId}
+            reviewId={review.reviewId}
+          />,
+        );
       } else if (review.autoApproved || review.reviewId !== hiddenReviewId) {
         // An auto-approved review waits for no decision, so its line shows while the review loads.
         cards.push({ kind: 'review', review });
