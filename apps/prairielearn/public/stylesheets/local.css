@@ -527,9 +527,23 @@ input.form-check-input:disabled {
   background-image: linear-gradient(var(--bs-card-cap-bg), var(--bs-card-cap-bg));
 }
 
-/* A thicker line between top-level groups in the rubric editor. */
+/*
+ * Lines where groups start or end in the rubric editor: heavier for top-level
+ * groups, and lighter for subgroups, whose line starts at its indent in the
+ * first column (see SubgroupSeparator).
+ */
 .table > tbody > tr.rubric-block-end > * {
+  border-bottom-width: 3px;
+  border-bottom-color: color-mix(in srgb, var(--bs-border-color), var(--bs-body-color) 25%);
+}
+.table > tbody > tr.rubric-subblock-end > * {
   border-bottom-width: 2px;
+}
+.table > tbody > tr.rubric-subblock-end > :first-child {
+  border-bottom-color: transparent;
+}
+.rubric-subblock-line {
+  background-color: var(--bs-border-color);
 }
 
 /* The bottom bar's top border closes the table, so the last row doesn't draw a second line. */

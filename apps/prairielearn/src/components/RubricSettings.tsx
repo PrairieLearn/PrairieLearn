@@ -1181,16 +1181,18 @@ export function RubricSettings({
                       strategy={dropBlocked ? noSortingShift : verticalListSortingStrategy}
                     >
                       {displayRows.map((row, position) => {
-                        // A thicker line marks where a top-level group starts or ends.
+                        // A thicker line marks where a group or subgroup starts or
+                        // ends. Its level is the depth of that group.
                         const next = displayRows.at(position + 1);
-                        const endsBlock =
-                          (next?.depth ?? 0) === 0 &&
-                          (row.depth > 0 || Boolean(next?.rubric_item.is_group));
+                        const blockEndLevel =
+                          Boolean(next?.rubric_item.is_group) || (next?.depth ?? 0) < row.depth
+                            ? (next?.depth ?? 0)
+                            : null;
                         if (row.kind === 'add') {
                           return (
                             <AddRow
                               key={`add-${rubricItems[row.groupIdx].unique_key}`}
-                              endsBlock={endsBlock}
+                              blockEndLevel={blockEndLevel}
                               groupDepth={rubricItems[row.groupIdx].depth}
                               groupName={rubricItems[row.groupIdx].rubric_item.description}
                               guides={guides[position]}
@@ -1206,7 +1208,7 @@ export function RubricSettings({
                         return (
                           <RubricRow
                             key={it.unique_key}
-                            endsBlock={endsBlock}
+                            blockEndLevel={blockEndLevel}
                             item={it}
                             isKeyboardDragging={isKeyboardDrag && idx === activeDragIdx}
                             dropIndicator={
@@ -1293,7 +1295,7 @@ export function RubricSettings({
                   )}
                   {hasCourseInstancePermissionEdit && (
                     <AddRow
-                      endsBlock={false}
+                      blockEndLevel={null}
                       groupDepth={null}
                       groupName=""
                       guides={[]}
@@ -1607,7 +1609,7 @@ function RubricRow({
   onHandleKeyDown,
   isKeyboardDragging,
   dropIndicator,
-  endsBlock,
+  blockEndLevel,
   guides,
   hasChildren,
   collapse,
@@ -1629,8 +1631,8 @@ function RubricRow({
   isKeyboardDragging: boolean;
   /** While dragging with the keyboard: the row lands just before or after this one. */
   dropIndicator: 'before' | 'after' | null;
-  /** Whether a top-level group starts or ends below this row. */
-  endsBlock: boolean;
+  /** The depth of the group that starts or ends below this row, if any. */
+  blockEndLevel: number | null;
   guides: TreeGuide[];
   hasChildren: boolean;
   /** For groups: whether the contents are hidden (collapsed, or while dragging the group). */
@@ -1672,7 +1674,7 @@ function RubricRow({
       }}
       className={clsx(
         'tree-row rubric-editor-row',
-        endsBlock && 'rubric-block-end',
+        blockEndClass(blockEndLevel),
         dropIndicator && `rubric-drop-${dropIndicator}`,
       )}
       data-rubric-key={item.unique_key}
@@ -1695,6 +1697,7 @@ function RubricRow({
             groupDepth={isGroup && hasChildren && !collapse?.isCollapsed ? item.depth : null}
           />
         )}
+        <SubgroupSeparator level={blockEndLevel} />
         <div
           className="d-flex align-items-center"
           style={{ paddingLeft: `${depth * TREE_INDENT}px` }}
@@ -2021,7 +2024,8 @@ function TreeGuideLines({
         if (guide === 'none') return [];
         const vertical = line(`v${level}`, level, {
           top: 0,
-          bottom: guide === 'end' ? '50%' : '-1px',
+          // Covers the row's bottom border, which is thicker where a group ends.
+          bottom: guide === 'end' ? '50%' : '-3px',
           width: '2px',
         });
         if (guide === 'pass') return [vertical];
@@ -2040,7 +2044,7 @@ function TreeGuideLines({
       {groupDepth != null &&
         line('group', groupDepth, {
           top: 'calc(50% + 0.5rem)',
-          bottom: '-1px',
+          bottom: '-3px',
           width: '2px',
           // Fades in below the group's grip.
           background: `linear-gradient(to bottom, transparent, ${lineColor(groupDepth)} 0.375rem)`,
@@ -2101,7 +2105,7 @@ function buildDisplayRows(
  * With no group (`groupDepth` null), it ends the table and adds at the top level.
  */
 function AddRow({
-  endsBlock,
+  blockEndLevel,
   groupDepth,
   groupName,
   guides,
@@ -2110,8 +2114,8 @@ function AddRow({
   onAddItem,
   onAddGroup,
 }: {
-  /** Whether a top-level group starts or ends below this row. */
-  endsBlock: boolean;
+  /** The depth of the group that starts or ends below this row, if any. */
+  blockEndLevel: number | null;
   groupDepth: number | null;
   groupName: string;
   guides: TreeGuide[];
@@ -2127,9 +2131,10 @@ function AddRow({
   const buttonClass =
     'btn btn-sm btn-link text-muted text-decoration-none px-0 py-1 d-inline-flex align-items-center';
   return (
-    <tr className={clsx(endsBlock && 'rubric-block-end')}>
+    <tr className={blockEndClass(blockEndLevel)}>
       <td colSpan={columnCount} className="position-relative py-1">
         <TreeGuideLines guides={guides} groupDepth={null} />
+        <SubgroupSeparator level={blockEndLevel} />
         <div
           className="d-flex align-items-center gap-3"
           style={{ paddingLeft: `${indent * TREE_INDENT}px` }}
@@ -2187,6 +2192,33 @@ function AddRow({
 }
 
 const TREE_INDENT = 24;
+
+/** Top-level groups get a heavier line than subgroups, whose line is indented. */
+function blockEndClass(level: number | null) {
+  if (level == null) return undefined;
+  return level === 0 ? 'rubric-block-end' : 'rubric-subblock-end';
+}
+
+/**
+ * In the first column, a subgroup's line starts at its parent's tree line
+ * rather than the table's edge, so it reads as nested inside that group. The
+ * cell's own border is hidden there, and this draws over it.
+ */
+function SubgroupSeparator({ level }: { level: number | null }) {
+  if (level == null || level === 0) return null;
+  return (
+    <div
+      className="position-absolute pe-none rubric-subblock-line"
+      style={{
+        left: `calc(0.25rem + ${(level - 1) * TREE_INDENT + TREE_INDENT / 2 + 1}px)`,
+        right: 0,
+        bottom: '-2px',
+        height: '2px',
+      }}
+      aria-hidden="true"
+    />
+  );
+}
 
 const NESTING_LEVEL_COLORS = ['var(--bs-primary)', 'var(--bs-purple)'];
 
