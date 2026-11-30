@@ -1112,20 +1112,24 @@ export function RubricSettings({
               </div>
               <table className="table table-sm rubric-editor-table mb-0" aria-label="Rubric items">
                 <thead>
+                  {/* Columns with `width: 1px` shrink to their contents, so the
+                      explanation and grader note columns take the extra width. */}
                   <tr className="table-light fw-bold">
                     <td style={{ width: '1px' }} />
-                    <td>Points</td>
-                    <td>Description</td>
+                    <td style={{ width: '1px' }}>Points</td>
+                    <td style={{ width: '1px' }}>Description</td>
                     <td>Detailed explanation</td>
                     <td>Grader note</td>
-                    <td>
+                    <td style={{ width: '1px' }}>
                       Always show
                       <InfoButton
                         label="More information about showing items to students"
                         title="Students always see checked items. They see unchecked items only when the item is selected for their submission."
                       />
                     </td>
-                    {showAiGradingStats ? <td>AI agreement</td> : <td>In use</td>}
+                    <td className="text-nowrap" style={{ width: '1px' }}>
+                      {showAiGradingStats ? 'AI agreement' : 'In use'}
+                    </td>
                     {hasCourseInstancePermissionEdit && (
                       <td className="rubric-actions-cell" style={{ width: '1px' }}>
                         <span className="visually-hidden">Actions</span>
@@ -1720,7 +1724,7 @@ function RubricRow({
             type="text"
             className={clsx('form-control', isGroup && 'fw-semibold')}
             maxLength={100}
-            style={{ minWidth: '15rem' }}
+            style={{ width: '18rem' }}
             value={item.rubric_item.description}
             placeholder={isGroup ? 'Group name' : undefined}
             aria-label={isGroup ? 'Group name' : 'Description'}
