@@ -15,7 +15,7 @@ import { selectOptionalAssessmentInCourse } from '../models/assessment.js';
 import { selectLiveQuestionsByQids } from '../models/question.js';
 import { type AssessmentJson, AssessmentJsonSchema } from '../schemas/infoAssessment.js';
 
-import { loadAssessmentForStructureSync } from './course-db.js';
+import { loadAssessmentForStructureSync, loadAuthoredAssessmentSetNames } from './course-db.js';
 import { validateAccessControl } from './fromDisk/accessControl.js';
 import { preValidateAssessmentPreferences } from './fromDisk/assessments.js';
 import * as infofile from './infofile.js';
@@ -219,11 +219,23 @@ export async function planAssessmentEditSync({
 
   let setId: string | null = null;
   if (change.fields.includes('set')) {
-    const sets = await selectAssessmentSetsForCourse(course.id);
+    if (course.sync_errors) return null;
+    const [sets, authoredSets] = await Promise.all([
+      selectAssessmentSetsForCourse(course.id),
+      loadAuthoredAssessmentSetNames(course.path),
+    ]);
+    if (!authoredSets) return null;
     const source = sets.find((set) => set.id === target.assessment.assessment_set_id);
     const destination = sets.find((set) => set.name === parsed.data.set);
-    // Dropping the last use of an implicit set can change the course catalog.
-    if (!source || source.implicit || !destination || destination.implicit) return null;
+    // Built-in sets can have implicit=false and still depend on assessment usage.
+    if (
+      !source ||
+      !destination ||
+      !authoredSets.has(source.name) ||
+      !authoredSets.has(destination.name)
+    ) {
+      return null;
+    }
     setId = destination.id;
   }
 

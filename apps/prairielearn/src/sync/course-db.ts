@@ -1995,6 +1995,15 @@ function checkInvalidSharingSetAdditions(courseData: CourseData): void {
   }
 }
 
+/** Read the sets declared in infoCourse.json before the loader adds built-in sets. */
+export async function loadAuthoredAssessmentSetNames(coursePath: string) {
+  const info = await loadInfoFile<unknown>({ coursePath, filePath: 'infoCourse.json' });
+  if (!info || infofile.hasErrors(info)) return null;
+  const course = schemas.CourseJsonSchema.safeParse(info.data);
+  if (!course.success) return null;
+  return new Set(course.data.assessmentSets?.map(({ name }) => name));
+}
+
 export function getDefaultTagsInUse(tagsInUse: Set<string>): TagJson[] {
   return DEFAULT_TAGS.filter((tag) => tagsInUse.has(tag.name));
 }
