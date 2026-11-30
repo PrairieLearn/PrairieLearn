@@ -20,7 +20,7 @@ import { selectAssessments, selectAssessmentsReferencingQuestions } from '../mod
 import { getLockNameForCoursePath, selectCourseById } from '../models/course.js';
 import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
-import { type AssessmentTitleEdit, readAssessmentTitleChange } from '../sync/assessmentTitle.js';
+import { type AssessmentEdit, assessmentEditPreservesSharing } from '../sync/assessmentEdit.js';
 import * as courseDB from '../sync/course-db.js';
 import { changesOnlyQuestionContentOrTitles } from '../sync/questionSync.js';
 import { changedSyncFingerprintKeys, getSyncFingerprint } from '../sync/syncFingerprint.js';
@@ -211,7 +211,7 @@ export abstract class Editor {
       assessmentEdit,
     }: {
       beforeWrite?: (job: ServerJob) => Promise<void>;
-      assessmentEdit?: AssessmentTitleEdit;
+      assessmentEdit?: AssessmentEdit;
     } = {},
   ) {
     // We deliberately use `executeUnsafe` here because we want to wait
@@ -362,7 +362,7 @@ export abstract class Editor {
               .length === 0 &&
             ((await changesOnlyQuestionContentOrTitles(this.course.path, startGitHash, revision)) ||
               (assessmentEdit &&
-                (await readAssessmentTitleChange({
+                (await assessmentEditPreservesSharing({
                   coursePath: this.course.path,
                   oldHash: startGitHash,
                   newHash: revision,

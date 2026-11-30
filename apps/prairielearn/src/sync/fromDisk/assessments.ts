@@ -582,6 +582,36 @@ export async function sync(
   });
 }
 
+export async function syncAssessmentStructure({
+  courseId,
+  assessmentId,
+  tid,
+  assessment,
+  questionIds,
+  displayTimezone,
+}: {
+  courseId: string;
+  assessmentId: string;
+  tid: string;
+  assessment: AssessmentInfoFile;
+  questionIds: Record<string, string>;
+  displayTimezone: string;
+}) {
+  const params = getParamsForAssessment(assessment, questionIds, displayTimezone);
+  if (!params) throw new Error('Cannot sync the structure of an invalid assessment');
+  await sqldb.executeRow(sql.update_assessment_structure_metadata, {
+    assessment_id: assessmentId,
+    title: params.title,
+    warnings: infofile.stringifyWarnings(assessment),
+  });
+  await sqldb.execute(sql.sync_assessment_structure, {
+    assessment_id: assessmentId,
+    course_id: courseId,
+    params: JSON.stringify(params),
+  });
+  await syncAssessmentTools({ [tid]: assessment }, { [tid]: assessmentId });
+}
+
 async function syncAssessmentTools(
   assessments: CourseInstanceData['assessments'],
   nameToIdMap: Record<string, string> | null,
@@ -691,7 +721,7 @@ async function syncAssessmentTools(
  */
 export function preValidateAssessmentPreferences(
   assessments: CourseInstanceData['assessments'],
-  questions: Record<string, infofile.InfoFile<QuestionJson>>,
+  questions: Record<string, { data?: Pick<QuestionJson, 'preferences'> }>,
   sharedQuestionPreferences: Record<string, QuestionPreferencesSchemaJson | null>,
 ): void {
   const ajv = new Ajv({ allErrors: true, allowUnionTypes: true });
