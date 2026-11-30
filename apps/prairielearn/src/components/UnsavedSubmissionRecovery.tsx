@@ -1,6 +1,6 @@
 import { QueryClient, useMutation } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, CloseButton } from 'react-bootstrap';
+import { Alert, Button } from 'react-bootstrap';
 
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert, QueryClientProviderDebug } from '@prairielearn/trpc/react';
@@ -89,15 +89,6 @@ function RecoveryBanner({
       variant="warning"
       data-recovery-pending={pending ? 'true' : undefined}
     >
-      <CloseButton
-        className="float-end"
-        aria-label="Dismiss unsaved work"
-        disabled={pending}
-        onClick={() => {
-          startInteraction();
-          dismissMutation.mutate({ variant_id: variantId, revision });
-        }}
-      />
       <Alert.Heading as="h2" className="h5">
         You have unsaved work
       </Alert.Heading>
@@ -110,16 +101,28 @@ function RecoveryBanner({
           dismissMutation.reset();
         }}
       />
-      <Button
-        variant="primary"
-        disabled={pending}
-        onClick={() => {
-          startInteraction();
-          restoreMutation.mutate({ variant_id: variantId, revision });
-        }}
-      >
-        {restoreMutation.isPending ? 'Restoring answers…' : 'Restore answers'}
-      </Button>
+      <div className="d-flex flex-wrap gap-2">
+        <Button
+          variant="primary"
+          disabled={pending}
+          onClick={() => {
+            startInteraction();
+            restoreMutation.mutate({ variant_id: variantId, revision });
+          }}
+        >
+          {restoreMutation.isPending ? 'Restoring answers…' : 'Restore answers'}
+        </Button>
+        <Button
+          variant="secondary"
+          disabled={pending}
+          onClick={() => {
+            startInteraction();
+            dismissMutation.mutate({ variant_id: variantId, revision });
+          }}
+        >
+          {dismissMutation.isPending ? 'Discarding draft…' : 'Discard draft'}
+        </Button>
+      </div>
     </Alert>
   );
 }
