@@ -22,6 +22,11 @@ import { syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 import { assessmentDependenciesRequireFullSync } from '../sync/assessmentDependencies.js';
 import { type AssessmentEdit, planAssessmentEditSync } from '../sync/assessmentEdit.js';
+import {
+  type AvailableQuestion,
+  applyAssessmentRecovery,
+  planAssessmentRecovery,
+} from '../sync/assessmentRecovery.js';
 import * as courseDB from '../sync/course-db.js';
 import { syncAssessmentEdit } from '../sync/fromDisk/assessments.js';
 import * as infofile from '../sync/infofile.js';
@@ -180,6 +185,7 @@ export async function syncCourseFromDisk({
           renameScope,
           newQuestion,
           questionAssessmentEdit,
+          allowAssessmentRecovery: expectedRevision !== undefined && !checkExternalDependencies,
         })
       : null;
 
@@ -201,7 +207,33 @@ export async function syncCourseFromDisk({
         ),
         sharingEnabled: configuration.features['question-sharing'],
       }));
-    if (questionChanges !== null && dependentAssessments !== null) {
+    const recovery =
+      questionChanges &&
+      (await planAssessmentRecovery({
+        course,
+        available:
+          expectedRevision !== undefined && !checkExternalDependencies
+            ? questionChanges.flatMap<AvailableQuestion>((change) => {
+                if (change.kind === 'create') {
+                  return [{ qid: change.qid, preferences: change.question.preferences }];
+                }
+                if (change.kind === 'rename') {
+                  return [
+                    { qid: change.qid, oldQid: change.oldQid, preferences: change.preferences },
+                  ];
+                }
+                return [];
+              })
+            : [],
+        sharingEnabled: configuration.features['question-sharing'],
+      }));
+    const recoveryCanApply =
+      recovery !== null &&
+      (recovery.assessments.length === 0 ||
+        !questionChanges?.some(
+          (change) => change.kind === 'settings' || change.kind === 'recover',
+        ));
+    if (questionChanges !== null && dependentAssessments !== null && recoveryCanApply) {
       const qids = questionChanges.map((change) => change.qid);
       job.info(`Syncing question changes: ${qids.join(', ') || 'no changes'}`);
       const prepared =
@@ -243,10 +275,14 @@ export async function syncCourseFromDisk({
           await syncAssessmentEdit({ ...assessment, courseId: course.id });
           for (const warning of assessment.assessment.warnings) job.warn(warning);
         }
+        await applyAssessmentRecovery(course.id, recovery);
         if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
         await updateCourseCommitHash(course);
         await updateCourseSyncConfiguration(course.id, configuration);
       });
+      for (const assessment of recovery.assessments) {
+        for (const warning of assessment.assessment.warnings) job.warn(warning);
+      }
       if (prepared) chunks.logChunkChangesToJob(prepared.changes, job);
       if (config.devMode) flushElementCache();
       return {

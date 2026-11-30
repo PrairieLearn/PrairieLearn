@@ -101,7 +101,11 @@ export type QuestionSyncChange =
       question: QuestionJson;
       courseMetadata: Pick<CourseJson, 'tags' | 'topics'>;
     })
-  | (QuestionRenameScope & { oldQid: string; title: string })
+  | (QuestionRenameScope & {
+      oldQid: string;
+      title: string;
+      preferences: QuestionJson['preferences'];
+    })
   | { kind: 'content'; qid: string }
   | { kind: 'title'; qid: string; title: string }
   | {
@@ -129,6 +133,7 @@ export async function getQuestionSyncPlan({
   renameScope,
   newQuestion,
   questionAssessmentEdit,
+  allowAssessmentRecovery = false,
 }: {
   course: Course;
   oldHash: string | null;
@@ -137,6 +142,7 @@ export async function getQuestionSyncPlan({
   renameScope?: QuestionRenameScope | null;
   newQuestion?: { qid: string; uuid: string };
   questionAssessmentEdit?: string;
+  allowAssessmentRecovery?: boolean;
 }): Promise<QuestionSyncChange[] | null> {
   if (!oldHash) return null;
   const institution = await selectInstitutionForCourse({ course_id: course.id });
@@ -198,6 +204,12 @@ export async function getQuestionSyncPlan({
       scope,
     });
     if (!renamed) return null;
+    if (
+      !allowAssessmentRecovery &&
+      (await hasErroredAssessmentsReferencingQids(course, new Set([newQid])))
+    ) {
+      return null;
+    }
     plan.set(renamed.qid, renamed);
     for (const file of files) {
       if (
@@ -246,8 +258,13 @@ export async function getQuestionSyncPlan({
       });
       if (info?.uuid && createdUuids.has(info.uuid.toLowerCase())) return null;
     }
-    // A newly available QID can repair an assessment, which still requires full sync.
-    if (await hasErroredAssessmentsReferencingQids(course, createdQids)) return null;
+    // A new QID can repair an assessment even when no question link exists yet.
+    if (
+      !allowAssessmentRecovery &&
+      (await hasErroredAssessmentsReferencingQids(course, createdQids))
+    ) {
+      return null;
+    }
   }
   if ([...files].some((file) => !file.startsWith('questions/'))) return null;
 
