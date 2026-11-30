@@ -236,7 +236,7 @@ export function groupWarning(
  * visible row `overIdx`, following dnd-kit's sortable order, at the depth
  * closest to its own depth plus `depthOffset` that the rows around it allow.
  * Rows inside collapsed groups are hidden, so nothing is dropped into those.
- * Returns null if the row can't go there at any depth.
+ * If the row can't go there at any depth, returns why instead.
  */
 export function projectDrop<T extends EditorTreeRow>(
   rows: T[],
@@ -251,9 +251,11 @@ export function projectDrop<T extends EditorTreeRow>(
     depthOffset: number;
     isCollapsed: (i: number) => boolean;
   },
-): { rows: T[]; depth: number } | null {
+): { rows: T[]; depth: number } | { blocked: string } {
   const activeEnd = subtreeEnd(rows, activeIdx);
-  if (overIdx > activeIdx && overIdx < activeEnd) return null;
+  if (overIdx > activeIdx && overIdx < activeEnd) {
+    return { blocked: "A group can't go inside itself." };
+  }
   const moved = rows.slice(activeIdx, activeEnd);
   const rest = [...rows.slice(0, activeIdx), ...rows.slice(activeEnd)];
   const toRest = (i: number) => (i < activeIdx ? i : i - moved.length);
@@ -288,22 +290,26 @@ export function projectDrop<T extends EditorTreeRow>(
 
   const activeRow = rows[activeIdx];
   const height = subtreeHeight(rows, activeIdx);
-  const fits = (depth: number) => {
-    if (depth + height >= RUBRIC_MAX_DEPTH) return false;
-    if (!activeRow.rubric_item.is_group || depth === 0) return true;
-    // A group can't go inside a group with a selection rule.
+  const blocker = (depth: number) => {
+    if (depth + height >= RUBRIC_MAX_DEPTH) {
+      return `Rubrics can have at most ${RUBRIC_MAX_DEPTH} levels.`;
+    }
+    if (!activeRow.rubric_item.is_group || depth === 0) return null;
     let parent = insertAt - 1;
     while (rest[parent].depth >= depth) parent--;
     const { min_selections, max_selections } = rest[parent].rubric_item;
-    return min_selections == null && max_selections == null;
+    return min_selections == null && max_selections == null
+      ? null
+      : "Groups can't go inside a group with a rule.";
   };
   const wanted = Math.min(Math.max(activeRow.depth + depthOffset, minDepth), maxDepth);
   const candidates = [
     ...Array.from({ length: wanted - minDepth + 1 }, (_, k) => wanted - k),
     ...Array.from({ length: maxDepth - wanted }, (_, k) => wanted + k + 1),
   ];
-  const depth = candidates.find(fits);
-  if (depth == null) return null;
+  const depth = candidates.find((candidate) => blocker(candidate) == null);
+  // Explains the depth closest to where the row was pointed.
+  if (depth == null) return { blocked: blocker(wanted) ?? '' };
   return {
     rows: [
       ...rest.slice(0, insertAt),
