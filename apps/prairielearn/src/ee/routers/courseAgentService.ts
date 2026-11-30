@@ -9,7 +9,7 @@ import { parseRequest } from '@prairielearn/zod';
 
 import { config } from '../../lib/config.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
-import { approveReviewAutomatically } from '../lib/course-agent/apply-changes.js';
+import { autoApproveReview } from '../lib/course-agent/apply-changes.js';
 import { recordCourseAgentUsageReport } from '../lib/course-agent/usage.js';
 
 /** Requests from the course agent service, which authenticates with its service token. */
@@ -41,18 +41,17 @@ router.post(
   }),
 );
 
-const ApproveRequestSchemas = {
+const AutoApproveRequestSchemas = {
   params: z.strictObject({ agentId: z.uuid(), reviewId: z.uuid() }),
   query: z.strictObject({}),
   body: z.strictObject({}),
 };
 
-// The conversation approves a review submitted while its owner chose "Always approve".
 router.post(
-  '/conversations/:agentId/reviews/:reviewId/approve',
+  '/conversations/:agentId/reviews/:reviewId/request-auto-approval',
   typedAsyncHandler<'plain'>(async (req, res) => {
-    const { params } = parseRequest(req, ApproveRequestSchemas);
-    res.json(await approveReviewAutomatically(params.agentId, params.reviewId));
+    const { params } = parseRequest(req, AutoApproveRequestSchemas);
+    res.json(await autoApproveReview(params.agentId, params.reviewId));
   }),
 );
 

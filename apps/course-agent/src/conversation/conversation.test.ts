@@ -31,7 +31,6 @@ vi.mock('@cloudflare/ai-chat', () => ({
       sandboxLost: false,
       reviewId: null,
       title: null,
-      approvalMode: 'approval_required',
     };
 
     constructor(
@@ -185,16 +184,16 @@ function modelResponse(inputTokens = 10_000, outputTokens = 2_000) {
   return Response.json({ usage: { input_tokens: inputTokens, output_tokens: outputTokens } });
 }
 
-/** Route PrairieLearn usage reports and provider requests to separate handlers. */
+/** Route PrairieLearn usage reports, auto-approval requests, and provider requests, to handlers. */
 function stubFetch(handlers: {
   usage: () => Promise<Response>;
-  approve?: () => Promise<Response>;
+  review?: () => Promise<Response>;
   model?: (options: RequestInit) => Promise<Response>;
 }) {
   const fetch = vi.fn(async (url: string | URL, options: RequestInit) => {
     if (String(url).endsWith('/usage')) return await handlers.usage();
-    if (String(url).endsWith('/approve')) {
-      return await (handlers.approve ?? (async () => new Response('{}')))();
+    if (String(url).endsWith('/request-auto-approval')) {
+      return await (handlers.review ?? (async () => Response.json({ approved: false })))();
     }
     return await (handlers.model ?? (async () => modelResponse()))(options);
   });
@@ -481,24 +480,14 @@ it('refuses messages while limited, and Resume after the reset sends them', asyn
   );
 });
 
-it('marks reviews for automatic approval from the latest message that chose a mode', async () => {
-  stubFetch({ usage: async () => decision() });
+it('reports every review to PrairieLearn and marks it auto-approved only when PrairieLearn says so', async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
-  const startTurn = async (conversation: Conversation, metadata?: Record<string, unknown>) => {
-    await conversation.persistMessages([
-      ...conversation.messages,
-      { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text: 'Edit' }], metadata },
-    ]);
-    const requestId = crypto.randomUUID();
-    await conversation.onChatMessage(undefined, { requestId });
-    const options = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
-    await options.prepare();
-    options.onReady();
-    return { options, requestId };
-  };
-  const submitReview = async (options: ConstructorParameters<typeof SandboxTurn>[2]) => {
-    const reply = await options.onReview!({
+  const submitReview = async (review: () => Promise<Response>) => {
+    emit.mockClear();
+    const { fetch } = stubFetch({ usage: async () => decision(), review });
+    const { conversation } = await runningConversation();
+    const reply = await vi.mocked(SandboxTurn).mock.calls.at(-1)![2].onReview!({
       threadId: 'native-thread',
       turnId: 'native-turn',
       callId: 'call',
@@ -507,77 +496,32 @@ it('marks reviews for automatic approval from the latest message that chose a mo
       arguments: {},
     });
     const part = emit.mock.calls.map(([chunk]) => chunk).find((c) => c.type === 'data-review');
-    return { reply, part };
+    const reports = fetch.mock.calls.filter(([url]) =>
+      String(url).endsWith('/request-auto-approval'),
+    );
+    return { reply, part, reports, reviewId: conversation.state.reviewId! };
   };
 
-  const required = fixture().conversation;
-  await required.onStart();
-  // A conversation that has not been given a mode asks.
-  expect(required.state.approvalMode).toBe('approval_required');
-  const unmarked = await submitReview((await startTurn(required)).options);
-  expect(unmarked.part).toMatchObject({ data: { reviewId: expect.any(String) } });
-  expect(unmarked.part).not.toHaveProperty('data.autoApprove');
-  expect(unmarked.reply.text).toContain('for instructor review');
+  const approved = await submitReview(async () => Response.json({ approved: true }));
+  expect(approved.reports).toEqual([
+    [
+      new URL(
+        `https://pl.test/pl/api/course-agent/conversations/test-conversation/reviews/${approved.reviewId}/request-auto-approval`,
+      ),
+      expect.objectContaining({ method: 'POST', body: '{}' }),
+    ],
+  ]);
+  expect(approved.part).toHaveProperty('data', { reviewId: approved.reviewId, autoApproved: true });
 
-  emit.mockClear();
-  const always = fixture().conversation;
-  await always.onStart();
-  const first = await startTurn(always, { approvalMode: 'always_approve' });
-  sdk.finishTurn();
-  await sdk.completeResponse(first.requestId);
-  await vi.waitFor(() => expect(always.state.status).toBe('waiting_for_user'));
-  // A message that carries no mode, such as one from an older page, keeps the last choice.
-  const marked = await submitReview((await startTurn(always, {})).options);
-  expect(marked.part).toHaveProperty('data.autoApprove', true);
-  expect(marked.reply.text).toContain('they are being saved now');
-  const reviewId = always.state.reviewId!;
-  expect(always.schedule).toHaveBeenCalledWith(0, 'approveReview', { reviewId, attempt: 0 });
+  const asked = await submitReview(async () => Response.json({ approved: false }));
+  expect(asked.reports).toHaveLength(1);
+  expect(asked.part).toHaveProperty('data', { reviewId: asked.reviewId });
+  expect(asked.reply).toEqual(approved.reply);
 
-  // The instructor can also change the mode between messages.
-  emit.mockClear();
-  const switched = fixture().conversation;
-  await switched.onStart();
-  const turn = await startTurn(switched);
-  switched.setApprovalMode('always_approve');
-  expect(switched.state.approvalMode).toBe('always_approve');
-  expect((await submitReview(turn.options)).part).toHaveProperty('data.autoApprove', true);
-});
-
-it('asks PrairieLearn to approve, retrying only while it is unreachable', async () => {
-  const approvals: number[] = [];
-  const { fetch } = stubFetch({
-    usage: async () => decision(),
-    approve: async () => new Response(null, { status: approvals.shift() ?? 200 }),
-  });
-  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
-  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
-  const { conversation } = await runningConversation();
-  await vi.mocked(SandboxTurn).mock.calls.at(-1)![2].onReview!({
-    threadId: 'native-thread',
-    turnId: 'native-turn',
-    callId: 'call',
-    namespace: null,
-    tool: 'request_changes',
-    arguments: {},
-  });
-  const reviewId = conversation.state.reviewId!;
-  const approve = async (attempt: number, status: number) => {
-    approvals.push(status);
-    vi.mocked(conversation.schedule).mockClear();
-    await conversation.approveReview({ reviewId, attempt });
-  };
-
-  await approve(0, 503);
-  expect(fetch).toHaveBeenLastCalledWith(
-    new URL(
-      `https://pl.test/pl/api/course-agent/conversations/test-conversation/reviews/${reviewId}/approve`,
-    ),
-    expect.objectContaining({ method: 'POST' }),
-  );
-  expect(conversation.schedule).toHaveBeenCalledWith(15, 'approveReview', { reviewId, attempt: 1 });
-  // PrairieLearn refused, for example because the instructor can no longer edit the course.
-  await approve(1, 403);
-  expect(conversation.schedule).not.toHaveBeenCalled();
+  // A failed request leaves the review waiting for the instructor.
+  const failed = await submitReview(async () => new Response(null, { status: 500 }));
+  expect(failed.part).toHaveProperty('data', { reviewId: failed.reviewId });
+  expect(failed.reply).toEqual(approved.reply);
 });
 
 it('saves a review result while limited and delivers it once Resume clears the limit', async () => {
