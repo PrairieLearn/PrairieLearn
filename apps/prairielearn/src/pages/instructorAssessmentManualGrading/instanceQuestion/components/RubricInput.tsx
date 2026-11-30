@@ -274,16 +274,20 @@ function RubricGroup({
     <div className="pb-1" data-testid="rubric-group">
       <button
         type="button"
-        className="btn btn-sm w-100 d-flex align-items-start gap-2 text-start px-1 border-0"
+        // Same size and padding as item rows, so group and item text line up.
+        className="btn w-100 d-flex align-items-start gap-2 text-start px-1 py-0 border-0"
         aria-expanded={!collapsed}
         aria-controls={childrenId}
         onClick={onToggleCollapsed}
       >
-        <i
-          className={clsx('bi mt-1', collapsed ? 'bi-chevron-right' : 'bi-chevron-down')}
-          aria-hidden="true"
-        />
-        <span className="flex-grow-1">
+        {/* One line tall, so the chevron stays on the name's line when the rule wraps below it. */}
+        <span className="rubric-item-controls d-flex align-items-center flex-shrink-0">
+          <i
+            className={clsx('bi', collapsed ? 'bi-chevron-right' : 'bi-chevron-down')}
+            aria-hidden="true"
+          />
+        </span>
+        <span className="flex-grow-1 d-flex flex-wrap align-items-center column-gap-2">
           <span
             className="fw-semibold"
             data-testid="rubric-group-description"
@@ -292,10 +296,7 @@ function RubricGroup({
           />
           {rule && (
             <span
-              className={clsx(
-                'badge ms-2 align-text-bottom',
-                needsSelection ? 'text-bg-warning' : 'text-bg-light border',
-              )}
+              className={clsx('badge', needsSelection ? 'text-bg-warning' : 'text-bg-light border')}
               data-testid="rubric-group-rule"
             >
               {needsSelection && (
@@ -307,18 +308,18 @@ function RubricGroup({
         </span>
         {selectedLeaves.length > 0 && (
           <span
-            className={clsx(
-              'small text-nowrap',
-              `text-${selectedPoints >= 0 ? 'success' : 'danger'}`,
-            )}
+            className={clsx('text-nowrap', `text-${selectedPoints >= 0 ? 'success' : 'danger'}`)}
           >
-            {collapsed && <span className="text-muted me-1">{selectedLeaves.length} selected</span>}
+            {collapsed && (
+              <span className="small text-muted me-1">{selectedLeaves.length} selected</span>
+            )}
             <strong>{formatPoints(selectedPoints, usePercentage, maxRubricPoints)}</strong>
           </span>
         )}
       </button>
       {(item.explanationRendered || item.graderNoteRendered) && !collapsed && (
-        <div className="small text-muted ms-4 mb-1">
+        // Lines up with the group name, after the chevron.
+        <div className="small text-muted mb-1" style={{ paddingLeft: 'calc(0.25rem + 1.5rem)' }}>
           <div
             // oxlint-disable-next-line react/no-danger
             dangerouslySetInnerHTML={{ __html: item.explanationRendered }}
@@ -356,7 +357,8 @@ function RubricItemRow({
   const keyBinding = enableKeyboardShortcuts ? item.keyBinding : null;
 
   return (
-    <div>
+    // Padding rather than margin, so the tree's guide line runs through the gap.
+    <div className="pb-1">
       <label
         htmlFor={inputId}
         className={clsx(
@@ -366,34 +368,37 @@ function RubricItemRow({
         )}
         style={{ borderColor: selected ? undefined : 'transparent' }}
       >
-        {aiSelectedRubricItemIds && (
+        {/* One line tall, so the checkboxes and key center on the description's first line. */}
+        <span className="rubric-item-controls d-flex align-items-center gap-2 flex-shrink-0 me-2">
+          {aiSelectedRubricItemIds && (
+            <input
+              type="checkbox"
+              className="ms-1"
+              name="rubric_item_selected_ai"
+              value={id}
+              checked={aiSelected}
+              title={aiSelected ? 'Selected by AI' : 'Not selected by AI'}
+              disabled
+              readOnly
+            />
+          )}
           <input
+            id={inputId}
             type="checkbox"
-            className="mx-2 mt-1"
-            name="rubric_item_selected_ai"
+            name="rubric_item_selected_manual"
+            className="js-selectable-rubric-item"
             value={id}
-            checked={aiSelected}
-            title={aiSelected ? 'Selected by AI' : 'Not selected by AI'}
-            disabled
-            readOnly
+            checked={selected}
+            disabled={disabled || selectionBlocked}
+            data-key-binding={keyBinding ?? undefined}
+            onChange={(event) => onRubricItemChange(id, event.target.checked)}
           />
-        )}
-        <input
-          id={inputId}
-          type="checkbox"
-          name="rubric_item_selected_manual"
-          className="js-selectable-rubric-item me-2 mt-1"
-          value={id}
-          checked={selected}
-          disabled={disabled || selectionBlocked}
-          data-key-binding={keyBinding ?? undefined}
-          onChange={(event) => onRubricItemChange(id, event.target.checked)}
-        />
-        {keyBinding && (
-          <kbd aria-hidden="true" className="pl-kbd kbd-semi-transparent me-2 mt-1">
-            {keyBinding}
-          </kbd>
-        )}
+          {keyBinding && (
+            <kbd aria-hidden="true" className="pl-kbd kbd-semi-transparent rubric-item-key">
+              <span>{keyBinding}</span>
+            </kbd>
+          )}
+        </span>
         <div className="flex-grow-1">
           <div
             data-testid="rubric-item-description"
