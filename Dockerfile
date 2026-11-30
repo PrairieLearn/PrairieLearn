@@ -18,12 +18,13 @@ ENV UV_COMPILE_BYTECODE=1 UV_NO_CACHE=1
 # having node-gyp download a second copy into `~/.cache/node-gyp`.
 ENV npm_config_nodedir=/nvm/current
 
-# We copy `pyproject.toml` and the `Makefile` since we need to install Python dependencies.
-COPY --parents pyproject.toml Makefile /PrairieLearn/
+# We copy `pyproject.toml`, `uv.lock`, and the `Makefile` since we need to install Python dependencies.
+COPY --parents pyproject.toml uv.lock Makefile /PrairieLearn/
 
+# `UV_LOCKED` makes the build fail instead of re-resolving if `uv.lock` is stale.
 # The test suites bundled with the largest Python packages account for ~160 MB
 # and are never imported at runtime.
-RUN make python-deps-core \
+RUN UV_LOCKED=1 make python-deps-core \
     && for pkg in matplotlib networkx numpy pandas pyarrow scipy sklearn statsmodels sympy; do \
         find .venv/lib/python3.*/site-packages/"$pkg" -type d -name tests -prune -exec rm -rf {} + || exit 1; \
     done
