@@ -1665,6 +1665,11 @@ function RubricRow({
     <tr
       ref={setNodeRef}
       style={{
+        // Group headers are shaded from the group's own handle rightward, so
+        // nested headers sit inside their parent group's tree line.
+        ...(isGroup && {
+          '--rubric-group-indent': depth === 0 ? '0px' : `calc(0.25rem + ${depth * TREE_INDENT}px)`,
+        }),
         opacity: isDragging ? 0.5 : undefined,
         ...(dragState === 'invalid' && { '--bs-table-bg-state': 'var(--bs-danger-bg-subtle)' }),
         // Use Translate, not Transform: dnd-kit's full transform includes scaleX/scaleY,
@@ -1674,6 +1679,7 @@ function RubricRow({
       }}
       className={clsx(
         'tree-row rubric-editor-row',
+        isGroup && 'rubric-group-header',
         blockEndClass(blockEndLevel),
         dropIndicator && `rubric-drop-${dropIndicator}`,
       )}
@@ -1697,7 +1703,6 @@ function RubricRow({
             groupDepth={isGroup && hasChildren && !collapse?.isCollapsed ? item.depth : null}
           />
         )}
-        <SubgroupSeparator level={blockEndLevel} />
         <div
           className="d-flex align-items-center"
           style={{ paddingLeft: `${depth * TREE_INDENT}px` }}
@@ -2134,7 +2139,6 @@ function AddRow({
     <tr className={blockEndClass(blockEndLevel)}>
       <td colSpan={columnCount} className="position-relative py-1">
         <TreeGuideLines guides={guides} groupDepth={null} />
-        <SubgroupSeparator level={blockEndLevel} />
         <div
           className="d-flex align-items-center gap-3"
           style={{ paddingLeft: `${indent * TREE_INDENT}px` }}
@@ -2193,31 +2197,9 @@ function AddRow({
 
 const TREE_INDENT = 24;
 
-/** Top-level groups get a heavier line than subgroups, whose line is indented. */
+/** A heavier line marks where a top-level group starts or ends. */
 function blockEndClass(level: number | null) {
-  if (level == null) return undefined;
-  return level === 0 ? 'rubric-block-end' : 'rubric-subblock-end';
-}
-
-/**
- * In the first column, a subgroup's line starts at its parent's tree line
- * rather than the table's edge, so it reads as nested inside that group. The
- * cell's own border is hidden there, and this draws over it.
- */
-function SubgroupSeparator({ level }: { level: number | null }) {
-  if (level == null || level === 0) return null;
-  return (
-    <div
-      className="position-absolute pe-none rubric-subblock-line"
-      style={{
-        left: `calc(0.25rem + ${(level - 1) * TREE_INDENT + TREE_INDENT / 2 + 1}px)`,
-        right: 0,
-        bottom: '-2px',
-        height: '2px',
-      }}
-      aria-hidden="true"
-    />
-  );
+  return level === 0 ? 'rubric-block-end' : undefined;
 }
 
 const NESTING_LEVEL_COLORS = ['var(--bs-primary)', 'var(--bs-purple)'];

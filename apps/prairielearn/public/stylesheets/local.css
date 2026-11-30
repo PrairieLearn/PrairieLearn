@@ -527,23 +527,26 @@ input.form-check-input:disabled {
   background-image: linear-gradient(var(--bs-card-cap-bg), var(--bs-card-cap-bg));
 }
 
-/*
- * Lines where groups start or end in the rubric editor: heavier for top-level
- * groups, and lighter for subgroups, whose line starts at its indent in the
- * first column (see SubgroupSeparator).
- */
+/* A heavier line where a top-level group starts or ends in the rubric editor. */
 .table > tbody > tr.rubric-block-end > * {
   border-bottom-width: 3px;
   border-bottom-color: color-mix(in srgb, var(--bs-border-color), var(--bs-body-color) 25%);
 }
-.table > tbody > tr.rubric-subblock-end > * {
-  border-bottom-width: 2px;
+
+/*
+ * Group header rows in the rubric editor are shaded at every level. In the
+ * first column, the shading starts at the group's own handle, so a nested
+ * group's header sits inside its parent's tree line.
+ */
+.table > tbody > tr.rubric-group-header > * {
+  --bs-table-bg: var(--bs-tertiary-bg);
 }
-.table > tbody > tr.rubric-subblock-end > :first-child {
-  border-bottom-color: transparent;
-}
-.rubric-subblock-line {
-  background-color: var(--bs-border-color);
+.table > tbody > tr.rubric-group-header > :first-child {
+  background-image: linear-gradient(
+    to right,
+    var(--bs-body-bg) var(--rubric-group-indent),
+    transparent var(--rubric-group-indent)
+  );
 }
 
 /* The bottom bar's top border closes the table, so the last row doesn't draw a second line. */
