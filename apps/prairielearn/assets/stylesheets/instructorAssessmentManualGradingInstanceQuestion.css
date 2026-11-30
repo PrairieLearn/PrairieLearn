@@ -76,7 +76,8 @@
 .rubric-tree-children {
   --rubric-tree-indent: 0.9rem;
   --rubric-tree-branch-top: 0.85rem;
-  --rubric-tree-line: 2px solid color-mix(in srgb, var(--bs-secondary-color) 40%, transparent);
+  /* Opaque, so the lines don't darken where they meet. */
+  --rubric-tree-line: 2px solid color-mix(in srgb, var(--bs-body-color) 30%, var(--bs-body-bg));
 
   margin-left: 0.7rem;
   padding-left: var(--rubric-tree-indent);
@@ -113,6 +114,11 @@
 
 .rubric-tree-item {
   cursor: pointer;
+}
+
+/* The guidance is rendered Markdown; drop paragraph spacing inside the group's header. */
+.rubric-group-guidance p {
+  margin-bottom: 0;
 }
 
 .rubric-item-controls {

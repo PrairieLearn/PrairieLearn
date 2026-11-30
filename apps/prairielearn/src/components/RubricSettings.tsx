@@ -1181,18 +1181,22 @@ export function RubricSettings({
                       strategy={dropBlocked ? noSortingShift : verticalListSortingStrategy}
                     >
                       {displayRows.map((row, position) => {
-                        // A thicker line marks where a group or subgroup starts or
-                        // ends. Its level is the depth of that group.
+                        // A thick line in the group's color closes each group: below
+                        // its last row, or below its header when it's collapsed.
+                        // When several groups end at once, the outermost one wins.
                         const next = displayRows.at(position + 1);
-                        const blockEndLevel =
-                          Boolean(next?.rubric_item.is_group) || (next?.depth ?? 0) < row.depth
-                            ? (next?.depth ?? 0)
-                            : null;
+                        const groupEndLevel = run(() => {
+                          const levels = [
+                            (next?.depth ?? 0) < row.depth ? (next?.depth ?? 0) : null,
+                            row.kind === 'row' && isCollapsedGroup(row.idx) ? row.depth : null,
+                          ].filter((level) => level != null);
+                          return levels.length > 0 ? Math.min(...levels) : null;
+                        });
                         if (row.kind === 'add') {
                           return (
                             <AddRow
                               key={`add-${rubricItems[row.groupIdx].unique_key}`}
-                              blockEndLevel={blockEndLevel}
+                              groupEndLevel={groupEndLevel}
                               groupDepth={rubricItems[row.groupIdx].depth}
                               groupName={rubricItems[row.groupIdx].rubric_item.description}
                               guides={guides[position]}
@@ -1208,7 +1212,7 @@ export function RubricSettings({
                         return (
                           <RubricRow
                             key={it.unique_key}
-                            blockEndLevel={blockEndLevel}
+                            groupEndLevel={groupEndLevel}
                             item={it}
                             isKeyboardDragging={isKeyboardDrag && idx === activeDragIdx}
                             dropIndicator={
@@ -1295,7 +1299,7 @@ export function RubricSettings({
                   )}
                   {hasCourseInstancePermissionEdit && (
                     <AddRow
-                      blockEndLevel={null}
+                      groupEndLevel={null}
                       groupDepth={null}
                       groupName=""
                       guides={[]}
@@ -1609,7 +1613,7 @@ function RubricRow({
   onHandleKeyDown,
   isKeyboardDragging,
   dropIndicator,
-  blockEndLevel,
+  groupEndLevel,
   guides,
   hasChildren,
   collapse,
@@ -1631,8 +1635,8 @@ function RubricRow({
   isKeyboardDragging: boolean;
   /** While dragging with the keyboard: the row lands just before or after this one. */
   dropIndicator: 'before' | 'after' | null;
-  /** The depth of the group that starts or ends below this row, if any. */
-  blockEndLevel: number | null;
+  /** The depth of the group that ends below this row, if any. */
+  groupEndLevel: number | null;
   guides: TreeGuide[];
   hasChildren: boolean;
   /** For groups: whether the contents are hidden (collapsed, or while dragging the group). */
@@ -1668,8 +1672,10 @@ function RubricRow({
         // Group headers are shaded from the group's own handle rightward, so
         // nested headers sit inside their parent group's tree line.
         ...(isGroup && {
-          '--rubric-group-indent': depth === 0 ? '0px' : `calc(0.25rem + ${depth * TREE_INDENT}px)`,
+          '--rubric-group-indent': groupIndent(depth),
+          '--rubric-group-tint': groupTint(depth),
         }),
+        ...groupEndStyle(groupEndLevel),
         opacity: isDragging ? 0.5 : undefined,
         ...(dragState === 'invalid' && { '--bs-table-bg-state': 'var(--bs-danger-bg-subtle)' }),
         // Use Translate, not Transform: dnd-kit's full transform includes scaleX/scaleY,
@@ -1680,7 +1686,7 @@ function RubricRow({
       className={clsx(
         'tree-row rubric-editor-row',
         isGroup && 'rubric-group-header',
-        blockEndClass(blockEndLevel),
+        groupEndLevel != null && 'rubric-group-end',
         dropIndicator && `rubric-drop-${dropIndicator}`,
       )}
       data-rubric-key={item.unique_key}
@@ -2110,7 +2116,7 @@ function buildDisplayRows(
  * With no group (`groupDepth` null), it ends the table and adds at the top level.
  */
 function AddRow({
-  blockEndLevel,
+  groupEndLevel,
   groupDepth,
   groupName,
   guides,
@@ -2119,8 +2125,8 @@ function AddRow({
   onAddItem,
   onAddGroup,
 }: {
-  /** The depth of the group that starts or ends below this row, if any. */
-  blockEndLevel: number | null;
+  /** The depth of the group that ends below this row, if any. */
+  groupEndLevel: number | null;
   groupDepth: number | null;
   groupName: string;
   guides: TreeGuide[];
@@ -2136,7 +2142,10 @@ function AddRow({
   const buttonClass =
     'btn btn-sm btn-link text-muted text-decoration-none px-0 py-1 d-inline-flex align-items-center';
   return (
-    <tr className={blockEndClass(blockEndLevel)}>
+    <tr
+      className={clsx(groupEndLevel != null && 'rubric-group-end')}
+      style={groupEndStyle(groupEndLevel)}
+    >
       <td colSpan={columnCount} className="position-relative py-1">
         <TreeGuideLines guides={guides} groupDepth={null} />
         <div
@@ -2197,9 +2206,28 @@ function AddRow({
 
 const TREE_INDENT = 24;
 
-/** A heavier line marks where a top-level group starts or ends. */
-function blockEndClass(level: number | null) {
-  return level === 0 ? 'rubric-block-end' : undefined;
+/**
+ * Where a group's shading and closing line start: the table's edge for a
+ * top-level group, or right after the parent group's tree line, so a nested
+ * group's shading and line join that line without a gap.
+ */
+function groupIndent(depth: number) {
+  return depth === 0
+    ? '0px'
+    : `calc(0.25rem + ${(depth - 1) * TREE_INDENT + TREE_INDENT / 2 + 1}px)`;
+}
+
+function groupTint(depth: number) {
+  return `color-mix(in srgb, ${nestingLevelColor(depth)} 12%, var(--bs-body-bg))`;
+}
+
+/** The thick line closing a group: the color of its header, a little darker. */
+function groupEndStyle(level: number | null) {
+  if (level == null) return undefined;
+  return {
+    '--rubric-group-end-indent': groupIndent(level),
+    '--rubric-group-end-color': `color-mix(in srgb, ${nestingLevelColor(level)} 35%, var(--bs-body-bg))`,
+  } as CSSProperties;
 }
 
 const NESTING_LEVEL_COLORS = ['var(--bs-primary)', 'var(--bs-purple)'];
