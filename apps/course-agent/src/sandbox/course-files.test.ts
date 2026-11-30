@@ -24,7 +24,7 @@ vi.mock('../monitoring.js', () => ({ logEvent: vi.fn(), reportError: vi.fn() }))
 
 const course = { type: 'github' as const, repository: 'Org/course', branch: 'main' };
 const clone =
-  'git clone --depth 1 --single-branch --branch main -- http://repository.internal/Org/course.git /workspace/session/course';
+  'git -c checkout.workers=16 -c checkout.thresholdForParallelism=100 clone --depth 1 --single-branch --branch main -- http://repository.internal/Org/course.git /workspace/session/course';
 
 /** The bucket all sandboxes share, honouring the conditional writes R2 supports. */
 function createBucket() {
@@ -90,7 +90,7 @@ describe('a new conversation on a GitHub course', () => {
     expect(restore).toEqual(
       expect.arrayContaining([
         'git -C /workspace/session/course fetch --depth 1 origin +refs/heads/main:refs/remotes/origin/main',
-        'git -C /workspace/session/course reset --hard refs/remotes/origin/main',
+        'git -c checkout.workers=16 -c checkout.thresholdForParallelism=100 -C /workspace/session/course reset --hard refs/remotes/origin/main',
       ]),
     );
     expect(archives.restore).toHaveBeenCalledWith({ id: 'saved copy' }, expect.anything());
