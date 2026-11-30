@@ -1,13 +1,14 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import { omit } from 'es-toolkit';
-
 import { contains } from '@prairielearn/path-utils';
 
+import { DEFAULT_ASSESSMENT_MODULE_NAME } from '../lib/assessment-modules.shared.js';
 import { type Course } from '../lib/db-types.js';
 import { getAssessmentInfoJsonPath } from '../lib/editorUtil.js';
 import { collectAssessmentQids } from '../lib/infoAssessment-edits.js';
+import { selectAssessmentModulesForCourse } from '../models/assessment-module.js';
+import { selectAssessmentSetsForCourse } from '../models/assessment-set.js';
 import { selectOptionalAssessmentInCourse } from '../models/assessment.js';
 import { selectLiveQuestionsByQids } from '../models/question.js';
 import { type AssessmentJson, AssessmentJsonSchema } from '../schemas/infoAssessment.js';
@@ -22,6 +23,27 @@ export interface AssessmentEdit {
   assessmentId: string;
   infoPath: string;
 }
+
+const inheritedFields = ['allowRealTimeGrading', 'gradeRateMinutes', 'advanceScorePerc'];
+const settingsFields = new Set([
+  'text',
+  'showQuestionTitles',
+  'allowIssueReporting',
+  'allowPersonalNotes',
+  'shuffleQuestions',
+  'multipleInstance',
+  'autoClose',
+  'requireHonorCode',
+  'honorCode',
+  'maxPoints',
+  'maxBonusPoints',
+  'constantQuestionValue',
+  'number',
+  'set',
+  'module',
+  ...inheritedFields,
+]);
+const supportedFields = new Set(['title', 'zones', 'tools', ...settingsFields]);
 
 /** Checks the authored change, including commits pending since the last sync. */
 async function readAssessmentChange({
@@ -48,22 +70,13 @@ async function readAssessmentChange({
     readJsonObjectAtRevision(coursePath, oldHash, file),
     readJsonObjectAtRevision(coursePath, newHash, file),
   ]);
-  if (
-    !before ||
-    !after ||
-    typeof before.title !== 'string' ||
-    typeof after.title !== 'string' ||
-    !isDeepStrictEqual(omit(before, ['title', 'zones']), omit(after, ['title', 'zones']))
-  ) {
+  if (!before || !after || typeof before.title !== 'string' || typeof after.title !== 'string') {
     return null;
   }
-  if (!isDeepStrictEqual(before.zones, after.zones)) {
-    return { kind: 'zones' as const, before, after };
-  }
-  if (before.title !== after.title) {
-    return { kind: 'title' as const, before, after };
-  }
-  return null;
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  const fields = [...keys].filter((key) => !isDeepStrictEqual(before[key], after[key]));
+  if (fields.length === 0 || fields.some((field) => !supportedFields.has(field))) return null;
+  return { titleOnly: fields.length === 1 && fields[0] === 'title', fields, before, after };
 }
 
 function hasExternalDependencies(assessment: AssessmentJson, qids: ReadonlySet<string>) {
@@ -80,7 +93,7 @@ export async function assessmentEditPreservesSharing(
 ) {
   const change = await readAssessmentChange(options);
   if (!change) return false;
-  if (change.kind === 'title') return true;
+  if (change.titleOnly) return true;
 
   // Restrict the pre-push shortcut to private assessments with local questions.
   return [change.before, change.after].every((json) => {
@@ -139,7 +152,7 @@ export async function planAssessmentEditSync({
 
   const qids = collectAssessmentQids(parsed.data);
   if (hasExternalDependencies(parsed.data, qids)) return null;
-  if (change.kind === 'title') {
+  if (change.titleOnly) {
     return { kind: 'title' as const, assessmentId: target.assessment.id, title: parsed.data.title };
   }
 
@@ -155,6 +168,36 @@ export async function planAssessmentEditSync({
     parsed.data.groupWork
   ) {
     return null;
+  }
+
+  let setId: string | null = null;
+  if (change.fields.includes('set')) {
+    const sets = await selectAssessmentSetsForCourse(course.id);
+    const source = sets.find((set) => set.id === target.assessment.assessment_set_id);
+    const destination = sets.find((set) => set.name === parsed.data.set);
+    // Dropping the last use of an implicit set can change the course catalog.
+    if (!source || source.implicit || !destination || destination.implicit) return null;
+    setId = destination.id;
+  }
+
+  let moduleId: string | null = null;
+  if (change.fields.includes('module')) {
+    const modules = await selectAssessmentModulesForCourse(course.id);
+    const source = modules.find((module) => module.id === target.assessment.assessment_module_id);
+    const destination = modules.find(
+      (module) => module.name === (parsed.data.module ?? DEFAULT_ASSESSMENT_MODULE_NAME),
+    );
+    if (!source || !destination) return null;
+    if (
+      [source, destination].some(
+        (module) => module.implicit && module.name !== DEFAULT_ASSESSMENT_MODULE_NAME,
+      ) ||
+      ((source.implicit || destination.implicit) &&
+        modules.some((module) => module.implicit && module.name !== DEFAULT_ASSESSMENT_MODULE_NAME))
+    ) {
+      return null;
+    }
+    moduleId = destination.id;
   }
 
   const questions = await selectLiveQuestionsByQids(course.id, [...qids]);
@@ -191,7 +234,16 @@ export async function planAssessmentEditSync({
   if (infofile.hasErrors(assessment)) return null;
 
   return {
-    kind: 'zones' as const,
+    kind: 'assessment' as const,
+    settingsChanged: change.fields.some((field) => settingsFields.has(field)),
+    syncStructure:
+      change.fields.includes('zones') ||
+      inheritedFields.some((field) => change.fields.includes(field)),
+    syncTools: change.fields.includes('zones') || change.fields.includes('tools'),
+    syncOrder: change.fields.includes('number'),
+    setId,
+    moduleId,
+    courseInstanceId: target.course_instance.id,
     assessmentId: target.assessment.id,
     tid,
     assessment,
