@@ -647,6 +647,7 @@ def test_simplified_submission_renders_after_json_round_trip(
     element_html = build_element_html('variables="x"')
     data = make_question_data(
         submitted_answers={"test": submission},
+        raw_submitted_answers={"test": submission},
         panel="submission",
         editable=False,
     )
