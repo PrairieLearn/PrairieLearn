@@ -10,7 +10,7 @@ endif
 
 # PyGraphviz does not search the multiarch Graphviz plugin directory on ARM64.
 ifeq ($(shell uname -sm),Linux aarch64)
-graphviz_libdir := /usr/lib/$(shell gcc -print-multiarch)/graphviz
+graphviz_libdir := /usr/lib/aarch64-linux-gnu/graphviz
 override export LDFLAGS := $(LDFLAGS) -L$(graphviz_libdir) -Wl,-rpath,$(graphviz_libdir)
 endif
 
