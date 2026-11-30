@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { type ReactNode, type RefObject, useState } from 'react';
+import { type ReactNode, type RefObject, useSyncExternalStore } from 'react';
 import Form from 'react-bootstrap/Form';
 import InputGroup from 'react-bootstrap/InputGroup';
 
@@ -12,6 +12,12 @@ import {
   describeSelectionRule,
   leafItems,
 } from '../../../../lib/rubric-tree.js';
+import {
+  getCollapsedGroupsSnapshot,
+  parseCollapsedGroupIds,
+  subscribeToCollapsedGroups,
+  toggleStoredCollapsedGroup,
+} from '../utils/collapsedRubricGroups.js';
 import type { GradingPanelRubricItem } from '../utils/rubricTree.js';
 
 import type {
@@ -203,17 +209,15 @@ function formatPoints(points: number, usePercentage: boolean, maxRubricPoints: n
 }
 
 function RubricTree({ nodes, ...props }: RubricTreeProps & { nodes: RubricTreeNode[] }) {
-  const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(() => new Set());
-  const toggleCollapsed = (id: string) =>
-    setCollapsedGroupIds((current) => {
-      const next = new Set(current);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
+  // Collapsed groups are remembered in the browser. The server renders every
+  // group expanded, and the saved state is applied once the page hydrates.
+  const storedCollapsedGroups = useSyncExternalStore(
+    subscribeToCollapsedGroups,
+    getCollapsedGroupsSnapshot,
+    () => '',
+  );
+  const collapsedGroupIds = new Set(parseCollapsedGroupIds(storedCollapsedGroups));
+  const toggleCollapsed = toggleStoredCollapsedGroup;
 
   const renderNode = (
     node: RubricTreeNode,
