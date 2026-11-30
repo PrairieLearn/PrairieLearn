@@ -29,6 +29,7 @@ function initPlMatchingRadioMatrixElem(container_elem_ref) {
   const RADIO_INPUT_QUERY_STR = `input[type="radio"]`;
 
   const name = container_elem_ref.attributes["data-answers-name"].value;
+  if (!name) return;
 
   container_elem_ref.querySelectorAll(RADIO_INPUT_QUERY_STR).forEach(
     (radio_elem_ref) => {

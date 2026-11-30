@@ -1,6 +1,8 @@
 import random
 from enum import Enum
 from typing import Any
+import copy
+from collections import Counter
 
 import chevron
 import lxml.html
@@ -237,7 +239,7 @@ def categorize_matches(
             preset_option_name = preset_option[ :delimiter_idx]
             preset_option_size = int(preset_option[delimiter_idx+1:])
             if preset_option_name in PRESET_OPTIONS_DEFAULT_MAP:
-                preset_option_list = PRESET_OPTIONS_DEFAULT_MAP[preset_option_name]
+                preset_option_list = copy.deepcopy(PRESET_OPTIONS_DEFAULT_MAP[preset_option_name])
                 if preset_option_size == 6:
                     preset_option_list = [
                         {"index": i, "name": item["name"], "html": item["html"] }
@@ -260,10 +262,10 @@ def categorize_matches(
 def prepare_dropdown(element: lxml.html, data: pl.QuestionData) -> None:
     name = pl.get_string_attrib(element, "answers-name")
     pl.check_answers_names(data, name)
+    allow_blank = pl.get_boolean_attrib(element, "allow-blank", ALLOW_BLANK_DEFAULT)
 
-    if pl.get_boolean_attrib(
-        element, "allow-blank", ALLOW_BLANK_DEFAULT
-    ) and not pl.get_boolean_attrib(element, "blank", BLANK_DEFAULT):
+
+    if allow_blank and not pl.get_boolean_attrib(element, "blank", BLANK_DEFAULT):
         raise ValueError(
             'The attribute "allow-blank" cannot be enabled when blank dropdown entries are disabled by the "blank" attribute.'
         )
@@ -429,6 +431,12 @@ def prepare_dropdown(element: lxml.html, data: pl.QuestionData) -> None:
             dropdown_solvability_error += "The minimum number of response specified should be 0 or above. "
         if min_response_per_option * len(options) > len(statements):
             dropdown_solvability_error += "The question is not solvable since the minimum option required is too high. "
+        if builtin_grading:
+            correct_counts = Counter(statement["match"] for statement in display_statements)
+            min_answer_count = min(correct_counts.values())
+            if min_answer_count < min_response_per_option:
+                dropdown_solvability_error += "The question is not solvable since the minimum correct options are lower than the minimum options required. "
+
 
 
     if max_response_per_option is not None:
@@ -436,6 +444,11 @@ def prepare_dropdown(element: lxml.html, data: pl.QuestionData) -> None:
             dropdown_solvability_error += "The maximum number of response specified should be 1 or above. "
         if max_response_per_option * len(options) < len(statements) and not allow_blank:
             dropdown_solvability_error += "The question is not solvable since the maximum options required is too low. "
+        if builtin_grading:
+            correct_counts = Counter(statement["match"] for statement in display_statements)
+            max_answer_count = max(correct_counts.values())
+            if max_answer_count > max_response_per_option:
+                dropdown_solvability_error += "The question is not solvable since the maximum correct options are higher than the maximum options required. "
 
     
     if dropdown_solvability_error != "":
@@ -462,6 +475,12 @@ def prepare_radio_matrix(element: lxml.html, data: pl.QuestionData) -> None:
                     raise ValueError(
                         f'"match" on {child.tag} should not be set when builtin-grading is false.'
                     )
+    else:
+        preset_option = pl.get_string_attrib(element, "preset-options", PRESET_OPTIONS_DEFAULT)
+        if preset_option is not None:
+            raise ValueError(
+                '"preset-options" should not be set when builtin-grading is true.'
+            )
 
     options, statements = categorize_matches(element)
 
@@ -816,6 +835,9 @@ def parse_repeat_header_str_to_list(repeat_header_str: str) -> list[int]:
             continue
 
         try:
+            repeat_header_col_count_str_trimmed_int =int(repeat_header_col_count_str_trimmed)
+            if repeat_header_col_count_str_trimmed_int <0:
+                raise ValueError(f'pl matching display "repeat-header" column number must be a positive integer, got: {repeat_header_col_count_str} in {repeat_header_str}')
             ans_col_count_list.append(int(repeat_header_col_count_str_trimmed))
         except ValueError:
             raise ValueError(f'pl-matching radio matrix display "repeat-header" column number must be an integer, got: {repeat_header_col_count_str} in {repeat_header_str}') from None
@@ -1418,54 +1440,3 @@ def grade(element_html: str, data: pl.QuestionData) -> None:
         score = num_correct / number_statements
     data["partial_scores"][name] = {"score": score, "weight": weight}
 
-
-def test(element_html: str, data: pl.ElementTestData) -> None:
-    element = lxml.html.fragment_fromstring(element_html)
-    name = pl.get_string_attrib(element, "answers-name")
-    weight = pl.get_integer_attrib(element, "weight", WEIGHT_DEFAULT)
-
-    _, display_options = data["params"][name]
-    display_option_count = len(display_options)
-    correct_answers = data["correct_answers"].get(name, [])
-
-    result = data["test_type"]
-
-    # If the author disables builtin-grading, we want to start randomly picking an option
-    if not pl.get_boolean_attrib(element, "builtin-grading", BUILTIN_GRADING_DEFAULT):
-        # Still test that valid and invalid submissions are handled correctly
-
-        if result in {"correct", "incorrect"}:
-            for i in range(len(correct_answers)):
-                expected_html_name = get_form_name(name, i, get_display_type(element))
-                data["raw_submitted_answers"][expected_html_name] = random.randint(0, display_option_count - 1)
-        elif result == "invalid":
-            for i in range(len(correct_answers)):
-                # Note that we deliberately do NOT write `None` values to `data["raw_submitted_answers"]`.
-                # This mimics what a browser does when no value is selected: we simply get no value
-                # for that form field.
-                expected_html_name = get_form_name(name, i, get_display_type(element))
-                data["format_errors"][expected_html_name] = "No answer was submitted."
-        else:
-            assert_never(result)  # type: ignore[arg-type]
-        return
-
-    if result == "correct":
-        for i in range(len(correct_answers)):
-            expected_html_name = get_form_name(name, i, get_display_type(element))
-            correct_answer = correct_answers[i]
-            data["raw_submitted_answers"][expected_html_name] = correct_answer
-        data["partial_scores"][name] = {"score": 1, "weight": weight}
-    elif result == "incorrect":
-        for i in range(len(correct_answers)):
-            expected_html_name = get_form_name(name, i, get_display_type(element))
-            incorrect_answer = (correct_answers[i] + 1) % display_option_count
-            data["raw_submitted_answers"][expected_html_name] = incorrect_answer
-        data["partial_scores"][name] = {"score": 0, "weight": weight}
-    elif result == "invalid":
-        for i in range(len(correct_answers)):
-            # Note that we deliberately do NOT write `None` values to `data["raw_submitted_answers"]`.
-            # This mimics what a browser does when no value is selected: we simply get no value
-            # for that form field.
-            expected_html_name = get_form_name(name, i, get_display_type(element))
-            data["format_errors"][expected_html_name] = "No answer was submitted."
-        data["partial_scores"][name] = {"score": 0, "weight": weight}
