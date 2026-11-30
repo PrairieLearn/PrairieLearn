@@ -125,15 +125,6 @@ Most of these prerequisites can be installed using the package manager of your O
   make python-deps
   ```
 
-  ??? note "PyGraphviz on Ubuntu ARM64"
-
-      PyGraphviz may not find the Graphviz plugin libraries on Ubuntu ARM64. Set the linker search path and runtime library path when installing Python dependencies:
-
-      ```sh
-      graphviz_libdir="/usr/lib/$(gcc -print-multiarch)/graphviz"
-      LDFLAGS="-L${graphviz_libdir} -Wl,-rpath,${graphviz_libdir}" make python-deps
-      ```
-
   ??? note "PyGraphviz and Graphviz 13"
 
       The installation of pygraphviz might cause build errors with Graphviz 13. In particular, there are incompatible pointer type errors that can prevent the build from succeeding. While it is possible to suppress these errors with compiler flags, this is not recommended as it may produce an unsafe build. You are strongly encouraged to update your Graphviz version to 14 or later.
