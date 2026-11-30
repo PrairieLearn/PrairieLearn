@@ -1,0 +1,129 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout } from 'node:timers/promises';
+
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { z } from 'zod';
+
+import * as sqldb from '@prairielearn/postgres';
+import { withResolvers } from '@prairielearn/utils';
+import { IdSchema } from '@prairielearn/zod';
+
+import * as autoFinishExams from '../cron/autoFinishExams.js';
+import { makeAssessmentInstance } from '../lib/assessment.js';
+import { config } from '../lib/config.js';
+import { ensureVariant } from '../lib/question-variant.js';
+import { insertAssessmentInstanceGraceSave } from '../models/assessment-instance-grace-save.js';
+import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
+import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectCourseInstanceById } from '../models/course-instances.js';
+import { selectCourseById } from '../models/course.js';
+import { generateAndEnrollUsers } from '../models/enrollment.js';
+import { selectQuestionByQid } from '../models/question.js';
+
+import * as helperServer from './helperServer.js';
+import { withConfig } from './utils/config.js';
+
+const sql = sqldb.loadSqlEquiv(import.meta.url);
+
+describe('Auto-finish exams', () => {
+  beforeAll(helperServer.before());
+  afterAll(helperServer.after);
+
+  test('defers an idle exam selected before a grace admission commits', async () => {
+    await withConfig({ features: { 'exam-grace-period': true } }, async () => {
+      const courseInstance = await selectCourseInstanceById('1');
+      const course = await selectCourseById(courseInstance.course_id);
+      const [user] = await generateAndEnrollUsers({
+        count: 1,
+        course_instance_id: courseInstance.id,
+      });
+      const assessment = await selectAssessmentByTid({
+        course_instance_id: courseInstance.id,
+        tid: 'exam21-afterCompleteTimeLimit',
+      });
+      const assessmentInstanceId = await makeAssessmentInstance({
+        assessment,
+        user_id: user.id,
+        authn_user_id: user.id,
+        mode: 'Public',
+        time_limit_min: 1,
+        date: new Date(),
+        client_fingerprint_id: null,
+      });
+      const instanceQuestionId = await sqldb.queryScalar(
+        sql.select_instance_question,
+        { assessment_instance_id: assessmentInstanceId },
+        IdSchema,
+      );
+      const question = await selectQuestionByQid({ course_id: course.id, qid: 'addNumbers' });
+      const variant = await ensureVariant({
+        question_id: question.id,
+        instance_question_id: instanceQuestionId,
+        user_id: user.id,
+        authn_user_id: user.id,
+        course_instance: courseInstance,
+        variant_course: course,
+        question_course: course,
+        options: {},
+        require_open: true,
+        client_fingerprint_id: null,
+      });
+      const idleAt = Date.now() - (config.autoFinishAgeMins + 1) * 60_000;
+      const deadline = new Date(Date.now() - 1_000);
+      await sqldb.execute(sql.make_exam_idle, {
+        assessment_instance_id: assessmentInstanceId,
+        date: new Date(idleAt - 60_000),
+        modified_at: new Date(idleAt),
+        date_limit: deadline,
+      });
+
+      const locked = withResolvers<number>();
+      const insert = withResolvers<undefined>();
+      const admissionId = randomUUID();
+      const admission = sqldb.runInTransactionAsync(async () => {
+        const backendPid = await sqldb.queryScalar(
+          sql.lock_assessment_instance,
+          { assessment_instance_id: assessmentInstanceId },
+          z.number(),
+        );
+        locked.resolve(backendPid);
+        await insert.promise;
+        await insertAssessmentInstanceGraceSave({
+          id: admissionId,
+          assessment_instance_id: assessmentInstanceId,
+          variant_id: variant.id,
+          user_id: user.id,
+          deadline,
+          expires_at: new Date(Date.now() + 60_000),
+          credit: 100,
+          mode: 'Public',
+        });
+      });
+      const backendPid = await locked.promise;
+      const finishing = autoFinishExams.run();
+      try {
+        // Admission commits only after the cron has selected the exam and reached its lock.
+        let blocked = false;
+        for (let attempt = 0; attempt < 200; attempt++) {
+          blocked = await sqldb.queryScalar(
+            sql.cron_waiting_on_admission,
+            { backend_pid: backendPid },
+            z.boolean(),
+          );
+          if (blocked) break;
+          await setTimeout(25);
+        }
+        expect(blocked).toBe(true);
+      } finally {
+        insert.resolve(undefined);
+        await admission;
+        await finishing;
+      }
+      expect((await selectAssessmentInstanceById(assessmentInstanceId)).open).toBe(true);
+
+      await sqldb.execute(sql.expire_admission, { admission_id: admissionId });
+      await autoFinishExams.run();
+      expect((await selectAssessmentInstanceById(assessmentInstanceId)).open).toBe(false);
+    });
+  });
+});

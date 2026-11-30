@@ -41,6 +41,7 @@ export async function run() {
         requireOpen: false,
         // Only mark this assessment as needing to be closed if it's still open.
         close: !!assessment_instance.open,
+        skipIfActiveGraceSaves: true,
         // Ignore any submission or grading rate limits.
         ignoreGradeRateLimit: true,
         // Ignore real-time grading disabled checks.

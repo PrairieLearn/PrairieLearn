@@ -102,16 +102,12 @@ export async function beginExamGraceSave({
   receivedAt: Date;
   now: () => Date;
 }) {
-  if (
-    !context.canSave ||
-    receivedAt < context.deadline ||
-    receivedAt.getTime() > context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS
-  ) {
+  const admissionEnd = context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
+  if (!context.canSave || receivedAt < context.deadline || receivedAt.getTime() >= admissionEnd) {
     throw new HttpStatusError(403, 'The exam saving period is not available');
   }
   return await runInTransactionAsync(async () => {
     const instance = await lockAssessmentInstance(context.assessmentInstance.id);
-    const admittedAt = now();
     if (
       !instance.open ||
       (context.source === 'assessment' &&
@@ -121,9 +117,13 @@ export async function beginExamGraceSave({
     }
     await selectGraceVariant(context, variantId);
     await deleteExpiredAssessmentInstanceGraceSaves({
-      now: admittedAt,
+      now: now(),
       assessment_instance_id: instance.id,
     });
+    const admittedAt = now();
+    if (admittedAt.getTime() >= admissionEnd) {
+      throw new HttpStatusError(403, 'The exam saving period is not available');
+    }
     const save = await insertAssessmentInstanceGraceSave({
       id: randomUUID(),
       assessment_instance_id: instance.id,
