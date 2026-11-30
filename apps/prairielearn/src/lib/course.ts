@@ -22,6 +22,7 @@ import { type AssessmentEdit, planAssessmentEditSync } from '../sync/assessmentE
 import * as courseDB from '../sync/course-db.js';
 import { syncAssessmentEdit } from '../sync/fromDisk/assessments.js';
 import * as infofile from '../sync/infofile.js';
+import { planQuestionAssessmentSync } from '../sync/questionAssessmentSync.js';
 import {
   getQuestionSyncPlan,
   syncNewQuestions,
@@ -85,6 +86,7 @@ export async function syncCourseFromDisk({
   preparedCourseData,
   editedPaths = [],
   assessmentEdit,
+  questionAssessmentEdit,
   forceFull = false,
   fromWorkingTree = false,
 }: {
@@ -95,6 +97,7 @@ export async function syncCourseFromDisk({
   preparedCourseData?: PreparedCourseData;
   editedPaths?: string[];
   assessmentEdit?: AssessmentEdit;
+  questionAssessmentEdit?: string;
   forceFull?: boolean;
   fromWorkingTree?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
@@ -174,10 +177,20 @@ export async function syncCourseFromDisk({
             oldHash: startGitHash,
             newHash: endGitHash,
             editedPaths,
+            questionAssessmentEdit,
           })
         : null;
 
-      if (questionChanges !== null) {
+      const dependentAssessments =
+        questionChanges &&
+        (await planQuestionAssessmentSync({
+          course,
+          changes: questionChanges.flatMap((change) =>
+            change.kind === 'settings' && change.assessmentChange ? [change.assessmentChange] : [],
+          ),
+          sharingEnabled: fingerprint?.features['question-sharing'] ?? false,
+        }));
+      if (questionChanges !== null && dependentAssessments !== null) {
         const qids = questionChanges.map((change) => change.qid);
         job.info(`Syncing question changes: ${qids.join(', ') || 'no changes'}`);
         const prepared =
@@ -230,6 +243,10 @@ export async function syncCourseFromDisk({
               default:
                 assertNever(change);
             }
+          }
+          for (const assessment of dependentAssessments) {
+            await syncAssessmentEdit({ ...assessment, courseId: course.id });
+            for (const warning of assessment.assessment.warnings) job.warn(warning);
           }
           if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
           await publishCourseSyncState(course.id, endGitHash, fingerprint);
