@@ -24,6 +24,7 @@ import * as courseDB from '../sync/course-db.js';
 import { applyAssessmentModuleChanges } from '../sync/fromDisk/assessmentModules.js';
 import { syncAssessmentEdit } from '../sync/fromDisk/assessments.js';
 import * as infofile from '../sync/infofile.js';
+import { planQuestionAssessmentSync } from '../sync/questionAssessmentSync.js';
 import {
   getQuestionSyncPlan,
   syncNewQuestions,
@@ -88,6 +89,7 @@ export async function syncCourseFromDisk({
   preparedCourseData,
   editedPaths = [],
   assessmentEdit,
+  questionAssessmentEdit,
   forceFull = false,
   fromWorkingTree = false,
 }: {
@@ -98,6 +100,7 @@ export async function syncCourseFromDisk({
   preparedCourseData?: PreparedCourseData;
   editedPaths?: string[];
   assessmentEdit?: AssessmentEdit;
+  questionAssessmentEdit?: string;
   forceFull?: boolean;
   fromWorkingTree?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
@@ -184,12 +187,24 @@ export async function syncCourseFromDisk({
           oldHash: startGitHash,
           newHash: endGitHash,
           editedPaths,
+          questionAssessmentEdit,
         }),
       )
     : null;
+  const dependentAssessments =
+    questionChanges &&
+    (await withSyncFeatures(() =>
+      planQuestionAssessmentSync({
+        course,
+        changes: questionChanges.flatMap((change) =>
+          change.kind === 'settings' && change.assessmentChange ? [change.assessmentChange] : [],
+        ),
+        sharingEnabled: fingerprint?.features['question-sharing'] ?? false,
+      }),
+    ));
 
   const prepared =
-    questionChanges !== null && endGitHash !== null
+    questionChanges !== null && dependentAssessments !== null && endGitHash !== null
       ? await chunks.prepareQuestionContentChunks({
           course,
           questions: questionChanges.map((change) => ({
@@ -201,7 +216,7 @@ export async function syncCourseFromDisk({
           usesChunks: config.chunksGenerator,
         })
       : null;
-  if (questionChanges !== null && prepared !== null) {
+  if (questionChanges !== null && dependentAssessments !== null && prepared !== null) {
     const qids = questionChanges.map((change) => change.qid);
     job.info(`Syncing question changes: ${qids.join(', ') || 'no changes'}`);
     await sqldb.runInTransactionAsync(async () => {
@@ -242,6 +257,10 @@ export async function syncCourseFromDisk({
           default:
             assertNever(change);
         }
+      }
+      for (const assessment of dependentAssessments) {
+        await syncAssessmentEdit({ ...assessment, courseId: course.id });
+        for (const warning of assessment.assessment.warnings) job.warn(warning);
       }
       await chunks.applyPreparedChunks(course.id, prepared);
       await publishCourseSyncState(course.id, endGitHash, fingerprint);

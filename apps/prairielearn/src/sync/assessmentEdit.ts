@@ -1,8 +1,6 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import { contains } from '@prairielearn/path-utils';
-
 import { DEFAULT_ASSESSMENT_MODULE_NAME } from '../lib/assessment-modules.shared.js';
 import { type Course } from '../lib/db-types.js';
 import { getAssessmentInfoJsonPath } from '../lib/editorUtil.js';
@@ -13,12 +11,13 @@ import { selectAssessmentSetsForCourse } from '../models/assessment-set.js';
 import { selectOptionalAssessmentInCourse } from '../models/assessment.js';
 import { selectLiveQuestionsByQids } from '../models/question.js';
 import { type AssessmentJson, AssessmentJsonSchema } from '../schemas/infoAssessment.js';
+import { type QuestionJson } from '../schemas/infoQuestion.js';
 
 import { loadAssessmentForStructureSync, loadAuthoredAssessmentSetNames } from './course-db.js';
 import { validateAccessControl } from './fromDisk/accessControl.js';
 import { planDefaultModuleChange } from './fromDisk/assessmentModules.js';
 import { preValidateAssessmentPreferences } from './fromDisk/assessments.js';
-import { readCourseFileChanges, readJsonObjectAtRevision } from './gitChanges.js';
+import { readSingleJsonChange } from './gitJsonChange.js';
 import * as infofile from './infofile.js';
 
 export interface AssessmentEdit {
@@ -49,38 +48,15 @@ const settingsFields = new Set([
 ]);
 const supportedFields = new Set(['title', 'zones', 'tools', ...settingsFields]);
 
-/** Checks the authored change, including commits pending since the last sync. */
-async function readAssessmentChange({
-  coursePath,
-  oldHash,
-  newHash,
-  infoPath,
-}: {
-  coursePath: string;
-  oldHash: string;
-  newHash: string;
-  infoPath: string;
-}) {
-  if (!contains(coursePath, infoPath)) return null;
-  const file = path.relative(coursePath, infoPath);
-  const changes = await readCourseFileChanges(coursePath, oldHash, newHash, {
-    unchangedModeBasename: path.basename(infoPath),
-  });
-  // Editing an existing assessment may modify only its metadata file.
-  // Adding or deleting it requires discovering the assessments in the course again.
-  if (changes?.size !== 1 || changes.get(file) !== 'M') return null;
-
-  const [before, after] = await Promise.all([
-    readJsonObjectAtRevision(coursePath, oldHash, file),
-    readJsonObjectAtRevision(coursePath, newHash, file),
-  ]);
-  if (!before || !after || typeof before.title !== 'string' || typeof after.title !== 'string') {
-    return null;
-  }
+async function readAssessmentChange(options: Parameters<typeof readSingleJsonChange>[0]) {
+  const change = await readSingleJsonChange(options);
+  if (!change) return null;
+  const { before, after } = change;
+  if (typeof before.title !== 'string' || typeof after.title !== 'string') return null;
   const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
   const fields = [...keys].filter((key) => !isDeepStrictEqual(before[key], after[key]));
   if (fields.length === 0 || fields.some((field) => !supportedFields.has(field))) return null;
-  return { titleOnly: fields.length === 1 && fields[0] === 'title', fields, before, after };
+  return { ...change, titleOnly: fields.length === 1 && fields[0] === 'title', fields };
 }
 
 function hasExternalDependencies(assessment: AssessmentJson, qids: ReadonlySet<string>) {
@@ -237,38 +213,15 @@ export async function planAssessmentEditSync({
     moduleId = destination.id;
   }
 
-  const questions = await selectLiveQuestionsByQids(course.id, [...qids]);
-  const existingQids = new Set(questions.map((question) => question.qid));
-  if (
-    existingQids.size !== questions.length ||
-    questions.some((question) => !question.uuid || question.sync_errors)
-  ) {
-    return null;
-  }
-
-  const assessment = await loadAssessmentForStructureSync({
-    coursePath: course.path,
+  const prepared = await prepareLocalAssessmentStructure({
+    course,
+    target,
     filePath: path.relative(course.path, edit.infoPath),
-    ciid: target.course_instance.short_name,
+    data: parsed.data,
     sharingEnabled,
-    existingQids,
+    typeChanged,
   });
-  if (!assessment?.data || infofile.hasErrors(assessment)) return null;
-
-  const tid = target.assessment.tid;
-  const assessments = { [tid]: assessment };
-  preValidateAssessmentPreferences(
-    assessments,
-    Object.fromEntries(
-      questions.map((question) => [
-        question.qid,
-        { data: { preferences: question.preferences_schema ?? undefined } },
-      ]),
-    ),
-    {},
-  );
-  await validateAccessControl(target.course_instance.id, assessments);
-  if (infofile.hasErrors(assessment)) return null;
+  if (!prepared) return null;
 
   return {
     kind: 'assessment' as const,
@@ -282,11 +235,92 @@ export async function planAssessmentEditSync({
     setId,
     moduleId,
     moduleChanges,
-    courseInstanceId: target.course_instance.id,
-    assessmentId: target.assessment.id,
+    ...prepared,
+  };
+}
+
+export async function prepareLocalAssessmentStructure({
+  course,
+  target,
+  filePath,
+  data,
+  sharingEnabled,
+  proposedPreferences,
+  typeChanged = false,
+}: {
+  course: Course;
+  target: NonNullable<Awaited<ReturnType<typeof selectOptionalAssessmentInCourse>>>;
+  filePath: string;
+  data: AssessmentJson;
+  sharingEnabled: boolean;
+  proposedPreferences?: ReadonlyMap<string, QuestionJson['preferences']>;
+  typeChanged?: boolean;
+}) {
+  const { assessment: row, course_instance: instance } = target;
+  if (
+    !row.tid ||
+    !instance.short_name ||
+    row.sync_errors ||
+    instance.sync_errors ||
+    row.uuid !== data.uuid.toLowerCase() ||
+    (row.type !== data.type && !typeChanged) ||
+    row.share_source_publicly ||
+    instance.share_source_publicly ||
+    row.team_work ||
+    data.groups ||
+    data.groupWork
+  ) {
+    return null;
+  }
+  const qids = collectAssessmentQids(data);
+  if (hasExternalDependencies(data, qids)) return null;
+
+  const questions = await selectLiveQuestionsByQids(course.id, [...qids]);
+  const existingQids = new Set(questions.map((question) => question.qid));
+  if (
+    existingQids.size !== questions.length ||
+    questions.some((question) => !question.uuid || question.sync_errors)
+  ) {
+    return null;
+  }
+
+  const assessment = await loadAssessmentForStructureSync({
+    coursePath: course.path,
+    filePath,
+    ciid: instance.short_name,
+    sharingEnabled,
+    existingQids,
+  });
+  if (!assessment?.data || infofile.hasErrors(assessment)) return null;
+
+  const tid = row.tid;
+  const assessments = { [tid]: assessment };
+  preValidateAssessmentPreferences(
+    assessments,
+    Object.fromEntries(
+      questions.map((question) => [
+        question.qid,
+        {
+          data: {
+            preferences:
+              question.qid && proposedPreferences?.has(question.qid)
+                ? proposedPreferences.get(question.qid)
+                : (question.preferences_schema ?? undefined),
+          },
+        },
+      ]),
+    ),
+    {},
+  );
+  await validateAccessControl(target.course_instance.id, assessments);
+  if (infofile.hasErrors(assessment)) return null;
+
+  return {
+    courseInstanceId: instance.id,
+    assessmentId: row.id,
     tid,
     assessment,
     questionIds: Object.fromEntries(questions.map((question) => [question.qid, question.id])),
-    displayTimezone: target.course_instance.display_timezone,
+    displayTimezone: instance.display_timezone,
   };
 }
