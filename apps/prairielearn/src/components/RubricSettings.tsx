@@ -7,7 +7,12 @@ import {
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
-import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import {
+  SortableContext,
+  type SortingStrategy,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import clsx from 'clsx';
 import { type CSSProperties, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
@@ -20,11 +25,9 @@ import { OverlayTrigger } from '@prairielearn/ui';
 
 import type { AiGradingGeneralStats } from '../ee/lib/ai-grading/types.js';
 import { b64EncodeUnicode } from '../lib/base64-util.js';
-import {
-  dispatchInstanceQuestionGradingPanelUpdate,
-  dispatchRubricEditorDirtyChange,
-} from '../lib/client/manual-grading-events.js';
+import { dispatchInstanceQuestionGradingPanelUpdate } from '../lib/client/manual-grading-events.js';
 import { mathjaxTypeset } from '../lib/client/mathjax.js';
+import { setRubricEditorOpen } from '../lib/client/rubric-editor.js';
 import type { StaffAssessmentQuestion } from '../lib/client/safe-db-types.js';
 import { isSideNavExpanded, setSideNavExpandedTemporarily } from '../lib/client/side-nav.js';
 import { verticalBoundaryCollision } from '../lib/client/vertical-boundary-collision.js';
@@ -315,12 +318,6 @@ export function RubricSettings({
     );
   });
 
-  // Unsaved changes survive closing the editor, so the grading panel's "Edit
-  // rubric" link points them out. The panel is a separate React island.
-  useEffect(() => {
-    if (openedFromGradingPanel) dispatchRubricEditorDirtyChange(isDirty);
-  }, [isDirty, openedFromGradingPanel]);
-
   // Handlers
   const addRubricItemRow = () => {
     setRubricItems((prev) => [...prev, newRubricRow(0, false)]);
@@ -429,11 +426,13 @@ export function RubricSettings({
         rubricItems[idx].rubric_item.is_group && collapsedKeys.has(rubricItems[idx].unique_key),
     });
   };
-  const dropProjection = projectDragTo(activeDragKey, overDragKey, dragOffsetX);
+  const dropResult = projectDragTo(activeDragKey, overDragKey, dragOffsetX);
+  const dropProjection = dropResult && 'rows' in dropResult ? dropResult : null;
+  const dropBlocked = dropResult && 'blocked' in dropResult ? dropResult.blocked : null;
   const describeDrop = () => {
     if (activeDragIdx === -1) return '';
     const name = rubricItems[activeDragIdx].rubric_item.description || 'Untitled row';
-    if (!dropProjection) return `${name} can't be dropped here.`;
+    if (!dropProjection) return `${name} can't be dropped here. ${dropBlocked ?? ''}`;
     const { rows, depth } = dropProjection;
     const at = rows.findIndex((it) => it.unique_key === activeDragKey);
     const parent = parentIndex(rows, at);
@@ -502,7 +501,7 @@ export function RubricSettings({
   // arrive before the last move has been rendered.
   const onDragEnd = ({ active, over, delta }: DragEndEvent) => {
     const projection = projectDragTo(String(active.id), over ? String(over.id) : null, delta.x);
-    if (projection) setRubricItems(projection.rows);
+    if (projection && 'rows' in projection) setRubricItems(projection.rows);
     endDrag();
   };
 
@@ -791,7 +790,9 @@ export function RubricSettings({
         setWasUsingRubric(Boolean(rubric));
         setModifiedAt(rubric ? new Date(rubric.modified_at) : null);
         onCancel();
-        if (use_rubric) {
+        if (openedFromGradingPanel) {
+          setRubricEditorOpen(false);
+        } else if (use_rubric) {
           setShowSavedNotification(true);
         }
         onSaved?.({ rubric_data: rubricData, aiGradingStats: data.aiGradingStats ?? null });
@@ -816,19 +817,10 @@ export function RubricSettings({
       <input type="hidden" name="max_extra_points" value={maxExtraPoints ?? ''} />
       <input type="hidden" name="min_points" value={minPoints ?? ''} />
       {openedFromGradingPanel ? (
+        // No close button: on the grading page the editor closes only by
+        // saving or discarding, so it never holds unsaved changes while closed.
         <div className="card-header d-flex align-items-center">
           <h2>Editing rubric</h2>
-          {/* Also the toggle that the grading panel's "Edit rubric" link clicks to open the editor. */}
-          <button
-            type="button"
-            className="btn btn-outline-secondary btn-sm text-nowrap ms-auto"
-            data-bs-toggle="collapse"
-            data-bs-target="#rubric-setting"
-            aria-controls="rubric-setting"
-          >
-            <i className="bi bi-arrow-left me-1" aria-hidden="true" />
-            Back to grading
-          </button>
         </div>
       ) : (
         <div className="card-header collapsible-card-header d-flex align-items-center">
@@ -1144,7 +1136,8 @@ export function RubricSettings({
                       items={rubricItems
                         .filter((_, idx) => !isHidden(idx))
                         .map((it) => it.unique_key)}
-                      strategy={verticalListSortingStrategy}
+                      // No gap opens where the row can't be dropped.
+                      strategy={dropBlocked ? noSortingShift : verticalListSortingStrategy}
                     >
                       {displayRows.map((row, position) => {
                         if (row.kind === 'add') {
@@ -1300,7 +1293,7 @@ export function RubricSettings({
               </table>
               <DragOverlay dropAnimation={null}>
                 {activeDragIdx === -1 ? null : (
-                  <RubricDragPreview item={rubricItems[activeDragIdx]} />
+                  <RubricDragPreview item={rubricItems[activeDragIdx]} blocked={dropBlocked} />
                 )}
               </DragOverlay>
             </DndContext>
@@ -1341,10 +1334,10 @@ export function RubricSettings({
             {hasCourseInstancePermissionEdit && rubricItems.length > 0 && (
               <>
                 <button type="button" className="btn btn-secondary" onClick={addRubricItemRow}>
-                  Add item
+                  <i className="bi bi-plus-lg" aria-hidden="true" /> Add item
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={addGroupRow}>
-                  Add group
+                  <i className="bi bi-collection" aria-hidden="true" /> Add group
                 </button>
               </>
             )}
@@ -1464,10 +1457,13 @@ export function RubricSettings({
                 <button
                   type="button"
                   className="btn btn-secondary"
-                  disabled={!isDirty || isSubmitting}
-                  onClick={onCancel}
+                  disabled={(!isDirty && !openedFromGradingPanel) || isSubmitting}
+                  onClick={() => {
+                    onCancel();
+                    if (openedFromGradingPanel) setRubricEditorOpen(false);
+                  }}
                 >
-                  Discard changes
+                  {isDirty || !openedFromGradingPanel ? 'Discard changes' : 'Close'}
                 </button>
                 <button
                   type="button"
@@ -1946,19 +1942,31 @@ function RubricRow({
 }
 
 /** What follows the pointer while a row is dragged, styled like the assessment question editor's. */
-function RubricDragPreview({ item }: { item: RubricItemData }) {
+function RubricDragPreview({ item, blocked }: { item: RubricItemData; blocked: string | null }) {
   const isGroup = item.rubric_item.is_group;
   return (
     <div
       className={clsx(
         'd-inline-block border rounded shadow-sm px-3 py-2',
-        isGroup ? 'bg-body-secondary fw-semibold' : 'bg-body',
+        isGroup ? 'bg-body-secondary' : 'bg-body',
+        blocked && 'border-danger',
       )}
+      style={{ cursor: blocked ? 'not-allowed' : 'grabbing' }}
     >
-      {item.rubric_item.description || (isGroup ? 'Untitled group' : 'Untitled item')}
+      <div className={clsx(isGroup && 'fw-semibold')}>
+        {item.rubric_item.description || (isGroup ? 'Untitled group' : 'Untitled item')}
+      </div>
+      {blocked && (
+        <div className="small text-danger">
+          <i className="bi bi-slash-circle me-1" aria-hidden="true" />
+          {blocked}
+        </div>
+      )}
     </div>
   );
 }
+
+const noSortingShift: SortingStrategy = () => null;
 
 /** "Up to 3 pts", or "-1 to 3 pts" when items can also take points away. */
 function formatPointRange({ min, max }: { min: number; max: number }) {
