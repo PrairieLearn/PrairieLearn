@@ -15,7 +15,7 @@ import { selectSharingSetsForQuestion } from '../models/sharing-set.js';
 import { AssessmentJsonSchema } from '../schemas/infoAssessment.js';
 import { type QuestionJson, QuestionJsonSchema } from '../schemas/infoQuestion.js';
 
-import { prepareLocalAssessmentStructure } from './assessmentEdit.js';
+import { prepareAssessmentStructure } from './assessmentEdit.js';
 import { loadInfoFile } from './course-db.js';
 import { readSingleJsonChange } from './gitJsonChange.js';
 import { hasErrors } from './infofile.js';
@@ -90,10 +90,12 @@ export async function planQuestionAssessmentSync({
   course,
   changes,
   sharingEnabled,
+  skipAssessmentIds = new Set<string>(),
 }: {
   course: Course;
   changes: QuestionAssessmentChange[];
   sharingEnabled: boolean;
+  skipAssessmentIds?: ReadonlySet<string>;
 }) {
   if (changes.length === 0) return [];
   const qids = new Set(changes.map(({ qid }) => qid));
@@ -113,7 +115,8 @@ export async function planQuestionAssessmentSync({
       .filter((change) => change.preferencesChanged)
       .map(({ qid, preferences }) => [qid, preferences]),
   );
-  const plans = await mapLimit(candidates, 3, async (candidate: (typeof candidates)[number]) => {
+  const targets = candidates.filter(({ assessment_id }) => !skipAssessmentIds.has(assessment_id));
+  const plans = await mapLimit(targets, 3, async (candidate: (typeof candidates)[number]) => {
     const target = await selectOptionalAssessmentInCourse({
       assessment_id: candidate.assessment_id,
       course_id: course.id,
@@ -133,7 +136,7 @@ export async function planQuestionAssessmentSync({
     const referencedQids = [...collectAssessmentQids(parsed.data)];
     if (!referencedQids.some((qid) => qids.has(qid))) return null;
 
-    const prepared = await prepareLocalAssessmentStructure({
+    const prepared = await prepareAssessmentStructure({
       course,
       target,
       filePath,

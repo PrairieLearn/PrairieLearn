@@ -50,7 +50,7 @@ import { selectTagsByQuestionId } from '../models/tags.js';
 import { selectTopicsByCourseId } from '../models/topics.js';
 import { selectOrInsertUserByUid } from '../models/user.js';
 import { type ZoneAssessmentJsonInput } from '../schemas/infoAssessment.js';
-import { assessmentDependenciesRequireFullSync } from '../sync/assessmentDependencies.js';
+import { planExternalAssessmentSync } from '../sync/assessmentDependencies.js';
 import * as courseDB from '../sync/course-db.js';
 import * as assessmentSync from '../sync/fromDisk/assessments.js';
 import * as questionSync from '../sync/questionSync.js';
@@ -1429,7 +1429,7 @@ describe('content-only question save', () => {
         mode: { type: 'string', enum: ['b'], default: 'b' },
       };
       await util.overwriteAndSyncCourseData(sourceData, sourceDir);
-      assert.isTrue(await assessmentDependenciesRequireFullSync(beforeCourse));
+      assert.isNull(await planExternalAssessmentSync(beforeCourse, true));
       assert.deepEqual(
         await util.dumpTableWithSchema('assessments', AssessmentSchema),
         beforeAssessments,
@@ -1509,7 +1509,7 @@ describe('content-only question save', () => {
 
       const load = vi.spyOn(courseDB, 'loadFullCourse');
       await sync();
-      expect(load).toHaveBeenCalledOnce();
+      expect(load).not.toHaveBeenCalled();
       assert.isNotNull((await selectLink(original.id)).deleted_at);
       assert.isNull((await selectLink(replacement.id)).deleted_at);
     });
@@ -1535,7 +1535,7 @@ describe('content-only question save', () => {
         await util.overwriteAndSyncCourseData(sourceData, sourceDir);
         const load = vi.spyOn(courseDB, 'loadFullCourse');
         await sync();
-        expect(load).toHaveBeenCalledTimes(splitPoints ? 0 : 1);
+        expect(load).not.toHaveBeenCalled();
         expect(await selectAssessmentQuestionByQuestionId(linkedQuestion)).toMatchObject({
           max_auto_points: splitPoints ? 7 : 0,
           max_manual_points: splitPoints ? 3 : 10,

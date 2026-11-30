@@ -10,7 +10,7 @@ import { selectAssessmentSetsForCourse } from '../models/assessment-set.js';
 import { selectOptionalAssessmentInCourse } from '../models/assessment.js';
 import { selectLiveQuestionsByQids } from '../models/question.js';
 import { type AssessmentJson, AssessmentJsonSchema } from '../schemas/infoAssessment.js';
-import { type QuestionJson } from '../schemas/infoQuestion.js';
+import { type QuestionJson, type QuestionPreferencesSchemaJson } from '../schemas/infoQuestion.js';
 
 import { loadAssessmentForStructureSync, loadAuthoredAssessmentSetNames } from './course-db.js';
 import { validateAccessControl } from './fromDisk/accessControl.js';
@@ -48,7 +48,13 @@ const supportedFields = new Set(['title', 'zones', 'tools', ...settingsFields]);
 
 async function readAssessmentChange(options: Parameters<typeof readSingleJsonChange>[0]) {
   const change = await readSingleJsonChange(options);
-  if (!change) return null;
+  return change ? classifyAssessmentChange(change) : null;
+}
+
+function classifyAssessmentChange(change: {
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+}) {
   const { before, after } = change;
   if (typeof before.title !== 'string' || typeof after.title !== 'string') return null;
   const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
@@ -69,12 +75,16 @@ function getQuestionQids(assessment: AssessmentJson) {
   );
 }
 
-function hasExternalDependencies(assessment: AssessmentJson, qids: Set<string>) {
+function hasExternalDependencies(
+  assessment: AssessmentJson,
+  qids: Set<string>,
+  allowImports = false,
+) {
   return (
     assessment.shareSourcePublicly ||
     assessment.allowAccess?.some((rule) => rule.examUuid) ||
     assessment.accessControl?.some((rule) => rule.integrations?.prairieTest) ||
-    [...qids].some((qid) => qid.startsWith('@'))
+    (!allowImports && [...qids].some((qid) => qid.startsWith('@')))
   );
 }
 
@@ -119,7 +129,54 @@ export async function planAssessmentEditSync({
     newHash,
     infoPath: edit.infoPath,
   });
-  if (!change) return null;
+  return change ? await planAssessmentChange({ course, edit, change, sharingEnabled }) : null;
+}
+
+export async function planRemoteAssessmentEdit({
+  course,
+  edit,
+  before,
+  after,
+  sharingEnabled,
+  gradingQids,
+  proposedPreferences,
+}: {
+  course: Course;
+  edit: AssessmentEdit;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  sharingEnabled: boolean;
+  gradingQids: ReadonlySet<string>;
+  proposedPreferences: ReadonlyMap<string, QuestionJson['preferences']>;
+}) {
+  const change = classifyAssessmentChange({ before, after });
+  return change
+    ? await planAssessmentChange({
+        course,
+        edit,
+        change,
+        sharingEnabled,
+        gradingQids,
+        proposedPreferences,
+      })
+    : null;
+}
+
+async function planAssessmentChange({
+  course,
+  edit,
+  change,
+  sharingEnabled,
+  gradingQids,
+  proposedPreferences,
+}: {
+  course: Course;
+  edit: AssessmentEdit;
+  change: NonNullable<ReturnType<typeof classifyAssessmentChange>>;
+  sharingEnabled: boolean;
+  gradingQids?: ReadonlySet<string>;
+  proposedPreferences?: ReadonlyMap<string, QuestionJson['preferences']>;
+}) {
   const typeChanged = change.fields.includes('type');
   if (typeChanged && !edit.typeChange) return null;
   const parsed = AssessmentJsonSchema.safeParse(change.after);
@@ -144,7 +201,12 @@ export async function planAssessmentEditSync({
 
   const qids = getQuestionQids(parsed.data);
   if (hasExternalDependencies(parsed.data, qids)) return null;
-  if (change.titleOnly) {
+  const gradingChanged = [...qids].some((qid) => gradingQids?.has(qid));
+  if (
+    change.titleOnly &&
+    !gradingChanged &&
+    ![...qids].some((qid) => proposedPreferences?.has(qid))
+  ) {
     return { kind: 'title' as const, assessmentId: target.assessment.id, title: parsed.data.title };
   }
 
@@ -210,12 +272,13 @@ export async function planAssessmentEditSync({
     moduleId = destination.id;
   }
 
-  const prepared = await prepareLocalAssessmentStructure({
+  const prepared = await prepareAssessmentStructure({
     course,
     target,
     filePath: path.relative(course.path, edit.infoPath),
     data: parsed.data,
     sharingEnabled,
+    proposedPreferences,
     typeChanged,
   });
   if (!prepared) return null;
@@ -225,6 +288,7 @@ export async function planAssessmentEditSync({
     settingsChanged: change.fields.some((field) => settingsFields.has(field)),
     syncStructure:
       typeChanged ||
+      gradingChanged ||
       change.fields.includes('zones') ||
       inheritedFields.some((field) => change.fields.includes(field)),
     syncTools: change.fields.includes('zones') || change.fields.includes('tools'),
@@ -235,15 +299,16 @@ export async function planAssessmentEditSync({
   };
 }
 
-export async function prepareLocalAssessmentStructure({
+export async function prepareAssessmentStructure({
   course,
   target,
   filePath,
   data,
   sharingEnabled,
   proposedPreferences,
-  typeChanged = false,
   recovering,
+  sharedQuestions,
+  typeChanged = false,
 }: {
   course: Course;
   target: NonNullable<Awaited<ReturnType<typeof selectOptionalAssessmentInCourse>>>;
@@ -252,6 +317,10 @@ export async function prepareLocalAssessmentStructure({
   sharingEnabled: boolean;
   proposedPreferences?: ReadonlyMap<string, QuestionJson['preferences']>;
   typeChanged?: boolean;
+  sharedQuestions?: {
+    ids: Record<string, string>;
+    preferences: Record<string, QuestionPreferencesSchemaJson | null>;
+  };
   recovering?: {
     added: ReadonlyMap<string, QuestionJson['preferences']>;
     removed: ReadonlySet<string>;
@@ -274,10 +343,14 @@ export async function prepareLocalAssessmentStructure({
     return null;
   }
   const qids = getQuestionQids(data);
-  if (hasExternalDependencies(data, qids)) return null;
+  if (hasExternalDependencies(data, qids, sharedQuestions !== undefined)) return null;
+  const importedQids = [...qids].filter((qid) => qid.startsWith('@'));
+  if (importedQids.some((qid) => !sharedQuestions?.ids[qid])) return null;
 
   if (recovering && [...qids].some((qid) => recovering.removed.has(qid))) return null;
-  const existingQids = [...qids].filter((qid) => !recovering?.added.has(qid));
+  const existingQids = [...qids].filter(
+    (qid) => !qid.startsWith('@') && !recovering?.added.has(qid),
+  );
   const questions = await selectLiveQuestionsByQids(course.id, existingQids);
   const newQids = [...qids].filter((qid) => recovering?.added.has(qid));
   if (
@@ -317,7 +390,7 @@ export async function prepareLocalAssessmentStructure({
       ]),
       ...newQids.map((qid) => [qid, { data: { preferences: recovering?.added.get(qid) } }]),
     ]),
-    {},
+    sharedQuestions?.preferences ?? {},
   );
   await validateAccessControl(target.course_instance.id, assessments);
   if (infofile.hasErrors(assessment)) return null;
@@ -327,7 +400,10 @@ export async function prepareLocalAssessmentStructure({
     assessmentId: row.id,
     tid,
     assessment,
-    questionIds: Object.fromEntries(questions.map((question) => [question.qid, question.id])),
+    questionIds: Object.fromEntries([
+      ...questions.map((question) => [question.qid, question.id]),
+      ...importedQids.map((qid) => [qid, sharedQuestions!.ids[qid]]),
+    ]),
     displayTimezone: instance.display_timezone,
   };
 }

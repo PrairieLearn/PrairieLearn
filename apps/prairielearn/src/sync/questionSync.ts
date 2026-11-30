@@ -133,6 +133,7 @@ export async function getQuestionSyncPlan({
   renameScope,
   newQuestion,
   questionAssessmentEdit,
+  pullAssessmentPaths,
   allowAssessmentRecovery = false,
 }: {
   course: Course;
@@ -142,6 +143,7 @@ export async function getQuestionSyncPlan({
   renameScope?: QuestionRenameScope | null;
   newQuestion?: { qid: string; uuid: string };
   questionAssessmentEdit?: string;
+  pullAssessmentPaths?: string[];
   allowAssessmentRecovery?: boolean;
 }): Promise<QuestionSyncChange[] | null> {
   if (!oldHash) return null;
@@ -172,6 +174,7 @@ export async function getQuestionSyncPlan({
     if (!contains(course.path, file)) return null;
     files.add(path.relative(course.path, file));
   }
+  for (const file of pullAssessmentPaths ?? []) files.delete(file);
   if (files.size === 0) return [];
 
   // Git mode 120000 identifies symlinks, which can redirect content edits into metadata.
@@ -373,7 +376,8 @@ export async function getQuestionSyncPlan({
         topic: newTopic,
         ...newRemainingFields
       } = loaded.data;
-      const includeAssessmentFields = questionAssessmentEdit === absolutePath;
+      const includeAssessmentFields =
+        pullAssessmentPaths !== undefined || questionAssessmentEdit === absolutePath;
       const gradingEdited =
         includeAssessmentFields &&
         !isDeepStrictEqual(oldRemainingFields.gradingMethod, newRemainingFields.gradingMethod);

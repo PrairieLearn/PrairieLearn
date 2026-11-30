@@ -20,7 +20,10 @@ import {
 } from '../models/course.js';
 import { softDeleteQuestions, syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
-import { assessmentDependenciesRequireFullSync } from '../sync/assessmentDependencies.js';
+import {
+  externalAssessmentImportsMatch,
+  planExternalAssessmentSync,
+} from '../sync/assessmentDependencies.js';
 import { type AssessmentEdit, planAssessmentEditSync } from '../sync/assessmentEdit.js';
 import {
   type AvailableQuestion,
@@ -28,6 +31,11 @@ import {
   planAssessmentRecovery,
 } from '../sync/assessmentRecovery.js';
 import * as courseDB from '../sync/course-db.js';
+import {
+  getRemoteQuestionDeletion,
+  planRemoteAssessments,
+  readCoursePullChanges,
+} from '../sync/coursePullSync.js';
 import { syncAssessmentEdit } from '../sync/fromDisk/assessments.js';
 import * as infofile from '../sync/infofile.js';
 import { planQuestionAssessmentSync } from '../sync/questionAssessmentSync.js';
@@ -101,7 +109,7 @@ export async function syncCourseFromDisk({
   assessmentEdit,
   questionAssessmentEdit,
   forceFull = false,
-  checkExternalDependencies = false,
+  fromPull = false,
 }: {
   course: Course;
   startGitHash: string | null;
@@ -115,7 +123,7 @@ export async function syncCourseFromDisk({
   assessmentEdit?: AssessmentEdit;
   questionAssessmentEdit?: string;
   forceFull?: boolean;
-  checkExternalDependencies?: boolean;
+  fromPull?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
   const configuration = await getSyncConfiguration(course);
   return await features.runWithOverrides(configuration.features, async () => {
@@ -179,61 +187,36 @@ export async function syncCourseFromDisk({
         return { status: 'complete', hadJsonErrors: false };
       }
     }
-    if (
+    const sharingEnabled = configuration.features['question-sharing'];
+    const partialEnabled =
       canPlanPartialSync &&
-      startGitHash &&
-      expectedRevision &&
-      questionDeletion &&
+      (fromPull || questionDeletion !== undefined) &&
       (await features.enabled('partial-course-sync', {
         course_id: course.id,
         institution_id: course.institution_id,
-      }))
-    ) {
-      const deletion = await planQuestionDeletion({
-        course,
-        oldHash: startGitHash,
-        newHash: endGitHash,
-        deletion: questionDeletion,
-        sharingEnabled: configuration.features['question-sharing'],
-      });
-      if (deletion) {
-        job.info(`Syncing question deletions: ${deletion.qids.join(', ')}`);
-        const prepared = config.chunksGenerator
-          ? await chunks.prepareQuestionContentChunks({
-              coursePath: course.path,
-              courseId: course.id,
-              qids: [],
-              deletedQids: deletion.qids,
-            })
-          : undefined;
-        await sqldb.runInTransactionAsync(async () => {
-          await softDeleteQuestions(course.id, deletion.questionIds);
-          for (const assessment of deletion.assessments) {
-            await syncAssessmentEdit({
-              ...assessment,
-              courseId: course.id,
-              settingsChanged: false,
-              syncStructure: true,
-              syncTools: true,
-              syncOrder: false,
-              setId: null,
-              moduleId: null,
-            });
-          }
-          if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
-          await updateCourseCommitHash(course);
-          await updateCourseSyncConfiguration(course.id, configuration);
-        });
-        for (const assessment of deletion.assessments) {
-          for (const warning of assessment.assessment.warnings) job.warn(warning);
-        }
-        if (prepared) chunks.logChunkChangesToJob(prepared.changes, job);
-        if (config.devMode) flushElementCache();
-        return { status: 'complete', hadJsonErrors: false };
-      }
-    }
-    let questionChanges =
-      canPlanPartialSync && !questionDeletion
+      }));
+    const remote =
+      fromPull && partialEnabled && startGitHash
+        ? await readCoursePullChanges(course, startGitHash, endGitHash)
+        : null;
+    const remoteDeletion =
+      startGitHash && remote?.deletedQids.length
+        ? await getRemoteQuestionDeletion(course, startGitHash, remote.deletedQids)
+        : null;
+    const deleteIntent = questionDeletion ?? remoteDeletion;
+    const deletion =
+      partialEnabled && startGitHash && expectedRevision && deleteIntent
+        ? await planQuestionDeletion({
+            course,
+            oldHash: startGitHash,
+            newHash: endGitHash,
+            deletion: deleteIntent,
+            sharingEnabled,
+          })
+        : null;
+    const questionChanges = deletion
+      ? []
+      : canPlanPartialSync && !deleteIntent && (!fromPull || remote?.deletedQids.length === 0)
         ? await getQuestionSyncPlan({
             course,
             oldHash: startGitHash,
@@ -242,34 +225,41 @@ export async function syncCourseFromDisk({
             renameScope,
             newQuestion,
             questionAssessmentEdit,
-            allowAssessmentRecovery: expectedRevision !== undefined && !checkExternalDependencies,
+            pullAssessmentPaths: remote?.assessmentPaths,
+            allowAssessmentRecovery: expectedRevision !== undefined,
           })
         : null;
-
-    if (
-      questionChanges !== null &&
-      checkExternalDependencies &&
-      (await assessmentDependenciesRequireFullSync(course))
-    ) {
-      job.info('External assessment dependencies require full course sync');
-      questionChanges = null;
-    }
-
+    const questionDependencies =
+      questionChanges?.flatMap((change) =>
+        change.kind === 'settings' && change.assessmentChange ? [change.assessmentChange] : [],
+      ) ?? [];
+    const directAssessments =
+      questionChanges && remote && startGitHash && !deletion
+        ? await planRemoteAssessments({
+            course,
+            oldHash: startGitHash,
+            newHash: endGitHash,
+            files: remote.assessmentPaths,
+            changes: questionChanges,
+            dependencies: questionDependencies,
+            sharingEnabled,
+          })
+        : [];
     const dependentAssessments =
       questionChanges &&
+      directAssessments &&
       (await planQuestionAssessmentSync({
         course,
-        changes: questionChanges.flatMap((change) =>
-          change.kind === 'settings' && change.assessmentChange ? [change.assessmentChange] : [],
-        ),
-        sharingEnabled: configuration.features['question-sharing'],
+        changes: questionDependencies,
+        sharingEnabled,
+        skipAssessmentIds: new Set(directAssessments.map(({ assessmentId }) => assessmentId)),
       }));
     const recovery =
       questionChanges &&
       (await planAssessmentRecovery({
         course,
         available:
-          expectedRevision !== undefined && !checkExternalDependencies
+          expectedRevision !== undefined
             ? questionChanges.flatMap<AvailableQuestion>((change) => {
                 if (change.kind === 'create') {
                   return [{ qid: change.qid, preferences: change.question.preferences }];
@@ -290,21 +280,50 @@ export async function syncCourseFromDisk({
         !questionChanges?.some(
           (change) => change.kind === 'settings' || change.kind === 'recover',
         ));
-    if (questionChanges !== null && dependentAssessments !== null && recoveryCanApply) {
+    const externalAssessments =
+      fromPull && questionChanges && directAssessments && dependentAssessments && recoveryCanApply
+        ? await planExternalAssessmentSync(course, sharingEnabled)
+        : [];
+    if (externalAssessments === null) {
+      job.info('External assessment dependencies require full course sync');
+    }
+    if (
+      questionChanges !== null &&
+      directAssessments !== null &&
+      dependentAssessments !== null &&
+      externalAssessments !== null &&
+      recoveryCanApply
+    ) {
       const qids = questionChanges.map((change) => change.qid);
-      job.info(`Syncing question changes: ${qids.join(', ') || 'no changes'}`);
+      if (deletion) job.info(`Syncing question deletions: ${deletion.qids.join(', ')}`);
+      else job.info(`Syncing question changes: ${qids.join(', ') || 'no changes'}`);
+      if (directAssessments.length > 0) {
+        job.info(`Syncing ${directAssessments.length} changed assessment(s)`);
+      }
+      if (externalAssessments.length > 0) {
+        job.info(
+          `Syncing ${externalAssessments.length} assessment(s) with changed shared questions`,
+        );
+      }
       const prepared =
-        config.chunksGenerator && qids.length > 0
+        config.chunksGenerator && (qids.length > 0 || deletion)
           ? await chunks.prepareQuestionContentChunks({
               coursePath: course.path,
               courseId: course.id,
               qids,
+              deletedQids: deletion?.qids,
               replacedQids: questionChanges.map((change) =>
                 change.kind === 'rename' ? change.oldQid : change.qid,
               ),
             })
           : undefined;
-      await sqldb.runInTransactionAsync(async () => {
+      const applied = await sqldb.runInTransactionAsync(async () => {
+        if (
+          externalAssessments.length > 0 &&
+          !(await externalAssessmentImportsMatch(course.id, externalAssessments))
+        ) {
+          return false;
+        }
         await syncNewQuestions(
           course,
           questionChanges.filter((change) => change.kind === 'create'),
@@ -328,7 +347,35 @@ export async function syncCourseFromDisk({
             await syncQuestionMetadata(course, change);
           }
         }
-        for (const assessment of dependentAssessments) {
+        if (deletion) {
+          await softDeleteQuestions(course.id, deletion.questionIds);
+          for (const assessment of deletion.assessments) {
+            await syncAssessmentEdit({
+              ...assessment,
+              courseId: course.id,
+              settingsChanged: false,
+              syncStructure: true,
+              syncTools: true,
+              syncOrder: false,
+              setId: null,
+              moduleId: null,
+            });
+            for (const warning of assessment.assessment.warnings) job.warn(warning);
+          }
+        }
+        for (const assessment of directAssessments) {
+          if (assessment.kind === 'title') {
+            await syncAssessmentTitle({
+              course_id: course.id,
+              assessment_id: assessment.assessmentId,
+              title: assessment.title,
+            });
+          } else {
+            await syncAssessmentEdit({ ...assessment, courseId: course.id });
+            for (const warning of assessment.assessment.warnings) job.warn(warning);
+          }
+        }
+        for (const assessment of [...dependentAssessments, ...externalAssessments]) {
           await syncAssessmentEdit({ ...assessment, courseId: course.id });
           for (const warning of assessment.assessment.warnings) job.warn(warning);
         }
@@ -336,20 +383,24 @@ export async function syncCourseFromDisk({
         if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
         await updateCourseCommitHash(course);
         await updateCourseSyncConfiguration(course.id, configuration);
+        return true;
       });
-      for (const assessment of recovery.assessments) {
-        for (const warning of assessment.assessment.warnings) job.warn(warning);
+      if (applied) {
+        for (const assessment of recovery.assessments) {
+          for (const warning of assessment.assessment.warnings) job.warn(warning);
+        }
+        if (prepared) chunks.logChunkChangesToJob(prepared.changes, job);
+        if (config.devMode) flushElementCache();
+        return {
+          status: 'complete',
+          hadJsonErrors: questionChanges.some(
+            (change) =>
+              (change.kind === 'recover' || change.kind === 'settings') &&
+              infofile.hasErrors(change.info),
+          ),
+        };
       }
-      if (prepared) chunks.logChunkChangesToJob(prepared.changes, job);
-      if (config.devMode) flushElementCache();
-      return {
-        status: 'complete',
-        hadJsonErrors: questionChanges.some(
-          (change) =>
-            (change.kind === 'recover' || change.kind === 'settings') &&
-            infofile.hasErrors(change.info),
-        ),
-      };
+      job.info('Shared question imports changed during sync');
     }
 
     job.info('Using full course sync');
@@ -523,8 +574,9 @@ export async function pullAndUpdateCourse({
         const syncResult = await syncCourseFromDisk({
           course,
           startGitHash,
+          expectedRevision: await getCourseCommitHash(path),
           job,
-          checkExternalDependencies: true,
+          fromPull: true,
         });
         if (syncResult.status === 'sharing_error') {
           if (startGitHash) {

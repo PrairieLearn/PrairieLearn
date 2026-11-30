@@ -21,7 +21,7 @@ import { AssessmentJsonSchema } from '../schemas/infoAssessment.js';
 import { CourseJsonSchema } from '../schemas/infoCourse.js';
 import { type QuestionJson } from '../schemas/infoQuestion.js';
 
-import { prepareLocalAssessmentStructure } from './assessmentEdit.js';
+import { prepareAssessmentStructure } from './assessmentEdit.js';
 import { loadInfoFile } from './course-db.js';
 import { syncAccessControl } from './fromDisk/accessControl.js';
 import { syncAssessmentEdit, syncAssessmentOrder } from './fromDisk/assessments.js';
@@ -75,7 +75,7 @@ export async function planAssessmentRecovery({
     ) {
       return null;
     }
-    const prepared = await prepareLocalAssessmentStructure({
+    const prepared = await prepareAssessmentStructure({
       course,
       target,
       filePath,
