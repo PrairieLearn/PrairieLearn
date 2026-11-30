@@ -95,6 +95,8 @@ The agent reads course data with two tools. `list_course_datasets` lists the dat
 
 Before reading, the agent calls `request_data_access` with every dataset it needs. Unless the conversation is set to auto-approve, the chat shows a card asking the instructor for access to those datasets. An approval lets the agent read them with ordinary `get_course_data` calls until its turn ends; PrairieLearn refuses a read without one. See [Data access](CONTRACT.md#data-access).
 
+For changes outside the course files, such as inviting students, the agent lists PrairieLearn's actions with `list_course_actions` and asks for one with `request_course_action`. PrairieLearn runs it, as the instructor, only once the request is approved. See [Actions](CONTRACT.md#actions).
+
 The Worker serves both tools from PrairieLearn's internal course data route (`/pl/course/:course_id/course_agent/data`), at the origin in `PL_SERVICE_URL`. It authenticates with `PL_SERVICE_TOKEN` and names the conversation, and PrairieLearn applies that conversation's user's permissions: only users who can use the course agent in the course (its owners and administrators) can read its data, and only for the conversation's course. The container itself never calls PrairieLearn.
 
 ## Requests to PrairieLearn

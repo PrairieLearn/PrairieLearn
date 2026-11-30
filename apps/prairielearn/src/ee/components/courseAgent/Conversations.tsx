@@ -57,7 +57,12 @@ import { ChatCodeBlock } from './ChatDiff.js';
 import { ConversationStats } from './ConversationStats.js';
 import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
-import { AutoApprovedAccess, RequestChangesCard, UnavailableReview } from './RequestChangesCard.js';
+import {
+  AutoApprovedAccess,
+  AutoApprovedAction,
+  RequestChangesCard,
+  UnavailableReview,
+} from './RequestChangesCard.js';
 import { AutoApproved, ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
@@ -760,7 +765,7 @@ function Chat({
         disabled={!connected || !(readyToSend || replyDenies) || deny.isPending}
         placeholder={
           replyDenies
-            ? review.data?.status !== 'unavailable' && review.data?.kind === 'data_access'
+            ? review.data?.status !== 'unavailable' && review.data?.kind !== 'changes'
               ? 'Say what to do instead…'
               : 'Explain what to change…'
             : inputRequestOpen
@@ -1084,6 +1089,12 @@ function Message({
       card.review.autoApproved ? (
         card.review.kind === 'data_access' ? (
           <AutoApprovedAccess
+            key={`review-${card.review.reviewId}`}
+            conversationId={conversationId}
+            reviewId={card.review.reviewId}
+          />
+        ) : card.review.kind === 'action' ? (
+          <AutoApprovedAction
             key={`review-${card.review.reviewId}`}
             conversationId={conversationId}
             reviewId={card.review.reviewId}

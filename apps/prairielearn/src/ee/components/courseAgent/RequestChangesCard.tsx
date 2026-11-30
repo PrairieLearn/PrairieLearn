@@ -4,6 +4,7 @@ import { Fragment, type ReactNode, Suspense, lazy, useState } from 'react';
 import { Alert, Button, Modal, Spinner } from 'react-bootstrap';
 
 import type { RequestChangesResult } from '@prairielearn/course-agent-types';
+import { run } from '@prairielearn/run';
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert } from '@prairielearn/trpc/react';
 
@@ -138,13 +139,7 @@ export function RequestChangesCard({
         <div className="d-flex align-items-center gap-2">
           <i className="bi bi-table text-body-secondary" aria-hidden="true" />
           <span className="text-break">Access to {formatDatasets(data.datasets)}</span>
-          <span className="small text-body-secondary ms-auto flex-shrink-0" role="status">
-            <i
-              className={clsx('bi me-1', approved ? 'bi-check-lg' : 'bi-x-lg')}
-              aria-hidden="true"
-            />
-            {approved ? 'Approved' : 'Denied'}
-          </span>
+          <DecisionStatus status={approved ? 'approved' : 'denied'} />
         </div>
         {resumeNotice}
         {failureAlert}
@@ -160,6 +155,52 @@ export function RequestChangesCard({
             The agent would like to access <DatasetNames datasets={data.datasets} />
           </span>
         </div>
+        <div className="mt-2">
+          <DecisionButtons
+            disabled={decision.isPending}
+            canApprove
+            onDecision={decide}
+            onApproveAlways={() => setConfirmingAlways(true)}
+          />
+        </div>
+        {autoApproveModal}
+        {failureAlert}
+      </div>
+    );
+  }
+  if (data?.status === 'decided' && data.kind === 'action') {
+    const { decision: decided, outcome } = data.result;
+    return (
+      <div className="course-agent-review border rounded-3">
+        <div className="d-flex align-items-center gap-2">
+          <i className="bi bi-lightning text-body-secondary" aria-hidden="true" />
+          <span className="text-break">
+            {outcome?.status === 'succeeded' ? outcome.summary : data.sentence}
+          </span>
+          <DecisionStatus
+            status={
+              decided === 'denied' ? 'denied' : outcome?.status === 'failed' ? 'failed' : 'approved'
+            }
+          />
+        </div>
+        {outcome?.status === 'failed' && (
+          <p className="small text-body-secondary mt-1 mb-0">{outcome.message}</p>
+        )}
+        {resumeNotice}
+        {failureAlert}
+      </div>
+    );
+  }
+  if (data?.status === 'pending' && data.kind === 'action') {
+    return (
+      <div className="course-agent-review border rounded-3">
+        <div className="d-flex align-items-baseline gap-2">
+          <i className="bi bi-lightning text-body-secondary" aria-hidden="true" />
+          <span className="text-break">
+            The agent would like to: <strong>{data.sentence}</strong>
+          </span>
+        </div>
+        <ActionInputFields input={data.input} />
         <div className="mt-2">
           <DecisionButtons
             disabled={decision.isPending}
@@ -524,4 +565,69 @@ function DatasetNames({ datasets }: { datasets: string[] }) {
       {part.type === 'element' ? <strong>{part.value}</strong> : part.value}
     </Fragment>
   ));
+}
+
+const DECISION_STATUS = {
+  approved: { icon: 'bi-check-lg', label: 'Approved' },
+  denied: { icon: 'bi-x-lg', label: 'Denied' },
+  failed: { icon: 'bi-exclamation-circle', label: 'Failed' },
+};
+
+function DecisionStatus({ status }: { status: keyof typeof DECISION_STATUS }) {
+  const { icon, label } = DECISION_STATUS[status];
+  return (
+    <span className="small text-body-secondary ms-auto flex-shrink-0" role="status">
+      <i className={clsx('bi me-1', icon)} aria-hidden="true" />
+      {label}
+    </span>
+  );
+}
+
+/** An action request's input as the agent sent it, one field per line. */
+function ActionInputFields({ input }: { input: Record<string, unknown> }) {
+  return (
+    <ul className="list-unstyled small text-body-secondary mt-1 mb-0">
+      {Object.entries(input).map(([name, value]) => (
+        <li key={name} className="text-break">
+          {name}: {formatInputValue(value)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function formatInputValue(value: unknown) {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value) && value.every((item) => typeof item !== 'object')) {
+    return value.join(', ');
+  }
+  return JSON.stringify(value);
+}
+
+/** An action PrairieLearn ran for the instructor; it says what happened. */
+export function AutoApprovedAction({
+  conversationId,
+  reviewId,
+}: {
+  conversationId: string;
+  reviewId: string;
+}) {
+  const trpc = useTRPC();
+  const review = useQuery({
+    ...trpc.courseAgent.getReview.queryOptions({ conversationId, reviewId }),
+    retry: false,
+  });
+  const outcome =
+    review.data?.status === 'decided' && review.data.kind === 'action'
+      ? review.data.result.outcome
+      : undefined;
+  return (
+    <AutoApproved
+      label={run(() => {
+        if (outcome?.status === 'succeeded') return `Auto-approved: ${outcome.summary}`;
+        if (outcome?.status === 'failed') return `Auto-approved, but it failed: ${outcome.message}`;
+        return 'Auto-approved action';
+      })}
+    />
+  );
 }
