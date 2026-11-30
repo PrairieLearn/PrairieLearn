@@ -510,6 +510,13 @@ input.form-check-input:disabled {
   background-color: var(--bs-warning);
 }
 
+/* The rubric editor's totals and Save stay at the bottom of the screen while its rows scroll. */
+.rubric-editor-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+}
+
 /* The rubric editor's table scrolls sideways; keep each row's actions in view. */
 .rubric-actions-cell {
   position: sticky;
