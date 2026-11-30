@@ -361,7 +361,7 @@ describe('question QID sync with real Git and a course subdirectory', () => {
     }
   });
 
-  it('uses full sync to repair an assessment that only referenced the destination QID', async () => {
+  it('recovers an assessment that only referenced the destination QID', async () => {
     const destination = qid === 'test/question' ? 'renamed/nested/question' : 'test/question';
     const original = await fs.readJson(
       path.join(
@@ -397,7 +397,7 @@ describe('question QID sync with real Git and a course subdirectory', () => {
       ),
     );
     const { load, question, course } = await rename('title');
-    expect(load).toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
     assert.equal((await selectQuestionByQid({ course_id: course.id, qid })).id, question.id);
     const after = await captureDatabaseSnapshot();
     assert.isNull(
@@ -411,6 +411,17 @@ describe('question QID sync with real Git and a course subdirectory', () => {
           aq.deleted_at === null,
       ),
     );
+    assert.equal(after.assessments.find(({ id }) => id === missing.id)?.title, original.title);
+    const activeBefore = before.assessmentQuestions.filter(
+      (aq) => aq.question_id === question.id && aq.deleted_at === null,
+    );
+    assert.isNotEmpty(activeBefore);
+    for (const link of activeBefore) {
+      assert.deepEqual(
+        after.assessmentQuestions.find(({ id }) => id === link.id),
+        link,
+      );
+    }
     await syncCourseData(course.path);
     await sync();
     assertSnapshotsMatch(after, await captureDatabaseSnapshot());

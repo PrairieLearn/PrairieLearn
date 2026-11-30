@@ -10,7 +10,7 @@ import { renameQidInAssessment } from '../lib/infoAssessment-edits.js';
 import { selectAssessmentsReferencingQuestions } from '../models/assessment.js';
 import { selectOptionalQuestionByQid } from '../models/question.js';
 import { type AssessmentJsonInput, AssessmentJsonSchema } from '../schemas/infoAssessment.js';
-import { QuestionJsonSchema } from '../schemas/infoQuestion.js';
+import { type QuestionJson, QuestionJsonSchema } from '../schemas/infoQuestion.js';
 
 import { loadInfoFile } from './course-db.js';
 import {
@@ -27,6 +27,7 @@ export async function planQuestionRename({
   oldQid,
   newQid,
   changes,
+  allowAssessmentRecovery,
 }: {
   course: Course;
   oldHash: string;
@@ -34,14 +35,20 @@ export async function planQuestionRename({
   oldQid: string;
   newQid: string;
   changes: ReadonlyMap<string, 'A' | 'D' | 'M'>;
-}): Promise<{ title: string; assessmentPaths: string[] } | null> {
+  allowAssessmentRecovery: boolean;
+}): Promise<{
+  title: string;
+  preferences: QuestionJson['preferences'];
+  assessmentPaths: string[];
+} | null> {
   if (isDraftQid(oldQid) || !isQuestionQidEligibleForSync(newQid)) return null;
   // Full discovery stops at the first info.json, hiding any question below it.
   for (let parent = path.dirname(newQid); parent !== '.'; parent = path.dirname(parent)) {
     if (await fs.pathExists(path.join(course.path, 'questions', parent, 'info.json'))) return null;
   }
   // Assessments with errors may have no active link to either QID.
-  if (await hasErroredAssessmentsReferencingQids(course, new Set([oldQid, newQid]))) return null;
+  const qids = new Set(allowAssessmentRecovery ? [oldQid] : [oldQid, newQid]);
+  if (await hasErroredAssessmentsReferencingQids(course, qids)) return null;
   if ((await selectSharedQuestions(course.id)).some((question) => question.qid === oldQid)) {
     return null;
   }
@@ -166,5 +173,5 @@ export async function planQuestionRename({
     }),
   );
   if (assessmentsValid.some((valid) => !valid)) return null;
-  return { title: parsed.data.title, assessmentPaths };
+  return { title: parsed.data.title, preferences: parsed.data.preferences, assessmentPaths };
 }

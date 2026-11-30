@@ -30,5 +30,5 @@ it('requires a SYNC_VERSION review when full sync rules change', async () => {
   expect(
     hash.digest('hex'),
     'Review SYNC_VERSION in syncFingerprint.ts. If unchanged course files would produce different metadata or diagnostics, bump SYNC_VERSION. After reviewing, update the expected hash below.',
-  ).toBe('5622f86872885413b063fb21da0a27fb06ae90e6b594ce1fb78998dea7d095c8');
+  ).toBe('557c0863fe53394cda773366026a07ce226faae13610326130e5b3f1f92f8b8e');
 });

@@ -19,6 +19,11 @@ import {
 import { syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 import { type AssessmentEdit, planAssessmentEditSync } from '../sync/assessmentEdit.js';
+import {
+  type AvailableQuestion,
+  applyAssessmentRecovery,
+  planAssessmentRecovery,
+} from '../sync/assessmentRecovery.js';
 import * as courseDB from '../sync/course-db.js';
 import { syncAssessmentEdit } from '../sync/fromDisk/assessments.js';
 import * as infofile from '../sync/infofile.js';
@@ -178,6 +183,7 @@ export async function syncCourseFromDisk({
             newHash: endGitHash,
             editedPaths,
             questionAssessmentEdit,
+            allowAssessmentRecovery: expectedRevision !== undefined,
           })
         : null;
 
@@ -190,7 +196,33 @@ export async function syncCourseFromDisk({
           ),
           sharingEnabled: fingerprint?.features['question-sharing'] ?? false,
         }));
-      if (questionChanges !== null && dependentAssessments !== null) {
+      const recovery =
+        questionChanges &&
+        (await planAssessmentRecovery({
+          course,
+          available:
+            expectedRevision !== undefined
+              ? questionChanges.flatMap<AvailableQuestion>((change) => {
+                  if (change.kind === 'create') {
+                    return [{ qid: change.qid, preferences: change.question.preferences }];
+                  }
+                  if (change.kind === 'rename') {
+                    return [
+                      { qid: change.qid, oldQid: change.oldQid, preferences: change.preferences },
+                    ];
+                  }
+                  return [];
+                })
+              : [],
+          sharingEnabled: fingerprint?.features['question-sharing'] ?? false,
+        }));
+      const recoveryCanApply =
+        recovery !== null &&
+        (recovery.assessments.length === 0 ||
+          !questionChanges?.some(
+            (change) => change.kind === 'settings' || change.kind === 'recover',
+          ));
+      if (questionChanges !== null && dependentAssessments !== null && recoveryCanApply) {
         const qids = questionChanges.map((change) => change.qid);
         job.info(`Syncing question changes: ${qids.join(', ') || 'no changes'}`);
         const prepared =
@@ -248,9 +280,13 @@ export async function syncCourseFromDisk({
             await syncAssessmentEdit({ ...assessment, courseId: course.id });
             for (const warning of assessment.assessment.warnings) job.warn(warning);
           }
+          await applyAssessmentRecovery(course.id, recovery);
           if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
           await publishCourseSyncState(course.id, endGitHash, fingerprint);
         });
+        for (const assessment of recovery.assessments) {
+          for (const warning of assessment.assessment.warnings) job.warn(warning);
+        }
         if (prepared) chunks.logChunkChangesToJob(prepared.changes, job);
         if (config.devMode) flushElementCache();
         return {

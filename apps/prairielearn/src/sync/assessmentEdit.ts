@@ -243,6 +243,7 @@ export async function prepareLocalAssessmentStructure({
   sharingEnabled,
   proposedPreferences,
   typeChanged = false,
+  recovering,
 }: {
   course: Course;
   target: NonNullable<Awaited<ReturnType<typeof selectOptionalAssessmentInCourse>>>;
@@ -251,15 +252,19 @@ export async function prepareLocalAssessmentStructure({
   sharingEnabled: boolean;
   proposedPreferences?: ReadonlyMap<string, QuestionJson['preferences']>;
   typeChanged?: boolean;
+  recovering?: {
+    added: ReadonlyMap<string, QuestionJson['preferences']>;
+    removed: ReadonlySet<string>;
+  };
 }) {
   const { assessment: row, course_instance: instance } = target;
   if (
     !row.tid ||
     !instance.short_name ||
-    row.sync_errors ||
+    (row.sync_errors && !recovering) ||
     instance.sync_errors ||
     row.uuid !== data.uuid.toLowerCase() ||
-    (row.type !== data.type && !typeChanged) ||
+    (row.type !== data.type && !typeChanged && !(recovering && row.title === null)) ||
     row.share_source_publicly ||
     instance.share_source_publicly ||
     row.team_work ||
@@ -271,9 +276,12 @@ export async function prepareLocalAssessmentStructure({
   const qids = getQuestionQids(data);
   if (hasExternalDependencies(data, qids)) return null;
 
-  const questions = await selectLiveQuestionsByQids(course.id, [...qids]);
+  if (recovering && [...qids].some((qid) => recovering.removed.has(qid))) return null;
+  const existingQids = [...qids].filter((qid) => !recovering?.added.has(qid));
+  const questions = await selectLiveQuestionsByQids(course.id, existingQids);
+  const newQids = [...qids].filter((qid) => recovering?.added.has(qid));
   if (
-    questions.length !== qids.size ||
+    questions.length !== existingQids.length ||
     questions.some((question) => !question.uuid || question.sync_errors)
   ) {
     return null;
@@ -284,7 +292,10 @@ export async function prepareLocalAssessmentStructure({
     filePath,
     ciid: instance.short_name,
     sharingEnabled,
-    questions: Object.fromEntries(questions.map((question) => [question.qid, question])),
+    questions: Object.fromEntries([
+      ...questions.map((question) => [question.qid, true]),
+      ...newQids.map((qid) => [qid, true]),
+    ]),
   });
   if (!assessment?.data || infofile.hasErrors(assessment)) return null;
 
@@ -292,8 +303,8 @@ export async function prepareLocalAssessmentStructure({
   const assessments = { [tid]: assessment };
   preValidateAssessmentPreferences(
     assessments,
-    Object.fromEntries(
-      questions.map((question) => [
+    Object.fromEntries([
+      ...questions.map((question) => [
         question.qid,
         {
           data: {
@@ -304,7 +315,8 @@ export async function prepareLocalAssessmentStructure({
           },
         },
       ]),
-    ),
+      ...newQids.map((qid) => [qid, { data: { preferences: recovering?.added.get(qid) } }]),
+    ]),
     {},
   );
   await validateAccessControl(target.course_instance.id, assessments);
