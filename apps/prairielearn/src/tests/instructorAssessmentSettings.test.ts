@@ -820,6 +820,24 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
     });
   });
 
+  test('uses full sync when moving the last assessment out of a built-in set', async () => {
+    await withSettingsSync(async () => {
+      const target = await getTarget();
+      await saveSettings(target.id, { set: 'Quiz' });
+      const quiz = (await selectAssessmentSetsForCourse('1')).find(({ name }) => name === 'Quiz')!;
+      assert.isFalse(quiz.implicit);
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+
+      await saveSettings(target.id, { set: 'Practice Quiz' });
+
+      expect(load).toHaveBeenCalledOnce();
+      assert.notInclude(
+        (await selectAssessmentSetsForCourse('1')).map(({ name }) => name),
+        'Quiz',
+      );
+    });
+  });
+
   test('uses full sync when a settings save also renames the assessment', async () => {
     await withSettingsSync(async () => {
       const target = await getTarget();
