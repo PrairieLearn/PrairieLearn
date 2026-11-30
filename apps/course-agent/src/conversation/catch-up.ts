@@ -1,12 +1,14 @@
 import type { UIMessage, UIMessageChunk } from 'ai';
 
 import {
+  type ActionResult,
   type DataAccessResult,
   InputRequestPartSchema,
   NavigationPartSchema,
   type RequestChangesResult,
   type ReviewKind,
   ReviewPartSchema,
+  type ReviewResult,
   ToolCallSchema,
   UserMessageMetadataSchema,
 } from '@prairielearn/course-agent-types';
@@ -41,7 +43,7 @@ export function historyBefore(history: UIMessage[], message: UIMessage | null) {
 }
 
 /** An account of a review result, used in chat history markers and catch-up text. */
-export function summarizeReview(result: RequestChangesResult) {
+function summarizeReview(result: RequestChangesResult) {
   if (result.decision === 'denied') return 'The instructor denied the submitted changes.';
   const approved = 'The instructor approved the submitted changes';
   // The agent offers the page that shows the changes only once they are synced, so say so.
@@ -73,14 +75,14 @@ export function listDatasets(datasets: string[]) {
 }
 
 /** An account of a decision on a data access request, used like `summarizeReview`. */
-export function summarizeDataAccess(result: DataAccessResult) {
+function summarizeDataAccess(result: DataAccessResult) {
   return `The instructor ${result.decision} access to ${listDatasets(result.datasets)}.`;
 }
 
 const NOTHING_READ = 'Nothing was read.';
 
 /** The delivery turn's input for a data access request, from its result alone. */
-export function describeDataAccessResult(result: DataAccessResult) {
+function describeDataAccessResult(result: DataAccessResult) {
   if (result.decision === 'denied') {
     return [
       summarizeDataAccess(result),
@@ -94,11 +96,66 @@ export function describeDataAccessResult(result: DataAccessResult) {
   ].join('\n\n');
 }
 
+/** An account of a decision on an action and what happened when it ran, used like `summarizeReview`. */
+function summarizeAction(result: ActionResult) {
+  if (result.decision === 'denied') {
+    return `The instructor denied the ${result.action} action, so nothing was changed.`;
+  }
+  if (result.outcome?.status === 'succeeded') {
+    return `The instructor approved the ${result.action} action, and it ran: ${result.outcome.summary}`;
+  }
+  return `The instructor approved the ${result.action} action, but it failed, so nothing was changed: ${result.outcome?.message}`;
+}
+
+/** The delivery turn's input for an action request, from its result alone. */
+function describeActionResult(result: ActionResult) {
+  if (result.decision === 'denied') {
+    return [
+      summarizeAction(result),
+      'Do not ask for it again on your own. Ask the instructor what they would like instead, then end your turn.',
+    ].join('\n\n');
+  }
+  if (result.outcome?.status === 'succeeded') {
+    return [summarizeAction(result), 'Tell the instructor what changed, then continue.'].join(
+      '\n\n',
+    );
+  }
+  return [
+    summarizeAction(result),
+    'Tell the instructor why. Do not ask again unless the reason can be fixed and the instructor wants you to.',
+  ].join('\n\n');
+}
+
+/** An account of any review's result, used in chat history markers. */
+export function summarizeResult(result: ReviewResult) {
+  switch (result.kind) {
+    case 'changes':
+      return summarizeReview(result);
+    case 'data_access':
+      return summarizeDataAccess(result);
+    case 'action':
+      return summarizeAction(result);
+  }
+}
+
+/** The delivery turn's input for any review's result. */
+export function describeResult(result: ReviewResult, source: 'github' | 'local') {
+  switch (result.kind) {
+    case 'changes':
+      return describeReviewResult(result, source);
+    case 'data_access':
+      return describeDataAccessResult(result);
+    case 'action':
+      return describeActionResult(result);
+  }
+}
+
 const DENIAL_NOT_SAVED = 'Nothing was saved; your edits remain private to this conversation.';
 const DENIED_BY_MESSAGE: Record<ReviewKind, string> = {
   changes: 'The instructor denied the submitted changes by sending this message.',
   data_access:
     'The instructor denied your request for access to course data by sending this message.',
+  action: 'The instructor denied your requested action by sending this message.',
 };
 
 /**
@@ -111,6 +168,14 @@ export function describeDenialMessage(text: string, kind: ReviewKind) {
       DENIED_BY_MESSAGE.data_access,
       NOTHING_READ,
       'Respond to their message. Ask for the data again only if their message asks for it.',
+      `Their message:\n\n${text}`,
+    ].join('\n\n');
+  }
+  if (kind === 'action') {
+    return [
+      DENIED_BY_MESSAGE.action,
+      'Nothing was changed.',
+      'Respond to their message. Ask for the action again only if their message asks for it.',
       `Their message:\n\n${text}`,
     ].join('\n\n');
   }
@@ -239,6 +304,7 @@ function describePart(part: UIMessage['parts'][number]) {
       if (review?.kind === 'data_access' && !review.autoApproved) {
         return '[Asked the instructor for access to course data.]';
       }
+      if (review?.kind === 'action') return '[Asked PrairieLearn to run a course action.]';
       return '';
     }
     case 'data-input-request':
@@ -276,8 +342,9 @@ function splitTurns(history: UIMessage[]) {
       if (part.type === 'data-denial') {
         // The marker follows the user message it describes, so it precedes it in catch-up.
         const denial = ReviewPartSchema.safeParse(part.data).data;
-        if (denial)
-          {turns.at(-1)?.entries.unshift(`PrairieLearn: ${DENIED_BY_MESSAGE[denial.kind]}`);}
+        if (denial) {
+          turns.at(-1)?.entries.unshift(`PrairieLearn: ${DENIED_BY_MESSAGE[denial.kind]}`);
+        }
         continue;
       }
       const text = describePart(part);

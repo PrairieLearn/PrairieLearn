@@ -1,7 +1,12 @@
 import type { UIMessageChunk } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 
-import { CodexAppServerClient, type CourseDataRequest, type ToolReply } from './codex.js';
+import {
+  CodexAppServerClient,
+  type CourseActionRequest,
+  type CourseDataRequest,
+  type ToolReply,
+} from './codex.js';
 import type { CourseSandbox } from './sandbox.js';
 import { SandboxTurn } from './turn.js';
 
@@ -9,6 +14,16 @@ import { SandboxTurn } from './turn.js';
 function runner({
   loseAcceptance = false,
   history = [] as unknown[],
+  courseActions = {
+    listCourseActions: async (): Promise<ToolReply> => ({
+      success: false,
+      text: 'Not used in this test',
+    }),
+    requestCourseAction: async (_request: CourseActionRequest): Promise<ToolReply> => ({
+      success: false,
+      text: 'Not used in this test',
+    }),
+  },
   courseData = {
     listCourseDatasets: async (): Promise<ToolReply> => ({
       success: false,
@@ -67,16 +82,23 @@ function runner({
     fetch: vi.fn(async () => ({ status: 101, webSocket: socket })),
     stopProcesses: vi.fn(async () => {}),
   } as unknown as DurableObjectStub<CourseSandbox>;
-  const native = new CodexAppServerClient(sandbox, courseData, async (target) => {
-    if (target.page !== 'assessment.settings') throw new Error(`No page named "${target.page}".`);
-    const { assessment } = target.params;
-    if (assessment !== 'hw1') throw new Error(`No assessment named "${assessment}".`);
-    return {
-      url: '/pl/course_instance/1/instructor/assessment/2/settings',
-      label: 'Settings',
-      subtitle: 'Assessment · Fa25 / hw1',
-    };
-  });
+  const native = new CodexAppServerClient(
+    sandbox,
+    courseData,
+    async (target) => {
+      if (target.page !== 'assessment.settings') {
+        throw new Error(`No page named "${target.page}".`);
+      }
+      const { assessment } = target.params;
+      if (assessment !== 'hw1') throw new Error(`No assessment named "${assessment}".`);
+      return {
+        url: '/pl/course_instance/1/instructor/assessment/2/settings',
+        label: 'Settings',
+        subtitle: 'Assessment · Fa25 / hw1',
+      };
+    },
+    courseActions,
+  );
   return { sandbox, native, commands, emit, disconnect: () => socket.close() };
 }
 
@@ -336,6 +358,8 @@ describe('course agent turns', () => {
         { name: 'list_course_datasets' },
         { name: 'request_data_access' },
         { name: 'get_course_data' },
+        { name: 'list_course_actions' },
+        { name: 'request_course_action' },
         { name: 'offer_page' },
         { name: 'offer_reload' },
       ],
@@ -484,6 +508,8 @@ describe('course agent turns', () => {
           { name: 'list_course_datasets' },
           { name: 'request_data_access' },
           { name: 'get_course_data' },
+          { name: 'list_course_actions' },
+          { name: 'request_course_action' },
           {
             name: 'offer_page',
             inputSchema: {

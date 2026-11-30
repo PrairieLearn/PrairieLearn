@@ -2,6 +2,7 @@ import type { UIMessage } from 'ai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import {
+  type ActionResult,
   type ConversationState,
   type RequestChangesResult,
   type UsageDecision,
@@ -675,6 +676,52 @@ it('returns a refused access request to the agent without a card', async () => {
   });
   expect(conversation.state.reviewId).toBeNull();
   expect(emit.mock.calls.some(([chunk]) => chunk.type === 'data-review')).toBe(false);
+});
+
+it('replies with an auto-approved action outcome, and delivers an asked-for one in a later turn', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  const request = { action: 'students_invite', input: { uids: ['a@example.com'] } };
+  const outcome = (decision: 'approved' | 'denied'): ActionResult => ({
+    kind: 'action',
+    ...request,
+    decision,
+    ...(decision === 'approved'
+      ? { outcome: { status: 'succeeded', summary: 'Invited 1 student.' } }
+      : {}),
+  });
+  let autoApprove = true;
+  // Under auto-approve, PrairieLearn runs the action and posts its outcome before answering.
+  const { conversation, finish } = await dataConversation(async () => {
+    if (!autoApprove) return Response.json({ approved: false });
+    conversation.recordReviewResult(conversation.state.reviewId!, outcome('approved'));
+    return Response.json({ approved: true });
+  });
+  const requestAction = () => conversation['requestCourseAction'](request);
+
+  expect(await requestAction()).toEqual({
+    success: true,
+    text: 'The action ran: Invited 1 student.',
+  });
+  expect(conversation.state.reviewId).toBeNull();
+  expect(
+    emit.mock.calls.map(([chunk]) => chunk).find((c) => c.type === 'data-review'),
+  ).toMatchObject({ data: { kind: 'action', autoApproved: true } });
+
+  autoApprove = false;
+  expect(await requestAction()).toMatchObject({
+    success: true,
+    text: expect.stringContaining('End your turn'),
+  });
+  const reviewId = conversation.state.reviewId!;
+  expect(conversation.getReview(reviewId)).toEqual({ id: reviewId, kind: 'action', ...request });
+  await finish();
+  expect(conversation.recordReviewResult(reviewId, outcome('denied'))).toBe(true);
+  await conversation.deliverWaitingResult();
+  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.text).toContain(
+    'The instructor denied the students_invite action, so nothing was changed.',
+  );
 });
 
 it('saves a review result while limited and delivers it once Resume clears the limit', async () => {

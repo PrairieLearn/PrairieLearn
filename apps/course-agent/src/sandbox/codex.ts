@@ -54,12 +54,18 @@ const ItemEvent = z.object({
   item: z.looseObject({ id: z.string(), type: z.string() }),
 });
 /**
- * `request_changes` and `request_data_access` show as a review, and an offered page or reload as
- * its own part; only a failed call needs a tool entry.
+ * `request_changes`, `request_data_access`, and `request_course_action` show as a review, and an
+ * offered page or reload as its own part; only a failed call needs a tool entry.
  */
 const CardToolItem = z.object({
   type: z.literal('dynamicToolCall'),
-  tool: z.enum(['request_changes', 'request_data_access', 'offer_page', 'offer_reload']),
+  tool: z.enum([
+    'request_changes',
+    'request_data_access',
+    'request_course_action',
+    'offer_page',
+    'offer_reload',
+  ]),
   success: z.boolean().nullable(),
 });
 /** A dynamic tool call from Codex; each tool validates its own arguments. */
@@ -82,6 +88,21 @@ const RequestDataAccessArguments = z.strictObject({
     'Every dataset the request needs, from list_course_datasets.',
   ),
 });
+
+const ListCourseActionsArguments = z.strictObject({});
+const CourseActionArguments = z.strictObject({
+  action: z.string().min(1).max(100).describe('Action to ask for, from list_course_actions.'),
+  input: z
+    .record(z.string(), z.unknown())
+    .describe("The action's input, as list_course_actions describes it."),
+});
+export type CourseActionRequest = z.infer<typeof CourseActionArguments>;
+
+/** Serves the course action tools; replies go to the model. */
+export interface CourseActionTools {
+  listCourseActions(): Promise<ToolReply>;
+  requestCourseAction(request: CourseActionRequest): Promise<ToolReply>;
+}
 
 /** Serves the course data tools; replies go to the model. */
 export interface CourseDataTools {
@@ -159,6 +180,7 @@ export class CodexAppServerClient {
     private courseData: CourseDataTools,
     /** Resolves a navigation target to the part the chat shows, failing with a message for the agent. */
     private resolveNavigation: (target: NavigationTarget) => Promise<NavigationPart>,
+    private courseActions: CourseActionTools,
   ) {}
 
   beginTurn(messageId: string, onReview?: (call: DynamicToolCallParams) => Promise<ToolReply>) {
@@ -307,6 +329,16 @@ export class CodexAppServerClient {
         if (!request.success) return invalidArguments(request.error);
         return await replyWithError(() => this.courseData.getCourseData(request.data));
       }
+      case listCourseActionsTool.name: {
+        const request = ListCourseActionsArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() => this.courseActions.listCourseActions());
+      }
+      case requestCourseActionTool.name: {
+        const request = CourseActionArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() => this.courseActions.requestCourseAction(request.data));
+      }
       case requestChangesTool.name: {
         // The tool is offered only when reviews are handled, so this call is a protocol error.
         if (!this.onReview) throw new Error('Review handling is not configured');
@@ -410,6 +442,8 @@ export class CodexAppServerClient {
               listCourseDatasetsTool,
               requestDataAccessTool,
               courseDataTool,
+              listCourseActionsTool,
+              requestCourseActionTool,
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
             ],
@@ -627,6 +661,22 @@ const requestDataAccessTool = {
   description:
     'Ask for access to course datasets before reading them with get_course_data. Call it once with every dataset the request needs, after saying in your message what you will do with the data. The instructor may have to approve it: the reply says whether access was approved for the rest of this turn or whether they were asked, in which case end your turn and their decision arrives in a later message.',
   inputSchema: toolInputSchema(RequestDataAccessArguments),
+} satisfies DynamicToolSpec;
+
+const listCourseActionsTool = {
+  type: 'function',
+  name: 'list_course_actions',
+  description:
+    'List the actions request_course_action can ask for, which change things in PrairieLearn that course files do not hold, such as inviting students or changing a score. Each entry says what the action does and what input it takes. Listing them needs no approval.',
+  inputSchema: toolInputSchema(ListCourseActionsArguments),
+} satisfies DynamicToolSpec;
+
+const requestCourseActionTool = {
+  type: 'function',
+  name: 'request_course_action',
+  description:
+    'Ask PrairieLearn to run one action from list_course_actions as the instructor. First say in your message what you are about to change. The instructor may have to approve it: the reply says what happened if it ran, or that they were asked, in which case end your turn and the outcome arrives in a later message. Never say a change happened unless a reply says so.',
+  inputSchema: toolInputSchema(CourseActionArguments),
 } satisfies DynamicToolSpec;
 
 const requestChangesTool = {
