@@ -987,13 +987,23 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         : {}),
     };
     const startedAt = Date.now();
-    const log = (event: string, fields: Record<string, unknown> = {}) =>
+    // Earlier lines of a turn can be lost while the sandbox keeps this Durable Object busy, so the
+    // first reply's line repeats every earlier milestone and its numeric fields.
+    const milestones: Record<string, number> = {};
+    const log = (event: string, fields: Record<string, unknown> = {}) => {
+      const elapsedMs = Date.now() - startedAt;
       logEvent(event, {
         conversationId: this.name,
         sandboxId: this.record.sandboxId,
-        elapsedMs: Date.now() - startedAt,
+        elapsedMs,
         ...fields,
+        ...(event === 'turn_first_delta' ? { milestones } : {}),
       });
+      milestones[event] = elapsedMs;
+      for (const [key, value] of Object.entries(fields)) {
+        if (typeof value === 'number') milestones[`${event}.${key}`] = value;
+      }
+    };
     this.setRecord({
       ...this.record,
       // A user message acknowledges an earlier loss unless this message found it.
