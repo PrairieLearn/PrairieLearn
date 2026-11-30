@@ -136,6 +136,8 @@ Most of these prerequisites can be installed using the package manager of your O
   make e2e-deps
   ```
 
+  Local S3 storage uses Flydrive's filesystem driver and is stored under `.local/flydrive`. Production uses the configured S3 buckets.
+
   The above command installs everything. Alternatively, you can run each step individually:
 
   ```sh

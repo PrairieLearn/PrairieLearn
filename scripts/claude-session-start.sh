@@ -53,9 +53,6 @@ time timeout 120 pnpm install || setup_succeeded=false
 # Start the support services.
 make start-postgres
 make start-redis
-# Starting s3rver in the session startup hook causes issues, so we wait to start it until
-# `make dev` is run.
-
 # Playwright blocks downloads from within a remote Claude Code environment,
 # so we need to symlink the already-installed version to the expected location.
 PW_BROWSERS_JSON="$CLAUDE_PROJECT_DIR/node_modules/playwright-core/browsers.json"

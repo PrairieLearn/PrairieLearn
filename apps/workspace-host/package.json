@@ -31,6 +31,7 @@
     "debug": "^4.4.3",
     "dockerode": "^5.0.1",
     "express": "^4.22.3 <5",
+    "flydrive": "^2.2.0",
     "express-async-handler": "^1.2.0",
     "ioredis": "^6.0.0",
     "minimist": "^1.2.8",

@@ -34,6 +34,7 @@ import { config, loadConfig } from './lib/config.js';
 import { parseDockerLogs } from './lib/docker.js';
 import { APP_ROOT_PATH, REPOSITORY_ROOT_PATH } from './lib/paths.js';
 import * as socketServer from './lib/socket-server.js';
+import { makeLocalStorageDisk } from './lib/storage-disk.js';
 
 interface WorkspaceServerSettings {
   instance_id?: string;
@@ -1260,6 +1261,11 @@ async function flushLogsToS3(container: Docker.Container) {
     CourseId: courseId,
     InstitutionId: institutionId,
   };
+
+  if (!config.runningInEc2) {
+    await makeLocalStorageDisk(config.workspaceLogsS3Bucket).put(key, parsedLogs);
+    return;
+  }
 
   const s3 = new S3(makeS3ClientConfig({ maxAttempts: 3 }));
   await new Upload({

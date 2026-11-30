@@ -5,8 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import * as path from 'path';
 import * as util from 'util';
 
-import { S3, S3ServiceException } from '@aws-sdk/client-s3';
-import { Upload } from '@aws-sdk/lib-storage';
+import { S3ServiceException } from '@aws-sdk/client-s3';
 import * as async from 'async';
 import fs from 'fs-extra';
 import * as tar from 'tar';
@@ -22,7 +21,7 @@ import { getCourseCommitHash, getLockNameForCoursePath } from '../models/course.
 import * as courseDB from '../sync/course-db.js';
 import { type CourseData } from '../sync/course-db.js';
 
-import { downloadFromS3, makeS3ClientConfig } from './aws.js';
+import { downloadFromS3, uploadStreamToS3 } from './aws.js';
 import { chalk } from './chalk.js';
 import { config } from './config.js';
 import {
@@ -783,7 +782,6 @@ async function createAndUploadChunks(
   // upload, we'd face a denial of service if someone changed a sufficient number
   // of chunks in a single commit because we'd be rapidly hammering the EC2 IMDS
   // with requests for credentials and would likely get rate limited.
-  const s3 = new S3(makeS3ClientConfig());
 
   await async.eachLimit(chunksToGenerate, config.chunksMaxParallelUpload, async (chunk) => {
     const chunkDirectory = coursePathForChunk(coursePath, chunk);
@@ -815,15 +813,12 @@ async function createAndUploadChunks(
         callback(null, data);
       },
     });
-    const upload = new Upload({
-      client: s3,
-      params: {
-        Bucket: config.chunksS3Bucket,
-        Key: s3KeyForChunk(courseId, chunkUuid),
-        Body: body,
-      },
-    });
-    await Promise.all([pipeline(tarball, body), upload.done()]);
+    const upload = uploadStreamToS3(
+      config.chunksS3Bucket,
+      s3KeyForChunk(courseId, chunkUuid),
+      body,
+    );
+    await Promise.all([pipeline(tarball, body), upload]);
 
     generatedChunks.push({ ...chunk, uuid: chunkUuid, sizeCompressed, sizeUncompressed });
   });
