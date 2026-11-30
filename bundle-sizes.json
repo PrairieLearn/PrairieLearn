@@ -2350,9 +2350,9 @@
     "brotli": 394477
   },
   "scripts/esm-bundles/hydrated-components/InstructorStudentDetail.ts": {
-    "raw": 1813744,
-    "gzip": 511195,
-    "brotli": 417453
+    "raw": 1813766,
+    "gzip": 511207,
+    "brotli": 417465
   },
   "scripts/esm-bundles/hydrated-components/InstanceQuestionGradingPanel.ts": {
     "raw": 901122,
