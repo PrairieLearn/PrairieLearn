@@ -1120,7 +1120,7 @@ export function RubricSettings({
                     <td style={{ width: '1px' }}>Description</td>
                     <td>Detailed explanation</td>
                     <td>Grader note</td>
-                    <td style={{ width: '1px' }}>
+                    <td className="text-nowrap" style={{ width: '1px' }}>
                       Always show
                       <InfoButton
                         label="More information about showing items to students"
@@ -1499,7 +1499,7 @@ function RubricRowTextarea({
        */
       value={value}
       maxLength={10000}
-      style={{ minWidth: '12rem' }}
+      style={{ minWidth: '9rem' }}
       aria-label={label}
       disabled={disabled}
       onFocus={() => setIsFocused(true)}
