@@ -2850,6 +2850,10 @@ async function close() {
   // Let print workers finish cleanup before closing the renderer they use.
   await settleShutdownTasks([waitForPrintExportWorkers()]);
   await settleShutdownTasks([closePrintRenderer()]);
+  if (isEnterprise()) {
+    const { closeAiGradingRenderer } = await import('./ee/lib/ai-grading/ai-grading-renderer.js');
+    await settleShutdownTasks([closeAiGradingRenderer()]);
+  }
 
   await settleShutdownTasks([
     serverJobProgressSocket.close(),

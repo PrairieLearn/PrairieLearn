@@ -6,6 +6,7 @@ import sharp from 'sharp';
 
 import { prepareCanvasHtmlForAiGrading } from '../../ee/lib/ai-grading/ai-grading-canvases.js';
 import type { QuestionImageContext } from '../../ee/lib/ai-grading/ai-grading-images.js';
+import { closeAiGradingRenderer } from '../../ee/lib/ai-grading/ai-grading-renderer.js';
 import { prepareQuestionPrompt } from '../../ee/lib/ai-grading/ai-grading-util.js';
 import { makeAssessmentInstance } from '../../lib/assessment.js';
 import {
@@ -16,7 +17,6 @@ import {
   nodeModulesAssetPath,
 } from '../../lib/assets.js';
 import { config } from '../../lib/config.js';
-import { closePrintRenderer } from '../../lib/printing/index.js';
 import { selectAssessmentByTid } from '../../models/assessment.js';
 import { getConfiguredUser } from '../utils/auth.js';
 
@@ -32,7 +32,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await closePrintRenderer();
+  await closeAiGradingRenderer();
   await close();
 });
 

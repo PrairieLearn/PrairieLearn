@@ -8,10 +8,10 @@ import { compiledScriptTag, nodeModulesAssetPath } from '../../../lib/assets.js'
 import { serializePrintDocument } from '../../../lib/client/printing/print-document.js';
 import { initializeQuestionRendering } from '../../../lib/client/question-rendering.js';
 import { config } from '../../../lib/config.js';
-import { getPrintRenderer } from '../../../lib/printing/index.js';
 import type { PrintAssetScope } from '../../../lib/printing/print-asset-access.js';
 
 import { stripHtmlForAiGrading } from './ai-grading-render.js';
+import { renderForAiGrading } from './ai-grading-renderer.js';
 
 // https://mimesniff.spec.whatwg.org/#javascript-mime-type
 const JAVASCRIPT_MIME_TYPES = new Set([
@@ -77,7 +77,7 @@ export async function prepareCanvasHtmlForAiGrading({
       </body>
     </html>
   `.toString();
-  const preparedHtml = await getPrintRenderer().render(
+  const preparedHtml = await renderForAiGrading(
     {
       url: new URL(
         `${urlPrefix}/ai-grading-canvas`,
