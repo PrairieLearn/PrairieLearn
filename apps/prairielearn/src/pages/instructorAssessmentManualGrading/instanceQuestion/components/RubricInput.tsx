@@ -36,7 +36,6 @@ export function RubricInput({
   rubricData,
   selectedRubricItemIds,
   showAdjustment,
-  showEditRubricButton,
   usePercentage,
 }: {
   adjustmentInputRef: RefObject<HTMLInputElement | null>;
@@ -55,37 +54,22 @@ export function RubricInput({
   rubricData: GradingPanelRubricData;
   selectedRubricItemIds: Set<string>;
   showAdjustment: boolean;
-  showEditRubricButton: boolean;
   usePercentage: boolean;
 }) {
   return (
     <>
-      <div className="d-flex align-items-center justify-content-between mb-1">
-        <div className="d-flex align-items-center gap-2 text-secondary ps-1">
-          {aiSelectedRubricItemIds && (
-            <>
-              <span title="AI grading">
-                <i className="bi bi-stars" aria-hidden="true" />
-                <span className="visually-hidden">AI grading</span>
-              </span>
-              <span title="Human grading">
-                <i className="bi bi-person-fill" aria-hidden="true" />
-                <span className="visually-hidden">Human grading</span>
-              </span>
-            </>
-          )}
+      {aiSelectedRubricItemIds && (
+        <div className="d-flex align-items-center gap-2 text-secondary ps-1 mb-1">
+          <span title="AI grading">
+            <i className="bi bi-stars" aria-hidden="true" />
+            <span className="visually-hidden">AI grading</span>
+          </span>
+          <span title="Human grading">
+            <i className="bi bi-person-fill" aria-hidden="true" />
+            <span className="visually-hidden">Human grading</span>
+          </span>
         </div>
-        {!disabled && showEditRubricButton && (
-          <button
-            type="button"
-            className="btn btn-sm btn-link p-0 text-decoration-none"
-            onClick={openRubricEditor}
-          >
-            <i className="bi bi-pencil me-1" aria-hidden="true" />
-            Edit rubric
-          </button>
-        )}
-      </div>
+      )}
 
       <RubricTree
         nodes={buildRubricTree(rubricData.items, {

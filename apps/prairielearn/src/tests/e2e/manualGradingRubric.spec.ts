@@ -25,7 +25,7 @@ async function addRubricItem(page: Page, rubricTable: Locator): Promise<Locator>
   await expect(async () => {
     if ((await rubricRows.count()) === previousRowCount + 1) return;
 
-    await page.getByRole('button', { name: 'Add item' }).click();
+    await page.getByRole('button', { name: 'Add item', exact: true }).click();
     await expect(rubricRows).toHaveCount(previousRowCount + 1, { timeout: 2000 });
   }).toPass({ timeout: 10000 });
 
