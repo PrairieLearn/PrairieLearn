@@ -1,7 +1,10 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
-import { CreateConversationInput } from '@prairielearn/course-agent-types';
+import {
+  CreateConversationInput,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+} from '@prairielearn/course-agent-types';
 import { run } from '@prairielearn/run';
 import { IdSchema } from '@prairielearn/zod';
 
@@ -124,7 +127,20 @@ export const courseAgentRouter = t.router({
 
   // Record only conversations whose Cloudflare startup succeeded.
   create: courseAgentProcedure
-    .input(z.object({ text: z.string().trim().min(1).max(20_000) }))
+    .input(
+      z
+        .object({
+          text: z.string().trim().max(20_000),
+          /** Names the conversation until the agent titles it, when the first message is only files. */
+          filenames: z
+            .array(z.string().trim().min(1).max(255))
+            .max(MAX_ATTACHMENTS_PER_MESSAGE)
+            .default([]),
+        })
+        .refine(({ text, filenames }) => text.length > 0 || filenames.length > 0, {
+          message: 'A message needs text or an attachment.',
+        }),
+    )
     .mutation(async ({ ctx, input }) => {
       const agentConversationId = await run(async () => {
         if (config.devMode && !config.fileEditorUseGit) {
@@ -160,7 +176,7 @@ export const courseAgentRouter = t.router({
         course_id: ctx.course.id,
         user_id: ctx.locals.authn_user.id,
         agent_conversation_id: agentConversationId,
-        title: formatCourseAgentConversationTitle(input.text),
+        title: formatCourseAgentConversationTitle(input.text || input.filenames.join(', ')),
       });
       return StaffCourseAgentConversationSchema.parse(conversation);
     }),

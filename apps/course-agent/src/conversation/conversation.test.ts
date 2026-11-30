@@ -12,6 +12,7 @@ import {
 import { SandboxTurn } from '../sandbox/turn.js';
 
 import { Conversation, CourseContextSchema, type MeteringState } from './conversation.js';
+import type * as TitleModule from './title.js';
 
 const sdk = vi.hoisted(() => ({
   finishTurn: () => {},
@@ -77,7 +78,10 @@ vi.mock('@cloudflare/ai-chat', () => ({
 vi.mock('../monitoring.js', () => ({ logEvent: vi.fn(), reportError: vi.fn() }));
 
 // Title generation calls the provider directly; model requests here are the agent's own.
-vi.mock('./title.js', () => ({ generateTitle: vi.fn(async () => null) }));
+vi.mock('./title.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof TitleModule>()),
+  generateTitle: vi.fn(async () => null),
+}));
 const { reportError } = await import('../monitoring.js');
 const { generateTitle } = await import('./title.js');
 vi.mock('../sandbox/turn.js', () => ({
@@ -464,7 +468,7 @@ it('refuses messages while limited, and Resume after the reset sends them', asyn
   expect(input.text).toBe('Edit this question\n\nUse SI units');
   expect(input.catchUp).toBeUndefined();
   expect(generateTitle).toHaveBeenCalledWith(
-    expect.objectContaining({ message: 'Edit this question' }),
+    expect.objectContaining({ message: 'Edit this question\n\nUse SI units' }),
   );
 });
 

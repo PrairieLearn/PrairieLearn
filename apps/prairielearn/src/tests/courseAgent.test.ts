@@ -366,6 +366,35 @@ describe('Course agent access and conversation privacy', () => {
     expect(stored!.agent_conversation_id).toBe(serviceConversationId);
   });
 
+  test('starts a conversation with only attachments, named by their files', async () => {
+    await updateCourseColumn({
+      courseId: '1',
+      columnName: 'repository',
+      value: 'git@github.com:PrairieLearn/test-course.git',
+      authnUserId: owner.id,
+    });
+    await updateCourseColumn({
+      courseId: '1',
+      columnName: 'branch',
+      value: 'pilot-edits',
+      authnUserId: owner.id,
+    });
+    await withConfig({ fileEditorUseGit: true }, () =>
+      withUser(owner, async () => {
+        const client = createClient(owner);
+        const conversation = await client.courseAgent.create.mutate({
+          text: ' ',
+          filenames: ['Midterm 1.pdf', 'Answer key.pdf'],
+        });
+        expect(conversation.title).toBe('Midterm 1.pdf, Answer key.pdf');
+        await expect(
+          client.courseAgent.create.mutate({ text: ' ', filenames: [] }),
+        ).rejects.toMatchObject({ data: { code: 'BAD_REQUEST' } });
+      }),
+    );
+    expect(serviceRequests).toHaveLength(1);
+  });
+
   test('rejects unbound creation before calling the service or recording a conversation', async () => {
     await updateCourseColumn({
       courseId: '1',

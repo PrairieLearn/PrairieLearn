@@ -1,10 +1,14 @@
+import type { UIMessage } from 'ai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { attachmentUrl } from '@prairielearn/course-agent-types';
 
 import {
   MAX_TITLE_INPUT_LENGTH,
   MAX_TITLE_LENGTH,
   generateTitle,
   normalizeTitle,
+  titleSource,
 } from './title.js';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -38,5 +42,28 @@ describe('normalizeTitle', () => {
     const title = normalizeTitle(`${'a'.repeat(MAX_TITLE_LENGTH - 4)}📚📚📚📚📚`);
     expect(title).toBe(`${'a'.repeat(MAX_TITLE_LENGTH - 4)}📚...`);
     expect([...title]).toHaveLength(MAX_TITLE_LENGTH);
+  });
+});
+
+describe('titleSource', () => {
+  const exam = {
+    type: 'file',
+    mediaType: 'application/pdf',
+    filename: 'Midterm 1.pdf',
+    url: attachmentUrl('11111111-1111-4111-8111-111111111111'),
+  } as const;
+
+  it('waits for typed text, then names the files sent before it', () => {
+    const history: UIMessage[] = [
+      { id: 'u1', role: 'user', parts: [exam] },
+      { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'What should I do with it?' }] },
+    ];
+    expect(titleSource(history)).toBeNull();
+    expect(
+      titleSource([
+        ...history,
+        { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'Convert it to an exam' }] },
+      ]),
+    ).toBe('Convert it to an exam\n\nAttached files: Midterm 1.pdf');
   });
 });
