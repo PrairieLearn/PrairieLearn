@@ -43,7 +43,11 @@ WHERE
   AND NOT ($uuid = ANY (uss.discarded_uuids))
 ON CONFLICT (instance_question_id, user_id) DO UPDATE
 SET
-  updated_at = CURRENT_TIMESTAMP,
+  -- Captures in the same transaction must still have distinct revisions.
+  updated_at = GREATEST(
+    CURRENT_TIMESTAMP,
+    unsaved_submissions.updated_at + INTERVAL '1 microsecond'
+  ),
   variant_id = EXCLUDED.variant_id,
   credit = EXCLUDED.credit,
   raw_submitted_answer = EXCLUDED.raw_submitted_answer,
@@ -154,7 +158,14 @@ SELECT
 
 -- BLOCK select_optional_unsaved_submission
 SELECT
-  us.*
+  us.*,
+  us.id::text || ':' || (
+    EXTRACT(
+      EPOCH
+      FROM
+        us.updated_at
+    ) * 1000000
+  )::bigint::text AS revision
 FROM
   unsaved_submissions AS us
 WHERE
@@ -162,9 +173,16 @@ WHERE
   AND us.user_id = $user_id
   AND us.variant_id = $variant_id;
 
--- BLOCK select_optional_unsaved_submission_updated_at
+-- BLOCK select_optional_unsaved_submission_metadata
 SELECT
-  updated_at
+  updated_at,
+  id::text || ':' || (
+    EXTRACT(
+      EPOCH
+      FROM
+        updated_at
+    ) * 1000000
+  )::bigint::text AS revision
 FROM
   unsaved_submissions
 WHERE

@@ -24,6 +24,7 @@ import {
   deleteUnsavedSubmissions,
   lockUnsavedSubmissionState,
   selectOptionalUnsavedSubmission,
+  selectOptionalUnsavedSubmissionMetadata,
   selectUnsavedSubmissionGeneration,
   upsertUnsavedSubmission,
 } from '../../models/unsaved-submission.js';
@@ -129,7 +130,7 @@ const recoveryProcedure = t.procedure
 // Student ownership is checked by the instance-question permission middleware.
 // oxlint-disable-next-line @prairielearn/require-trpc-permission-middleware
 const restore = recoveryProcedure
-  .input(z.object({ variant_id: IdSchema }))
+  .input(z.object({ variant_id: IdSchema, revision: z.string() }))
   .mutation(async ({ input, ctx }) => {
     const { broken } = await runInTransactionAsync(async () => {
       // Keep captures, saves, and discards from changing the draft during restoration.
@@ -147,6 +148,12 @@ const restore = recoveryProcedure
         throw new TRPCError({
           code: 'NOT_FOUND',
           message: 'Unsaved submission is no longer available',
+        });
+      }
+      if (draft.revision !== input.revision) {
+        throw new TRPCError({
+          code: 'CONFLICT',
+          message: 'Your unsaved work has changed. Reload the page to review the latest draft.',
         });
       }
       const variant = await selectAndAuthzVariant({
@@ -189,12 +196,32 @@ const restore = recoveryProcedure
   });
 
 // oxlint-disable-next-line @prairielearn/require-trpc-permission-middleware
-const dismiss = recoveryProcedure.mutation(async ({ ctx }) => {
-  await deleteUnsavedSubmissions({
-    instance_question_id: ctx.instance_question.id,
-    user_id: ctx.user.id,
+const dismiss = recoveryProcedure
+  .input(z.object({ variant_id: IdSchema, revision: z.string() }))
+  .mutation(async ({ input, ctx }) => {
+    await runInTransactionAsync(async () => {
+      const draftContext = {
+        instance_question_id: ctx.instance_question.id,
+        user_id: ctx.user.id,
+        variant_id: input.variant_id,
+      };
+      await lockUnsavedSubmissionState(draftContext);
+      const draft = await selectOptionalUnsavedSubmissionMetadata(draftContext);
+      if (!draft) {
+        throw new TRPCError({
+          code: 'NOT_FOUND',
+          message: 'Unsaved submission is no longer available',
+        });
+      }
+      if (draft.revision !== input.revision) {
+        throw new TRPCError({
+          code: 'CONFLICT',
+          message: 'Your unsaved work has changed. Reload the page to review the latest draft.',
+        });
+      }
+      await deleteUnsavedSubmissions(draftContext);
+    });
   });
-});
 
 // Student ownership is checked by the instance-question permission middleware.
 // oxlint-disable-next-line @prairielearn/require-trpc-permission-middleware

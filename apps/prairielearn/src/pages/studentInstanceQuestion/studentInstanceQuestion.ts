@@ -32,7 +32,7 @@ import { logPageView } from '../../middlewares/logPageView.js';
 import { selectEnabledToolsForInstanceQuestion } from '../../models/assessment.js';
 import {
   hasUnsavedSubmission,
-  selectOptionalUnsavedSubmissionUpdatedAt,
+  selectOptionalUnsavedSubmissionMetadata,
 } from '../../models/unsaved-submission.js';
 import { selectUserById } from '../../models/user.js';
 import { selectAndAuthzVariant, selectVariantsByInstanceQuestion } from '../../models/variant.js';
@@ -388,12 +388,12 @@ router.get(
           user_id: res.locals.user.id,
           variant_id: renderState.variant.id,
         };
-        const updatedAt = recoveryEnabled
-          ? await selectOptionalUnsavedSubmissionUpdatedAt(draftContext)
+        const draft = recoveryEnabled
+          ? await selectOptionalUnsavedSubmissionMetadata(draftContext)
           : null;
         if (collectionEnabled) {
           const hasDraft = recoveryEnabled
-            ? updatedAt !== null
+            ? draft !== null
             : await hasUnsavedSubmission(draftContext);
           getCounter(metrics.getMeter('prairielearn'), 'unsaved_submissions.page_loads').add(1, {
             has_draft: hasDraft,
@@ -411,11 +411,12 @@ router.get(
           ),
         };
         if (collectionEnabled) unsavedSubmissionConfig = clientOptions;
-        if (updatedAt !== null) {
+        if (draft !== null) {
           unsavedSubmissionRecovery = {
             clientOptions,
             variantId: renderState.variant.id,
-            savedAtText: formatDate(updatedAt, res.locals.course_instance.display_timezone),
+            revision: draft.revision,
+            savedAtText: formatDate(draft.updated_at, res.locals.course_instance.display_timezone),
           };
         }
       }

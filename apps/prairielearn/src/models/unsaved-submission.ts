@@ -139,15 +139,15 @@ export async function selectOptionalUnsavedSubmission({
   instance_question_id: string;
   user_id: string;
   variant_id: string;
-}): Promise<UnsavedSubmission | null> {
+}): Promise<(UnsavedSubmission & { revision: string }) | null> {
   return await queryOptionalRow(
     sql.select_optional_unsaved_submission,
     { instance_question_id, user_id, variant_id },
-    UnsavedSubmissionSchema,
+    UnsavedSubmissionSchema.extend({ revision: z.string() }),
   );
 }
 
-export async function selectOptionalUnsavedSubmissionUpdatedAt({
+export async function selectOptionalUnsavedSubmissionMetadata({
   instance_question_id,
   user_id,
   variant_id,
@@ -155,10 +155,10 @@ export async function selectOptionalUnsavedSubmissionUpdatedAt({
   instance_question_id: string;
   user_id: string;
   variant_id: string;
-}): Promise<Date | null> {
-  return await queryOptionalScalar(
-    sql.select_optional_unsaved_submission_updated_at,
+}): Promise<{ updated_at: Date; revision: string } | null> {
+  return await queryOptionalRow(
+    sql.select_optional_unsaved_submission_metadata,
     { instance_question_id, user_id, variant_id },
-    UnsavedSubmissionSchema.shape.updated_at,
+    UnsavedSubmissionSchema.pick({ updated_at: true }).extend({ revision: z.string() }),
   );
 }

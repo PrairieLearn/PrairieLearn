@@ -16,10 +16,12 @@ import type { UnsavedSubmissionsError } from '../trpc/instanceQuestion/unsaved-s
 export function UnsavedSubmissionRecovery({
   clientOptions,
   variantId,
+  revision,
   savedAtText,
 }: {
   clientOptions: InstanceQuestionTrpcClientOptions;
   variantId: string;
+  revision: string;
   savedAtText: string;
 }) {
   const [queryClient] = useState(() => new QueryClient());
@@ -28,7 +30,7 @@ export function UnsavedSubmissionRecovery({
   return (
     <QueryClientProviderDebug client={queryClient}>
       <TRPCProvider trpcClient={trpcClient} queryClient={queryClient}>
-        <RecoveryBanner variantId={variantId} savedAtText={savedAtText} />
+        <RecoveryBanner variantId={variantId} revision={revision} savedAtText={savedAtText} />
       </TRPCProvider>
     </QueryClientProviderDebug>
   );
@@ -36,7 +38,15 @@ export function UnsavedSubmissionRecovery({
 
 UnsavedSubmissionRecovery.displayName = 'UnsavedSubmissionRecovery';
 
-function RecoveryBanner({ variantId, savedAtText }: { variantId: string; savedAtText: string }) {
+function RecoveryBanner({
+  variantId,
+  revision,
+  savedAtText,
+}: {
+  variantId: string;
+  revision: string;
+  savedAtText: string;
+}) {
   const trpc = useTRPC();
   const [visible, setVisible] = useState(true);
   const bannerRef = useRef<HTMLDivElement>(null);
@@ -85,7 +95,7 @@ function RecoveryBanner({ variantId, savedAtText }: { variantId: string; savedAt
         disabled={pending}
         onClick={() => {
           startInteraction();
-          dismissMutation.mutate();
+          dismissMutation.mutate({ variant_id: variantId, revision });
         }}
       />
       <Alert.Heading as="h2" className="h5">
@@ -105,7 +115,7 @@ function RecoveryBanner({ variantId, savedAtText }: { variantId: string; savedAt
         disabled={pending}
         onClick={() => {
           startInteraction();
-          restoreMutation.mutate({ variant_id: variantId });
+          restoreMutation.mutate({ variant_id: variantId, revision });
         }}
       >
         {restoreMutation.isPending ? 'Restoring answers…' : 'Restore answers'}
