@@ -804,6 +804,38 @@ export function RubricSettings({
     }
   };
 
+  // Actions on the rubric as a whole, kept apart from Save in the footer.
+  const wholeRubricActions = (
+    <div className="d-flex flex-wrap gap-2 ms-auto">
+      <button type="button" className="btn btn-sm btn-outline-secondary" onClick={exportRubric}>
+        <i className="bi bi-download me-1" aria-hidden="true" />
+        Export
+      </button>
+      {hasCourseInstancePermissionEdit && (
+        <button
+          id="import-rubric-button"
+          type="button"
+          className="btn btn-sm btn-outline-secondary"
+          disabled={isSubmitting}
+          onClick={() => setShowImportModal(true)}
+        >
+          <i className="bi bi-upload me-1" aria-hidden="true" />
+          Import
+        </button>
+      )}
+      {hasCourseInstancePermissionEdit && wasUsingRubric && (
+        <button
+          type="button"
+          className="btn btn-sm btn-outline-danger"
+          disabled={isSubmitting}
+          onClick={() => setShowDeleteConfirmModal(true)}
+        >
+          Delete rubric
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div
       id="rubric-editor"
@@ -819,8 +851,9 @@ export function RubricSettings({
       {openedFromGradingPanel ? (
         // No close button: on the grading page the editor closes only by
         // saving or discarding, so it never holds unsaved changes while closed.
-        <div className="card-header d-flex align-items-center">
+        <div className="card-header d-flex flex-wrap align-items-center gap-2">
           <h2>Editing rubric</h2>
+          {wholeRubricActions}
         </div>
       ) : (
         <div className="card-header collapsible-card-header d-flex align-items-center">
@@ -846,6 +879,8 @@ export function RubricSettings({
         {/* While a save is in flight, lock the whole panel so subsequent edits
             can't be lost to the in-progress request. */}
         <fieldset disabled={isSubmitting} className="border-0 p-0 m-0">
+          {/* On the grading page these are in the header, which stays visible here while collapsed. */}
+          {!openedFromGradingPanel && <div className="d-flex mb-3">{wholeRubricActions}</div>}
           {/* Settings */}
           <div className="row g-4 mb-3">
             <div className="col-12 col-lg-6">
@@ -1142,7 +1177,7 @@ export function RubricSettings({
                       {displayRows.map((row, position) => {
                         if (row.kind === 'add') {
                           return (
-                            <AddToGroupRow
+                            <AddRow
                               key={`add-${rubricItems[row.groupIdx].unique_key}`}
                               groupDepth={rubricItems[row.groupIdx].depth}
                               groupName={rubricItems[row.groupIdx].rubric_item.description}
@@ -1227,33 +1262,32 @@ export function RubricSettings({
                     <tr>
                       <td colSpan={columnCount} className="text-muted py-3">
                         This question does not have any rubric items.
-                        {hasCourseInstancePermissionEdit && (
+                        {hasCourseInstancePermissionEdit && wasUsingRubric && (
                           <>
                             {' '}
                             <button
                               type="button"
                               className="btn btn-link p-0 align-baseline text-decoration-none"
-                              onClick={addRubricItemRow}
+                              onClick={() => submitSettings(false)}
                             >
-                              Add item
-                            </button>
-                            {wasUsingRubric && (
-                              <>
-                                , or{' '}
-                                <button
-                                  type="button"
-                                  className="btn btn-link p-0 align-baseline text-decoration-none"
-                                  onClick={() => submitSettings(false)}
-                                >
-                                  Disable rubric
-                                </button>{' '}
-                                to switch back to manual grade input.
-                              </>
-                            )}
+                              Disable rubric
+                            </button>{' '}
+                            to switch back to manual grade input.
                           </>
                         )}
                       </td>
                     </tr>
+                  )}
+                  {hasCourseInstancePermissionEdit && (
+                    <AddRow
+                      groupDepth={null}
+                      groupName=""
+                      guides={[]}
+                      columnCount={columnCount}
+                      subgroupBlocker={null}
+                      onAddItem={addRubricItemRow}
+                      onAddGroup={addGroupRow}
+                    />
                   )}
                 </tbody>
                 <tfoot className="table-light">
@@ -1331,29 +1365,6 @@ export function RubricSettings({
           )}
 
           <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
-            {hasCourseInstancePermissionEdit && rubricItems.length > 0 && (
-              <>
-                <button type="button" className="btn btn-secondary" onClick={addRubricItemRow}>
-                  <i className="bi bi-plus-lg" aria-hidden="true" /> Add item
-                </button>
-                <button type="button" className="btn btn-secondary" onClick={addGroupRow}>
-                  <i className="bi bi-collection" aria-hidden="true" /> Add group
-                </button>
-              </>
-            )}
-            <button type="button" className="btn btn-primary" onClick={exportRubric}>
-              <i className="bi bi-download" aria-hidden="true" /> Export rubric
-            </button>
-            {hasCourseInstancePermissionEdit && (
-              <button
-                id="import-rubric-button"
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setShowImportModal(!showImportModal)}
-              >
-                <i className="bi bi-upload" aria-hidden="true" /> Import rubric
-              </button>
-            )}
             <Modal
               show={showImportModal}
               size="lg"
@@ -1374,8 +1385,12 @@ export function RubricSettings({
                   className="form-control"
                   id="rubric-settings-file-input"
                   accept="application/json,.json"
+                  aria-describedby="rubric-settings-file-help"
                   required
                 />
+                <div id="rubric-settings-file-help" className="form-text">
+                  Imported point values are scaled to match the maximum points for this question.
+                </div>
                 {importModalWarning && (
                   <div
                     key={importModalWarning}
@@ -1407,22 +1422,7 @@ export function RubricSettings({
               </Modal.Footer>
             </Modal>
             {hasCourseInstancePermissionEdit && (
-              <InfoButton
-                label="More information about importing rubrics"
-                title="Imported rubric point values will be scaled to match the maximum points for this question."
-              />
-            )}
-            {hasCourseInstancePermissionEdit && (
               <div className="ms-auto d-flex gap-2">
-                {wasUsingRubric && (
-                  <button
-                    type="button"
-                    className="btn btn-outline-danger"
-                    onClick={() => setShowDeleteConfirmModal(true)}
-                  >
-                    Delete rubric
-                  </button>
-                )}
                 <Modal
                   show={showDeleteConfirmModal}
                   onHide={() => setShowDeleteConfirmModal(false)}
@@ -2084,8 +2084,9 @@ function buildDisplayRows(
 /**
  * A shallow row at the end of a group for adding an item or a subgroup to it.
  * It is tinted like the group's own row, so the two rows bracket the group.
+ * With no group (`groupDepth` null), it ends the table and adds at the top level.
  */
-function AddToGroupRow({
+function AddRow({
   groupDepth,
   groupName,
   guides,
@@ -2094,7 +2095,7 @@ function AddToGroupRow({
   onAddItem,
   onAddGroup,
 }: {
-  groupDepth: number;
+  groupDepth: number | null;
   groupName: string;
   guides: TreeGuide[];
   columnCount: number;
@@ -2103,22 +2104,29 @@ function AddToGroupRow({
   onAddItem: () => void;
   onAddGroup: () => void;
 }) {
-  const target = groupName ? `to ${groupName}` : 'to group';
+  const target = groupDepth == null ? '' : ` ${groupName ? `to ${groupName}` : 'to group'}`;
+  const indent = groupDepth == null ? 0 : groupDepth + 1;
   const blockerId = useId();
   const buttonClass =
     'btn btn-sm btn-link text-muted text-decoration-none px-0 py-1 d-inline-flex align-items-center';
   return (
-    <tr style={{ '--bs-table-bg': groupTint(groupDepth) } as CSSProperties}>
+    <tr
+      style={
+        groupDepth == null
+          ? undefined
+          : ({ '--bs-table-bg': groupTint(groupDepth) } as CSSProperties)
+      }
+    >
       <td colSpan={columnCount} className="position-relative py-1">
         <TreeGuideLines guides={guides} groupDepth={null} />
         <div
           className="d-flex align-items-center gap-3"
-          style={{ paddingLeft: `${(groupDepth + 1) * TREE_INDENT}px` }}
+          style={{ paddingLeft: `${indent * TREE_INDENT}px` }}
         >
           <button
             type="button"
             className={buttonClass}
-            aria-label={`Add item ${target}`}
+            aria-label={`Add item${target}`}
             onClick={onAddItem}
           >
             <span className="d-inline-block text-center" style={{ width: `${TREE_INDENT}px` }}>
@@ -2130,7 +2138,7 @@ function AddToGroupRow({
             <button
               type="button"
               className={buttonClass}
-              aria-label={`Add group ${target}`}
+              aria-label={`Add group${target}`}
               onClick={onAddGroup}
             >
               <i className="bi bi-collection me-1" aria-hidden="true" />
@@ -2148,7 +2156,7 @@ function AddToGroupRow({
                   type="button"
                   className={clsx(buttonClass, 'opacity-50')}
                   style={{ cursor: 'not-allowed' }}
-                  aria-label={`Add group ${target}`}
+                  aria-label={`Add group${target}`}
                   aria-describedby={blockerId}
                   aria-disabled="true"
                 >
