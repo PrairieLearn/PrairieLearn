@@ -1,5 +1,5 @@
 import * as cheerio from 'cheerio';
-import { type Element, isTag } from 'domhandler';
+import { type Element, isTag, isText } from 'domhandler';
 
 import { formatHtmlWithPrettier } from '../../../lib/prettier.js';
 
@@ -125,7 +125,7 @@ export async function stripHtmlForAiGrading(
 
   if (showCanvasPlaceholders) {
     $('canvas').replaceWith(
-      '<span>Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.</span>',
+      'Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.',
     );
   }
 
@@ -136,6 +136,18 @@ export async function stripHtmlForAiGrading(
       $(el).remove();
     }
   });
+
+  // Nested plain divs add no grouping or grading context.
+  for (const el of $('div').toArray().reverse()) {
+    if (Object.keys(el.attribs).length > 0) continue;
+    const contents = $(el)
+      .contents()
+      .toArray()
+      .filter((node) => !isText(node) || node.data.trim() !== '');
+    if (contents.length === 1 && isTag(contents[0]) && contents[0].name === 'div') {
+      $(el).replaceWith($(el).contents());
+    }
+  }
 
   const result = $.html();
   if (result.length > 10000) {

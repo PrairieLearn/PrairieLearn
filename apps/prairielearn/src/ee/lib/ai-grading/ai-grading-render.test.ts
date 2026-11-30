@@ -5,16 +5,36 @@ import { stripHtmlForAiGrading } from './ai-grading-render.js';
 
 describe('stripHtmlForAiGrading', () => {
   it('shows canvas placeholders only when requested for the preview', async () => {
-    const html = '<div><canvas></canvas></div><script>drawCanvas()</script>';
+    const html = '<div><div><div><canvas></canvas></div></div></div><script>drawCanvas()</script>';
     const preview = cheerio.load(
       await stripHtmlForAiGrading(html, { showCanvasPlaceholders: true }),
     );
 
-    expect(preview('div > span').text().replace(/\s+/g, ' ').trim()).toBe(
+    expect(preview('div')).toHaveLength(1);
+    expect(preview('div').text().replace(/\s+/g, ' ').trim()).toBe(
       'Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.',
     );
     expect(preview('canvas, script').length).toBe(0);
     expect(await stripHtmlForAiGrading(html)).toBe('');
+  });
+
+  it('preserves block boundaries and meaningful attributes when collapsing wrappers', async () => {
+    const result = await stripHtmlForAiGrading(
+      `<div><div><img src="diagram.png" alt="Diagram"></div></div>
+       <div style="color: red"><div>Highlighted</div></div>
+       <div role="note"><div>Note</div></div>
+       <div>First paragraph</div><div>Second paragraph</div>`,
+    );
+    const $ = cheerio.load(result);
+
+    expect(
+      $('body > div')
+        .map((_, el) => $(el).text().trim())
+        .get(),
+    ).toEqual(['', 'Highlighted', 'Note', 'First paragraph', 'Second paragraph']);
+    expect($('body > div').first().children('img').attr('src')).toBe('diagram.png');
+    expect($('div[style]').attr('style')).toBe('color: red');
+    expect($('div[role="note"]').text().trim()).toBe('Note');
   });
 
   it('preserves cleaned HTML when a large inline image exceeds the formatting limit', async () => {
