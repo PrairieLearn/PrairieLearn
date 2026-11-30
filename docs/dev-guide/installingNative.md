@@ -125,10 +125,6 @@ Most of these prerequisites can be installed using the package manager of your O
   make python-deps
   ```
 
-  ??? note "PyGraphviz and Graphviz 13"
-
-      The installation of pygraphviz might cause build errors with Graphviz 13. In particular, there are incompatible pointer type errors that can prevent the build from succeeding. While it is possible to suppress these errors with compiler flags, this is not recommended as it may produce an unsafe build. You are strongly encouraged to update your Graphviz version to 14 or later.
-
 - Install all dependencies and transpile local packages:
 
   ```sh
