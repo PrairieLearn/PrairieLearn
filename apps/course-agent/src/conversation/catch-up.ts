@@ -11,8 +11,6 @@ import {
   UserMessageMetadataSchema,
 } from '@prairielearn/course-agent-types';
 
-import type { ToolReply } from '../sandbox/codex.js';
-
 import { attachmentOf, attachmentPath } from './attachments.js';
 
 /** Keep the newest turns within a bound that leaves room for the current request. */
@@ -69,41 +67,38 @@ export function summarizeReview(result: RequestChangesResult) {
   }
 }
 
-/** An account of a decision on a read of course data, used like `summarizeReview`. */
-export function summarizeDataAccess(result: DataAccessResult, dataset: string) {
-  return `The instructor ${result.decision} your request to read the ${dataset} dataset.`;
+/** Dataset names as the agent reads them in a sentence, such as `submissions and assessments`. */
+export function listDatasets(datasets: string[]) {
+  return new Intl.ListFormat('en', { type: 'conjunction' }).format(datasets);
+}
+
+/** An account of a decision on a data access request, used like `summarizeReview`. */
+export function summarizeDataAccess(result: DataAccessResult) {
+  return `The instructor ${result.decision} access to ${listDatasets(result.datasets)}.`;
 }
 
 const NOTHING_READ = 'Nothing was read.';
 
-/** The delivery turn's input for a read of course data; `read` is the approved download's reply. */
-export function describeDataAccessResult(
-  result: DataAccessResult,
-  dataset: string,
-  read: ToolReply | null,
-) {
-  const summary = summarizeDataAccess(result, dataset);
+/** The delivery turn's input for a data access request, from its result alone. */
+export function describeDataAccessResult(result: DataAccessResult) {
   if (result.decision === 'denied') {
     return [
-      summary,
+      summarizeDataAccess(result),
       NOTHING_READ,
       'Do not ask for it again on your own. Continue without that data if you can, or ask the instructor what they would like instead.',
     ].join('\n\n');
   }
-  if (read?.success) return [summary, read.text].join('\n\n');
   return [
-    `${summary} The download then failed, so nothing was read.`,
-    read?.text,
-    'If you still need the data, call get_course_data again; the instructor will be asked again.',
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+    `${summarizeDataAccess(result)} You may read these datasets for the rest of this turn.`,
+    'Call get_course_data now to read what you need, then continue with their request.',
+  ].join('\n\n');
 }
 
 const DENIAL_NOT_SAVED = 'Nothing was saved; your edits remain private to this conversation.';
 const DENIED_BY_MESSAGE: Record<ReviewKind, string> = {
   changes: 'The instructor denied the submitted changes by sending this message.',
-  data_access: 'The instructor denied your request to read course data by sending this message.',
+  data_access:
+    'The instructor denied your request for access to course data by sending this message.',
 };
 
 /**
@@ -239,9 +234,12 @@ function describePart(part: UIMessage['parts'][number]) {
       return part.text.trim();
     case 'data-review': {
       const review = ReviewPartSchema.safeParse(part.data).data;
-      if (review?.kind !== 'data_access') return '[Submitted changes for instructor review.]';
-      // An auto-approved read was an ordinary tool call, which catch-up leaves out.
-      return review.autoApproved ? '' : '[Asked the instructor to approve a read of course data.]';
+      if (review?.kind === 'changes') return '[Submitted changes for instructor review.]';
+      // Access lasts one turn, so an auto-approved request tells a restored thread nothing.
+      if (review?.kind === 'data_access' && !review.autoApproved) {
+        return '[Asked the instructor for access to course data.]';
+      }
+      return '';
     }
     case 'data-input-request':
       return describeInputRequest(part.data);
@@ -277,8 +275,9 @@ function splitTurns(history: UIMessage[]) {
       }
       if (part.type === 'data-denial') {
         // The marker follows the user message it describes, so it precedes it in catch-up.
-        const kind = ReviewPartSchema.safeParse(part.data).data?.kind ?? 'changes';
-        turns.at(-1)?.entries.unshift(`PrairieLearn: ${DENIED_BY_MESSAGE[kind]}`);
+        const denial = ReviewPartSchema.safeParse(part.data).data;
+        if (denial)
+          {turns.at(-1)?.entries.unshift(`PrairieLearn: ${DENIED_BY_MESSAGE[denial.kind]}`);}
         continue;
       }
       const text = describePart(part);

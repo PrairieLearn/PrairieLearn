@@ -198,6 +198,7 @@ describe('nextUserMessage', () => {
 
 describe('describeReviewResult', () => {
   const denied = {
+    kind: 'changes',
     decision: 'denied',
     publication: { status: 'not_attempted' },
     sync: { status: 'not_attempted' },
@@ -218,7 +219,7 @@ describe('denial by message', () => {
         id: 'a1',
         role: 'assistant',
         parts: [
-          { type: 'data-denial', id: 'denial:r1', data: { reviewId: 'r1' } },
+          { type: 'data-denial', id: 'denial:r1', data: { reviewId: 'r1', kind: 'changes' } },
           { type: 'text', text: 'Switching to three midterms.' },
         ],
       },

@@ -109,6 +109,7 @@ vi.mock('../sandbox/turn.js', () => ({
 }));
 
 const deniedResult = {
+  kind: 'changes',
   decision: 'denied',
   publication: { status: 'not_attempted' },
   sync: { status: 'not_attempted' },
@@ -519,95 +520,161 @@ it('reports every review to PrairieLearn and marks it auto-approved only when Pr
       new URL(
         `https://pl.test/pl/api/course-agent/conversations/test-conversation/reviews/${approved.reviewId}/request-auto-approval`,
       ),
-      expect.objectContaining({ method: 'POST', body: '{}' }),
+      expect.objectContaining({ method: 'POST', body: '{"kind":"changes"}' }),
     ],
   ]);
-  expect(approved.part).toHaveProperty('data', { reviewId: approved.reviewId, autoApproved: true });
+  expect(approved.part).toHaveProperty('data', {
+    reviewId: approved.reviewId,
+    kind: 'changes',
+    autoApproved: true,
+  });
 
   const asked = await submitReview(async () => Response.json({ approved: false }));
   expect(asked.reports).toHaveLength(1);
-  expect(asked.part).toHaveProperty('data', { reviewId: asked.reviewId });
+  expect(asked.part).toHaveProperty('data', { reviewId: asked.reviewId, kind: 'changes' });
   expect(asked.reply).toEqual(approved.reply);
 
   // A failed request leaves the review waiting for the instructor.
   const failed = await submitReview(async () => new Response(null, { status: 500 }));
-  expect(failed.part).toHaveProperty('data', { reviewId: failed.reviewId });
+  expect(failed.part).toHaveProperty('data', { reviewId: failed.reviewId, kind: 'changes' });
   expect(failed.reply).toEqual(approved.reply);
 });
 
-it('holds a read of course data for the instructor, then makes the approved read itself', async () => {
-  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
-  const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
-  // PrairieLearn serves the rows only once it has an approval for the read.
+/** A conversation whose course data reads PrairieLearn serves only with an approved review. */
+async function dataConversation(review?: () => Promise<Response>) {
   const { fetch } = stubFetch({
     usage: async () => decision(),
+    review,
     data: async ({ headers }) =>
       new Headers(headers).has('X-Course-Agent-Review')
         ? new Response('{"id":"1"}\n')
-        : Response.json({ message: 'Needs approval', approvalRequired: true }, { status: 403 }),
+        : Response.json({ message: 'Ask for access first' }, { status: 403 }),
   });
   const { saved } = fixture();
   saved.set('conversation', {
     ...(saved.get('conversation') as object),
     courseContext: { courseId: '1', courseTitle: 'Course', courseShortName: 'C 1' },
   });
-  const { conversation, sandbox, finish } = await runningConversation(saved);
-  const request = { dataset: 'submissions', select: ['id'] };
-  const read = () => conversation['getCourseData'](request);
+  const state = await runningConversation(saved);
+  const { conversation } = state;
+  return {
+    ...state,
+    fetch,
+    requestAccess: (datasets: string[]) => conversation['requestDataAccess'](datasets),
+    /** The review header the read sent, or null; the read itself succeeds only with one. */
+    read: async (dataset: string) => {
+      await conversation['getCourseData']({ dataset, select: ['id'] });
+      const reads = fetch.mock.calls.filter(([url]) => String(url).includes('/course_agent/data/'));
+      return new Headers(reads.at(-1)![1].headers).get('X-Course-Agent-Review');
+    },
+    /** Starts the next user turn. */
+    nextTurn: async () => {
+      await conversation.persistMessages([
+        ...conversation.messages,
+        { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text: 'And now?' }] },
+      ]);
+      await conversation.onChatMessage(undefined, { requestId: 'next' });
+    },
+  };
+}
 
-  expect(await read()).toMatchObject({ success: true });
-  expect(sandbox.writeCourseData).not.toHaveBeenCalled();
+it('asks the instructor for access, then lets the delivery turn read the approved datasets', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  const { conversation, fetch, sandbox, finish, requestAccess, read, nextTurn } =
+    await dataConversation();
+
+  const [asked, parallel] = await Promise.all([
+    requestAccess(['submissions', 'assessments']),
+    requestAccess(['variants']),
+  ]);
+  expect(asked).toMatchObject({ success: true, text: expect.stringContaining('End your turn') });
+  expect(parallel).toMatchObject({ success: false });
   const reviewId = conversation.state.reviewId!;
-  expect(emit.mock.calls.map(([chunk]) => chunk).find((c) => c.type === 'data-review')).toEqual({
-    type: 'data-review',
-    id: reviewId,
-    data: { reviewId, kind: 'data_access' },
-  });
+  expect(
+    fetch.mock.calls.find(([url]) => String(url).endsWith('/request-auto-approval'))![1].body,
+  ).toBe('{"kind":"data_access"}');
+  expect(emit.mock.calls.map(([chunk]) => chunk).filter((c) => c.type === 'data-review')).toEqual([
+    { type: 'data-review', id: reviewId, data: { reviewId, kind: 'data_access' } },
+  ]);
   expect(conversation.getReview(reviewId)).toEqual({
     id: reviewId,
     kind: 'data_access',
-    dataset: 'submissions',
+    datasets: ['submissions', 'assessments'],
   });
-  // One request waits at a time, and a file review's result cannot answer it.
-  expect(await read()).toMatchObject({ success: false });
+  // Nothing is read before the instructor decides, and a file review's result cannot answer it.
+  expect(await read('submissions')).toBeNull();
+  expect(sandbox.writeCourseData).not.toHaveBeenCalled();
   expect(conversation.recordReviewResult(reviewId, deniedResult)).toBe(false);
 
   await finish();
   expect(
     conversation.recordReviewResult(reviewId, {
       kind: 'data_access',
-      dataset: 'submissions',
+      datasets: ['submissions', 'assessments'],
       decision: 'approved',
     }),
   ).toBe(true);
   await conversation.deliverWaitingResult();
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledTimes(2));
   const delivery = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
-  await delivery.prepare();
-  const reads = fetch.mock.calls.filter(([url]) => String(url).includes('/course_agent/data/'));
-  expect(new Headers(reads.at(-1)![1].headers).get('X-Course-Agent-Review')).toBe(reviewId);
-  expect(delivery.input.text).toContain('approved your request to read the submissions dataset');
-  expect(delivery.input.text).toContain('Wrote 1 rows');
+  expect(delivery.input.text).toContain('approved access to submissions and assessments');
   delivery.onAccepted('native-turn-2');
   expect(conversation.state.reviewId).toBeNull();
+  expect(await read('assessments')).toBe(reviewId);
+  expect(await read('variants')).toBeNull();
+
+  sdk.finishTurn();
+  await sdk.completeResponse('continuation');
+  await vi.waitFor(() => expect(conversation.state.status).toBe('waiting_for_user'));
+  await nextTurn();
+  expect(await read('assessments')).toBeNull();
 });
 
-it('shows a read PrairieLearn approved itself as one line, with no review', async () => {
+it('settles an auto-approved access request within the call, for the rest of the turn only', async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
-  stubFetch({ usage: async () => decision(), data: async () => new Response('{"id":"1"}\n') });
-  const { saved } = fixture();
-  saved.set('conversation', {
-    ...(saved.get('conversation') as object),
-    courseContext: { courseId: '1', courseTitle: 'Course', courseShortName: 'C 1' },
-  });
-  const { conversation } = await runningConversation(saved);
-  const reply = await conversation['getCourseData']({ dataset: 'submissions', select: ['id'] });
-  expect(reply.text).toContain('Wrote 1 rows');
+  const datasets = ['submissions'];
+  // PrairieLearn records the approval and posts its outcome before answering the request.
+  const { conversation, finish, requestAccess, read, nextTurn } = await dataConversation(
+    async () => {
+      const reviewId = conversation.state.reviewId!;
+      conversation.recordReviewResult(reviewId, {
+        kind: 'data_access',
+        datasets,
+        decision: 'approved',
+      });
+      await conversation.deliverWaitingResult();
+      return Response.json({ approved: true });
+    },
+  );
+
+  const reply = await requestAccess(datasets);
+  expect(reply).toMatchObject({ success: true, text: expect.stringContaining('approved') });
   expect(conversation.state.reviewId).toBeNull();
-  expect(
-    emit.mock.calls.map(([chunk]) => chunk).find((c) => c.type === 'data-review'),
-  ).toMatchObject({ data: { kind: 'data_access', dataset: 'submissions', autoApproved: true } });
+  const part = emit.mock.calls.map(([chunk]) => chunk).find((c) => c.type === 'data-review');
+  expect(part).toMatchObject({ data: { kind: 'data_access', autoApproved: true } });
+  expect(await read('submissions')).toBe(part && 'id' in part ? part.id : undefined);
+
+  await finish();
+  await conversation.deliverWaitingResult();
+  expect(SandboxTurn).toHaveBeenCalledOnce();
+  await nextTurn();
+  expect(await read('submissions')).toBeNull();
+});
+
+it('returns a refused access request to the agent without a card', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  const { conversation, requestAccess } = await dataConversation(async () =>
+    Response.json({ message: 'Unknown dataset "grades".' }, { status: 400 }),
+  );
+  expect(await requestAccess(['grades'])).toEqual({
+    success: false,
+    text: 'Unknown dataset "grades".',
+  });
+  expect(conversation.state.reviewId).toBeNull();
+  expect(emit.mock.calls.some(([chunk]) => chunk.type === 'data-review')).toBe(false);
 });
 
 it('saves a review result while limited and delivers it once Resume clears the limit', async () => {
@@ -618,6 +685,7 @@ it('saves a review result while limited and delivers it once Resume clears the l
     ...(saved.get('conversation') as object),
     review: {
       id: 'review',
+      kind: 'changes',
       snapshot: {
         type: 'github',
         repository: 'PrairieLearn/course',
@@ -666,6 +734,7 @@ it('runs a review delivery that races a new limit, and stops it at its first mod
     ...(saved.get('conversation') as object),
     review: {
       id: 'review',
+      kind: 'changes',
       snapshot: {
         type: 'github',
         repository: 'PrairieLearn/course',

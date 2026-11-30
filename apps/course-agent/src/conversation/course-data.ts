@@ -132,12 +132,10 @@ export async function listCourseDatasets(context: PrairieLearnContext): Promise<
   return { success: true, text: describeSchema(SchemaResponse.parse(await response.json())) };
 }
 
-const ApprovalRequiredSchema = z.object({ approvalRequired: z.literal(true) });
-
 /**
  * Serves `get_course_data` from `POST /pl/course/:course_id/course_agent/data/:dataset`: streams
- * the rows into a file in the sandbox and describes the file. `reviewId` names the review that
- * approved the read, if the instructor had to.
+ * the rows into a file in the sandbox and describes the file. `reviewId` names the approved access
+ * request the turn holds for the dataset; PrairieLearn refuses a read without one.
  */
 export async function getCourseData({
   sandbox,
@@ -148,7 +146,7 @@ export async function getCourseData({
   sandbox: DurableObjectStub<CourseSandbox>;
   request: CourseDataRequest;
   reviewId?: string;
-}): Promise<ToolReply | { approvalRequired: true }> {
+}): Promise<ToolReply> {
   if (!context.courseId) return UNAVAILABLE;
   const { dataset, ...query } = request;
   const started = Date.now();
@@ -169,13 +167,6 @@ export async function getCourseData({
     },
   );
   if (!response.ok) {
-    const body: unknown = await response
-      .clone()
-      .json()
-      .catch(() => null);
-    if (response.status === 403 && ApprovalRequiredSchema.safeParse(body).success) {
-      return { approvalRequired: true };
-    }
     return { success: false, text: `${response.status}: ${await errorMessage(response)}` };
   }
 
