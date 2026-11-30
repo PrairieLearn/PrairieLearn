@@ -206,7 +206,6 @@ function InstanceQuestionGradingPanelInner({
       rubricData={data.rubricData}
       selectedRubricItemIds={formState.selectedRubricItemIds}
       showAdjustment={formState.showAdjustment}
-      showEditRubricButton={data.context === 'main'}
       usePercentage={usePercentage}
       onRubricItemChange={(id, selected) =>
         updateFormState((current) => ({
@@ -246,29 +245,33 @@ function InstanceQuestionGradingPanelInner({
       <input type="hidden" name="modified_at" value={data.instanceQuestion.modifiedAt} />
       <input type="hidden" name="submission_id" value={data.submission.id} />
 
+      {data.context === 'main' && (
+        // The page's grading card gets its header from here, so that opening
+        // the rubric editor sits beside the card's title.
+        <div
+          className="card-header d-flex align-items-center"
+          style={{
+            borderTopLeftRadius: 'var(--bs-card-inner-border-radius)',
+            borderTopRightRadius: 'var(--bs-card-inner-border-radius)',
+          }}
+        >
+          <h2 className="h6 mb-0 fw-normal">Grading</h2>
+          {!data.disabled && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary ms-auto"
+              onClick={openRubricEditor}
+            >
+              <i
+                className={`bi ${data.rubricData ? 'bi-pencil' : 'bi-plus-lg'} me-1`}
+                aria-hidden="true"
+              />
+              {data.rubricData ? 'Edit rubric' : 'Create rubric'}
+            </button>
+          )}
+        </div>
+      )}
       <ul className="list-group list-group-flush">
-        {maxPoints > 0 && (
-          <li className="list-group-item d-flex justify-content-center">
-            <span>Points</span>
-            <Form.Check
-              className="form-switch mx-2"
-              type="switch"
-              name="use_score_perc"
-              id={`use-score-percentage-${data.context}`}
-              aria-label="Grade using percentages"
-              checked={usePercentage}
-              onChange={(event) => {
-                const next = event.target.checked;
-                window.localStorage.manual_grading_score_use = next ? 'percentage' : 'points';
-                document.dispatchEvent(new Event(SCORE_DISPLAY_CHANGE_EVENT));
-              }}
-            />
-            <Form.Label className="mb-0" htmlFor={`use-score-percentage-${data.context}`}>
-              Percentage
-            </Form.Label>
-          </li>
-        )}
-
         {data.showInstanceQuestionGroup && data.context === 'main' && (
           <InstanceQuestionGroupSelector
             disabled={data.disabled}
@@ -328,6 +331,29 @@ function InstanceQuestionGradingPanelInner({
 
         <li className="list-group-item">
           <GradingPoints
+            accessory={
+              maxPoints > 0 && (
+                <span className="d-flex align-items-center small text-muted">
+                  <Form.Label className="mb-0" htmlFor={`use-score-percentage-${data.context}`}>
+                    Points
+                  </Form.Label>
+                  <Form.Check
+                    className="form-switch mx-1 mb-0"
+                    type="switch"
+                    name="use_score_perc"
+                    id={`use-score-percentage-${data.context}`}
+                    aria-label="Grade using percentages"
+                    checked={usePercentage}
+                    onChange={(event) => {
+                      const next = event.target.checked;
+                      window.localStorage.manual_grading_score_use = next ? 'percentage' : 'points';
+                      document.dispatchEvent(new Event(SCORE_DISPLAY_CHANGE_EVENT));
+                    }}
+                  />
+                  %
+                </span>
+              )
+            }
             context={data.context}
             disabled={data.disabled}
             editing={false}
@@ -367,16 +393,6 @@ function InstanceQuestionGradingPanelInner({
             }
           />
           {!showRubricWithTotal && rubricInput}
-          {!data.rubricData && !data.disabled && data.context === 'main' && (
-            <button
-              type="button"
-              className="btn btn-sm btn-link p-0 mt-2 text-decoration-none"
-              onClick={openRubricEditor}
-            >
-              <i className="bi bi-plus-lg me-1" aria-hidden="true" />
-              Create rubric
-            </button>
-          )}
         </li>
 
         {showAutoPoints && (

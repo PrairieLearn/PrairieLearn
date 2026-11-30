@@ -391,7 +391,6 @@ export function InstanceQuestion({
                   rubricData={rubric_data}
                   csrfToken={__csrf_token}
                   aiGradingStats={aiGradingStats}
-                  openedFromGradingPanel
                   context={{
                     course_short_name: resLocals.course.short_name,
                     course_instance_short_name: resLocals.course_instance.short_name,
@@ -401,6 +400,7 @@ export function InstanceQuestion({
                     variant_true_answer: resLocals.variant.true_answer,
                     submission_submitted_answer: resLocals.submission?.submitted_answer,
                   }}
+                  openedFromGradingPanel
                 />,
               )}
             </div>
@@ -498,7 +498,6 @@ export function InstanceQuestion({
             tabindex="0"
           >
             <div class="card mb-4">
-              <div class="card-header">Grading</div>
               <div class="js-main-grading-panel">
                 ${hydrateHtml(
                   <InstanceQuestionGradingPanel
