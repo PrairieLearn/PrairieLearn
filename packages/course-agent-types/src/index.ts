@@ -105,7 +105,7 @@ const ReviewPathSchema = z
 const ReviewContentsSchema = z.base64().max(4 * Math.ceil(MAX_REVIEW_FILE_BYTES / 3));
 
 /** What a review asks the instructor to allow. */
-export const ReviewKindSchema = z.enum(['changes', 'data_access']);
+export const ReviewKindSchema = z.enum(['changes', 'data_access', 'action']);
 
 export type ReviewKind = z.infer<typeof ReviewKindSchema>;
 
@@ -412,6 +412,10 @@ export const CourseDataQuerySchema = courseDataQuerySchema(z.string());
 
 export type CourseDataQuery = z.infer<typeof CourseDataQuerySchema>;
 
+/** The name of an action from PrairieLearn's catalog, and its input as the agent sent it. */
+const CourseActionNameSchema = z.string().min(1).max(100);
+const CourseActionInputSchema = z.record(z.string(), z.unknown());
+
 /** Dataset names a data access request lists. */
 export const DataAccessDatasetsSchema = z.array(z.string().min(1).max(100)).min(1).max(50);
 
@@ -429,6 +433,12 @@ export const ReviewSchema = z.discriminatedUnion('kind', [
     id: z.uuid(),
     kind: z.literal('data_access'),
     datasets: DataAccessDatasetsSchema,
+  }),
+  z.strictObject({
+    id: z.uuid(),
+    kind: z.literal('action'),
+    action: CourseActionNameSchema,
+    input: CourseActionInputSchema,
   }),
 ]);
 
@@ -450,10 +460,36 @@ export const DataAccessResultSchema = z
 
 export type DataAccessResult = z.infer<typeof DataAccessResultSchema>;
 
+/**
+ * The instructor's decision on an action, and what happened when PrairieLearn ran an approved one.
+ * A failed run changed nothing.
+ */
+export const ActionResultSchema = z
+  .strictObject({
+    kind: z.literal('action'),
+    action: CourseActionNameSchema,
+    input: CourseActionInputSchema,
+    decision: z.enum(['approved', 'denied']),
+    outcome: z
+      .discriminatedUnion('status', [
+        z.strictObject({ status: z.literal('succeeded'), summary: z.string() }),
+        z.strictObject({ status: z.literal('failed'), message: z.string() }),
+      ])
+      .optional(),
+    /** As for a file review: the instructor denied by sending a chat message. */
+    viaMessage: z.literal(true).optional(),
+  })
+  .refine((result) =>
+    result.decision === 'approved' ? !!result.outcome && !result.viaMessage : !result.outcome,
+  );
+
+export type ActionResult = z.infer<typeof ActionResultSchema>;
+
 /** What the agent is told about a decided review. */
 export const ReviewResultSchema = z.discriminatedUnion('kind', [
   RequestChangesResultSchema,
   DataAccessResultSchema,
+  ActionResultSchema,
 ]);
 
 export type ReviewResult = z.infer<typeof ReviewResultSchema>;
@@ -485,3 +521,18 @@ export const NavigationPartSchema = z.object({
 });
 
 export type NavigationPart = z.infer<typeof NavigationPartSchema>;
+
+/** The actions the agent can ask PrairieLearn to run, as its catalog endpoint lists them. */
+export const CourseActionCatalogSchema = z.object({
+  version: z.number(),
+  actions: z.record(
+    z.string(),
+    z.object({
+      description: z.string(),
+      /** JSON Schema of the action's input. */
+      input: z.looseObject({}),
+    }),
+  ),
+});
+
+export type CourseActionCatalog = z.infer<typeof CourseActionCatalogSchema>;

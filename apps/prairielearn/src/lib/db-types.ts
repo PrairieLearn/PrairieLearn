@@ -58,7 +58,7 @@ export type EnumCourseAgentApprovalMode = z.infer<typeof EnumCourseAgentApproval
 export const EnumCourseAgentReviewDecisionSchema = z.enum(['approved', 'denied']);
 export type EnumCourseAgentReviewDecision = z.infer<typeof EnumCourseAgentReviewDecisionSchema>;
 
-export const EnumCourseAgentReviewKindSchema = z.enum(['changes', 'data_access']);
+export const EnumCourseAgentReviewKindSchema = z.enum(['changes', 'data_access', 'action']);
 export type EnumCourseAgentReviewKind = z.infer<typeof EnumCourseAgentReviewKindSchema>;
 
 export const EnumCourseRoleSchema = z.enum(['None', 'Previewer', 'Viewer', 'Editor', 'Owner']);

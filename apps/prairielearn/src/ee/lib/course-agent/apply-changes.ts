@@ -3,8 +3,9 @@
  * agent service owns what was asked and delivering the result to the agent. A result is recorded
  * before it is sent, so a failed send is retried by the sweeper or by Resume, never lost.
  *
- * A review asks to save file changes (`changes`) or for access to course datasets (`data_access`).
- * A data access decision has no job: an approval only lets the agent read those datasets.
+ * A review asks to save file changes (`changes`), for access to course datasets (`data_access`), or
+ * to run an action (`action`). Only file changes have a job: an approval of data access lets the
+ * agent read those datasets, and an approved action runs in the transaction that records it.
  *
  * Local editing writes the approved files and syncs from disk. Git editing writes,
  * commits, and pushes the approved files, then syncs from disk. Both use the editor's job.
@@ -13,6 +14,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import {
+  type ActionResult,
   type AutoApproveResponse,
   type RequestChangesResult,
   type Review,
@@ -23,6 +25,8 @@ import {
 } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import { logger } from '@prairielearn/logger';
+import { runInTransactionAsync } from '@prairielearn/postgres';
+import { run } from '@prairielearn/run';
 import * as Sentry from '@prairielearn/sentry';
 
 import { constructCourseOrInstanceContext } from '../../../lib/authz-data.js';
@@ -52,6 +56,8 @@ import {
 import { COURSE_DATA_DATASETS, isCourseDataset } from '../../routers/courseAgentData/datasets.js';
 
 import { courseAgentEnabled } from './access.js';
+import { CourseActionError, buildCourseActionContext } from './actions/action.js';
+import { selectCourseAction } from './actions/index.js';
 import {
   deliverCourseAgentReviewResult,
   getCourseAgentReview,
@@ -137,6 +143,15 @@ export async function getReview(
         result,
       };
     }
+    if (decided.kind === 'action' && result?.kind === 'action') {
+      return {
+        kind: 'action' as const,
+        status: 'decided' as const,
+        sentence: describeAction(result),
+        input: result.input,
+        result,
+      };
+    }
     // A file review's result is recorded once its save job finishes.
     if (decided.kind === 'changes' && (result === null || result?.kind === 'changes')) {
       return { kind: 'changes' as const, status: 'decided' as const, result };
@@ -147,6 +162,14 @@ export async function getReview(
   if (!review) return { status: 'unavailable' as const };
   if (review.kind === 'data_access') {
     return { kind: review.kind, status: 'pending' as const, datasets: review.datasets };
+  }
+  if (review.kind === 'action') {
+    return {
+      kind: review.kind,
+      status: 'pending' as const,
+      sentence: describeAction(review),
+      input: review.input,
+    };
   }
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
@@ -164,6 +187,15 @@ export async function getReview(
     };
   }
   return { kind: review.kind, status: 'pending' as const, diff };
+}
+
+/** The card's sentence for an action request, or its name if the request no longer reads. */
+function describeAction({ action, input }: Pick<ActionResult, 'action' | 'input'>) {
+  try {
+    return selectCourseAction(action).describe(input);
+  } catch {
+    return action;
+  }
 }
 
 /** Repeated decisions must agree with the first; the unique review row makes the first win. */
@@ -230,12 +262,22 @@ export async function postReviewDecision({
   }
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) throw new HttpStatusError(409, 'This review is no longer pending.');
+  if (review.kind === 'action' && decision === 'approved') {
+    return await runApprovedAction({ conversation, user, review, key });
+  }
   // A denial, and either decision on data access, has its result at once: there is nothing to save.
-  if (review.kind === 'data_access' || decision === 'denied') {
+  if (review.kind !== 'changes' || decision === 'denied') {
     const result: ReviewResult = {
-      ...(review.kind === 'data_access'
-        ? { kind: review.kind, datasets: review.datasets, decision }
-        : DENIED),
+      ...run((): ReviewResult => {
+        switch (review.kind) {
+          case 'data_access':
+            return { kind: review.kind, datasets: review.datasets, decision };
+          case 'action':
+            return { kind: review.kind, action: review.action, input: review.input, decision };
+          case 'changes':
+            return DENIED;
+        }
+      }),
       ...(viaMessage ? { viaMessage: true as const } : {}),
     };
     const row = await insertCourseAgentReview({
@@ -297,6 +339,104 @@ export async function postReviewDecision({
   return { decision };
 }
 
+/** Thrown inside the run's transaction when another decision was recorded first, to undo the run. */
+class DecisionConflict extends Error {}
+
+/** What the agent is told when an approved action could not run. */
+function actionFailureMessage(error: unknown) {
+  if (error instanceof CourseActionError) return error.message;
+  // A model function's refusal explains itself, as it would on the page.
+  if (error instanceof HttpStatusError && error.status < 500) return error.message;
+  logger.error('Course agent action failed', error);
+  Sentry.captureException(error);
+  return 'PrairieLearn could not complete this action because of an unexpected error.';
+}
+
+/**
+ * Runs an approved action as `user`, checking it again first, and records the decision with its
+ * outcome in the same transaction. A run that fails changes nothing and is recorded as failed.
+ * Work that must follow the commit, such as sending a score to the LMS, runs after it.
+ */
+async function runApprovedAction({
+  conversation,
+  user,
+  review,
+  key,
+}: {
+  conversation: CourseAgentConversation;
+  user: User;
+  review: Extract<Review, { kind: 'action' }>;
+  key: { course_agent_conversation_id: string; agent_review_id: string };
+}) {
+  const approved = {
+    kind: 'action',
+    action: review.action,
+    input: review.input,
+    decision: 'approved',
+  } as const;
+  const record = (result: ActionResult) =>
+    insertCourseAgentReview({
+      ...key,
+      kind: 'action',
+      decision: 'approved',
+      job_sequence_id: null,
+      result,
+    });
+  let recorded: {
+    row: CourseAgentReview;
+    result: ActionResult;
+    afterCommit?: () => Promise<void>;
+  } | null;
+  try {
+    recorded = await runInTransactionAsync(async () => {
+      const ctx = await buildCourseActionContext(user, conversation.course_id);
+      const { summary, afterCommit } = await selectCourseAction(review.action).run(
+        ctx,
+        review.input,
+      );
+      const result: ActionResult = { ...approved, outcome: { status: 'succeeded', summary } };
+      const row = await record(result);
+      if (!row) throw new DecisionConflict();
+      return { row, result, afterCommit };
+    });
+  } catch (error) {
+    if (error instanceof DecisionConflict) {
+      recorded = null;
+    } else {
+      const result: ActionResult = {
+        ...approved,
+        outcome: { status: 'failed', message: actionFailureMessage(error) },
+      };
+      const row = await record(result);
+      recorded = row && { row, result };
+    }
+  }
+  if (!recorded) return matchDecision((await selectOptionalCourseAgentReview(key))!, 'approved');
+  try {
+    await recorded.afterCommit?.();
+  } catch (error) {
+    logger.error('Course agent action follow-up failed', error);
+    Sentry.captureException(error);
+  }
+  await deliverResult(conversation, recorded.row, recorded.result);
+  return { decision: 'approved' as const };
+}
+
+/** Refuses an action request that `user` could not carry out, before anyone is asked. */
+async function checkActionRequest(
+  user: User,
+  course_id: string,
+  review: Extract<Review, { kind: 'action' }>,
+) {
+  try {
+    const ctx = await buildCourseActionContext(user, course_id);
+    await selectCourseAction(review.action).check(ctx, review.input);
+  } catch (error) {
+    if (error instanceof CourseActionError) throw new HttpStatusError(400, error.message);
+    throw error;
+  }
+}
+
 /** Refuses a data access request that could never be approved, before anyone is asked. */
 function checkDataAccessRequest(review: Extract<Review, { kind: 'data_access' }>) {
   const unknown = review.datasets.filter((name) => !isCourseDataset(name));
@@ -310,9 +450,10 @@ function checkDataAccessRequest(review: Extract<Review, { kind: 'data_access' }>
 
 /**
  * Answers the agent service's request to auto-approve a review the agent just submitted. A data
- * access request is checked first in either mode, and one that fails is refused with a 400. If the
- * conversation auto-approves, and its owner can still use the course agent in the course, the
- * review is approved as theirs, with the same checks and saving as when they click "Approve once".
+ * access or action request is checked first in either mode, an action as the conversation's
+ * owner, and one that fails is refused with a 400. If the conversation auto-approves, and its
+ * owner can still use the course agent in the course, the review is approved as theirs, with the
+ * same checks, saving, and running as when they click "Approve once".
  */
 export async function autoApproveReview(
   agentConversationId: string,
@@ -321,15 +462,16 @@ export async function autoApproveReview(
 ): Promise<AutoApproveResponse> {
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentConversationId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
-  if (kind === 'data_access') {
+  const user = await selectUserById(conversation.user_id);
+  if (kind !== 'changes') {
     const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
-    if (review?.kind !== 'data_access') {
-      throw new HttpStatusError(409, 'This review is no longer pending.');
+    if (review?.kind !== kind) throw new HttpStatusError(409, 'This review is no longer pending.');
+    if (review.kind === 'data_access') checkDataAccessRequest(review);
+    if (review.kind === 'action') {
+      await checkActionRequest(user, conversation.course_id, review);
     }
-    checkDataAccessRequest(review);
   }
   if (conversation.approval_mode !== 'always_approve') return { approved: false };
-  const user = await selectUserById(conversation.user_id);
   const { authzData, course, institution } = await constructCourseOrInstanceContext({
     user,
     course_id: conversation.course_id,

@@ -802,6 +802,11 @@ export async function initExpress(): Promise<Express> {
       '/pl/course/:course_id(\\d+)/course_agent/data',
       (await import('./ee/routers/courseAgentData/index.js')).default,
     );
+    // The course agent service's action list, authenticated like its data requests.
+    app.use(
+      '/pl/course/:course_id(\\d+)/course_agent/actions',
+      (await import('./ee/routers/courseAgentActions.js')).default,
+    );
     app.use(
       '/pl/course/:course_id(\\d+)/course_agent',
       (await import('./ee/routers/courseAgentChat.js')).default,
