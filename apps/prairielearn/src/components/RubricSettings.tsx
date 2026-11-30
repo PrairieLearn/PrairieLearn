@@ -826,7 +826,7 @@ export function RubricSettings({
       {openedFromGradingPanel ? (
         // No close button: on the grading page the editor closes only by
         // saving or discarding, so it never holds unsaved changes while closed.
-        <div className="card-header d-flex flex-wrap align-items-center gap-2">
+        <div className="card-header rubric-editor-header d-flex flex-wrap align-items-center gap-2">
           <h2>Editing rubric</h2>
           {wholeRubricActions}
         </div>
