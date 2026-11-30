@@ -355,7 +355,6 @@ function actionFailureMessage(error: unknown) {
 /**
  * Runs an approved action as `user`, checking it again first, and records the decision with its
  * outcome in the same transaction. A run that fails changes nothing and is recorded as failed.
- * Work that must follow the commit, such as sending a score to the LMS, runs after it.
  */
 async function runApprovedAction({
   conversation,
@@ -382,22 +381,15 @@ async function runApprovedAction({
       job_sequence_id: null,
       result,
     });
-  let recorded: {
-    row: CourseAgentReview;
-    result: ActionResult;
-    afterCommit?: () => Promise<void>;
-  } | null;
+  let recorded: { row: CourseAgentReview; result: ActionResult } | null;
   try {
     recorded = await runInTransactionAsync(async () => {
       const ctx = await buildCourseActionContext(user, conversation.course_id);
-      const { summary, afterCommit } = await selectCourseAction(review.action).run(
-        ctx,
-        review.input,
-      );
+      const { summary } = await selectCourseAction(review.action).run(ctx, review.input);
       const result: ActionResult = { ...approved, outcome: { status: 'succeeded', summary } };
       const row = await record(result);
       if (!row) throw new DecisionConflict();
-      return { row, result, afterCommit };
+      return { row, result };
     });
   } catch (error) {
     if (error instanceof DecisionConflict) {
@@ -412,12 +404,6 @@ async function runApprovedAction({
     }
   }
   if (!recorded) return matchDecision((await selectOptionalCourseAgentReview(key))!, 'approved');
-  try {
-    await recorded.afterCommit?.();
-  } catch (error) {
-    logger.error('Course agent action follow-up failed', error);
-    Sentry.captureException(error);
-  }
   await deliverResult(conversation, recorded.row, recorded.result);
   return { decision: 'approved' as const };
 }

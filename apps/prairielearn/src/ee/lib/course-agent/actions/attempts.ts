@@ -2,7 +2,6 @@ import { z } from 'zod';
 
 import { IdSchema } from '@prairielearn/zod';
 
-import * as ltiOutcomes from '../../../../lib/ltiOutcomes.js';
 import { updateInstanceQuestionScore } from '../../../../lib/manualGrading.js';
 import { selectInstanceQuestionsByIdsForAssessment } from '../../../../models/instance-question.js';
 
@@ -138,10 +137,6 @@ export const attemptActions = {
       );
       return {
         summary: `Set the question's score to ${round(updated.points)} of ${round(assessment_question.max_points)} points (${round(updated.auto_points)} automatic, ${round(updated.manual_points)} manual), which was ${round(question.instance_question.points)}${input.feedback === undefined ? '' : ', and left feedback'}.`,
-        // The LMS is sent the attempt's score only once the new score is committed.
-        afterCommit: async () => {
-          await ltiOutcomes.updateScore(question.instance_question.assessment_instance_id);
-        },
       };
     },
   }),

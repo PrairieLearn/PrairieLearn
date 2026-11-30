@@ -46,10 +46,9 @@ export interface AssessmentActionContext extends CourseInstanceActionContext {
   assessment: Assessment;
 }
 
-/** What a run did, in one sentence, and work that must wait until its changes are committed. */
+/** What a run did, in one sentence. */
 export interface CourseActionOutcome {
   summary: string;
-  afterCommit?: () => Promise<void>;
 }
 
 interface CourseActionDefinition<Schema extends z.ZodObject, Context extends CourseActionContext> {
