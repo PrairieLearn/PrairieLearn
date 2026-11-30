@@ -7,6 +7,7 @@ import clsx from 'clsx';
 import {
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
   type SyntheticEvent,
   useCallback,
   useEffect,
@@ -144,6 +145,7 @@ function ConversationPicker({
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId);
 
   const [draft, setDraft] = useState('');
+  const starter = useStarterPrompt(setDraft);
   // The mode a new conversation starts in: the one this user last chose in this course.
   const defaultApprovalModeKey = trpc.courseAgent.defaultApprovalMode.queryKey();
   const newApprovalMode =
@@ -255,13 +257,14 @@ function ConversationPicker({
                 <PendingStatus label="Starting sandbox…" />
               </div>
             ) : (
-              <EmptyConversation onStart={setDraft} />
+              <EmptyConversation onStart={starter.start} />
             )}
             {create.isError && (
               <AppErrorAlert error={createError} render={{ UNKNOWN: ({ message }) => message }} />
             )}
           </div>
           <Composer
+            ref={starter.composerRef}
             draft={draft}
             disabled={create.isPending}
             pending={create.isPending}
@@ -290,6 +293,26 @@ const STARTER_PROMPTS = [
   { icon: 'bi-calendar-plus', text: 'Set up next semester from this course instance' },
 ];
 
+/**
+ * A starter fills the message box instead of sending, so staff can change it first. Focus and a
+ * brief pulse show where it went.
+ */
+function useStarterPrompt(setDraft: (draft: string) => void) {
+  const composerRef = useRef<HTMLDivElement>(null);
+  const start = (text: string) => {
+    setDraft(text);
+    const composer = composerRef.current;
+    composer?.querySelector('textarea')?.focus();
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      composer?.animate([{}, { transform: 'scale(1.02)' }, {}], {
+        duration: 400,
+        easing: 'ease-out',
+      });
+    }
+  };
+  return { composerRef, start };
+}
+
 function EmptyConversation({ onStart }: { onStart: (text: string) => void }) {
   return (
     <div className="my-3">
@@ -316,21 +339,7 @@ function StarterPromptButton({
     <button
       type="button"
       className="course-agent-starter btn border rounded-3 p-2 d-flex flex-column gap-2 small text-start"
-      onClick={(event) => {
-        onStart(text);
-        // The request goes to the message box, not straight to the agent, so staff can change it
-        // first. The pulse shows where it went.
-        const composer = event.currentTarget
-          .closest('.course-agent-panel')
-          ?.querySelector<HTMLElement>('.course-agent-composer');
-        composer?.querySelector('textarea')?.focus();
-        composer?.classList.add('course-agent-composer-pulse');
-        composer?.addEventListener(
-          'animationend',
-          () => composer.classList.remove('course-agent-composer-pulse'),
-          { once: true },
-        );
-      }}
+      onClick={() => onStart(text)}
     >
       <span
         className="course-agent-starter-icon rounded-2 bg-primary-subtle text-primary d-flex align-items-center justify-content-center"
@@ -516,6 +525,7 @@ function Chat({
   const agentIdle = lifecycle?.status === 'offline' || lifecycle?.status === 'waiting_for_user';
   const readyToSend = !pendingReview && agentIdle;
   const [draft, setDraft] = useState('');
+  const starter = useStarterPrompt(setDraft);
   // A new conversation's first attachments start in the composer, where their uploads show progress.
   const drafts = useDraftAttachments(initialMessage?.attachments);
   const [sending, setSending] = useState(false);
@@ -712,7 +722,7 @@ function Chat({
             <Loading />
           )}
           {historyReady && !showInitialText && messages.length === 0 && (
-            <EmptyConversation onStart={setDraft} />
+            <EmptyConversation onStart={starter.start} />
           )}
           {messages.map((message, index) => (
             <Message
@@ -821,6 +831,7 @@ function Chat({
         </Alert>
       )}
       <Composer
+        ref={starter.composerRef}
         draft={draft}
         disabled={!connected || !(readyToSend || replyDenies) || deny.isPending}
         placeholder={
@@ -859,6 +870,7 @@ function Chat({
 }
 
 function Composer({
+  ref,
   draft,
   onDraftChange,
   onSubmit,
@@ -875,6 +887,7 @@ function Composer({
   children,
   onStop,
 }: {
+  ref?: Ref<HTMLDivElement>;
   draft: string;
   onDraftChange: (draft: string) => void;
   onSubmit: (event?: SyntheticEvent) => void;
@@ -906,7 +919,10 @@ function Composer({
 
   return (
     <Form className="border-top p-3" onSubmit={submit}>
-      <div className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}>
+      <div
+        ref={ref}
+        className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}
+      >
         <DraftAttachmentList
           attachments={attachments}
           sending={pending}
