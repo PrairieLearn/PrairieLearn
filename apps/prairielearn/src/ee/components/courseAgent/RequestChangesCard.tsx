@@ -11,6 +11,8 @@ import { useTRPC } from '../../../trpc/course/context.js';
 import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
 import type { ReviewDiffFile } from '../../lib/course-agent/review-diff.js';
 
+import { AutoApproveModal } from './AutoApproveModal.js';
+
 // The diff renderer and its syntax highlighter are only needed once the review is opened.
 const LazyReviewDiff = lazy(() =>
   import('./ReviewDiff.js').then(
@@ -27,37 +29,44 @@ function ReviewDiffLoadError() {
   );
 }
 
+// Saving runs in the background; poll until it records a result.
+function refetchWhileSaving(query: {
+  state: { data?: { status: string; result?: RequestChangesResult | null } };
+}) {
+  const data = query.state.data;
+  return data?.status === 'decided' && !data.result ? 2000 : false;
+}
+
 export function RequestChangesCard({
   conversationId,
   reviewId,
+  autoApproved,
   canResume,
-  autoApprove,
+  onApprovedOnce,
   onAlwaysApprove,
 }: {
   conversationId: string;
   reviewId: string;
+  /** PrairieLearn approved this review when the agent submitted it, so it only shows the result. */
+  autoApproved?: boolean;
   /** The agent is idle but has not received this review's result, for example after Stop. */
   canResume: boolean;
-  /** Submitted under "Always approve", so the agent service asks PrairieLearn to approve it. */
-  autoApprove: boolean;
-  /** The instructor approved this review and asked not to be asked again in this course. */
+  /** The instructor approved this review alone, which is when auto-approve is worth offering. */
+  onApprovedOnce: () => void;
   onAlwaysApprove: () => void;
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const [showChanges, setShowChanges] = useState(false);
-  const [shownAt] = useState(Date.now);
+  const [confirmingAlways, setConfirmingAlways] = useState(false);
   const reviewInput = { conversationId, reviewId };
   const review = useQuery({
     ...trpc.courseAgent.getReview.queryOptions(reviewInput),
     retry: false,
-    // Saving runs in the background; poll until it records a result. An automatic approval is
-    // polled for a while too, after which a refused one is left for the instructor.
-    refetchInterval: (query) => {
-      const data = query.state.data;
-      if (data?.status === 'decided' && !data.result) return 2000;
-      return autoApprove && autoApproving(query.state, shownAt) ? 2000 : false;
-    },
+    // The panel can fetch an auto-approved review while the agent is still submitting it, so a
+    // pending answer is stale.
+    refetchInterval: (query) =>
+      autoApproved && query.state.data?.status === 'pending' ? 1000 : refetchWhileSaving(query),
   });
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: trpc.courseAgent.getReview.queryKey(reviewInput) });
@@ -82,43 +91,44 @@ export function RequestChangesCard({
   const [lastFiles, setLastFiles] = useState<ReviewDiffFile[] | null>(null);
   if (pending?.diff.files && pending.diff.files !== lastFiles) setLastFiles(pending.diff.files);
   const files = pending?.diff.files ?? lastFiles;
-  const decide = (value: 'approved' | 'denied') =>
-    decision.mutate({ conversationId, reviewId, decision: value });
+  const decide = (value: 'approved' | 'denied') => {
+    decision.mutate(
+      { conversationId, reviewId, decision: value },
+      { onSuccess: value === 'approved' ? onApprovedOnce : undefined },
+    );
+  };
   const approveAlways = () =>
     decision.mutate(
       { conversationId, reviewId, decision: 'approved' },
       { onSuccess: onAlwaysApprove },
     );
-  const autoApprovalPolled = autoApprove && autoApproving(review, shownAt);
   const actionsDisabled = !pending || decision.isPending;
   const canApprove = !!pending?.diff.files;
+  // An auto-approved review has nothing to show until PrairieLearn reports it decided.
+  if (autoApproved && (review.isLoading || pending)) return null;
   return (
     <div className="course-agent-review border rounded-3">
       {data?.status === 'decided' && data.result ? (
         <ReviewResult result={data.result} />
-      ) : (
+      ) : autoApproved ? null : (
         <ReviewActions
           disabled={actionsDisabled}
           canApprove={canApprove}
           files={files}
           onViewChanges={() => setShowChanges(true)}
           onDecision={decide}
-          onApproveAlways={approveAlways}
+          onApproveAlways={() => setConfirmingAlways(true)}
         />
       )}
-      {/* The buttons stay in case the automatic approval is refused. */}
-      {autoApprovalPolled && (
-        <p className="small text-muted mt-2 mb-0" role="status">
-          Approving automatically…
-        </p>
-      )}
       {data?.status === 'decided' && !data.result && (
-        <p className="small text-muted mt-2 mb-0" role="status">
+        <p className={clsx('small text-muted mb-0', !autoApproved && 'mt-2')} role="status">
           Saving and syncing…
         </p>
       )}
       {data?.status === 'unavailable' && (
-        <p className="small text-muted mt-2 mb-0">This review is no longer available.</p>
+        <p className={clsx('small text-muted mb-0', !autoApproved && 'mt-2')}>
+          This review is no longer available.
+        </p>
       )}
       {/* The composer delivers a denial by message again when the instructor resends it. */}
       {canResume && data?.status === 'decided' && data.result && !data.result.viaMessage && (
@@ -164,8 +174,16 @@ export function RequestChangesCard({
           setShowChanges(false);
         }}
         onApproveAlways={() => {
-          approveAlways();
           setShowChanges(false);
+          setConfirmingAlways(true);
+        }}
+      />
+      <AutoApproveModal
+        show={confirmingAlways}
+        onHide={() => setConfirmingAlways(false)}
+        onConfirm={() => {
+          setConfirmingAlways(false);
+          approveAlways();
         }}
       />
       {failure && (
@@ -177,15 +195,6 @@ export function RequestChangesCard({
       )}
     </div>
   );
-}
-
-const AUTO_APPROVAL_WAIT_MS = 60_000;
-
-function autoApproving(
-  { data, dataUpdatedAt }: { data: { status: string } | undefined; dataUpdatedAt: number },
-  shownAt: number,
-) {
-  return data?.status === 'pending' && dataUpdatedAt - shownAt < AUTO_APPROVAL_WAIT_MS;
 }
 
 function ReviewActions({
@@ -252,7 +261,7 @@ function ReviewActions({
           disabled={disabled || !canApprove}
           onClick={onApproveAlways}
         >
-          Always approve
+          Auto-approve
         </Button>
         <Button
           variant="link"
@@ -332,7 +341,7 @@ function ReviewChangesModal({
           disabled={actionsDisabled || !canApprove}
           onClick={onApproveAlways}
         >
-          Always approve
+          Auto-approve
         </Button>
         <Button
           variant="outline-secondary"
