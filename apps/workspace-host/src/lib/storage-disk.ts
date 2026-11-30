@@ -8,7 +8,7 @@ import { REPOSITORY_ROOT_PATH } from './paths.js';
 
 const storageDisks = new Map<string, Disk>();
 
-export function makeLocalStorageDisk(bucket: string): Disk {
+function makeLocalStorageDisk(bucket: string): Disk {
   let disk = storageDisks.get(bucket);
   if (!disk) {
     const storageDir = path.resolve(REPOSITORY_ROOT_PATH, '.local', 'flydrive', bucket);
@@ -17,4 +17,21 @@ export function makeLocalStorageDisk(bucket: string): Disk {
     storageDisks.set(bucket, disk);
   }
   return disk;
+}
+
+export async function writeLocalWorkspaceLog({
+  bucket,
+  workspaceId,
+  version,
+  startedAt,
+  logs,
+}: {
+  bucket: string;
+  workspaceId: string;
+  version: string;
+  startedAt: string;
+  logs: Buffer;
+}): Promise<void> {
+  const key = `${workspaceId}/${version}/${startedAt.replaceAll(':', '-')}.log`;
+  await makeLocalStorageDisk(bucket).put(key, logs);
 }

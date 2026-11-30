@@ -34,8 +34,20 @@ describe('local Flydrive storage', () => {
   it('reads workspace logs in order without including another version', async () => {
     const bucket = `flydrive-test-${randomUUID()}`;
     try {
-      await uploadToS3(bucket, '123/1/2026-02.log', null, false, Buffer.from('second'));
-      await uploadToS3(bucket, '123/1/2026-01.log', null, false, Buffer.from('first'));
+      await uploadToS3(
+        bucket,
+        '123/1/2026-11-30T22-51-02.160291726Z.log',
+        null,
+        false,
+        Buffer.from('second'),
+      );
+      await uploadToS3(
+        bucket,
+        '123/1/2026-11-30T22-51-01.160291726Z.log',
+        null,
+        false,
+        Buffer.from('first'),
+      );
       await uploadToS3(bucket, '123/11/2026-01.log', null, false, Buffer.from('other'));
 
       expect(await getStoredWorkspaceLogs(bucket, '123', 1)).toEqual(['first', 'second']);
@@ -55,7 +67,7 @@ describe('local Flydrive storage', () => {
       if (req.url?.includes('list-type=2')) {
         res.setHeader('content-type', 'application/xml');
         res.end(
-          '<ListBucketResult><Name>logs</Name><Contents><Key>123/1/first.log</Key><Size>5</Size><LastModified>2026-01-01T00:00:00.000Z</LastModified></Contents><IsTruncated>false</IsTruncated></ListBucketResult>',
+          '<ListBucketResult><Name>logs</Name><Contents><Key>123/1/2026-11-30T22:51:01.160291726Z.log</Key><Size>5</Size><LastModified>2026-11-30T22:51:01.000Z</LastModified></Contents><IsTruncated>false</IsTruncated></ListBucketResult>',
         );
       } else if (req.url?.includes('missing')) {
         res.writeHead(404, { 'content-type': 'application/xml' });
@@ -87,6 +99,9 @@ describe('local Flydrive storage', () => {
       );
       const listing = requests.find((request) => request.includes('list-type=2'));
       expect(new URL(listing!, 'http://localhost').searchParams.get('prefix')).toBe('123/1/');
+      expect(requests.some((request) => decodeURIComponent(request).includes('T22:51:01'))).toBe(
+        true,
+      );
     } finally {
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),

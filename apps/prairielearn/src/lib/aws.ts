@@ -29,7 +29,7 @@ const awsConfigProvider = makeAwsConfigProvider({
   getS3ClientConfig: () => ({}),
 });
 
-const makeS3ClientConfig = awsConfigProvider.makeS3ClientConfig;
+export const makeS3ClientConfig = awsConfigProvider.makeS3ClientConfig;
 
 export const makeAwsClientConfig = awsConfigProvider.makeAwsClientConfig;
 
