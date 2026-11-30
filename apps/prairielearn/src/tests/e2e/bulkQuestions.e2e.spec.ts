@@ -154,6 +154,13 @@ test.describe('Adding a question from preview', () => {
     await expect(dialog.getByText('Add two numbers', { exact: true })).toHaveCount(0);
     await expect(dialog.getByText('addNumbers', { exact: true })).toHaveCount(0);
     await expandAssessmentGroups(dialog);
+    const existingAssessmentCheckbox = dialog.getByRole('checkbox', {
+      name: /^HW1\b.*\bAlready added\b/,
+    });
+    await expect(existingAssessmentCheckbox).toBeChecked();
+    await expect(existingAssessmentCheckbox).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'Add to 0 assessments' })).toBeDisabled();
+
     const assessmentCheckbox = dialog.getByRole('checkbox', { name: `HW${assessmentNumber}` });
     await expect(assessmentCheckbox).toBeVisible();
     await expect(assessmentCheckbox).not.toHaveAccessibleName(/\bAlready added\b/);
@@ -168,6 +175,8 @@ test.describe('Adding a question from preview', () => {
     await addButton.click();
     await expandAssessmentGroups(dialog);
     await expect(assessmentCheckbox).toHaveAccessibleName(/\bAlready added\b/);
+    await expect(assessmentCheckbox).toBeChecked();
+    await expect(assessmentCheckbox).toBeDisabled();
   });
 
   test('offers the picker on the course preview to editors only', async ({

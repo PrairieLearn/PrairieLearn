@@ -123,6 +123,11 @@ export function AssessmentMembershipModal({
   const assessments = (assessmentsQuery.data ?? []).filter(
     (assessment) => config.includeAssessmentsWithoutQuestions || assessment.referencedCount > 0,
   );
+  const alreadyAddedAssessmentIds = new Set(
+    isAddingSingleQuestion
+      ? assessments.filter((assessment) => assessment.allQuestionsPresent).map(({ id }) => id)
+      : [],
+  );
 
   const toggleAssessment = (assessmentId: string) => {
     setSelectedAssessmentIds((prev) => {
@@ -166,7 +171,10 @@ export function AssessmentMembershipModal({
   const appError = getAppError<
     QuestionsError['AddToAssessment'] | QuestionsError['RemoveFromAssessment']
   >(mutation.error);
-  const selectedCount = selectedAssessmentIds.size;
+  const assessmentIdsToSubmit = [...selectedAssessmentIds].filter(
+    (id) => !alreadyAddedAssessmentIds.has(id),
+  );
+  const selectedCount = assessmentIdsToSubmit.length;
   const canSubmit = selectedCount > 0;
 
   return (
@@ -215,7 +223,7 @@ export function AssessmentMembershipModal({
           isLoading={assessmentsQuery.isLoading}
           selectedAssessmentIds={selectedAssessmentIds}
           emptyMessage={config.emptyMessage}
-          showAlreadyAdded={isAddingSingleQuestion}
+          alreadyAddedAssessmentIds={alreadyAddedAssessmentIds}
           onToggle={toggleAssessment}
         />
 
@@ -229,9 +237,7 @@ export function AssessmentMembershipModal({
         <Button
           variant={config.submitVariant}
           disabled={!canSubmit || mutation.isPending}
-          onClick={() =>
-            mutation.mutate({ questionIds, assessmentIds: [...selectedAssessmentIds] })
-          }
+          onClick={() => mutation.mutate({ questionIds, assessmentIds: assessmentIdsToSubmit })}
         >
           {config.submitVerb} {selectedCount} {selectedCount === 1 ? 'assessment' : 'assessments'}
         </Button>
