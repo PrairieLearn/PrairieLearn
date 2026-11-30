@@ -92,10 +92,11 @@ export function RubricInput({
             <>
               <button
                 type="button"
-                className="btn btn-sm btn-link"
+                className="btn btn-sm btn-outline-secondary"
                 data-key-binding={enableKeyboardShortcuts ? 'a' : undefined}
                 onClick={onShowAdjustment}
               >
+                <i className="bi bi-plus-slash-minus me-1" aria-hidden="true" />
                 Apply adjustment
                 {enableKeyboardShortcuts && (
                   <kbd aria-hidden="true" className="pl-kbd kbd-semi-transparent ms-2">

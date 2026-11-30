@@ -1143,10 +1143,16 @@ export function RubricSettings({
                       strategy={dropBlocked ? noSortingShift : verticalListSortingStrategy}
                     >
                       {displayRows.map((row, position) => {
+                        // A thicker line marks where a top-level group starts or ends.
+                        const next = displayRows.at(position + 1);
+                        const endsBlock =
+                          (next?.depth ?? 0) === 0 &&
+                          (row.depth > 0 || Boolean(next?.rubric_item.is_group));
                         if (row.kind === 'add') {
                           return (
                             <AddRow
                               key={`add-${rubricItems[row.groupIdx].unique_key}`}
+                              endsBlock={endsBlock}
                               groupDepth={rubricItems[row.groupIdx].depth}
                               groupName={rubricItems[row.groupIdx].rubric_item.description}
                               guides={guides[position]}
@@ -1162,6 +1168,7 @@ export function RubricSettings({
                         return (
                           <RubricRow
                             key={it.unique_key}
+                            endsBlock={endsBlock}
                             item={it}
                             isKeyboardDragging={isKeyboardDrag && idx === activeDragIdx}
                             dropIndicator={
@@ -1247,6 +1254,7 @@ export function RubricSettings({
                   )}
                   {hasCourseInstancePermissionEdit && (
                     <AddRow
+                      endsBlock={false}
                       groupDepth={null}
                       groupName=""
                       guides={[]}
@@ -1501,6 +1509,7 @@ function RubricRow({
   onHandleKeyDown,
   isKeyboardDragging,
   dropIndicator,
+  endsBlock,
   guides,
   hasChildren,
   collapse,
@@ -1521,6 +1530,8 @@ function RubricRow({
   isKeyboardDragging: boolean;
   /** While dragging with the keyboard: the row lands just before or after this one. */
   dropIndicator: 'before' | 'after' | null;
+  /** Whether a top-level group starts or ends below this row. */
+  endsBlock: boolean;
   guides: TreeGuide[];
   hasChildren: boolean;
   /** For groups: whether the contents are hidden (collapsed, or while dragging the group). */
@@ -1551,10 +1562,6 @@ function RubricRow({
     <tr
       ref={setNodeRef}
       style={{
-        // Group rows are tinted with their level's color.
-        ...(isGroup && {
-          '--bs-table-bg': groupTint(depth),
-        }),
         opacity: isDragging ? 0.5 : undefined,
         ...(dragState === 'invalid' && { '--bs-table-bg-state': 'var(--bs-danger-bg-subtle)' }),
         // Use Translate, not Transform: dnd-kit's full transform includes scaleX/scaleY,
@@ -1564,6 +1571,7 @@ function RubricRow({
       }}
       className={clsx(
         'tree-row rubric-editor-row',
+        endsBlock && 'rubric-block-end',
         dropIndicator && `rubric-drop-${dropIndicator}`,
       )}
       data-rubric-key={item.unique_key}
@@ -1977,10 +1985,10 @@ function buildDisplayRows(
 
 /**
  * A shallow row at the end of a group for adding an item or a subgroup to it.
- * It is tinted like the group's own row, so the two rows bracket the group.
  * With no group (`groupDepth` null), it ends the table and adds at the top level.
  */
 function AddRow({
+  endsBlock,
   groupDepth,
   groupName,
   guides,
@@ -1989,6 +1997,8 @@ function AddRow({
   onAddItem,
   onAddGroup,
 }: {
+  /** Whether a top-level group starts or ends below this row. */
+  endsBlock: boolean;
   groupDepth: number | null;
   groupName: string;
   guides: TreeGuide[];
@@ -2004,13 +2014,7 @@ function AddRow({
   const buttonClass =
     'btn btn-sm btn-link text-muted text-decoration-none px-0 py-1 d-inline-flex align-items-center';
   return (
-    <tr
-      style={
-        groupDepth == null
-          ? undefined
-          : ({ '--bs-table-bg': groupTint(groupDepth) } as CSSProperties)
-      }
-    >
+    <tr className={clsx(endsBlock && 'rubric-block-end')}>
       <td colSpan={columnCount} className="position-relative py-1">
         <TreeGuideLines guides={guides} groupDepth={null} />
         <div
@@ -2075,10 +2079,6 @@ const NESTING_LEVEL_COLORS = ['var(--bs-primary)', 'var(--bs-purple)'];
 
 function nestingLevelColor(level: number) {
   return NESTING_LEVEL_COLORS[level % NESTING_LEVEL_COLORS.length];
-}
-
-function groupTint(level: number) {
-  return `color-mix(in srgb, ${nestingLevelColor(level)} 12%, var(--bs-body-bg))`;
 }
 
 function DeleteGroupModal({
