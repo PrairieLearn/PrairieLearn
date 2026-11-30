@@ -169,3 +169,18 @@ WHERE
 ORDER BY
   assessment_id,
   number;
+
+-- BLOCK update_assessment_structure_metadata
+UPDATE assessments
+SET
+  title = $title,
+  sync_warnings = $warnings
+WHERE
+  id = $assessment_id
+  AND deleted_at IS NULL
+RETURNING
+  id;
+
+-- BLOCK sync_assessment_structure
+SELECT
+  sync_assessment_structure ($assessment_id, $course_id, $params, TRUE);
