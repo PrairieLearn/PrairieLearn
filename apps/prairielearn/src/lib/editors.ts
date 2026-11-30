@@ -22,6 +22,7 @@ import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
 import { type AssessmentEdit, assessmentEditPreservesSharing } from '../sync/assessmentEdit.js';
 import * as courseDB from '../sync/course-db.js';
+import { type QuestionDeletion } from '../sync/questionDeleteSync.js';
 import { questionEditsPreserveSharing } from '../sync/questionSync.js';
 import { changedSyncFingerprintKeys, getSyncFingerprint } from '../sync/syncFingerprint.js';
 import * as syncFromDisk from '../sync/syncFromDisk.js';
@@ -157,6 +158,7 @@ interface BaseEditorOptionsInternal extends BaseEditorOptions {
 interface WriteResult {
   pathsToAdd: string[];
   commitMessage: string;
+  deletedQuestions?: QuestionDeletion['questions'];
 }
 
 export abstract class Editor {
@@ -301,8 +303,9 @@ export abstract class Editor {
         const reset = (ref: string) =>
           checkoutCourseRevision(job, gitOptions, { ref, clean: true });
         const editedPaths = new Set<string>();
+        let questionDeletion: QuestionDeletion | undefined;
 
-        const writeAndCommitChanges = async () => {
+        const writeAndCommitChanges = async (baseRevision: string) => {
           job.data.saveAttempted = true;
 
           job.info('Write changes to disk');
@@ -310,6 +313,10 @@ export abstract class Editor {
           // retry resets to newer remote files. No part may be written before validation.
           await beforeWrite?.(job);
           const writeResult = await this.write();
+          questionDeletion = writeResult?.deletedQuestions && {
+            baseRevision,
+            questions: writeResult.deletedQuestions,
+          };
 
           if (!writeResult) {
             job.info('No files were changed');
@@ -441,6 +448,7 @@ export abstract class Editor {
               preparedCourseData,
               editedPaths: job.data.saveSucceeded ? [...editedPaths] : [],
               forceFull: hasIncomingRemoteChanges,
+              questionDeletion: job.data.saveSucceeded ? questionDeletion : undefined,
               assessmentEdit: job.data.saveSucceeded ? assessmentEdit : undefined,
               questionAssessmentEdit: job.data.saveSucceeded ? questionAssessmentEdit : undefined,
             }),
@@ -449,7 +457,7 @@ export abstract class Editor {
           job.data.syncSucceeded = true;
         };
         try {
-          await writeAndCommitChanges();
+          await writeAndCommitChanges(initialRevision);
           const candidateRevision = await reset('HEAD');
           preparedCourseData = await prepareCandidate(candidateRevision);
 
@@ -462,7 +470,7 @@ export abstract class Editor {
             if (!(await wasPublished(candidateRevision, confirmedRevision))) {
               const retryBase = confirmedRevision;
               editedPaths.clear();
-              await writeAndCommitChanges();
+              await writeAndCommitChanges(retryBase);
               const retryRevision = await reset('HEAD');
               preparedCourseData = await prepareCandidate(retryRevision);
               try {
@@ -1741,6 +1749,23 @@ export class QuestionDeleteEditor extends Editor {
     const pathsToAdd: string[] = [];
     const qidsToRemove = qidsToRemoveForQuestions(this.questions);
 
+    if (config.fileEditorUseGit) {
+      for (const { qid, uuid } of this.questions) {
+        if (!qid || !uuid) continue;
+        const info = await courseDB.loadInfoFile({
+          coursePath: this.course.path,
+          filePath: path.join('questions', qid, 'info.json'),
+          tolerateMissing: true,
+        });
+        if (info?.uuid && info.uuid.toLowerCase() !== uuid.toLowerCase()) {
+          throw new HttpStatusError(
+            409,
+            `Question "${qid}" changed identity. Reload before deleting it.`,
+          );
+        }
+      }
+    }
+
     // Assessment files are rewritten under this course's repository path, so
     // shared-question references from other courses must be ignored here.
     const referencingAssessments = await selectAssessmentsReferencingQuestions({
@@ -1792,6 +1817,7 @@ export class QuestionDeleteEditor extends Editor {
 
     return {
       pathsToAdd,
+      deletedQuestions: this.questions.map(({ id, qid, uuid }) => ({ id, qid, uuid })),
       commitMessage:
         this.questions.length === 1
           ? `delete question ${this.questions[0].qid}`

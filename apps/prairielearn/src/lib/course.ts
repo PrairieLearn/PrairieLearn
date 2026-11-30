@@ -17,7 +17,7 @@ import {
   publishCourseSyncState,
   selectCourseById,
 } from '../models/course.js';
-import { syncQuestionQid, syncQuestionTitle } from '../models/question.js';
+import { softDeleteQuestions, syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 import { type AssessmentEdit, planAssessmentEditSync } from '../sync/assessmentEdit.js';
 import {
@@ -30,6 +30,7 @@ import { applyAssessmentModuleChanges } from '../sync/fromDisk/assessmentModules
 import { syncAssessmentEdit } from '../sync/fromDisk/assessments.js';
 import * as infofile from '../sync/infofile.js';
 import { planQuestionAssessmentSync } from '../sync/questionAssessmentSync.js';
+import { type QuestionDeletion, planQuestionDeletion } from '../sync/questionDeleteSync.js';
 import {
   getQuestionSyncPlan,
   syncNewQuestions,
@@ -93,6 +94,7 @@ export async function syncCourseFromDisk({
   job,
   preparedCourseData,
   editedPaths = [],
+  questionDeletion,
   assessmentEdit,
   questionAssessmentEdit,
   forceFull = false,
@@ -104,6 +106,7 @@ export async function syncCourseFromDisk({
   job: ServerJob;
   preparedCourseData?: PreparedCourseData;
   editedPaths?: string[];
+  questionDeletion?: QuestionDeletion;
   assessmentEdit?: AssessmentEdit;
   questionAssessmentEdit?: string;
   forceFull?: boolean;
@@ -185,18 +188,66 @@ export async function syncCourseFromDisk({
       return { status: 'complete', hadJsonErrors: false };
     }
   }
-  const questionChanges = canPlanPartialSync
-    ? await withSyncFeatures(() =>
-        getQuestionSyncPlan({
-          course,
-          oldHash: startGitHash,
-          newHash: endGitHash,
-          editedPaths,
-          questionAssessmentEdit,
-          allowAssessmentRecovery: expectedRevision !== undefined,
-        }),
-      )
-    : null;
+  if (canPlanPartialSync && startGitHash && expectedRevision && questionDeletion) {
+    const oldHash = startGitHash;
+    const deletion = await withSyncFeatures(() =>
+      planQuestionDeletion({
+        course,
+        oldHash,
+        newHash: endGitHash,
+        deletion: questionDeletion,
+        sharingEnabled: fingerprint.features['question-sharing'],
+      }),
+    );
+    const prepared =
+      deletion &&
+      (await chunks.prepareQuestionContentChunks({
+        course,
+        questions: [],
+        deletedQids: deletion.qids,
+        commitHash: endGitHash,
+        usesChunks: config.chunksGenerator,
+      }));
+    if (deletion && prepared) {
+      job.info(`Syncing question deletions: ${deletion.qids.join(', ')}`);
+      await sqldb.runInTransactionAsync(async () => {
+        await softDeleteQuestions(course.id, deletion.questionIds);
+        for (const assessment of deletion.assessments) {
+          await syncAssessmentEdit({
+            ...assessment,
+            courseId: course.id,
+            settingsChanged: false,
+            syncStructure: true,
+            syncTools: true,
+            syncOrder: false,
+            setId: null,
+            moduleId: null,
+          });
+        }
+        await chunks.applyPreparedChunks(course.id, prepared);
+        await publishCourseSyncState(course.id, endGitHash, fingerprint);
+      });
+      for (const assessment of deletion.assessments) {
+        for (const warning of assessment.assessment.warnings) job.warn(warning);
+      }
+      chunks.logChunkChangesToJob(prepared.changes, job);
+      if (config.devMode) flushElementCache();
+      return { status: 'complete', hadJsonErrors: false };
+    }
+  }
+  const questionChanges =
+    canPlanPartialSync && !questionDeletion
+      ? await withSyncFeatures(() =>
+          getQuestionSyncPlan({
+            course,
+            oldHash: startGitHash,
+            newHash: endGitHash,
+            editedPaths,
+            questionAssessmentEdit,
+            allowAssessmentRecovery: expectedRevision !== undefined,
+          }),
+        )
+      : null;
   const dependentAssessments =
     questionChanges &&
     (await withSyncFeatures(() =>
