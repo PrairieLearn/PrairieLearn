@@ -5,7 +5,7 @@ import type { QuestionDialogData as DialogData } from '../lib/question-dialogs.t
 import type { UntypedResLocals } from '../lib/res-locals.types.js';
 import { getSubmissionInfo } from '../lib/submission-info.js';
 
-import type { SubmissionForRender } from './SubmissionPanel.js';
+import type { SubmissionSummary } from './SubmissionPanel.js';
 
 /** Application data kept outside the question document, including copy credentials. */
 export function QuestionDialogData({
@@ -25,7 +25,7 @@ export function QuestionDialogData({
               courseId: resLocals.course.id,
               targets: questionCopyTargets,
             },
-      submissions: resLocals.submissions.map((submission: SubmissionForRender) =>
+      submissions: resLocals.submissions.map((submission: SubmissionSummary) =>
         getSubmissionInfo({
           submission,
           question: resLocals.question,

@@ -1,3 +1,9 @@
+import {
+  getComparableQuestionFormData,
+  initializeQuestionFormState,
+  isQuestionFormDirty,
+} from './question-form.js';
+
 let skipNextConfirmation = false;
 
 /**
@@ -20,129 +26,15 @@ export function consumeSkippedFormConfirmation(): boolean {
   return skipped;
 }
 
-function skippedFieldsFromForm(form: HTMLFormElement): Set<string> {
-  return new Set([
-    '__csrf_token',
-    '__variant_id',
-    ...Array.from(
-      form.querySelectorAll<HTMLInputElement>('[data-skip-unload-check]'),
-      (input) => input.name,
-    ).filter(Boolean),
-  ]);
-}
-
-function getQuestionFormParams(form: HTMLFormElement): URLSearchParams {
-  // Cast FormData since TS does not support this parameter,
-  // see https://github.com/microsoft/TypeScript/issues/30584
-  const formData = new URLSearchParams(new FormData(form) as any);
-  skippedFieldsFromForm(form).forEach((field) => formData.delete(field));
-  formData.sort(); // Ensure consistent ordering for comparison
-  return formData;
-}
-
-function getQuestionFormData(form: HTMLFormElement): string {
-  return getQuestionFormParams(form).toString();
-}
-
-function saveQuestionFormData(form: HTMLFormElement | null) {
-  if (form) form.dataset.originalFormData = getQuestionFormData(form);
-}
-
-function updateQuestionFormData(form: HTMLFormElement, input: HTMLInputElement) {
-  // If the original form data is not set, the initial update has not occurred yet, so rely on that to retrieve the value.
-  if (form.dataset.originalFormData === undefined) return;
-
-  const skippedFields = skippedFieldsFromForm(form);
-  const updatedFormData = new URLSearchParams(form.dataset.originalFormData);
-  const currentFormData = new FormData(form);
-
-  // Update only the relevant input. Assumes that the input's name is unique in
-  // the form. If this input is marked to be skipped, do not update the form
-  // data. The value is retrieved from the FormData object, as it may have been
-  // changed in the formdata event handler.
-  if (!skippedFields.has(input.name) && currentFormData.has(input.name)) {
-    updatedFormData.delete(input.name);
-    updatedFormData.append(input.name, currentFormData.get(input.name)?.toString() ?? '');
-  }
-
-  // The deferred initialization may have added new fields to the form, so
-  // ensure those are included as well to ensure no problems on unload. Add any
-  // fields that were not present in the original form data and are not marked
-  // to be skipped.
-  currentFormData.forEach((value, key) => {
-    if (!updatedFormData.has(key) && !skippedFields.has(key)) {
-      updatedFormData.append(key, value.toString());
-    }
-  });
-
-  updatedFormData.sort(); // Ensure consistent ordering for comparison
-  form.dataset.originalFormData = updatedFormData.toString();
-}
-
-/** Maintains the saved form state that unsaved answers are compared against. */
-function watchSavedQuestionFormData(form: HTMLFormElement, onSave: () => void): () => void {
-  // Set form state on load. Use timeout of zero to trigger this change in the
-  // next event cycle. This ensures any initialization code done by elements is
-  // executed before saving the data.
-  const initialTimeoutId = setTimeout(() => {
-    saveQuestionFormData(form);
-    onSave();
-  }, 0);
-
-  // Set form state on submit, since in this case the "unsaved" data is being saved
-  const handleSubmit = () => {
-    saveQuestionFormData(form);
-    onSave();
-  };
-  form.addEventListener('submit', handleSubmit);
-
-  // For elements that have a deferred initialization of their input fields
-  // (such as lazy loading or async modules), we need to observe changes to
-  // those fields and save the form data once they are initialized. Only the
-  // first change is considered initialization.
-  //
-  // Note that we observe changes to the `value` DOM attribute, not the `value`
-  // property (which is what determines the form value). Direct changes to the
-  // property are not observable via MutationObserver, however modern browsers
-  // will reflect property changes to the attribute in many cases, including the
-  // common case of `<input type="hidden">` elements used for deferred
-  // initialization. Custom elements also have the option of using
-  // `setAttribute` to set the `value` attribute when they initialize their
-  // inputs if their specific use-case requires it. See:
-  // https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflecting-content-attributes-in-idl-attributes
-  // https://html.spec.whatwg.org/multipage/input.html#hidden-state-(type=hidden)
-  // https://html.spec.whatwg.org/multipage/input.html#dom-input-value-default
-  const observers: MutationObserver[] = [];
-  form.querySelectorAll<HTMLInputElement>('[data-deferred-initial-value]').forEach((input) => {
-    // Elements without a name cannot contribute to form data
-    if (!input.name) return;
-    const observer = new MutationObserver(() => {
-      updateQuestionFormData(form, input);
-      observer.disconnect();
-      onSave();
-    });
-    observer.observe(input, { attributes: true, attributeFilter: ['value'] });
-    observers.push(observer);
-  });
-
-  return () => {
-    clearTimeout(initialTimeoutId);
-    form.removeEventListener('submit', handleSubmit);
-    observers.forEach((observer) => observer.disconnect());
-  };
-}
-
 export function confirmOnUnload(form: HTMLFormElement): () => void {
-  const stopWatching = watchSavedQuestionFormData(form, () => {});
+  const cleanupFormState = initializeQuestionFormState(form);
 
   // Check form state on unload
   const handleBeforeUnload = (event: BeforeUnloadEvent) => {
     // Skip confirmation if explicitly requested (e.g., during intentional form submission)
     if (consumeSkippedFormConfirmation()) return;
 
-    const isSameForm = form.dataset.originalFormData === getQuestionFormData(form);
-
-    if (!isSameForm) {
+    if (isQuestionFormDirty(form)) {
       // Best practice per MDN is to call preventDefault() and set returnValue for legacy support.
       // Safari on iOS does not support confirmation on beforeunload at all.
       // https://developer.mozilla.org/en-US/docs/Web/API/Window/beforeunload_event#compatibility_notes
@@ -154,7 +46,7 @@ export function confirmOnUnload(form: HTMLFormElement): () => void {
   window.addEventListener('beforeunload', handleBeforeUnload);
 
   return () => {
-    stopWatching();
+    cleanupFormState();
     window.removeEventListener('beforeunload', handleBeforeUnload);
   };
 }
@@ -182,7 +74,7 @@ export function trackQuestionFormChanges(
     // That comparison runs once, on unload; this one runs after every change, and
     // encoding large answers such as uploaded files took tens of milliseconds per
     // keystroke. Encoding is one-to-one, so both comparisons agree.
-    const entries = Array.from(getQuestionFormParams(form));
+    const entries = Array.from(getComparableQuestionFormData(form));
     const changed =
       entries.length !== saved.length ||
       entries.some(([name, value], i) => name !== saved[i][0] || value !== saved[i][1]);
@@ -203,7 +95,7 @@ export function trackQuestionFormChanges(
 
   // Decode the saved state when it changes, not on every check. Reading it from
   // the form keeps updates for deferred initial values.
-  const stopWatching = watchSavedQuestionFormData(form, () => {
+  const stopWatching = initializeQuestionFormState(form, () => {
     if (form.dataset.originalFormData === undefined) return;
     savedEntries = Array.from(new URLSearchParams(form.dataset.originalFormData));
     scheduleCheck();
