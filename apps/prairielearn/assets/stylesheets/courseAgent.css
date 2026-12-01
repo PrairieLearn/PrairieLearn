@@ -62,18 +62,6 @@ textarea.course-agent-composer-input {
   padding-inline: 0;
 }
 
-/* Matches the composer's padding, and lets narrow cards shorten "View changes" to "View". */
-.course-agent-review {
-  container-type: inline-size;
-  padding: 0.75rem;
-}
-
-@container (max-width: 19rem) {
-  .course-agent-review-view-wide {
-    display: none;
-  }
-}
-
 .course-agent-attachment {
   width: 6rem;
   height: 6rem;

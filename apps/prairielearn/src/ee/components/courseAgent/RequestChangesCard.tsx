@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { type ReactNode, Suspense, lazy, useState } from 'react';
-import { Alert, Button, ListGroup, Modal, Spinner } from 'react-bootstrap';
+import { Alert, Button, Modal, Spinner } from 'react-bootstrap';
 
 import type { RequestChangesResult } from '@prairielearn/course-agent-types';
 import { getAppError } from '@prairielearn/trpc/client';
@@ -77,22 +77,47 @@ export function RequestChangesCard({
     );
   const actionsDisabled = !pending || decision.isPending;
   const canApprove = !!pending?.diff.files;
-  return (
-    <div className="course-agent-review border rounded-3">
-      {data?.status === 'decided' && data.autoApproved && (
-        <p className="small text-muted mb-1">
-          <i className="bi bi-shield-check me-1" aria-hidden="true" />
-          Auto-approved
+  const decided = data?.status === 'decided' ? data : null;
+  const showActions = !decided?.result && !decided?.autoApproved && !autoApproving;
+  const notices = (
+    <>
+      {decided && !decided.result && (
+        <p className="small text-muted mb-0" role="status">
+          Saving and syncing…
         </p>
       )}
-      {data?.status === 'decided' && data.result ? (
-        <ReviewResult result={data.result} />
-      ) : data?.status === 'decided' && data.autoApproved ? null : autoApproving ? (
-        <p className="small text-muted mb-0" role="status">
-          <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
-          Auto-approving…
-        </p>
-      ) : (
+      {data?.status === 'unavailable' && (
+        <p className="small text-muted mb-0">This review is no longer available.</p>
+      )}
+      {/* A diff can fail transiently, for example while the course is locked by another save. */}
+      {(review.isError || pending?.diff.error) && (
+        <Button size="sm" variant="outline-secondary" onClick={() => void review.refetch()}>
+          Reload review
+        </Button>
+      )}
+      {pending?.diff.error && (
+        <Alert variant="danger" className="mb-0 w-100">
+          {pending.diff.error}
+        </Alert>
+      )}
+      {failure && (
+        <AppErrorAlert
+          className="mb-0 w-100"
+          error={failure}
+          render={{ UNKNOWN: ({ message }) => message }}
+        />
+      )}
+    </>
+  );
+  const hasNotices =
+    (!!decided && !decided.result) ||
+    data?.status === 'unavailable' ||
+    review.isError ||
+    !!pending?.diff.error ||
+    !!failure;
+  return (
+    <div className="card bg-body-tertiary">
+      {showActions ? (
         <ReviewActions
           disabled={actionsDisabled}
           canApprove={canApprove}
@@ -100,31 +125,30 @@ export function RequestChangesCard({
           onViewChanges={() => setShowChanges(true)}
           onDecision={decide}
           onApproveAlways={() => setConfirmingAlways(true)}
-        />
-      )}
-      {data?.status === 'decided' && !data.result && (
-        <p className="small text-muted mt-2 mb-0" role="status">
-          Saving and syncing…
-        </p>
-      )}
-      {data?.status === 'unavailable' && (
-        <p className="small text-muted mt-2 mb-0">This review is no longer available.</p>
-      )}
-      {/* A diff can fail transiently, for example while the course is locked by another save. */}
-      {(review.isError || pending?.diff.error) && (
-        <Button
-          className="mt-2"
-          size="sm"
-          variant="outline-secondary"
-          onClick={() => void review.refetch()}
         >
-          Reload review
-        </Button>
-      )}
-      {pending?.diff.error && (
-        <Alert variant="danger" className="mt-2 mb-0">
-          {pending.diff.error}
-        </Alert>
+          {hasNotices && <CardBody>{notices}</CardBody>}
+        </ReviewActions>
+      ) : (
+        <CardBody>
+          {decided?.autoApproved && (
+            <p className="small text-muted mb-0">
+              <i className="bi bi-shield-check me-1" aria-hidden="true" />
+              Auto-approved
+            </p>
+          )}
+          {decided?.result ? (
+            <ReviewResult result={decided.result} />
+          ) : (
+            autoApproving &&
+            !decided?.autoApproved && (
+              <p className="small text-muted mb-0" role="status">
+                <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
+                Auto-approving…
+              </p>
+            )
+          )}
+          {notices}
+        </CardBody>
       )}
       <ReviewChangesModal
         id={reviewId}
@@ -152,21 +176,19 @@ export function RequestChangesCard({
           approveAlways();
         }}
       />
-      {failure && (
-        <AppErrorAlert
-          className="mt-2"
-          error={failure}
-          render={{ UNKNOWN: ({ message }) => message }}
-        />
-      )}
     </div>
   );
+}
+
+function CardBody({ children }: { children: ReactNode }) {
+  return <div className="card-body d-flex flex-column align-items-start gap-2 p-2">{children}</div>;
 }
 
 function ReviewActions({
   disabled,
   canApprove,
   files,
+  children,
   onViewChanges,
   onDecision,
   onApproveAlways,
@@ -174,6 +196,8 @@ function ReviewActions({
   disabled: boolean;
   canApprove: boolean;
   files: ReviewDiffFile[] | null;
+  /** Notices about the review, shown above its buttons. */
+  children: ReactNode;
   onViewChanges: () => void;
   onDecision: (decision: 'approved' | 'denied') => void;
   onApproveAlways: () => void;
@@ -182,39 +206,35 @@ function ReviewActions({
   const deletions = files?.reduce((sum, file) => sum + file.deletions, 0) ?? 0;
   return (
     <>
-      <div className="d-flex align-items-center gap-2">
-        <i className="bi bi-exclamation-triangle text-warning" aria-hidden="true" />
-        <span>Review course changes</span>
-      </div>
-      <ListGroup className="my-2">
-        <ListGroup.Item
-          variant="secondary"
-          className="d-flex align-items-center gap-2 small"
-          title="View changes"
-          action
+      <div className="card-body d-flex flex-wrap align-items-center column-gap-2 p-2 small">
+        <i className="bi bi-file-earmark-diff text-body-secondary" aria-hidden="true" />
+        {files && (
+          <span className="text-nowrap">
+            {files.length === 1
+              ? '1 changed file'
+              : `${files.length.toLocaleString()} changed files`}
+          </span>
+        )}
+        {files?.some((file) => file.patch !== null) && <LineCounts {...{ additions, deletions }} />}
+        <Button
+          variant="link"
+          size="sm"
+          className="p-0 ms-auto text-nowrap text-decoration-none"
           onClick={onViewChanges}
         >
-          <i className="bi bi-file-earmark-diff" aria-hidden="true" />
-          {files && (
-            <span className="text-truncate">
-              {files.length === 1 ? '1 changed file' : `${files.length} changed files`}
-            </span>
-          )}
-          {files?.some((file) => file.patch !== null) && (
-            <span className="text-nowrap">
-              <span className="text-success">+{additions}</span>{' '}
-              <span className="text-danger">−{deletions}</span>
-            </span>
-          )}
-          <span className="link-primary text-nowrap ms-auto">
-            View<span className="course-agent-review-view-wide"> changes</span>
-            <i className="bi bi-chevron-right ms-1" aria-hidden="true" />
-          </span>
-        </ListGroup.Item>
-      </ListGroup>
-      <div className="d-flex flex-wrap gap-2">
-        <Button size="sm" disabled={disabled || !canApprove} onClick={() => onDecision('approved')}>
-          Approve
+          View changes
+          <i className="bi bi-chevron-right ms-1" aria-hidden="true" />
+        </Button>
+      </div>
+      {children}
+      <div className="d-flex flex-wrap justify-content-end gap-2 px-2 pb-2">
+        <Button
+          variant="outline-danger"
+          size="sm"
+          disabled={disabled}
+          onClick={() => onDecision('denied')}
+        >
+          Deny
         </Button>
         <Button
           variant="outline-primary"
@@ -224,16 +244,20 @@ function ReviewActions({
         >
           Auto-approve
         </Button>
-        <Button
-          variant="outline-secondary"
-          size="sm"
-          disabled={disabled}
-          onClick={() => onDecision('denied')}
-        >
-          Deny
+        <Button size="sm" disabled={disabled || !canApprove} onClick={() => onDecision('approved')}>
+          Approve
         </Button>
       </div>
     </>
+  );
+}
+
+function LineCounts({ additions, deletions }: { additions: number; deletions: number }) {
+  return (
+    <span className="text-nowrap">
+      <span className="text-success">+{additions.toLocaleString()}</span>{' '}
+      <span className="text-danger">−{deletions.toLocaleString()}</span>
+    </span>
   );
 }
 
