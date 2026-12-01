@@ -732,6 +732,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       if (!response.ok) throw new Error(`PrairieLearn answered ${response.status}`);
       return AutoApproveResponseSchema.parse(await response.json()).approved;
     } catch (error) {
+      // PrairieLearn answers a review it doesn't approve with approved: false, so any failure is
+      // unexpected, such as a timeout or a Worker deployed ahead of PrairieLearn.
+      this.reportError(error);
       logEvent('auto_approve_request_failed', {
         conversationId: this.name,
         reviewId,
