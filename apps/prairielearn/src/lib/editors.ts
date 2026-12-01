@@ -25,7 +25,7 @@ import {
 import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
 import * as courseDB from '../sync/course-db.js';
-import { changesOnlyQuestionContent } from '../sync/questionSync.js';
+import { changesOnlyQuestionContentOrTitles } from '../sync/questionSync.js';
 import { changedSyncFingerprintKeys, getSyncFingerprint } from '../sync/syncFingerprint.js';
 import * as syncFromDisk from '../sync/syncFromDisk.js';
 
@@ -361,7 +361,7 @@ export abstract class Editor {
             !this.course.sync_state?.incomplete &&
             changedSyncFingerprintKeys(this.course.sync_state?.fingerprint ?? null, fingerprint)
               .length === 0 &&
-            (await changesOnlyQuestionContent(this.course.path, startGitHash, revision))
+            (await changesOnlyQuestionContentOrTitles(this.course.path, startGitHash, revision))
           ) {
             return;
           }

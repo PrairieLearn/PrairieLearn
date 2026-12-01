@@ -29,7 +29,10 @@ export async function readQuestionContentChanges(
   coursePath: string,
   oldHash: string,
   newHash: string,
-  editedFiles: string[] = [],
+  {
+    editedFiles = [],
+    requireUnchangedMetadataMode = false,
+  }: { editedFiles?: string[]; requireUnchangedMetadataMode?: boolean } = {},
 ): Promise<string[] | null> {
   const gitOptions = { cwd: coursePath, reject: false } as const;
   const diff = await execa(
@@ -56,7 +59,15 @@ export async function readQuestionContentChanges(
   for (let index = 0; index < entries.length - 1; index += 2) {
     const [modeBefore, modeAfter] = entries[index].slice(1).split(' ');
     if (!regularOrAbsent.test(modeBefore) || !regularOrAbsent.test(modeAfter)) return null;
-    files.add(entries[index + 1]);
+    const file = entries[index + 1];
+    if (
+      requireUnchangedMetadataMode &&
+      path.posix.basename(file) === 'info.json' &&
+      (modeBefore !== modeAfter || modeBefore === '000000')
+    ) {
+      return null;
+    }
+    files.add(file);
   }
   if (files.size === 0) return [];
   if ([...files].some((file) => !file.startsWith('questions/'))) return null;
@@ -72,14 +83,52 @@ export async function readQuestionContentChanges(
   return [...files];
 }
 
-/** A metadata-free change cannot remove a question or change its sharing declarations. */
-export async function changesOnlyQuestionContent(
+const rawQuestionSchema = z
+  .record(z.string(), z.unknown())
+  .refine((data) => QuestionJsonSchema.safeParse(data).success);
+
+async function readQuestionMetadataWithoutTitle(
+  coursePath: string,
+  revision: string,
+  file: string,
+) {
+  const blob = await execa('git', ['show', `${revision}:./${file}`], {
+    cwd: coursePath,
+    reject: false,
+  });
+  if (blob.exitCode !== 0) return null;
+  let json: unknown;
+  try {
+    json = JSON.parse(blob.stdout);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return null;
+  }
+  const parsed = rawQuestionSchema.safeParse(json);
+  if (!parsed.success) return null;
+  const { title: _title, ...metadata } = parsed.data;
+  return metadata;
+}
+
+/** Question content and title changes leave question identity and sharing declarations intact. */
+export async function changesOnlyQuestionContentOrTitles(
   coursePath: string,
   previousRevision: string,
   revision: string,
 ): Promise<boolean> {
-  const files = await readQuestionContentChanges(coursePath, previousRevision, revision);
-  return files?.every((file) => path.posix.basename(file) !== 'info.json') ?? false;
+  const files = await readQuestionContentChanges(coursePath, previousRevision, revision, {
+    requireUnchangedMetadataMode: true,
+  });
+  if (!files) return false;
+  for (const file of files) {
+    if (path.posix.basename(file) !== 'info.json') continue;
+    const [before, after] = await Promise.all([
+      readQuestionMetadataWithoutTitle(coursePath, previousRevision, file),
+      readQuestionMetadataWithoutTitle(coursePath, revision, file),
+    ]);
+    if (!before || !after || !isDeepStrictEqual(before, after)) return false;
+  }
+  return true;
 }
 
 /** Requires the course lock and final checkout. Returns null when changes require full sync. */
@@ -97,12 +146,9 @@ export async function getQuestionSyncPlan({
   if (!oldHash) return null;
   // A reverted edit can have an empty net diff but still need reconciliation.
   if (editedPaths.some((file) => !contains(course.path, file))) return null;
-  const files = await readQuestionContentChanges(
-    course.path,
-    oldHash,
-    newHash,
-    editedPaths.map((file) => path.relative(course.path, file)),
-  );
+  const files = await readQuestionContentChanges(course.path, oldHash, newHash, {
+    editedFiles: editedPaths.map((file) => path.relative(course.path, file)),
+  });
   if (!files) return null;
   if (files.length === 0) return [];
 
