@@ -255,6 +255,12 @@ def test_format_formula_editor_deeply_nested_bare_arguments() -> None:
             (0, 1, 2, 2, 2, 2, 2, 3, 3, 4),
         ),
         (
+            "||x|| + |y|",
+            False,
+            "abs(abs(x)) + abs(y)",
+            (0, 0, 0, 0, 1, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8, 8, 8, 8, 9, 10),
+        ),
+        (
             "{:s i n 2 * x:}",
             True,
             "sin (2) * x",

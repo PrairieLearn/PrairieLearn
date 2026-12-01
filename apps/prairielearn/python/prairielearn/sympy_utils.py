@@ -2329,7 +2329,7 @@ def _convert_absolute_values_source(
     source: _MappedText, *, allow_sets: bool
 ) -> _MappedText:
     text = source.text()
-    tokens = list(source.chars)
+    edits: list[_MappedEdit] = []
     bar_pattern = re.compile(r"\|")
     search_from = 0
     preceding_bars: list[int] = []
@@ -2344,20 +2344,19 @@ def _convert_absolute_values_source(
             search_from = match.start() + 1
             continue
 
-        replacement_tokens = (
-            tokens[match.start()].replace_with("abs(")
-            + tuple(tokens[match.start() + 1 : match.end() - 1])
-            + tokens[match.end() - 1].replace_with(")")
-        )
-        text = text[: match.start()] + f"abs({content})" + text[match.end() :]
-        tokens[match.start() : match.end()] = replacement_tokens
+        edits.extend((
+            source.edit(match.start(), match.start() + 1, "abs("),
+            source.edit(match.end() - 1, match.end(), ")"),
+        ))
+        # Parentheses let nested matches keep their original source indices.
+        text = text[: match.start()] + f"({content})" + text[match.end() :]
         search_from = preceding_bars.pop() if preceding_bars else match.start()
 
     if not allow_sets and "|" in text:
         raise _SymbolicInputNormalizationError(
             f"The absolute value bars in your answer are mismatched or ambiguous: <code>{html.escape(source.raw_text)}</code>."
         )
-    return source.with_chars(tokens)
+    return source.apply_edits(sorted(edits, key=lambda edit: edit.start))
 
 
 def _normalize_symbolic_input(
