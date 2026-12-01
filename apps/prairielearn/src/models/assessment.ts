@@ -87,6 +87,18 @@ export async function selectOptionalAssessmentInCourse({
   );
 }
 
+export async function selectOptionalAssessmentByPath(
+  courseId: string,
+  shortName: string,
+  tid: string,
+) {
+  return await queryOptionalRow(
+    sql.select_assessment_by_path,
+    { course_id: courseId, short_name: shortName, tid },
+    z.object({ id: IdSchema }),
+  );
+}
+
 export async function selectAssessmentByTid({
   course_instance_id,
   tid,

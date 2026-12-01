@@ -18,7 +18,7 @@ import { type AssessmentJsonInput, AssessmentJsonSchema } from '../schemas/infoA
 import { CourseJsonSchema } from '../schemas/infoCourse.js';
 import { QuestionJsonSchema } from '../schemas/infoQuestion.js';
 
-import { prepareLocalAssessmentStructure } from './assessmentEdit.js';
+import { prepareAssessmentStructure } from './assessmentEdit.js';
 import { loadInfoFile } from './course-db.js';
 import { isPrivateQuestion } from './questionAssessmentSync.js';
 import {
@@ -191,7 +191,7 @@ export async function planQuestionDeletion({
       }
       const parsed = AssessmentJsonSchema.safeParse(current?.data);
       if (!target || !parsed.success) return null;
-      return await prepareLocalAssessmentStructure({
+      return await prepareAssessmentStructure({
         course,
         target,
         filePath,

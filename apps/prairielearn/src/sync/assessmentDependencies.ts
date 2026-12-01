@@ -1,10 +1,14 @@
 import path from 'node:path';
 
 import type { Course } from '../lib/db-types.js';
-import { hasStaleImportedAssessmentQuestions } from '../models/assessment-question.js';
-import { selectAssessmentsWithExternalDependencies } from '../models/assessment.js';
+import { selectAssessmentsWithStaleImports } from '../models/assessment-question.js';
+import {
+  selectAssessmentsWithExternalDependencies,
+  selectOptionalAssessmentInCourse,
+} from '../models/assessment.js';
 import { type AssessmentJson, AssessmentJsonSchema } from '../schemas/infoAssessment.js';
 
+import { prepareAssessmentStructure } from './assessmentEdit.js';
 import { type CourseInstanceData, loadInfoFile } from './course-db.js';
 import {
   preValidateAssessmentPreferences,
@@ -37,9 +41,10 @@ function collectImportedQuestions(assessment: AssessmentJson, assessmentId: stri
 }
 
 /** Requires the course lock. Validation only mutates the infofiles loaded here. */
-export async function assessmentDependenciesRequireFullSync(course: Course): Promise<boolean> {
+export async function planExternalAssessmentSync(course: Course, sharingEnabled: boolean) {
   const candidates = await selectAssessmentsWithExternalDependencies(course.id);
   const assessments: CourseInstanceData['assessments'] = {};
+  const assessmentsById = new Map<string, { filePath: string; data: AssessmentJson }>();
   const importedQuestions: ReturnType<typeof collectImportedQuestions> = [];
   for (const candidate of candidates) {
     const filePath = path.join(
@@ -50,26 +55,83 @@ export async function assessmentDependenciesRequireFullSync(course: Course): Pro
       'infoAssessment.json',
     );
     const loaded = await loadInfoFile<unknown>({ coursePath: course.path, filePath });
-    if (!loaded?.data || infofile.hasErrors(loaded)) return true;
+    if (!loaded?.data || infofile.hasErrors(loaded)) return null;
     const parsed = AssessmentJsonSchema.safeParse(loaded.data);
-    if (!parsed.success) return true;
+    if (!parsed.success) return null;
     const imported = collectImportedQuestions(parsed.data, candidate.id);
     if (imported.length === 0) continue;
     // Full sync must also replace development placeholders with resolved question associations.
-    if (candidate.has_sync_errors || candidate.has_import_placeholders) return true;
+    if (candidate.has_sync_errors || candidate.has_import_placeholders) return null;
     importedQuestions.push(...imported);
+    assessmentsById.set(candidate.id, { filePath, data: parsed.data });
     assessments[filePath] = infofile.makeInfoFile({ data: parsed.data });
   }
-  if (importedQuestions.length === 0) return false;
+  if (importedQuestions.length === 0) return [];
   const questionIds: Record<string, string> = {};
   const preferences = await validateAssessmentSharedQuestions(course.id, assessments, questionIds);
-  if (importedQuestions.some(({ qid }) => !(qid in questionIds))) return true;
+  if (importedQuestions.some(({ qid }) => !(qid in questionIds))) return null;
   preValidateAssessmentPreferences(assessments, {}, preferences);
-  if (Object.values(assessments).some(infofile.hasErrors)) return true;
-  return await hasStaleImportedAssessmentQuestions(
+  if (Object.values(assessments).some(infofile.hasErrors)) return null;
+  const staleIds = await selectAssessmentsWithStaleImports(
     importedQuestions.map(({ qid, ...question }) => ({
       ...question,
       question_id: questionIds[qid],
     })),
+  );
+  const plans = [];
+  for (const assessmentId of staleIds) {
+    const candidate = assessmentsById.get(assessmentId);
+    const target = await selectOptionalAssessmentInCourse({
+      assessment_id: assessmentId,
+      course_id: course.id,
+    });
+    if (!candidate || !target || target.assessment.title !== candidate.data.title) return null;
+    const prepared = await prepareAssessmentStructure({
+      course,
+      target,
+      ...candidate,
+      sharingEnabled,
+      sharedQuestions: { ids: questionIds, preferences },
+    });
+    if (
+      !prepared ||
+      new Set(Object.values(prepared.questionIds)).size !== Object.keys(prepared.questionIds).length
+    ) {
+      return null;
+    }
+    plans.push({
+      ...prepared,
+      settingsChanged: false,
+      syncStructure: true,
+      syncTools: false,
+      syncOrder: false,
+      setId: null,
+      moduleId: null,
+    });
+  }
+  return plans;
+}
+
+/** Recheck imports after any chunk uploads, immediately before writing their links. */
+export async function externalAssessmentImportsMatch(
+  courseId: string,
+  plans: NonNullable<Awaited<ReturnType<typeof planExternalAssessmentSync>>>,
+) {
+  const assessments = Object.fromEntries(
+    plans.map(({ assessmentId, assessment }) => [
+      assessmentId,
+      infofile.makeInfoFile({ data: assessment.data }),
+    ]),
+  );
+  const currentIds: Record<string, string> = {};
+  const preferences = await validateAssessmentSharedQuestions(courseId, assessments, currentIds);
+  preValidateAssessmentPreferences(assessments, {}, preferences);
+  return (
+    !Object.values(assessments).some(infofile.hasErrors) &&
+    plans.every(({ questionIds }) =>
+      Object.entries(questionIds).every(
+        ([qid, id]) => !qid.startsWith('@') || currentIds[qid] === id,
+      ),
+    )
   );
 }
