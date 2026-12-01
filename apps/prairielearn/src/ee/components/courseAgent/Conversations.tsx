@@ -462,16 +462,17 @@ function Chat({
     setAutoApprovingReviewId(lifecycle.reviewId);
   }
   const answeredReviewId = lifecycle?.reviewAutoApproving ? null : autoApprovingReviewId;
-  // PrairieLearn records the decision before the agent service stops asking, so refetch then.
+  // PrairieLearn records the decision before the agent service stops asking, so refetch then. A
+  // first fetch still in flight started before the decision, and invalidating alone would reuse it.
   useEffect(() => {
     if (!answeredReviewId) return;
+    const queryKey = trpc.courseAgent.getReview.queryKey({
+      conversationId,
+      reviewId: answeredReviewId,
+    });
     void queryClient
-      .invalidateQueries({
-        queryKey: trpc.courseAgent.getReview.queryKey({
-          conversationId,
-          reviewId: answeredReviewId,
-        }),
-      })
+      .cancelQueries({ queryKey })
+      .then(() => queryClient.invalidateQueries({ queryKey }))
       .finally(() => setAutoApprovingReviewId(null));
   }, [answeredReviewId, conversationId, queryClient, trpc]);
   const canStop = lifecycle?.status === 'starting' || lifecycle?.status === 'waiting_for_agent';
