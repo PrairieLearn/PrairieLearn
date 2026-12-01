@@ -82,7 +82,7 @@
         "AGENT_TURN_SECONDS": "18000",
         "USER_IDLE_SECONDS": "600",
         // A Cloudflare instance type: lite or standard-1 through standard-4.
-        "SANDBOX_INSTANCE_TYPE": "standard-4",
+        "SANDBOX_INSTANCE_TYPE": "standard-2",
         "SENTRY_ENVIRONMENT": "staging",
         "PL_SERVICE_URL": "https://staging.prairielearn.com"
       },

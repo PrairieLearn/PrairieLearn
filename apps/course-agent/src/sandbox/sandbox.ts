@@ -55,15 +55,6 @@ while :; do
   sleep 0.1
 done`;
 
-// Writing each file of a large checkout waits on the container's disk more than on its CPU, so
-// writing many files at once makes checkout faster even with a single vCPU.
-const PARALLEL_CHECKOUT = [
-  '-c',
-  'checkout.workers=16',
-  '-c',
-  'checkout.thresholdForParallelism=100',
-];
-
 /** Changes the agent can fix itself, as opposed to sandbox faults that need reporting. */
 class UnsupportedReviewError extends Error {}
 
@@ -361,6 +352,19 @@ export class CourseSandbox extends DurableObject<Env> {
         AGENT_USER,
       );
       await this.exec(['mkdir', '-p', COURSE_DATA], AGENT_USER);
+      if (config.type === 'github') {
+        // EXPERIMENT: the container's btrfs disk takes most of startup to write a large checkout.
+        await this.exec(['mkdir', `${SESSION}/course`], AGENT_USER);
+        await this.exec([
+          'mount',
+          '-t',
+          'tmpfs',
+          '-o',
+          'size=3g,uid=1000,gid=1000,mode=0755',
+          'tmpfs',
+          `${SESSION}/course`,
+        ]);
+      }
     }
     this.freshContainer = true;
     // Returned rather than only logged: this Durable Object's logs can arrive late or not at all
@@ -469,7 +473,6 @@ export class CourseSandbox extends DurableObject<Env> {
     await this.exec(
       [
         'git',
-        ...PARALLEL_CHECKOUT,
         'clone',
         '--depth',
         '1',
@@ -557,7 +560,6 @@ export class CourseSandbox extends DurableObject<Env> {
     const { branch } = source;
     try {
       const started = Date.now();
-      await this.exec(['mkdir', course], AGENT_USER);
       await this.repositorySnapshots.restore(snapshot, {
         dir: `${course}/.git`,
         signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
@@ -579,15 +581,7 @@ export class CourseSandbox extends DurableObject<Env> {
       );
       const fetched = Date.now();
       await this.exec(
-        [
-          'git',
-          ...PARALLEL_CHECKOUT,
-          '-C',
-          course,
-          'reset',
-          '--hard',
-          `refs/remotes/origin/${branch}`,
-        ],
+        ['git', '-C', course, 'reset', '--hard', `refs/remotes/origin/${branch}`],
         AGENT_USER,
       );
       return {
@@ -600,7 +594,7 @@ export class CourseSandbox extends DurableObject<Env> {
       // A snapshot only saves time, so one that cannot be restored or fetched must not fail
       // startup. Cloning still works without it, and a slow clone replaces it.
       reportError(error);
-      await this.exec(['rm', '-rf', course]);
+      await this.exec(['find', course, '-mindepth', '1', '-delete']);
       return null;
     }
   }
