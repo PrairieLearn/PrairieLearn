@@ -85,17 +85,6 @@ export async function updateCourseAgentConversationTitle({
   );
 }
 
-/** Keeps the first time, so the conversation offers auto-approve once. */
-export async function updateCourseAgentConversationAutoApproveOffered(
-  conversation: CourseAgentConversation,
-) {
-  return await queryRow(
-    sql.update_course_agent_conversation_auto_approve_offered,
-    { id: conversation.id },
-    CourseAgentConversationSchema,
-  );
-}
-
 /** Applies to the next review the conversation submits. */
 export async function updateCourseAgentConversationApprovalMode({
   conversation,
