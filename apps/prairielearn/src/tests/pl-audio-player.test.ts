@@ -125,12 +125,146 @@ function createPlayer({
   };
 }
 
+function mockTestSound(dom: JSDOM) {
+  const oscillator = {
+    frequency: { value: 0 },
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    start: vi.fn(),
+    stop: vi.fn(),
+    onended: null as (() => void) | null,
+  };
+  const gain = {
+    gain: { setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() },
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+  };
+  const audioContext = {
+    currentTime: 10,
+    state: 'running',
+    destination: {},
+    createOscillator: () => oscillator,
+    createGain: () => gain,
+    resume: vi.fn(async () => {}),
+  };
+  function MockAudioContext() {
+    return audioContext;
+  }
+  Object.defineProperty(dom.window, 'AudioContext', { value: MockAudioContext });
+  const frames = new Map<number, FrameRequestCallback>();
+  let frameId = 0;
+  dom.window.requestAnimationFrame = vi.fn((callback) => {
+    frames.set(++frameId, callback);
+    return frameId;
+  });
+  dom.window.cancelAnimationFrame = vi.fn((id) => {
+    frames.delete(id);
+  });
+  return {
+    oscillator,
+    audioContext,
+    frames,
+    advanceTo(time: number) {
+      audioContext.currentTime = time;
+      const callbacks = [...frames.values()];
+      frames.clear();
+      for (const callback of callbacks) callback(0);
+    },
+  };
+}
+
 afterEach(() => {
   for (const dom of windows.splice(0)) dom.window.close();
   vi.restoreAllMocks();
 });
 
 describe('pl-audio-player', () => {
+  it.each([true, false])(
+    'synchronizes test dots with tones and restores seeking permissions: %s',
+    async (allowSeeking) => {
+      const player = createPlayer({ config: { allowSeeking } });
+      const sound = mockTestSound(player.dom);
+      await player.initialize();
+      const testSound = player.container.querySelector<HTMLButtonElement>(
+        '.pl-audio-player-test-sound',
+      )!;
+      const seekLock = player.container.querySelector<HTMLElement>('.pl-audio-player-seek-lock')!;
+      const seek = player.container.querySelector<HTMLInputElement>('.pl-audio-player-seek')!;
+      const dots = [...player.container.querySelectorAll('.pl-audio-player-test-sound-dot')];
+      const activeDots = () => dots.map((dot) => dot.classList.contains('active'));
+      player.media.muted = true;
+
+      testSound.click();
+      expect(testSound.disabled).toBe(true);
+      expect(testSound.classList.contains('btn-primary')).toBe(true);
+      expect(testSound.classList.contains('btn-outline-secondary')).toBe(false);
+      expect(seekLock.dataset.testSoundPlaying).toBe('true');
+      expect(activeDots()).toEqual([true, false, false]);
+      for (const [time, active] of [
+        [10.22, [false, false, false]],
+        [10.3, [false, true, false]],
+        [10.5, [false, false, false]],
+        [10.6, [false, false, true]],
+        [10.8, [false, false, false]],
+      ] as const) {
+        sound.advanceTo(time);
+        expect(activeDots()).toEqual(active);
+      }
+      player.media.currentTime = 5;
+      player.dispatch('timeupdate');
+      sound.oscillator.onended!();
+
+      expect(testSound.disabled).toBe(false);
+      expect(testSound.classList.contains('btn-primary')).toBe(false);
+      expect(testSound.classList.contains('btn-outline-secondary')).toBe(true);
+      expect(seekLock.dataset.testSoundPlaying).toBeUndefined();
+      expect(seek.disabled).toBe(!allowSeeking);
+      expect(seek.value).toBe('5');
+      expect(sound.frames.size).toBe(0);
+      expect(player.count.value).toBe('0');
+
+      testSound.click();
+      expect(activeDots()).toEqual([true, false, false]);
+      expect(sound.oscillator.start).toHaveBeenCalledTimes(2);
+      sound.oscillator.onended!();
+      expect(activeDots()).toEqual([false, false, false]);
+      expect(sound.frames.size).toBe(0);
+      player.media.muted = false;
+      player.dispatch('volumechange');
+      player.start();
+      expect(player.media.paused).toBe(false);
+      expect(player.count.value).toBe('1');
+    },
+  );
+
+  it('restores the seek bar when the test sound fails to start', async () => {
+    const player = createPlayer({ config: { allowSeeking: true } });
+    const sound = mockTestSound(player.dom);
+    const failure = new Error('Audio output unavailable');
+    sound.oscillator.start.mockImplementation(() => {
+      throw failure;
+    });
+    const error = vi.spyOn(player.dom.window.console, 'error').mockImplementation(() => {});
+    await player.initialize();
+    player.container.querySelector<HTMLButtonElement>('.pl-audio-player-test-sound')!.click();
+
+    expect(error).toHaveBeenCalledWith('pl-audio-player could not play the test sound.', failure);
+    expect(
+      player.container
+        .querySelector('.pl-audio-player-seek-lock')!
+        .hasAttribute('data-test-sound-playing'),
+    ).toBe(false);
+    expect(
+      player.container.querySelector<HTMLInputElement>('.pl-audio-player-seek')!.disabled,
+    ).toBe(false);
+    expect(
+      player.container.querySelectorAll('.pl-audio-player-test-sound-dot.active'),
+    ).toHaveLength(0);
+    expect(sound.frames.size).toBe(0);
+    expect(sound.oscillator.disconnect).toHaveBeenCalled();
+    expect(player.count.value).toBe('0');
+  });
+
   it.each([true, false])(
     'coordinates playback when the active player allows pausing: %s',
     async (allowPause) => {

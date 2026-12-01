@@ -28,7 +28,8 @@
   position: relative;
 }
 
-.pl-audio-player-test-sound-control {
+.pl-audio-player-test-sound-control,
+.pl-audio-player-mute-control {
   display: inline-flex;
   position: relative;
 }
@@ -76,6 +77,52 @@
   min-width: 4rem;
 }
 
+.pl-audio-player-test-sound-progress {
+  align-items: center;
+  display: flex;
+  gap: 0.75rem;
+  inset: 0;
+  justify-content: center;
+  pointer-events: none;
+  position: absolute;
+  visibility: hidden;
+}
+
+.pl-audio-player-test-sound-dot {
+  border: 2px solid currentcolor;
+  border-radius: 50%;
+  color: var(--bs-secondary-color, #6c757d);
+  flex-shrink: 0;
+  height: 0.875rem;
+  opacity: 0.6;
+  width: 0.875rem;
+}
+
+.pl-audio-player-test-sound-dot:nth-of-type(2) {
+  height: 1.125rem;
+  width: 1.125rem;
+}
+
+.pl-audio-player-test-sound-dot:nth-of-type(3) {
+  height: 1.375rem;
+  width: 1.375rem;
+}
+
+.pl-audio-player-test-sound-dot.active {
+  background: currentcolor;
+  color: var(--bs-primary, #0d6efd);
+  opacity: 1;
+}
+
+/* Preserve the seek control's space while replacing it with the test indicators. */
+.pl-audio-player-seek-lock[data-test-sound-playing='true'] {
+  visibility: hidden;
+}
+
+.pl-audio-player-seek-lock[data-test-sound-playing='true'] > .pl-audio-player-test-sound-progress {
+  visibility: visible;
+}
+
 .pl-audio-player-play,
 .pl-audio-player-test-sound,
 .pl-audio-player-mute {
@@ -96,6 +143,7 @@
 .pl-audio-player-play[data-icon='pause'] > .pl-audio-player-icon-pause,
 .pl-audio-player-play[data-icon='loading'] > .pl-audio-player-icon-loading,
 .pl-audio-player-test-sound > .pl-audio-player-icon-test-sound,
+.pl-audio-player-test-sound-progress > .pl-audio-player-icon-test-sound,
 .pl-audio-player-mute[data-icon='volume'] > .pl-audio-player-icon-volume,
 .pl-audio-player-mute[data-icon='muted'] > .pl-audio-player-icon-muted {
   display: block;
@@ -143,6 +191,11 @@
 .pl-audio-player input:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+.pl-audio-player .pl-audio-player-test-sound:disabled {
+  opacity: 1;
+  transition: none;
 }
 
 /* Let the wrapper receive a press so it can explain why the disabled control is locked. */
@@ -197,13 +250,22 @@
   z-index: 1;
 }
 
-.pl-audio-player-control-lock[data-locked='true']:hover > .pl-audio-player-tooltip,
-.pl-audio-player-control-lock[data-locked='true']:focus > .pl-audio-player-tooltip,
-.pl-audio-player-control-lock[data-show-tooltip='true'] > .pl-audio-player-tooltip,
+.pl-audio-player-control-lock[data-locked='true']:not([data-test-sound-playing='true']):hover
+  > .pl-audio-player-tooltip,
+.pl-audio-player-control-lock[data-locked='true']:not([data-test-sound-playing='true']):focus
+  > .pl-audio-player-tooltip,
+.pl-audio-player-control-lock[data-show-tooltip='true']:not([data-test-sound-playing='true'])
+  > .pl-audio-player-tooltip,
 .pl-audio-player-test-sound-control:hover > .pl-audio-player-tooltip,
 .pl-audio-player-test-sound-control:focus-within > .pl-audio-player-tooltip {
   opacity: 1;
   visibility: visible;
+}
+
+.pl-audio-player-test-sound:disabled + .pl-audio-player-tooltip {
+  opacity: 0;
+  transition: none;
+  visibility: hidden;
 }
 
 .pl-audio-player-play-tooltip {

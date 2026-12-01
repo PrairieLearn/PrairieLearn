@@ -5,7 +5,7 @@ import { syncCourse } from '../helperCourse.js';
 
 import { expect, test } from './fixtures.js';
 
-test('preserves the playback budget through reloads, navigation, and submissions', async ({
+test('keeps audio tests stable and preserves the playback budget through reloads, navigation, and submissions', async ({
   page,
   browser,
   testCoursePath,
@@ -73,6 +73,63 @@ test('preserves the playback budget through reloads, navigation, and submissions
     await page.unroute('**/pl-audio-player.js');
     await expect(page.getByText('Listening prompt', { exact: true })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('labeled-player.png') });
+    const originalViewport = page.viewportSize()!;
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      await controls.scrollIntoViewIfNeeded();
+      const layout = controls.evaluate((element) => {
+        const testSound = element.querySelector<HTMLButtonElement>(
+          'button[aria-label="Play test sound"]',
+        )!;
+        const mute = element.querySelector<HTMLButtonElement>('button[aria-label="Mute"]')!;
+        const seek = element.querySelector<HTMLInputElement>('input[aria-label="Seek"]')!;
+        const dots = element.querySelector<HTMLElement>('.pl-audio-player-test-sound-progress')!;
+        const bounds = () =>
+          [element.parentElement!, element, ...element.children].map((child) => {
+            const { x, y, width, height } = child.getBoundingClientRect();
+            return { x, y, width, height };
+          });
+        const snapshot = () => ({
+          bounds: bounds(),
+          seekVisibility: getComputedStyle(seek).visibility,
+          dotsVisibility: getComputedStyle(dots).visibility,
+          buttonHeights: [testSound, mute].map((button) => button.getBoundingClientRect().height),
+          testButtonBackground: getComputedStyle(testSound).backgroundColor,
+          testButtonOpacity: getComputedStyle(testSound).opacity,
+        });
+        const before = snapshot();
+        return new Promise<{ before: typeof before; during: typeof before; after: typeof before }>(
+          (resolve) => {
+            element.addEventListener(
+              'click',
+              () => {
+                const during = snapshot();
+                const observer = new MutationObserver(() => {
+                  if (testSound.disabled) return;
+                  observer.disconnect();
+                  resolve({ before, during, after: snapshot() });
+                });
+                observer.observe(testSound, { attributes: true, attributeFilter: ['disabled'] });
+              },
+              { once: true },
+            );
+          },
+        );
+      });
+      await controls.getByRole('button', { name: 'Play test sound', exact: true }).click();
+      await page.screenshot({ path: test.info().outputPath(`audio-test-${width}.png`) });
+      const result = await layout;
+      expect(result.during.bounds).toEqual(result.before.bounds);
+      expect(result.after.bounds).toEqual(result.before.bounds);
+      expect(result.during.seekVisibility).toBe('hidden');
+      expect(result.during.dotsVisibility).toBe('visible');
+      expect(result.during.buttonHeights[0]).toBe(result.during.buttonHeights[1]);
+      expect(result.during.testButtonBackground).toBe('rgb(13, 110, 253)');
+      expect(result.during.testButtonOpacity).toBe('1');
+      await expect(controls.getByRole('slider', { name: 'Seek', exact: true })).toBeVisible();
+      await expect(page.getByText('2 plays left.', { exact: true })).toBeVisible();
+    }
+    await page.setViewportSize(originalViewport);
     const withoutJavaScript = await browser.newPage({ javaScriptEnabled: false });
     try {
       await withoutJavaScript.goto(questionUrl);

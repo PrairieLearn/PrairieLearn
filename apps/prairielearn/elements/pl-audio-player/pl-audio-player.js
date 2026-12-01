@@ -150,6 +150,7 @@
       this.$audioButtons = this.$container.find('.pl-audio-player-audio-buttons').first();
       this.$testSoundControl = this.$container.find('.pl-audio-player-test-sound-control').first();
       this.$testSoundButton = this.$container.find('.pl-audio-player-test-sound').first();
+      this.$testSoundDots = this.$container.find('.pl-audio-player-test-sound-dot');
       this.$muteButton = this.$container.find('.pl-audio-player-mute').first();
       this.$volume = this.$container.find('.pl-audio-player-volume').first();
       this.$playbackCount = this.$container.find('.pl-audio-player-playback-count').first();
@@ -167,6 +168,7 @@
       this.internalSeek = false;
       this.loading = Boolean(config.externalAudio && this.media?.readyState < 1);
       this.testSoundPlaying = false;
+      this.testSoundAnimationFrame = null;
 
       const submitted = Number(this.$playbackCount.val());
       const submittedPlays = Number.isInteger(submitted) && submitted >= 0 ? submitted : 0;
@@ -452,7 +454,11 @@
       }
 
       this.testSoundPlaying = true;
-      this.$testSoundButton.prop('disabled', true);
+      this.$testSoundButton
+        .prop('disabled', true)
+        .removeClass('btn-outline-secondary')
+        .addClass('btn-primary');
+      this.$seekLock.attr('data-test-sound-playing', 'true');
       let oscillator = null;
       let gain = null;
       try {
@@ -485,8 +491,7 @@
         oscillator.onended = () => {
           oscillator.disconnect();
           gain.disconnect();
-          this.testSoundPlaying = false;
-          this.$testSoundButton.prop('disabled', false);
+          this.#resetTestSound();
         };
         oscillator.start(startTime);
         oscillator.stop(
@@ -494,6 +499,18 @@
             TEST_TONE_LEVELS.length * TEST_TONE_DURATION +
             (TEST_TONE_LEVELS.length - 1) * TEST_TONE_GAP,
         );
+        const renderDots = () => {
+          const elapsed = testSoundAudioContext.currentTime - startTime;
+          this.$testSoundDots.each((index, dot) => {
+            const toneStart = index * (TEST_TONE_DURATION + TEST_TONE_GAP);
+            $(dot).toggleClass(
+              'active',
+              elapsed >= toneStart && elapsed < toneStart + TEST_TONE_DURATION,
+            );
+          });
+          this.testSoundAnimationFrame = requestAnimationFrame(renderDots);
+        };
+        renderDots();
       } catch (error) {
         oscillator?.disconnect();
         gain?.disconnect();
@@ -501,9 +518,20 @@
       }
     }
 
-    #hideTestSound(message, error) {
+    #resetTestSound() {
+      cancelAnimationFrame(this.testSoundAnimationFrame);
+      this.testSoundAnimationFrame = null;
       this.testSoundPlaying = false;
-      this.$testSoundButton.prop('disabled', false);
+      this.$testSoundButton
+        .prop('disabled', false)
+        .removeClass('btn-primary')
+        .addClass('btn-outline-secondary');
+      this.$seekLock.removeAttr('data-test-sound-playing');
+      this.$testSoundDots.removeClass('active');
+    }
+
+    #hideTestSound(message, error) {
+      this.#resetTestSound();
       this.$testSoundControl.prop('hidden', true);
       this.$audioButtons.attr('data-test-sound-unavailable', 'true');
       if (error) console.error(message, error);
