@@ -123,7 +123,7 @@ An instructor may set a structured rubric to make the manual grading process fas
 
 A rubric is composed of a set of rubric items. Each item is assigned a point value, either positive (credit), negative (penalty or deduction) or zero (feedback that does not affect the score). A grader can then select the rubric items that apply to a particular submission from the list of rubric items. The submission's score is then based on the sum of all the points for all items selected for the submission.
 
-To create a rubric, open an individual question instance. On the grading panel, click on the "Rubric" button to open rubric settings.
+To create a rubric, open an individual question instance. In the header of the grading panel, click "Create rubric" (or "Edit rubric" if the question already has one) to open the rubric editor. The editor takes the full width of the page while it is open, and closes when you save or discard your changes.
 
 ![Rubric button on grading panel](rubric_button.png)
 
@@ -154,6 +154,31 @@ As students see their feedback, the rubric items will be updated accordingly for
 
 ![Rubric items in student feedback](student_feedback_with_rubrics.png)
 
+### Organizing rubric items into groups
+
+Long rubrics can be organized into groups. A group has a name, and optionally an explanation and a grader note, like a rubric item, but it has no points of its own: it holds rubric items and other groups. A rubric can be up to three levels deep, counting items: a group can contain a subgroup, whose items are the third level, for example a "Presentation" group containing a "Deductions" subgroup. Items can come before, after or between groups, so a rubric can mix groups with top-level items.
+
+Only rubric items are selected while grading. A submission's score is still the sum of the points of the selected items; groups organize the rubric and can limit which items are selected, but they don't add or cap points.
+
+In the rubric editor, each group ends with a row for adding an item or a subgroup to it, and the table ends with the same row for the top level. Rows can be rearranged by dragging the handle on the left of each row (or by focusing the handle and using the keyboard: press Space or Enter to pick up the row, the arrow keys to move it, and Space or Enter again to drop it). Dragging a row sideways moves it into the group above it or out of its group, and dragging a group moves everything inside it. If a row can't be dropped where it is pointed, the card under the pointer explains why, for example because the rubric would get more than three levels deep. Groups can be collapsed in the editor to make long rubrics easier to navigate, and a group of two or more items with no subgroups can be sorted by points. Deleting a group also deletes everything inside it, after a confirmation.
+
+#### Selection rules
+
+A group that contains only rubric items (and no subgroups) can have a selection rule, which limits how many of its items a grader can select:
+
+- **Any number** (the default): the group only organizes its items.
+- **Up to one**: at most one item. Selecting another item replaces the current selection, and the selection can still be cleared.
+- **Exactly one**: one item must be selected. Selecting another item replaces the current selection.
+- **At least one**: one or more items.
+
+For example, a group with the rule "Exactly one" and the items "Complete and correct proof" (3 points), "Proof with a minor gap" (2 points) and "Proof with a major gap" (1 point) makes graders pick the single description that best matches the submission, instead of adding up partial credit from several of them.
+
+In the grading panel, once a group with a maximum above one is full, its other items are disabled, and a group whose minimum has not been met yet shows its rule as a warning. The rule is a guide for graders: a submission can still be graded while a minimum is not met. The editor shows the range of points each group can contribute under its rule, and warns when a rule can't be met, such as a minimum larger than the number of items in the group.
+
+#### How groups appear to students
+
+In the feedback shown to students, a group appears as a heading with the items shown inside it, and with the total of the selected items in it. Which items are shown follows the same settings as before (all items, or only the selected ones). A group appears only if at least one item inside it is shown, so a group whose items are all hidden doesn't leave an empty heading.
+
 ### Updating the rubric
 
 As grading progresses, new scenarios may be found by graders that require changes in the rubric, such as new types of penalties or credits or more specialized feedback. The rubric may be changed as required, even after grading is already underway. Changes in the rubric are presented to all graders in any submission that still requires grading.
@@ -170,6 +195,8 @@ When updating rubric settings, a flag at the bottom of the settings dialog box g
 
 ### Grading a submission using a rubric
 
-To manually grade a submission using a rubric, a grader must select the items that apply to a particular submission and press Submit. Additionally, each rubric item (or each of the first 10 items, in long rubrics) is assigned a keyboard shortcut corresponding to a digit; pressing that digit on the keyboard causes that item to be selected (or cleared, if it is selected).
+To manually grade a submission using a rubric, a grader must select the items that apply to a particular submission and press Submit. Additionally, each rubric item (or each of the first 10 items, in long rubrics) is assigned a keyboard shortcut corresponding to a digit; pressing that digit on the keyboard causes that item to be selected (or cleared, if it is selected). Groups don't get a shortcut, since only items are selected.
+
+If the rubric has [groups](#organizing-rubric-items-into-groups), the grading panel shows them as headings with their items indented underneath. Click a group's heading to collapse or expand it; a collapsed group shows how many of its items are selected and their total points, and its selected items still count towards the grade.
 
 Graders have the flexibility to apply a grading adjustment (positive or negative) on top of the rubric item. This may be used where instructors need to make judgment calls for unconventional submissions that don't apply to specific rubric items. This option is discouraged in cases where the issue is found in multiple submissions, as additional rubric items provide more flexibility in providing feedback and adjusting grades.
