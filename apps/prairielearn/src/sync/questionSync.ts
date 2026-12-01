@@ -30,7 +30,10 @@ export async function readQuestionContentChanges(
   coursePath: string,
   oldHash: string,
   newHash: string,
-  editedFiles: string[] = [],
+  {
+    editedFiles = [],
+    requireUnchangedMetadataMode = false,
+  }: { editedFiles?: string[]; requireUnchangedMetadataMode?: boolean } = {},
 ): Promise<string[] | null> {
   const gitOptions = { cwd: coursePath, reject: false } as const;
   const diff = await execa(
@@ -57,7 +60,15 @@ export async function readQuestionContentChanges(
   for (let index = 0; index < entries.length - 1; index += 2) {
     const [modeBefore, modeAfter] = entries[index].slice(1).split(' ');
     if (!regularOrAbsent.test(modeBefore) || !regularOrAbsent.test(modeAfter)) return null;
-    files.add(entries[index + 1]);
+    const file = entries[index + 1];
+    if (
+      requireUnchangedMetadataMode &&
+      path.posix.basename(file) === 'info.json' &&
+      (modeBefore !== modeAfter || modeBefore === '000000')
+    ) {
+      return null;
+    }
+    files.add(file);
   }
   if (files.size === 0) return [];
   if ([...files].some((file) => !file.startsWith('questions/'))) return null;
@@ -97,12 +108,9 @@ export async function getQuestionSyncPlan({
 
   // A reverted edit can have an empty net diff but still need reconciliation.
   if (editedPaths.some((file) => !contains(course.path, file))) return null;
-  const files = await readQuestionContentChanges(
-    course.path,
-    oldHash,
-    newHash,
-    editedPaths.map((file) => path.relative(course.path, file)),
-  );
+  const files = await readQuestionContentChanges(course.path, oldHash, newHash, {
+    editedFiles: editedPaths.map((file) => path.relative(course.path, file)),
+  });
   if (!files) return null;
   if (files.length === 0) return [];
 

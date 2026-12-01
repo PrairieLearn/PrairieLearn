@@ -404,13 +404,15 @@ describe('content-only question save', () => {
     'syncs a title-only %s edit with nested metadata without loading the course',
     async (mode) => {
       config.chunksGenerator = true;
+      const sharingConfig = { checkSharingOnSync: true, features: { 'question-sharing': true } };
+      await withConfig(sharingConfig, sync);
       const load = vi.spyOn(courseDB, 'loadFullCourse');
       const targeted = vi.spyOn(chunks, 'prepareQuestionContentChunks');
       const before = await util.dumpTableWithSchema('questions', QuestionSchema);
       const infoPath = path.join(path.dirname(filePath), 'info.json');
       const info = await fs.readJson(infoPath);
       const operation = await save(infoPath, JSON.stringify({ ...info, title: 'New title' }), mode);
-      await operation.run();
+      await withConfig(sharingConfig, () => operation.run());
       expect(load).not.toHaveBeenCalled();
       expect(targeted).toHaveBeenCalledExactlyOnceWith({
         coursePath: courseDir,
