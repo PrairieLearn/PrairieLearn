@@ -55,6 +55,28 @@ while :; do
   sleep 0.1
 done`;
 
+// The container's disk is btrfs, where writing a large course's tens of thousands of files took
+// most of a new sandbox's startup (about 15 s for 41k files and 600 MB), and neither parallel
+// checkout nor more vCPUs helped. Git writes them about twice as fast to ext4 in an image file on
+// the same disk. The image is sparse and sized to the disk's free space, so it uses only what the
+// course does. If it cannot be mounted, the course is written to the disk directly. Prints which.
+const MOUNT_COURSE_FILESYSTEM = `
+set -e
+course=$1
+image=/var/tmp/course.img
+mkdir "$course"
+size=$(df --output=avail -B1 /var/tmp | tail -n 1)
+if truncate -s "$size" "$image" \
+  && mkfs.ext4 -q -F -m 0 -E lazy_itable_init=1,lazy_journal_init=1 "$image" \
+  && mount -o loop,noatime "$image" "$course"; then
+  rmdir "$course/lost+found"
+  echo ext4
+else
+  rm -f "$image"
+  echo disk
+fi
+chown 1000:1000 "$course"`;
+
 /** Changes the agent can fix itself, as opposed to sandbox faults that need reporting. */
 class UnsupportedReviewError extends Error {}
 
@@ -319,6 +341,7 @@ export class CourseSandbox extends DurableObject<Env> {
     });
     await this.container.setInactivityTimeout(MAX_CONTAINER_INACTIVITY_SECONDS * 1000);
     const containerStarted = Date.now();
+    let courseFilesystem: string | null = null;
     if (config.type !== 'local') {
       await this.container.interceptOutboundHttp(
         'repository.internal:80',
@@ -353,15 +376,14 @@ export class CourseSandbox extends DurableObject<Env> {
       );
       await this.exec(['mkdir', '-p', COURSE_DATA], AGENT_USER);
       if (config.type === 'github') {
-        // EXPERIMENT: the container's btrfs disk takes most of startup to write a large checkout.
-        // An ext4 image keeps the checkout on disk but writes it as one large file.
-        await this.exec([
+        const result = await this.exec([
           'sh',
           '-c',
-          'mkdir "$1" && truncate -s 10G /var/tmp/course.img && mkfs.ext4 -q -F -m 0 -E lazy_itable_init=1,lazy_journal_init=1 /var/tmp/course.img && mount -o loop,noatime /var/tmp/course.img "$1" && chown 1000:1000 "$1" && rmdir "$1/lost+found"',
+          MOUNT_COURSE_FILESYSTEM,
           'sh',
           `${SESSION}/course`,
         ]);
+        courseFilesystem = new TextDecoder().decode(result.stdout).trim();
       }
     }
     this.freshContainer = true;
@@ -369,6 +391,7 @@ export class CourseSandbox extends DurableObject<Env> {
     // while its container keeps it busy, so the conversation logs startup instead.
     return {
       instance,
+      courseFilesystem,
       containerStartMs: containerStarted - started,
       setupMs: Date.now() - containerStarted,
     };
@@ -592,6 +615,7 @@ export class CourseSandbox extends DurableObject<Env> {
       // A snapshot only saves time, so one that cannot be restored or fetched must not fail
       // startup. Cloning still works without it, and a slow clone replaces it.
       reportError(error);
+      // Empty the directory rather than removing it: prepare() may have mounted it.
       await this.exec(['find', course, '-mindepth', '1', '-delete']);
       return null;
     }
