@@ -47,12 +47,12 @@ import {
   depthsFromParents,
   groupWarning,
   hasSubgroup,
-  isSortedHighestFirst,
+  isSortedByPoints,
   parentIndex,
   projectDrop,
   removeSubtree,
   rubricPointRange,
-  sortChildrenByPoints,
+  sortItemsByPoints,
   subgroupBlocker,
   subtreeEnd,
   treeGuides,
@@ -509,13 +509,21 @@ export function RubricSettings({
     endDrag();
   };
 
-  // Sorting a group that is already highest-first flips it to lowest-first.
-  const sortGroupByPoints = (idx: number) =>
+  // Sorting a rubric that is already highest-first flips it to lowest-first.
+  const pointsOrder = run(() => {
+    if (isSortedByPoints(rubricItems, 'highest-first')) return 'highest-first';
+    if (isSortedByPoints(rubricItems, 'lowest-first')) return 'lowest-first';
+    return null;
+  });
+  const sortByPointsLabel =
+    pointsOrder === 'highest-first'
+      ? 'Sort items by points, lowest first'
+      : 'Sort items by points, highest first';
+  const sortByPoints = () =>
     setRubricItems((prev) =>
-      sortChildrenByPoints(
+      sortItemsByPoints(
         prev,
-        idx,
-        isSortedHighestFirst(prev, idx) ? 'lowest-first' : 'highest-first',
+        isSortedByPoints(prev, 'highest-first') ? 'lowest-first' : 'highest-first',
       ),
     );
 
@@ -1147,7 +1155,38 @@ export function RubricSettings({
                       explanation and grader note columns take the extra width. */}
                   <tr className="table-light fw-bold">
                     <td style={{ width: '1px' }} />
-                    <td style={{ width: '1px' }}>Points</td>
+                    <td style={{ width: '1px' }}>
+                      {hasCourseInstancePermissionEdit && rubricItems.length > 1 ? (
+                        // Sorts the items in every group at once, so it sits on
+                        // the column instead of on each group.
+                        <OverlayTrigger
+                          placement="top"
+                          tooltip={{
+                            props: { id: 'rubric-sort-by-points' },
+                            body: sortByPointsLabel,
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="btn btn-link p-0 border-0 fw-bold text-body text-decoration-none d-inline-flex align-items-center gap-1"
+                            aria-label={sortByPointsLabel}
+                            onClick={sortByPoints}
+                          >
+                            Points
+                            <i
+                              className={clsx('bi text-muted', {
+                                'bi-sort-numeric-down-alt': pointsOrder === 'highest-first',
+                                'bi-sort-numeric-down': pointsOrder === 'lowest-first',
+                                'bi-arrow-down-up': pointsOrder == null,
+                              })}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        </OverlayTrigger>
+                      ) : (
+                        'Points'
+                      )}
+                    </td>
                     <td className="text-nowrap" style={{ width: '1px' }}>
                       Key
                       <InfoButton
@@ -1166,7 +1205,7 @@ export function RubricSettings({
                       />
                     </td>
                     <td className="text-nowrap" style={{ width: '1px' }}>
-                      {showAiGradingStats ? 'AI agreement' : 'In use'}
+                      {showAiGradingStats ? 'AI agreement' : 'Usage'}
                     </td>
                     {hasCourseInstancePermissionEdit && (
                       <td className="rubric-actions-cell" style={{ width: '1px' }}>
@@ -1264,17 +1303,6 @@ export function RubricSettings({
                             ruleDisabled={it.rubric_item.is_group && hasSubgroup(rubricItems, idx)}
                             keyBinding={{ automatic: automaticKeys[idx], error: keyErrors[idx] }}
                             deleteRow={() => requestDeleteRow(idx)}
-                            sortByPoints={
-                              // Only groups of two or more items, without subgroups, can be sorted.
-                              it.rubric_item.is_group &&
-                              !hasSubgroup(rubricItems, idx) &&
-                              subtreeEnd(rubricItems, idx) - idx > 2
-                                ? {
-                                    sortedHighestFirst: isSortedHighestFirst(rubricItems, idx),
-                                    sort: () => sortGroupByPoints(idx),
-                                  }
-                                : null
-                            }
                             updateRubricItem={(patch) => updateRubricItem(idx, patch)}
                             onHandleKeyDown={(event) => onDragHandleKeyDown(it.unique_key, event)}
                           />
@@ -1359,8 +1387,8 @@ export function RubricSettings({
           <div className="rubric-editor-actions d-flex flex-wrap align-items-center gap-2 py-2 px-2 mx-n2 mb-n2 bg-body border-top">
             <div className="d-flex flex-wrap column-gap-4 row-gap-1 me-auto">
               <span>
-                <span className="fw-semibold">Max score from items:</span> {totalPositive} /{' '}
-                {maxPoints} points
+                <span className="fw-semibold">Total attainable score from items:</span>{' '}
+                {totalPositive} / {maxPoints} points
                 {maxPointsShortfall > 0 && rubricItems.length > 0 && (
                   <span className="ms-2">
                     <WarningIndicator
@@ -1372,7 +1400,7 @@ export function RubricSettings({
                 )}
               </span>
               <span>
-                <span className="fw-semibold">Min score from items:</span> {totalNegative} /{' '}
+                <span className="fw-semibold">Lowest possible score:</span> {totalNegative} /{' '}
                 {minRubricScore} points
                 {minPointsShortfall > 0 && rubricItems.length > 0 && (
                   <span className="ms-2">
@@ -1628,7 +1656,6 @@ function RubricRow({
   ruleDisabled,
   deleteRow,
   keyBinding,
-  sortByPoints,
   updateRubricItem,
   hasCourseInstancePermissionEdit,
 }: {
@@ -1654,7 +1681,6 @@ function RubricRow({
   deleteRow: () => void;
   /** The key the item gets if it has no custom key, and what's wrong with its custom key. */
   keyBinding: { automatic: string | null; error: string | null };
-  sortByPoints: { sortedHighestFirst: boolean; sort: () => void } | null;
   updateRubricItem: (patch: Partial<RubricItemData['rubric_item']>) => void;
   hasCourseInstancePermissionEdit: boolean;
 }) {
@@ -1665,10 +1691,11 @@ function RubricRow({
   });
   // While dragged, the row is drawn at the depth it will land at.
   const depth = dragState != null && dragState !== 'invalid' ? dragState.depth : item.depth;
+  const groupNameLabel = run(() => {
+    if (!isGroup) return undefined;
+    return item.depth > 0 ? 'Subgroup name' : 'Group name';
+  });
   const [isEditing, setIsEditing] = useState(false);
-  const sortLabel = sortByPoints?.sortedHighestFirst
-    ? 'Sort items by points, lowest first'
-    : 'Sort items by points, highest first';
   return (
     <tr
       ref={setNodeRef}
@@ -1790,27 +1817,6 @@ function RubricRow({
               }
               updateRubricItem={updateRubricItem}
             />
-            {hasCourseInstancePermissionEdit && (
-              // Next to the rule because it orders the group's items by their points.
-              <button
-                type="button"
-                className={clsx('btn btn-sm border-0 text-muted', !isEditing && 'hover-show')}
-                aria-label={sortLabel}
-                title={sortByPoints ? sortLabel : 'Groups of two or more items can be sorted'}
-                disabled={!sortByPoints}
-                onClick={sortByPoints?.sort}
-              >
-                <i
-                  className={clsx(
-                    'bi',
-                    sortByPoints?.sortedHighestFirst
-                      ? 'bi-sort-numeric-down'
-                      : 'bi-sort-numeric-down-alt',
-                  )}
-                  aria-hidden="true"
-                />
-              </button>
-            )}
           </div>
         ) : (
           <input
@@ -1849,12 +1855,12 @@ function RubricRow({
         <div className="d-flex align-items-center gap-2" style={{ paddingLeft: `${depth}rem` }}>
           <input
             type="text"
-            className={clsx('form-control', isGroup && 'fw-semibold')}
+            className={clsx('form-control', isGroup && 'fw-semibold rubric-group-name-input')}
             maxLength={100}
             style={{ width: '15rem' }}
             value={item.rubric_item.description}
-            placeholder={isGroup ? 'Group name' : undefined}
-            aria-label={isGroup ? 'Group name' : 'Description'}
+            placeholder={groupNameLabel}
+            aria-label={groupNameLabel ?? 'Description'}
             disabled={!hasCourseInstancePermissionEdit}
             required
             onInput={(e) => updateRubricItem({ description: e.currentTarget.value })}

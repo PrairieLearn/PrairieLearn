@@ -597,12 +597,11 @@ input.form-check-input:disabled {
     inset 0 0 0 9999px var(--bs-table-bg-state, var(--bs-table-bg-type, var(--bs-table-accent-bg)));
 }
 
-/*
- * A rubric item's grading key. An automatic key shows as a faint placeholder,
- * so it reads as a default rather than a key someone chose.
- */
-.rubric-key-input::placeholder {
+/* Placeholders in the rubric editor read as hints, not as values typed in. */
+.rubric-key-input::placeholder,
+.rubric-group-name-input::placeholder {
   color: var(--bs-tertiary-color);
   font-style: italic;
+  font-weight: normal;
   opacity: 1;
 }
