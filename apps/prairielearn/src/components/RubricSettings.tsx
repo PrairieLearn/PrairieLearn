@@ -34,7 +34,7 @@ import { useStickyTableHead } from '../lib/client/sticky-table-head.js';
 import { verticalBoundaryCollision } from '../lib/client/vertical-boundary-collision.js';
 import type { RubricItem } from '../lib/db-types.js';
 import type { RenderedRubricItem, RubricData } from '../lib/manualGrading.types.js';
-import { describeSelectionRule } from '../pages/instructorAssessmentManualGrading/instanceQuestion/utils/rubricTree.js';
+import { describeSelectionRule } from '../lib/rubric-tree.js';
 
 import {
   type EditorTreeRow,
@@ -2240,12 +2240,7 @@ function SelectionRuleInput({
         ))}
         {/* Rubrics saved or imported with another rule keep it until it's changed. */}
         {matchingPreset == null && (
-          <option value="other">
-            {describeSelectionRule({
-              minSelections: min_selections,
-              maxSelections: max_selections,
-            })}
-          </option>
+          <option value="other">{describeSelectionRule(min_selections, max_selections)}</option>
         )}
       </select>
     </div>
