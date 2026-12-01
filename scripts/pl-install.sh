@@ -58,8 +58,9 @@ npm install -g 'pnpm@^12.17.0'
 for f in /nvm/current/bin/*; do ln -s $f "/usr/local/bin/$(basename $f)"; done
 
 echo "setting up postgres..."
-# The database cluster itself is initialized by `start_postgres.sh` in the same
-# Docker layer that runs migrations, so its files aren't stored in two layers.
+# Don't create the database cluster here. `start_postgres.sh` creates it on
+# first start, in the Dockerfile step that runs migrations. Creating it in this
+# layer would make the image store its files twice, since migrations rewrite them.
 mkdir /var/postgres && chown postgres:postgres /var/postgres
 mkdir /var/run/postgresql && chown postgres:postgres /var/run/postgresql
 
