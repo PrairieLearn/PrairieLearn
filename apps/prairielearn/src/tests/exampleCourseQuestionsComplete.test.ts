@@ -93,6 +93,12 @@ const rewriteValidatorFalsePositives = async (html: string): Promise<string> => 
         // html-validate flags this as "strictly allowed but not recommended" on <ul>.
         el.removeAttribute('aria-labelledby');
       },
+    })
+    .on('audio[hidden][aria-labelledby]', {
+      element(el) {
+        // html-validate discourages naming audio even when hidden behind labeled custom controls.
+        el.removeAttribute('aria-labelledby');
+      },
     });
   await rewriter.write(encoder.encode(html));
   await rewriter.end();
@@ -321,6 +327,7 @@ describe('Internally graded question lifecycle tests', { timeout: 60_000 }, func
       assert.isEmpty(prepareGenerateIssues, 'Prepare/Generate should not produce any issues');
 
       const variant = rawVariant as Variant;
+      variant.id = 'vid';
       variant.num_tries = 0;
 
       // Render

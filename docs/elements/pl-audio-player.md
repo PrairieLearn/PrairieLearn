@@ -144,9 +144,18 @@ Muting and zero volume are always allowed. Volume, including zero, is remembered
 
 In the manual grading view, playback is unlimited, pausing, seeking, and muting are allowed, and the remaining count is hidden. The player shows the student's playback count from the submission. This count is metadata and is not included as a gradable answer.
 
+## Example implementations
+
+- [element/audioPlayer] demonstrates unlimited and limited playback, uninterrupted playback,
+  random selection, and graded listening questions using local recordings.
+
 ## See also
 
 - [Video playback to embed YouTube videos.](../question/video.md)
 - [`pl-figure` to display an image.](pl-figure.md)
 - [`pl-file-download` to provide a downloadable file.](pl-file-download.md)
 - [`pl-string-input` to collect a response to an audio prompt.](pl-string-input.md)
+
+---
+
+[element/audioPlayer]: https://github.com/PrairieLearn/PrairieLearn/tree/master/exampleCourse/questions/element/audioPlayer
