@@ -787,6 +787,40 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
     });
   });
 
+  test('converts Homework and Exam without rebuilding unrelated assessments', async () => {
+    await withSettingsSync(async () => {
+      const target = await getTarget();
+      const before = await getLink(target.id, 'test/question');
+      const other = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
+      const infoPath = path.join(courseRepo.courseLiveDir, infoFile);
+      const client = await createTrpcClient(target.id);
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+
+      for (const newType of ['Exam', 'Homework'] as const) {
+        await client.assessmentSettings.changeAssessmentType.mutate({
+          newType,
+          origHash: await getOrigHash(infoPath),
+        });
+        expect(load).not.toHaveBeenCalled();
+        const assessment = await selectAssessmentById(target.id);
+        assert.equal(assessment.type, newType);
+        assert.equal(assessment.shuffle_questions, newType === 'Exam');
+        const link = await getLink(target.id, 'test/question');
+        assert.equal(link.id, before.id);
+        const info = await fs.readJson(path.join(courseRepo.courseOriginDir, infoFile));
+        assert.equal(info.type, newType);
+        assert.deepEqual(link.points_list, newType === 'Exam' ? [10] : null);
+
+        await withConfig({ features: { ...config.features, 'partial-course-sync': false } }, pull);
+        assert.deepEqual(await getLink(target.id, 'test/question'), link);
+        assert.deepEqual(await selectAssessmentById(target.id), assessment);
+        await pull();
+        load.mockClear();
+      }
+      assert.deepEqual(await selectAssessmentById(other.id), other);
+    });
+  });
+
   test('moves to an existing set and module and only reorders the target instance', async () => {
     await withSettingsSync(async () => {
       const target = await getTarget();

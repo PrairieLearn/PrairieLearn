@@ -3076,13 +3076,14 @@ export async function prepareJsonFileEditor<T extends Record<string, unknown>>({
 
 export async function saveJsonFile<T extends Record<string, unknown>>(
   args: JsonFileEdit<T>,
+  options?: Parameters<Editor['executeWithServerJob']>[1],
 ): Promise<SaveJsonFileResult<T>> {
   const prepared = await prepareJsonFileEditor(args);
   if (!prepared.success) return prepared;
 
   const serverJob = await prepared.editor.prepareServerJob();
   try {
-    await prepared.editor.executeWithServerJob(serverJob);
+    await prepared.editor.executeWithServerJob(serverJob, options);
   } catch {
     return { success: false, reason: 'sync_failed', jobSequenceId: serverJob.jobSequenceId };
   }

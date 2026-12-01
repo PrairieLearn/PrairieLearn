@@ -9,6 +9,7 @@ import { contains } from '@prairielearn/path-utils';
 import { DEFAULT_ASSESSMENT_MODULE_NAME } from '../lib/assessment-modules.shared.js';
 import { type Course } from '../lib/db-types.js';
 import { getAssessmentInfoJsonPath } from '../lib/editorUtil.js';
+import { selectAssessmentHasInstances } from '../models/assessment-instance.js';
 import { selectAssessmentModulesForCourse } from '../models/assessment-module.js';
 import { selectAssessmentSetsForCourse } from '../models/assessment-set.js';
 import { selectOptionalAssessmentInCourse } from '../models/assessment.js';
@@ -23,12 +24,14 @@ import * as infofile from './infofile.js';
 export interface AssessmentEdit {
   assessmentId: string;
   infoPath: string;
+  typeChange?: boolean;
 }
 
 const JsonObjectSchema = z.record(z.string(), z.unknown());
 
 const inheritedFields = ['allowRealTimeGrading', 'gradeRateMinutes', 'advanceScorePerc'];
 const settingsFields = new Set([
+  'type',
   'text',
   'showQuestionTitles',
   'allowIssueReporting',
@@ -177,6 +180,8 @@ export async function planAssessmentEditSync({
     infoPath: edit.infoPath,
   });
   if (!change) return null;
+  const typeChanged = change.fields.includes('type');
+  if (typeChanged && !edit.typeChange) return null;
   const parsed = AssessmentJsonSchema.safeParse(change.after);
   if (!parsed.success) return null;
 
@@ -190,7 +195,7 @@ export async function planAssessmentEditSync({
     !target.course_instance.short_name ||
     target.assessment.sync_errors ||
     target.assessment.uuid !== parsed.data.uuid.toLowerCase() ||
-    target.assessment.type !== parsed.data.type ||
+    target.assessment.type !== change.before.type ||
     target.assessment.title !== change.before.title ||
     getAssessmentInfoJsonPath({ course, ...target }) !== edit.infoPath
   ) {
@@ -215,6 +220,12 @@ export async function planAssessmentEditSync({
     parsed.data.groupWork
   ) {
     return null;
+  }
+
+  if (typeChanged && (await selectAssessmentHasInstances(target.assessment.id))) {
+    throw new Error(
+      'The assessment type cannot be changed because student instances already exist for this assessment.',
+    );
   }
 
   let setId: string | null = null;
@@ -295,6 +306,7 @@ export async function planAssessmentEditSync({
     kind: 'assessment' as const,
     settingsChanged: change.fields.some((field) => settingsFields.has(field)),
     syncStructure:
+      typeChanged ||
       change.fields.includes('zones') ||
       inheritedFields.some((field) => change.fields.includes(field)),
     syncTools: change.fields.includes('zones') || change.fields.includes('tools'),
