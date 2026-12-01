@@ -19,6 +19,9 @@ vi.mock('@cloudflare/sandbox', () => ({
     restore = archives.restore;
     delete = archives.delete;
   },
+  SandboxBackupError: {
+    is: (error: unknown) => error instanceof Error && error.name === 'SandboxBackupError',
+  },
 }));
 vi.mock('../monitoring.js', () => ({ logEvent: vi.fn(), reportError: vi.fn() }));
 
@@ -110,6 +113,21 @@ describe('a new conversation on a GitHub course', () => {
 
     await startConversation(bucket);
     expect(archives.restore).toHaveBeenLastCalledWith({ id: 'new copy' }, expect.anything());
+  });
+
+  it('retries a snapshot restore that R2 fails to transfer', async () => {
+    const bucket = createBucket();
+    archives.backup.mockResolvedValueOnce({ id: 'saved copy' });
+    await startConversation(bucket);
+
+    archives.restore.mockRejectedValueOnce(
+      Object.assign(new Error('gateway rejected the range download'), {
+        name: 'SandboxBackupError',
+        code: 'BACKUP_TRANSFER',
+      }),
+    );
+    expect(await startConversation(bucket)).not.toContain(clone);
+    expect(archives.restore).toHaveBeenCalledTimes(2);
   });
 
   it('does not wait for the snapshot upload before the course files are ready', async () => {

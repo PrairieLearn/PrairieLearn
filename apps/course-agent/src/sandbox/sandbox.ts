@@ -4,6 +4,7 @@ import {
   DirectoryBackup,
   type DirectoryBackupRecord,
   Files,
+  SandboxBackupError,
   SandboxFileError,
 } from '@cloudflare/sandbox';
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
@@ -595,7 +596,11 @@ export class CourseSandbox extends DurableObject<Env> {
    */
   private async findRepositorySnapshot(key: string): Promise<RepositorySnapshotLookup | null> {
     try {
-      const record = await this.env.CHECKPOINTS.get(key);
+      // R2 sometimes fails requests for a few minutes, and a missed snapshot costs a clone.
+      const record = await this.env.CHECKPOINTS.get(key).catch((error: unknown) => {
+        reportError(error);
+        return this.env.CHECKPOINTS.get(key);
+      });
       return {
         key,
         saved: record && {
@@ -625,10 +630,20 @@ export class CourseSandbox extends DurableObject<Env> {
     try {
       const started = Date.now();
       await this.exec(['mkdir', course], AGENT_USER);
-      await this.repositorySnapshots.restore(snapshot, {
-        dir: `${course}/.git`,
-        signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
-      });
+      const restore = () =>
+        this.repositorySnapshots.restore(snapshot, {
+          dir: `${course}/.git`,
+          signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
+        });
+      // A failed transfer leaves the target untouched, and retrying it once is much cheaper than
+      // cloning when R2 briefly returns errors.
+      try {
+        await restore();
+      } catch (error) {
+        if (!SandboxBackupError.is(error) || error.code !== 'BACKUP_TRANSFER') throw error;
+        reportError(error);
+        await restore();
+      }
       const restored = Date.now();
       // An explicit refspec keeps a branch name that starts with `-` from being read as an option.
       await this.exec(
