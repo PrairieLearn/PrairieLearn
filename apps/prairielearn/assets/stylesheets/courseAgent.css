@@ -1,3 +1,6 @@
+/* For math in replies, which `ChatMarkdown` typesets with KaTeX. */
+@import url('katex/dist/katex.min.css');
+
 .course-agent-launcher {
   --bs-btn-color: var(--bs-navbar-color);
   --bs-btn-border-color: var(--bs-navbar-color);
@@ -37,7 +40,16 @@
   border-color: var(--bs-primary);
 }
 
-.course-agent-composer-input {
+/* `textarea` is in the selector so that `min-height` below overrides Bootstrap's own. */
+textarea.course-agent-composer-input {
+  /*
+   * Sizing the box from JavaScript means collapsing it to measure the text on every keystroke,
+   * which makes the conversation jump in Safari. Browsers without `field-sizing` keep a two-line
+   * box that scrolls.
+   */
+  field-sizing: content;
+  /* `field-sizing: content` ignores `rows`. Two lines plus the vertical padding of .form-control. */
+  min-height: calc(2lh + 0.75rem);
   /* Ten lines plus the vertical padding of .form-control. */
   max-height: calc(10lh + 0.75rem);
   overflow-y: auto;
@@ -128,8 +140,90 @@
   overflow-wrap: anywhere;
 }
 
+/*
+ * Keep words whole in cells, so a column is never narrower than its longest
+ * word. A table that doesn't fit scrolls sideways.
+ */
+.course-agent-panel .markdown-body :is(th, td) {
+  overflow-wrap: break-word;
+}
+
+/* A thin, faint scrollbar shows that a wide table scrolls. */
+.course-agent-panel .markdown-body .table-responsive {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--bs-emphasis-color-rgb), 0.35) transparent;
+}
+
+/* Scrollbars are often hidden until scrolling, so fade the edge that has more table past it. */
+@property --course-agent-table-fade-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --course-agent-table-fade-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes course-agent-table-fade-start {
+  to {
+    --course-agent-table-fade-start: 28px;
+  }
+}
+
+@keyframes course-agent-table-fade-end {
+  from {
+    --course-agent-table-fade-end: 28px;
+  }
+}
+
+@supports (animation-timeline: scroll()) {
+  .course-agent-panel .markdown-body .table-responsive {
+    animation:
+      course-agent-table-fade-start linear both,
+      course-agent-table-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    /* Ramp each fade over the first or last 28px of scrolling, not the whole scroll range. */
+    animation-range:
+      0 28px,
+      calc(100% - 28px) 100%;
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 var(--course-agent-table-fade-start),
+      #000 calc(100% - var(--course-agent-table-fade-end)),
+      transparent
+    );
+  }
+
+  /* The mask clips anything outside the box, so draw the focus ring inside it. */
+  .course-agent-panel .markdown-body .table-responsive:focus-visible {
+    outline-offset: -2px;
+  }
+}
+
 .course-agent-panel .markdown-body p:last-child {
   margin-bottom: 0;
+}
+
+/* Wide display math scrolls instead of widening the panel. */
+.course-agent-panel .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25em 0;
+}
+
+/* Highlighted code stands in for a plain code block, so it is spaced like one. */
+.course-agent-panel .markdown-body .course-agent-code {
+  margin-bottom: 1rem;
+}
+
+/* A long diff scrolls in place instead of pushing the rest of the reply out of view. */
+.course-agent-diff-file {
+  max-height: 24rem;
+  overflow: auto;
 }
 
 .course-agent-page-link {

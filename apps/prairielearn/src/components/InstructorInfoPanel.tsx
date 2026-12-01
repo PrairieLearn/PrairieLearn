@@ -25,6 +25,7 @@ export function InstructorInfoPanel({
   assignedGrader,
   lastGrader,
   question,
+  questionActions,
   variant,
   instance_group,
   instance_group_uid_list,
@@ -42,6 +43,7 @@ export function InstructorInfoPanel({
   assignedGrader?: User | null;
   lastGrader?: User | null;
   question?: Question;
+  questionActions?: HtmlValue;
   variant?: Variant;
   instance_group?: Group | null;
   instance_group_uid_list?: string[] | null;
@@ -84,6 +86,7 @@ export function InstructorInfoPanel({
           questionContext,
           hasCoursePermissionPreview: authz_data.has_course_permission_preview,
         }),
+        questionActions,
         VariantInfo({ variant, timeZone, questionContext }),
         IssueReportButton({ variant, csrfToken, questionContext }),
         AssessmentInstanceInfo({ assessment, assessment_instance, timeZone }),

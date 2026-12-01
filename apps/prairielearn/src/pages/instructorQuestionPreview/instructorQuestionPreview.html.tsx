@@ -3,6 +3,7 @@ import assert from 'node:assert';
 import { compiledStylesheetTag } from '@prairielearn/compiled-assets';
 import { html, unsafeHtml } from '@prairielearn/html';
 import { renderHtml } from '@prairielearn/react';
+import { hydrateHtml } from '@prairielearn/react/server';
 
 import { CalculatorDrawerHeadScripts } from '../../components/CalculatorAssets.js';
 import { CalculatorDrawer, CalculatorDrawerToggle } from '../../components/CalculatorDrawer.js';
@@ -16,6 +17,11 @@ import { type CopyTarget } from '../../lib/copy-content.js';
 import type { ResLocalsQuestionRender } from '../../lib/question-render.types.js';
 import type { ResLocalsForPage } from '../../lib/res-locals.js';
 
+import {
+  AddQuestionToAssessment,
+  type AddQuestionToAssessmentProps,
+} from './components/AddQuestionToAssessment.js';
+
 export function InstructorQuestionPreview({
   normalPreviewUrl,
   questionRenderContext,
@@ -24,6 +30,7 @@ export function InstructorQuestionPreview({
   renderSubmissionSearchParams,
   readmeHtml,
   questionCopyTargets,
+  addQuestionToAssessmentProps,
   resLocals,
   questionHostingUpdate,
 }: {
@@ -35,6 +42,7 @@ export function InstructorQuestionPreview({
   renderSubmissionSearchParams: URLSearchParams;
   readmeHtml: string;
   questionCopyTargets: CopyTarget[] | null;
+  addQuestionToAssessmentProps?: AddQuestionToAssessmentProps;
   resLocals: ResLocalsForPage<'instructor-question'> & ResLocalsQuestionRender;
 }) {
   assert(resLocals.question.qid !== null);
@@ -218,6 +226,18 @@ export function InstructorQuestionPreview({
             course: resLocals.course,
             course_instance: resLocals.course_instance,
             question: resLocals.question,
+            questionActions: addQuestionToAssessmentProps
+              ? hydrateHtml(
+                  <AddQuestionToAssessment
+                    question={addQuestionToAssessmentProps.question}
+                    courseInstances={addQuestionToAssessmentProps.courseInstances}
+                    courseId={addQuestionToAssessmentProps.courseId}
+                    courseInstanceId={addQuestionToAssessmentProps.courseInstanceId}
+                    urlPrefix={addQuestionToAssessmentProps.urlPrefix}
+                    trpcCsrfToken={addQuestionToAssessmentProps.trpcCsrfToken}
+                  />,
+                )
+              : undefined,
             variant: resLocals.variant,
             authz_data: resLocals.authz_data,
             question_is_shared: resLocals.question_is_shared,
