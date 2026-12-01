@@ -57,6 +57,15 @@ export function captureDocxSource(source: HTMLElement): DocxSource {
         element.getAttribute('data-docx-math') ??
         element.querySelector('mjx-assistive-mml math')?.outerHTML;
       if (!mathml) return recordFigure(element, 'Equation');
+      // The converter exposes hidden sizing letters in mhchem's phantom boxes, and Word's
+      // math fonts lack its private-use arrow and bond glyphs.
+      const math = new DOMParser().parseFromString(mathml, 'application/xml');
+      if (
+        math.querySelector('mphantom, mpadded') ||
+        /[\uE000-\uF8FF]/.test(math.documentElement.textContent)
+      ) {
+        return recordFigure(element, 'Equation');
+      }
       const container = document.createElement('span');
       container.setAttribute('data-docx-math', mathml);
       if (element.getAttribute('display') === 'true') {
