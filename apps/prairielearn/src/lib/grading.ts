@@ -10,13 +10,13 @@ import { IdSchema, IntervalSchema } from '@prairielearn/zod';
 import { updateCourseInstanceUsagesForSubmission } from '../models/course-instance-usages.js';
 import { insertGradingJob, updateGradingJobAfterGrading } from '../models/grading-job.js';
 import { computeNextAllowedGradingTimeMs } from '../models/instance-question.js';
+import { insertSharedQuestionUsagesForSubmission } from '../models/shared-question-usages.js';
 import {
   resolveSharedStateForPhase,
   validateSharedStatePatch,
   writeSharedStateValuesForAssessmentInstance,
   writeSharedStateValuesForUser,
 } from '../models/shared-state-value.js';
-import { insertSharedQuestionUsagesForSubmission } from '../models/shared-question-usages.js';
 import { lockVariant } from '../models/variant.js';
 import * as questionServers from '../question-servers/index.js';
 

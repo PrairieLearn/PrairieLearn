@@ -1709,7 +1709,6 @@ export const SharedStateObjectRevisionSchema = z.object({
 });
 export type SharedStateObjectRevision = z.infer<typeof SharedStateObjectRevisionSchema>;
 
-
 export const SharingSetSchema = z.object({
   course_id: IdSchema,
   description: z.string().nullable(),

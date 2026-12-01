@@ -251,7 +251,7 @@ describe('Shared-state object syncing', () => {
     const after = await selectSyncedObjectWithRevision(SHARED_STATE_OBJECT_NAME);
     assert.notEqual(after?.revision?.id, before?.revision?.id);
     assert.equal(after?.revision?.data_version, 2);
-    assert.equal((after?.revision?.properties as any).stage.type, 'string');
+    assert.equal(after?.revision?.properties.stage.type, 'string');
   });
 
   it('rejects a dataVersion that decreases from a value already used', async () => {
