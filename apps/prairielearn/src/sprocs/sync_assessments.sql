@@ -13,14 +13,10 @@ DECLARE
     missing_src_tids TEXT;
     mismatched_uuid_tids TEXT;
     valid_assessment record;
-    group_role JSONB;
-    valid_group_role record;
     access_rule JSONB;
     new_assessment_id bigint;
     new_assessment_ids bigint[];
     bad_assessments text;
-    new_group_role_names text[];
-    new_group_role_name text;
 BEGIN
     -- The sync algorithm used here is described in the preprint
     -- "Preserving identity during opportunistic unidirectional
@@ -165,11 +161,8 @@ BEGIN
             honor_code = valid_assessment.data->>'honor_code',
             allow_personal_notes = (valid_assessment.data->>'allow_personal_notes')::boolean,
             show_question_titles = (valid_assessment.data->>'show_question_titles')::boolean,
-            team_work = (valid_assessment.data->>'team_work')::boolean,
             advance_score_perc = (valid_assessment.data->>'advance_score_perc')::double precision,
             json_grade_rate_minutes = (valid_assessment.data->>'grade_rate_minutes')::double precision,
-            json_can_view = ARRAY(SELECT * FROM JSONB_ARRAY_ELEMENTS_TEXT(valid_assessment.data->'json_can_view')),
-            json_can_submit = ARRAY(SELECT * FROM JSONB_ARRAY_ELEMENTS_TEXT(valid_assessment.data->'json_can_submit')),
             modern_access_control = (valid_assessment.data->>'modern_access_control')::boolean,
             json_comment = (valid_assessment.data->'comment'),
             share_source_publicly = (valid_assessment.data->>'share_source_publicly')::boolean,
@@ -191,77 +184,7 @@ BEGIN
         RETURNING id INTO new_assessment_id;
         new_assessment_ids = array_append(new_assessment_ids, new_assessment_id);
 
-        -- if it is a group work try to insert a team_config
-        IF (valid_assessment.data->>'team_work')::boolean THEN
-            INSERT INTO team_configs (
-                course_instance_id,
-                assessment_id,
-                maximum,
-                minimum,
-                student_authz_create,
-                student_authz_choose_name,
-                student_authz_join,
-                student_authz_leave,
-                has_roles
-            ) VALUES (
-                syncing_course_instance_id,
-                new_assessment_id,
-                (valid_assessment.data->>'group_max_size')::bigint,
-                (valid_assessment.data->>'group_min_size')::bigint,
-                (valid_assessment.data->>'student_group_create')::boolean,
-                (valid_assessment.data->>'student_group_choose_name')::boolean,
-                (valid_assessment.data->>'student_group_join')::boolean,
-                (valid_assessment.data->>'student_group_leave')::boolean,
-                (valid_assessment.data->>'has_roles')::boolean
-            ) ON CONFLICT (assessment_id)
-            DO UPDATE
-            SET
-                maximum = EXCLUDED.maximum,
-                minimum = EXCLUDED.minimum,
-                student_authz_create = EXCLUDED.student_authz_create,
-                student_authz_choose_name = EXCLUDED.student_authz_choose_name,
-                student_authz_join = EXCLUDED.student_authz_join,
-                student_authz_leave = EXCLUDED.student_authz_leave,
-                has_roles = EXCLUDED.has_roles,
-                deleted_at = NULL;
-
-            -- Insert all group roles
-            FOR group_role IN SELECT * FROM JSONB_ARRAY_ELEMENTS(valid_assessment.data->'groupRoles') LOOP
-                INSERT INTO team_roles (
-                    role_name,
-                    assessment_id,
-                    minimum,
-                    maximum,
-                    can_assign_roles
-                ) VALUES (
-                    (group_role->>'role_name'),
-                    new_assessment_id,
-                    -- Insert default values where necessary
-                    CASE WHEN group_role ? 'minimum' THEN (group_role->>'minimum')::integer ELSE 0 END,
-                    (group_role->>'maximum')::integer,
-                    CASE WHEN group_role ? 'can_assign_roles' THEN (group_role->>'can_assign_roles')::boolean ELSE FALSE END
-                ) ON CONFLICT (role_name, assessment_id)
-                DO UPDATE
-                SET
-                    role_name = EXCLUDED.role_name,
-                    minimum = EXCLUDED.minimum,
-                    maximum = EXCLUDED.maximum,
-                    can_assign_roles = EXCLUDED.can_assign_roles
-                RETURNING team_roles.role_name INTO new_group_role_name;
-                new_group_role_names := array_append(new_group_role_names, new_group_role_name);
-            END LOOP;
-
-            -- Delete excess group roles
-            DELETE FROM team_roles
-            WHERE
-                assessment_id = new_assessment_id
-                AND role_name != ALL (new_group_role_names);
-
-        ELSE
-            UPDATE team_configs
-            SET deleted_at = now()
-            WHERE assessment_id = new_assessment_id;
-        END IF;
+        PERFORM sync_assessment_groups(new_assessment_id, syncing_course_instance_id, valid_assessment.data);
 
         -- Now process all access rules for this assessment
         FOR access_rule IN SELECT * FROM JSONB_ARRAY_ELEMENTS(valid_assessment.data->'allowAccess') LOOP
