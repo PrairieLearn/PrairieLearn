@@ -1,0 +1,238 @@
+.pl-audio-player {
+  margin: 0 auto 1rem;
+  max-width: 40rem;
+  text-align: left;
+  width: 100%;
+}
+
+.pl-audio-player-controls {
+  align-items: center;
+  background: var(--bs-tertiary-bg, #f8f9fa);
+  border: 1px solid var(--bs-border-color, #dee2e6);
+  display: flex;
+  gap: 0.5rem;
+  margin-inline: auto;
+  max-width: 40rem;
+  padding: 0.5rem;
+  width: 100%;
+}
+
+.pl-audio-player-controls[hidden] {
+  display: none;
+}
+
+.pl-audio-player-control-lock {
+  display: inline-flex;
+  position: relative;
+}
+
+.pl-audio-player-test-sound-control {
+  display: inline-flex;
+  position: relative;
+}
+
+.pl-audio-player-test-sound-control[hidden] {
+  display: none;
+}
+
+.pl-audio-player-audio-buttons {
+  display: inline-flex;
+}
+
+.pl-audio-player-audio-buttons > :not(:first-child) {
+  margin-left: -1px;
+}
+
+.pl-audio-player-audio-buttons > :not(:first-child) > button {
+  border-bottom-left-radius: 0;
+  border-top-left-radius: 0;
+}
+
+.pl-audio-player-audio-buttons > :not(:last-child) > button {
+  border-bottom-right-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.pl-audio-player-audio-buttons > :hover,
+.pl-audio-player-audio-buttons > :focus-within {
+  z-index: 1;
+}
+
+.pl-audio-player-audio-buttons[data-test-sound-unavailable='true'] > .pl-audio-player-mute-lock {
+  margin-left: 0;
+}
+
+.pl-audio-player-audio-buttons[data-test-sound-unavailable='true']
+  > .pl-audio-player-mute-lock
+  > button {
+  border-bottom-left-radius: var(--bs-btn-border-radius, 0.25rem);
+  border-top-left-radius: var(--bs-btn-border-radius, 0.25rem);
+}
+
+.pl-audio-player-seek-lock {
+  flex: 1 1 10rem;
+  min-width: 4rem;
+}
+
+.pl-audio-player-play,
+.pl-audio-player-test-sound,
+.pl-audio-player-mute {
+  align-items: center;
+  display: inline-flex;
+  justify-content: center;
+  min-width: 2.25rem;
+}
+
+.pl-audio-player-icon {
+  display: none;
+  height: 1rem;
+  pointer-events: none;
+  width: 1rem;
+}
+
+.pl-audio-player-play[data-icon='play'] > .pl-audio-player-icon-play,
+.pl-audio-player-play[data-icon='pause'] > .pl-audio-player-icon-pause,
+.pl-audio-player-play[data-icon='loading'] > .pl-audio-player-icon-loading,
+.pl-audio-player-test-sound > .pl-audio-player-icon-test-sound,
+.pl-audio-player-mute[data-icon='volume'] > .pl-audio-player-icon-volume,
+.pl-audio-player-mute[data-icon='muted'] > .pl-audio-player-icon-muted {
+  display: block;
+}
+
+.pl-audio-player-icon-play,
+.pl-audio-player-icon-pause {
+  fill: currentcolor;
+}
+
+.pl-audio-player-icon-loading {
+  animation: pl-audio-player-spin 0.75s linear infinite;
+  fill: none;
+  stroke: currentcolor;
+  stroke-dasharray: 24 12;
+  stroke-linecap: round;
+  stroke-width: 2;
+  transform-origin: center;
+}
+
+.pl-audio-player-icon-volume,
+.pl-audio-player-icon-muted,
+.pl-audio-player-icon-test-sound {
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.pl-audio-player-icon-volume > :first-child,
+.pl-audio-player-icon-muted > :first-child {
+  fill: currentcolor;
+  stroke: none;
+}
+
+.pl-audio-player button:focus-visible,
+.pl-audio-player input:focus-visible,
+.pl-audio-player-control-lock:focus-visible {
+  outline: 0.2rem solid rgba(var(--bs-primary-rgb, 13, 110, 253), 0.35);
+  outline-offset: 0.125rem;
+}
+
+.pl-audio-player button:disabled,
+.pl-audio-player input:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* Let the wrapper receive a press so it can explain why the disabled control is locked. */
+.pl-audio-player-control-lock[data-locked='true'] > button:disabled,
+.pl-audio-player-control-lock[data-locked='true'] > input:disabled {
+  pointer-events: none;
+}
+
+.pl-audio-player-control-lock[data-locked='true'] {
+  cursor: not-allowed;
+}
+
+.pl-audio-player-seek,
+.pl-audio-player-volume {
+  margin: 0;
+}
+
+.pl-audio-player-seek {
+  width: 100%;
+}
+
+.pl-audio-player-volume {
+  flex: 0 1 6rem;
+  min-width: 3rem;
+}
+
+.pl-audio-player-volume[data-muted='true'] {
+  filter: grayscale(1);
+  opacity: 0.5;
+}
+
+.pl-audio-player-time {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pl-audio-player-tooltip {
+  bottom: calc(100% + 0.5rem);
+  left: 50%;
+  max-width: min(18rem, 80vw);
+  opacity: 0;
+  pointer-events: none;
+  position: absolute;
+  transform: translateX(-50%);
+  transition:
+    opacity 0.15s ease-in-out,
+    visibility 0.15s ease-in-out;
+  visibility: hidden;
+  white-space: normal;
+  width: max-content;
+  z-index: 1;
+}
+
+.pl-audio-player-control-lock[data-locked='true']:hover > .pl-audio-player-tooltip,
+.pl-audio-player-control-lock[data-locked='true']:focus > .pl-audio-player-tooltip,
+.pl-audio-player-control-lock[data-show-tooltip='true'] > .pl-audio-player-tooltip,
+.pl-audio-player-test-sound-control:hover > .pl-audio-player-tooltip,
+.pl-audio-player-test-sound-control:focus-within > .pl-audio-player-tooltip {
+  opacity: 1;
+  visibility: visible;
+}
+
+.pl-audio-player-play-tooltip {
+  left: 0;
+  transform: none;
+}
+
+.pl-audio-player-mute-tooltip {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+@keyframes pl-audio-player-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pl-audio-player-icon-loading {
+    animation-duration: 1.5s;
+  }
+}
+
+@media (max-width: 30rem) {
+  .pl-audio-player-controls {
+    flex-wrap: wrap;
+  }
+
+  .pl-audio-player-seek-lock {
+    flex-basis: calc(100% - 3rem);
+  }
+}
