@@ -16,10 +16,15 @@ import { getAssessmentTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { pullAndUpdateCourse } from '../lib/course.js';
 import { AssessmentSchema } from '../lib/db-types.js';
-import { computeFileContentHash, computeScopedJsonHash } from '../lib/editorUtil.js';
+import {
+  computeFileContentHash,
+  computeScopedJsonHash,
+  getOriginalHash,
+} from '../lib/editorUtil.js';
 import { features } from '../lib/features/index.js';
 import { TEST_COURSE_PATH } from '../lib/paths.js';
 import { encodePath } from '../lib/uri-util.js';
+import { selectAccessControlRules } from '../models/assessment-access-control-rules.js';
 import { selectAssessmentModulesForCourse } from '../models/assessment-module.js';
 import { selectAssessmentQuestionByQuestionId } from '../models/assessment-question.js';
 import { selectAssessmentSetsForCourse } from '../models/assessment-set.js';
@@ -33,9 +38,14 @@ import {
 import { selectCourseInstanceByShortName } from '../models/course-instances.js';
 import { insertCoursePermissionsByUserUid } from '../models/course-permissions.js';
 import { getCourseCommitHash, selectCourseById } from '../models/course.js';
+import {
+  selectGroupConfigForAssessment,
+  selectGroupRoleNamesForAssessment,
+} from '../models/group.js';
 import { selectQuestionByQid } from '../models/question.js';
 import { type AssessmentJsonInput } from '../schemas/infoAssessment.js';
 import * as courseDB from '../sync/course-db.js';
+import * as syncFromDisk from '../sync/syncFromDisk.js';
 import {
   type AssessmentSettingsError,
   settingsScope,
@@ -954,6 +964,122 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
         (await selectAssessmentSetsForCourse('1')).map(({ name }) => name),
         'Quiz',
       );
+    });
+  });
+
+  test('syncs modern access rules for only the edited assessment', async () => {
+    await withSettingsSync(async () => {
+      const target = await getTarget();
+      const other = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
+      const otherRules = await selectAccessControlRules(other, ['none']);
+      const infoPath = path.join(courseRepo.courseLiveDir, infoFile);
+      const client = await createTrpcClient(target.id);
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      await client.accessControl.saveAllRules.mutate({
+        origHash: await computeScopedJsonHash<AssessmentJsonInput>(
+          infoPath,
+          (json) => json.accessControl ?? [],
+        ),
+        rules: [{ beforeRelease: { listed: true } }],
+      });
+      expect(load).not.toHaveBeenCalled();
+      const rules = await selectAccessControlRules(target, ['none']);
+      assert.isTrue(rules[0].beforeRelease?.listed);
+      assert.deepEqual(await selectAccessControlRules(other, ['none']), otherRules);
+    });
+  });
+
+  test('migrates one assessment from legacy access rules to modern access control', async () => {
+    await withSettingsSync(async () => {
+      const target = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
+      const relPath = 'courseInstances/Fa18/assessments/HW2/infoAssessment.json';
+      const remotePath = path.join(courseRepo.courseOriginDir, relPath);
+      const current: AssessmentJsonInput = await fs.readJson(remotePath);
+      delete current.accessControl;
+      current.allowAccess = [{ credit: 100, startDate: '2000-01-01T00:00:00' }];
+      await fs.writeJson(remotePath, current);
+      await commitOriginAndSync(courseRepo, 'Set legacy assessment access rules', [relPath]);
+      await pull();
+      assert.isFalse((await selectAssessmentById(target.id)).modern_access_control);
+      const user = await getConfiguredUser();
+      const accessPath = `/pl/course_instance/1/instructor/assessment/${target.id}/access`;
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const response = await fetch(siteUrl + accessPath, {
+        method: 'POST',
+        redirect: 'manual',
+        body: new URLSearchParams({
+          __action: 'migrate_access_control',
+          __csrf_token: generatePrefixCsrfToken(
+            { url: accessPath, authn_user_id: user.id },
+            config.secretKey,
+          ),
+          orig_hash: (await getOriginalHash(path.join(courseRepo.courseLiveDir, relPath))) ?? '',
+          migrate_strategy: 'clear',
+        }),
+      });
+      assert.equal(response.status, 302);
+      const updated = await selectAssessmentById(target.id);
+      assert.isTrue(updated.modern_access_control);
+      assert.lengthOf(await selectAccessControlRules(updated, ['none']), 1);
+      expect(load).not.toHaveBeenCalled();
+    });
+  });
+
+  test('syncs group configuration and role permissions without replacing assessment questions', async () => {
+    await withSettingsSync(async () => {
+      const target = await getTarget();
+      const before = await getLink(target.id, 'test/question');
+      const client = await createTrpcClient(target.id);
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const enabled = await client.assessmentGroups.enableGroupWork.mutate({ origHash: null });
+      assert.isTrue((await selectAssessmentById(target.id)).team_work);
+      const updated = await client.assessmentGroups.updateGroupConfig.mutate({
+        origHash: enabled.origHash,
+        canCreateGroup: true,
+        canJoinGroup: false,
+        canLeaveGroup: false,
+        canNameGroup: false,
+        minMembers: 1,
+        maxMembers: 2,
+        roles: [
+          {
+            name: 'Editor',
+            origName: null,
+            minAssignees: 1,
+            maxAssignees: 1,
+            canAssignRoles: true,
+            canView: true,
+            canSubmit: true,
+          },
+        ],
+      });
+      const config = await selectGroupConfigForAssessment(target.id);
+      assert.equal(config?.maximum, 2);
+      assert.deepEqual(await selectGroupRoleNamesForAssessment(target.id), ['Editor']);
+      assert.equal((await getLink(target.id, 'test/question')).id, before.id);
+      await client.assessmentGroups.disableGroupWork.mutate({ origHash: updated.origHash });
+      assert.isNull(await selectGroupConfigForAssessment(target.id));
+      assert.deepEqual(await getLink(target.id, 'test/question'), before);
+      expect(load).not.toHaveBeenCalled();
+    });
+  });
+
+  test('publishes and unpublishes assessment source with the existing sharing checks', async () => {
+    await withSettingsSync(async () => {
+      const files = ['questions/test/question/info.json', 'questions/overridden/info.json'];
+      for (const file of files) {
+        const absPath = path.join(courseRepo.courseOriginDir, file);
+        await fs.writeJson(absPath, { ...(await fs.readJson(absPath)), shareSourcePublicly: true });
+      }
+      await commitOriginAndSync(courseRepo, 'Share questions for assessment sharing test', files);
+      await pull();
+      const target = await getTarget();
+      const full = vi.spyOn(syncFromDisk, 'syncDiskToSqlWithLock');
+      await saveSettings(target.id, { share_source_publicly: true });
+      assert.isTrue((await selectAssessmentById(target.id)).share_source_publicly);
+      await saveSettings(target.id, { share_source_publicly: false });
+      assert.isFalse((await selectAssessmentById(target.id)).share_source_publicly);
+      assert.equal(full.mock.calls.length, 0);
     });
   });
 

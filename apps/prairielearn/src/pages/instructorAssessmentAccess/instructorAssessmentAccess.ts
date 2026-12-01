@@ -221,7 +221,13 @@ router.post(
 
       const serverJob = await editor.prepareServerJob();
       try {
-        await editor.executeWithServerJob(serverJob);
+        await editor.executeWithServerJob(serverJob, {
+          assessmentEdit: {
+            assessmentId: res.locals.assessment.id,
+            infoPath: assessmentPath,
+            policy: 'access',
+          },
+        });
       } catch {
         return res.redirect(res.locals.urlPrefix + '/edit_error/' + serverJob.jobSequenceId);
       }
