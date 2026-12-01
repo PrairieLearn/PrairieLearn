@@ -26,6 +26,10 @@ import {
 import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
 import { type AssessmentEdit, assessmentEditPreservesSharing } from '../sync/assessmentEdit.js';
+import {
+  type AssessmentLifecycle,
+  readPrivateAssessmentLifecycleChange,
+} from '../sync/assessmentLifecycle.js';
 import * as courseDB from '../sync/course-db.js';
 import { questionAssessmentEditPreservesSharing } from '../sync/questionAssessmentSync.js';
 import { type QuestionDeletion } from '../sync/questionDeleteSync.js';
@@ -180,6 +184,7 @@ interface WriteResult {
   commitMessage: string;
   newQuestion?: { qid: string; uuid: string };
   deletedQuestions?: QuestionDeletion['questions'];
+  assessmentLifecycle?: AssessmentLifecycle;
 }
 
 export abstract class Editor {
@@ -321,6 +326,7 @@ export abstract class Editor {
         let renameScope: QuestionRenameScope | null = null;
         let newQuestion: WriteResult['newQuestion'];
         let questionDeletion: QuestionDeletion | undefined;
+        let assessmentLifecycle: AssessmentLifecycle | undefined;
 
         const writeAndCommitChanges = async (baseRevision: string) => {
           job.data.saveAttempted = true;
@@ -332,6 +338,7 @@ export abstract class Editor {
           await beforeWrite?.(job);
           const writeResult = await this.write();
           newQuestion = writeResult?.newQuestion;
+          assessmentLifecycle = writeResult?.assessmentLifecycle;
           questionDeletion = writeResult?.deletedQuestions && {
             baseRevision,
             questions: writeResult.deletedQuestions,
@@ -378,6 +385,13 @@ export abstract class Editor {
             startGitHash &&
             isDeepStrictEqual(this.course.sync_configuration, configuration) &&
             ((await changesOnlyQuestionContentOrTitles(this.course.path, startGitHash, revision)) ||
+              (assessmentLifecycle &&
+                (await readPrivateAssessmentLifecycleChange({
+                  course: this.course,
+                  oldHash: startGitHash,
+                  newHash: revision,
+                  edit: assessmentLifecycle,
+                }))) ||
               (assessmentEdit &&
                 (await assessmentEditPreservesSharing({
                   coursePath: this.course.path,
@@ -461,6 +475,7 @@ export abstract class Editor {
               newQuestion: job.data.saveSucceeded ? newQuestion : undefined,
               questionDeletion: job.data.saveSucceeded ? questionDeletion : undefined,
               assessmentEdit: job.data.saveSucceeded ? assessmentEdit : undefined,
+              assessmentLifecycle: job.data.saveSucceeded ? assessmentLifecycle : undefined,
               questionAssessmentEdit: job.data.saveSucceeded ? questionAssessmentEdit : undefined,
             }),
             job,
@@ -725,6 +740,7 @@ export class AssessmentCopyEditor extends Editor {
     return {
       pathsToAdd: [assessmentPath],
       commitMessage: `${this.course_instance.short_name}: copy assessment ${this.assessment.tid} to ${tid}`,
+      assessmentLifecycle: { courseInstanceId: this.course_instance.id, tid, uuid: this.uuid },
     };
   }
 }
@@ -830,6 +846,14 @@ export class AssessmentRenameEditor extends Editor {
     return {
       pathsToAdd: [oldPath, newPath],
       commitMessage: `${this.course_instance.short_name}: rename assessment ${this.assessment.tid} to ${this.tid_new}`,
+      assessmentLifecycle: this.assessment.uuid
+        ? {
+            courseInstanceId: this.course_instance.id,
+            tid: this.tid_new,
+            uuid: this.assessment.uuid,
+            previous: { id: this.assessment.id, tid: this.assessment.tid },
+          }
+        : undefined,
     };
   }
 }
@@ -951,6 +975,7 @@ export class AssessmentAddEditor extends Editor {
     return {
       pathsToAdd: [assessmentPath],
       commitMessage: `${this.course_instance.short_name}: add assessment ${tid}`,
+      assessmentLifecycle: { courseInstanceId: this.course_instance.id, tid, uuid: this.uuid },
     };
   }
 }
@@ -2800,6 +2825,7 @@ export class MultiEditor extends Editor {
   async write() {
     const pathsToAdd = new Set<string>();
     const commitMessages: string[] = [];
+    const assessmentEdits: AssessmentLifecycle[] = [];
 
     let didChange = false;
 
@@ -2809,6 +2835,7 @@ export class MultiEditor extends Editor {
         didChange = true;
         result.pathsToAdd.forEach((path) => pathsToAdd.add(path));
         commitMessages.push(result.commitMessage);
+        if (result.assessmentLifecycle) assessmentEdits.push(result.assessmentLifecycle);
       }
     }
 
@@ -2817,6 +2844,7 @@ export class MultiEditor extends Editor {
     return {
       pathsToAdd: Array.from(pathsToAdd),
       commitMessage: commitMessages.join('; '),
+      assessmentLifecycle: assessmentEdits.length === 1 ? assessmentEdits[0] : undefined,
     };
   }
 }
