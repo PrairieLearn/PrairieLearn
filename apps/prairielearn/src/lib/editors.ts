@@ -384,6 +384,36 @@ export abstract class Editor {
           });
         };
 
+        const fetchRemoteRevision = async () => {
+          job.info('Push could not be confirmed. Fetching the remote revision');
+          await job.exec('git', ['fetch', 'origin', remoteBranch], {
+            cwd: this.course.path,
+            env: gitEnv,
+            cancelSignal: AbortSignal.timeout(30_000),
+          });
+          await cleanAndResetRepository(this.course, 'FETCH_HEAD', gitEnv, job);
+          return await getCourseCommitHash(this.course.path);
+        };
+
+        const wasPublished = async (candidateRevision: string, remoteRevision: string) => {
+          // A push can reach the remote even when the client reports a timeout.
+          const ancestry = await execa(
+            'git',
+            ['merge-base', '--is-ancestor', candidateRevision, remoteRevision],
+            {
+              cwd: this.course.path,
+              env: gitEnv,
+              reject: false,
+            },
+          );
+          if (ancestry.exitCode !== 0 && ancestry.exitCode !== 1) {
+            throw new Error('Could not verify whether the edit reached the remote.', {
+              cause: ancestry,
+            });
+          }
+          return ancestry.exitCode === 0;
+        };
+
         let confirmedRevision: string | undefined;
         let preparedCourseData: PreparedCourseData | undefined;
         const syncConfirmedRevision = async (revision: string) => {
@@ -401,42 +431,24 @@ export abstract class Editor {
           const candidateRevision = await getCourseCommitHash(this.course.path);
           preparedCourseData = await prepareCandidate(candidateRevision);
 
-          // Push optimistically. Fetch only when Git cannot confirm the first push.
+          // Push optimistically. Fetch only when Git cannot confirm a push.
           try {
             await push();
             confirmedRevision = candidateRevision;
           } catch {
-            job.info('Push could not be confirmed. Fetching the remote revision');
-            await job.exec('git', ['fetch', 'origin', remoteBranch], {
-              cwd: this.course.path,
-              env: gitEnv,
-              cancelSignal: AbortSignal.timeout(30_000),
-            });
-            await cleanAndResetRepository(this.course, 'FETCH_HEAD', gitEnv, job);
-            confirmedRevision = await getCourseCommitHash(this.course.path);
-
-            // A push can reach the remote even when the client reports a timeout.
-            const ancestry = await execa(
-              'git',
-              ['merge-base', '--is-ancestor', candidateRevision, confirmedRevision],
-              {
-                cwd: this.course.path,
-                env: gitEnv,
-                reject: false,
-              },
-            );
-            if (ancestry.exitCode !== 0 && ancestry.exitCode !== 1) {
-              throw new Error('Could not verify whether the edit reached the remote.', {
-                cause: ancestry,
-              });
-            }
-            if (ancestry.exitCode === 1) {
+            confirmedRevision = await fetchRemoteRevision();
+            if (!(await wasPublished(candidateRevision, confirmedRevision))) {
               await writeAndCommitChanges();
               await cleanAndResetRepository(this.course, 'HEAD', gitEnv, job);
               const retryRevision = await getCourseCommitHash(this.course.path);
               preparedCourseData = await prepareCandidate(retryRevision);
-              await push();
-              confirmedRevision = retryRevision;
+              try {
+                await push();
+                confirmedRevision = retryRevision;
+              } catch (retryError) {
+                confirmedRevision = await fetchRemoteRevision();
+                if (!(await wasPublished(retryRevision, confirmedRevision))) throw retryError;
+              }
             }
           }
           job.data.saveSucceeded = true;

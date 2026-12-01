@@ -532,14 +532,28 @@ describe('test file editor', { timeout: 20_000 }, function () {
     });
 
     it.each([
-      { scenario: 'the push and fetch could not confirm publication', published: false },
-      { scenario: 'the edit reached the remote', published: true },
-    ])('handles a lost push response when $scenario', async ({ published }) => {
+      {
+        scenario: 'the push and fetch could not confirm publication',
+        published: false,
+        retry: false,
+      },
+      { scenario: 'the first push reached the remote', published: true, retry: false },
+      { scenario: 'the retry reached the remote', published: true, retry: true },
+    ])('handles a lost push response when $scenario', async ({ published, retry }) => {
       await withConfig({ fileEditorUseGit: true }, async () => {
         const course = await selectCourseById('1');
         const user = await selectUserById('1');
+        if (retry) {
+          const remote = courseRepo.courseOriginDir;
+          await fs.appendFile(path.join(remote, 'README.md'), '\nConcurrent edit\n');
+          await execa('git', ['add', 'README.md'], { cwd: remote });
+          await execa('git', ['commit', '-m', 'Concurrent remote edit'], { cwd: remote });
+        }
         const previousRevision = await getCourseCommitHash(courseRepo.courseOriginDir);
-        const filename = path.join('clientFilesCourse', 'publication-check.txt');
+        const filename = path.join(
+          'clientFilesCourse',
+          retry ? 'retry-publication-check.txt' : 'publication-check.txt',
+        );
         const contents = Buffer.from('Edit submitted by the file editor');
         const editor = new FileUploadEditor({
           locals: {
@@ -555,13 +569,15 @@ describe('test file editor', { timeout: 20_000 }, function () {
         });
         const job = await editor.prepareServerJob();
         let pushes = 0;
+        let intercepted = false;
         const save = withoutLogging(() =>
           editor.executeWithServerJob(job, {
             beforeWrite: async (job) => {
+              if (intercepted) return;
+              intercepted = true;
               const exec = job.exec.bind(job);
               vi.spyOn(job, 'exec').mockImplementation(async (file, args, options) => {
-                if (file === 'git' && args[0] === 'push') {
-                  pushes++;
+                if (file === 'git' && args[0] === 'push' && ++pushes === (retry ? 2 : 1)) {
                   if (published) await exec(file, args, options);
                   throw new Error('Push response lost');
                 }
@@ -578,7 +594,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
         assert.equal(result, published ? 'saved' : 'Error: Fetch timed out');
 
         const sequence = await getJobSequence(job.jobSequenceId, course.id);
-        assert.equal(pushes, 1);
+        assert.equal(pushes, retry ? 2 : 1);
         assert.equal(
           classifyEditOutcome(sequence.jobs[0].data),
           published ? 'success' : 'save_failed',
