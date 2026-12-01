@@ -13,7 +13,7 @@ ARG CACHEBUST=2026-09-15-14-09-16
 # Python with pandas and numpy lets the agent analyze course data. Agents often run `python`, so
 # python-is-python3 provides it. tzdata provides timezone rules for converting UTC timestamps; the
 # slim base image does not include them. e2fsprogs, which the base image already has, makes the
-# ext4 image that holds a GitHub course's files (see MOUNT_COURSE_FILESYSTEM in src/sandbox/sandbox.ts).
+# ext4 image that holds a new sandbox's workspace (see MOUNT_WORKSPACE_FILESYSTEM in src/sandbox/sandbox.ts).
 # Without an identity, Git guesses one from the hostname with a DNS lookup that times out in the
 # offline sandbox, stalling every command that writes a commit or reflog (about 28 s per clone).
 RUN apt-get update \

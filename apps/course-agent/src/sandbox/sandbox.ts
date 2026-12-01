@@ -59,23 +59,24 @@ done`;
 // most of a new sandbox's startup (about 15 s for 41k files and 600 MB), and neither parallel
 // checkout nor more vCPUs helped. Git writes them about twice as fast to ext4 in an image file on
 // the same disk. The image is sparse and sized to the disk's free space, so it uses only what the
-// course does. If it cannot be mounted, the course is written to the disk directly. Prints which.
-const MOUNT_COURSE_FILESYSTEM = `
+// workspace does. It holds the whole workspace because a checkpoint leaves out the contents of
+// any mount inside it. If it cannot be mounted, the workspace is on the disk directly. Prints which.
+const MOUNT_WORKSPACE_FILESYSTEM = `
 set -e
-course=$1
-image=/var/tmp/course.img
-mkdir "$course"
+workspace=$1
+image=/var/tmp/workspace.img
+mkdir "$workspace"
 size=$(df --output=avail -B1 /var/tmp | tail -n 1)
 if truncate -s "$size" "$image" \
   && mkfs.ext4 -q -F -m 0 -E lazy_itable_init=1,lazy_journal_init=1 "$image" \
-  && mount -o loop,noatime "$image" "$course"; then
-  rmdir "$course/lost+found"
+  && mount -o loop,noatime "$image" "$workspace"; then
+  rmdir "$workspace/lost+found"
   echo ext4
 else
   rm -f "$image"
   echo disk
 fi
-chown 1000:1000 "$course"`;
+chown 1000:1000 "$workspace"`;
 
 /** Changes the agent can fix itself, as opposed to sandbox faults that need reporting. */
 class UnsupportedReviewError extends Error {}
@@ -341,7 +342,7 @@ export class CourseSandbox extends DurableObject<Env> {
     });
     await this.container.setInactivityTimeout(MAX_CONTAINER_INACTIVITY_SECONDS * 1000);
     const containerStarted = Date.now();
-    let courseFilesystem: string | null = null;
+    let workspaceFilesystem: string | null = null;
     if (config.type !== 'local') {
       await this.container.interceptOutboundHttp(
         'repository.internal:80',
@@ -369,29 +370,21 @@ export class CourseSandbox extends DurableObject<Env> {
       // addCourseFiles() locks a fresh workspace once its files are in place.
       await this.lockSession();
     } else {
+      const mounted = await this.exec(['sh', '-c', MOUNT_WORKSPACE_FILESYSTEM, 'sh', SESSION]);
+      workspaceFilesystem = new TextDecoder().decode(mounted.stdout).trim();
       // Run as the agent so the workspace directories that -D creates belong to it.
       await this.exec(
         ['install', '-D', '-m', '0644', CODEX_CONFIG, `${SESSION}/home/.codex/config.toml`],
         AGENT_USER,
       );
       await this.exec(['mkdir', '-p', COURSE_DATA], AGENT_USER);
-      if (config.type === 'github') {
-        const result = await this.exec([
-          'sh',
-          '-c',
-          MOUNT_COURSE_FILESYSTEM,
-          'sh',
-          `${SESSION}/course`,
-        ]);
-        courseFilesystem = new TextDecoder().decode(result.stdout).trim();
-      }
     }
     this.freshContainer = true;
     // Returned rather than only logged: this Durable Object's logs can arrive late or not at all
     // while its container keeps it busy, so the conversation logs startup instead.
     return {
       instance,
-      courseFilesystem,
+      workspaceFilesystem,
       containerStartMs: containerStarted - started,
       setupMs: Date.now() - containerStarted,
     };
@@ -581,6 +574,7 @@ export class CourseSandbox extends DurableObject<Env> {
     const { branch } = source;
     try {
       const started = Date.now();
+      await this.exec(['mkdir', course], AGENT_USER);
       await this.repositorySnapshots.restore(snapshot, {
         dir: `${course}/.git`,
         signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
@@ -615,8 +609,7 @@ export class CourseSandbox extends DurableObject<Env> {
       // A snapshot only saves time, so one that cannot be restored or fetched must not fail
       // startup. Cloning still works without it, and a slow clone replaces it.
       reportError(error);
-      // Empty the directory rather than removing it: prepare() may have mounted it.
-      await this.exec(['find', course, '-mindepth', '1', '-delete']);
+      await this.exec(['rm', '-rf', course]);
       return null;
     }
   }
