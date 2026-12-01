@@ -5,7 +5,7 @@ import type {
   GroupsJsonInput,
 } from '../schemas/infoAssessment.js';
 
-const LEGACY_GROUP_KEYS = new Set<keyof AssessmentJsonInput>([
+export const LEGACY_GROUP_KEYS = new Set<keyof AssessmentJsonInput>([
   'groupWork',
   'groupMaxSize',
   'groupMinSize',

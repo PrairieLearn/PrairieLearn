@@ -244,3 +244,27 @@ RETURNING
 -- BLOCK sync_assessment_order
 SELECT
   sync_assessment_order ($course_instance_id);
+
+-- BLOCK sync_assessment_groups
+SELECT
+  sync_assessment_groups ($assessment_id, $course_instance_id, $params);
+
+-- BLOCK update_assessment_sharing
+UPDATE assessments
+SET
+  share_source_publicly = $share_source_publicly
+WHERE
+  id = $assessment_id;
+
+-- BLOCK migrate_assessment_access
+WITH
+  deleted_legacy_rules AS (
+    DELETE FROM assessment_access_rules
+    WHERE
+      assessment_id = $assessment_id
+  )
+UPDATE assessments
+SET
+  modern_access_control = TRUE
+WHERE
+  id = $assessment_id;
