@@ -10,9 +10,10 @@ This document describes implementation invariants for maintainers. For configura
 
 PrairieLearn and the Worker deploy separately, normally the Worker first, and a conversation that is active during a Worker deploy keeps the old Durable Object code for up to seven hours. Rolling back either side also pairs it with the other side's newer release. Each side must therefore work with the other side's previous and next releases:
 
-- Data that crosses between them uses `z.object` schemas, which strip fields the reader does not know. A new field is optional, and a field one side can't trust from an older release uses `.optional().catch(undefined)`. Model tool arguments stay strict, because their JSON Schema tells the model which fields exist.
+- Data that crosses between them uses `z.object` schemas, which strip fields the reader does not know. A new field is optional, and a field one side can't trust from an older release uses `.optional().catch(undefined)`. Model tool arguments stay strict, because their JSON Schema tells the model which fields exist, so the Worker's requests that carry them (`courseDataQuerySchema`, `NavigationTargetSchema`) still need PrairieLearn to accept a new field first.
+- Stripping is only safe for a field the reader may ignore. Removing or renaming a field, changing what one means, or adding one the reader must not ignore (such as a usage counter that is billed) needs the reader deployed first.
 - A side does not call a route or send a new kind of value (a new union variant, a larger limit) until the other side's deployed release accepts it. Gate the new behavior on something the other side sends, as the page catalog gates `offer_page`, or ship the receiving side in an earlier release.
-- A Worker route that calls a new Durable Object method must handle a Durable Object still running the previous release.
+- A Worker route that calls a new Durable Object method must handle a Durable Object still running the previous release. A second Worker deploy within seven hours can leave an active Durable Object two releases behind, so don't ship the second half of a two-release change sooner than that.
 
 A change that cannot meet these says so in its pull request, with the order in which to deploy each side.
 
