@@ -34,8 +34,15 @@ export type ConversationState = ConversationLifecycle & {
   deadlineAt: string | null;
   /** The container stopped unexpectedly; the sandbox was restored from its last checkpoint. */
   sandboxLost: boolean;
-  /** A review whose outcome the agent has not yet received. New messages wait for it. */
+  /**
+   * A review whose outcome the agent has not yet received. New messages wait for it, unless its
+   * result waits for the next message.
+   */
   reviewId: string | null;
+  /** The agent service is asking PrairieLearn to approve that review under auto-approve. */
+  reviewAutoApproving: boolean;
+  /** That review's result goes to the agent with the next message instead of a turn of its own. */
+  reviewWaitsForMessage: boolean;
   /** Generated from the first message; PrairieLearn shows its own fallback until then. */
   title: string | null;
 };
@@ -139,6 +146,11 @@ export const RequestChangesResultSchema = z
      * message's turn rather than in a turn of its own.
      */
     viaMessage: z.literal(true).optional(),
+    /**
+     * PrairieLearn approved for the instructor under auto-approve. Since no one acted on this
+     * review, it never continues a turn the instructor stopped; it goes with their next message.
+     */
+    autoApproved: z.literal(true).optional(),
   })
   .refine((result) => {
     if (result.decision === 'denied') {
@@ -333,6 +345,19 @@ export type PageLocation = z.infer<typeof PageLocationSchema>;
 
 /** Metadata the browser attaches to a user message. */
 export const UserMessageMetadataSchema = z.object({ location: PageLocationSchema.optional() });
+
+/**
+ * A `data-review` part, which shows a review in chat history by ID. The card loads the review's
+ * state, including whether PrairieLearn approved it automatically, from PrairieLearn.
+ */
+export const ReviewPartSchema = z.object({ reviewId: z.string() });
+
+export type ReviewPart = z.infer<typeof ReviewPartSchema>;
+
+/** Whether PrairieLearn approved a review for its owner because the conversation auto-approves. */
+export const AutoApproveResponseSchema = z.strictObject({ approved: z.boolean() });
+
+export type AutoApproveResponse = z.infer<typeof AutoApproveResponseSchema>;
 
 /**
  * Input the agent requested from staff with Codex's `request_user_input_async`, in a

@@ -11,6 +11,8 @@ import { useTRPC } from '../../../trpc/course/context.js';
 import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
 import type { ReviewDiffFile } from '../../lib/course-agent/review-diff.js';
 
+import { AutoApproveModal } from './AutoApproveModal.js';
+
 // The diff renderer and its syntax highlighter are only needed once the review is opened.
 const LazyReviewDiff = lazy(() =>
   import('./ReviewDiff.js').then(
@@ -30,16 +32,20 @@ function ReviewDiffLoadError() {
 export function RequestChangesCard({
   conversationId,
   reviewId,
-  canResume,
+  autoApproving,
+  onAlwaysApprove,
 }: {
   conversationId: string;
   reviewId: string;
-  /** The agent is idle but has not received this review's result, for example after Stop. */
-  canResume: boolean;
+  /** PrairieLearn is deciding this review under auto-approve. */
+  autoApproving: boolean;
+  /** The instructor approved this review and turned on auto-approve for the conversation. */
+  onAlwaysApprove: () => void;
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const [showChanges, setShowChanges] = useState(false);
+  const [confirmingAlways, setConfirmingAlways] = useState(false);
   const reviewInput = { conversationId, reviewId };
   const review = useQuery({
     ...trpc.courseAgent.getReview.queryOptions(reviewInput),
@@ -57,25 +63,35 @@ export function RequestChangesCard({
     retry: false,
     onSuccess: invalidate,
   });
-  const resume = useMutation({
-    ...trpc.courseAgent.resume.mutationOptions(),
-    retry: false,
-    onSuccess: invalidate,
-  });
   const data = review.data;
   const failure =
     getAppError<CourseAgentError['GetReview']>(review.error) ??
-    getAppError<CourseAgentError['PostReviewDecision']>(decision.error) ??
-    getAppError<CourseAgentError['Resume']>(resume.error);
+    getAppError<CourseAgentError['PostReviewDecision']>(decision.error);
   const pending = data?.status === 'pending' ? data : null;
   const decide = (value: 'approved' | 'denied') =>
     decision.mutate({ conversationId, reviewId, decision: value });
+  const approveAlways = () =>
+    decision.mutate(
+      { conversationId, reviewId, decision: 'approved' },
+      { onSuccess: onAlwaysApprove },
+    );
   const actionsDisabled = !pending || decision.isPending;
   const canApprove = !!pending?.diff.files;
   return (
     <div className="border rounded p-2">
+      {data?.status === 'decided' && data.autoApproved && (
+        <p className="small text-muted mb-1">
+          <i className="bi bi-shield-check me-1" aria-hidden="true" />
+          Auto-approved
+        </p>
+      )}
       {data?.status === 'decided' && data.result ? (
         <ReviewResult result={data.result} />
+      ) : data?.status === 'decided' && data.autoApproved ? null : autoApproving ? (
+        <p className="small text-muted mb-0" role="status">
+          <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
+          Auto-approving…
+        </p>
       ) : (
         <ReviewActions
           disabled={actionsDisabled}
@@ -83,6 +99,7 @@ export function RequestChangesCard({
           fileCount={pending?.diff.files?.length ?? null}
           onViewChanges={() => setShowChanges(true)}
           onDecision={decide}
+          onApproveAlways={() => setConfirmingAlways(true)}
         />
       )}
       {data?.status === 'decided' && !data.result && (
@@ -92,20 +109,6 @@ export function RequestChangesCard({
       )}
       {data?.status === 'unavailable' && (
         <p className="small text-muted mt-2 mb-0">This review is no longer available.</p>
-      )}
-      {/* The composer delivers a denial by message again when the instructor resends it. */}
-      {canResume && data?.status === 'decided' && data.result && !data.result.viaMessage && (
-        <div className="d-flex align-items-center gap-2 mt-2">
-          <span className="small text-muted">The course agent has not received this result.</span>
-          <Button
-            variant="outline-secondary"
-            size="sm"
-            disabled={resume.isPending}
-            onClick={() => resume.mutate({ conversationId })}
-          >
-            Resume
-          </Button>
-        </div>
       )}
       {/* A diff can fail transiently, for example while the course is locked by another save. */}
       {(review.isError || pending?.diff.error) && (
@@ -136,6 +139,18 @@ export function RequestChangesCard({
           decide(value);
           setShowChanges(false);
         }}
+        onApproveAlways={() => {
+          setShowChanges(false);
+          setConfirmingAlways(true);
+        }}
+      />
+      <AutoApproveModal
+        show={confirmingAlways}
+        onHide={() => setConfirmingAlways(false)}
+        onConfirm={() => {
+          setConfirmingAlways(false);
+          approveAlways();
+        }}
       />
       {failure && (
         <AppErrorAlert
@@ -154,12 +169,14 @@ function ReviewActions({
   fileCount,
   onViewChanges,
   onDecision,
+  onApproveAlways,
 }: {
   disabled: boolean;
   canApprove: boolean;
   fileCount: number | null;
   onViewChanges: () => void;
   onDecision: (decision: 'approved' | 'denied') => void;
+  onApproveAlways: () => void;
 }) {
   return (
     <div className="d-flex flex-wrap align-items-center gap-2">
@@ -175,6 +192,14 @@ function ReviewActions({
       <div className="d-flex align-items-center gap-2 flex-shrink-0 ms-auto">
         <Button size="sm" disabled={disabled || !canApprove} onClick={() => onDecision('approved')}>
           Approve
+        </Button>
+        <Button
+          variant="outline-primary"
+          size="sm"
+          disabled={disabled || !canApprove}
+          onClick={onApproveAlways}
+        >
+          Auto-approve
         </Button>
         <Button
           variant="outline-secondary"
@@ -199,6 +224,7 @@ function ReviewChangesModal({
   actionsDisabled,
   canApprove,
   onDecision,
+  onApproveAlways,
 }: {
   id: string;
   show: boolean;
@@ -209,6 +235,7 @@ function ReviewChangesModal({
   actionsDisabled: boolean;
   canApprove: boolean;
   onDecision: (decision: 'approved' | 'denied') => void;
+  onApproveAlways: () => void;
 }) {
   const loadingSpinner = (
     <div className="d-flex justify-content-center p-4">
@@ -243,15 +270,19 @@ function ReviewChangesModal({
         {error}
       </Modal.Body>
       <Modal.Footer>
-        <Button variant="outline-secondary" onClick={onHide}>
-          Close
-        </Button>
         <Button
           variant="outline-danger"
           disabled={actionsDisabled}
           onClick={() => onDecision('denied')}
         >
           Deny
+        </Button>
+        <Button
+          variant="outline-primary"
+          disabled={actionsDisabled || !canApprove}
+          onClick={onApproveAlways}
+        >
+          Auto-approve
         </Button>
         <Button disabled={actionsDisabled || !canApprove} onClick={() => onDecision('approved')}>
           Approve

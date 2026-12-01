@@ -521,7 +521,7 @@ export async function initExpress(): Promise<Express> {
   ]);
   if (isEnterprise()) {
     // Service authentication is handled by this router, independently of browser sessions.
-    app.use('/pl/api/course-agent', (await import('./ee/routers/courseAgentUsage.js')).default);
+    app.use('/pl/api/course-agent', (await import('./ee/routers/courseAgentService.js')).default);
 
     // The MCP server and the OAuth endpoints its clients call directly. Requests carry an access
     // token or nothing, never a session, so these come before session authentication and CSRF.
