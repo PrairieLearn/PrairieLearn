@@ -25,6 +25,7 @@ import {
   planExternalAssessmentSync,
 } from '../sync/assessmentDependencies.js';
 import { type AssessmentEdit, planAssessmentEditSync } from '../sync/assessmentEdit.js';
+import { type AssessmentLifecycle, planAssessmentLifecycle } from '../sync/assessmentLifecycle.js';
 import {
   type AvailableQuestion,
   applyAssessmentRecovery,
@@ -36,7 +37,8 @@ import {
   planRemoteAssessments,
   readCoursePullChanges,
 } from '../sync/coursePullSync.js';
-import { syncAssessmentEdit } from '../sync/fromDisk/assessments.js';
+import { syncAccessControl } from '../sync/fromDisk/accessControl.js';
+import { syncAssessmentDefinitions, syncAssessmentEdit } from '../sync/fromDisk/assessments.js';
 import * as infofile from '../sync/infofile.js';
 import { planQuestionAssessmentSync } from '../sync/questionAssessmentSync.js';
 import { type QuestionDeletion, planQuestionDeletion } from '../sync/questionDeleteSync.js';
@@ -107,6 +109,7 @@ export async function syncCourseFromDisk({
   newQuestion,
   questionDeletion,
   assessmentEdit,
+  assessmentLifecycle,
   questionAssessmentEdit,
   forceFull = false,
   fromPull = false,
@@ -121,6 +124,7 @@ export async function syncCourseFromDisk({
   newQuestion?: { qid: string; uuid: string };
   questionDeletion?: QuestionDeletion;
   assessmentEdit?: AssessmentEdit;
+  assessmentLifecycle?: AssessmentLifecycle;
   questionAssessmentEdit?: string;
   forceFull?: boolean;
   fromPull?: boolean;
@@ -184,6 +188,46 @@ export async function syncCourseFromDisk({
         if (change.kind === 'assessment') {
           for (const warning of change.assessment.warnings) job.warn(warning);
         }
+        return { status: 'complete', hadJsonErrors: false };
+      }
+    }
+    if (
+      canPlanPartialSync &&
+      startGitHash &&
+      expectedRevision &&
+      assessmentLifecycle &&
+      (await features.enabled('partial-course-sync', {
+        course_id: course.id,
+        institution_id: course.institution_id,
+      }))
+    ) {
+      const change = await planAssessmentLifecycle({
+        course,
+        oldHash: startGitHash,
+        newHash: endGitHash,
+        edit: assessmentLifecycle,
+        sharingEnabled: configuration.features['question-sharing'],
+      });
+      if (change) {
+        job.info(`Syncing assessment ${assessmentLifecycle.tid}`);
+        await sqldb.runInTransactionAsync(async () => {
+          const { name_to_id_map } = await syncAssessmentDefinitions({
+            assessments: change.assessments,
+            courseId: course.id,
+            courseInstanceId: change.instance.id,
+            displayTimezone: change.instance.display_timezone,
+            questionIds: change.questionIds,
+            onlyPresent: true,
+          });
+          const assessmentId = name_to_id_map?.[assessmentLifecycle.tid];
+          if (!assessmentId) throw new Error('Synced assessment ID is missing.');
+          await syncAccessControl(change.instance.id, change.instance.display_timezone, [
+            { assessmentId, rules: change.accessRules },
+          ]);
+          await updateCourseCommitHash(course);
+          await updateCourseSyncConfiguration(course.id, configuration);
+        });
+        for (const warning of change.warnings) job.warn(warning);
         return { status: 'complete', hadJsonErrors: false };
       }
     }
