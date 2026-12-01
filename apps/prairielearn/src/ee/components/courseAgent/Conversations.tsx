@@ -7,15 +7,15 @@ import clsx from 'clsx';
 import {
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
   type SyntheticEvent,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
-import { Alert, Button, CloseButton, Dropdown, Form, Spinner } from 'react-bootstrap';
+import { Alert, Button, Dropdown, Form, Spinner } from 'react-bootstrap';
 import type { UrlTransform } from 'react-markdown';
 import { useStickToBottom } from 'use-stick-to-bottom';
 
@@ -33,14 +33,12 @@ import { AppErrorAlert } from '@prairielearn/trpc/react';
 import { OverlayTrigger } from '@prairielearn/ui';
 
 import type { StaffCourseAgentConversation } from '../../../lib/client/safe-db-types.js';
-import {
-  type EnumCourseAgentApprovalMode,
-  EnumCourseAgentApprovalModeSchema,
-} from '../../../lib/db-types.js';
+import type { EnumCourseAgentApprovalMode } from '../../../lib/db-types.js';
 import { useTRPC } from '../../../trpc/course/context.js';
 import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
 import { TextPart } from '../ai/ChatParts.js';
 
+import { ApprovalModePicker } from './ApprovalModePicker.js';
 import {
   type DraftAttachment,
   DraftAttachmentList,
@@ -51,7 +49,6 @@ import {
   uploadDraftAttachments,
   useDraftAttachments,
 } from './Attachments.js';
-import { AutoApproveModal } from './AutoApproveModal.js';
 import { BlockedNotice } from './BlockedNotice.js';
 import { ChatCodeBlock } from './ChatDiff.js';
 import { ConversationStats } from './ConversationStats.js';
@@ -149,6 +146,7 @@ function ConversationPicker({
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId);
 
   const [draft, setDraft] = useState('');
+  const starter = useStarterPrompt(setDraft);
   // The mode a new conversation starts in: the one this user last chose in this course.
   const defaultApprovalModeKey = trpc.courseAgent.defaultApprovalMode.queryKey();
   const newApprovalMode =
@@ -241,7 +239,6 @@ function ConversationPicker({
           conversationId={selectedId}
           showConversationStats={showConversationStats}
           approvalMode={selectedConversation?.approval_mode ?? 'approval_required'}
-          offeredAutoApprove={selectedConversation?.auto_approve_offered_at != null}
           chatCsrfToken={chatCsrfToken}
           initialMessage={
             create.data?.id === selectedId && create.variables
@@ -260,13 +257,14 @@ function ConversationPicker({
                 <PendingStatus label="Starting sandbox…" />
               </div>
             ) : (
-              <EmptyConversation onStart={setDraft} />
+              <EmptyConversation onStart={starter.start} />
             )}
             {create.isError && (
               <AppErrorAlert error={createError} render={{ UNKNOWN: ({ message }) => message }} />
             )}
           </div>
           <Composer
+            ref={starter.composerRef}
             draft={draft}
             disabled={create.isPending}
             pending={create.isPending}
@@ -295,6 +293,26 @@ const STARTER_PROMPTS = [
   { icon: 'bi-calendar-plus', text: 'Set up next semester from this course instance' },
 ];
 
+/**
+ * A starter fills the message box instead of sending, so staff can change it first. Focus and a
+ * brief pulse show where it went.
+ */
+function useStarterPrompt(setDraft: (draft: string) => void) {
+  const composerRef = useRef<HTMLDivElement>(null);
+  const start = (text: string) => {
+    setDraft(text);
+    const composer = composerRef.current;
+    composer?.querySelector('textarea')?.focus();
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      composer?.animate([{}, { transform: 'scale(1.02)' }, {}], {
+        duration: 400,
+        easing: 'ease-out',
+      });
+    }
+  };
+  return { composerRef, start };
+}
+
 function EmptyConversation({ onStart }: { onStart: (text: string) => void }) {
   return (
     <div className="my-3">
@@ -321,21 +339,7 @@ function StarterPromptButton({
     <button
       type="button"
       className="course-agent-starter btn border rounded-3 p-2 d-flex flex-column gap-2 small text-start"
-      onClick={(event) => {
-        onStart(text);
-        // The request goes to the message box, not straight to the agent, so staff can change it
-        // first. The pulse shows where it went.
-        const composer = event.currentTarget
-          .closest('.course-agent-panel')
-          ?.querySelector<HTMLElement>('.course-agent-composer');
-        composer?.querySelector('textarea')?.focus();
-        composer?.classList.add('course-agent-composer-pulse');
-        composer?.addEventListener(
-          'animationend',
-          () => composer.classList.remove('course-agent-composer-pulse'),
-          { once: true },
-        );
-      }}
+      onClick={() => onStart(text)}
     >
       <span
         className="course-agent-starter-icon rounded-2 bg-primary-subtle text-primary d-flex align-items-center justify-content-center"
@@ -533,7 +537,6 @@ function Chat({
   onInitialMessageSent,
   showConversationStats,
   approvalMode,
-  offeredAutoApprove,
   onApprovalModeChosen,
 }: {
   courseId: string;
@@ -542,8 +545,6 @@ function Chat({
   chatCsrfToken: string;
   initialMessage: { text: string; attachments: DraftAttachment[] } | undefined;
   approvalMode: EnumCourseAgentApprovalMode;
-  /** This conversation has already offered auto-approve. */
-  offeredAutoApprove: boolean;
   /** The instructor chose a mode, which their next new conversation starts in. */
   onApprovalModeChosen: (mode: EnumCourseAgentApprovalMode) => void;
   onInitialMessageSent: () => void;
@@ -575,32 +576,19 @@ function Chat({
     ...trpc.courseAgent.setApprovalMode.mutationOptions(),
     // Saves run one at a time, so the last choice is the one the conversation keeps.
     scope: { id: `course-agent-approval-mode:${conversationId}` },
+    // Refetching shows the modes PrairieLearn kept. This is an option of the mutation rather than
+    // of `mutate()`, so it still runs after the instructor switches to another conversation.
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: listKey });
+      void queryClient.invalidateQueries({
+        queryKey: trpc.courseAgent.defaultApprovalMode.queryKey(),
+      });
+    },
   });
   const saveApprovalModeError = getAppError<CourseAgentError['SetApprovalMode']>(
     saveApprovalMode.error,
   );
-  // Approving one review is when auto-approve is worth offering, once per conversation.
-  const [showAutoApproveOffer, setShowAutoApproveOffer] = useState(false);
-  const [confirmingAutoApprove, setConfirmingAutoApprove] = useState(false);
-  const setOffered = useMutation({
-    ...trpc.courseAgent.setAutoApproveOffered.mutationOptions(),
-    // Only this field, so a mode chosen meanwhile stays.
-    onSuccess: (updated) =>
-      queryClient.setQueryData(listKey, (current) =>
-        current?.map((conversation) =>
-          conversation.id === updated.id
-            ? { ...conversation, auto_approve_offered_at: updated.auto_approve_offered_at }
-            : conversation,
-        ),
-      ),
-  });
-  const offerAutoApprove = () => {
-    if (approvalMode === 'always_approve' || offeredAutoApprove || !setOffered.isIdle) return;
-    setShowAutoApproveOffer(true);
-    setOffered.mutate({ conversationId });
-  };
   const changeApprovalMode = (mode: EnumCourseAgentApprovalMode) => {
-    setShowAutoApproveOffer(false);
     // Cancel list fetches that started earlier, which would restore the old mode.
     void queryClient.cancelQueries({ queryKey: listKey });
     queryClient.setQueryData(listKey, (current) =>
@@ -611,18 +599,7 @@ function Chat({
       ),
     );
     onApprovalModeChosen(mode);
-    // Only the last save's failure applies; refetching shows the modes PrairieLearn kept.
-    saveApprovalMode.mutate(
-      { conversationId, approvalMode: mode },
-      {
-        onError: () => {
-          void queryClient.invalidateQueries({ queryKey: listKey });
-          void queryClient.invalidateQueries({
-            queryKey: trpc.courseAgent.defaultApprovalMode.queryKey(),
-          });
-        },
-      },
-    );
+    saveApprovalMode.mutate({ conversationId, approvalMode: mode });
   };
   const [connectionFailed, setConnectionFailed] = useState(false);
   // Chat remounts per conversation, so this is the message that created it.
@@ -677,8 +654,10 @@ function Chat({
   const resumeError = getAppError<CourseAgentError['Resume']>(resume.error);
   const pendingReview = lifecycle?.reviewId != null;
   const agentIdle = lifecycle?.status === 'offline' || lifecycle?.status === 'waiting_for_user';
-  const readyToSend = !pendingReview && agentIdle;
+  // A result the agent has not received, for example after Stop, goes with the next message.
+  const readyToSend = (!pendingReview || lifecycle.reviewWaitsForMessage) && agentIdle;
   const [draft, setDraft] = useState('');
+  const starter = useStarterPrompt(setDraft);
   // A new conversation's first attachments start in the composer, where their uploads show progress.
   const drafts = useDraftAttachments(initialMessage?.attachments);
   const [sending, setSending] = useState(false);
@@ -708,6 +687,25 @@ function Chat({
     },
   });
   const denyError = getAppError<CourseAgentError['PostReviewDecision']>(deny.error);
+  // An automatic approval shows as in progress until the review is fetched again, since the card
+  // would otherwise show the decision buttons from its earlier fetch.
+  const [autoApprovingReviewId, setAutoApprovingReviewId] = useState<string | null>(null);
+  if (lifecycle?.reviewAutoApproving && lifecycle.reviewId !== autoApprovingReviewId) {
+    setAutoApprovingReviewId(lifecycle.reviewId);
+  }
+  const answeredReviewId = lifecycle?.reviewAutoApproving ? null : autoApprovingReviewId;
+  // PrairieLearn records the decision before the agent service stops asking, so refetch then.
+  useEffect(() => {
+    if (!answeredReviewId) return;
+    void queryClient
+      .invalidateQueries({
+        queryKey: trpc.courseAgent.getReview.queryKey({
+          conversationId,
+          reviewId: answeredReviewId,
+        }),
+      })
+      .finally(() => setAutoApprovingReviewId(null));
+  }, [answeredReviewId, conversationId, queryClient, trpc]);
   const canStop = lifecycle?.status === 'starting' || lifecycle?.status === 'waiting_for_agent';
   // Wait for initial history before allowing messages to be sent.
   const connected = agent.readyState === 1 && historyReady;
@@ -805,10 +803,6 @@ function Chat({
   );
   const showInitialText =
     initialText !== undefined && !messages.some((message) => message.role === 'user');
-  const awaitingReviewId =
-    !responseActive && (lifecycle?.status === 'waiting_for_user' || lifecycle?.status === 'offline')
-      ? (lifecycle.reviewId ?? null)
-      : null;
   // An input request is open until staff send their next message, which answers it however it is sent.
   const lastUserIndex = messages.map((message) => message.role).lastIndexOf('user');
   const latest = messages.at(-1);
@@ -816,8 +810,11 @@ function Chat({
   // waits for the turn to end rather than moving down as that text arrives. A review being
   // delivered is already decided and stays shown.
   const turnRunning = canStop;
+  // Under auto-approve the agent continues once the review is decided, so its card shows at once.
   const hiddenReviewId =
-    turnRunning && review.data?.status !== 'decided' ? (lifecycle.reviewId ?? null) : null;
+    turnRunning && review.data?.status !== 'decided' && approvalMode !== 'always_approve'
+      ? (lifecycle.reviewId ?? null)
+      : null;
   const inputRequestOpen =
     !turnRunning &&
     latest?.role === 'assistant' &&
@@ -842,12 +839,6 @@ function Chat({
     observer.observe(scroller);
     return () => observer.disconnect();
   }, [stickToBottom.scrollRef, stickToBottom.contentRef, stickToBottom.state]);
-  // The offer strip resizes the conversation, and the scroll library would read the browser's
-  // adjustment as the instructor scrolling up and stop following new messages.
-  useLayoutEffect(() => {
-    if (stickToBottom.state.escapedFromLock) return;
-    stickToBottom.state.scrollTop = stickToBottom.state.targetScrollTop;
-  }, [showAutoApproveOffer, stickToBottom.state]);
   // A stable transform lets memoized Markdown blocks skip re-rendering.
   const linkTransform = useMemo(() => courseFileLinkTransform(courseId), [courseId]);
 
@@ -883,7 +874,7 @@ function Chat({
             <Loading />
           )}
           {historyReady && !showInitialText && messages.length === 0 && (
-            <EmptyConversation onStart={setDraft} />
+            <EmptyConversation onStart={starter.start} />
           )}
           {messages.map((message, index) => (
             <Message
@@ -892,13 +883,12 @@ function Chat({
               live={responseActive && index === messages.length - 1}
               conversationId={conversationId}
               uploadsUrl={uploadsUrl}
-              awaitingReviewId={awaitingReviewId}
+              autoApprovingReviewId={autoApprovingReviewId}
               hiddenReviewId={hiddenReviewId}
               turnRunning={turnRunning && index === messages.length - 1}
               linkTransform={linkTransform}
               answered={index < lastUserIndex}
               canAnswer={canSend}
-              onApprovedOnce={offerAutoApprove}
               onAlwaysApprove={() => changeApprovalMode('always_approve')}
               onToolCallExpand={stickToBottom.stopScroll}
               onAnswer={(text) => void send(text, [])}
@@ -914,8 +904,7 @@ function Chat({
               <RequestChangesCard
                 conversationId={conversationId}
                 reviewId={lifecycle.reviewId}
-                canResume={awaitingReviewId === lifecycle.reviewId}
-                onApprovedOnce={offerAutoApprove}
+                autoApproving={autoApprovingReviewId === lifecycle.reviewId}
                 onAlwaysApprove={() => changeApprovalMode('always_approve')}
               />
             )}
@@ -974,32 +963,8 @@ function Chat({
           )}
         </div>
       </div>
-      {showAutoApproveOffer && (
-        <Alert
-          variant="warning"
-          className="course-agent-auto-approve-offer small mb-0 rounded-0 border-start-0 border-end-0 border-bottom-0"
-        >
-          <div className="course-agent-auto-approve-offer-body">
-            <div className="course-agent-auto-approve-offer-content">
-              <span>Don't want to approve every request manually?</span>
-              <Button
-                variant="primary"
-                size="sm"
-                className="text-nowrap"
-                onClick={() => setConfirmingAutoApprove(true)}
-              >
-                Turn on auto-approve
-              </Button>
-            </div>
-            <CloseButton
-              className="flex-shrink-0"
-              aria-label="Dismiss"
-              onClick={() => setShowAutoApproveOffer(false)}
-            />
-          </div>
-        </Alert>
-      )}
       <Composer
+        ref={starter.composerRef}
         draft={draft}
         disabled={!connected || !(readyToSend || replyDenies) || deny.isPending}
         placeholder={
@@ -1025,19 +990,12 @@ function Chat({
           <ConversationStats state={lifecycle} conversationId={conversationId} />
         )}
       </Composer>
-      <AutoApproveModal
-        show={confirmingAutoApprove}
-        onHide={() => setConfirmingAutoApprove(false)}
-        onConfirm={() => {
-          setConfirmingAutoApprove(false);
-          changeApprovalMode('always_approve');
-        }}
-      />
     </FileDropArea>
   );
 }
 
 function Composer({
+  ref,
   draft,
   onDraftChange,
   onSubmit,
@@ -1054,6 +1012,7 @@ function Composer({
   children,
   onStop,
 }: {
+  ref?: Ref<HTMLDivElement>;
   draft: string;
   onDraftChange: (draft: string) => void;
   onSubmit: (event?: SyntheticEvent) => void;
@@ -1085,7 +1044,10 @@ function Composer({
 
   return (
     <Form className="border-top p-3" onSubmit={submit}>
-      <div className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}>
+      <div
+        ref={ref}
+        className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}
+      >
         <DraftAttachmentList
           attachments={attachments}
           sending={pending}
@@ -1094,7 +1056,7 @@ function Composer({
         <Form.Control
           as="textarea"
           rows={2}
-          className="course-agent-composer-input border-0 shadow-none bg-transparent p-0"
+          className="course-agent-composer-input border-0 shadow-none bg-transparent mb-1"
           value={draft}
           placeholder={placeholder}
           aria-label="Message"
@@ -1114,7 +1076,7 @@ function Composer({
             onAttach([...event.clipboardData.files]);
           }}
         />
-        <div className="d-flex align-items-center gap-2 mt-2">
+        <div className="d-flex align-items-center gap-2 px-2 pb-2">
           <input
             ref={fileInputRef}
             type="file"
@@ -1128,7 +1090,7 @@ function Composer({
           <Button
             variant="link"
             size="sm"
-            className="course-agent-composer-button course-agent-composer-icon-button"
+            className="course-agent-icon-button"
             aria-label="Attach files"
             disabled={pending}
             onClick={() => fileInputRef.current?.click()}
@@ -1140,21 +1102,18 @@ function Composer({
             {children}
             {onStop ? (
               <Button
-                variant="link"
+                variant="outline-secondary"
                 size="sm"
-                className="course-agent-composer-button"
-                aria-label="Stop"
                 disabled={stopDisabled}
                 onClick={onStop}
               >
-                <i className="bi bi-stop-fill" aria-hidden="true" />
-                <span className="course-agent-composer-wide-only">Stop</span>
+                <i className="bi bi-stop-fill me-1" aria-hidden="true" />
+                Stop
               </Button>
             ) : (
               <Button
                 type="submit"
                 size="sm"
-                className="course-agent-composer-button course-agent-composer-icon-button course-agent-composer-send"
                 aria-label={sendLabel}
                 disabled={!draft.trim() || disabled || pending || invalidAttachment}
               >
@@ -1169,78 +1128,6 @@ function Composer({
         </div>
       </div>
     </Form>
-  );
-}
-
-const APPROVAL_MODES: Record<EnumCourseAgentApprovalMode, { label: string; icon: string }> = {
-  approval_required: { label: 'Ask first', icon: 'bi-hand-index-thumb' },
-  always_approve: { label: 'Auto-approve', icon: 'bi-shield-exclamation' },
-};
-
-function ApprovalModePicker({
-  mode,
-  onChange,
-}: {
-  mode: EnumCourseAgentApprovalMode;
-  onChange: (mode: EnumCourseAgentApprovalMode) => void;
-}) {
-  const [confirming, setConfirming] = useState(false);
-  const current = APPROVAL_MODES[mode];
-  return (
-    <>
-      <Dropdown drop="up" className="course-agent-composer-shrink">
-        <Dropdown.Toggle
-          variant="link"
-          size="sm"
-          className={clsx(
-            'course-agent-composer-button mw-100',
-            mode === 'always_approve' && 'course-agent-approval-warning',
-          )}
-          aria-label={`Approval mode: ${current.label}`}
-        >
-          <i className={clsx('bi', current.icon)} aria-hidden="true" />
-          <span className="course-agent-composer-wide-only text-truncate">{current.label}</span>
-          <i className="bi bi-chevron-down" aria-hidden="true" />
-        </Dropdown.Toggle>
-        <Dropdown.Menu className="course-agent-approval-menu shadow-sm">
-          <Dropdown.Header className="text-wrap">
-            Before editing files, reading student data, or taking actions
-          </Dropdown.Header>
-          {EnumCourseAgentApprovalModeSchema.options.map((option) => {
-            const { label, icon } = APPROVAL_MODES[option];
-            return (
-              <Dropdown.Item
-                key={option}
-                as="button"
-                type="button"
-                className={clsx(
-                  'd-flex align-items-center gap-2 py-2',
-                  option === 'always_approve' && 'course-agent-approval-warning',
-                )}
-                aria-current={option === mode}
-                onClick={() => {
-                  if (option === mode) return;
-                  if (option === 'always_approve') setConfirming(true);
-                  else onChange(option);
-                }}
-              >
-                <i className={clsx('bi fs-5 lh-1', icon)} aria-hidden="true" />
-                <span className="flex-grow-1">{label}</span>
-                {option === mode && <i className="bi bi-check-lg" aria-hidden="true" />}
-              </Dropdown.Item>
-            );
-          })}
-        </Dropdown.Menu>
-      </Dropdown>
-      <AutoApproveModal
-        show={confirming}
-        onHide={() => setConfirming(false)}
-        onConfirm={() => {
-          setConfirming(false);
-          onChange('always_approve');
-        }}
-      />
-    </>
   );
 }
 
@@ -1265,8 +1152,7 @@ function Message({
   live,
   conversationId,
   uploadsUrl,
-  awaitingReviewId,
-  onApprovedOnce,
+  autoApprovingReviewId,
   onAlwaysApprove,
   hiddenReviewId,
   turnRunning,
@@ -1285,9 +1171,8 @@ function Message({
   live: boolean;
   conversationId: string;
   uploadsUrl: string;
-  /** An idle conversation's review whose result the agent has not received. */
-  awaitingReviewId: string | null;
-  onApprovedOnce: () => void;
+  /** A review PrairieLearn is deciding whether to approve under auto-approve. */
+  autoApprovingReviewId: string | null;
   onAlwaysApprove: () => void;
   /** A review requested by the running turn, whose card waits for the turn to end. */
   hiddenReviewId: string | null;
@@ -1319,9 +1204,7 @@ function Message({
         key={`review-${card.reviewId}`}
         conversationId={conversationId}
         reviewId={card.reviewId}
-        autoApproved={card.autoApproved}
-        canResume={awaitingReviewId === card.reviewId}
-        onApprovedOnce={onApprovedOnce}
+        autoApproving={autoApprovingReviewId === card.reviewId}
         onAlwaysApprove={onAlwaysApprove}
       />
     ) : (
@@ -1404,11 +1287,8 @@ function Message({
       rendered.push(<ReloadCard key={key} />);
     } else if (part.type === 'data-review') {
       // Cards wait for the end of the turn, so they do not split the work before the reply.
-      const { reviewId, autoApproved } = ReviewPartSchema.parse(part.data);
-      // An auto-approved review waits for no decision, so its card shows while the review loads.
-      if (autoApproved || reviewId !== hiddenReviewId) {
-        cards.push({ kind: 'review', reviewId, autoApproved });
-      }
+      const { reviewId } = ReviewPartSchema.parse(part.data);
+      if (reviewId !== hiddenReviewId) cards.push({ kind: 'review', reviewId });
     } else if (part.type === 'data-input-request') {
       const request = InputRequestPartSchema.safeParse(part.data).data;
       if (request) cards.push({ kind: 'input', key, request });
