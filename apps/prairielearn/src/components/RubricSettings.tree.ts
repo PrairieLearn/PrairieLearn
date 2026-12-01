@@ -88,42 +88,51 @@ export function treeGuides(rows: EditorTreeRow[]): TreeGuide[][] {
   });
 }
 
-/** The direct children of row `i`, as `[start, end)` ranges that include their descendants. */
-function childRanges(rows: EditorTreeRow[], i: number): [number, number][] {
-  const ranges: [number, number][] = [];
-  const end = subtreeEnd(rows, i);
-  for (let child = i + 1; child < end; child = subtreeEnd(rows, child)) {
-    ranges.push([child, subtreeEnd(rows, child)]);
-  }
-  return ranges;
-}
-
 /**
- * Orders a group's children by points, highest first or lowest first. Ties
- * keep their current order, and items without points yet go last.
+ * Orders the rubric's items by points, highest first or lowest first, within
+ * each group and at the top level. Groups keep their places: items only trade
+ * the positions that items already hold, so the rubric's organization doesn't
+ * change. Ties keep their current order, and items without points yet go last.
  */
-export function sortChildrenByPoints<T extends EditorTreeRow>(
+export function sortItemsByPoints<T extends EditorTreeRow>(
   rows: T[],
-  i: number,
   order: 'highest-first' | 'lowest-first',
 ): T[] {
   const sign = order === 'highest-first' ? -1 : 1;
-  const children = childRanges(rows, i)
-    .map(([start, end]) => rows.slice(start, end))
-    .sort((a, b) => {
-      const [pointsA, pointsB] = [a[0].rubric_item.points, b[0].rubric_item.points];
-      if (pointsA == null || pointsB == null) {
-        return (pointsA == null ? 1 : 0) - (pointsB == null ? 1 : 0);
-      }
-      return sign * (pointsA - pointsB);
-    });
-  return [...rows.slice(0, i + 1), ...children.flat(), ...rows.slice(subtreeEnd(rows, i))];
+  const byPoints = (a: T, b: T) => {
+    const [pointsA, pointsB] = [a.rubric_item.points, b.rubric_item.points];
+    if (pointsA == null || pointsB == null) {
+      return (pointsA == null ? 1 : 0) - (pointsB == null ? 1 : 0);
+    }
+    return sign * (pointsA - pointsB);
+  };
+  // Sorts the rows in [start, end), which are the children of one group (or
+  // the top level) along with their descendants.
+  const sortLevel = (start: number, end: number): T[] => {
+    const children: T[][] = [];
+    for (let i = start; i < end; i = subtreeEnd(rows, i)) {
+      const childEnd = subtreeEnd(rows, i);
+      children.push(
+        rows[i].rubric_item.is_group ? [rows[i], ...sortLevel(i + 1, childEnd)] : [rows[i]],
+      );
+    }
+    const sortedItems = children
+      .filter((child) => !child[0].rubric_item.is_group)
+      .map((child) => child[0])
+      .sort(byPoints);
+    return children.flatMap((child) =>
+      child[0].rubric_item.is_group ? child : [sortedItems.shift()!],
+    );
+  };
+  return sortLevel(0, rows.length);
 }
 
-/** Whether a group's children are already ordered from highest to lowest points. */
-export function isSortedHighestFirst(rows: EditorTreeRow[], i: number): boolean {
-  const points = childRanges(rows, i).map(([start]) => rows[start].rubric_item.points ?? -Infinity);
-  return points.every((value, index) => index === 0 || points[index - 1] >= value);
+/** Whether every group's items, and the top-level items, are already in this order. */
+export function isSortedByPoints(
+  rows: EditorTreeRow[],
+  order: 'highest-first' | 'lowest-first',
+): boolean {
+  return sortItemsByPoints(rows, order).every((row, i) => row === rows[i]);
 }
 
 /**
