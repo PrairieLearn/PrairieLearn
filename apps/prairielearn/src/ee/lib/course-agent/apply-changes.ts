@@ -121,6 +121,7 @@ export async function getReview(
   if (decided) {
     return {
       status: 'decided' as const,
+      autoApproved: decided.auto_approved,
       result: decided.result === null ? null : RequestChangesResultSchema.parse(decided.result),
     };
   }
@@ -191,6 +192,7 @@ export async function postReviewDecision({
   reviewId,
   decision,
   viaMessage = false,
+  autoApproved = false,
 }: {
   course: Pick<Course, 'id'>;
   conversation: CourseAgentConversation;
@@ -200,6 +202,8 @@ export async function postReviewDecision({
   decision: 'approved' | 'denied';
   /** The browser sends a chat message once this denial is recorded, which delivers it. */
   viaMessage?: boolean;
+  /** PrairieLearn is approving for the owner because the conversation auto-approves. */
+  autoApproved?: boolean;
 }) {
   const key = { course_agent_conversation_id: conversation.id, agent_review_id: reviewId };
   const existing = await selectOptionalCourseAgentReview(key);
@@ -255,6 +259,7 @@ export async function postReviewDecision({
   const row = await insertCourseAgentReview({
     ...key,
     decision,
+    auto_approved: autoApproved,
     job_sequence_id: serverJob.jobSequenceId,
     result: null,
   });
@@ -316,6 +321,7 @@ export async function autoApproveReview(
     },
     reviewId,
     decision: 'approved',
+    autoApproved: true,
   });
   return { approved: true };
 }
@@ -381,7 +387,7 @@ async function deliverResult(
     await deliverCourseAgentReviewResult(
       conversation.agent_conversation_id,
       row.agent_review_id,
-      result,
+      row.auto_approved ? { ...result, autoApproved: true } : result,
     );
     await updateCourseAgentReviewDelivered(row.id);
     return true;

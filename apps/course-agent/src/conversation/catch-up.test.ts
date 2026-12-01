@@ -7,6 +7,7 @@ import {
   historyBefore,
   missedTurns,
   nextUserMessage,
+  resultMarker,
 } from './catch-up.js';
 
 // Deliveries are continuations, so both reviews' turns append to the same assistant message.
@@ -229,4 +230,23 @@ describe('denial by message', () => {
       'You: Switching to three midterms.',
     ]);
   });
+});
+
+it('describes a result that went with a message before it in catch-up', () => {
+  const carried: UIMessage[] = [
+    { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Was that saved?' }] },
+    {
+      id: 'a1',
+      role: 'assistant',
+      parts: [
+        resultMarker('r1', 'The changes were saved.'),
+        { type: 'text', text: 'Yes, they were saved.' },
+      ],
+    },
+  ];
+  expect(missedTurns(carried, undefined)).toEqual([
+    'PrairieLearn: The changes were saved.',
+    'Staff: Was that saved?',
+    'You: Yes, they were saved.',
+  ]);
 });

@@ -23,7 +23,6 @@ import {
   selectCourseAgentConversationsForUser,
   selectOptionalCourseAgentConversation,
   updateCourseAgentConversationApprovalMode,
-  updateCourseAgentConversationAutoApproveOffered,
   updateCourseAgentConversationTitle,
 } from '../../ee/models/course-agent-conversation.js';
 import {
@@ -224,19 +223,6 @@ export const courseAgentRouter = t.router({
       });
     }),
 
-  setAutoApproveOffered: courseAgentProcedure
-    .input(z.object({ conversationId: IdSchema }))
-    .mutation(async ({ ctx, input }) => {
-      const conversation = await selectOptionalCourseAgentConversation({
-        id: input.conversationId,
-        course_id: ctx.course.id,
-        user_id: ctx.locals.authn_user.id,
-      });
-      if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
-      const updated = await updateCourseAgentConversationAutoApproveOffered(conversation);
-      return StaffCourseAgentConversationSchema.parse(updated);
-    }),
-
   // Only for the auto-approve dialog's description of access; it grants and checks nothing.
   getStudentDataAccess: courseAgentProcedure
     .output(
@@ -283,6 +269,5 @@ export interface CourseAgentError {
   SetTitle: never;
   SetApprovalMode: never;
   DefaultApprovalMode: never;
-  SetAutoApproveOffered: never;
   GetStudentDataAccess: never;
 }
