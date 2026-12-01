@@ -33,7 +33,6 @@ overrides:
   # entry without it: https://github.com/vercel/streamdown/issues/660
   'streamdown>rehype-raw': 'workspace:@prairielearn/rehype-raw-stub@*'
 
-  '@aws-sdk/xml-builder>fast-xml-parser': ^5.7.3
   '@sa11y/common>axe-core': ^4
   '@sa11y/format>axe-core': ^4
   'dependency-cruiser>acorn': ^8.16.0
@@ -46,9 +45,6 @@ overrides:
   # markdownlint-cli2 pins markdown-it exactly; require the patched release.
   'markdownlint-cli2>markdown-it': ^15.0.3
   'notebookjs>jsdom': '*'
-
-  # Preserve S3rver's legacy Busboy API while removing the unpatched Dicer parser.
-  's3rver>busboy': npm:@fastify/busboy@^3.2.4
 
   # jsdom pins Undici exactly; require a patched release.
   'jsdom>undici': '^8.12.3'
@@ -73,7 +69,6 @@ allowBuilds:
   core-js-pure: false
   cpu-features: false
   dtrace-provider: false
-  es5-ext: false
   esbuild: false
   protobufjs: false
   sharp: false
