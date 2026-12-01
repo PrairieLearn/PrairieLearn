@@ -33,7 +33,6 @@ overrides:
   # entry without it: https://github.com/vercel/streamdown/issues/660
   'streamdown>rehype-raw': 'workspace:@prairielearn/rehype-raw-stub@*'
 
-  '@aws-sdk/xml-builder>fast-xml-parser': ^5.7.3
   '@sa11y/common>axe-core': ^4
   '@sa11y/format>axe-core': ^4
   'dependency-cruiser>acorn': ^8.16.0
@@ -70,7 +69,6 @@ allowBuilds:
   core-js-pure: false
   cpu-features: false
   dtrace-provider: false
-  es5-ext: false
   esbuild: false
   protobufjs: false
   sharp: false
