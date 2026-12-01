@@ -89,7 +89,7 @@ export async function syncCourseFromDisk({
   editedPaths = [],
   renameScope,
   newQuestion,
-  assessmentTitleEdit,
+  assessmentEdit,
   forceFull = false,
   checkExternalDependencies = false,
 }: {
@@ -101,7 +101,7 @@ export async function syncCourseFromDisk({
   editedPaths?: string[];
   renameScope?: QuestionRenameScope | null;
   newQuestion?: { qid: string; uuid: string };
-  assessmentTitleEdit?: AssessmentTitleEdit;
+  assessmentEdit?: AssessmentTitleEdit;
   forceFull?: boolean;
   checkExternalDependencies?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
@@ -128,7 +128,7 @@ export async function syncCourseFromDisk({
       canPlanPartialSync &&
       startGitHash &&
       expectedRevision &&
-      assessmentTitleEdit &&
+      assessmentEdit &&
       (await features.enabled('partial-course-sync', {
         course_id: course.id,
         institution_id: course.institution_id,
@@ -138,7 +138,7 @@ export async function syncCourseFromDisk({
         course,
         oldHash: startGitHash,
         newHash: endGitHash,
-        edit: assessmentTitleEdit,
+        edit: assessmentEdit,
         editedPaths,
       });
       if (change) {

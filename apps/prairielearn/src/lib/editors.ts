@@ -236,10 +236,10 @@ export abstract class Editor {
     serverJob: ServerJobExecutor,
     {
       beforeWrite,
-      assessmentTitleEdit,
+      assessmentEdit,
     }: {
       beforeWrite?: (job: ServerJob) => Promise<void>;
-      assessmentTitleEdit?: AssessmentTitleEdit;
+      assessmentEdit?: AssessmentTitleEdit;
     } = {},
   ) {
     // We deliberately use `executeUnsafe` here because we want to wait
@@ -368,12 +368,12 @@ export abstract class Editor {
             startGitHash &&
             isDeepStrictEqual(this.course.sync_configuration, configuration) &&
             ((await changesOnlyQuestionContentOrTitles(this.course.path, startGitHash, revision)) ||
-              (assessmentTitleEdit &&
+              (assessmentEdit &&
                 (await readAssessmentTitleChange({
                   coursePath: this.course.path,
                   oldHash: startGitHash,
                   newHash: revision,
-                  infoPath: assessmentTitleEdit.infoPath,
+                  infoPath: assessmentEdit.infoPath,
                 }))))
           ) {
             return;
@@ -442,7 +442,7 @@ export abstract class Editor {
               editedPaths: job.data.saveSucceeded ? [...editedPaths] : [],
               renameScope: job.data.saveSucceeded ? renameScope : undefined,
               newQuestion: job.data.saveSucceeded ? newQuestion : undefined,
-              assessmentTitleEdit: job.data.saveSucceeded ? assessmentTitleEdit : undefined,
+              assessmentEdit: job.data.saveSucceeded ? assessmentEdit : undefined,
             }),
             job,
           );

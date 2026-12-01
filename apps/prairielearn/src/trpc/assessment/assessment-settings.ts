@@ -550,7 +550,7 @@ const updateAssessment = t.procedure
     const serverJob = await editor.prepareServerJob();
     try {
       await editor.executeWithServerJob(serverJob, {
-        assessmentTitleEdit: { assessmentId: assessment.id, infoPath: infoAssessmentPath },
+        assessmentEdit: { assessmentId: assessment.id, infoPath: infoAssessmentPath },
       });
     } catch {
       throwAppError<AssessmentSettingsError['UpdateAssessment']>({
