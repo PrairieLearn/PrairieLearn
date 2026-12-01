@@ -205,3 +205,13 @@ WHERE
   AND deleted_at IS NULL
 RETURNING
   *;
+
+-- BLOCK select_live_questions_by_qids
+SELECT
+  q.*
+FROM
+  questions AS q
+WHERE
+  q.course_id = $course_id
+  AND q.qid = ANY ($qids::text[])
+  AND q.deleted_at IS NULL;

@@ -6,14 +6,20 @@ import fs from 'fs-extra';
 import type { ComponentProps } from 'react';
 import superjson from 'superjson';
 import * as tmp from 'tmp';
-import { afterAll, assert, beforeAll, describe, test } from 'vitest';
+import { afterAll, assert, beforeAll, describe, expect, test, vi } from 'vitest';
+import { z } from 'zod';
 
-import { execute, loadSqlEquiv } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryRow } from '@prairielearn/postgres';
 
 import { b64EncodeUnicode } from '../lib/base64-util.js';
+import * as chunks from '../lib/chunks.js';
 import { config } from '../lib/config.js';
+import { pullAndUpdateCourse } from '../lib/course.js';
+import { AlternativeGroupSchema, AssessmentQuestionSchema, ZoneSchema } from '../lib/db-types.js';
 import { getOriginalHash } from '../lib/editorUtil.js';
+import { selectAssessmentById, selectAssessmentByTid } from '../models/assessment.js';
 import { insertCoursePermissionsByUserUid } from '../models/course-permissions.js';
+import * as courseModel from '../models/course.js';
 import type { AssessmentQuestionsEditor } from '../pages/instructorAssessmentQuestions/components/AssessmentEditor.js';
 import {
   prepareZonesForEditor,
@@ -25,11 +31,17 @@ import {
   toEditorMetadata,
 } from '../pages/instructorAssessmentQuestions/utils/questions.js';
 import type { ZoneAssessmentJsonInput } from '../schemas/infoAssessment.js';
+import * as courseDB from '../sync/course-db.js';
 
 import { fetchCheerio } from './helperClient.js';
-import { syncCourse, updateCourseRepository } from './helperCourse.js';
+import {
+  type CourseRepoFixture,
+  createCourseRepoFixture,
+  syncCourse,
+  updateCourseRepository,
+} from './helperCourse.js';
 import * as helperServer from './helperServer.js';
-import { getOrCreateUser, withUser } from './utils/auth.js';
+import { getConfiguredUser, getOrCreateUser, withUser } from './utils/auth.js';
 import { withConfig } from './utils/config.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -858,6 +870,186 @@ describe('Editing assessment questions', { concurrent: false }, () => {
         syncedZones[0],
         { ...syncedZones[1], title: 'Updated mixed alternatives' },
       ]);
+    });
+  });
+});
+
+describe('Partial sync of assessment zones', { concurrent: false }, () => {
+  const assessmentFile = 'courseInstances/Fa18/assessments/HW1/infoAssessment.json';
+  let fixture: CourseRepoFixture;
+
+  beforeAll(async () => {
+    fixture = await createCourseRepoFixture({
+      populateOrigin: async (origin) => {
+        await fs.copy(courseTemplateDir, origin);
+        const question = await fs.readJson(path.join(origin, 'questions/test/question/info.json'));
+        for (const qid of ['existing-alternative', 'new-alternative']) {
+          await fs.outputJson(path.join(origin, 'questions', qid, 'info.json'), {
+            ...question,
+            uuid: crypto.randomUUID(),
+            gradingMethod: 'Manual',
+          });
+        }
+        const assessment = await fs.readJson(path.join(origin, assessmentFile));
+        await fs.outputJson(
+          path.join(origin, 'courseInstances/Fa18/assessments/HW2/infoAssessment.json'),
+          {
+            ...assessment,
+            uuid: crypto.randomUUID(),
+            number: '2',
+          },
+        );
+        assessment.zones.push({ questions: [{ id: 'existing-alternative', points: 4 }] });
+        await fs.writeJson(path.join(origin, assessmentFile), assessment);
+      },
+    });
+    await helperServer.before(fixture.courseLiveDir)();
+    await updateCourseRepository({ courseId: '1', repository: fixture.courseOriginDir });
+  });
+
+  afterAll(async () => {
+    await helperServer.after();
+    await fs.remove(fixture.baseDir);
+  });
+
+  async function pull() {
+    const user = await getConfiguredUser();
+    const { jobPromise } = await pullAndUpdateCourse({
+      course: await courseModel.selectCourseById('1'),
+      userId: user.id,
+      authnUserId: user.id,
+    });
+    await jobPromise;
+  }
+
+  async function pushPending(key: 'title' | 'number', value: string) {
+    const file = path.join(fixture.courseOriginDir, assessmentFile);
+    await fs.writeJson(file, { ...(await fs.readJson(file)), [key]: value });
+    await execa('git', ['commit', '-am', 'Leave assessment metadata pending'], {
+      cwd: fixture.courseOriginDir,
+    });
+    // Reproduce a checkout that has the published change before the DB has processed it.
+    await execa('git', ['pull', '--ff-only'], { cwd: fixture.courseLiveDir });
+  }
+
+  async function saveZones(assessmentId: string, zones: ZoneAssessmentJsonInput[]) {
+    const url = `${siteUrl}/pl/course_instance/1/instructor/assessment/${assessmentId}/questions`;
+    const page = await fetchCheerio(url);
+    const result = await fetch(url, {
+      method: 'POST',
+      redirect: 'manual',
+      body: new URLSearchParams({
+        __action: 'save_questions',
+        __csrf_token: page.$('#test_csrf_token').text(),
+        orig_hash: (await getOriginalHash(path.join(fixture.courseLiveDir, assessmentFile)))!,
+        zones: JSON.stringify(zones),
+      }),
+    });
+    assert.equal(result.status, 302);
+    return new URL(result.headers.get('location')!, siteUrl).pathname;
+  }
+
+  async function selectStructure(assessment_id: string) {
+    return await queryRow(
+      sql.select_structure,
+      { assessment_id },
+      z.object({
+        zones: z.array(ZoneSchema),
+        alternative_groups: z.array(AlternativeGroupSchema),
+        questions: z.array(AssessmentQuestionSchema),
+      }),
+    );
+  }
+
+  async function withPartialSync(run: () => Promise<void>) {
+    await withConfig(
+      {
+        fileEditorUseGit: true,
+        chunksGenerator: true,
+        checkSharingOnSync: true,
+        features: { 'question-sharing': true, 'partial-course-sync': true },
+      },
+      async () => {
+        await pull();
+        try {
+          await run();
+        } finally {
+          vi.restoreAllMocks();
+        }
+      },
+    );
+  }
+
+  test('preserves links when moving a question and syncs a pending title with zones', async () => {
+    await withPartialSync(async () => {
+      const target = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW1' });
+      const unrelated = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
+      const unrelatedBefore = await selectStructure(unrelated.id);
+      const before = await selectStructure(target.id);
+      await pushPending('title', 'Pending title');
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const chunk = vi.spyOn(chunks, 'prepareChunksForCourse');
+      const location = await saveZones(target.id, [
+        { title: 'First', questions: [{ id: 'new-alternative', points: 4 }] },
+        { title: 'Second', questions: [{ alternatives: [{ id: 'test/question', points: 19 }] }] },
+      ]);
+      assert.equal(location, `/pl/course_instance/1/instructor/assessment/${target.id}/questions`);
+      expect(load).not.toHaveBeenCalled();
+      expect(chunk).not.toHaveBeenCalled();
+      const after = await selectStructure(target.id);
+      const moved = after.questions.find(({ id }) => id === before.questions[0].id)!;
+      assert.isNull(moved.deleted_at);
+      assert.equal(moved.max_auto_points, 19);
+      const group = after.alternative_groups.find(({ id }) => id === moved.alternative_group_id)!;
+      assert.equal(group.zone_id, after.zones.find(({ number }) => number === 2)!.id);
+      assert.isNotNull(after.questions.find(({ id }) => id === before.questions[1].id)!.deleted_at);
+      assert.equal((await selectAssessmentById(target.id)).title, 'Pending title');
+      assert.deepEqual(await selectStructure(unrelated.id), unrelatedBefore);
+      assert.equal(
+        (await courseModel.selectCourseById('1')).commit_hash,
+        await courseModel.getCourseCommitHash(fixture.courseOriginDir),
+      );
+
+      await withConfig({ features: { ...config.features, 'partial-course-sync': false } }, pull);
+      assert.deepEqual(await selectStructure(target.id), after);
+    });
+  });
+
+  test('falls back to full sync when the Git diff also changes the number', async () => {
+    await withPartialSync(async () => {
+      const target = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW1' });
+      await pushPending('number', '9');
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const location = await saveZones(target.id, [
+        { questions: [{ id: 'test/question', points: 11 }] },
+      ]);
+      assert.equal(location, `/pl/course_instance/1/instructor/assessment/${target.id}/questions`);
+      expect(load).toHaveBeenCalledOnce();
+      const updated = await selectAssessmentById(target.id);
+      assert.equal(updated.number, '9');
+      assert.equal(updated.order_by, 2);
+      const { questions } = await selectStructure(target.id);
+      assert.equal(questions.find((question) => question.deleted_at === null)!.max_auto_points, 11);
+    });
+  });
+
+  test('rolls back structure updates when publishing the sync checkpoint fails', async () => {
+    await withPartialSync(async () => {
+      const target = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW1' });
+      const before = await selectStructure(target.id);
+      const checkpoint = (await courseModel.selectCourseById('1')).commit_hash;
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      vi.spyOn(courseModel, 'updateCourseSyncConfiguration').mockRejectedValueOnce(
+        new Error('Checkpoint update failed'),
+      );
+      const location = await saveZones(target.id, [
+        { questions: [{ id: 'test/question', points: 25 }] },
+      ]);
+      assert.include(location, '/edit_error/');
+      expect(load).not.toHaveBeenCalled();
+      assert.deepEqual(await selectStructure(target.id), before);
+      assert.equal((await courseModel.selectCourseById('1')).commit_hash, checkpoint);
+      assert.notEqual(await courseModel.getCourseCommitHash(fixture.courseOriginDir), checkpoint);
     });
   });
 });
