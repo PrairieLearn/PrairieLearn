@@ -996,4 +996,65 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       await checkCatalogAfterSave(fallbackHeadings);
     });
   });
+
+  test('creates, copies and renames assessments without loading the course', async () => {
+    await withSettingsSync(async () => {
+      const source = await selectAssessmentByShortName({
+        course_instance_id: '1',
+        short_name: 'HW2',
+      });
+      const sourceLink = await getLink(source.id, 'test/question');
+      const user = await getConfiguredUser();
+      const addPath = '/pl/course_instance/1/instructor/instance_admin/assessments';
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const response = await fetch(siteUrl + addPath, {
+        method: 'POST',
+        redirect: 'manual',
+        body: new URLSearchParams({
+          __action: 'add_assessment',
+          __csrf_token: generatePrefixCsrfToken(
+            { url: addPath, authn_user_id: user.id },
+            config.secretKey,
+          ),
+          short_name: 'NewHW',
+          title: 'New homework',
+          type: 'Homework',
+          set: 'Homework',
+        }),
+      });
+      assert.equal(response.status, 302);
+      const added = await selectAssessmentByShortName({
+        course_instance_id: '1',
+        short_name: 'NewHW',
+      });
+      assert.isNotNull(added.assessment_module_id);
+      const client = await createTrpcClient(source.id);
+      const { assessmentId } = await client.assessmentSettings.copyAssessment.mutate({
+        short_name: 'CopiedHW',
+        title: 'Copied homework',
+        number: '50',
+        set: 'Homework',
+      });
+      const copy = await selectAssessmentById(assessmentId);
+      assert.notEqual(copy.uuid, source.uuid);
+      const copiedLink = await getLink(copy.id, 'test/question');
+      assert.notEqual(copiedLink.id, sourceLink.id);
+
+      const sourcePath = path.join(assessmentLiveDir(), 'HW2', 'infoAssessment.json');
+      const info: AssessmentJsonInput = await fs.readJson(sourcePath);
+      await client.assessmentSettings.updateAssessment.mutate({
+        ...defaultMutationFields,
+        short_name: 'RenamedHW',
+        title: info.title,
+        number: info.number,
+        set: info.set,
+        module: info.module ?? 'Default',
+        origHash: await getOrigHash(sourcePath),
+      });
+      assert.equal((await selectAssessmentById(source.id)).assessmentShortName, 'RenamedHW');
+      assert.deepEqual(await getLink(source.id, 'test/question'), sourceLink);
+      assert.equal((await selectAssessmentById(copy.id)).assessmentShortName, 'CopiedHW');
+      expect(load).not.toHaveBeenCalled();
+    });
+  });
 });
