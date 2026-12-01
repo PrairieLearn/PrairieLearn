@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache, wraps
 from io import StringIO
-from itertools import pairwise
+from itertools import chain, pairwise
 from tokenize import NAME, NUMBER, OP, TokenError, TokenInfo, generate_tokens
 from types import CodeType
 from types import MappingProxyType as FrozenDict
@@ -2094,16 +2094,16 @@ def _build_formula_editor_tokens(
     allow_trig_functions: bool,
     allow_sets: bool,
 ) -> list[str]:
-    tokens = (
-        list(const.standard_operators)
-        + list(
+    tokens = list(
+        chain(
+            const.standard_operators,
             get_builtin_functions(
                 allow_trig_functions=allow_trig_functions,
                 allow_sets=allow_sets,
-            )
+            ),
+            custom_functions,
+            variables,
         )
-        + list(custom_functions)
-        + list(variables)
     )
     tokens += [
         greek_unicode_transform(token)
