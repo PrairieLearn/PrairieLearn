@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache, wraps
 from io import StringIO
+from itertools import pairwise
 from tokenize import NAME, NUMBER, OP, TokenError, TokenInfo, generate_tokens
 from types import CodeType
 from types import MappingProxyType as FrozenDict
@@ -151,8 +152,18 @@ class _MappedChar:
         if len(self.value) != 1:
             raise ValueError(f"{type(self)} must contain exactly one character")
 
-    def rewrite(self, text: Sequence[str]) -> tuple["_MappedChar", ...]:
+    def replace_with(self, text: Sequence[str]) -> "tuple[_MappedChar, ...]":
+        """Map each character in text to this character's raw source offset."""
         return tuple(_MappedChar(char, self.raw_offset) for char in text)
+
+
+@dataclass(frozen=True, slots=True)
+class _MappedEdit:
+    """Replace a half-open span of the current mapped text."""
+
+    start: int
+    end: int
+    replacement: tuple[_MappedChar, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,19 +215,67 @@ class _MappedText:
             tuple(_MappedChar(char, offset) for offset, char in enumerate(text)),
         )
 
-    def rebuild(
+    def with_chars(self, chars: Iterable[_MappedChar]) -> "_MappedText":
+        """Build transformed source from characters mapped to the same raw source."""
+        return _MappedText(self.raw_text, tuple(chars))
+
+    def map_chars(
         self,
-        parts: Iterable[_MappedChar | tuple[_MappedChar, ...]],
+        transformation: Callable[[int, str], str],
     ) -> "_MappedText":
-        """Build transformed source from individual characters or rewritten runs."""
-        return _MappedText(
-            self.raw_text,
-            tuple(
-                char
-                for part in parts
-                for char in (part if isinstance(part, tuple) else (part,))
-            ),
+        """Replace each character, preserving its raw offset for every replacement.
+
+        Callback indices refer to the current characters, before any replacements.
+
+        Returns:
+            A new source with the character replacements applied.
+        """
+        return self.with_chars(
+            replacement
+            for index, char in enumerate(self.chars)
+            for replacement in char.replace_with(transformation(index, char.value))
         )
+
+    def edit(
+        self, start: int, end: int, text: str, *, anchor: int | None = None
+    ) -> _MappedEdit:
+        """Construct an edit mapping replacement text to one source character.
+
+        The anchor is a current character index, defaulting to start. Nonempty
+        insertions at the end require an explicit anchor. Empty text deletes the
+        span without requiring an anchor.
+
+        Returns:
+            An edit whose replacement characters share the anchor's raw offset.
+        """
+        anchor_index = start if anchor is None else anchor
+        replacement = self.chars[anchor_index].replace_with(text) if text else ()
+        return _MappedEdit(start, end, replacement)
+
+    def apply_edits(self, edits: Iterable[_MappedEdit]) -> "_MappedText":
+        """Apply ordered, non-overlapping edits using current character indices.
+
+        Zero-width spans insert text, retaining the supplied order for insertions
+        at the same position. Replacement characters retain their supplied offsets.
+
+        Returns:
+            A new source with the edits applied.
+
+        Raises:
+            ValueError: If spans are unordered, overlapping, or outside the source.
+        """
+        chars: list[_MappedChar] = []
+        position = 0
+        for edit in edits:
+            if not position <= edit.start <= edit.end <= len(self.chars):
+                raise ValueError(
+                    "MappedText edits must be ordered, non-overlapping, and within the source"
+                )
+            chars.extend(self.chars[position : edit.start])
+            chars.extend(edit.replacement)
+            position = edit.end
+        chars.extend(self.chars[position:])
+        return self.with_chars(chars)
 
 
 def is_sympy_json(json: Any) -> TypeGuard[SympyJson]:
@@ -1007,12 +1066,9 @@ def _normalize_unicode_source(
 ) -> _MappedText:
     """Normalize Unicode while retaining the raw offset of every output character."""
 
-    def normalize_char(token: _MappedChar) -> tuple[_MappedChar, ...]:
-        char = (
-            token.value.translate(_SET_DIFFERENCE_TRANSLATION)
-            if allow_sets
-            else token.value
-        )
+    def normalize_char(index: int, char: str) -> str:
+        if allow_sets:
+            char = char.translate(_SET_DIFFERENCE_TRANSLATION)
         normalized_char = char
         if char in const.unicode_operators:
             normalized_char = const.unicode_operators[char]
@@ -1022,7 +1078,7 @@ def _normalize_unicode_source(
         ):
             # unidecode would turn "±" into "+-" and "x²" into "x2" (i.e. 2*x). The
             # formula editor writes exponents and subscripts with "^" and "_".
-            raise HasInvalidSymbolError(char, token.raw_offset)
+            raise HasInvalidSymbolError(char, source.chars[index].raw_offset)
         # Single-char codepoints only; multi-char keys like "cup" are unidecoded
         # character-by-character (a no-op for ASCII).
         elif char not in const.set_operators:
@@ -1031,13 +1087,13 @@ def _normalize_unicode_source(
             # unidecode uses "[?]" for characters it doesn't know, which would
             # otherwise be misreported as set notation.
             if normalized_char == "[?]" and char != normalized_char:
-                raise HasInvalidSymbolError(char, token.raw_offset)
+                raise HasInvalidSymbolError(char, source.chars[index].raw_offset)
             if formula_editor and greek_normalized != char:
                 normalized_char = f" {' '.join(normalized_char)} "
 
-        return token.rewrite(normalized_char)
+        return normalized_char
 
-    return source.rebuild(normalize_char(token) for token in source.chars)
+    return source.map_chars(normalize_char)
 
 
 def _validate_multiplication(source: _MappedText) -> None:
@@ -1111,38 +1167,34 @@ def _validate_and_rewrite_source(
     ):
         raise HasSetNotationError
 
-    def rewrite_char(
-        index: int, char: _MappedChar
-    ) -> _MappedChar | tuple[_MappedChar, ...]:
+    def rewrite_exponents(index: int, char: str) -> str:
         previous = source.chars[index - 1].value if index > 0 else None
         following = (
             source.chars[index + 1].value if index + 1 < len(source.chars) else None
         )
-        if char.value == "^":
-            return char.rewrite("**")
+        if char == "^":
+            return "**"
         if (
             previous is not None
             and previous.isdecimal()
-            and char.value in "eE"
+            and char in "eE"
             and following is not None
             and following in "+-"
         ):
-            return char.rewrite(f"*{char.value}")
+            return f"*{char}"
         if (
             not allow_complex
             and previous is not None
             and previous.isdecimal()
-            and char.value in "jJ"
+            and char in "jJ"
             and (
                 following is None or not following.isascii() or not following.isalnum()
             )
         ):
-            return char.rewrite(f"*{char.value}")
+            return f"*{char}"
         return char
 
-    source = source.rebuild(
-        rewrite_char(index, char) for index, char in enumerate(source.chars)
-    )
+    source = source.map_chars(rewrite_exponents)
     _validate_adjacent_numbers(source)
     return source
 
@@ -1996,38 +2048,29 @@ def _restore_plus_minus_source(source: _MappedText, latex: str) -> _MappedText |
     if not any(from_plus_minus):
         return source
 
-    tokens: list[_MappedChar] = []
-    last_end = 0
-    for match, is_plus_minus in zip(matches, from_plus_minus, strict=True):
-        tokens.extend(source.chars[last_end : match.start()])
-        if is_plus_minus:
-            tokens.extend(source.chars[match.start()].rewrite("±"))
-        else:
-            tokens.extend(source.chars[match.start() : match.end()])
-        last_end = match.end()
-    tokens.extend(source.chars[last_end:])
-    return source.rebuild(tokens)
+    return source.apply_edits(
+        source.edit(match.start(), match.end(), "±")
+        for match, is_plus_minus in zip(matches, from_plus_minus, strict=True)
+        if is_plus_minus
+    )
 
 
 def _delete_literal(source: _MappedText, literal: str) -> _MappedText:
-    tokens: list[_MappedChar] = []
-    last_end = 0
-    for match in re.finditer(re.escape(literal), source.text()):
-        tokens.extend(source.chars[last_end : match.start()])
-        last_end = match.end()
-    tokens.extend(source.chars[last_end:])
-    return source.rebuild(tokens)
+    return source.apply_edits(
+        source.edit(match.start(), match.end(), "")
+        for match in re.finditer(re.escape(literal), source.text())
+    )
 
 
 def _replace_editor_operators(
     source: _MappedText,
 ) -> _MappedText:
     text = source.text()
-    tokens: list[_MappedChar] = []
+    edits: list[_MappedEdit] = []
     index = 0
     while index < len(text):
         if text.startswith("-:", index):
-            tokens.extend(source.chars[index].rewrite("/"))
+            edits.append(source.edit(index, index + 2, "/"))
             index += 2
             continue
         if text.startswith(" ** ", index):
@@ -2037,16 +2080,11 @@ def _replace_editor_operators(
                 source.raw_text[left_star.raw_offset] == "*"
                 and source.raw_text[right_star.raw_offset] == "*"
             ):
-                tokens.extend((
-                    source.chars[index],
-                    left_star,
-                    source.chars[index + 3],
-                ))
+                edits.append(source.edit(index + 2, index + 3, ""))
                 index += 4
                 continue
-        tokens.append(source.chars[index])
         index += 1
-    return source.rebuild(tokens)
+    return source.apply_edits(edits)
 
 
 def _build_formula_editor_tokens(
@@ -2076,25 +2114,21 @@ def _build_formula_editor_tokens(
 
 
 def _merge_spaced_source(source: _MappedText, tokens: Sequence[str]) -> _MappedText:
-    spaced = [(token, " ".join(token)) for token in tokens]
-    spaced.sort(key=lambda item: -len(item[1]))
+    spaced = sorted((" ".join(token) for token in tokens), key=len, reverse=True)
 
-    merged_tokens: list[_MappedChar] = []
+    edits: list[_MappedEdit] = []
     text = source.text()
     index = 0
     while index < len(text):
-        for token, spaced_token in spaced:
+        for spaced_token in spaced:
             if text.startswith(spaced_token, index):
-                for char_index, char in enumerate(token):
-                    merged_tokens.extend(
-                        source.chars[index + char_index * 2].rewrite(char)
-                    )
-                index += len(spaced_token)
+                end = index + len(spaced_token)
+                edits.append(_MappedEdit(index, end, source.chars[index:end:2]))
+                index = end
                 break
         else:
-            merged_tokens.append(source.chars[index])
             index += 1
-    return source.rebuild(merged_tokens)
+    return source.apply_edits(edits)
 
 
 def _add_multiplication_spaces_source(
@@ -2108,18 +2142,13 @@ def _add_multiplication_spaces_source(
         for match in re.finditer(re.escape(token), text):
             protected_positions.update(range(match.start(), match.end()))
 
-    tokens: list[_MappedChar] = []
-    for index, token in enumerate(source.chars):
-        tokens.append(token)
-        if index + 1 >= len(source.chars):
-            continue
-        if (
-            token.value.isalpha()
-            and source.chars[index + 1].value.isdigit()
-            and index + 1 not in protected_positions
-        ):
-            tokens.extend(source.chars[index + 1].rewrite(" "))
-    return source.rebuild(tokens)
+    return source.apply_edits(
+        source.edit(curr_index, curr_index, " ")
+        for curr_index, (prev, curr) in enumerate(pairwise(source.chars), start=1)
+        if prev.value.isalpha()
+        and curr.value.isdigit()
+        and curr_index not in protected_positions
+    )
 
 
 _TRAILING_IDENTIFIER_PATTERN = re.compile(r"[A-Za-z_]\w*$")
@@ -2186,7 +2215,7 @@ def _wrap_bare_function_arguments_source(
     pattern = _bare_function_token_pattern(function_names)
     # Each "(" sorts before a ")" at the same index, which only happens for an
     # empty argument.
-    insertions: list[tuple[int, _MappedChar]] = []
+    insertions: list[_MappedEdit] = []
     # Only the first bare function at a given nesting depth can claim the next
     # implicit multiplication boundary; any later one is inside its argument.
     pending_arguments: dict[int, int] = {}
@@ -2219,15 +2248,19 @@ def _wrap_bare_function_arguments_source(
                         text, argument_start, argument_end, function_names
                     ):
                         pending_arguments.pop(depth)
-                        open_token = source.chars[
-                            min(argument_start, len(source.chars) - 1)
-                        ].rewrite("(")[0]
-                        close_token = source.chars[
-                            max(argument_end - 1, argument_start)
-                        ].rewrite(")")[0]
                         insertions.extend((
-                            (start, open_token),
-                            (argument_end, close_token),
+                            source.edit(
+                                start,
+                                start,
+                                "(",
+                                anchor=min(argument_start, len(source.chars) - 1),
+                            ),
+                            source.edit(
+                                argument_end,
+                                argument_end,
+                                ")",
+                                anchor=max(argument_end - 1, argument_start),
+                            ),
                         ))
                 if token == "(":
                     depth += 1
@@ -2248,16 +2281,12 @@ def _wrap_bare_function_arguments_source(
             case _:
                 pass
 
-    tokens: list[_MappedChar] = []
-    position = 0
-    for index, parenthesis in sorted(
-        insertions, key=lambda insertion: (insertion[0], insertion[1].value)
-    ):
-        tokens.extend(source.chars[position:index])
-        tokens.append(parenthesis)
-        position = index
-    tokens.extend(source.chars[position:])
-    return source.rebuild(tokens)
+    return source.apply_edits(
+        sorted(
+            insertions,
+            key=lambda insertion: (insertion.start, insertion.replacement[0].value),
+        )
+    )
 
 
 def _format_formula_editor_source(
@@ -2316,9 +2345,9 @@ def _convert_absolute_values_source(
             continue
 
         replacement_tokens = (
-            tokens[match.start()].rewrite("abs(")
+            tokens[match.start()].replace_with("abs(")
             + tuple(tokens[match.start() + 1 : match.end() - 1])
-            + tokens[match.end() - 1].rewrite(")")
+            + tokens[match.end() - 1].replace_with(")")
         )
         text = text[: match.start()] + f"abs({content})" + text[match.end() :]
         tokens[match.start() : match.end()] = replacement_tokens
@@ -2328,7 +2357,7 @@ def _convert_absolute_values_source(
         raise _SymbolicInputNormalizationError(
             f"The absolute value bars in your answer are mismatched or ambiguous: <code>{html.escape(source.raw_text)}</code>."
         )
-    return source.rebuild(tokens)
+    return source.with_chars(tokens)
 
 
 def _normalize_symbolic_input(

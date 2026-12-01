@@ -293,6 +293,13 @@ def test_format_formula_editor_deeply_nested_bare_arguments() -> None:
         ("2 -: x", True, "2 / x", (0, 1, 2, 4, 5)),
         ("2 ** x", True, "2 * x", (0, 1, 2, 4, 5)),
         ("x2", True, "x 2", (0, 1, 1)),
+        (
+            "{:s i n α * x:}",  # ruff:ignore[ambiguous-unicode-character-string]
+            True,
+            "sin  (alpha)  * x",
+            (2, 4, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8, 8, 9, 10, 11, 12),
+        ),
+        ("s i n * x", True, "sin ()* x", (0, 2, 4, 5, 6, 6, 6, 7, 8)),
     ],
 )
 def test_symbolic_input_normalization_preserves_source_offsets(
