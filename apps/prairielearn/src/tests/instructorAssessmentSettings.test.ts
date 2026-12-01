@@ -10,13 +10,15 @@ import { execute, loadSqlEquiv, queryRow } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { getAppError } from '@prairielearn/trpc/client';
 
+import { b64EncodeUnicode } from '../lib/base64-util.js';
 import * as chunks from '../lib/chunks.js';
 import { getAssessmentTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { pullAndUpdateCourse } from '../lib/course.js';
 import { AssessmentSchema } from '../lib/db-types.js';
-import { computeScopedJsonHash } from '../lib/editorUtil.js';
+import { computeFileContentHash, computeScopedJsonHash } from '../lib/editorUtil.js';
 import { features } from '../lib/features/index.js';
+import { encodePath } from '../lib/uri-util.js';
 import { selectAssessmentById, selectAssessmentByTid } from '../models/assessment.js';
 import { insertCoursePermissionsByUserUid } from '../models/course-permissions.js';
 import { getCourseCommitHash, selectCourseById } from '../models/course.js';
@@ -581,66 +583,91 @@ describe('Assessment title sync', { concurrent: false }, () => {
   test.each([
     { name: 'only the title', changeNumber: false, fullSyncs: 0 },
     { name: 'the title and number', changeNumber: true, fullSyncs: 1 },
-  ])('saves $name using the expected sync scope', async ({ changeNumber, fullSyncs }) => {
-    await withConfig(
-      {
-        fileEditorUseGit: true,
-        chunksGenerator: true,
-        checkSharingOnSync: true,
-        features: { 'partial-course-sync': true, 'question-sharing': true },
-      },
-      async () => {
-        const user = await getConfiguredUser();
-        const course = await selectCourseById('1');
-        const { jobPromise } = await pullAndUpdateCourse({
-          course,
-          userId: user.id,
-          authnUserId: user.id,
-        });
-        await jobPromise;
-        const target = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW1' });
-        const other = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
-        const infoPath = path.join(assessmentLiveDir(), 'HW1', 'infoAssessment.json');
-        const original = await fs.readJson(infoPath);
-        const client = await createTrpcClient(target.id);
-        const title = changeNumber ? 'Title and number changed' : 'Title changed';
-        const number = changeNumber ? '9' : original.number;
-
-        const load = vi.spyOn(courseDB, 'loadFullCourse');
-        const prepareChunks = vi.spyOn(chunks, 'prepareChunksForCourse');
-        try {
-          await client.assessmentSettings.updateAssessment.mutate({
-            ...defaultMutationFields,
-            aid: 'HW1',
-            title,
-            set: original.set,
-            number,
-            module: 'Default',
-            origHash: await getOrigHash(infoPath),
+    { name: 'the title in the file editor', changeNumber: false, fullSyncs: 0, fileEditor: true },
+  ])(
+    'saves $name using the expected sync scope',
+    async ({ changeNumber, fullSyncs, fileEditor }) => {
+      await withConfig(
+        {
+          fileEditorUseGit: true,
+          chunksGenerator: true,
+          checkSharingOnSync: true,
+          features: { 'partial-course-sync': true, 'question-sharing': true },
+        },
+        async () => {
+          const user = await getConfiguredUser();
+          const course = await selectCourseById('1');
+          const { jobPromise } = await pullAndUpdateCourse({
+            course,
+            userId: user.id,
+            authnUserId: user.id,
           });
-          expect(load).toHaveBeenCalledTimes(fullSyncs);
-          expect(prepareChunks).toHaveBeenCalledTimes(fullSyncs);
-        } finally {
-          load.mockRestore();
-          prepareChunks.mockRestore();
-        }
+          await jobPromise;
+          const target = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW1' });
+          const other = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
+          const infoPath = path.join(assessmentLiveDir(), 'HW1', 'infoAssessment.json');
+          const original = await fs.readJson(infoPath);
+          const client = await createTrpcClient(target.id);
+          const title = `Title changed ${original.title}`;
+          const number = changeNumber ? '9' : original.number;
 
-        const processed = await selectCourseById('1');
-        assert.equal(processed.commit_hash, await getCourseCommitHash(courseRepo.courseOriginDir));
-        const remoteFile = path.join(
-          courseRepo.courseOriginDir,
-          path.relative(courseRepo.courseLiveDir, infoPath),
-        );
-        assert.deepEqual(await fs.readJson(remoteFile), { ...original, title, number });
-        const updated = await selectAssessmentById(target.id);
-        assert.equal(updated.title, title);
-        assert.equal(updated.number, number);
-        assert.equal(updated.order_by, changeNumber ? other.order_by : target.order_by);
-        assert.deepEqual(await selectAssessmentById(other.id), {
-          ...other,
-          order_by: changeNumber ? target.order_by : other.order_by,
-        });
-      },
-    );
-  });
+          const load = vi.spyOn(courseDB, 'loadFullCourse');
+          const prepareChunks = vi.spyOn(chunks, 'prepareChunksForCourse');
+          try {
+            if (fileEditor) {
+              const relPath = path.relative(courseRepo.courseLiveDir, infoPath);
+              const editPath = `/pl/course_instance/1/instructor/assessment/${target.id}/file_edit/${encodePath(relPath)}`;
+              const response = await fetch(siteUrl + editPath, {
+                method: 'POST',
+                body: new URLSearchParams({
+                  __action: 'save_and_sync',
+                  __csrf_token: generatePrefixCsrfToken(
+                    { url: editPath, authn_user_id: user.id },
+                    config.secretKey,
+                  ),
+                  file_edit_orig_hash: computeFileContentHash(await fs.readFile(infoPath, 'utf8')),
+                  file_edit_contents: b64EncodeUnicode(JSON.stringify({ ...original, title })),
+                }),
+              });
+              assert.isTrue(response.ok);
+            } else {
+              await client.assessmentSettings.updateAssessment.mutate({
+                ...defaultMutationFields,
+                aid: 'HW1',
+                title,
+                set: original.set,
+                number,
+                module: 'Default',
+                origHash: await getOrigHash(infoPath),
+              });
+            }
+            expect(load).toHaveBeenCalledTimes(fullSyncs);
+            expect(prepareChunks).toHaveBeenCalledTimes(fullSyncs);
+          } finally {
+            load.mockRestore();
+            prepareChunks.mockRestore();
+          }
+
+          const processed = await selectCourseById('1');
+          assert.equal(
+            processed.commit_hash,
+            await getCourseCommitHash(courseRepo.courseOriginDir),
+          );
+          const remoteFile = path.join(
+            courseRepo.courseOriginDir,
+            path.relative(courseRepo.courseLiveDir, infoPath),
+          );
+          assert.deepEqual(await fs.readJson(remoteFile), { ...original, title, number });
+          const updated = await selectAssessmentById(target.id);
+          assert.equal(updated.title, title);
+          assert.equal(updated.number, number);
+          assert.equal(updated.order_by, changeNumber ? other.order_by : target.order_by);
+          assert.deepEqual(await selectAssessmentById(other.id), {
+            ...other,
+            order_by: changeNumber ? target.order_by : other.order_by,
+          });
+        },
+      );
+    },
+  );
 });
