@@ -18,7 +18,7 @@ import type { ResLocalsCourseIssueCount } from '../middlewares/selectOpenIssueCo
 
 import type { ResLocalsAuthnUser } from './authn.types.js';
 import type { ResLocalsConfig } from './config.js';
-import type { Course, CourseInstance, Workspace } from './db-types.js';
+import type { Course, CourseInstance, PrintForm, Workspace } from './db-types.js';
 
 interface ResLocals extends ResLocalsAuthnUser, ResLocalsConfig, ResLocalsDate {
   __csrf_token: string;
@@ -63,6 +63,11 @@ interface ResLocalsForPageLookup {
     workspace_id: string;
     workspace_state: Workspace['state'];
   };
+  'print-form': ResLocals &
+    ResLocalsCourseInstance &
+    ResLocalsAssessment & {
+      print_form: PrintForm;
+    };
 }
 
 // Only apply MergeUnion when T is a union of page types; preserve unions for single types
@@ -94,6 +99,7 @@ type PageType = keyof ResLocalsForPageLookup;
  * - `assessment-question`: An assessment question page.
  * - `assessment-instance`: An assessment instance page.
  * - `assessment`: An assessment page.
+ * - `print-form`: An instructor-owned printable form.
  *
  * @param handler - The handler function to wrap.
  * @returns A wrapped handler function.
