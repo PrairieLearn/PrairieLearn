@@ -10,13 +10,10 @@ import { renameQidInAssessment } from '../lib/infoAssessment-edits.js';
 import { selectAssessmentsReferencingQuestions } from '../models/assessment.js';
 import { selectOptionalQuestionByQid } from '../models/question.js';
 import { type AssessmentJsonInput, AssessmentJsonSchema } from '../schemas/infoAssessment.js';
-import { QuestionJsonSchema } from '../schemas/infoQuestion.js';
+import { type QuestionJson, QuestionJsonSchema } from '../schemas/infoQuestion.js';
 
 import { loadInfoFile } from './course-db.js';
-import {
-  hasErroredAssessmentsReferencingQids,
-  isQuestionQidEligibleForSync,
-} from './questionSyncEligibility.js';
+import { isQuestionQidEligibleForSync } from './questionSyncEligibility.js';
 import { selectSharedQuestions } from './sharing.js';
 
 export interface QuestionRenameScope {
@@ -38,8 +35,6 @@ export async function getQuestionRenameScope(
   for (let parent = path.dirname(newQid); parent !== '.'; parent = path.dirname(parent)) {
     if (await fs.pathExists(path.join(course.path, 'questions', parent, 'info.json'))) return null;
   }
-  // The destination can repair a missing-QID error even without an existing association.
-  if (await hasErroredAssessmentsReferencingQids(course, new Set([newQid]))) return null;
   if ((await selectSharedQuestions(course.id)).some((question) => question.qid === qid)) {
     return null;
   }
@@ -80,7 +75,14 @@ export async function verifyQuestionRename({
   oldHash: string;
   newHash: string;
   scope: QuestionRenameScope;
-}): Promise<(QuestionRenameScope & { oldQid: string; title: string }) | null> {
+}): Promise<
+  | (QuestionRenameScope & {
+      oldQid: string;
+      title: string;
+      preferences: QuestionJson['preferences'];
+    })
+  | null
+> {
   const git = async (args: string[]) => (await execa('git', args, { cwd: coursePath })).stdout;
   const oldRoot = `questions/${scope.qid}/`;
   const newRoot = `questions/${scope.newQid}/`;
@@ -196,5 +198,11 @@ export async function verifyQuestionRename({
     }),
   );
   if (assessmentsValid.some((valid) => !valid)) return null;
-  return { ...scope, oldQid: scope.qid, qid: scope.newQid, title: parsed.data.title };
+  return {
+    ...scope,
+    oldQid: scope.qid,
+    qid: scope.newQid,
+    title: parsed.data.title,
+    preferences: parsed.data.preferences,
+  };
 }
