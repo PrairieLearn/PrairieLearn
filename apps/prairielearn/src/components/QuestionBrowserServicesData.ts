@@ -4,7 +4,7 @@ import type { QuestionBrowserServicesData as ServicesData } from '../lib/client/
 import type { UntypedResLocals } from '../lib/res-locals.types.js';
 
 import type { QuestionContext } from './QuestionContainer.types.js';
-import { type SubmissionForRender, getSubmissionRenderUrl } from './SubmissionPanel.js';
+import { type SubmissionSummary, getSubmissionRenderUrl } from './SubmissionPanel.js';
 
 export function QuestionBrowserServicesData({
   resLocals,
@@ -21,7 +21,7 @@ export function QuestionBrowserServicesData({
       variantToken: resLocals.variantToken,
       submissionRenderUrls:
         resLocals.question.type === 'Freeform'
-          ? resLocals.submissions.map((submission: SubmissionForRender) => [
+          ? resLocals.submissions.map((submission: SubmissionSummary) => [
               submission.id,
               getSubmissionRenderUrl({
                 questionHostingUpdate: true,
