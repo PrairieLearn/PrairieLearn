@@ -301,6 +301,13 @@ export async function updateAssessmentQuestionRubric({
       throw new Error('No rubric items were provided.');
     }
 
+    // Each row's parent is saved by position, so an ID listed twice could
+    // link two existing groups to each other.
+    const providedIds = rubric_items.flatMap((item) => (item.id == null ? [] : [item.id]));
+    if (new Set(providedIds).size !== providedIds.length) {
+      throw new Error('Each rubric item can only appear once.');
+    }
+
     rubric_tree = resolveRubricTree(rubric_items);
     if (rubric_tree.leafCount === 0) {
       throw new Error('The rubric must contain at least one item that is not a group.');
