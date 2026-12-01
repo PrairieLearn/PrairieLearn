@@ -180,6 +180,37 @@ for (const base of ['canvas', 'img']) {
   });
 }
 
+for (const display of ['block', 'flex', 'grid']) {
+  test(`uses browser z-index ordering for static canvases in a ${display} container`, async ({
+    baseURL,
+  }) => {
+    const result = await prepareCanvasHtmlForAiGrading({
+      urlPrefix: `${baseURL}/pl/course_instance/1/instructor`,
+      assetScope: scope,
+      extraHeadersHtml: '',
+      panelHtml: `
+        <div style="position: relative; display: ${display}; width: 20px; height: 20px">
+          <canvas id="static-layer" width="20" height="20" style="z-index: 10; border: 0"></canvas>
+          <canvas id="positioned-layer" width="20" height="20" style="position: absolute; inset: 0; z-index: 1; border: 0"></canvas>
+        </div>
+        <script>
+          for (const [id, color] of [['static-layer', 'red'], ['positioned-layer', 'blue']]) {
+            const context = document.getElementById(id).getContext('2d');
+            context.fillStyle = color;
+            context.fillRect(0, 0, 20, 20);
+          }
+        </script>`,
+    });
+    const $ = cheerio.load(result);
+    expect($('img')).toHaveLength(1);
+    const png = Buffer.from($('img').attr('src')!.split(',')[1], 'base64');
+    const pixels = await sharp(png).ensureAlpha().raw().toBuffer();
+    expect([...pixels.subarray(0, 4)]).toEqual(
+      display === 'block' ? [0, 0, 255, 255] : [255, 0, 0, 255],
+    );
+  });
+}
+
 for (const scenario of [
   { name: 'shared wrapper', count: 3, wrapperOpacity: 0.5, separate: false },
   { name: 'separate wrappers', count: 3, wrapperOpacity: 1, separate: true },

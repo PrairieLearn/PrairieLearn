@@ -127,9 +127,13 @@ function findDrawingLayers(root: ParentNode): Map<HTMLCanvasElement, DrawingLaye
     groups.set(layer.offsetParent, byBounds);
     const stack = byBounds.get(key) ?? [];
     byBounds.set(key, stack);
-    // In a shared positioning container, order ordinary layers before positioned layers at z=0.
-    const zIndex = Number(style.zIndex) || 0;
-    stack.push({ layer, order: zIndex || (style.position === 'static' ? -0.5 : 0) });
+    // Static elements only participate in z-index ordering when they are flex or grid items.
+    const parentDisplay = layer.parentElement ? getComputedStyle(layer.parentElement).display : '';
+    const isFlexOrGridItem = ['flex', 'inline-flex', 'grid', 'inline-grid'].includes(parentDisplay);
+    const isPositioned = style.position !== 'static';
+    const zIndex = isPositioned || isFlexOrGridItem ? Number(style.zIndex) || 0 : 0;
+    const stacksAtZero = isPositioned || (isFlexOrGridItem && style.zIndex !== 'auto');
+    stack.push({ layer, order: zIndex || (stacksAtZero ? 0 : -0.5) });
   }
 
   const result = new Map<HTMLCanvasElement, DrawingLayer[]>();
