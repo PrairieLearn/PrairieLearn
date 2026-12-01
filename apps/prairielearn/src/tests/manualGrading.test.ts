@@ -1292,6 +1292,14 @@ describe('Manual Grading', { timeout: 80_000, concurrent: false }, function () {
           assert.deepEqual(await selectRubricRows(), rowsBefore);
         });
 
+        test('rejects a rubric item that appears twice', async () => {
+          assert.isDefined(rubric_items);
+          const rowsBefore = await selectRubricRows();
+          const response = await saveRubricItems([...rubric_items, rubric_items[0]]);
+          assert.isFalse(response.ok);
+          assert.deepEqual(await selectRubricRows(), rowsBefore);
+        });
+
         test('flattening the rubric again removes the groups', async () => {
           assert.isDefined(rubric_items);
           const response = await saveRubricItems(rubric_items);
