@@ -355,6 +355,11 @@ function replaceOrderBlocks(source: HTMLElement): void {
 
 function normalizeFigures(source: HTMLElement): void {
   for (const drawing of source.querySelectorAll<HTMLElement>('.pl-drawing-container')) {
+    // Fabric's upper canvas handles interaction. Capturing it separately repeats the drawing
+    // underneath it in Word, since the two layers occupy the same space.
+    for (const overlay of drawing.querySelectorAll('.canvas-container > .upper-canvas')) {
+      overlay.remove();
+    }
     const sidebar = drawing.querySelector('.pl-drawing-sidebar');
     if (sidebar) {
       drawing.dataset.printResponseArea = '';
