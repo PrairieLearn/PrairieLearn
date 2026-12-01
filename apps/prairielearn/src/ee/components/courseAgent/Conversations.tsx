@@ -28,6 +28,7 @@ import {
   SteerPartSchema,
   type ToolCall,
   ToolCallSchema,
+  steerTag,
 } from '@prairielearn/course-agent-types';
 import { run } from '@prairielearn/run';
 import { getAppError } from '@prairielearn/trpc/client';
@@ -477,13 +478,11 @@ function Chat({
       .finally(() => setAutoApprovingReviewId(null));
   }, [answeredReviewId, conversationId, queryClient, trpc]);
   const canStop = lifecycle?.status === 'starting' || lifecycle?.status === 'waiting_for_agent';
-  // A message sent while the agent works joins the turn that is running, so it is not sent over
-  // the chat socket, which would start a turn of its own.
-  const steer = useMutation(trpc.courseAgent.steer.mutationOptions());
-  const steerError = getAppError<CourseAgentError['Steer']>(steer.error);
-  // One ID per message, kept across attempts, so sending it again after a lost reply or pressing
-  // Enter twice adds it to the turn once.
-  const steerAttemptRef = useRef<{ text: string; id: string } | null>(null);
+  // A message sent while the agent works joins the turn that is running, so it is not sent as a
+  // chat message, which would start a turn of its own. It waits here until the agent reads it.
+  const [steering, setSteering] = useState(false);
+  const [steerFailed, setSteerFailed] = useState(false);
+  const [sentSteers, setSentSteers] = useState<{ id: string; text: string }[]>([]);
   // Wait for initial history before allowing messages to be sent.
   const connected = agent.readyState === 1 && historyReady;
 
@@ -608,6 +607,22 @@ function Chat({
   const inputRequestOpen =
     !turnRunning &&
     latestPartTypes.lastIndexOf('data-input-request') > latestPartTypes.lastIndexOf('data-steer');
+  const readSteerIds = new Set(
+    messages.flatMap(({ parts }) =>
+      parts.flatMap((part) => (part.type === 'data-steer' ? [part.id] : [])),
+    ),
+  );
+  const unreadSteers = sentSteers.filter(({ id }) => !readSteerIds.has(steerTag(id)));
+  // The agent never gets a message the turn ended before it read, so it goes back to the composer.
+  // Chat history is complete only once the turn's response has ended.
+  if (sentSteers.length > 0 && lifecycle && !canStop && !responseActive) {
+    setSentSteers([]);
+    if (unreadSteers.length > 0) {
+      setDraft((current) =>
+        [...unreadSteers.map(({ text }) => text), current.trim()].filter(Boolean).join('\n\n'),
+      );
+    }
+  }
   const stickToBottom = useStickToBottom({ initial: 'instant', resize: 'smooth' });
   // A stable transform lets memoized Markdown blocks skip re-rendering.
   const linkTransform = useMemo(() => courseFileLinkTransform(courseId), [courseId]);
@@ -615,34 +630,40 @@ function Chat({
   const canSend = connected && readyToSend && !responseActive && !sending;
   // Files reach the agent when a turn starts, so a message with files waits for the next one.
   const waitingToSendFiles = canStop && !pendingReview && drafts.attachments.length > 0;
-  const canSteer = connected && canStop && !pendingReview && drafts.attachments.length === 0;
+  // Before Codex accepts the turn there is nothing to add a message to.
+  const canSteer =
+    connected &&
+    lifecycle?.status === 'waiting_for_agent' &&
+    !pendingReview &&
+    drafts.attachments.length === 0;
   const tooLongToSteer = canSteer && draft.trim().length > MAX_STEER_CHARS;
 
   const submit = (event?: SyntheticEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if (!text || !connected || sending || deny.isPending || steer.isPending) return;
+    if (!text || !connected || sending || deny.isPending || steering) return;
     if (canSteer) {
       if (tooLongToSteer) return;
-      if (steerAttemptRef.current?.text !== text) {
-        steerAttemptRef.current = { text, id: crypto.randomUUID() };
-      }
-      steer.mutate(
-        { conversationId, id: steerAttemptRef.current.id, text, location: currentPageLocation() },
-        {
-          onSuccess: () => {
-            steerAttemptRef.current = null;
+      const steer = { id: crypto.randomUUID(), text, location: currentPageLocation() };
+      setSteering(true);
+      setSteerFailed(false);
+      void agent
+        .call<boolean>('steer', [steer])
+        .then(
+          (sent) => {
+            // A message the turn ended too soon to take stays in the composer, to send as usual.
+            if (!sent) return;
+            setSentSteers((steers) => [...steers, { id: steer.id, text }]);
             setDraft('');
           },
-        },
-      );
+          () => setSteerFailed(true),
+        )
+        .finally(() => setSteering(false));
       return;
     }
     if (responseActive) return;
     if (!replyDenies && !canSend) return;
-    // An earlier message the agent finished too soon to take goes out this way instead.
-    steer.reset();
-    steerAttemptRef.current = null;
+    setSteerFailed(false);
     void send(text, drafts.attachments, replyDenies ? lifecycle.reviewId! : undefined).then(
       (sent) => {
         if (sent) setDraft('');
@@ -690,6 +711,14 @@ function Chat({
             />
           ))}
           {showInitialText && <UserMessage text={initialText} />}
+          {unreadSteers.map(({ id, text }) => (
+            <div key={id} className="d-flex flex-column gap-1 opacity-75">
+              <UserMessage text={text} />
+              <small className="align-self-end text-body-secondary">
+                The agent will read this when it finishes its current step.
+              </small>
+            </div>
+          ))}
           {/* Stop can end the stream before history records the review, which would otherwise
               leave the conversation waiting on a review with no card to decide it. */}
           {historyReady &&
@@ -730,8 +759,8 @@ function Chat({
           {deny.isError && (
             <AppErrorAlert error={denyError} render={{ UNKNOWN: ({ message }) => message }} />
           )}
-          {steer.isError && (
-            <AppErrorAlert error={steerError} render={{ UNKNOWN: ({ message }) => message }} />
+          {steerFailed && (
+            <Alert variant="danger">Could not send your message. Send it again.</Alert>
           )}
           {saveApprovalModeError && (
             <AppErrorAlert
@@ -764,7 +793,7 @@ function Chat({
               : undefined
         }
         sendLabel={replyDenies ? 'Deny and send' : undefined}
-        pending={sending || deny.isPending || steer.isPending}
+        pending={sending || deny.isPending || steering}
         notice={
           waitingToSendFiles
             ? 'You can send files once the agent finishes.'

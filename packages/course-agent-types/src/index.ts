@@ -351,8 +351,8 @@ export const MAX_STEER_CHARS = 20_000;
 
 /**
  * A message staff send while the agent is working. The agent takes it into account in the turn
- * that is running, so it has no reply of its own. The browser chooses the ID, which makes a
- * repeated request harmless.
+ * that is running, so it has no reply of its own. The browser chooses the ID, which tags the
+ * message in Codex and in chat history.
  */
 export const SteerInputSchema = z.strictObject({
   id: z.uuid(),
@@ -360,11 +360,10 @@ export const SteerInputSchema = z.strictObject({
   location: PageLocationSchema.optional(),
 });
 
-export type SteerInput = z.infer<typeof SteerInputSchema>;
-
 /**
  * A `data-steer` part: a message staff sent while the agent was working, placed in the agent's
- * reply where it arrived. Unknown fields are stripped, so either side can add one before the other.
+ * reply where the agent read it. Unknown fields are stripped, so either side can add one before
+ * the other.
  */
 export const SteerPartSchema = z.object({
   id: z.string(),

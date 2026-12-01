@@ -1,10 +1,5 @@
 import type { UIMessageChunk } from 'ai';
-import {
-  ErrorCodes,
-  type MessageConnection,
-  ParameterStructures,
-  ResponseError,
-} from 'vscode-jsonrpc/browser';
+import { type MessageConnection, ParameterStructures } from 'vscode-jsonrpc/browser';
 import { z } from 'zod';
 
 import {
@@ -101,6 +96,10 @@ const InputRequestItem = z.object({
     .array(z.object({ title: z.string(), options: z.array(z.string()).nullable() }))
     .min(1),
 });
+const DeliveredUserMessage = z.object({
+  type: z.literal('userMessage'),
+  clientId: z.string(),
+});
 const UnstreamedAsyncMessage = z.object({
   type: z.literal('agentMessage'),
   delivery: z.literal('async'),
@@ -149,6 +148,8 @@ export class CodexAppServerClient {
   private parts = new Map<string, 'text' | 'reasoning'>();
   /** Calls Codex has started but not finished, by history part ID. */
   private runningTools = new Map<string, ToolCall>();
+  /** Chat parts for steered messages Codex has acknowledged but the agent has not read, by tag. */
+  private undeliveredSteers = new Map<string, UIMessageChunk>();
   /** Tool call characters in the open message, which continuation turns append to. */
   private toolChars = { messageId: '', used: 0 };
   private failure: Error | null = null;
@@ -167,6 +168,7 @@ export class CodexAppServerClient {
     this.turnId = null;
     this.parts.clear();
     this.runningTools.clear();
+    this.undeliveredSteers.clear();
     if (this.toolChars.messageId !== messageId) this.toolChars = { messageId, used: 0 };
     this.onReview = onReview;
     void this.terminal.promise.catch(() => {});
@@ -225,6 +227,15 @@ export class CodexAppServerClient {
       this.toolCall('completed', params);
       const { threadId, turnId, item } = params;
       if (threadId !== this.threadId || (this.turnId && turnId !== this.turnId)) return;
+      const delivered = DeliveredUserMessage.safeParse(item);
+      if (delivered.success) {
+        const marker = this.undeliveredSteers.get(delivered.data.clientId);
+        if (marker) {
+          this.undeliveredSteers.delete(delivered.data.clientId);
+          this.emit(marker);
+        }
+        return;
+      }
       const request = InputRequestItem.safeParse(item);
       if (request.success) {
         this.emit({
@@ -445,13 +456,14 @@ export class CodexAppServerClient {
   }
 
   /**
-   * Add a message to the running turn. Codex saves it under the tag at once and cuts off the model
-   * reply in progress to start a request that includes it; a running tool call is left to finish.
-   * Returns null once Codex has it, or Codex's reason for refusing it, which it mostly does
-   * because the turn has ended.
+   * Add a message to the running turn. The agent reads it once the model reply or tool call in
+   * progress finishes, and `marker` is emitted then, so chat shows it where the agent read it. If
+   * the turn ends first, Codex discards it. Rejects if Codex refuses it, as it does once the turn
+   * has ended.
    */
-  async steer(input: Pick<TurnInput, 'text' | 'tag' | 'page'>): Promise<string | null> {
-    if (!this.turnId) return 'no native turn';
+  async steer(input: Pick<TurnInput, 'text' | 'tag' | 'page'>, marker: UIMessageChunk) {
+    if (!this.turnId) throw new Error('No native turn to add the message to');
+    this.undeliveredSteers.set(input.tag, marker);
     try {
       await this.request(
         'turn/steer',
@@ -466,13 +478,8 @@ export class CodexAppServerClient {
         } satisfies TurnSteerParams,
         SteerResult,
       );
-      return null;
     } catch (error) {
-      // An error reply is Codex's answer. A closed connection also rejects with a response
-      // error, and like any other failure it leaves acceptance unknown.
-      if (error instanceof ResponseError && error.code !== ErrorCodes.PendingResponseRejected) {
-        return `${error.code}: ${error.message}`;
-      }
+      this.undeliveredSteers.delete(input.tag);
       throw error;
     }
   }

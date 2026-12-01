@@ -40,6 +40,9 @@ in_app_dictation = false
 in_app_local_automation = false
 in_app_updates = false
 in_app_voice = false
+# A message staff send during a turn waits for the model reply in progress instead of cutting it
+# off, so no reply is billed for output nobody reads. See "Messages during a turn" in CONTRACT.md.
+instant_interrupt = false
 multi_agent = false
 plugin_discovery_prefetch = false
 plugin_sharing = false
@@ -48,11 +51,6 @@ remote_plugin = false
 shell_snapshot = false
 skill_mcp_dependency_install = false
 tool_suggest = false
-# `instant_interrupt` stays at its default, on: a message staff send during a turn cuts off the
-# model reply in progress, and Codex saves the message at once. With it off, Codex holds the message
-# in memory until that reply ends and discards it if the turn is stopped first. Naming the feature
-# here to pin it on makes Codex warn on every thread, so it is left out. See "Messages during a
-# turn" in CONTRACT.md.
 
 # Codex's bundled skills (image generation, skill installation, OpenAI docs, ...) don't apply to
 # course work or can't run in the offline sandbox. PrairieLearn's skills are in /etc/codex/skills.

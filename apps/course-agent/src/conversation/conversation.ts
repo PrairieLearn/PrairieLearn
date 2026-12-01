@@ -5,7 +5,7 @@ import {
 } from '@cloudflare/ai-chat';
 import { MessageType } from '@cloudflare/ai-chat/types';
 import type { DirectoryBackupRecord } from '@cloudflare/sandbox';
-import type { Connection, ConnectionContext } from 'agents';
+import { type Connection, type ConnectionContext, callable } from 'agents';
 import { type UIMessage, createUIMessageStreamResponse, parseJsonEventStream } from 'ai';
 import { z } from 'zod';
 
@@ -20,7 +20,7 @@ import {
   type Review,
   type ReviewPart,
   type ReviewSnapshot,
-  type SteerInput,
+  SteerInputSchema,
   type Usage,
   UsageDecisionSchema,
   type UsageReport,
@@ -103,14 +103,9 @@ const DECISION_TTL_MS = 60_000;
 // while the agent works.
 const USAGE_FLUSH_SECONDS = 30;
 const MAX_FLUSH_RETRY_SECONDS = 60 * 60;
-// Codex makes one provider request at a time; this bounds how many a misbehaving sandbox can
-// have running at once.
+// Codex makes one provider request at a time; this bounds what a misbehaving sandbox can start
+// within one decision.
 const MAX_PROVIDER_REQUESTS = 4;
-// A model reply can still be running when a turn ends: one the agent stopped reading because a
-// message arrived mid-turn. It gets this long to finish and report its real usage before it is
-// aborted and charged an estimate.
-const DROPPED_REPLY_SECONDS = 120;
-
 // Auto-approving a review fetches its snapshot and starts the save before PrairieLearn answers.
 const AUTO_APPROVE_TIMEOUT_MS = 30_000;
 
@@ -257,29 +252,6 @@ type ConversationRecord = RecordData &
       }
   );
 
-interface ProviderRequest {
-  abort: AbortController;
-  kind: 'model' | 'search';
-  /**
-   * Codex reads one model reply at a time, so a newer model request means it dropped this one,
-   * as it does to deliver a message staff send during a turn. The Worker reads the rest of the
-   * reply only for its usage.
-   */
-  dropped: boolean;
-}
-
-/** Messages staff send while a turn runs, which Codex adds to that turn. */
-interface TurnSteers {
-  /** Whether Codex has accepted the turn's input, so there is a native turn to add to. */
-  accepted: boolean;
-  /** Messages sent before Codex accepted the turn, submitted in order once it does. */
-  waiting: Parameters<CodexAppServerClient['steer']>[0][];
-  /** A repeated request for a message this turn already has adds nothing. */
-  ids: Set<string>;
-  /** Submissions reach Codex one at a time, in the order staff sent them. */
-  order: Promise<unknown>;
-}
-
 interface ActiveTurn {
   /** Authorizes this turn's model requests; requests made outside a turn are refused. */
   executionId: string;
@@ -295,7 +267,6 @@ interface ActiveTurn {
   deliveringReviewId: string | null;
   /** Set once the turn's provider requests are aborted, so no new one starts. */
   finishing: boolean;
-  steers: TurnSteers;
 }
 
 const reviewFileKey = (reviewId: string, index: number) => `review-file:${reviewId}:${index}`;
@@ -328,12 +299,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private allowedAt: number | null = null;
 
   /**
-   * Provider requests whose usage is not recorded yet. The Worker reads each reply to its end
-   * even if the agent stops reading it, since the provider bills all of it. Stop aborts them,
-   * which charges their estimates. They are in memory only: a request running when the object
-   * restarts goes unrecorded, which deferred deploys make rare.
+   * The turn's provider requests. Turn completion aborts them, which charges their estimates. They
+   * are in memory only: a request running when the object restarts goes unrecorded, which deferred
+   * deploys make rare.
    */
-  private readonly providerRequests = new Set<ProviderRequest>();
+  private readonly providerRequests = new Set<AbortController>();
 
   private _record: ConversationRecord | null = null;
   // Process connections and completion promises exist only in this DO instance.
@@ -612,30 +582,19 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /** Start tracking a provider request, or return null if too many are running. */
-  private startProviderRequest(kind: ProviderRequest['kind'], estimate: Usage) {
-    if (kind === 'model') {
-      for (const request of this.providerRequests) {
-        if (request.kind === 'model') request.dropped = true;
-      }
-    }
-    if (this.providerRequests.size >= MAX_PROVIDER_REQUESTS) {
-      // A few messages in a row would otherwise fill the limit with dropped replies and fail
-      // the turn. The oldest gives way and is charged its estimate.
-      const dropped = [...this.providerRequests].find((request) => request.dropped);
-      if (!dropped) return null;
-      dropped.abort.abort();
-    }
-    const request: ProviderRequest = { abort: new AbortController(), kind, dropped: false };
-    this.providerRequests.add(request);
+  private startProviderRequest(estimate: Usage) {
+    if (this.providerRequests.size >= MAX_PROVIDER_REQUESTS) return null;
+    const abort = new AbortController();
+    this.providerRequests.add(abort);
     /** Records the request's usage once; unknown usage is charged the estimate. */
     const finish = (usage: Usage | null) => {
-      if (!this.providerRequests.delete(request)) return;
+      if (!this.providerRequests.delete(abort)) return;
       if (!usage) logEvent('provider_usage_estimated', { conversationId: this.name });
       this.recordUsage(usage ?? estimate);
     };
     // Nothing reads an aborted request, so its usage will never arrive.
-    request.abort.signal.addEventListener('abort', () => finish(null));
-    return { finish, signal: request.abort.signal };
+    abort.signal.addEventListener('abort', () => finish(null));
+    return { finish, signal: abort.signal };
   }
 
   private recordUsage(usage: Usage) {
@@ -821,9 +780,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return response;
     }
     if (!response.body) throw new Error('Provider returned no response body');
-    // The caller gets the provider's bytes unchanged; a copy is read for the final usage. That
-    // copy is read to its end even if the caller stops reading, since the provider then bills
-    // the whole reply.
+    // The caller gets the provider's bytes unchanged; a copy is read for the final usage.
     const [forwarded, metered] = response.body.tee();
     const streamed = response.headers.get('Content-Type')?.includes('text/event-stream');
     void this.keepAliveWhile(async () => {
@@ -900,8 +857,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return new Response('Forbidden', { status: 403 });
     }
     const admission = await this.admit(executionId);
-    const request =
-      admission === 'allowed' ? this.startProviderRequest('model', estimateUsage(body)) : null;
+    const request = admission === 'allowed' ? this.startProviderRequest(estimateUsage(body)) : null;
     if (!request) {
       if (admission === 'limited') {
         return Response.json(
@@ -946,7 +902,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     const admission = await this.admit(executionId);
     const usage = { ...emptyUsage(), webSearchCalls: operations };
-    const request = admission === 'allowed' ? this.startProviderRequest('search', usage) : null;
+    const request = admission === 'allowed' ? this.startProviderRequest(usage) : null;
     if (!request) {
       return Response.json({
         output: admission === 'allowed' ? SEARCH_BUSY : SEARCH_NOT_ADMITTED[admission],
@@ -1122,12 +1078,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     ));
     let nativeThreadId = this.record.nativeThreadId;
     const executionId = crypto.randomUUID();
-    const steers: TurnSteers = {
-      accepted: false,
-      waiting: [],
-      ids: new Set(),
-      order: Promise.resolve(),
-    };
     const execution = new SandboxTurn(this.sandbox, native, {
       // A continuation is appended to the last assistant message; the SDK ignores this ID then.
       messageId: crypto.randomUUID(),
@@ -1197,12 +1147,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           );
           this.settleReview(reviewResultDelivery.review.id);
         }
-        steers.accepted = true;
-        for (const waiting of steers.waiting.splice(0)) {
-          void this.keepAliveWhile(() => this.submitSteer(steers, native, waiting)).catch(
-            (error: unknown) => this.reportError(error),
-          );
-        }
       },
       log,
     });
@@ -1217,7 +1161,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       shutdown: false,
       deliveringReviewId: reviewResultDelivery?.review.id ?? null,
       finishing: false,
-      steers,
     };
     this.active = active;
     const abort = () => {
@@ -1244,68 +1187,35 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /**
-   * RPC: add a message to the turn that is running, so staff do not wait for it to end. The
-   * agent reads it right away. Returns false when no turn can take it; nothing is recorded then,
-   * and the browser keeps the message for staff to send again.
+   * RPC from the chat socket: add a message to the turn that is running, so staff do not wait
+   * for it to end. Returns false if no turn can take it, and the browser keeps the text then.
    */
-  async steer(steer: SteerInput): Promise<boolean> {
-    const active = this.active;
+  @callable()
+  async steer(body: unknown) {
+    const steer = SteerInputSchema.parse(body);
     const native = this.native;
-    const status = this.record.lifecycle.status;
-    const tag = steerTag(steer.id);
-    // A request repeated after a lost reply adds nothing.
-    if (active?.steers.ids.has(steer.id)) return true;
-    // A review awaiting its result and the usage limit refuse input here as they do between
-    // turns. A turn that is stopping or whose response has closed can no longer show the message.
+    // A review awaiting its result refuses input here as it does between turns.
     if (
-      !active ||
+      !this.active ||
       !native?.streaming ||
-      active.finishing ||
-      (status !== 'starting' && status !== 'waiting_for_agent') ||
-      this.record.review ||
-      this.metering.limitedUntil
+      this.record.lifecycle.status !== 'waiting_for_agent' ||
+      this.record.review
     ) {
-      // Not a refusal if this repeats a request whose turn has since ended.
-      return this.messages.some(({ parts }) =>
-        parts.some((part) => part.type === 'data-steer' && part.id === tag),
-      );
+      return false;
     }
-    const { steers } = active;
-    steers.ids.add(steer.id);
     const input = {
-      tag,
+      tag: steerTag(steer.id),
       text: steer.text,
       ...(steer.location ? { page: describePageLocation(steer.location) } : {}),
     };
-    if (!steers.accepted) {
-      // Captured with the turn's input, like its prompt: submitted once Codex accepts the turn,
-      // and never submitted later if the turn ends first.
-      native.emit(steerMarker(steer));
-      steers.waiting.push(input);
-      return true;
-    }
-    // Stop can close the response while Codex takes the message. Chat can no longer show it
-    // then, so it counts as not sent and staff keep the text.
-    if (!(await this.submitSteer(steers, native, input)) || !native.streaming) {
-      steers.ids.delete(steer.id);
+    try {
+      await native.steer(input, steerMarker(steer));
+    } catch (error) {
+      // Codex refuses a message once the turn has ended; a failed connection ends the turn too.
+      logEvent('steer_refused', { conversationId: this.name, reason: String(error) });
       return false;
     }
-    native.emit(steerMarker(steer));
     return true;
-  }
-
-  private async submitSteer(
-    steers: TurnSteers,
-    native: CodexAppServerClient,
-    input: TurnSteers['waiting'][number],
-  ) {
-    const submitted = steers.order.then(() => native.steer(input));
-    steers.order = submitted.catch(() => {});
-    const refusal = await submitted;
-    if (refusal !== null) {
-      logEvent('steer_refused', { conversationId: this.name, tag: input.tag, reason: refusal });
-    }
-    return refusal === null;
   }
 
   /** Runs alongside sandbox startup, so the title adds no latency to the first turn. */
@@ -1372,21 +1282,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       this.block(result.phase === 'startup' ? 'startup_failed' : 'runtime_failed');
     }
     await active.sdkFinished.promise;
+    // Nothing reads a provider request that is still running after Stop, so abort it rather than
+    // pay for the rest of its output; it is charged its estimate.
     active.finishing = true;
-    const running = [...this.providerRequests].map(({ abort }) => abort);
-    if (result.stopped || result.error) {
-      // Nothing reads a provider request that is still running after Stop, so abort it rather
-      // than pay for the rest of its output; it is charged its estimate.
-      for (const abort of running) abort.abort();
-    } else if (running.length > 0) {
-      // The agent read every reply it kept, so these are replies Codex dropped. They finish
-      // within seconds and report their usage; aborting them here would charge each an estimate
-      // many times its cost.
-      void this.keepAliveWhile(async () => {
-        await scheduler.wait(DROPPED_REPLY_SECONDS * 1000);
-        for (const abort of running) abort.abort();
-      }).catch((error: unknown) => this.reportError(error));
-    }
+    for (const abort of this.providerRequests) abort.abort();
     // Report the turn's remaining usage now, so Stats and the hourly limit include it. This also
     // runs when limited: a request can finish after the decision that limited the turn.
     void this.keepAliveWhile(() => this.flushUsage()).catch((error: unknown) =>
