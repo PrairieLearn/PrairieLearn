@@ -62,8 +62,11 @@ done`;
 // of any mount inside it; a sandbox restored from a checkpoint writes its workspace to the disk
 // directly. The image is sparse, so it takes disk space only as the workspace grows (and keeps it
 // after files are deleted). It leaves 2 GiB of the disk for everything else, so a full workspace
-// gets ENOSPC from ext4 rather than I/O errors from a disk that cannot back the image. If the disk
-// is too small or the image cannot be mounted, the workspace is on the disk directly. Prints which.
+// gets ENOSPC from ext4 rather than I/O errors from a disk that cannot back the image. The image
+// skips btrfs copy-on-write and the loop device uses direct I/O, so its writes are not cached
+// twice: with buffered I/O the checkout was slower, left seconds of writeback behind, and some
+// sandboxes hung while starting. If the disk is too small or the image cannot be mounted, the
+// workspace is on the disk directly. Prints which.
 const MOUNT_WORKSPACE_FILESYSTEM = `
 set -e
 workspace=$1
@@ -71,14 +74,18 @@ image=/var/tmp/workspace.img
 reserve=$((2 * 1024 * 1024 * 1024))
 mkdir "$workspace"
 size=$(($(df --output=avail -B1 /var/tmp | tail -n 1) - reserve))
+device=
 if [ "$size" -ge "$reserve" ] &&
+  install -m 600 /dev/null "$image" &&
+  chattr +C "$image" &&
   truncate -s "$size" "$image" &&
-  chmod 600 "$image" &&
   mkfs.ext4 -q -F -m 0 -E lazy_itable_init=1,lazy_journal_init=1 "$image" &&
-  mount -o loop,noatime,nosuid,nodev "$image" "$workspace"; then
+  device=$(losetup --find --show --direct-io=on "$image") &&
+  mount -o noatime,nosuid,nodev "$device" "$workspace"; then
   rmdir "$workspace/lost+found"
   echo ext4
 else
+  [ -z "$device" ] || losetup -d "$device"
   rm -f "$image"
   echo disk
 fi
