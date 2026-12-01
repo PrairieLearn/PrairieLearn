@@ -4,6 +4,7 @@ CREATE FUNCTION
         IN syncing_course_id bigint,
         IN syncing_course_instance_id bigint,
         IN check_sharing_on_sync boolean,
+        IN sync_only_present boolean,
         OUT name_to_id_map jsonb
     )
 AS $$
@@ -77,7 +78,7 @@ BEGIN
     deactivate_unmatched_dest_rows AS (
         UPDATE assessments AS dest
         SET deleted_at = now()
-        WHERE dest.id NOT IN (
+        WHERE NOT sync_only_present AND dest.id NOT IN (
             SELECT dest_id FROM matched_rows WHERE dest_id IS NOT NULL
         ) AND dest.deleted_at IS NULL AND dest.course_instance_id = syncing_course_instance_id
     ),
@@ -121,7 +122,7 @@ BEGIN
     SELECT string_agg(dest.tid, ', ')
     INTO missing_src_tids
     FROM assessments AS dest
-    WHERE dest.course_instance_id = syncing_course_instance_id AND dest.deleted_at IS NULL AND dest.tid NOT IN (SELECT src.tid FROM disk_assessments AS src);
+    WHERE NOT sync_only_present AND dest.course_instance_id = syncing_course_instance_id AND dest.deleted_at IS NULL AND dest.tid NOT IN (SELECT src.tid FROM disk_assessments AS src);
     IF (missing_src_tids IS NOT NULL) THEN
         RAISE EXCEPTION 'Assertion failure: TIDs in DB but not on disk: %', missing_src_tids;
     END IF;
@@ -354,7 +355,13 @@ BEGIN
         assessment_module_id = COALESCE(a.assessment_module_id,
             (SELECT id FROM assessment_modules WHERE name = 'Default' AND course_id = syncing_course_id))
     WHERE a.deleted_at IS NULL
-    AND a.course_instance_id = syncing_course_instance_id;
+    AND a.course_instance_id = syncing_course_instance_id
+    AND (NOT sync_only_present OR a.tid IN (SELECT tid FROM disk_assessments));
+
+    -- The cleanup below assumes the full list of assessments was supplied.
+    IF sync_only_present THEN
+        RETURN;
+    END IF;
 
     -- Finally, clean up any other leftover models
 
