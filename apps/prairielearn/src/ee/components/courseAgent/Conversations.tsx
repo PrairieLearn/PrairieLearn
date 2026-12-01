@@ -33,14 +33,12 @@ import { AppErrorAlert } from '@prairielearn/trpc/react';
 import { OverlayTrigger } from '@prairielearn/ui';
 
 import type { StaffCourseAgentConversation } from '../../../lib/client/safe-db-types.js';
-import {
-  type EnumCourseAgentApprovalMode,
-  EnumCourseAgentApprovalModeSchema,
-} from '../../../lib/db-types.js';
+import type { EnumCourseAgentApprovalMode } from '../../../lib/db-types.js';
 import { useTRPC } from '../../../trpc/course/context.js';
 import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
 import { ReasoningBlock, TextPart } from '../ai/ChatParts.js';
 
+import { ApprovalModePicker } from './ApprovalModePicker.js';
 import {
   type DraftAttachment,
   DraftAttachmentList,
@@ -51,7 +49,6 @@ import {
   uploadDraftAttachments,
   useDraftAttachments,
 } from './Attachments.js';
-import { AutoApproveModal } from './AutoApproveModal.js';
 import { BlockedNotice } from './BlockedNotice.js';
 import { ChatCodeBlock } from './ChatDiff.js';
 import { ConversationStats } from './ConversationStats.js';
@@ -878,77 +875,6 @@ function Composer({
         </div>
       </div>
     </Form>
-  );
-}
-
-const APPROVAL_MODES: Record<EnumCourseAgentApprovalMode, { label: string; icon: string }> = {
-  approval_required: { label: 'Ask first', icon: 'bi-hand-index-thumb' },
-  always_approve: { label: 'Auto-approve', icon: 'bi-shield-exclamation' },
-};
-
-function ApprovalModePicker({
-  mode,
-  onChange,
-}: {
-  mode: EnumCourseAgentApprovalMode;
-  onChange: (mode: EnumCourseAgentApprovalMode) => void;
-}) {
-  const [confirming, setConfirming] = useState(false);
-  const current = APPROVAL_MODES[mode];
-  return (
-    <>
-      {/* The mode gives up width first, so the other controls stay in the box. */}
-      <Dropdown drop="up" style={{ minWidth: 0 }}>
-        <Dropdown.Toggle
-          variant="outline-secondary"
-          size="sm"
-          className="mw-100 text-truncate"
-          aria-label={`Approval mode: ${current.label}`}
-        >
-          <i
-            className={clsx(
-              'bi me-1',
-              current.icon,
-              mode === 'always_approve' && 'text-warning-emphasis',
-            )}
-            aria-hidden="true"
-          />
-          {current.label}
-        </Dropdown.Toggle>
-        <Dropdown.Menu style={{ width: '16rem' }}>
-          <Dropdown.Header className="text-wrap">
-            Before editing files, reading student data, or taking actions
-          </Dropdown.Header>
-          {EnumCourseAgentApprovalModeSchema.options.map((option) => {
-            const { label, icon } = APPROVAL_MODES[option];
-            return (
-              <Dropdown.Item
-                key={option}
-                as="button"
-                type="button"
-                active={option === mode}
-                onClick={() => {
-                  if (option === mode) return;
-                  if (option === 'always_approve') setConfirming(true);
-                  else onChange(option);
-                }}
-              >
-                <i className={clsx('bi me-2', icon)} aria-hidden="true" />
-                {label}
-              </Dropdown.Item>
-            );
-          })}
-        </Dropdown.Menu>
-      </Dropdown>
-      <AutoApproveModal
-        show={confirming}
-        onHide={() => setConfirming(false)}
-        onConfirm={() => {
-          setConfirming(false);
-          onChange('always_approve');
-        }}
-      />
-    </>
   );
 }
 
