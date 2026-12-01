@@ -14,19 +14,9 @@ import type { RubricItem } from '../lib/db-types.js';
 import type { RenderedRubricItem, RubricData } from '../lib/manualGrading.types.js';
 
 type RubricItemData = Omit<RenderedRubricItem, 'rubric_item' | 'num_submissions'> & {
-  // Hierarchy fields (#6861) are omitted until the editor supports groups.
-  rubric_item: Omit<
-    RubricItem,
-    | 'rubric_id'
-    | 'id'
-    | 'number'
-    | 'points'
-    | 'show_to_students'
-    | 'is_group'
-    | 'parent_id'
-    | 'min_selections'
-    | 'max_selections'
-  > & {
+  // This editor can't build groups yet (#6861), but it keeps the hierarchy
+  // fields of existing rows so that saving doesn't flatten the rubric.
+  rubric_item: Omit<RubricItem, 'rubric_id' | 'id' | 'number' | 'points' | 'show_to_students'> & {
     id?: string;
     points: number | null;
   };
@@ -204,6 +194,10 @@ export function RubricSettings({
           grader_note: null,
           key_binding: null,
           points: 1,
+          is_group: false,
+          parent_id: null,
+          min_selections: null,
+          max_selections: null,
         },
         // Use a stable ID for the new row so that it can be used as a key in
         // the list. This is important for React to correctly identify and
@@ -387,6 +381,10 @@ export function RubricSettings({
           grader_note: rubricItem.grader_note,
           key_binding: null,
           points: roundPoints(rubricItem.points * scaleFactor),
+          is_group: false,
+          parent_id: null,
+          min_selections: null,
+          max_selections: null,
         },
         unique_key: `imported-row-${crypto.randomUUID()}`,
         num_submissions: null,
@@ -433,6 +431,7 @@ export function RubricSettings({
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {
+      const depthById = new Map<string, number>();
       const payload = {
         __csrf_token: csrfToken,
         __action: 'modify_rubric_settings',
@@ -443,15 +442,25 @@ export function RubricSettings({
         min_points: minPoints,
         max_extra_points: maxExtraPoints,
         grader_guidelines: graderGuidelines,
-        rubric_items: rubricItems.map((it, idx) => ({
-          id: it.rubric_item.id,
-          order: idx,
-          points: it.rubric_item.points,
-          description: it.rubric_item.description,
-          explanation: it.rubric_item.explanation,
-          grader_note: it.rubric_item.grader_note,
-          always_show_to_students: it.rubric_item.always_show_to_students,
-        })),
+        rubric_items: rubricItems.map((it, idx) => {
+          // Rows are in depth-first order, so a row's parent comes before it.
+          const { id, parent_id } = it.rubric_item;
+          const depth = parent_id == null ? 0 : (depthById.get(parent_id) ?? -1) + 1;
+          if (id != null) depthById.set(id, depth);
+          return {
+            id,
+            order: idx,
+            points: it.rubric_item.points,
+            description: it.rubric_item.description,
+            explanation: it.rubric_item.explanation,
+            grader_note: it.rubric_item.grader_note,
+            always_show_to_students: it.rubric_item.always_show_to_students,
+            depth,
+            is_group: it.rubric_item.is_group,
+            min_selections: it.rubric_item.min_selections,
+            max_selections: it.rubric_item.max_selections,
+          };
+        }),
         tag_for_manual_grading: tagForGrading,
       };
 

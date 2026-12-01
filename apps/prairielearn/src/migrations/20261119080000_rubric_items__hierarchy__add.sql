@@ -54,9 +54,3 @@ ADD CONSTRAINT rubric_items_group_fields_check CHECK (
     OR parent_id <> id
   )
 ) NOT VALID;
-
--- Needed so that ON DELETE CASCADE from a parent doesn't scan the table.
--- Every existing row has a NULL parent_id, so this builds instantly.
-CREATE INDEX rubric_items_parent_id_idx ON rubric_items (parent_id)
-WHERE
-  parent_id IS NOT NULL;
