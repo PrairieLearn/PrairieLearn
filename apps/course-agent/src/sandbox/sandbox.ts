@@ -85,7 +85,7 @@ if [ "$size" -ge "$reserve" ] &&
   rmdir "$workspace/lost+found"
   echo ext4
 else
-  [ -z "$device" ] || losetup -d "$device"
+  [ -z "$device" ] || losetup -d "$device" || true
   rm -f "$image"
   echo disk
 fi
@@ -133,8 +133,8 @@ type CourseFilesSource =
   | { source: 'clone'; cloneMs: number; snapshotMs: number | null }
   | { source: 'snapshot'; restoreMs: number; fetchMs: number; checkoutMs: number };
 
-// Saving and restoring each took about 4 seconds for a 370 MB repository in local testing. A
-// transfer that stalls must not hold up the conversation, which can start without a snapshot.
+// Restoring took 2-7 s and saving 11-26 s for TAM 212's 276 MB archive on staging. A restore that
+// stalls must not hold up the conversation, which can start by cloning instead.
 const SNAPSHOT_TRANSFER_TIMEOUT_MS = 2 * 60 * 1000;
 // A snapshot older than this is replaced by a fresh clone. Otherwise each conversation would fetch
 // everything the branch gained since the first save, and the snapshot would keep files the course
@@ -144,6 +144,7 @@ const SNAPSHOT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 // Where a fresh clone's Git directory is copied while its snapshot uploads: root-owned, so the
 // agent cannot change it, and outside the workspace, so checkpoints leave it out.
 const SNAPSHOT_STAGING = '/var/tmp/repository-snapshot';
+const SNAPSHOT_GIT_DIR = `${SNAPSHOT_STAGING}/git`;
 
 /** A course's snapshot record, as a new sandbox found it before restoring or cloning. */
 interface RepositorySnapshotLookup {
@@ -530,23 +531,33 @@ export class CourseSandbox extends DurableObject<Env> {
   /**
    * Copy the clone's Git directory aside and upload it in the background. Uploading took 11-26 s
    * for TAM 212 on staging, which the first reply no longer waits for, and the copy holds only
-   * what GitHub served even after the agent starts. Returns how long copying took, or null if it
-   * failed.
+   * what GitHub served even after the agent starts. While the upload runs, any process in the
+   * container could also send parts to it; that can only make the archive fail its checksum on
+   * restore, after which the next conversation clones and replaces it. Returns how long copying
+   * took, or null if it failed.
    */
   private async stageRepositorySnapshot(lookup: RepositorySnapshotLookup) {
     const started = Date.now();
     try {
+      // The copy keeps the agent's ownership, which the restored directory needs, so it goes inside
+      // a root-only directory: `cp -a` onto the directory itself would hand it to the agent.
       await this.exec(['install', '-d', '-m', '0700', SNAPSHOT_STAGING]);
-      await this.exec(['cp', '-a', `${SESSION}/course/.git/.`, SNAPSHOT_STAGING]);
+      await this.exec(['cp', '-a', `${SESSION}/course/.git`, SNAPSHOT_GIT_DIR]);
     } catch (error) {
       // The clone is already in place, so the conversation can start without a snapshot.
       reportError(error);
-      await this.exec(['rm', '-rf', SNAPSHOT_STAGING]);
+      await this.exec(['rm', '-rf', SNAPSHOT_STAGING]).catch(reportError);
       return null;
     }
     void this.saveRepositorySnapshot(lookup)
-      .finally(() => this.exec(['rm', '-rf', SNAPSHOT_STAGING]))
-      .catch(reportError);
+      .then(
+        (uploadMs) =>
+          logEvent('repository_snapshot_saved', { sandboxId: this.ctx.id.name, uploadMs }),
+        reportError,
+      )
+      .then(() => this.exec(['rm', '-rf', SNAPSHOT_STAGING]))
+      // Fails only when the container is gone, which also ends the copy.
+      .catch(() => {});
     return Date.now() - started;
   }
 
@@ -556,8 +567,9 @@ export class CourseSandbox extends DurableObject<Env> {
    * larger and a sandbox checks it out locally in seconds.
    */
   private async saveRepositorySnapshot({ key, saved }: RepositorySnapshotLookup) {
+    const started = Date.now();
     const snapshot = await this.repositorySnapshots.backup({
-      dir: SNAPSHOT_STAGING,
+      dir: SNAPSHOT_GIT_DIR,
       name: key,
       signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
     });
@@ -574,6 +586,7 @@ export class CourseSandbox extends DurableObject<Env> {
       // this record already replaced, so it keeps this snapshot.
       await this.repositorySnapshots.delete(saved.backup);
     }
+    return Date.now() - started;
   }
 
   /**

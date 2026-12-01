@@ -112,6 +112,11 @@ describe('a new conversation on a GitHub course', () => {
     expect(archives.restore).toHaveBeenLastCalledWith({ id: 'new copy' }, expect.anything());
   });
 
+  it('does not wait for the snapshot upload before the course files are ready', async () => {
+    archives.backup.mockReturnValue(new Promise(() => {}));
+    expect(await startConversation(createBucket())).toContain(clone);
+  });
+
   it('does not share a copy with another course that uses the same repository', async () => {
     const bucket = createBucket();
     archives.backup.mockResolvedValue({ id: 'saved copy' });
