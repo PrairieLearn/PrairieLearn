@@ -14,9 +14,15 @@
     value="{{plays_used}}"
     data-skip-unload-check="true"
   />
+  <div class="pl-audio-player-placeholder rounded text-muted" role="status">
+    <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+    <span>Loading audio player...</span>
+  </div>
+  <noscript>
+    <p class="text-danger mb-0">JavaScript is required to play this audio.</p>
+  </noscript>
   <audio
-    controls
-    controlslist="nodownload"
+    hidden
     preload="metadata"
     aria-describedby="pl-audio-player-status-{{dom_id}}"
     {{#label}}aria-labelledby="pl-audio-player-label-{{dom_id}}"{{/label}}

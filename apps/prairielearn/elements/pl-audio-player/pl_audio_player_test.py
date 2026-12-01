@@ -66,9 +66,12 @@ def test_explicit_question_file_is_resolved_and_rendered(data: dict[str, Any]) -
     assert 'src="/q/7/clientFilesQuestion/clips/hello.wav"' in output
     document = lxml.html.fragment_fromstring(output)
     audio = document.xpath(".//audio")[0]
-    assert "controls" in audio.attrib
-    assert "hidden" not in audio.attrib
+    assert "controls" not in audio.attrib
+    assert "hidden" in audio.attrib
     assert "hidden" in document.xpath(".//div[@role='group']")[0].attrib
+    placeholder = document.xpath(".//div[@role='status']")[0]
+    assert "hidden" not in placeholder.attrib
+    assert "Loading audio player..." in placeholder.text_content()
 
 
 def test_external_url_is_preserved_and_rendered(data: dict[str, Any]) -> None:

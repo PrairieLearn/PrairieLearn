@@ -118,6 +118,8 @@ def generate(data):
 
 ### Playback limits and controls
 
+The player displays a loading placeholder until its controls and playback limits are initialized. Native browser controls stay hidden. JavaScript is required for playback; if initialization fails, the player displays an error asking the student to reload the page.
+
 A play is counted when the browser reports that audio is actually playing. A loading failure before playback starts does not use a play. Pausing and resuming stays within the same session; playing again after the audio ends starts another session. With seeking enabled, moving within the active session does not use another play.
 
 Seeking is allowed by default for unlimited playback and disabled when `max-plays` is set. Set `allow-seeking="true"` or `allow-seeking="false"` to override this behavior.

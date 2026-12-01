@@ -138,6 +138,7 @@
       this.config = config;
       this.$media = this.$container.find('audio').first();
       this.media = this.$media[0];
+      this.$placeholder = this.$container.find('.pl-audio-player-placeholder').first();
       this.$controls = this.$container.find('.pl-audio-player-controls').first();
       this.$playLock = this.$container.find('.pl-audio-player-play-lock').first();
       this.$playButton = this.$container.find('.pl-audio-player-play').first();
@@ -186,8 +187,7 @@
       this.#bind();
       this.#renderState();
       playbackCoordinator.register(this);
-      this.media.controls = false;
-      this.media.hidden = true;
+      this.$placeholder.prop('hidden', true);
       this.$controls.prop('hidden', false);
     }
 
@@ -644,9 +644,12 @@
         new AudioPlayerController(container, config);
         $container.data('pl-audio-player-initialized', true);
       } catch (error) {
-        $container.find('audio').off('.plAudioPlayer').prop({ controls: true, hidden: false });
+        $container.find('audio').off('.plAudioPlayer');
         $container.find('.pl-audio-player-controls').prop('hidden', true);
-        $container.find('.pl-audio-player-status').first().text('Player failed to load.');
+        $container
+          .find('.pl-audio-player-placeholder')
+          .prop('hidden', false)
+          .text('Audio player failed to load. Reload the page to try again.');
         console.error('pl-audio-player initialization failed', error);
       }
     });

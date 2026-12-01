@@ -47,19 +47,45 @@ test('preserves the playback budget through reloads, navigation, and submissions
     await syncCourse(testCoursePath);
     await page.goto(`/pl/course_instance/${courseInstance.id}/assessments`);
     await page.getByRole('link', { name: 'Homework for automatic test suite' }).click();
+    // Delay initialization to exercise the server-rendered loading state.
+    await page.route('**/pl-audio-player.js', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        headers: { ...response.headers(), 'cache-control': 'no-store' },
+        body: `document.addEventListener('initialize-audio-player', () => {
+          ${await response.text()}
+        });`,
+      });
+    });
     await page.getByRole('link', { name: 'Add two numbers' }).click();
     const questionUrl = page.url();
     const controls = page.getByRole('group', { name: 'Listening prompt', exact: true });
+    const loading = page.getByText('Loading audio player...', { exact: true });
+    await expect(loading).toBeVisible();
+    await expect(page.locator('audio')).toBeHidden();
+    await expect(page.locator('audio')).not.toHaveAttribute('controls');
+    await expect(page.getByRole('button', { name: 'Play', exact: true })).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath('loading-player.png') });
+    await page.evaluate(() => document.dispatchEvent(new Event('initialize-audio-player')));
+    await expect(controls).toBeVisible();
+    await expect(loading).toBeHidden();
+    await page.unroute('**/pl-audio-player.js');
     await expect(page.getByText('Listening prompt', { exact: true })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('labeled-player.png') });
-    const fallback = await browser.newPage({ javaScriptEnabled: false });
+    const withoutJavaScript = await browser.newPage({ javaScriptEnabled: false });
     try {
-      await fallback.goto(questionUrl);
-      await expect(fallback.locator('audio')).toBeVisible();
-      await expect(fallback.locator('audio')).toHaveAccessibleName('Listening prompt');
-      await fallback.screenshot({ path: test.info().outputPath('native-fallback.png') });
+      await withoutJavaScript.goto(questionUrl);
+      await expect(withoutJavaScript.locator('audio')).toBeHidden();
+      await expect(withoutJavaScript.locator('audio')).not.toHaveAttribute('controls');
+      await expect(
+        withoutJavaScript.getByText('JavaScript is required to play this audio.', { exact: true }),
+      ).toBeVisible();
+      await withoutJavaScript.screenshot({
+        path: test.info().outputPath('javascript-disabled.png'),
+      });
     } finally {
-      await fallback.close();
+      await withoutJavaScript.close();
     }
     const play = controls.getByRole('button', { name: 'Play', exact: true });
     await expect(page.getByText('2 plays left.', { exact: true })).toBeVisible();

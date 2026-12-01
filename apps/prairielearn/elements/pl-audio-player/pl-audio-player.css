@@ -5,7 +5,8 @@
   width: 100%;
 }
 
-.pl-audio-player-controls {
+.pl-audio-player-controls,
+.pl-audio-player-placeholder {
   align-items: center;
   background: var(--bs-tertiary-bg, #f8f9fa);
   border: 1px solid var(--bs-border-color, #dee2e6);
@@ -17,7 +18,8 @@
   width: 100%;
 }
 
-.pl-audio-player-controls[hidden] {
+.pl-audio-player-controls[hidden],
+.pl-audio-player-placeholder[hidden] {
   display: none;
 }
 

@@ -56,6 +56,7 @@ function createPlayer({
   const container = document.body.lastElementChild!;
   const media = container.querySelector('audio')!;
   const controls = container.querySelector<HTMLElement>('.pl-audio-player-controls')!;
+  const placeholder = container.querySelector<HTMLElement>('.pl-audio-player-placeholder')!;
   const playButton = container.querySelector<HTMLButtonElement>('.pl-audio-player-play')!;
   const count = container.querySelector<HTMLInputElement>('.pl-audio-player-playback-count')!;
   const state = { paused: true, ended: false };
@@ -96,6 +97,7 @@ function createPlayer({
     container,
     media,
     controls,
+    placeholder,
     playButton,
     count,
     dispatch,
@@ -200,21 +202,24 @@ describe('pl-audio-player', () => {
     expect(unlimited.container.querySelector('.pl-audio-player-remaining')).toBeNull();
   });
 
-  it('keeps native controls until custom controls initialize successfully', async () => {
+  it('shows a placeholder until restricted controls initialize successfully', async () => {
     const player = createPlayer();
-    expect(player.media.controls).toBe(true);
-    expect(player.media.hidden).toBe(false);
+    expect(player.media.controls).toBe(false);
+    expect(player.media.hidden).toBe(true);
     expect(player.controls.hidden).toBe(true);
+    expect(player.placeholder.hidden).toBe(false);
+    expect(player.placeholder.textContent).toContain('Loading audio player...');
 
     await player.initialize();
 
     expect(player.media.hidden).toBe(true);
     expect(player.media.controls).toBe(false);
     expect(player.controls.hidden).toBe(false);
+    expect(player.placeholder.hidden).toBe(true);
   });
 
   it.each(['configuration', 'setup'])(
-    'restores native controls after failed %s',
+    'keeps playback unavailable after failed %s',
     async (failure) => {
       const player = createPlayer();
       const error = vi.spyOn(player.dom.window.console, 'error').mockImplementation(() => {});
@@ -231,9 +236,13 @@ describe('pl-audio-player', () => {
       await player.initialize();
 
       expect(error).toHaveBeenCalled();
-      expect(player.media.controls).toBe(true);
-      expect(player.media.hidden).toBe(false);
+      expect(player.media.controls).toBe(false);
+      expect(player.media.hidden).toBe(true);
       expect(player.controls.hidden).toBe(true);
+      expect(player.placeholder.hidden).toBe(false);
+      expect(player.placeholder.textContent).toBe(
+        'Audio player failed to load. Reload the page to try again.',
+      );
     },
   );
 
