@@ -354,14 +354,12 @@ export class CourseSandbox extends DurableObject<Env> {
       await this.exec(['mkdir', '-p', COURSE_DATA], AGENT_USER);
       if (config.type === 'github') {
         // EXPERIMENT: the container's btrfs disk takes most of startup to write a large checkout.
-        await this.exec(['mkdir', `${SESSION}/course`], AGENT_USER);
+        // An ext4 image keeps the checkout on disk but writes it as one large file.
         await this.exec([
-          'mount',
-          '-t',
-          'tmpfs',
-          '-o',
-          'size=3g,uid=1000,gid=1000,mode=0755',
-          'tmpfs',
+          'sh',
+          '-c',
+          'mkdir "$1" && truncate -s 10G /var/tmp/course.img && mkfs.ext4 -q -F -m 0 -E lazy_itable_init=1,lazy_journal_init=1 /var/tmp/course.img && mount -o loop,noatime /var/tmp/course.img "$1" && chown 1000:1000 "$1" && rmdir "$1/lost+found"',
+          'sh',
           `${SESSION}/course`,
         ]);
       }
