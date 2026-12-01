@@ -44,7 +44,6 @@ import {
   formatRequest,
   imageType,
   keepUploadReferences,
-  typedText,
   uploadKey,
   uploadPrefix,
 } from './attachments.js';
@@ -63,7 +62,7 @@ import {
 import { getCourseData, listCourseDatasets } from './course-data.js';
 import { buildInstructions, describePageLocation } from './instructions.js';
 import { resolveNavigation } from './navigation.js';
-import { generateTitle, titleSource } from './title.js';
+import { generateTitle } from './title.js';
 
 // PrairieLearn proxies chat sockets through a load balancer that closes connections after 60 s
 // without traffic, including idle chats and long silent turns.
@@ -951,17 +950,19 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (!continuation && !message) throw new Error('Expected a new user message');
     const abandoned = lost && this.record.sandboxId === checkedSandboxId;
     if (abandoned) this.abandonLostSandbox();
-    if (message && !this.record.title && titleSource(earlier) === null) {
-      this.startTitle(titleSource([...earlier, ...sent]));
+    if (message && earlier.length === 0 && !this.record.title) {
+      this.startTitle(sent[0]);
     }
     const startup = this.record.sandboxId === null;
     const source = this.record.config;
     const delivered = continuation && review?.result ? review : null;
     const location =
       message && UserMessageMetadataSchema.safeParse(message.metadata ?? {}).data?.location;
+    // File parts are left out rather than joined as blank lines.
     const messageText = sent
-      .map(typedText)
-      .filter((text) => text.trim())
+      .map((entry) =>
+        entry.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'),
+      )
       .join('\n\n');
     const input: TurnInput = {
       ...(delivered?.result
@@ -1120,8 +1121,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /** Runs alongside sandbox startup, so the title adds no latency to the first turn. */
-  private startTitle(text: string | null) {
-    if (!text) return;
+  private startTitle(message: UIMessage) {
+    const text = message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
+    if (!text.trim()) return;
     void this.keepAliveWhile(async () => {
       const title = await generateTitle({
         apiKey: this.env.OPENAI_API_KEY,

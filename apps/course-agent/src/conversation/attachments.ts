@@ -95,11 +95,6 @@ export function attachmentsOf(message: UIMessage) {
   return message.parts.map(attachmentOf).filter((attachment) => attachment !== null);
 }
 
-/** What staff typed in a message; file parts are left out rather than joined as blank lines. */
-export function typedText(message: UIMessage) {
-  return message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n');
-}
-
 /**
  * The attachments a turn copies into the sandbox: its own message's, plus every earlier one when
  * the turn starts a sandbox, since a new or restored sandbox has none.
