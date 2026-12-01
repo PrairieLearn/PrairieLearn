@@ -2105,11 +2105,11 @@ def _build_formula_editor_tokens(
             variables,
         )
     )
-    tokens += [
-        greek_unicode_transform(token)
+    tokens.extend(
+        decoded
         for token in tokens
-        if greek_unicode_transform(token) != token
-    ]
+        if (decoded := greek_unicode_transform(token)) and decoded != token
+    )
     return [token for token in tokens if len(token) > 1 and token != "**"]
 
 
