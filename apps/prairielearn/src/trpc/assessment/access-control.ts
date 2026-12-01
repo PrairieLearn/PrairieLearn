@@ -324,42 +324,51 @@ const saveAllRules = t.procedure
     const assessmentDir = getAssessmentDir(opts.ctx);
     const assessmentPath = getAssessmentInfoJsonPath(opts.ctx);
 
-    const saveResult = await saveJsonFile<AssessmentJsonInput>({
-      applyChanges: (jsonContents) => {
-        const rulesToSync = prepareRulesForDisk(
-          submittedRules,
-          enrollmentRules,
-          jsonContents.accessControl,
-        );
-        const cleanedRulesToSync = cleanAccessControlRulesForDisk(rulesToSync);
+    const saveResult = await saveJsonFile<AssessmentJsonInput>(
+      {
+        applyChanges: (jsonContents) => {
+          const rulesToSync = prepareRulesForDisk(
+            submittedRules,
+            enrollmentRules,
+            jsonContents.accessControl,
+          );
+          const cleanedRulesToSync = cleanAccessControlRulesForDisk(rulesToSync);
 
-        const { errors: validationErrors } = validateAccessControlRules({
-          rules: cleanedRulesToSync,
-        });
-        if (validationErrors.length > 0) {
-          throw new TRPCError({ code: 'BAD_REQUEST', message: validationErrors[0] });
-        }
+          const { errors: validationErrors } = validateAccessControlRules({
+            rules: cleanedRulesToSync,
+          });
+          if (validationErrors.length > 0) {
+            throw new TRPCError({ code: 'BAD_REQUEST', message: validationErrors[0] });
+          }
 
-        jsonContents.accessControl = cleanedRulesToSync;
-        return jsonContents;
+          jsonContents.accessControl = cleanedRulesToSync;
+          return jsonContents;
+        },
+        jsonPath: assessmentPath,
+        // Scope the hash to just the accessControl section so unrelated file
+        // changes (e.g. zones) don't trigger spurious conflicts.
+        conflictCheck: {
+          origHash,
+          scope: (json) => json.accessControl ?? [],
+        },
+        locals: {
+          authz_data: opts.ctx.authz_data,
+          course: opts.ctx.course,
+          user: opts.ctx.authn_user,
+        },
+        container: {
+          rootPath: assessmentDir,
+          invalidRootPaths: [],
+        },
       },
-      jsonPath: assessmentPath,
-      // Scope the hash to just the accessControl section so unrelated file
-      // changes (e.g. zones) don't trigger spurious conflicts.
-      conflictCheck: {
-        origHash,
-        scope: (json) => json.accessControl ?? [],
+      {
+        assessmentEdit: {
+          assessmentId: opts.ctx.assessment.id,
+          infoPath: assessmentPath,
+          policy: 'access',
+        },
       },
-      locals: {
-        authz_data: opts.ctx.authz_data,
-        course: opts.ctx.course,
-        user: opts.ctx.authn_user,
-      },
-      container: {
-        rootPath: assessmentDir,
-        invalidRootPaths: [],
-      },
-    });
+    );
 
     if (!saveResult.success) {
       if (saveResult.reason === 'conflict') {

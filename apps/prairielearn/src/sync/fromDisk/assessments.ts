@@ -27,6 +27,8 @@ import { type CourseInstanceData } from '../course-db.js';
 import { isDateInFuture } from '../dates.js';
 import * as infofile from '../infofile.js';
 
+import { syncAccessControl } from './accessControl.js';
+
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
 type AssessmentInfoFile = infofile.InfoFile<AssessmentJson>;
@@ -628,6 +630,10 @@ export async function syncAssessmentEdit({
   setId,
   moduleId,
   recover = false,
+  syncAccess = false,
+  migrateAccess = false,
+  syncGroups = false,
+  syncSharing = false,
 }: {
   courseId: string;
   assessmentId: string;
@@ -643,6 +649,10 @@ export async function syncAssessmentEdit({
   setId: string | null;
   moduleId: string | null;
   recover?: boolean;
+  syncAccess?: boolean;
+  migrateAccess?: boolean;
+  syncGroups?: boolean;
+  syncSharing?: boolean;
 }) {
   if (!assessment.data || infofile.hasErrors(assessment)) {
     throw new Error('Cannot sync an invalid assessment');
@@ -664,14 +674,38 @@ export async function syncAssessmentEdit({
       warnings,
     });
   }
-  if (syncStructure) {
+  if (syncSharing) {
+    await sqldb.execute(sql.update_assessment_sharing, {
+      assessment_id: assessmentId,
+      share_source_publicly: assessment.data.shareSourcePublicly,
+    });
+  }
+  if (syncGroups || syncStructure) {
     const params = getParamsForAssessment(assessment, questionIds, displayTimezone);
     if (!params) throw new Error('Cannot sync the structure of an invalid assessment');
-    await sqldb.execute(sql.sync_assessment_structure, {
-      assessment_id: assessmentId,
-      course_id: courseId,
-      params: JSON.stringify(params),
-    });
+    const serialized = JSON.stringify(params);
+    if (syncGroups) {
+      await sqldb.execute(sql.sync_assessment_groups, {
+        assessment_id: assessmentId,
+        course_instance_id: courseInstanceId,
+        params: serialized,
+      });
+    }
+    if (syncStructure) {
+      await sqldb.execute(sql.sync_assessment_structure, {
+        assessment_id: assessmentId,
+        course_id: courseId,
+        params: serialized,
+      });
+    }
+  }
+  if (migrateAccess) {
+    await sqldb.execute(sql.migrate_assessment_access, { assessment_id: assessmentId });
+  }
+  if (syncAccess) {
+    await syncAccessControl(courseInstanceId, displayTimezone, [
+      { assessmentId, rules: assessment.data.accessControl ?? [] },
+    ]);
   }
   if (syncTools) await syncAssessmentTools({ [tid]: assessment }, { [tid]: assessmentId });
   if (syncOrder) {

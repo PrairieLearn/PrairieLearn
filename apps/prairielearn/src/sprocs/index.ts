@@ -35,6 +35,7 @@ export async function init() {
       'sync_questions.sql',
       'sync_assessment_structure.sql',
       'sync_assessment_order.sql',
+      'sync_assessment_groups.sql',
       'sync_assessments.sql',
       'sync_access_control.sql',
       'sync_enrollment_access_control.sql',
