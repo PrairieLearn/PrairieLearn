@@ -550,7 +550,15 @@ const updateAssessment = t.procedure
     const serverJob = await editor.prepareServerJob();
     try {
       await editor.executeWithServerJob(serverJob, {
-        assessmentEdit: { assessmentId: assessment.id, infoPath: infoAssessmentPath },
+        assessmentEdit: {
+          assessmentId: assessment.id,
+          infoPath: infoAssessmentPath,
+          policy:
+            input.share_source_publicly != null &&
+            input.share_source_publicly !== assessment.share_source_publicly
+              ? 'sharing'
+              : undefined,
+        },
       });
     } catch {
       throwAppError<AssessmentSettingsError['UpdateAssessment']>({
