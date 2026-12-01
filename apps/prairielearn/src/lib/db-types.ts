@@ -730,7 +730,6 @@ export type ClientFingerprint = z.infer<typeof ClientFingerprintSchema>;
 export const CourseAgentConversationSchema = z.object({
   agent_conversation_id: z.string(),
   approval_mode: EnumCourseAgentApprovalModeSchema,
-  auto_approve_offered_at: DateFromISOString.nullable(),
   course_id: IdSchema,
   created_at: DateFromISOString,
   id: IdSchema,
@@ -741,6 +740,7 @@ export type CourseAgentConversation = z.infer<typeof CourseAgentConversationSche
 
 export const CourseAgentReviewSchema = z.object({
   agent_review_id: z.string(),
+  auto_approved: z.boolean(),
   course_agent_conversation_id: IdSchema,
   created_at: DateFromISOString,
   decision: EnumCourseAgentReviewDecisionSchema,
