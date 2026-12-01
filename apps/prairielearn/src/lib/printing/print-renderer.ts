@@ -243,7 +243,7 @@ export class PrintRenderer {
           if (
             attempt >= this.cloudflareConnectionRetries ||
             !(error instanceof Error) ||
-            !/Unexpected server response: (?:429|503)\b/i.test(error.message)
+            !/WebSocket error: \S+ (?:429|503)\b/i.test(error.message)
           ) {
             throw error;
           }

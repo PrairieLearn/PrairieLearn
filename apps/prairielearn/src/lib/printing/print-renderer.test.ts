@@ -14,13 +14,15 @@ const options = {
 };
 const output = { label: 'test', produce: async () => '' };
 const cloudflare = { accountId: 'test', apiToken: 'test' };
+const browserEndpoint =
+  'wss://api.cloudflare.com/client/v4/accounts/test/browser-run/devtools/browser';
 
 describe('Cloudflare browser connection retries', () => {
   it('bounds retries for throttling responses', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0);
     const connect = vi
       .spyOn(chromium, 'connectOverCDP')
-      .mockRejectedValue(new Error('WebSocket error: Unexpected server response: 429'));
+      .mockRejectedValue(new Error(`WebSocket error: ${browserEndpoint} 429 Too Many Requests`));
     const renderer = new PrintRenderer({ cloudflare, cloudflareConnectionRetries: 3 });
     try {
       await expect(renderer.render(options, output)).rejects.toThrow('429');
@@ -34,8 +36,10 @@ describe('Cloudflare browser connection retries', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0);
     const connect = vi
       .spyOn(chromium, 'connectOverCDP')
-      .mockRejectedValueOnce(new Error('Unexpected server response: 503'))
-      .mockRejectedValue(new Error('Unexpected server response: 401'));
+      .mockRejectedValueOnce(
+        new Error(`WebSocket error: ${browserEndpoint} 503 Service Unavailable`),
+      )
+      .mockRejectedValue(new Error(`WebSocket error: ${browserEndpoint} 401 Unauthorized`));
     const renderer = new PrintRenderer({ cloudflare, cloudflareConnectionRetries: 3 });
     try {
       await expect(renderer.render(options, output)).rejects.toThrow('401');
@@ -48,7 +52,7 @@ describe('Cloudflare browser connection retries', () => {
   it('preserves printing defaults and respects the remaining render deadline', async () => {
     const connect = vi
       .spyOn(chromium, 'connectOverCDP')
-      .mockRejectedValue(new Error('Unexpected server response: 429'));
+      .mockRejectedValue(new Error(`WebSocket error: ${browserEndpoint} 429 Too Many Requests`));
     for (const overrides of [{}, { cloudflareConnectionRetries: 3, timeoutMs: 100 }]) {
       const renderer = new PrintRenderer({ cloudflare, ...overrides });
       try {
