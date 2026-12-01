@@ -5,8 +5,11 @@ import { selectQuestionByQid } from '../../models/question.js';
 import { expect, test } from './fixtures.js';
 
 async function openPreview(page: Page, courseInstance: { id: string; course_id: string }) {
+  // Not addNumbers: questionSettings.spec.ts edits its title, grading method and
+  // single-variant setting in the worker's course copy. Tests that run after it in
+  // the same worker would find no "Save & Grade" or "New variant" buttons.
   const question = await selectQuestionByQid({
-    qid: 'addNumbers',
+    qid: 'partialCredit2',
     course_id: courseInstance.course_id,
   });
   await page.goto(
@@ -29,7 +32,7 @@ test('the application submits answers with its own credentials', async ({
     page.locator('.question-container').locator('[name="__csrf_token"], [name="__variant_id"]'),
   ).toHaveCount(0);
 
-  const answer = page.locator('input[name="c"]');
+  const answer = page.locator('input[name="s"]');
   await answer.fill('3');
   const graded = page.waitForRequest(isNavigationPost);
   await page.getByRole('button', { name: 'Save & Grade' }).click();
@@ -37,7 +40,7 @@ test('the application submits answers with its own credentials', async ({
   expect(fields.get('__csrf_token')).toBeTruthy();
   expect(fields.get('__variant_id')).toBe(variantId);
   expect(fields.get('__action')).toBe('grade');
-  expect(fields.get('c')).toBe('3');
+  expect(fields.get('s')).toBe('3');
   await expect(page.getByTestId('submission-block')).toHaveCount(1);
   await expect(page.locator('.question-container')).toHaveAttribute('data-variant-id', variantId);
 
@@ -56,7 +59,7 @@ test('the application warns about unsaved answers before navigating to a new var
 }) => {
   await enableFeatureFlag('question-hosting-update');
   const variantId = await openPreview(page, courseInstance);
-  const answer = page.locator('input[name="c"]');
+  const answer = page.locator('input[name="s"]');
   await answer.click();
   await answer.fill('3');
 
