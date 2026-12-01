@@ -287,67 +287,91 @@ function RubricGroup({
   return (
     // Top-level groups get extra space above them, to set them apart.
     <div className={clsx('pb-1', isTopLevel && 'mt-2')} data-testid="rubric-group">
-      <button
-        type="button"
-        // Same text size as item rows, so group and item text line up, and
-        // shaded like group headers in the rubric editor.
-        className="btn w-100 d-flex align-items-start gap-2 text-start px-1 py-1 border-0 rounded bg-body-tertiary"
-        aria-expanded={!collapsed}
-        aria-controls={childrenId}
-        onClick={onToggleCollapsed}
-      >
-        {/* One line tall, so the chevron stays on the name's line when the rule wraps below it. */}
-        <span className="rubric-item-controls d-flex align-items-center flex-shrink-0">
-          <i
-            className={clsx('bi', collapsed ? 'bi-chevron-right' : 'bi-chevron-down')}
-            aria-hidden="true"
-          />
-        </span>
-        <span className="flex-grow-1 d-flex flex-wrap align-items-center column-gap-2">
-          <span
-            className="fw-semibold"
-            data-testid="rubric-group-description"
-            // oxlint-disable-next-line react/no-danger
-            dangerouslySetInnerHTML={{ __html: item.descriptionRendered }}
-          />
-          {rule && (
+      {/* The shaded header holds the name and, below it, the group's guidance,
+          so the tree line starts right under it. */}
+      <div className="rounded bg-body-secondary px-1 py-1">
+        <button
+          type="button"
+          // Same text size as item rows, so group and item text line up.
+          className="btn w-100 d-flex align-items-start gap-2 text-start p-0 border-0"
+          aria-expanded={!collapsed}
+          aria-controls={childrenId}
+          onClick={onToggleCollapsed}
+        >
+          {/* One line tall, so the chevron stays on the name's line when the rule wraps below it. */}
+          <span className="rubric-item-controls d-flex align-items-center flex-shrink-0">
+            <i
+              className={clsx('bi', collapsed ? 'bi-chevron-right' : 'bi-chevron-down')}
+              aria-hidden="true"
+            />
+          </span>
+          <span className="flex-grow-1 d-flex flex-wrap align-items-center column-gap-2">
             <span
-              className={clsx('badge', needsSelection ? 'text-bg-warning' : 'text-bg-light border')}
-              data-testid="rubric-group-rule"
+              className="fw-semibold"
+              data-testid="rubric-group-description"
+              // oxlint-disable-next-line react/no-danger
+              dangerouslySetInnerHTML={{ __html: item.descriptionRendered }}
+            />
+            {rule && (
+              <span
+                // Bootstrap raises badges inside buttons by 1px; `top-0` keeps
+                // this one centered on the group name.
+                className={clsx(
+                  'badge top-0',
+                  needsSelection ? 'text-bg-warning' : 'text-bg-light border',
+                )}
+                data-testid="rubric-group-rule"
+              >
+                {needsSelection && (
+                  <i className="bi bi-exclamation-triangle me-1" aria-hidden="true" />
+                )}
+                {rule}
+              </span>
+            )}
+          </span>
+          {selectedLeaves.length > 0 && (
+            // An outlined pill without brackets, so the group's total isn't
+            // mistaken for an item's own points. The "Total" label is left out
+            // visually so the rule badge fits beside the name in nested groups.
+            <span
+              className="badge top-0 rounded-pill bg-body border text-body-secondary fw-normal text-nowrap"
+              title="Total of the selected items in this group"
+              data-testid="rubric-group-total"
             >
-              {needsSelection && (
-                <i className="bi bi-exclamation-triangle me-1" aria-hidden="true" />
-              )}
-              {rule}
+              {collapsed && `${selectedLeaves.length} selected · `}
+              <span className="visually-hidden">Total </span>
+              <strong className={`text-${selectedPoints >= 0 ? 'success' : 'danger'}`}>
+                {formatSignedPoints(selectedPoints, usePercentage, maxRubricPoints)}
+              </strong>
             </span>
           )}
-        </span>
-        {selectedLeaves.length > 0 && (
-          // A labeled total in a pill, so it isn't mistaken for an item's own points.
-          <span
-            className="badge rounded-pill bg-body border text-body-secondary fw-normal text-nowrap"
-            data-testid="rubric-group-total"
+        </button>
+        {(item.explanationRendered || item.graderNoteRendered) && !collapsed && (
+          // Lines up with the group name, after the chevron.
+          <div
+            className="rubric-group-guidance small text-body-secondary"
+            style={{ paddingLeft: '1.5rem' }}
           >
-            {collapsed ? `${selectedLeaves.length} selected · ` : ''}Total{' '}
-            <strong className={`text-${selectedPoints >= 0 ? 'success' : 'danger'}`}>
-              {formatSignedPoints(selectedPoints, usePercentage, maxRubricPoints)}
-            </strong>
-          </span>
+            {item.explanationRendered && (
+              <div
+                data-testid="rubric-group-explanation"
+                // oxlint-disable-next-line react/no-danger
+                dangerouslySetInnerHTML={{ __html: item.explanationRendered }}
+              />
+            )}
+            {item.graderNoteRendered && (
+              <div className="d-flex gap-1">
+                <span className="fw-semibold flex-shrink-0">Grader note:</span>
+                <div
+                  data-testid="rubric-group-grader-note"
+                  // oxlint-disable-next-line react/no-danger
+                  dangerouslySetInnerHTML={{ __html: item.graderNoteRendered }}
+                />
+              </div>
+            )}
+          </div>
         )}
-      </button>
-      {(item.explanationRendered || item.graderNoteRendered) && !collapsed && (
-        // Lines up with the group name, after the chevron.
-        <div className="small text-muted mb-1" style={{ paddingLeft: 'calc(0.25rem + 1.5rem)' }}>
-          <div
-            // oxlint-disable-next-line react/no-danger
-            dangerouslySetInnerHTML={{ __html: item.explanationRendered }}
-          />
-          <div
-            // oxlint-disable-next-line react/no-danger
-            dangerouslySetInnerHTML={{ __html: item.graderNoteRendered }}
-          />
-        </div>
-      )}
+      </div>
       {/* Collapsed groups stay mounted so their selected checkboxes are still submitted. */}
       <div id={childrenId} className="rubric-tree-children" hidden={collapsed}>
         {node.children.map((child) => renderNode(child, item, childIds))}

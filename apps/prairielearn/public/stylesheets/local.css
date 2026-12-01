@@ -527,19 +527,14 @@ input.form-check-input:disabled {
   background-image: linear-gradient(var(--bs-card-cap-bg), var(--bs-card-cap-bg));
 }
 
-/* A heavier line where a top-level group starts or ends in the rubric editor. */
-.table > tbody > tr.rubric-block-end > * {
-  border-bottom-width: 3px;
-  border-bottom-color: color-mix(in srgb, var(--bs-border-color), var(--bs-body-color) 25%);
-}
-
 /*
- * Group header rows in the rubric editor are shaded at every level. In the
- * first column, the shading starts at the group's own handle, so a nested
- * group's header sits inside its parent's tree line.
+ * Groups in the rubric editor: the header row is tinted with the group's level
+ * color, and a thick line in a darker shade of it closes the group. In the
+ * first column both start at the group's own handle, so a nested group sits
+ * inside its parent's tree line. The row sets the custom properties.
  */
 .table > tbody > tr.rubric-group-header > * {
-  --bs-table-bg: var(--bs-tertiary-bg);
+  --bs-table-bg: var(--rubric-group-tint);
 }
 .table > tbody > tr.rubric-group-header > :first-child {
   background-image: linear-gradient(
@@ -547,6 +542,29 @@ input.form-check-input:disabled {
     var(--bs-body-bg) var(--rubric-group-indent),
     transparent var(--rubric-group-indent)
   );
+}
+.table > tbody > tr.rubric-group-end > * {
+  border-bottom: 3px solid var(--rubric-group-end-color);
+}
+.table > tbody > tr.rubric-group-end > :first-child {
+  border-bottom-color: transparent;
+}
+.table > tbody > tr.rubric-group-end > :first-child::after {
+  content: '';
+  position: absolute;
+  left: var(--rubric-group-end-indent);
+  right: 0;
+  bottom: -3px;
+  height: 3px;
+  background-color: var(--rubric-group-end-color);
+  pointer-events: none;
+  /*
+   * The line sits in the cell's bottom border, which the next row's positioned
+   * cells (its first cell, and the sticky actions cell at z-index 1) would
+   * otherwise paint over at some zoom levels, leaving the line stepped at
+   * their edges.
+   */
+  z-index: 2;
 }
 
 /* The bottom bar's top border closes the table, so the last row doesn't draw a second line. */
