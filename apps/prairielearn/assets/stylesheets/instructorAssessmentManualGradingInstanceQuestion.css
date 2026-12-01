@@ -133,7 +133,8 @@
   height: 1lh;
 }
 
-.rubric-item-key {
+/* Paired with `.pl-kbd` to outrank its display and padding, which load later. */
+.pl-kbd.rubric-item-key {
   display: inline-flex;
   align-items: center;
   justify-content: center;
