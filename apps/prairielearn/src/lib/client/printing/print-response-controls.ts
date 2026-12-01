@@ -564,7 +564,11 @@ export function normalizeResponseControls(source: HTMLElement): void {
     const hasResponseControl = questionBody?.querySelector(
       'input, [data-print-response-line], [data-print-response-area], .printing-choice-list',
     );
-    if (!hasResponseControl) (questionBody ?? question).append(createResponseArea('Response'));
+    if (!hasResponseControl) {
+      const response = createResponseArea('Response');
+      response.classList.add('printing-blank-response');
+      (questionBody ?? question).append(response);
+    }
   }
 }
 
