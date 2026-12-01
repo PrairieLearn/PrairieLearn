@@ -30,6 +30,7 @@ import { mathjaxTypeset } from '../lib/client/mathjax.js';
 import { setRubricEditorOpen } from '../lib/client/rubric-editor.js';
 import type { StaffAssessmentQuestion } from '../lib/client/safe-db-types.js';
 import { isSideNavExpanded, setSideNavExpandedTemporarily } from '../lib/client/side-nav.js';
+import { useStickyTableHead } from '../lib/client/sticky-table-head.js';
 import { verticalBoundaryCollision } from '../lib/client/vertical-boundary-collision.js';
 import type { RubricItem } from '../lib/db-types.js';
 import type { RenderedRubricItem, RubricData } from '../lib/manualGrading.types.js';
@@ -38,6 +39,7 @@ import {
   customKeyBindingErrors,
   normalizeKeyBinding,
 } from '../lib/rubric-key-bindings.js';
+import { describeSelectionRule } from '../pages/instructorAssessmentManualGrading/instanceQuestion/utils/rubricTree.js';
 
 import {
   type EditorTreeRow,
@@ -232,6 +234,8 @@ export function RubricSettings({
   const [groupToDelete, setGroupToDelete] = useState<number | null>(null);
   const [importModalWarning, setImportModalWarning] = useState<string | null>(null);
   const rubricFileRef = useRef<HTMLInputElement>(null);
+  const tableHeadRef = useRef<HTMLTableSectionElement>(null);
+  useStickyTableHead(tableHeadRef);
   const [wasUsingRubric, setWasUsingRubric] = useState<boolean>(Boolean(rubricData?.rubric));
   const [modifiedAt, setModifiedAt] = useState<Date | null>(rubricData?.rubric.modified_at ?? null);
   const [copyPopoverTarget, setCopyPopoverTarget] = useState<HTMLElement | null>(null);
@@ -853,7 +857,7 @@ export function RubricSettings({
       {openedFromGradingPanel ? (
         // No close button: on the grading page the editor closes only by
         // saving or discarding, so it never holds unsaved changes while closed.
-        <div className="card-header rubric-editor-header d-flex flex-wrap align-items-center gap-2">
+        <div className="card-header d-flex flex-wrap align-items-center gap-2">
           <h2>Editing rubric</h2>
           {wholeRubricActions}
         </div>
@@ -1138,7 +1142,7 @@ export function RubricSettings({
                   ' Use the arrow keys to move it, space or enter to drop it, or escape to cancel.'}
               </div>
               <table className="table table-sm rubric-editor-table mb-0" aria-label="Rubric items">
-                <thead>
+                <thead ref={tableHeadRef} className="rubric-editor-table-head">
                   {/* Columns with `width: 1px` shrink to their contents, so the
                       explanation and grader note columns take the extra width. */}
                   <tr className="table-light fw-bold">
@@ -2288,10 +2292,10 @@ function DeleteGroupModal({
   );
 }
 
-type SelectionRulePreset = 'none' | 'up-to-one' | 'exactly-one' | 'at-least-one' | 'custom';
+type SelectionRulePreset = 'none' | 'up-to-one' | 'exactly-one' | 'at-least-one';
 
 const SELECTION_RULE_PRESETS: Record<
-  Exclude<SelectionRulePreset, 'custom'>,
+  SelectionRulePreset,
   { label: string; min_selections: number | null; max_selections: number | null }
 > = {
   none: { label: 'Any number', min_selections: null, max_selections: null },
@@ -2314,29 +2318,26 @@ function SelectionRuleInput({
   const { min_selections, max_selections } = item.rubric_item;
   const matchingPreset = (
     Object.entries(SELECTION_RULE_PRESETS) as [
-      Exclude<SelectionRulePreset, 'custom'>,
-      (typeof SELECTION_RULE_PRESETS)['none'],
+      SelectionRulePreset,
+      (typeof SELECTION_RULE_PRESETS)[SelectionRulePreset],
     ][]
   ).find(
     ([, preset]) =>
       preset.min_selections === min_selections && preset.max_selections === max_selections,
   )?.[0];
-  const [showCustom, setShowCustom] = useState(matchingPreset == null);
-  const value: SelectionRulePreset = showCustom ? 'custom' : (matchingPreset ?? 'custom');
-  const parseLimit = (input: string) => (input.length > 0 ? Number(input) : null);
 
   return (
     <div style={{ minWidth: '9rem' }} title={disabledReason ?? undefined}>
       <select
         className="form-select form-select-sm"
         aria-label="Items that can be selected"
-        value={value}
+        value={matchingPreset ?? 'other'}
         disabled={disabled}
         onChange={(e) => {
-          const selected = e.currentTarget.value as SelectionRulePreset;
-          setShowCustom(selected === 'custom');
-          if (selected !== 'custom') {
-            const { min_selections, max_selections } = SELECTION_RULE_PRESETS[selected];
+          const selected = e.currentTarget.value;
+          if (selected in SELECTION_RULE_PRESETS) {
+            const { min_selections, max_selections } =
+              SELECTION_RULE_PRESETS[selected as SelectionRulePreset];
             updateRubricItem({ min_selections, max_selections });
           }
         }}
@@ -2346,38 +2347,16 @@ function SelectionRuleInput({
             {preset.label}
           </option>
         ))}
-        <option value="custom">Custom</option>
+        {/* Rubrics saved or imported with another rule keep it until it's changed. */}
+        {matchingPreset == null && (
+          <option value="other">
+            {describeSelectionRule({
+              minSelections: min_selections,
+              maxSelections: max_selections,
+            })}
+          </option>
+        )}
       </select>
-      {value === 'custom' && (
-        <div className="d-flex gap-1 mt-1">
-          <input
-            type="number"
-            className="form-control form-control-sm"
-            min={0}
-            step={1}
-            placeholder="Min"
-            aria-label="Minimum selections"
-            value={min_selections ?? ''}
-            disabled={disabled}
-            onInput={({ currentTarget }) =>
-              updateRubricItem({ min_selections: parseLimit(currentTarget.value) })
-            }
-          />
-          <input
-            type="number"
-            className="form-control form-control-sm"
-            min={1}
-            step={1}
-            placeholder="Max"
-            aria-label="Maximum selections"
-            value={max_selections ?? ''}
-            disabled={disabled}
-            onInput={({ currentTarget }) =>
-              updateRubricItem({ max_selections: parseLimit(currentTarget.value) })
-            }
-          />
-        </div>
-      )}
     </div>
   );
 }
