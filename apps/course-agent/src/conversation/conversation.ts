@@ -59,7 +59,7 @@ import {
   messageTag,
   missedTurns,
   nextUserMessage,
-  resultMarker,
+  reviewResultMarker,
   summarizeReview,
   turnMarker,
 } from './catch-up.js';
@@ -1134,7 +1134,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           this.settleReview(delivered.id);
         }
         if (carried?.result) {
-          native.emit(resultMarker(carried.id, summarizeReview(carried.result)));
+          native.emit(reviewResultMarker(carried.id, summarizeReview(carried.result)));
           this.settleReview(carried.id);
         }
       },

@@ -7,7 +7,6 @@ import {
   historyBefore,
   missedTurns,
   nextUserMessage,
-  resultMarker,
 } from './catch-up.js';
 
 // Deliveries are continuations, so both reviews' turns append to the same assistant message.
@@ -239,7 +238,11 @@ it('describes a result that went with a message before it in catch-up', () => {
       id: 'a1',
       role: 'assistant',
       parts: [
-        resultMarker('r1', 'The changes were saved.'),
+        {
+          type: 'data-review-result',
+          id: 'review-result:r1',
+          data: { reviewId: 'r1', summary: 'The changes were saved.' },
+        },
         { type: 'text', text: 'Yes, they were saved.' },
       ],
     },

@@ -148,8 +148,12 @@ export function turnMarker(tag: string, summary: string): UIMessageChunk {
 }
 
 /** Marks, in chat history, that the turn's user message carried a review's result. */
-export function resultMarker(reviewId: string, summary: string): UIMessageChunk {
-  return { type: 'data-result', id: `result:${reviewId}`, data: { reviewId, summary } };
+export function reviewResultMarker(reviewId: string, summary: string): UIMessageChunk {
+  return {
+    type: 'data-review-result',
+    id: `review-result:${reviewId}`,
+    data: { reviewId, summary },
+  };
 }
 
 /** Marks, in chat history, that the turn's user message denied a pending review. */
@@ -245,7 +249,7 @@ function splitTurns(history: UIMessage[]) {
         turns.push({ tag, entries: [`PrairieLearn: ${summary}`] });
         continue;
       }
-      if (part.type === 'data-result') {
+      if (part.type === 'data-review-result') {
         // Like a denial marker, it describes the user message before it.
         const { summary } = part.data as { summary: string };
         turns.at(-1)?.entries.unshift(`PrairieLearn: ${summary}`);
