@@ -126,17 +126,7 @@ Seeking is allowed by default for unlimited playback and disabled when `max-play
 
 When seeking is enabled, circular-arrow buttons on either side of Play move backward or forward five seconds, stopping at the recording's beginning or end. These buttons preserve the current playing or paused state and do not use another play within an active session. When seeking is disabled, the buttons are hidden and the progress bar has no draggable handle.
 
-Limited players include a test-sound button that plays three tones at increasing volume without using a play. This lets students check their audio before starting the recording. During the test, an ear icon and three progressively larger dots temporarily replace the seek bar without changing the player's layout. Each dot lights while its tone plays, and all dots dim between tones. The indicators also remain visible with all dots dim for 300 ms before the first tone and after the last tone. The test button turns blue and stays disabled until the tones finish. The button is hidden if the browser cannot play the test sound. Starting or resuming a limited recording is disabled while the player is muted or at zero volume. Unmute or increase the volume to enable playback.
-
-Limited players always show the number of plays remaining. The count decreases when a session starts. A student can finish or resume the final session even when the count reaches zero. After that session ends, further playback is disabled.
-
-Playback counts are saved in browser storage for each variant and player and included when the student saves or submits the question. On initialization, the greater of the stored and submitted counts is restored. Reloading or reopening the same variant retains its count; a new variant has a separate count. Playback position and the active session are not restored, so starting audio after a reload uses another play. If browser storage is unavailable, counts still travel with submissions, but unsaved progress may be lost on reload.
-
-While a limited session is active, the player marks the question form as changed so that leaving the page triggers the unsaved-changes warning. When the audio ends, the player clears its contribution to that warning.
-
-Starting one player pauses other active players on the page, including in manual grading. If another player disallows pausing, the new playback is blocked without using a play.
-
-Muting and zero volume are always allowed. Volume, including zero, is remembered across players on the same site and later page loads. Muting an individual player is not remembered or shared. System volume and browser-tab muting are outside the player's controls.
+Limited players include a test-sound button that plays three tones at increasing volume without using a play. This lets students check their audio before starting the recording. Limited players always show the number of plays remaining.
 
 !!! note
 

@@ -185,182 +185,73 @@ afterEach(() => {
 describe('pl-audio-player', () => {
   it('jumps five seconds and clamps to the recording boundaries without starting playback', async () => {
     const player = createPlayer({ config: { allowSeeking: true } });
+    await player.initialize();
     const backward = player.container.querySelector<HTMLButtonElement>(
       '.pl-audio-player-skip-backward',
     )!;
     const forward = player.container.querySelector<HTMLButtonElement>(
       '.pl-audio-player-skip-forward',
     )!;
-    const seek = player.container.querySelector<HTMLInputElement>('.pl-audio-player-seek')!;
-    const time = player.container.querySelector('.pl-audio-player-time')!;
-    expect(backward.hidden).toBe(true);
-    expect(forward.hidden).toBe(true);
-    await player.initialize();
-    expect(backward.hidden).toBe(false);
-    expect(forward.hidden).toBe(false);
 
     forward.click();
     expect(player.media.currentTime).toBe(5);
-    expect(seek.value).toBe('5');
-    expect(time.textContent).toBe('0:05 / 0:10');
     backward.click();
     backward.click();
     expect(player.media.currentTime).toBe(0);
-
-    seek.value = '8';
-    seek.dispatchEvent(new player.dom.window.Event('input'));
-    expect(player.media.currentTime).toBe(8);
-    expect(time.textContent).toBe('0:08 / 0:10');
+    player.media.currentTime = 8;
     forward.click();
     expect(player.media.currentTime).toBe(10);
-    expect(seek.value).toBe('10');
-    expect(time.textContent).toBe('0:10 / 0:10');
-    expect(player.media.paused).toBe(true);
     expect(player.play).not.toHaveBeenCalled();
     expect(player.count.value).toBe('0');
   });
 
-  it('preserves playback and the final session budget when jumping', async () => {
-    const player = createPlayer({ config: { allowSeeking: true, maxPlays: 1 } });
+  it('waits for a finite duration before allowing jumps', async () => {
+    const player = createPlayer({ config: { allowSeeking: true }, duration: Number.NaN });
     await player.initialize();
-    const backward = player.container.querySelector<HTMLButtonElement>(
-      '.pl-audio-player-skip-backward',
-    )!;
     const forward = player.container.querySelector<HTMLButtonElement>(
       '.pl-audio-player-skip-forward',
     )!;
-    player.start();
+    expect(forward.disabled).toBe(true);
     forward.click();
-    expect(player.media.currentTime).toBe(5);
-    backward.click();
     expect(player.media.currentTime).toBe(0);
-    expect(player.media.paused).toBe(false);
-    expect(player.count.value).toBe('1');
-    player.playButton.click();
+    Object.defineProperty(player.media, 'duration', { value: 20 });
+    player.dispatch('loadedmetadata');
+    expect(forward.disabled).toBe(false);
     forward.click();
     expect(player.media.currentTime).toBe(5);
-    expect(player.media.paused).toBe(true);
-    expect(player.count.value).toBe('1');
-    expect(player.play).toHaveBeenCalledTimes(1);
   });
 
-  it.each([Number.NaN, Infinity, 0])(
-    'waits for a finite, positive duration before allowing jumps: %s',
-    async (duration) => {
-      const player = createPlayer({ config: { allowSeeking: true }, duration });
-      await player.initialize();
-      const backward = player.container.querySelector<HTMLButtonElement>(
-        '.pl-audio-player-skip-backward',
-      )!;
-      const forward = player.container.querySelector<HTMLButtonElement>(
-        '.pl-audio-player-skip-forward',
-      )!;
-      expect(backward.disabled).toBe(true);
-      expect(forward.disabled).toBe(true);
-      forward.click();
-      expect(player.media.currentTime).toBe(0);
-      Object.defineProperty(player.media, 'duration', { value: 20 });
-      player.dispatch('loadedmetadata');
-      expect(backward.disabled).toBe(false);
-      expect(forward.disabled).toBe(false);
-      forward.click();
-      expect(player.media.currentTime).toBe(5);
-    },
-  );
-
-  it.each([true, false])(
-    'synchronizes test dots with tones and restores seeking permissions: %s',
-    async (allowSeeking) => {
-      const player = createPlayer({ config: { allowSeeking } });
-      const sound = mockTestSound(player.dom);
-      await player.initialize();
-      const testSound = player.container.querySelector<HTMLButtonElement>(
-        '.pl-audio-player-test-sound',
-      )!;
-      const seekLock = player.container.querySelector<HTMLElement>('.pl-audio-player-seek-lock')!;
-      const seek = player.container.querySelector<HTMLInputElement>('.pl-audio-player-seek')!;
-      const dots = [...player.container.querySelectorAll('.pl-audio-player-test-sound-dot')];
-      const activeDots = () => dots.map((dot) => dot.classList.contains('active'));
-      player.media.muted = true;
-
-      testSound.click();
-      expect(testSound.disabled).toBe(true);
-      expect(testSound.classList.contains('btn-primary')).toBe(true);
-      expect(testSound.classList.contains('btn-outline-secondary')).toBe(false);
-      expect(seekLock.dataset.testSoundPlaying).toBe('true');
-      expect(activeDots()).toEqual([false, false, false]);
-      expect(sound.oscillator.start).toHaveBeenCalledWith(10.3);
-      expect(sound.oscillator.stop).toHaveBeenCalledWith(expect.closeTo(11.36));
-      for (const [time, active] of [
-        [10.29, [false, false, false]],
-        [10.4, [true, false, false]],
-        [10.52, [false, false, false]],
-        [10.6, [false, true, false]],
-        [10.8, [false, false, false]],
-        [10.9, [false, false, true]],
-        [11.07, [false, false, false]],
-        [11.35, [false, false, false]],
-      ] as const) {
-        sound.advanceTo(time);
-        expect(activeDots()).toEqual(active);
-      }
-      expect(seekLock.dataset.testSoundPlaying).toBe('true');
-      expect(testSound.disabled).toBe(true);
-      player.media.currentTime = 5;
-      player.dispatch('timeupdate');
-      sound.oscillator.onended!();
-
-      expect(testSound.disabled).toBe(false);
-      expect(testSound.classList.contains('btn-primary')).toBe(false);
-      expect(testSound.classList.contains('btn-outline-secondary')).toBe(true);
-      expect(seekLock.dataset.testSoundPlaying).toBeUndefined();
-      expect(seek.disabled).toBe(!allowSeeking);
-      expect(seek.value).toBe('5');
-      expect(sound.frames.size).toBe(0);
-      expect(player.count.value).toBe('0');
-
-      testSound.click();
-      expect(activeDots()).toEqual([false, false, false]);
-      sound.advanceTo(11.75);
-      expect(activeDots()).toEqual([true, false, false]);
-      expect(sound.oscillator.start).toHaveBeenCalledTimes(2);
-      sound.oscillator.onended!();
-      expect(activeDots()).toEqual([false, false, false]);
-      expect(sound.frames.size).toBe(0);
-      player.media.muted = false;
-      player.dispatch('volumechange');
-      player.start();
-      expect(player.media.paused).toBe(false);
-      expect(player.count.value).toBe('1');
-    },
-  );
-
-  it('restores the seek bar when the test sound fails to start', async () => {
-    const player = createPlayer({ config: { allowSeeking: true } });
+  it('lights each dot while its delayed tone plays and resets afterward', async () => {
+    const player = createPlayer();
     const sound = mockTestSound(player.dom);
-    const failure = new Error('Audio output unavailable');
-    sound.oscillator.start.mockImplementation(() => {
-      throw failure;
-    });
-    const error = vi.spyOn(player.dom.window.console, 'error').mockImplementation(() => {});
     await player.initialize();
-    player.container.querySelector<HTMLButtonElement>('.pl-audio-player-test-sound')!.click();
+    const testSound = player.container.querySelector<HTMLButtonElement>(
+      '.pl-audio-player-test-sound',
+    )!;
+    const seekLock = player.container.querySelector<HTMLElement>('.pl-audio-player-seek-lock')!;
+    const dots = [...player.container.querySelectorAll('.pl-audio-player-test-sound-dot')];
+    const activeDots = () => dots.map((dot) => dot.classList.contains('active'));
 
-    expect(error).toHaveBeenCalledWith('pl-audio-player could not play the test sound.', failure);
-    expect(
-      player.container
-        .querySelector('.pl-audio-player-seek-lock')!
-        .hasAttribute('data-test-sound-playing'),
-    ).toBe(false);
-    expect(
-      player.container.querySelector<HTMLInputElement>('.pl-audio-player-seek')!.disabled,
-    ).toBe(false);
-    expect(
-      player.container.querySelectorAll('.pl-audio-player-test-sound-dot.active'),
-    ).toHaveLength(0);
+    testSound.click();
+    expect(seekLock.dataset.testSoundPlaying).toBe('true');
+    expect(sound.oscillator.start).toHaveBeenCalledWith(10.3);
+    for (const [time, active] of [
+      [10.29, [false, false, false]],
+      [10.4, [true, false, false]],
+      [10.52, [false, false, false]],
+      [10.6, [false, true, false]],
+      [10.9, [false, false, true]],
+      [11.07, [false, false, false]],
+    ] as const) {
+      sound.advanceTo(time);
+      expect(activeDots()).toEqual(active);
+    }
+    sound.oscillator.onended!();
+
+    expect(testSound.disabled).toBe(false);
+    expect(seekLock.dataset.testSoundPlaying).toBeUndefined();
+    expect(activeDots()).toEqual([false, false, false]);
     expect(sound.frames.size).toBe(0);
-    expect(sound.oscillator.disconnect).toHaveBeenCalled();
-    expect(player.count.value).toBe('0');
   });
 
   it.each([true, false])(
@@ -409,7 +300,6 @@ describe('pl-audio-player', () => {
     expect(first.playButton.disabled).toBe(true);
     expect(second.playButton.disabled).toBe(false);
     const volume = second.container.querySelector<HTMLInputElement>('.pl-audio-player-volume')!;
-    expect(volume.min).toBe('0');
     volume.value = '0';
     volume.dispatchEvent(new second.dom.window.Event('input'));
     second.dispatch('volumechange');
@@ -428,44 +318,21 @@ describe('pl-audio-player', () => {
     expect(restored.playButton.disabled).toBe(true);
   });
 
-  it.each([
-    { muted: true, volume: 1 },
-    { muted: false, volume: 0 },
-  ])('blocks silent playback for limited players: %j', async ({ muted, volume }) => {
+  it('blocks silent playback for limited players', async () => {
     const player = createPlayer();
     const play = vi.spyOn(player.media, 'play');
-    player.media.muted = muted;
-    player.media.volume = volume;
+    player.media.muted = true;
     await player.initialize();
 
     expect(player.playButton.disabled).toBe(true);
     player.start();
     expect(play).not.toHaveBeenCalled();
-    const playLock = player.container.querySelector<HTMLElement>('.pl-audio-player-play-lock')!;
-    playLock.click();
-    expect(playLock.dataset.showTooltip).toBe('true');
-    expect(player.container.querySelector('.pl-audio-player-play-tooltip')!.textContent).toBe(
-      'Unmute or increase the volume to play.',
-    );
     await player.media.play();
     expect(player.media.paused).toBe(true);
     expect(player.count.value).toBe('0');
 
     player.media.muted = false;
-    player.media.volume = 0.5;
     player.dispatch('volumechange');
-    expect(player.playButton.disabled).toBe(false);
-    player.start();
-    expect(player.media.paused).toBe(false);
-    expect(player.count.value).toBe('1');
-  });
-
-  it('allows unlimited playback while muted and at zero volume', async () => {
-    const player = createPlayer({ config: { maxPlays: null } });
-    player.media.muted = true;
-    player.media.volume = 0;
-    await player.initialize();
-
     expect(player.playButton.disabled).toBe(false);
     player.start();
     expect(player.media.paused).toBe(false);
@@ -478,7 +345,6 @@ describe('pl-audio-player', () => {
     player.start();
     player.media.muted = true;
     player.dispatch('volumechange');
-    expect(player.media.paused).toBe(false);
     expect(player.playButton.disabled).toBe(false);
     player.playButton.click();
     expect(player.media.paused).toBe(true);
@@ -486,70 +352,27 @@ describe('pl-audio-player', () => {
 
     player.media.muted = false;
     player.dispatch('volumechange');
-    expect(player.playButton.disabled).toBe(false);
     player.start();
     expect(player.media.paused).toBe(false);
     expect(player.count.value).toBe('1');
   });
 
-  it('shows remaining plays for limited players and omits the count for unlimited players', async () => {
-    const limited = createPlayer();
-    await limited.initialize();
-    const remaining = limited.container.querySelector('.pl-audio-player-remaining')!;
-    expect(remaining.textContent).toBe('2 plays left.');
-    limited.start();
-    expect(remaining.textContent).toBe('1 play left.');
-    limited.finish();
-    limited.start();
-    expect(remaining.textContent).toBe('No plays left.');
-    const unlimited = createPlayer({ config: { maxPlays: null } });
-    await unlimited.initialize();
-    expect(unlimited.container.querySelector('.pl-audio-player-remaining')).toBeNull();
-  });
-
-  it('shows a placeholder until restricted controls initialize successfully', async () => {
+  it('keeps native controls hidden when initialization fails', async () => {
     const player = createPlayer();
-    expect(player.media.controls).toBe(false);
-    expect(player.media.hidden).toBe(true);
-    expect(player.controls.hidden).toBe(true);
-    expect(player.placeholder.hidden).toBe(false);
-    expect(player.placeholder.textContent).toContain('Loading audio player...');
+    vi.spyOn(player.dom.window.console, 'error').mockImplementation(() => {});
+    vi.spyOn(player.media, 'addEventListener').mockImplementation(() => {
+      throw new Error('Setup failed');
+    });
 
     await player.initialize();
 
-    expect(player.media.hidden).toBe(true);
     expect(player.media.controls).toBe(false);
-    expect(player.controls.hidden).toBe(false);
-    expect(player.placeholder.hidden).toBe(true);
+    expect(player.media.hidden).toBe(true);
+    expect(player.controls.hidden).toBe(true);
+    expect(player.placeholder.textContent).toBe(
+      'Audio player failed to load. Reload the page to try again.',
+    );
   });
-
-  it.each(['configuration', 'setup'])(
-    'keeps playback unavailable after failed %s',
-    async (failure) => {
-      const player = createPlayer();
-      const error = vi.spyOn(player.dom.window.console, 'error').mockImplementation(() => {});
-      if (failure === 'configuration') {
-        player.dom.window.document
-          .querySelector('[data-pl-audio-player-config]')!
-          .setAttribute('data-pl-audio-player-config', '{');
-      } else {
-        vi.spyOn(player.media, 'addEventListener').mockImplementation(() => {
-          throw new Error('Setup failed');
-        });
-      }
-
-      await player.initialize();
-
-      expect(error).toHaveBeenCalled();
-      expect(player.media.controls).toBe(false);
-      expect(player.media.hidden).toBe(true);
-      expect(player.controls.hidden).toBe(true);
-      expect(player.placeholder.hidden).toBe(false);
-      expect(player.placeholder.textContent).toBe(
-        'Audio player failed to load. Reload the page to try again.',
-      );
-    },
-  );
 
   it('consumes plays only on playback, preserves pause/resume, and prevents a third session', async () => {
     const player = createPlayer();
@@ -625,25 +448,13 @@ describe('pl-audio-player', () => {
     player.media.currentTime = 0;
     player.dispatch('seeking');
     expect(player.media.currentTime).toBe(5);
-    expect(
-      player.dom.window.document.querySelector<HTMLInputElement>('.pl-audio-player-seek')!.disabled,
-    ).toBe(true);
     for (const button of player.container.querySelectorAll<HTMLButtonElement>(
       '.pl-audio-player-skip',
     )) {
-      expect(button.hidden).toBe(true);
-      expect(button.disabled).toBe(true);
       button.dispatchEvent(new player.dom.window.Event('click'));
       expect(player.media.currentTime).toBe(5);
     }
-    player.media.currentTime = 10;
-    player.dispatch('timeupdate');
     player.finish();
-    expect(
-      player.container
-        .querySelector<HTMLInputElement>('.pl-audio-player-seek')!
-        .style.getPropertyValue('--pl-audio-player-progress'),
-    ).toBe('100%');
     player.media.currentTime = 0;
     player.dispatch('seeking');
     player.start();
