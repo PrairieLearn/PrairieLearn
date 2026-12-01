@@ -188,6 +188,7 @@ SELECT
 -- BLOCK update_assessment_settings
 UPDATE assessments AS a
 SET
+  type = ($settings::jsonb ->> 'type')::enum_assessment_type,
   title = $settings::jsonb ->> 'title',
   number = $settings::jsonb ->> 'number',
   text = $settings::jsonb ->> 'text',
