@@ -2,6 +2,7 @@
   'use strict';
 
   const PLAYBACK_CONFLICT_MESSAGE = 'Another audio player is playing and cannot be interrupted.';
+  const MUTED_PLAYBACK_MESSAGE = 'Unmute or increase the volume to play.';
   const VOLUME_STORAGE_KEY = 'pl-audio-player:volume:v1';
   const TEST_TONE_LEVELS = [0.08, 0.16, 0.32];
   const TEST_TONE_DURATION = 0.2;
@@ -272,6 +273,7 @@
       }
       this.lastAppliedVolume = volume;
       this.lastAppliedMuted = this.media.muted;
+      this.#renderState();
     }
 
     pauseForAnotherPlayer() {
@@ -345,13 +347,19 @@
     #renderControls(inactiveAndExhausted) {
       const isPlaying = this.media.paused === false && !this.media.ended;
       const playLabel = isPlaying ? 'Pause' : 'Play';
-      const playLocked = inactiveAndExhausted || (isPlaying && !this.config.allowPause);
+      const mutedPlayback = !isPlaying && this.#playbackBlockedByMute();
+      const playLocked =
+        inactiveAndExhausted || mutedPlayback || (isPlaying && !this.config.allowPause);
       const finalUnpausableAttempt =
         !isPlaying &&
         !inactiveAndExhausted &&
         !this.config.allowPause &&
         this.budget.remaining === 1;
-      const playMessage = inactiveAndExhausted ? 'No plays left.' : 'Pausing disabled.';
+      const playMessage = inactiveAndExhausted
+        ? 'No plays left.'
+        : mutedPlayback
+          ? MUTED_PLAYBACK_MESSAGE
+          : 'Pausing disabled.';
       this.$playButton
         .attr('data-icon', this.loading ? 'loading' : isPlaying ? 'pause' : 'play')
         .attr('aria-label', playLabel)
@@ -407,6 +415,10 @@
       this.$playbackWarning.text(finalUnpausableAttempt ? 'Final play; pausing disabled.' : '');
     }
 
+    #playbackBlockedByMute() {
+      return this.budget.maxPlays !== null && (this.media.muted || this.media.volume === 0);
+    }
+
     #togglePlayback() {
       if (!this.media.paused && !this.media.ended) {
         if (!this.config.allowPause) {
@@ -417,7 +429,7 @@
         return;
       }
 
-      if (this.budget.exhausted && !this.budget.sessionActive) {
+      if ((this.budget.exhausted && !this.budget.sessionActive) || this.#playbackBlockedByMute()) {
         this.#showLockout(this.$playLock);
         return;
       }
@@ -566,6 +578,10 @@
       this.#syncPersistedPlays();
       if (!this.budget.sessionActive && this.budget.exhausted) {
         this.#denyPlayback();
+        return;
+      }
+      if (this.#playbackBlockedByMute()) {
+        this.#denyPlayback(MUTED_PLAYBACK_MESSAGE);
         return;
       }
       if (!playbackCoordinator.requestPlayback(this)) {

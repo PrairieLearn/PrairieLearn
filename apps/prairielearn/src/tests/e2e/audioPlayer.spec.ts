@@ -147,6 +147,28 @@ test('keeps audio tests stable and preserves the playback budget through reloads
     const play = controls.getByRole('button', { name: 'Play', exact: true });
     await expect(page.getByText('2 plays left.', { exact: true })).toBeVisible();
     await expect(controls.getByRole('slider', { name: 'Seek', exact: true })).toBeDisabled();
+    await controls.getByRole('button', { name: 'Mute', exact: true }).click();
+    await expect(play).toBeDisabled();
+    await controls
+      .getByRole('group', { name: 'Play. Unmute or increase the volume to play.', exact: true })
+      .press('Enter');
+    await expect(
+      controls.getByRole('tooltip', {
+        name: 'Unmute or increase the volume to play.',
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(page.getByText('2 plays left.', { exact: true })).toBeVisible();
+    await controls.getByRole('button', { name: 'Unmute', exact: true }).click();
+    await expect(play).toBeEnabled();
+    const volume = controls.getByRole('slider', { name: 'Volume', exact: true });
+    await volume.fill('0');
+    await expect(play).toBeDisabled();
+    await page.reload();
+    await expect(play).toBeDisabled();
+    await expect(volume).toHaveValue('0');
+    await volume.fill('0.5');
+    await expect(play).toBeEnabled();
     await play.click();
     await expect(page.getByText('1 play left.', { exact: true })).toBeVisible();
     await expect(play).toBeVisible();

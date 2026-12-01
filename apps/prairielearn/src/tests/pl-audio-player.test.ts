@@ -303,16 +303,22 @@ describe('pl-audio-player', () => {
     await first.initialize();
     expect(first.media.volume).toBe(0);
     expect(second.media.volume).toBe(0);
+    expect(first.playButton.disabled).toBe(true);
+    expect(second.playButton.disabled).toBe(true);
     const mute = first.container.querySelector<HTMLButtonElement>('.pl-audio-player-mute')!;
     mute.click();
     first.dispatch('volumechange');
     expect(first.media.volume).toBe(0.4);
     expect(first.media.muted).toBe(false);
     expect(second.media.volume).toBe(0.4);
+    expect(first.playButton.disabled).toBe(false);
+    expect(second.playButton.disabled).toBe(false);
     mute.click();
     first.dispatch('volumechange');
     expect(first.media.muted).toBe(true);
     expect(second.media.muted).toBe(false);
+    expect(first.playButton.disabled).toBe(true);
+    expect(second.playButton.disabled).toBe(false);
     const volume = second.container.querySelector<HTMLInputElement>('.pl-audio-player-volume')!;
     expect(volume.min).toBe('0');
     volume.value = '0';
@@ -320,6 +326,8 @@ describe('pl-audio-player', () => {
     second.dispatch('volumechange');
     expect(second.media.volume).toBe(0);
     expect(first.media.volume).toBe(0);
+    expect(first.playButton.disabled).toBe(true);
+    expect(second.playButton.disabled).toBe(true);
     expect(JSON.parse(storage['pl-audio-player:volume:v1'])).toEqual({
       volume: 0,
       lastAudibleVolume: 0.4,
@@ -328,6 +336,71 @@ describe('pl-audio-player', () => {
     await restored.initialize();
     expect(restored.media.volume).toBe(0);
     expect(restored.media.muted).toBe(false);
+    expect(restored.playButton.disabled).toBe(true);
+  });
+
+  it.each([
+    { muted: true, volume: 1 },
+    { muted: false, volume: 0 },
+  ])('blocks silent playback for limited players: %j', async ({ muted, volume }) => {
+    const player = createPlayer();
+    const play = vi.spyOn(player.media, 'play');
+    player.media.muted = muted;
+    player.media.volume = volume;
+    await player.initialize();
+
+    expect(player.playButton.disabled).toBe(true);
+    player.start();
+    expect(play).not.toHaveBeenCalled();
+    const playLock = player.container.querySelector<HTMLElement>('.pl-audio-player-play-lock')!;
+    playLock.click();
+    expect(playLock.dataset.showTooltip).toBe('true');
+    expect(player.container.querySelector('.pl-audio-player-play-tooltip')!.textContent).toBe(
+      'Unmute or increase the volume to play.',
+    );
+    await player.media.play();
+    expect(player.media.paused).toBe(true);
+    expect(player.count.value).toBe('0');
+
+    player.media.muted = false;
+    player.media.volume = 0.5;
+    player.dispatch('volumechange');
+    expect(player.playButton.disabled).toBe(false);
+    player.start();
+    expect(player.media.paused).toBe(false);
+    expect(player.count.value).toBe('1');
+  });
+
+  it('allows unlimited playback while muted and at zero volume', async () => {
+    const player = createPlayer({ config: { maxPlays: null } });
+    player.media.muted = true;
+    player.media.volume = 0;
+    await player.initialize();
+
+    expect(player.playButton.disabled).toBe(false);
+    player.start();
+    expect(player.media.paused).toBe(false);
+    expect(player.count.value).toBe('1');
+  });
+
+  it('allows pausing while muted and requires audible volume to resume the final session', async () => {
+    const player = createPlayer({ config: { maxPlays: 1 } });
+    await player.initialize();
+    player.start();
+    player.media.muted = true;
+    player.dispatch('volumechange');
+    expect(player.media.paused).toBe(false);
+    expect(player.playButton.disabled).toBe(false);
+    player.playButton.click();
+    expect(player.media.paused).toBe(true);
+    expect(player.playButton.disabled).toBe(true);
+
+    player.media.muted = false;
+    player.dispatch('volumechange');
+    expect(player.playButton.disabled).toBe(false);
+    player.start();
+    expect(player.media.paused).toBe(false);
+    expect(player.count.value).toBe('1');
   });
 
   it('shows remaining plays for limited players and omits the count for unlimited players', async () => {
