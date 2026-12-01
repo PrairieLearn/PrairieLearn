@@ -6,17 +6,17 @@ from prairielearn.sympy_utils import ...
 """
 
 import ast
-import copy
 import html
-import operator
 import re
 import string
+import unicodedata
 from collections import deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
-from functools import wraps
-from tokenize import NAME, NUMBER, OP, TokenError
+from functools import lru_cache, wraps
+from io import StringIO
+from tokenize import NAME, NUMBER, OP, TokenError, generate_tokens
 from types import CodeType
 from types import MappingProxyType as FrozenDict
 from typing import (
@@ -34,14 +34,76 @@ from sympy.parsing import sympy_parser
 from sympy.parsing.sympy_parser import DICT, TOKEN, TRANS
 from sympy.printing.str import StrPrinter
 
+from prairielearn.internal import sympy_constants as const
 from prairielearn.misc_utils import full_unidecode
 
-STANDARD_OPERATORS = ("( )", "+", "-", "*", "/", "^", "**", "!")
-SET_NOTATION_OPERATORS = ("U", "&", "{ }", "[ , ]", "( , ]", "[ , )", "( , )")
+__all__ = [
+    "SET_NOTATION_OPERATORS",
+    "STANDARD_OPERATORS",
+    "SYMPY_PARSE_ERROR_WITHOUT_LOCATION",
+    "ASTSympyType",
+    "ASTWhiteListT",
+    "AssumptionsDictT",
+    "BaseSympyError",
+    "CheckAST",
+    "FunctionNameWithoutArgumentsError",
+    "HasArgumentTypeError",
+    "HasCommentError",
+    "HasComplexError",
+    "HasConflictingFunctionError",
+    "HasConflictingVariableError",
+    "HasEscapeError",
+    "HasFloatError",
+    "HasFunctionArityError",
+    "HasInvalidAssumptionError",
+    "HasInvalidExpressionError",
+    "HasInvalidFunctionError",
+    "HasInvalidSymbolError",
+    "HasInvalidVariableError",
+    "HasParseError",
+    "HasSetNotationError",
+    "LocalsForEval",
+    "SymbolicSubmissionParseResult",
+    "SymbolicSubmissionParseSuccess",
+    "SympyFunctionMapT",
+    "SympyJson",
+    "SympyMapT",
+    "SympyParseFailure",
+    "SympyParseResult",
+    "SympyParseSuccess",
+    "ast_check_str",
+    "convert_string_to_sympy",
+    "convert_string_to_sympy_with_source",
+    "evaluate",
+    "evaluate_with_source",
+    "find_symbol_offset",
+    "get_builtin_callable_functions",
+    "get_builtin_constants",
+    "get_builtin_functions",
+    "get_items_list",
+    "greek_unicode_transform",
+    "is_sympy_json",
+    "json_to_sympy",
+    "point_to_error",
+    "sympy_check",
+    "sympy_to_json",
+    "try_parse_string_as_sympy",
+    "try_parse_symbolic_submission",
+    "validate_names_for_conflicts",
+    "validate_string_as_sympy",
+]
+
+STANDARD_OPERATORS = const.standard_operators
+SET_NOTATION_OPERATORS = const.set_notation_operators
+# Compatibility alias for code that previously accessed the container class.
+_Constants = const
+SYMPY_PARSE_ERROR_WITHOUT_LOCATION = (
+    "Your answer has a syntax error. "
+    "This issue might be caused by mismatched parentheses or some other misplaced symbol."
+)
+_SET_DIFFERENCE_TRANSLATION = str.maketrans({"\\": "-", "\u2216": "-"})
 
 SympyMapT = dict[str, sympy.Basic | complex]
-_FrozenSympyMapT = FrozenDict[str, sympy.Basic | complex]
-_FrozenSympyFunctionMapT = FrozenDict[str, Callable[..., Any]]
 SympyFunctionMapT = dict[str, Callable[..., Any]]
 AssumptionsDictT = dict[str, dict[str, Any]]
 """
@@ -77,6 +139,15 @@ class SympyParseFailure:
 type SympyParseResult = SympyParseSuccess | SympyParseFailure
 
 
+@dataclass(frozen=True, slots=True)
+class SymbolicSubmissionParseSuccess:
+    expr: sympy.Expr | Literal[""]
+    json: SympyJson | Literal[""]
+
+
+type SymbolicSubmissionParseResult = SymbolicSubmissionParseSuccess | SympyParseFailure
+
+
 def is_sympy_json(json: Any) -> TypeGuard[SympyJson]:
     """Check if the input is a valid SymPy JSON dict.
 
@@ -101,100 +172,23 @@ class LocalsForEval(TypedDict):
     helpers: SympyFunctionMapT
 
 
-class _Constants:
-    helpers: Final[_FrozenSympyFunctionMapT] = FrozenDict({
-        "Number": sympy.Number,
-        "_Integer": sympy.Integer,
-    })
-
-    variables: Final[_FrozenSympyMapT] = FrozenDict({
-        "pi": sympy.pi,
-        "e": sympy.E,
-        "infty": sympy.oo,
-    })
-
-    hidden_variables: Final[_FrozenSympyMapT] = FrozenDict({
-        "_Exp1": sympy.E,
-    })
-
-    complex_variables: Final[_FrozenSympyMapT] = FrozenDict({
-        "i": sympy.I,
-        "j": sympy.I,
-    })
-
-    hidden_complex_variables: Final[_FrozenSympyMapT] = FrozenDict({
-        "_ImaginaryUnit": sympy.I,
-    })
-
-    functions: Final[_FrozenSympyFunctionMapT] = FrozenDict({
-        "exp": sympy.exp,
-        "log": sympy.log,
-        "ln": sympy.log,
-        "sqrt": sympy.sqrt,
-        "factorial": sympy.factorial,
-        "abs": sympy.Abs,
-        "sgn": sympy.sign,
-        "max": sympy.Max,
-        "min": sympy.Min,
-        # Extra aliases to make parsing works correctly
-        "sign": sympy.sign,
-        "Abs": sympy.Abs,
-        "Max": sympy.Max,
-        "Min": sympy.Min,
-    })
-
-    trig_functions: Final[_FrozenSympyFunctionMapT] = FrozenDict({
-        "cos": sympy.cos,
-        "sin": sympy.sin,
-        "tan": sympy.tan,
-        "sec": sympy.sec,
-        "cot": sympy.cot,
-        "csc": sympy.csc,
-        "cosh": sympy.cosh,
-        "sinh": sympy.sinh,
-        "tanh": sympy.tanh,
-        "arccos": sympy.acos,
-        "arcsin": sympy.asin,
-        "arctan": sympy.atan,
-        "acos": sympy.acos,
-        "asin": sympy.asin,
-        "atan": sympy.atan,
-        "arctan2": sympy.atan2,
-        "atan2": sympy.atan2,
-        "atanh": sympy.atanh,
-        "acosh": sympy.acosh,
-        "asinh": sympy.asinh,
-    })
-
-    set_functions: Final[_FrozenSympyFunctionMapT] = FrozenDict({
-        "Interval": sympy.Interval,
-        "FiniteSet": sympy.FiniteSet,
-        "Union": sympy.Union,
-        "Intersection": sympy.Intersection,
-    })
-
-    set_operators: Final[_FrozenSympyFunctionMapT] = FrozenDict({
-        "U": operator.or_,
-        "cup": operator.or_,
-        "∪": operator.or_,  # ruff:ignore[ambiguous-unicode-character-string]
-        "cap": operator.and_,
-        "∩": operator.and_,
-    })
-
-    set_operator_desugars: Final[FrozenDict[str, str]] = FrozenDict({
-        "U": "|",
-        "cup": "|",
-        "∪": "|",  # ruff:ignore[ambiguous-unicode-character-string]
-        "cap": "&",
-        "∩": "&",
-    })
-
-
 class _SympyJsonStrPrinter(StrPrinter):
     """String printer that keeps set notation parseable by avoiding banned ast nodes.
 
     Callers must deserialize with `allow_sets=True` or the literal forms will be rejected.
     """
+
+    def __init__(self, *, allow_complex: bool) -> None:
+        super().__init__()
+        self.allow_complex = allow_complex
+
+    def _print_Exp1(self, expr: sympy.Basic) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] # ruff:ignore[unused-method-argument, invalid-function-name]
+        return "_Exp1"
+
+    def _print_ImaginaryUnit(self, expr: sympy.Basic) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] # ruff:ignore[unused-method-argument, invalid-function-name]
+        if self.allow_complex:
+            return "_ImaginaryUnit"
+        return "I"
 
     def _print_EmptySet(self, expr: sympy.Set) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] # ruff:ignore[unused-method-argument, invalid-function-name]
         return "{}"
@@ -338,6 +332,18 @@ class ASTSympyType(Enum):
         return self.value
 
 
+_SET_OPERATION_FUNCTIONS: Final[FrozenDict[type[ast.operator], str]] = FrozenDict({
+    ast.Add: "Union",
+    ast.Sub: "Complement",
+    ast.BitAnd: "Intersection",
+    ast.BitOr: "Union",
+})
+
+
+def _allows_legacy_custom_function_override(name: str) -> bool:
+    return name in const.legacy_custom_function_overrides
+
+
 @dataclass
 class HasArgumentTypeError(BaseSympyError):
     fn: str
@@ -374,11 +380,24 @@ class HasFunctionArityError(BaseSympyError):
         )
 
 
+def _builtin_function_arities(name: str) -> tuple[int, ...] | None:
+    """Return the argument counts a built-in function accepts, or None if any count is allowed."""
+    if name in const.builtin_function_arity_overrides:
+        return const.builtin_function_arity_overrides[name]
+    function = const.functions.get(name) or const.trig_functions.get(name)
+    nargs = getattr(function, "nargs", None)
+    if isinstance(nargs, sympy.FiniteSet):
+        return tuple(sorted(int(cast(sympy.Integer, arity)) for arity in nargs))
+    return None
+
+
 class CheckAST(ast.NodeVisitor):
     whitelist: ASTWhiteListT
     variables: SympyMapT
     functions: SympyFunctionMapT
+    resolved_names: Mapping[str, Any]
     __parents: dict[int, ast.AST]
+    __set_operations: set[ast.BinOp | ast.Call]
     __type_cache: dict[int, ASTSympyType | None]
 
     __unparsed_opstr: FrozenDict[type[ast.AST], str] = FrozenDict({
@@ -399,11 +418,14 @@ class CheckAST(ast.NodeVisitor):
         functions: SympyFunctionMapT,
         *,
         allow_sets: bool = False,
+        resolved_names: Mapping[str, Any] | None = None,
     ) -> None:
         self.whitelist = whitelist
         self.variables = variables
         self.functions = functions
+        self.resolved_names = variables if resolved_names is None else resolved_names
         self.__parents = {}
+        self.__set_operations = set()
         self.__type_cache = {}
         self.allow_sets = allow_sets
 
@@ -435,6 +457,11 @@ class CheckAST(ast.NodeVisitor):
         return node
 
     def check_expression(self, expr: str) -> None:
+        self._check_expression(expr)
+
+    def _check_expression(
+        self, expr: str
+    ) -> tuple[ast.Expression, frozenset[ast.BinOp | ast.Call]]:
         # Parse (convert string to AST)
         try:
             root = ast.parse(expr, mode="eval")
@@ -450,8 +477,10 @@ class CheckAST(ast.NodeVisitor):
         }
         try:
             self.visit(root)
+            return root, frozenset(self.__set_operations)
         finally:
             self.__parents = {}
+            self.__set_operations = set()
             self.__type_cache = {}
 
     def _set_type(
@@ -476,21 +505,20 @@ class CheckAST(ast.NodeVisitor):
         return self._set_type(node, ASTSympyType.SCALAR)
 
     def visit_Name(self, node: ast.Name) -> ASTSympyType | None:
-        if (
-            isinstance(node.ctx, ast.Load)
-            and not self.is_name_of_function(node)
-            and node.id not in self.variables
-        ):
-            err_node = self.get_parent_with_location(node)
-            if node.id in self.functions:
-                raise FunctionNameWithoutArgumentsError(
-                    err_node.col_offset, err_node.id
-                )
+        if not isinstance(node.ctx, ast.Load) or self.is_name_of_function(node):
             return self._set_type(node, None)
 
-        if node.id in self.variables:
-            var_type = None if self.allow_sets else ASTSympyType.SCALAR
-            return self._set_type(node, var_type)
+        is_variable = node.id in self.variables
+        if not is_variable and node.id in self.functions:
+            err_node = self.get_parent_with_location(node)
+            raise FunctionNameWithoutArgumentsError(err_node.col_offset, err_node.id)
+
+        if is_variable or node.id in self.resolved_names:
+            value = self.resolved_names.get(node.id, self.variables.get(node.id))
+            if self.allow_sets and isinstance(value, sympy.Set):
+                return self._set_type(node, ASTSympyType.SET)
+            if isinstance(value, (sympy.Expr, complex)):
+                return self._set_type(node, ASTSympyType.SCALAR)
 
         return self._set_type(node, None)
 
@@ -505,6 +533,7 @@ class CheckAST(ast.NodeVisitor):
             return self._set_type(node, None)
 
         name, args = node.func.id, node.args
+        resolved_function = self.resolved_names.get(name)
         match name:
             case "Symbol":
                 return self._set_type(node, None)
@@ -512,10 +541,20 @@ class CheckAST(ast.NodeVisitor):
                 overloads = [ASTSympyType.SCALAR], [ASTSympyType.STRING]
                 self._enforce_signature(name, args, *overloads)
                 return self._set_type(node, ASTSympyType.SCALAR)
-            case fn if self.allow_sets and fn in _Constants.set_functions:
-                return self._set_type(node, self._infer_set_function_type(name, args))
-            case fn if fn in _Constants.functions or fn in _Constants.trig_functions:
-                self._enforce_signature(fn, args, len(args) * [ASTSympyType.SCALAR])
+            case fn if (
+                self.allow_sets
+                and fn in const.set_functions
+                and resolved_function == const.set_functions[fn]
+            ):
+                inferred_type = self._infer_set_function_type(name, args)
+                if fn in _SET_OPERATION_FUNCTIONS.values():
+                    self.__set_operations.add(node)
+                return self._set_type(node, inferred_type)
+            case fn if fn in const.functions or fn in const.trig_functions:
+                arities = _builtin_function_arities(fn) or (len(args),)
+                self._enforce_signature(
+                    fn, args, *(arity * [ASTSympyType.SCALAR] for arity in arities)
+                )
                 return self._set_type(node, ASTSympyType.SCALAR)
             case _:
                 return self._set_type(node, None)
@@ -532,6 +571,11 @@ class CheckAST(ast.NodeVisitor):
         if op_str is None:
             return self._set_type(node, None)
         inferred_type = self._infer_bin_op_type(op_str, node.left, node.right)
+        if (
+            inferred_type == ASTSympyType.SET
+            and type(node.op) in _SET_OPERATION_FUNCTIONS
+        ):
+            self.__set_operations.add(node)
         return self._set_type(node, inferred_type)
 
     def _enforce_signature(
@@ -574,6 +618,9 @@ class CheckAST(ast.NodeVisitor):
                     (2 * [ASTSympyType.SCALAR] + 2 * [ASTSympyType.BOOL]),
                 )
                 return ASTSympyType.SET
+            case "Complement":
+                self._enforce_signature(name, args, 2 * [ASTSympyType.SET])
+                return ASTSympyType.SET
             case "Union" | "Intersection":
                 if not args:
                     raise HasFunctionArityError(name, len(args), "1+")
@@ -587,12 +634,16 @@ class CheckAST(ast.NodeVisitor):
     ) -> ASTSympyType | None:
         match op:
             case "|" | "&":
-                self._enforce_signature(op, (left, right), 2 * [ASTSympyType.SET])
-                return ASTSympyType.SET
+                left_type, right_type = self._enforce_signature(
+                    op, (left, right), 2 * [ASTSympyType.SET]
+                )
+                return left_type or right_type
             case "-" | "+":
                 overloads = (2 * [ASTSympyType.SET]), (2 * [ASTSympyType.SCALAR])
-                left_type, _ = self._enforce_signature(op, (left, right), *overloads)
-                return left_type
+                left_type, right_type = self._enforce_signature(
+                    op, (left, right), *overloads
+                )
+                return left_type or right_type
             case "**" | "*" | "/" | "%":
                 self._enforce_signature(op, (left, right), 2 * [ASTSympyType.SCALAR])
                 return ASTSympyType.SCALAR
@@ -603,13 +654,14 @@ class CheckAST(ast.NodeVisitor):
                 return None
 
 
-def ast_check_str(
-    expr: str, locals_for_eval: LocalsForEval, *, allow_sets: bool = False
-) -> None:
-    """Check the AST of the expression for security, whitelisting only certain nodes.
-
-    This prevents the user from executing arbitrary code through `eval_expr`.
-    """
+def _ast_check_str(
+    expr: str,
+    locals_for_eval: LocalsForEval,
+    *,
+    allow_sets: bool = False,
+    resolved_names: Mapping[str, Any] | None = None,
+) -> tuple[ast.Expression, frozenset[ast.BinOp | ast.Call]]:
+    """Check an expression and return its parsed AST and validated set operations."""
     # Disallow AST nodes that are not in whitelist
     #
     # Be very careful about adding to the list below. In particular,
@@ -641,12 +693,136 @@ def ast_check_str(
         ast.BitOr,
     )
 
-    CheckAST(
+    if resolved_names is None:
+        local_names = {
+            name: value
+            for values in locals_for_eval.values()
+            for name, value in cast(Mapping[str, Any], values).items()
+        }
+        resolved_names = const.sympy_globals | local_names
+
+    return CheckAST(
         whitelist,
         locals_for_eval["variables"],
         locals_for_eval["helpers"] | locals_for_eval["functions"],
         allow_sets=allow_sets,
-    ).check_expression(expr)
+        resolved_names=resolved_names,
+    )._check_expression(expr)
+
+
+def ast_check_str(
+    expr: str, locals_for_eval: LocalsForEval, *, allow_sets: bool = False
+) -> None:
+    """Check the AST of the expression for security, whitelisting only certain nodes.
+
+    This prevents the user from executing arbitrary code through `eval_expr`.
+    """
+    _ast_check_str(expr, locals_for_eval, allow_sets=allow_sets)
+
+
+def _validate_ast_structure(
+    expression_ast: ast.Expression,
+    locals_for_eval: LocalsForEval,
+    *,
+    allow_extra_symbols: bool,
+) -> None:
+    """Validate nodes that SymPy evaluation could remove from the result."""
+    valid_symbols = set().union(
+        *(cast(SympyMapT, inner_dict).keys() for inner_dict in locals_for_eval.values())
+    )
+    invalid_symbols: set[str] = set()
+    float_value: float | None = None
+    for node in ast.walk(expression_ast):
+        if (
+            not isinstance(node, ast.Call)
+            or not isinstance(node.func, ast.Name)
+            or len(node.args) != 1
+            or not isinstance(node.args[0], ast.Constant)
+        ):
+            continue
+
+        value = node.args[0].value
+        if (
+            node.func.id == "Symbol"
+            and not allow_extra_symbols
+            and isinstance(value, str)
+            and value not in valid_symbols
+        ):
+            invalid_symbols.add(value)
+        if (
+            node.func.id == "Float"
+            and float_value is None
+            and isinstance(value, (int, float, str))
+        ):
+            try:
+                float_value = float(value)
+            except ValueError:
+                continue
+
+    if invalid_symbols:
+        # Evaluated SymPy expressions order symbols canonically before sympy_check
+        # traverses them. Preserve which invalid symbol existing errors identify.
+        invalid_symbol = max(
+            invalid_symbols,
+            key=lambda symbol: sympy.default_sort_key(sympy.Symbol(symbol)),
+        )
+        raise HasInvalidSymbolError(invalid_symbol)
+    if float_value is not None:
+        raise HasFloatError(float_value)
+
+
+class _SetOperationTransformer(ast.NodeTransformer):
+    """Keep validated set operations unevaluated."""
+
+    def __init__(
+        self,
+        set_operations: frozenset[ast.BinOp | ast.Call],
+        occupied_names: Iterable[str],
+    ) -> None:
+        self._set_operations = set_operations
+        self._function_names: dict[type[ast.operator], str] = {}
+        self.evaluation_locals: SympyFunctionMapT = {}
+
+        used_names = set(occupied_names)
+        protected_names: dict[str, str] = {}
+        for operation_type in {
+            type(node.op) for node in set_operations if isinstance(node, ast.BinOp)
+        }:
+            function_name = _SET_OPERATION_FUNCTIONS[operation_type]
+            protected_name = protected_names.get(function_name)
+            if protected_name is None:
+                protected_name = f"_pl_set_operation_{function_name}"
+                while protected_name in used_names:
+                    protected_name += "_"
+                used_names.add(protected_name)
+                protected_names[function_name] = protected_name
+                self.evaluation_locals[protected_name] = const.set_functions[
+                    function_name
+                ]
+            self._function_names[operation_type] = protected_name
+
+    def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
+        node = cast(ast.BinOp, self.generic_visit(node))
+        if node not in self._set_operations:
+            return node
+
+        function_name = self._function_names[type(node.op)]
+        return ast.copy_location(
+            ast.Call(
+                func=ast.Name(id=function_name, ctx=ast.Load()),
+                args=[node.left, node.right],
+                keywords=[ast.keyword(arg="evaluate", value=ast.Constant(value=False))],
+            ),
+            node,
+        )
+
+    def visit_Call(self, node: ast.Call) -> ast.AST:
+        node = cast(ast.Call, self.generic_visit(node))
+        if node in self._set_operations:
+            node.keywords.append(
+                ast.keyword(arg="evaluate", value=ast.Constant(value=False))
+            )
+        return node
 
 
 def sympy_check(
@@ -656,50 +832,83 @@ def sympy_check(
     allow_complex: bool,
     allow_sets: bool,
     allow_extra_symbols: bool = False,
+    # True would ensure semantic checks by default but break compatibility.
+    check_evaluated_complex: bool = False,
 ) -> None:
     """Check the SymPy expression for complex numbers, invalid symbols, and floats."""
     valid_symbols = set().union(
         *(cast(SympyMapT, inner_dict).keys() for inner_dict in locals_for_eval.values())
     )
 
-    work_stack: deque[sympy.Basic] = deque([expr])
+    def check_nodes(
+        root: sympy.Basic, *, check_structure: bool, check_complex: bool
+    ) -> None:
+        checked_nodes: set[sympy.Basic] | None = (
+            set() if check_evaluated_complex else None
+        )
+        work_stack: deque[sympy.Basic] = deque([root])
 
-    while work_stack:
-        item = work_stack.pop()
-        str_item = str(item)
+        while work_stack:
+            item = work_stack.pop()
+            if checked_nodes is not None:
+                if item in checked_nodes:
+                    continue
+                checked_nodes.add(item)
 
-        if (
-            not allow_extra_symbols
-            and isinstance(item, sympy.Symbol)
-            and str_item not in valid_symbols
-        ):
-            raise HasInvalidSymbolError(str_item)
-        if isinstance(item, sympy.Float):
-            raise HasFloatError(float(str_item))
-        if not allow_sets and isinstance(item, sympy.Set):
-            raise HasSetNotationError
-        # Detect complex numbers both in simplified form (sympy.I) and in
-        # unevaluated form (e.g. sqrt(-2) kept as Pow(-2, 1/2) by evaluateFalse).
-        # The is_finite guard excludes zoo (complex infinity from 1/0) and similar
-        # non-finite values, which aren't complex in the student-input sense.
-        #
-        # The is_extended_real query can trigger internal sympy bugs on certain
-        # unevaluated expressions (e.g. sec(0) with evaluateFalse), so we catch
-        # AttributeError and skip the check for those items.
-        if not allow_complex:
-            if item is sympy.I:
-                raise HasComplexError("complex values not allowed")
-            try:
-                is_complex = (
-                    item.is_extended_real is False
-                    and getattr(item, "is_finite", None) is not False
-                )
-            except AttributeError:
-                is_complex = False
-            if is_complex:
+            if check_structure:
+                # Avoid str(item) on every node: printing each subtree is quadratic in
+                # the size of the expression and dominates parse time.
+                if (
+                    not allow_extra_symbols
+                    and isinstance(item, sympy.Symbol)
+                    and (str_item := str(item)) not in valid_symbols
+                ):
+                    raise HasInvalidSymbolError(str_item)
+                if isinstance(item, sympy.Float):
+                    raise HasFloatError(float(str(item)))
+                if not allow_sets and isinstance(item, sympy.Set):
+                    raise HasSetNotationError
+            if check_complex and not allow_complex and _is_disallowed_complex(item):
                 raise HasComplexError("complex values not allowed")
 
-        work_stack.extend(item.args)
+            work_stack.extend(item.args)
+
+    # SymPy's assumptions can be inconsistent for unevaluated arithmetic trees.
+    # When checking an evaluated copy, only use the original tree for structural
+    # validation so that it remains available for display without determining
+    # whether the expression is complex.
+    check_nodes(
+        expr,
+        check_structure=True,
+        check_complex=not check_evaluated_complex,
+    )
+
+    if check_evaluated_complex:
+        # Reevaluate the existing tree without reparsing, while preserving the
+        # unevaluated result returned for display.
+        try:
+            evaluated_expr = expr.doit(deep=True)
+        except Exception as exc:
+            raise BaseSympyError from exc
+        check_nodes(evaluated_expr, check_structure=False, check_complex=True)
+
+
+def _is_disallowed_complex(item: sympy.Basic) -> bool:
+    """Return whether an expression is a finite complex value."""
+    if item is sympy.I:
+        return True
+
+    # The is_finite guard excludes zoo (complex infinity from 1/0) and similar
+    # non-finite values, which aren't complex in the student-input sense.
+    # is_extended_real can trigger internal SymPy bugs on certain unevaluated
+    # expressions (e.g. sec(0) with evaluateFalse).
+    try:
+        return (
+            item.is_extended_real is False
+            and getattr(item, "is_finite", None) is not False
+        )
+    except AttributeError:
+        return False
 
 
 def evaluate(
@@ -728,17 +937,82 @@ def _format_comma_separated(items: Iterable[Any], last_conjunction: str = "or") 
 
 
 def _normalize_expr(expr: str) -> tuple[str, list[int]]:
-    """Normalize expr and build a mapping from normalized indices to original indices."""
+    """Normalize expr and build a mapping from normalized indices to original indices.
+
+    Returns:
+        A tuple of the normalized expression and, for each of its characters, the
+        index of the character in expr that it came from.
+
+    Raises:
+        HasInvalidSymbolError: If expr contains a character that cannot be transliterated.
+    """
     parts: list[str] = []
     offsets: list[int] = []
     for ind, char in enumerate(expr):
         normalized_char = char
+        if char in const.unicode_operators:
+            normalized_char = const.unicode_operators[char]
+        elif char in const.plus_minus_operators or (
+            not char.isascii()
+            and unicodedata.decomposition(char).startswith(("<super>", "<sub>"))
+        ):
+            # unidecode would turn "±" into "+-" and "x²" into "x2" (i.e. 2*x). The
+            # formula editor writes exponents and subscripts with "^" and "_".
+            raise HasInvalidSymbolError(char)
         # Single-char codepoints only; multi-char keys like "cup" are unidecoded char-by-char (no-op for ASCII).
-        if char not in _Constants.set_operators:
+        elif char not in const.set_operators:
             normalized_char = full_unidecode(greek_unicode_transform(char))
+            # unidecode uses "[?]" for characters it doesn't know, which would
+            # otherwise be misreported as set notation.
+            if normalized_char == "[?]" and char != normalized_char:
+                raise HasInvalidSymbolError(char)
+
         parts.append(normalized_char)
         offsets.extend([ind] * len(normalized_char))
     return "".join(parts), offsets
+
+
+# The lookahead allows overlapping pairs, so a Unicode sign after "**" is checked.
+_MULTIPLICATION_PAIR_PATTERN = r"(?=(?P<left>\*)\s*(?P<right>\*))"
+
+
+def _validate_multiplication(
+    original_expr: str, normalized_expr: str, char_offsets: list[int]
+) -> None:
+    """Reject multiplication signs that normalization would turn into exponentiation."""
+    for match in re.finditer(_MULTIPLICATION_PAIR_PATTERN, normalized_expr):
+        left_offset = char_offsets[match.start("left")]
+        right_offset = char_offsets[match.start("right")]
+        if original_expr[right_offset] != "*":
+            raise HasInvalidExpressionError(right_offset)
+        if original_expr[left_offset] != "*":
+            raise HasInvalidExpressionError(left_offset)
+        if match.start("right") > match.end("left"):
+            raise HasInvalidExpressionError(left_offset)
+
+
+def _validate_adjacent_numbers(expr: str, char_offsets: list[int]) -> None:
+    """Reject numeric tokens that implicit multiplication would silently combine."""
+    line_offsets = [0]
+    for line in expr.splitlines(keepends=True):
+        line_offsets.append(line_offsets[-1] + len(line))
+
+    previous_number_end: tuple[int, int] | None = None
+    try:
+        for token in generate_tokens(StringIO(expr).readline):
+            if token.type != NUMBER:
+                previous_number_end = None
+                continue
+
+            if token.start == previous_number_end:
+                row, column = token.start
+                offset = line_offsets[row - 1] + column
+                raise HasInvalidExpressionError(char_offsets[offset])
+
+            previous_number_end = token.end
+    except TokenError:
+        # The normal parsing path will report incomplete token streams.
+        return
 
 
 def _regex_sub_expr_and_map_offsets(
@@ -776,7 +1050,7 @@ def _regex_sub_expr_and_map_offsets(
     return "".join(parts), new_offsets
 
 
-def evaluate_with_source(
+def _evaluate_with_source(
     expr: str,
     locals_for_eval: LocalsForEval,
     *,
@@ -784,6 +1058,7 @@ def evaluate_with_source(
     allow_sets: bool = False,
     simplify_expression: bool = True,
     allow_extra_symbols: bool = False,
+    resolved_name_overrides: Mapping[str, Any] | None = None,
 ) -> tuple[sympy.Expr, str | CodeType]:
     """Evaluate a SymPy expression string with a given set of locals.
 
@@ -793,13 +1068,20 @@ def evaluate_with_source(
     Raises:
         HasEscapeError: If the expression contains an escape character.
         HasCommentError: If the expression contains a comment character.
+        HasInvalidExpressionError: If the expression contains "***", whitespace
+            between two multiplication signs, or a unicode multiplication sign next
+            to another multiplication sign.
         HasSetNotationError: If the expression contains interval or set characters.
         HasArgumentTypeError: If an expression is given the wrong types.
         HasFunctionArityError: If a function is given the wrong number of args.
         HasParseError: If the expression cannot be parsed.
         BaseSympyError: If the expression cannot be evaluated.
     """
-    normalized_expr, char_offsets = _normalize_expr(expr)
+    expr_to_normalize = (
+        expr.translate(_SET_DIFFERENCE_TRANSLATION) if allow_sets else expr
+    )
+    normalized_expr, char_offsets = _normalize_expr(expr_to_normalize)
+    _validate_multiplication(expr, normalized_expr, char_offsets)
 
     # Check for escape and comment characters after normalization, since some
     # unicode characters normalize to "#" or "\\". The offset map translates
@@ -810,6 +1092,11 @@ def evaluate_with_source(
     ind = normalized_expr.find("#")
     if ind != -1:
         raise HasCommentError(char_offsets[ind])
+
+    # Python would read "***" (e.g. the formula editor's \star) as "**" followed by
+    # "*", and report the syntax error at an offset into SymPy's transformed code.
+    if stars := re.search(r"\*{3,}", normalized_expr):
+        raise HasInvalidExpressionError(char_offsets[stars.start()])
 
     # the only thing this can't catch is open intervals `(-, -)`, checked later
     if not allow_sets and any(
@@ -849,20 +1136,16 @@ def evaluate_with_source(
             r"\1*\2",
         )
 
-    local_dict = {
+    _validate_adjacent_numbers(normalized_expr, char_offsets)
+
+    local_dict: DICT = {
         k: v
         for inner_dict in locals_for_eval.values()
         for k, v in cast(SympyMapT, inner_dict).items()
     }
 
-    # Based on code here:
-    # https://github.com/sympy/sympy/blob/26f7bdbe3f860e7b4492e102edec2d6b429b5aaf/sympy/parsing/sympy_parser.py#L1086
-
-    # Global dict is set up to be very permissive for parsing purposes
-    # (makes it cleaner to call this function with a custom locals dict).
-    # This line shouldn't be dangerous, as it's just loading the global dict.
-    global_dict = {}
-    exec("from sympy import *", global_dict)
+    # Keep mutations made during one parse from affecting later parses.
+    global_dict = dict(const.sympy_globals)
 
     transformations = (
         *sympy_parser.standard_transformations,
@@ -870,7 +1153,7 @@ def evaluate_with_source(
     )
     if allow_sets:
         transformations = (
-            _unmangle_infix_binops_transformation(_Constants.set_operators.keys()),
+            _unmangle_infix_binops_transformation(const.set_operators.keys()),
             _set_literal_transformation,
             _set_operation_transformation,
             _interval_transformation,
@@ -894,7 +1177,11 @@ def evaluate_with_source(
         raise HasParseError(-1) from exc
 
     # First do AST check, mainly for security
-    parsed_locals_to_eval = copy.deepcopy(locals_for_eval)
+    parsed_locals_to_eval: LocalsForEval = {
+        "functions": locals_for_eval["functions"].copy(),
+        "variables": locals_for_eval["variables"].copy(),
+        "helpers": locals_for_eval["helpers"].copy(),
+    }
 
     # Add locals that appear after sympy stringification
     # This check is only for safety, so won't change what gets parsed
@@ -905,6 +1192,7 @@ def evaluate_with_source(
         Interval=sympy.Interval,
         Union=sympy.Union,
         Intersection=sympy.Intersection,
+        Complement=sympy.Complement,
     )
 
     parsed_locals_to_eval["variables"].update(
@@ -913,7 +1201,20 @@ def evaluate_with_source(
     )
 
     try:
-        ast_check_str(code, parsed_locals_to_eval, allow_sets=allow_sets)
+        resolved_names = global_dict | local_dict
+        if resolved_name_overrides is not None:
+            resolved_names.update(resolved_name_overrides)
+        expression_ast, set_operations = _ast_check_str(
+            code,
+            parsed_locals_to_eval,
+            allow_sets=allow_sets,
+            resolved_names=resolved_names,
+        )
+        _validate_ast_structure(
+            expression_ast,
+            locals_for_eval,
+            allow_extra_symbols=allow_extra_symbols,
+        )
     except (HasArgumentTypeError, HasFunctionArityError) as exc:
         index = _find_type_error_offset(
             normalized_expr, char_offsets, exc.as_type_error()
@@ -923,12 +1224,31 @@ def evaluate_with_source(
 
         raise
 
+    evaluation_code: str | CodeType = code
     if not simplify_expression:
-        code = compile(sympy_parser.evaluateFalse(code), "<string>", "eval")
+        if allow_sets:
+            set_operation_transformer = _SetOperationTransformer(
+                set_operations,
+                local_dict.keys() | global_dict.keys(),
+            )
+            expression_ast = cast(
+                ast.Expression,
+                set_operation_transformer.visit(expression_ast),
+            )
+            # These names are introduced after validating the user-provided AST so
+            # custom functions cannot replace the generated set operations.
+            local_dict.update(set_operation_transformer.evaluation_locals)
+        expression_ast = cast(
+            ast.Expression,
+            sympy_parser.EvaluateFalseTransformer().visit(expression_ast),
+        )
+        evaluation_code = compile(
+            ast.fix_missing_locations(expression_ast), "<string>", "eval"
+        )
 
     # Now that it's safe, get sympy expression
     try:
-        res = sympy_parser.eval_expr(code, local_dict, global_dict)
+        res = sympy_parser.eval_expr(evaluation_code, local_dict, global_dict)
     except TypeError as exc:
         # SymPy raises TypeError for semantically invalid set operations that are
         # nonetheless syntactically valid (e.g. `{1, 2} / {3, 4}`, `sin((1, 3])`).
@@ -942,16 +1262,37 @@ def evaluate_with_source(
     except Exception as exc:
         raise BaseSympyError from exc
 
-    # Finally, check for invalid symbols
+    # Finally, validate the result.
     sympy_check(
         res,
         locals_for_eval,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
         allow_extra_symbols=allow_extra_symbols,
+        check_evaluated_complex=not simplify_expression and not allow_complex,
     )
 
-    return res, code
+    return res, evaluation_code
+
+
+def evaluate_with_source(
+    expr: str,
+    locals_for_eval: LocalsForEval,
+    *,
+    allow_complex: bool = False,
+    allow_sets: bool = False,
+    simplify_expression: bool = True,
+    allow_extra_symbols: bool = False,
+) -> tuple[sympy.Expr, str | CodeType]:
+    """Evaluate a SymPy expression string and return its value and source code."""
+    return _evaluate_with_source(
+        expr,
+        locals_for_eval,
+        allow_complex=allow_complex,
+        allow_sets=allow_sets,
+        simplify_expression=simplify_expression,
+        allow_extra_symbols=allow_extra_symbols,
+    )
 
 
 def convert_string_to_sympy(
@@ -1008,7 +1349,7 @@ def convert_string_to_sympy(
     )[0]
 
 
-def convert_string_to_sympy_with_source(
+def _convert_string_to_sympy_with_source(
     expr: str,
     variables: Iterable[str] | None = None,
     *,
@@ -1020,6 +1361,7 @@ def convert_string_to_sympy_with_source(
     custom_functions: Iterable[str] | None = None,
     assumptions: AssumptionsDictT | None = None,
     allow_extra_symbols: bool = False,
+    resolved_name_overrides: Mapping[str, Any] | None = None,
 ) -> tuple[sympy.Expr, str | CodeType]:
     """
     Convert a string to a sympy expression, with optional restrictions on
@@ -1065,7 +1407,6 @@ def convert_string_to_sympy_with_source(
 
     # Create a whitelist of valid functions and variables (and a special flag
     # for numbers that are converted to sympy integers).
-    const = _Constants
 
     locals_for_eval: LocalsForEval = {
         "functions": dict(const.functions),
@@ -1094,12 +1435,41 @@ def convert_string_to_sympy_with_source(
             locals_for_eval["functions"][name] = sympy.Function(name)
 
     # Do the conversion
-    return evaluate_with_source(
+    return _evaluate_with_source(
         expr,
         locals_for_eval,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
         simplify_expression=simplify_expression,
+        allow_extra_symbols=allow_extra_symbols,
+        resolved_name_overrides=resolved_name_overrides,
+    )
+
+
+def convert_string_to_sympy_with_source(
+    expr: str,
+    variables: Iterable[str] | None = None,
+    *,
+    allow_hidden: bool = False,
+    allow_complex: bool = False,
+    allow_sets: bool = False,
+    allow_trig_functions: bool = True,
+    simplify_expression: bool = True,
+    custom_functions: Iterable[str] | None = None,
+    assumptions: AssumptionsDictT | None = None,
+    allow_extra_symbols: bool = False,
+) -> tuple[sympy.Expr, str | CodeType]:
+    """Convert a string to a SymPy expression and return its source code."""
+    return _convert_string_to_sympy_with_source(
+        expr,
+        variables,
+        allow_hidden=allow_hidden,
+        allow_complex=allow_complex,
+        allow_sets=allow_sets,
+        allow_trig_functions=allow_trig_functions,
+        simplify_expression=simplify_expression,
+        custom_functions=custom_functions,
+        assumptions=assumptions,
         allow_extra_symbols=allow_extra_symbols,
     )
 
@@ -1150,7 +1520,7 @@ def _find_type_error_offset(expr: str, offsets: list[int], exc: TypeError) -> in
     # account for de-sugaring
     candidate_operators.extend(
         alias
-        for alias, transformed_operator in _Constants.set_operator_desugars.items()
+        for alias, transformed_operator in const.set_operator_desugars.items()
         if transformed_operator in candidate_operators
     )
 
@@ -1163,7 +1533,7 @@ def _find_type_error_offset(expr: str, offsets: list[int], exc: TypeError) -> in
 
 
 def sympy_to_json(
-    a: sympy.Expr | sympy.Set,
+    a: sympy.Expr | sympy.Set | sympy.Tuple,
     *,
     allow_complex: bool = True,
     allow_trig_functions: bool = True,
@@ -1176,11 +1546,15 @@ def sympy_to_json(
 
     Raises:
         HasSetNotationError: If the expression is a set and `allow_sets` is `False`.
+        ValueError: If the expression contains a SymPy tuple.
     """
+    if a.has(sympy.Tuple):
+        raise ValueError(
+            "SymPy Tuple values are not supported by PrairieLearn serialization. Use separate inputs for point coordinates."
+        )
+
     if isinstance(a, sympy.Set) and not allow_sets:
         raise HasSetNotationError
-
-    const = _Constants
 
     # Get list of variables in the sympy expression
     variables = list(map(str, a.free_symbols))
@@ -1193,27 +1567,26 @@ def sympy_to_json(
         allow_trig_functions=allow_trig_functions,
     )
 
-    # Apply substitutions for hidden variables
-    a_sub = a.subs([
-        (val, sympy.symbols(key)) for key, val in const.hidden_variables.items()
-    ])
-    if allow_complex:
-        a_sub = a_sub.subs([
-            (val, sympy.symbols(key))
-            for key, val in const.hidden_complex_variables.items()
-        ])
-
     assumptions_dict = {
         str(variable): variable.assumptions0 for variable in a.free_symbols
     }
 
     # Don't check for conflicts here, that happens in parsing.
-    functions_set = {str(func_obj.func) for func_obj in a.atoms(sympy.Function)}
-    custom_functions = list(functions_set - reserved)
+    function_atoms = a.atoms(sympy.Function)
+    functions_set = {str(func_obj.func) for func_obj in function_atoms}
+    legacy_custom_function_overrides = {
+        name
+        for func_obj in function_atoms
+        if _allows_legacy_custom_function_override(name := str(func_obj.func))
+        and func_obj.func != const.set_functions[name]
+    }
+    custom_functions = list(
+        (functions_set - reserved) | legacy_custom_function_overrides
+    )
 
     return {
         "_type": "sympy",
-        "_value": _SympyJsonStrPrinter().doprint(a_sub),
+        "_value": _SympyJsonStrPrinter(allow_complex=allow_complex).doprint(a),
         "_variables": variables,
         "_assumptions": assumptions_dict,
         "_custom_functions": custom_functions,
@@ -1245,9 +1618,13 @@ def json_to_sympy(
     if "_variables" not in sympy_expr_dict:
         sympy_expr_dict["_variables"] = None
 
-    return convert_string_to_sympy(
+    variables = sympy_expr_dict["_variables"]
+    # Older set-enabled submissions could contain scalar `x | y` or `x & y`.
+    # Keep their variables untyped during validation so stored answers remain
+    # renderable and gradable, while new text submissions use strict scalar types.
+    result, _ = _convert_string_to_sympy_with_source(
         sympy_expr_dict["_value"],
-        sympy_expr_dict["_variables"],
+        variables,
         allow_hidden=True,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
@@ -1255,7 +1632,11 @@ def json_to_sympy(
         simplify_expression=simplify_expression,
         custom_functions=sympy_expr_dict.get("_custom_functions"),
         assumptions=sympy_expr_dict.get("_assumptions"),
+        resolved_name_overrides=(
+            dict.fromkeys(variables) if allow_sets and variables is not None else None
+        ),
     )
+    return result
 
 
 def try_parse_string_as_sympy(
@@ -1267,7 +1648,8 @@ def try_parse_string_as_sympy(
     allow_sets: bool = False,
     allow_trig_functions: bool = True,
     custom_functions: list[str] | None = None,
-    imaginary_unit: str | None = None,
+    # Retained for backwards compatibility with existing callers.
+    imaginary_unit: str | None = None,  # ruff:ignore[unused-function-argument]
     simplify_expression: bool = True,
     assumptions: AssumptionsDictT | None = None,
 ) -> SympyParseResult:
@@ -1367,10 +1749,7 @@ def try_parse_string_as_sympy(
         # Special case where there is no error offset to point at. In practice, this is almost always a missing closing
         # parenthesis that SymPy only catches at the end of parsing, so try to give a slightly more helpful error message.
         if exc.offset == -1:
-            return SympyParseFailure(
-                "Your answer has a syntax error. "
-                "This issue might be caused by mismatched parentheses or some other misplaced symbol."
-            )
+            return SympyParseFailure(SYMPY_PARSE_ERROR_WITHOUT_LOCATION)
         return SympyParseFailure(
             f"Your answer has a syntax error. "
             f"<br><br><pre>{point_to_error(expr, exc.offset)}</pre>"
@@ -1409,19 +1788,522 @@ def try_parse_string_as_sympy(
             f"Unexpected error: {exc}. Please contact the course staff."
         )
 
-    # If complex numbers are not allowed, raise error if expression has the imaginary unit
-    if (
-        (not allow_complex)
-        and (imaginary_unit is not None)
-        and (expr_parsed.has(sympy.I))
-    ):
-        expr_parsed = expr_parsed.subs(sympy.I, sympy.Symbol(imaginary_unit))
-        return SympyParseFailure(
-            "Your answer was simplified to this, which contains a complex number "
-            f"(denoted ${imaginary_unit}$): $${sympy.latex(expr_parsed)}$$"
+    return SympyParseSuccess(expr_parsed)
+
+
+_PLUS_MINUS_LATEX_PATTERN = re.compile(r"\\pm(?![a-zA-Z])|\+[{}]*-")
+
+
+def _restore_plus_minus(submission: str, latex: str) -> str | None:
+    r"""
+    Turn the "+-" that the formula editor writes for `\pm` back into "±".
+
+    The editor's plain text uses "+-" for both `\pm` and a typed "+" followed by
+    "-". Both appear in the same order in the submitted LaTeX, so the k-th "+-" in
+    the plain text comes from the k-th `\pm` or "+-" in the LaTeX.
+
+    Returns:
+        The submission with "±" restored, or None if the two can't be matched up
+    """
+    from_plus_minus = [
+        match.group(0).startswith("\\")
+        for match in _PLUS_MINUS_LATEX_PATTERN.finditer(latex)
+    ]
+    parts = submission.split("+-")
+    if len(parts) - 1 != len(from_plus_minus):
+        return None
+    if not any(from_plus_minus):
+        return submission
+
+    result = [parts[0]]
+    for is_plus_minus, part in zip(from_plus_minus, parts[1:], strict=True):
+        result.extend(("±" if is_plus_minus else "+-", part))
+    return "".join(result)
+
+
+def _format_submission_for_sympy(
+    sub: str | None, *, allow_sets: bool = False
+) -> tuple[str | None, str | None]:
+    """
+    Format submission to be compatible with SymPy.
+
+    Converts absolute value bars to abs() function calls, handling nested cases.
+
+    Examples:
+        "|x|" becomes "abs(x)"
+        "||x|+y|" becomes "abs(abs(x)+y)"
+
+    Args:
+        sub: The text submission to format
+        allow_sets: If true, leave any residual ``|`` characters in place
+            so the SymPy parser can interpret them as set-union operators.
+
+    Returns:
+        A tuple of (Formatted text with absolute value bars replaced by abs() calls, or None if input is None, and an error message if there is an error)
+    """
+    original_sub = sub
+    if sub is None:
+        return None, None
+
+    # The formula editor writes \lvert, \rvert and \mid as U+2223 (DIVIDES).
+    sub = sub.replace("∣", "|")  # ruff:ignore[ambiguous-unicode-character-string]
+
+    pattern = re.compile(
+        r"(\|\s*[a-zA-Z0-9(+\-]([^|]*[a-zA-Z0-9!)])\s*\|)|(\|\s*[a-zA-Z0-9]\s*\|)"
+    )
+    bar_pattern = re.compile(r"\|")
+    search_from = 0
+    preceding_bars: list[int] = []
+    while match := pattern.search(sub, search_from):
+        # Find matches of |...| where:
+        # when ignoring spaces, it either:
+        # - starts with letter/number/opening paren/plus/minus and ends with letter/number/closing/exclamation mark paren
+        # - is a single leter/number
+        # Retain passed bars so nested matches can resume from the nearest one
+        # without repeatedly scanning the processed prefix.
+        preceding_bars.extend(
+            bar_match.start()
+            for bar_match in bar_pattern.finditer(sub, search_from, match.start())
         )
 
-    return SympyParseSuccess(expr_parsed)
+        content = match.group(0)[1:-1]  # Strip the bars
+        # When set notation is allowed, a comma inside the match means the
+        # pipes are a union operator pair around an interval or finite set
+        # (e.g. the middle pipes in ``[0,1] | (2,3) | [4,5]``), not an
+        # absolute value.
+        # TODO: This can skip min/max operators or other functions that contain commas.
+        if allow_sets and "," in content:
+            preceding_bars.append(match.start())
+            search_from = match.start() + 1
+            continue
+
+        sub = sub[: match.start()] + f"abs({content})" + sub[match.end() :]
+        search_from = preceding_bars.pop() if preceding_bars else match.start()
+
+    if not allow_sets and "|" in sub:
+        return (
+            None,
+            f"The absolute value bars in your answer are mismatched or ambiguous: <code>{original_sub}</code>.",
+        )
+
+    return sub, None
+
+
+def _format_formula_editor_submission_for_sympy(
+    sub: str | None,
+    variables: list[str],
+    custom_functions: list[str],
+    *,
+    allow_trig: bool,
+    allow_sets: bool = False,
+    latex: str | None = None,
+) -> str | None:
+    r"""
+    Format raw formula editor input to be compatible with SymPy.
+
+    The formula editor outputs text with several quirks that need correction:
+    1. The formula editor serializes ``\pm`` as "+-", which is restored when raw
+       LaTeX is provided
+    2. Invisible "{:" and ":}" operators from LaTeX copy-paste
+    3. Multi-character names are space-separated: "s i n" instead of "sin"
+    4. Numbers after variables need spacing: "x2" should be "x 2" for multiplication
+
+    Args:
+        sub: Raw text from the formula editor
+        allow_trig: Whether trig functions (sin, cos, etc.) are available
+        variables: List of allowed variable names
+        custom_functions: List of custom function names
+        allow_sets: Whether set operators and constructors are available
+        latex: Raw LaTeX from the formula editor
+
+    Returns:
+        Formatted text ready for SymPy parsing, or None if input is None or the
+        text and LaTeX representations can't be matched
+    """
+    if sub is None:
+        return None
+
+    text = sub if latex is None else _restore_plus_minus(sub, latex)
+    if text is None:
+        return None
+
+    # Remove invisible LaTeX formatting operators
+    text = text.replace("{:", "").replace(":}", "")
+
+    # The editor writes \div as "-:" and \ast as " ** ". Powers are always written
+    # with "^", so " ** " can only be a multiplication.
+    text = text.replace("-:", "/").replace(" ** ", " * ")
+
+    # Build list of all multi-character tokens that should be recognized as units
+    known_tokens = _build_known_tokens(
+        variables, custom_functions, allow_trig=allow_trig, allow_sets=allow_sets
+    )
+
+    # Replace Greek unicode letters with spaced ASCII for consistent handling further on
+    text = "".join(_greek_transform(char) for char in text)
+
+    # Merge space-separated characters into proper tokens (e.g., "s i n" -> "sin")
+    text = _merge_spaced_tokens(text, known_tokens)
+
+    # Add spaces between letters and numbers for implicit multiplication,
+    # but preserve tokens like "f2" that are custom function names
+    text = _add_multiplication_spaces(text, known_tokens)
+
+    function_names = frozenset(
+        greek_unicode_transform(name)
+        for name in (
+            get_builtin_callable_functions(
+                allow_trig_functions=allow_trig,
+                allow_sets=allow_sets,
+            )
+            | set(custom_functions)
+        )
+    )
+    text = _wrap_bare_function_arguments(text, function_names)
+
+    return text
+
+
+def _build_known_tokens(
+    variables: list[str],
+    custom_functions: list[str],
+    *,
+    allow_trig: bool,
+    allow_sets: bool = False,
+) -> list[str]:
+    """
+    Build a list of all multi-character tokens that should be recognized as single units.
+
+    Returns:
+        List of all multi-character tokens that should be recognized as single units.
+    """
+    # Include 1-letter tokens here since Greek letters might become multi-letter tokens when transformed
+    tokens = (
+        list(STANDARD_OPERATORS)
+        + list(
+            get_builtin_functions(
+                allow_trig_functions=allow_trig,
+                allow_sets=allow_sets,
+            )
+        )
+        + custom_functions
+        + variables
+    )
+
+    # Add transformed versions of Greek letters
+    tokens += [
+        greek_unicode_transform(token)
+        for token in tokens
+        if greek_unicode_transform(token) != token
+    ]
+
+    # Filter out single-letter tokens. The editor writes powers with "^", so merging
+    # "* *" into "**" would only turn adjacent multiplication signs into a Python power.
+    tokens = [token for token in tokens if len(token) > 1 and token != "**"]
+
+    return tokens
+
+
+def _greek_transform(text: str) -> str:
+    """
+    Replace Greek unicode letters with their English spelling and insert spaces around,
+    every letter so that they are handled equivalently to letters already spelled in English.
+
+    Example: "Α0x" becomes " A l p h a 0 x ", the same as if it was spelled out in the
+    submission (and the consecutive processing steps will correct the spacing)
+
+    Returns:
+        The string with Greek unicode letters replaced by spaced-out English spelling
+    """  # ruff:ignore[ambiguous-unicode-character-docstring]
+    transformed = greek_unicode_transform(text)
+    return (" " + " ".join(transformed) + " ") if transformed != text else text
+
+
+def _merge_spaced_tokens(text: str, tokens: list[str]) -> str:
+    """
+    Replace space-separated versions of tokens with their unspaced form.
+
+    Example: "s i n ( x )" becomes "sin ( x )"
+
+    Returns:
+        The text with spaced tokens merged
+    """
+    result = []
+    i = 0
+    n = len(text)
+
+    # Precompute spaced forms and lengths
+    spaced = [(token, " ".join(token), len(" ".join(token))) for token in tokens]
+
+    # Sort by spaced_token length so longer tokens match first
+    # e.g. "acosh" must be checked before "acos" to avoid partial matches.
+    spaced.sort(key=lambda x: -x[2])
+
+    while i < n:
+        matched = False
+
+        # Try each spaced token
+        for token, spaced_token, length in spaced:
+            if text.startswith(spaced_token, i):
+                result.append(token)
+                i += length
+                matched = True
+                break
+
+        if not matched:
+            result.append(text[i])
+            i += 1
+
+    return "".join(result)
+
+
+def _add_multiplication_spaces(text: str, protected_tokens: list[str]) -> str:
+    """
+    Insert spaces between letter-digit pairs to indicate multiplication.
+
+    Example: "x2" becomes "x 2"
+
+    However, we preserve tokens that naturally contain digits (like "f2" for
+    a custom function) by marking their character positions as protected.
+
+    Returns:
+        The text with multiplication spaces added
+    """
+    # Find all positions that are part of tokens containing digits
+    protected_positions = set()
+    for token in protected_tokens:
+        if not re.search(r"\d", token):
+            continue
+        for match in re.finditer(re.escape(token), text):
+            protected_positions.update(range(match.start(), match.end()))
+
+    # Build result, inserting spaces where appropriate
+    result = []
+    for i, char in enumerate(text):
+        result.append(char)
+
+        # Check if we need a space after this character
+        has_next = i + 1 < len(text)
+        if not has_next:
+            continue
+
+        next_char = text[i + 1]
+        next_position = i + 1
+
+        # Insert space if: letter followed by digit, and next position is not protected
+        if (
+            char.isalpha()
+            and next_char.isdigit()
+            and next_position not in protected_positions
+        ):
+            result.append(" ")
+
+    return "".join(result)
+
+
+_TRAILING_IDENTIFIER_PATTERN = re.compile(r"[A-Za-z_]\w*$")
+
+
+def _is_implicit_multiplication_paren(
+    text: str,
+    argument_start: int,
+    argument_end: int,
+    function_names: frozenset[str],
+) -> bool:
+    """
+    Whether a "(" after an argument multiplies it rather than calling a function
+    or grouping an exponent.
+
+    Returns:
+        True if the argument ends with a number, a closing bracket, or a name
+        that isn't a function.
+    """
+    # An empty candidate provides no left-hand factor for implicit multiplication.
+    if argument_end == argument_start:
+        return False
+
+    # Isolate the final identifier before checking its last character. This keeps
+    # digit-suffixed function names such as atan2 from looking like numbers.
+    name_start = argument_end
+    while name_start > argument_start and (
+        text[name_start - 1].isalnum() or text[name_start - 1] == "_"
+    ):
+        name_start -= 1
+    name = _TRAILING_IDENTIFIER_PATTERN.search(text, name_start, argument_end)
+
+    # Known functions consume the "(" as a call; all other names multiply the
+    # parenthesized factor.
+    if name is not None:
+        return name.group(0) not in function_names
+
+    # Known digit-suffixed functions were handled above, so a remaining digit
+    # ends a numeric argument before the next implicitly multiplied factor.
+    if text[argument_end - 1].isdigit():
+        return True
+
+    # A closing delimiter completes a grouped argument, making the following
+    # "(" the start of a new implicitly multiplied factor.
+    return text[argument_end - 1] in ")]}"
+
+
+@lru_cache(maxsize=128)
+def _bare_function_token_pattern(function_names: frozenset[str]) -> re.Pattern[str]:
+    """
+    Match bare function starts and tokens that affect their argument boundaries.
+
+    Returns:
+        The compiled pattern, cached per set of function names
+    """
+    names = sorted(function_names, key=len, reverse=True)
+    return re.compile(
+        r"(?P<function>(?<![A-Za-z_])(?:"
+        + "|".join(map(re.escape, names))
+        + r")\s+(?=[^\s(]))|(?P<token>\*+|[()\[\]{}+\-/,])"
+    )
+
+
+def _wrap_bare_function_arguments(text: str, function_names: frozenset[str]) -> str:
+    r"""
+    Parenthesize unparenthesized function arguments that are followed by "*" or "(".
+
+    The formula editor displays `{\ln 4}\cdot x` as ln(4)·x but submits it as
+    "ln 4 * x". SymPy's implicit function application ends the argument at "+",
+    "-", or "/", but not at "*", so it would parse this as ln(4x). It also can't
+    end the argument at a "(" that multiplies it, so "ln 8(x+1)" is a syntax error.
+
+    Example: "ln 4 * cot (9x)" becomes "ln (4) * cot (9x)", and "ln 8(x+1)"
+    becomes "ln (8)(x+1)"
+
+    Returns:
+        The text with those arguments wrapped in parentheses
+    """
+    if not function_names:
+        return text
+    pattern = _bare_function_token_pattern(function_names)
+
+    # Each "(" sorts before a ")" at the same index, which only happens for an
+    # empty argument.
+    insertions: list[tuple[int, str]] = []
+    # Only the first bare function at a given nesting depth can claim the next
+    # implicit multiplication boundary; any later one is inside its argument.
+    pending_arguments: dict[int, int] = {}
+    depth = 0
+    for match in pattern.finditer(text):
+        if match.lastgroup == "function":
+            pending_arguments.setdefault(depth, match.end())
+            continue
+
+        token = match.group(0)
+        match token:
+            case "(" | "*":
+                start = pending_arguments.get(depth)
+                if start is not None:
+                    argument_end = match.start()
+                    while argument_end > start and text[argument_end - 1].isspace():
+                        argument_end -= 1
+                    if token == "*" or _is_implicit_multiplication_paren(
+                        text, start, argument_end, function_names
+                    ):
+                        pending_arguments.pop(depth)
+                        insertions.extend(((start, "("), (argument_end, ")")))
+                if token == "(":
+                    depth += 1
+            case "[" | "{":
+                depth += 1
+            case ")" | "]" | "}":
+                pending_arguments.pop(depth, None)
+                depth -= 1
+            case "+" | "-" | "/" | ",":
+                pending_arguments.pop(depth, None)
+            case _:
+                pass
+
+    result = []
+    pos = 0
+    for index, paren in sorted(insertions):
+        result.extend((text[pos:index], paren))
+        pos = index
+    result.append(text[pos:])
+    return "".join(result)
+
+
+def try_parse_symbolic_submission(
+    submission: str | None,
+    variables: Iterable[str] | None,
+    *,
+    formula_editor: bool = False,
+    formula_editor_latex: str | None = None,
+    allow_blank: bool = False,
+    blank_value: str = "0",
+    allow_complex: bool = False,
+    allow_sets: bool = False,
+    allow_trig_functions: bool = True,
+    custom_functions: Sequence[str] = (),
+    imaginary_unit: str | None = None,
+    simplify_expression: bool = True,
+    assumptions: AssumptionsDictT | None = None,
+) -> SymbolicSubmissionParseResult:
+    """Normalize, parse, and serialize a symbolic element submission."""
+    variable_list = list(variables or ())
+    custom_function_list = list(custom_functions)
+    if formula_editor:
+        formatted_answer = _format_formula_editor_submission_for_sympy(
+            submission,
+            variable_list,
+            custom_function_list,
+            allow_trig=allow_trig_functions,
+            allow_sets=allow_sets,
+            latex=formula_editor_latex,
+        )
+        if submission is not None and formatted_answer is None:
+            return SympyParseFailure(SYMPY_PARSE_ERROR_WITHOUT_LOCATION)
+        submission = formatted_answer
+
+    formatted, error = _format_submission_for_sympy(submission, allow_sets=allow_sets)
+    if error is not None:
+        return SympyParseFailure(error)
+    if formatted is None:
+        return SympyParseFailure("No submitted answer.")
+    if not formatted.strip():
+        if not allow_blank:
+            return SympyParseFailure("No submitted answer.")
+        formatted = blank_value
+        if not formatted.strip():
+            return SymbolicSubmissionParseSuccess("", "")
+
+    result = try_parse_string_as_sympy(
+        formatted,
+        variable_list,
+        allow_hidden=True,
+        allow_complex=allow_complex,
+        allow_sets=allow_sets,
+        allow_trig_functions=allow_trig_functions,
+        imaginary_unit=imaginary_unit,
+        custom_functions=custom_function_list,
+        simplify_expression=simplify_expression,
+        assumptions=assumptions,
+    )
+    if isinstance(result, SympyParseFailure):
+        return result
+
+    try:
+        submission_json = sympy_to_json(
+            result.expr,
+            allow_complex=allow_complex,
+            allow_sets=allow_sets,
+        )
+        json_to_sympy(
+            submission_json,
+            allow_complex=allow_complex,
+            allow_sets=allow_sets,
+            simplify_expression=simplify_expression,
+        )
+    except Exception:
+        return SympyParseFailure(
+            "Your answer was simplified to this, which contains an invalid expression: "
+            f"$${sympy.latex(result.expr)}$$"
+        )
+    return SymbolicSubmissionParseSuccess(result.expr, submission_json)
 
 
 def validate_string_as_sympy(
@@ -1526,7 +2408,7 @@ def _try_rewrite_interval_literal(
         raise TokenError("interval notation is incomplete")
 
     set_notation_only_tokens = {"[", "]", "{", "}", "|", "&"}
-    set_fn_names = _Constants.set_functions.keys() | set_notation_only_tokens
+    set_fn_names = const.set_functions.keys() | set_notation_only_tokens
 
     def _contains_set_notation(tokens: list[TOKEN]) -> bool:
         return any((typ == NAME and text in set_fn_names) for typ, text in tokens)
@@ -1645,7 +2527,7 @@ def _set_operation_transformation(
     Returns:
         A transformed sequence of SymPy tokens.
     """
-    set_ops = _Constants.set_operator_desugars
+    set_ops = const.set_operator_desugars
     return [
         (OP, set_ops[text]) if text in set_ops else (typ, text) for typ, text in tokens
     ]
@@ -1663,7 +2545,6 @@ def get_builtin_constants(
     Returns:
         A set of built-in constant names.
     """
-    const = _Constants
     names = set(const.variables.keys())
     if allow_complex:
         names |= const.complex_variables.keys()
@@ -1674,24 +2555,49 @@ def get_builtin_constants(
     return names
 
 
+def get_builtin_callable_functions(
+    *,
+    allow_trig_functions: bool = True,
+    allow_sets: bool = False,
+    include_helpers: bool = True,
+) -> set[str]:
+    """Return the set of built-in callable function names.
+
+    Parameters:
+        allow_trig_functions: Whether to include trigonometric functions.
+        allow_sets: Whether to include set constructors.
+        include_helpers: Whether to include internal parsing helpers.
+
+    Returns:
+        A set of built-in callable function names.
+    """
+    names = set(const.functions)
+    if include_helpers:
+        names.update(const.helpers)
+    if allow_trig_functions:
+        names.update(const.trig_functions)
+    if allow_sets:
+        names.update(const.set_functions)
+    return names
+
+
 def get_builtin_functions(
     *, allow_trig_functions: bool = True, allow_sets: bool = False
 ) -> set[str]:
-    """Return the set of built-in function names.
+    """Return the set of built-in function and operator names.
 
     Parameters:
         allow_trig_functions: Whether to include trigonometric functions.
         allow_sets: Whether to include set operators and constructors.
 
     Returns:
-        A set of built-in function names.
+        A set of built-in function and operator names.
     """
-    const = _Constants
-    names = const.functions.keys() | const.helpers.keys()
-    if allow_trig_functions:
-        names |= const.trig_functions.keys()
+    names = get_builtin_callable_functions(
+        allow_trig_functions=allow_trig_functions,
+        allow_sets=allow_sets,
+    )
     if allow_sets:
-        names |= const.set_functions.keys()
         names |= const.set_operators.keys()
     return names
 
@@ -1728,7 +2634,7 @@ def _build_name_conflict_data(
         allow_complex=allow_complex,
         allow_hidden=allow_hidden,
     )
-    set_ops = tuple(_Constants.set_operators.keys())
+    set_ops = tuple(const.set_operators.keys())
 
     def _conflicts(name: str) -> bool:
         if name in builtins:
@@ -1748,7 +2654,10 @@ def _build_name_conflict_data(
 
     for raw in custom_functions:
         sanitized = greek_unicode_transform(raw)
-        if sanitized in valid_names or _conflicts(sanitized):
+        if sanitized in valid_names or (
+            _conflicts(sanitized)
+            and not _allows_legacy_custom_function_override(sanitized)
+        ):
             conflict_fns.append(raw)
         else:
             valid_names[sanitized] = (False, raw)
@@ -1796,59 +2705,6 @@ def validate_names_for_conflicts(
         )
 
 
-# From https://gist.github.com/beniwohli/765262, with a typo fix for lambda/Lambda
-_GREEK_ALPHABET = {
-    0x0391: "Alpha",
-    0x0392: "Beta",
-    0x0393: "Gamma",
-    0x0394: "Delta",
-    0x0395: "Epsilon",
-    0x0396: "Zeta",
-    0x0397: "Eta",
-    0x0398: "Theta",
-    0x0399: "Iota",
-    0x039A: "Kappa",
-    0x039B: "Lambda",
-    0x039C: "Mu",
-    0x039D: "Nu",
-    0x039E: "Xi",
-    0x039F: "Omicron",
-    0x03A0: "Pi",
-    0x03A1: "Rho",
-    0x03A3: "Sigma",
-    0x03A4: "Tau",
-    0x03A5: "Upsilon",
-    0x03A6: "Phi",
-    0x03A7: "Chi",
-    0x03A8: "Psi",
-    0x03A9: "Omega",
-    0x03B1: "alpha",
-    0x03B2: "beta",
-    0x03B3: "gamma",
-    0x03B4: "delta",
-    0x03B5: "epsilon",
-    0x03B6: "zeta",
-    0x03B7: "eta",
-    0x03B8: "theta",
-    0x03B9: "iota",
-    0x03BA: "kappa",
-    0x03BB: "lambda",
-    0x03BC: "mu",
-    0x03BD: "nu",
-    0x03BE: "xi",
-    0x03BF: "omicron",
-    0x03C0: "pi",
-    0x03C1: "rho",
-    0x03C3: "sigma",
-    0x03C4: "tau",
-    0x03C5: "upsilon",
-    0x03C6: "phi",
-    0x03C7: "chi",
-    0x03C8: "psi",
-    0x03C9: "omega",
-}
-
-
 def greek_unicode_transform(input_str: str) -> str:
     """Return input_str where all unicode greek letters are replaced by their spelled-out english names."""
-    return input_str.translate(_GREEK_ALPHABET)
+    return input_str.translate(const.greek_alphabet)

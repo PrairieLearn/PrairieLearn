@@ -34,27 +34,39 @@ onDocumentReady(() => {
     changeState('connection-failed');
     socket.disconnect();
   }, SOCKET_TIMEOUT_MS);
+  let initialized = false;
+  let currentState: Parameters<typeof changeState>[0] = 'loading';
 
-  socket.emit(
-    'joinExternalImageCapture',
-    {
-      variant_id: externalImageCaptureForm.dataset.variantId,
-      variant_token: externalImageCaptureForm.dataset.variantToken,
-      file_name: externalImageCaptureForm.dataset.fileName,
-    },
-    (msg: StatusMessage | null) => {
-      if (!msg) {
-        changeState('connection-failed');
-        throw new Error('Failed to join external image capture room');
-      }
-      clearTimeout(timeout);
-      changeState('form');
-    },
-  );
+  socket.on('connect', () => {
+    socket.emit(
+      'joinExternalImageCapture',
+      {
+        variant_id: externalImageCaptureForm.dataset.variantId,
+        variant_token: externalImageCaptureForm.dataset.variantToken,
+        file_name: externalImageCaptureForm.dataset.fileName,
+      },
+      (msg: StatusMessage | null) => {
+        if (!msg) {
+          changeState('connection-failed');
+          // Stop reconnecting, since every attempt would reuse the same
+          // (likely expired) variant token.
+          socket.disconnect();
+          throw new Error('Failed to join external image capture room');
+        }
+        clearTimeout(timeout);
+        // Rejoining must preserve any pending upload or successful capture.
+        if (!initialized) {
+          initialized = true;
+          changeState('form');
+        }
+      },
+    );
+  });
 
   function changeState(
     state: 'loading' | 'form' | 'uploading' | 'success' | 'connection-failed' | 'upload-failed',
   ) {
+    currentState = state;
     const externalImageCaptureLoadingContainer = document.querySelector<HTMLDivElement>(
       '#external-image-capture-loading-container',
     );
@@ -225,6 +237,16 @@ onDocumentReady(() => {
   });
 
   tryAgainButton.addEventListener('click', () => {
-    changeState('form');
+    if (currentState === 'connection-failed') {
+      // The variant token in this page has likely expired, so reconnecting
+      // would be rejected again. Reloading renders a fresh token.
+      window.location.reload();
+      return;
+    }
+
+    // Wait for the room join before allowing another upload.
+    initialized = false;
+    changeState('loading');
+    socket.connect();
   });
 });

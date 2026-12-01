@@ -5,12 +5,10 @@ import * as http from 'node:http';
 import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { pipeline } from 'node:stream/promises';
 
 import { ECRClient } from '@aws-sdk/client-ecr';
 import { S3 } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
-import { ZipArchive } from 'archiver';
 import * as async from 'async';
 import { Mutex } from 'async-mutex';
 import bodyParser from 'body-parser';
@@ -268,8 +266,12 @@ async
           await pruneStoppedContainers();
           await pruneRunawayContainers();
           await updateLoadCount();
+          // Development may share Docker with unrelated workloads.
+          if (config.runningInEc2) {
+            await docker.pruneVolumes();
+          }
         } catch (err) {
-          logger.error('Error pruning containers', err);
+          logger.error('Error pruning containers and volumes', err);
           Sentry.captureException(err);
         }
 
@@ -454,7 +456,7 @@ async function killAndRemoveWorkspace(workspace_id: string | number, container: 
     }
 
     try {
-      await container.remove();
+      await container.remove({ v: true });
     } catch (err) {
       Sentry.captureException(err);
       logger.error('Error removing stopped container', err);
@@ -495,6 +497,23 @@ async function markSelfUnhealthy(reason: Error | string) {
     // This could error if we don't even have a DB connection. In that case, we
     // should let the main server mark us as unhealthy.
     logger.error('Could not mark self as unhealthy', err);
+  }
+}
+
+async function checkDiskSpace() {
+  // Docker Desktop's data directory may not be accessible from this process.
+  if (!config.runningInEc2) return;
+
+  try {
+    const { DockerRootDir } = await docker.info();
+    const { bavail, bsize } = await fs.statfs(DockerRootDir);
+    const availableBytes = bavail * bsize;
+    if (availableBytes < config.workspaceHostMinAvailableDiskMB * 1_000_000) {
+      await markSelfUnhealthy(`Low Docker disk space: ${availableBytes} bytes available`);
+    }
+  } catch (err) {
+    logger.error('Error checking Docker disk space', err);
+    Sentry.captureException(err);
   }
 }
 
@@ -772,7 +791,7 @@ async function _pullImage(workspace: Workspace) {
           progressDetailsInit,
           1000 * 60 * 60 * 24 * 30, // 30 days
         );
-        workspaceUtils
+        void workspaceUtils
           .updateWorkspaceMessage(workspace.id, 'Pulling image (100%)', toDatabase)
           .catch((err) => {
             logger.error('Error updating workspace message', err);
@@ -923,11 +942,16 @@ async function _createContainer(workspace: Workspace): Promise<Docker.Container>
     throw new Error('Could not access workspace files.', { cause: err });
   }
 
-  await fs.chown(
-    workspaceJobPath,
-    config.workspaceJobsDirectoryOwnerUid,
-    config.workspaceJobsDirectoryOwnerGid,
-  );
+  // Only root can change ownership. See the corresponding comment in
+  // `initialize()` in `apps/prairielearn/src/lib/workspace.ts`.
+  if (process.getuid?.() === 0) {
+    await fs.chown(
+      workspaceJobPath,
+      config.workspaceJobsDirectoryOwnerUid,
+      config.workspaceJobsDirectoryOwnerGid,
+    );
+  }
+
   const container = await docker.createContainer({
     Image: settings.workspace_image,
     ExposedPorts: {
@@ -1001,6 +1025,9 @@ function safeUpdateWorkspaceState(
 async function initSequence(workspace_id: string | number, useInitialZip: boolean, res: Response) {
   // send 200 immediately to prevent socket hang up from _pullImage()
   res.status(200).send(`Preparing container for workspace ${workspace_id}`);
+
+  // Check before pulling or creating a container so failed launches also trigger a check.
+  await checkDiskSpace();
 
   const uuid = crypto.randomUUID();
   const params = {
@@ -1174,15 +1201,7 @@ async function sendGradedFilesArchive(workspace_id: string | number, res: Respon
 
   // Stream the archive back to the client as it's generated.
   res.attachment(zipName).status(200);
-  const archive = new ZipArchive();
-  const archiveCompleted = pipeline(archive, res);
-
-  for (const file of gradedFiles) {
-    archive.append(file.createReadStream(), { name: file.path });
-    debug(`Sending ${file.path}`);
-  }
-
-  await Promise.all([archive.finalize(), archiveCompleted]);
+  await workspaceUtils.writeWorkspaceGradedFilesArchive(gradedFiles, res);
 }
 
 async function sendLogs(workspaceId: string | number, res: Response) {
