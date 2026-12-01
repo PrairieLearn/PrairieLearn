@@ -4,11 +4,11 @@ import {
   type EditorTreeRow,
   depthsFromParents,
   groupWarning,
-  isSortedHighestFirst,
+  isSortedByPoints,
   projectDrop,
   removeSubtree,
   rubricPointRange,
-  sortChildrenByPoints,
+  sortItemsByPoints,
   subgroupBlocker,
   treeGuides,
 } from './RubricSettings.tree.js';
@@ -56,20 +56,22 @@ describe('depthsFromParents', () => {
 describe('sorting and removing rows', () => {
   const list = rows('a', 'G g', '  b', '  c', 'd');
 
-  it('sorts only the items inside a group by points', () => {
-    const group = rows('a:5', 'G g', '  b:1', '  c:3', '  d:-2', '  e:3', 'f:4');
-    const highest = sortChildrenByPoints(group, 1, 'highest-first');
-    assert.deepEqual(shape(highest), ['a', 'g', '  c', '  e', '  b', '  d', 'f']);
-    assert.isFalse(isSortedHighestFirst(group, 1));
-    assert.isTrue(isSortedHighestFirst(highest, 1));
-    assert.deepEqual(shape(sortChildrenByPoints(group, 1, 'lowest-first')), [
-      'a',
+  it('sorts items by points within each group, leaving groups in place', () => {
+    const rubric = rows('a:5', 'G g', '  b:1', '  c:3', '  d:-2', '  e:3', 'f:4', 'h:9');
+    const highest = sortItemsByPoints(rubric, 'highest-first');
+    assert.deepEqual(shape(highest), ['h', 'g', '  c', '  e', '  b', '  d', 'a', 'f']);
+    assert.isFalse(isSortedByPoints(rubric, 'highest-first'));
+    assert.isTrue(isSortedByPoints(highest, 'highest-first'));
+    assert.isFalse(isSortedByPoints(highest, 'lowest-first'));
+    assert.deepEqual(shape(sortItemsByPoints(rubric, 'lowest-first')), [
+      'f',
       'g',
       '  d',
       '  b',
       '  c',
       '  e',
-      'f',
+      'a',
+      'h',
     ]);
   });
 
