@@ -26,7 +26,13 @@ RUN apt-get update \
   && chown agent:agent /workspace
 COPY --from=codex /opt/codex /opt/codex
 RUN ln -s /opt/codex/bin/codex-app-server /usr/local/bin/codex-app-server
-COPY --from=sandbox /usr/local/bin/sandbox-shim /usr/local/bin/sandbox-shim
+COPY drop-capabilities /usr/local/bin/drop-capabilities
+# The sandbox library runs file operations through the shim at this path, as the agent when it
+# passes the agent's user, so the path starts the real shim without capabilities.
+COPY --from=sandbox /usr/local/bin/sandbox-shim /usr/local/libexec/sandbox-shim
+RUN printf '#!/bin/sh\nexec /usr/local/bin/drop-capabilities /usr/local/libexec/sandbox-shim "$@"\n' \
+    > /usr/local/bin/sandbox-shim \
+  && chmod 0755 /usr/local/bin/sandbox-shim
 COPY codex-config.toml /etc/course-agent/codex-config.toml
 # Codex loads skills from /etc/codex/skills (its admin scope): read-only for the agent and outside
 # the checkpointed workspace, so each sandbox gets this image's version.
