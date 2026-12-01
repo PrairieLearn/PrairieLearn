@@ -113,7 +113,7 @@ describe('subgroupBlocker', () => {
   it('allows a subgroup only in top-level groups without a selection rule', () => {
     const list = rows('G g', '  a', 'G r 1-1', '  b', 'G h', '  G i', '    c');
     assert.isNull(subgroupBlocker(list, 0));
-    assert.match(subgroupBlocker(list, 2) ?? '', /selection rule/);
+    assert.match(subgroupBlocker(list, 2) ?? '', /Any number/);
     assert.match(subgroupBlocker(list, 5) ?? '', /at most 3 levels/);
   });
 });
@@ -186,7 +186,7 @@ describe('projectDrop', () => {
     assert.deepEqual(drop(rows('G r 1-1', '  a', 'b'), 2, 2, 1), ['r', '  a', '  b']);
     assert.equal(
       drop(rows('G r 1-1', '  a', '  b', 'G g', '  c'), 3, 1),
-      "Groups can't go inside a group with a rule.",
+      'Groups can only go inside a group set to "Any number".',
     );
   });
 
