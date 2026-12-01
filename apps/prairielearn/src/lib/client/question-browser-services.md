@@ -26,9 +26,10 @@ to authorize requests.
 - Answer submission sends the action (`save` or `grade`) and the form's entries
   after element submit handlers have run. The application rejects reserved field
   names, adds its CSRF token and variant ID, and posts natively to the page URL,
-  so the server's redirect and checks are unchanged. It accepts one submission per
-  view. The question form uses `method="dialog"`, so native submission does
-  nothing, and its submit buttons stay disabled until the services can submit.
+  so the server's redirect and checks are unchanged. Like the native form, it posts
+  every submission it receives; disable-on-submit still keeps the user from
+  submitting twice. The question form uses `method="dialog"`, so native submission
+  does nothing, and its submit buttons stay disabled until the services can submit.
 - Navigation requests name a target, such as a new variant. The application maps
   it to a URL from its own data; the question cannot choose a destination.
   Modified clicks keep the link's native behavior.

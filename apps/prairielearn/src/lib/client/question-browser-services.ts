@@ -43,7 +43,10 @@ export function createQuestionServicesHost({
   const abortController = new AbortController();
   const dialogs = createQuestionDialogs(document, dialogData);
   let answersDirty = false;
-  let answersSubmitted = false;
+  // The question treats its answers as saved when it submits them, so it reports
+  // them as clean even if the submission is rejected. Until a submission is
+  // accepted, ignore that report and keep warning about the unsaved answers.
+  let submissionRejected = false;
   document.defaultView!.addEventListener(
     'beforeunload',
     (event) => {
@@ -185,8 +188,8 @@ export function createQuestionServicesHost({
 
     async submitAnswer({ action, entries }) {
       assertCurrent();
-      if (answersSubmitted) throw new Error('Answers were already submitted');
       if (entries.some(([name]) => RESERVED_ANSWER_FIELDS.has(name))) {
+        submissionRejected = true;
         throw new Error('Answers cannot include reserved fields');
       }
       // Post natively to the page URL, as the question form would, so the server's
@@ -210,13 +213,13 @@ export function createQuestionServicesHost({
         }),
       );
       document.body.append(form);
-      answersSubmitted = true;
       // Clear the unsaved state rather than skipping the warning after a submission:
       // if the page stays, for example because the user stopped the navigation,
       // edits made afterwards must warn again. The question saves its form state
       // before sending this request, and port messages are ordered, so later
       // reports reflect only those edits.
       answersDirty = false;
+      submissionRejected = false;
       // An answer named `submit` would shadow `form.submit`, so calling it would
       // throw instead of posting. The question form avoided this by submitting
       // through its buttons.
@@ -235,7 +238,7 @@ export function createQuestionServicesHost({
     },
 
     reportAnswerState({ dirty }) {
-      answersDirty = dirty;
+      if (dirty || !submissionRejected) answersDirty = dirty;
     },
   };
 

@@ -381,7 +381,7 @@ it('invalidates host renders before cancellation returns across the port', async
   }
 });
 
-it('submits answers once and still warns about edits made after a submission', async () => {
+it('warns about unsaved answers until a submission is accepted', async () => {
   const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {});
   const { services, dispose } = createServices();
   const leave = () => {
@@ -389,20 +389,23 @@ it('submits answers once and still warns about edits made after a submission', a
     window.dispatchEvent(event);
     return event.defaultPrevented;
   };
+  services.reportAnswerState({ dirty: true });
   await expect(
     services.submitAnswer({ action: 'grade', entries: [['__csrf_token', 'question-token']] }),
   ).rejects.toThrow('reserved fields');
+  // The question reports its answers as clean after submitting them.
+  services.reportAnswerState({ dirty: false });
+  expect(leave()).toBe(true);
 
-  services.reportAnswerState({ dirty: true });
   await services.submitAnswer({ action: 'grade', entries: [['answer', '1']] });
   expect(leave()).toBe(false);
-  await expect(services.submitAnswer({ action: 'save', entries: [] })).rejects.toThrow(
-    'already submitted',
-  );
-  expect(submit).toHaveBeenCalledOnce();
 
-  // The page remains if the user stops the submission's navigation.
+  // If the user stops the submission's navigation, later edits warn again. Like the
+  // native form, every submission posts.
   services.reportAnswerState({ dirty: true });
   expect(leave()).toBe(true);
+  await services.submitAnswer({ action: 'save', entries: [['answer', '2']] });
+  expect(leave()).toBe(false);
+  expect(submit).toHaveBeenCalledTimes(2);
   dispose();
 });
