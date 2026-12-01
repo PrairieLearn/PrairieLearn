@@ -331,8 +331,10 @@ function RubricGroup({
           </span>
         )}
       </button>
-      {(item.explanationRendered || item.graderNoteRendered) && !collapsed && (
-        <div className="small text-muted ms-4 mb-1">
+      {(item.explanationRendered || item.graderNoteRendered) && (
+        // Hidden rather than unmounted while collapsed, so math that MathJax
+        // typeset on page load is still rendered when the group is expanded.
+        <div className="small text-muted ms-4 mb-1" hidden={collapsed}>
           <div
             // oxlint-disable-next-line react/no-danger
             dangerouslySetInnerHTML={{ __html: item.explanationRendered }}
