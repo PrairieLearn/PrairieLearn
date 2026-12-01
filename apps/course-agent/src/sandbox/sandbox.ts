@@ -58,18 +58,24 @@ done`;
 // The container's disk is btrfs, where writing a large course's tens of thousands of files took
 // most of a new sandbox's startup (about 15 s for 41k files and 600 MB), and neither parallel
 // checkout nor more vCPUs helped. Git writes them about twice as fast to ext4 in an image file on
-// the same disk. The image is sparse and sized to the disk's free space, so it uses only what the
-// workspace does. It holds the whole workspace because a checkpoint leaves out the contents of
-// any mount inside it. If it cannot be mounted, the workspace is on the disk directly. Prints which.
+// the same disk. The image holds the whole workspace because a checkpoint leaves out the contents
+// of any mount inside it; a sandbox restored from a checkpoint writes its workspace to the disk
+// directly. The image is sparse, so it takes disk space only as the workspace grows (and keeps it
+// after files are deleted). It leaves 2 GiB of the disk for everything else, so a full workspace
+// gets ENOSPC from ext4 rather than I/O errors from a disk that cannot back the image. If the disk
+// is too small or the image cannot be mounted, the workspace is on the disk directly. Prints which.
 const MOUNT_WORKSPACE_FILESYSTEM = `
 set -e
 workspace=$1
 image=/var/tmp/workspace.img
+reserve=$((2 * 1024 * 1024 * 1024))
 mkdir "$workspace"
-size=$(df --output=avail -B1 /var/tmp | tail -n 1)
-if truncate -s "$size" "$image" \
-  && mkfs.ext4 -q -F -m 0 -E lazy_itable_init=1,lazy_journal_init=1 "$image" \
-  && mount -o loop,noatime "$image" "$workspace"; then
+size=$(($(df --output=avail -B1 /var/tmp | tail -n 1) - reserve))
+if [ "$size" -ge "$reserve" ] &&
+  truncate -s "$size" "$image" &&
+  chmod 600 "$image" &&
+  mkfs.ext4 -q -F -m 0 -E lazy_itable_init=1,lazy_journal_init=1 "$image" &&
+  mount -o loop,noatime,nosuid,nodev "$image" "$workspace"; then
   rmdir "$workspace/lost+found"
   echo ext4
 else
@@ -342,7 +348,7 @@ export class CourseSandbox extends DurableObject<Env> {
     });
     await this.container.setInactivityTimeout(MAX_CONTAINER_INACTIVITY_SECONDS * 1000);
     const containerStarted = Date.now();
-    let workspaceFilesystem: string | null = null;
+    let workspaceFilesystem: 'ext4' | 'disk' | null = null;
     if (config.type !== 'local') {
       await this.container.interceptOutboundHttp(
         'repository.internal:80',
@@ -371,7 +377,12 @@ export class CourseSandbox extends DurableObject<Env> {
       await this.lockSession();
     } else {
       const mounted = await this.exec(['sh', '-c', MOUNT_WORKSPACE_FILESYSTEM, 'sh', SESSION]);
-      workspaceFilesystem = new TextDecoder().decode(mounted.stdout).trim();
+      const decoder = new TextDecoder();
+      workspaceFilesystem = decoder.decode(mounted.stdout).trim() === 'ext4' ? 'ext4' : 'disk';
+      // The sandbox still works on the disk, only with a slower start.
+      if (workspaceFilesystem === 'disk') {
+        reportError(new Error(`Workspace image unavailable: ${decoder.decode(mounted.stderr)}`));
+      }
       // Run as the agent so the workspace directories that -D creates belong to it.
       await this.exec(
         ['install', '-D', '-m', '0644', CODEX_CONFIG, `${SESSION}/home/.codex/config.toml`],

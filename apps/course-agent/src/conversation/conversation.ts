@@ -244,6 +244,8 @@ interface ActiveTurn {
   executionId: string;
   requestId: string;
   startedAt: number;
+  /** A new sandbox's startup milestones, repeated on later lines; null for other turns. */
+  milestones: Record<string, unknown> | null;
   execution: SandboxTurn;
   sdkFinished: PromiseWithResolvers<undefined>;
   /** Resolved when finishTurn releases execution ownership. */
@@ -987,9 +989,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         : {}),
     };
     const startedAt = Date.now();
-    // Earlier lines of a turn can be lost while the sandbox keeps this Durable Object busy, so the
-    // first reply's line repeats every earlier milestone and its numeric fields.
-    const milestones: Record<string, number> = {};
+    // Earlier lines of a turn can be lost while the sandbox keeps this Durable Object busy, so a
+    // new sandbox's first reply and finish lines repeat every earlier milestone and its fields.
+    const milestones: Record<string, unknown> | null = startup ? {} : null;
     const log = (event: string, fields: Record<string, unknown> = {}) => {
       const elapsedMs = Date.now() - startedAt;
       logEvent(event, {
@@ -997,11 +999,12 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         sandboxId: this.record.sandboxId,
         elapsedMs,
         ...fields,
-        ...(event === 'turn_first_delta' ? { milestones } : {}),
+        ...(milestones && event === 'turn_first_delta' ? { milestones } : {}),
       });
+      if (!milestones) return;
       milestones[event] = elapsedMs;
       for (const [key, value] of Object.entries(fields)) {
-        if (typeof value === 'number') milestones[`${event}.${key}`] = value;
+        if (value != null && typeof value !== 'object') milestones[`${event}.${key}`] = value;
       }
     };
     this.setRecord({
@@ -1098,6 +1101,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       executionId,
       requestId: options.requestId,
       startedAt,
+      milestones,
       execution,
       sdkFinished: Promise.withResolvers<undefined>(),
       released: Promise.withResolvers<undefined>(),
@@ -1180,6 +1184,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       stopped: result.stopped,
       failed: result.error !== undefined,
       elapsedMs: Date.now() - active.startedAt,
+      ...(active.milestones ? { milestones: active.milestones } : {}),
     });
     if (result.stopped || result.error) this.native = null;
     // A delivery turn that ended before the agent received its result waits for Resume.
