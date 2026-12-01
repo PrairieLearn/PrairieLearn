@@ -245,7 +245,7 @@ function ConversationPicker({
         />
       ) : active ? (
         <FileDropArea enabled={!create.isPending} onDrop={drafts.add}>
-          <div className="flex-grow-1 p-3">
+          <div className="flex-grow-1 overflow-auto p-3" style={{ minHeight: 0 }}>
             {create.isPending ? (
               <div className="d-flex flex-column gap-3">
                 <UserMessage text={create.variables.text} />
@@ -283,9 +283,9 @@ function ConversationPicker({
 /** Requests staff can send as they are, for those who are not sure what to ask. */
 const STARTER_PROMPTS = [
   { icon: 'bi-pencil-square', text: 'Help me write a new question' },
-  { icon: 'bi-bar-chart', text: 'Find and fix variants with wide score disparities' },
-  { icon: 'bi-share', text: 'Share a set of questions with another course' },
-  { icon: 'bi-calendar-plus', text: 'Set up next semester from this course instance' },
+  { icon: 'bi-file-earmark-pdf', text: 'Turn a PDF into a PrairieLearn assessment' },
+  { icon: 'bi-bar-chart', text: 'Find questions students struggled with on my last exam' },
+  { icon: 'bi-calendar-plus', text: 'Set up next semester from my current course instance' },
 ];
 
 /**
@@ -702,7 +702,7 @@ function Chat({
           {!showInitialText && !historyReady && !connectionError && !connectionFailed && (
             <Loading />
           )}
-          {historyReady && !showInitialText && messages.length === 0 && (
+          {historyReady && !showInitialText && !sending && messages.length === 0 && (
             <EmptyConversation onStart={starter.start} />
           )}
           {messages.map((message, index) => (
