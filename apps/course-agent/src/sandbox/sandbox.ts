@@ -128,7 +128,8 @@ export type CourseSource =
 /** How a new sandbox got its course files, and how long each step took. */
 type CourseFilesSource =
   | { source: 'local' }
-  // `snapshotMs` is null when no snapshot was saved from this clone.
+  // `snapshotMs` is how long copying the clone's Git directory aside for its snapshot took, or
+  // null when no snapshot is saved from this clone. The upload continues after the files are ready.
   | { source: 'clone'; cloneMs: number; snapshotMs: number | null }
   | { source: 'snapshot'; restoreMs: number; fetchMs: number; checkoutMs: number };
 
@@ -139,6 +140,10 @@ const SNAPSHOT_TRANSFER_TIMEOUT_MS = 2 * 60 * 1000;
 // everything the branch gained since the first save, and the snapshot would keep files the course
 // has since deleted indefinitely. The `repository-snapshots/` lifecycle rule must be longer.
 const SNAPSHOT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+
+// Where a fresh clone's Git directory is copied while its snapshot uploads: root-owned, so the
+// agent cannot change it, and outside the workspace, so checkpoints leave it out.
+const SNAPSHOT_STAGING = '/var/tmp/repository-snapshot';
 
 /** A course's snapshot record, as a new sandbox found it before restoring or cloning. */
 interface RepositorySnapshotLookup {
@@ -518,42 +523,56 @@ export class CourseSandbox extends DurableObject<Env> {
       AGENT_USER,
     );
     const cloneMs = Date.now() - started;
-    const snapshotMs = snapshotLookup ? await this.saveRepositorySnapshot(snapshotLookup) : null;
+    const snapshotMs = snapshotLookup ? await this.stageRepositorySnapshot(snapshotLookup) : null;
     return { source: 'clone', cloneMs, snapshotMs };
   }
 
   /**
-   * Archive the Git directory of the clone just made, for the course's later sandboxes on this
-   * branch to restore. This must run before the agent does: only then does the directory hold nothing but
-   * what GitHub served. The working tree is left out because it is several times larger and a
-   * sandbox checks it out locally in seconds. Returns how long saving took, or null if it failed.
+   * Copy the clone's Git directory aside and upload it in the background. Uploading took 11-26 s
+   * for TAM 212 on staging, which the first reply no longer waits for, and the copy holds only
+   * what GitHub served even after the agent starts. Returns how long copying took, or null if it
+   * failed.
    */
-  private async saveRepositorySnapshot({ key, saved }: RepositorySnapshotLookup) {
+  private async stageRepositorySnapshot(lookup: RepositorySnapshotLookup) {
     const started = Date.now();
     try {
-      const snapshot = await this.repositorySnapshots.backup({
-        dir: `${SESSION}/course/.git`,
-        name: key,
-        signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
-      });
-      // The record is written only if it is still the one this sandbox found before cloning.
-      // When several sandboxes clone to replace the same record, the first one's snapshot stays:
-      // replacing it too would fail the restores already reading it.
-      const published = await this.env.CHECKPOINTS.put(key, JSON.stringify(snapshot), {
-        onlyIf: saved ? { etagMatches: saved.etag } : new Headers({ 'If-None-Match': '*' }),
-      });
-      if (!published) {
-        await this.repositorySnapshots.delete(snapshot);
-      } else if (saved) {
-        // A sandbox restoring the replaced archive fails that restore, clones, and then finds
-        // this record already replaced, so it keeps this snapshot.
-        await this.repositorySnapshots.delete(saved.backup);
-      }
-      return Date.now() - started;
+      await this.exec(['install', '-d', '-m', '0700', SNAPSHOT_STAGING]);
+      await this.exec(['cp', '-a', `${SESSION}/course/.git/.`, SNAPSHOT_STAGING]);
     } catch (error) {
       // The clone is already in place, so the conversation can start without a snapshot.
       reportError(error);
+      await this.exec(['rm', '-rf', SNAPSHOT_STAGING]);
       return null;
+    }
+    void this.saveRepositorySnapshot(lookup)
+      .finally(() => this.exec(['rm', '-rf', SNAPSHOT_STAGING]))
+      .catch(reportError);
+    return Date.now() - started;
+  }
+
+  /**
+   * Archive the copy of the Git directory of the clone just made, for the course's later
+   * sandboxes on this branch to restore. The working tree is left out because it is several times
+   * larger and a sandbox checks it out locally in seconds.
+   */
+  private async saveRepositorySnapshot({ key, saved }: RepositorySnapshotLookup) {
+    const snapshot = await this.repositorySnapshots.backup({
+      dir: SNAPSHOT_STAGING,
+      name: key,
+      signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
+    });
+    // The record is written only if it is still the one this sandbox found before cloning.
+    // When several sandboxes clone to replace the same record, the first one's snapshot stays:
+    // replacing it too would fail the restores already reading it.
+    const published = await this.env.CHECKPOINTS.put(key, JSON.stringify(snapshot), {
+      onlyIf: saved ? { etagMatches: saved.etag } : new Headers({ 'If-None-Match': '*' }),
+    });
+    if (!published) {
+      await this.repositorySnapshots.delete(snapshot);
+    } else if (saved) {
+      // A sandbox restoring the replaced archive fails that restore, clones, and then finds
+      // this record already replaced, so it keeps this snapshot.
+      await this.repositorySnapshots.delete(saved.backup);
     }
   }
 

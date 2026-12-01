@@ -70,6 +70,8 @@ async function startConversation(bucket: ReturnType<typeof createBucket>, course
     { CHECKPOINTS: bucket } as unknown as Env,
   );
   await sandbox.addCourseFiles(course, courseId);
+  // Let a snapshot that uploads in the background finish, unless the test is holding it back.
+  await new Promise((resolve) => setTimeout(resolve, 0));
   return commands;
 }
 
@@ -147,8 +149,8 @@ describe('a new conversation on a GitHub course', () => {
     saveSecond(undefined);
     await second;
 
+    await vi.waitFor(() => expect(archives.delete).toHaveBeenCalledWith({ id: 'second copy' }));
     expect(archives.delete).toHaveBeenCalledWith({ id: 'damaged copy' });
-    expect(archives.delete).toHaveBeenCalledWith({ id: 'second copy' });
     expect(archives.delete).not.toHaveBeenCalledWith({ id: 'first copy' });
   });
 });
