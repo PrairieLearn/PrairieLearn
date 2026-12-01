@@ -512,6 +512,8 @@ export class CourseSandbox extends DurableObject<Env> {
     await this.exec(
       [
         'git',
+        '-c',
+        'checkout.workers=0',
         'clone',
         '--depth',
         '1',
@@ -661,7 +663,16 @@ export class CourseSandbox extends DurableObject<Env> {
       );
       const fetched = Date.now();
       await this.exec(
-        ['git', '-C', course, 'reset', '--hard', `refs/remotes/origin/${branch}`],
+        [
+          'git',
+          '-c',
+          'checkout.workers=0',
+          '-C',
+          course,
+          'reset',
+          '--hard',
+          `refs/remotes/origin/${branch}`,
+        ],
         AGENT_USER,
       );
       return {
