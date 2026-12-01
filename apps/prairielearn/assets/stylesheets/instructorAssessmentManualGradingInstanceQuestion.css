@@ -72,10 +72,13 @@
 .rubric-tree-children {
   --rubric-tree-indent: 0.9rem;
   --rubric-tree-branch-top: 0.85rem;
+  /* Space between a group's header and its first row, the same as between rows. */
+  --rubric-tree-gap: 0.25rem;
   /* Opaque, so the lines don't darken where they meet. */
   --rubric-tree-line: 2px solid color-mix(in srgb, var(--bs-body-color) 30%, var(--bs-body-bg));
 
   margin-left: 0.7rem;
+  padding-top: var(--rubric-tree-gap);
   padding-left: var(--rubric-tree-indent);
 }
 
@@ -97,9 +100,18 @@
   border-left: var(--rubric-tree-line);
 }
 
+/* The line starts right under the group's header, across the gap above the first row. */
+.rubric-tree-children > :first-child::before {
+  top: calc(-1 * var(--rubric-tree-gap));
+}
+
 .rubric-tree-children > *:last-child::before {
   bottom: auto;
   height: var(--rubric-tree-branch-top);
+}
+
+.rubric-tree-children > :first-child:last-child::before {
+  height: calc(var(--rubric-tree-branch-top) + var(--rubric-tree-gap));
 }
 
 .rubric-tree-children > *::after {
