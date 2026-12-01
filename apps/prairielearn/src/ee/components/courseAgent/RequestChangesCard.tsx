@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { type ReactNode, Suspense, lazy, useState } from 'react';
-import { Alert, Button, Modal, Spinner } from 'react-bootstrap';
+import { Alert, Button, ListGroup, Modal, Spinner } from 'react-bootstrap';
 
 import type { RequestChangesResult } from '@prairielearn/course-agent-types';
 import { getAppError } from '@prairielearn/trpc/client';
@@ -73,14 +73,14 @@ export function RequestChangesCard({
   const actionsDisabled = !pending || decision.isPending;
   const canApprove = !!pending?.diff.files;
   return (
-    <div className="border rounded p-2">
+    <div className="course-agent-review border rounded-3">
       {data?.status === 'decided' && data.result ? (
         <ReviewResult result={data.result} />
       ) : (
         <ReviewActions
           disabled={actionsDisabled}
           canApprove={canApprove}
-          fileCount={pending?.diff.files?.length ?? null}
+          files={pending?.diff.files ?? null}
           onViewChanges={() => setShowChanges(true)}
           onDecision={decide}
         />
@@ -151,28 +151,51 @@ export function RequestChangesCard({
 function ReviewActions({
   disabled,
   canApprove,
-  fileCount,
+  files,
   onViewChanges,
   onDecision,
 }: {
   disabled: boolean;
   canApprove: boolean;
-  fileCount: number | null;
+  files: ReviewDiffFile[] | null;
   onViewChanges: () => void;
   onDecision: (decision: 'approved' | 'denied') => void;
 }) {
+  const additions = files?.reduce((sum, file) => sum + file.additions, 0) ?? 0;
+  const deletions = files?.reduce((sum, file) => sum + file.deletions, 0) ?? 0;
   return (
-    <div className="d-flex flex-wrap align-items-center gap-2">
+    <>
       <div className="d-flex align-items-center gap-2">
         <i className="bi bi-exclamation-triangle text-warning" aria-hidden="true" />
         <span>Review course changes</span>
       </div>
-      <Button variant="link" size="sm" className="p-0 text-nowrap" onClick={onViewChanges}>
-        {fileCount === null
-          ? 'View changes'
-          : `View ${fileCount === 1 ? '1 changed file' : `${fileCount} changed files`}`}
-      </Button>
-      <div className="d-flex align-items-center gap-2 flex-shrink-0 ms-auto">
+      <ListGroup className="my-2">
+        <ListGroup.Item
+          variant="secondary"
+          className="d-flex align-items-center gap-2 small"
+          title="View changes"
+          action
+          onClick={onViewChanges}
+        >
+          <i className="bi bi-file-earmark-diff" aria-hidden="true" />
+          {files && (
+            <span className="text-truncate">
+              {files.length === 1 ? '1 changed file' : `${files.length} changed files`}
+            </span>
+          )}
+          {files?.some((file) => file.patch !== null) && (
+            <span className="text-nowrap">
+              <span className="text-success">+{additions}</span>{' '}
+              <span className="text-danger">−{deletions}</span>
+            </span>
+          )}
+          <span className="link-primary text-nowrap ms-auto">
+            View<span className="course-agent-review-view-wide"> changes</span>
+            <i className="bi bi-chevron-right ms-1" aria-hidden="true" />
+          </span>
+        </ListGroup.Item>
+      </ListGroup>
+      <div className="d-flex flex-wrap gap-2">
         <Button size="sm" disabled={disabled || !canApprove} onClick={() => onDecision('approved')}>
           Approve
         </Button>
@@ -185,7 +208,7 @@ function ReviewActions({
           Deny
         </Button>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -243,9 +266,6 @@ function ReviewChangesModal({
         {error}
       </Modal.Body>
       <Modal.Footer>
-        <Button variant="outline-secondary" onClick={onHide}>
-          Close
-        </Button>
         <Button
           variant="outline-danger"
           disabled={actionsDisabled}

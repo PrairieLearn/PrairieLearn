@@ -714,7 +714,7 @@ function Composer({
         <Form.Control
           as="textarea"
           rows={2}
-          className="course-agent-composer-input border-0 shadow-none bg-transparent mb-1"
+          className="course-agent-composer-input border-0 shadow-none bg-transparent p-0"
           value={draft}
           placeholder={placeholder}
           aria-label="Message"
@@ -734,7 +734,7 @@ function Composer({
             onAttach([...event.clipboardData.files]);
           }}
         />
-        <div className="d-flex align-items-center gap-2 px-2 pb-2">
+        <div className="d-flex align-items-center gap-2 mt-2">
           <input
             ref={fileInputRef}
             type="file"
@@ -746,7 +746,7 @@ function Composer({
             }}
           />
           <Button
-            variant="link"
+            variant="outline-secondary"
             size="sm"
             className="course-agent-icon-button"
             aria-label="Attach files"
@@ -771,6 +771,7 @@ function Composer({
               <Button
                 type="submit"
                 size="sm"
+                className="course-agent-icon-button"
                 aria-label={sendLabel}
                 disabled={!draft.trim() || disabled || pending || invalidAttachment}
               >
