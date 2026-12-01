@@ -416,7 +416,7 @@ WHERE
         aq.assessment_id = a.id
         AND aq.deleted_at IS NULL
         AND (
-          q.course_id <> $course_id
+          q.course_id != $course_id
           OR q.qid LIKE '@%'
         )
     )
