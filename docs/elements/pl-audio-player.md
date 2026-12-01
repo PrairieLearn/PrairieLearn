@@ -124,6 +124,8 @@ A play is counted when the browser reports that audio is actually playing. A loa
 
 Seeking is allowed by default for unlimited playback and disabled when `max-plays` is set. Set `allow-seeking="true"` or `allow-seeking="false"` to override this behavior.
 
+When seeking is enabled, circular-arrow buttons on either side of Play move backward or forward five seconds, stopping at the recording's beginning or end. These buttons preserve the current playing or paused state and do not use another play within an active session. When seeking is disabled, the buttons are hidden and the progress bar has no draggable handle.
+
 Limited players include a test-sound button that plays three tones at increasing volume without using a play. This lets students check their audio before starting the recording. During the test, an ear icon and three progressively larger dots temporarily replace the seek bar without changing the player's layout. Each dot lights while its tone plays, and all dots dim between tones. The indicators also remain visible with all dots dim for 300 ms before the first tone and after the last tone. The test button turns blue and stays disabled until the tones finish. The button is hidden if the browser cannot play the test sound. Starting or resuming a limited recording is disabled while the player is muted or at zero volume. Unmute or increase the volume to enable playback.
 
 Limited players always show the number of plays remaining. The count decreases when a session starts. A student can finish or resume the final session even when the count reaches zero. After that session ends, further playback is disabled.

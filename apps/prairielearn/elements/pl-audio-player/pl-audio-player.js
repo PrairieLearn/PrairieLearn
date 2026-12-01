@@ -145,6 +145,8 @@
       this.$playLock = this.$container.find('.pl-audio-player-play-lock').first();
       this.$playButton = this.$container.find('.pl-audio-player-play').first();
       this.$playTooltip = this.$container.find('.pl-audio-player-play-tooltip').first();
+      this.$skipBackward = this.$container.find('.pl-audio-player-skip-backward').first();
+      this.$skipForward = this.$container.find('.pl-audio-player-skip-forward').first();
       this.$seekLock = this.$container.find('.pl-audio-player-seek-lock').first();
       this.$seek = this.$container.find('.pl-audio-player-seek').first();
       this.$seekTooltip = this.$container.find('.pl-audio-player-seek-tooltip').first();
@@ -255,7 +257,9 @@
         'error.plAudioPlayer': () => this.#onError(),
       });
       this.$playButton.on('click', () => this.#togglePlayback());
-      this.$seek.on('input', () => this.#onSeekInput());
+      this.$skipBackward.on('click', () => this.#seekTo(this.media.currentTime - 5));
+      this.$skipForward.on('click', () => this.#seekTo(this.media.currentTime + 5));
+      this.$seek.on('input', () => this.#seekTo(Number(this.$seek.val())));
       this.$testSoundButton.on('click', () => this.#playTestSound());
       this.$muteButton.on('click', () => this.#toggleMuted());
       this.$volume.on('input', () => this.#onVolumeInput());
@@ -341,7 +345,14 @@
       const currentTime = Number.isFinite(this.media.currentTime) ? this.media.currentTime : 0;
       this.$seek.attr('max', String(duration));
       this.$seek.val(String(Math.min(currentTime, duration)));
+      this.$seek.css(
+        '--pl-audio-player-progress',
+        `${duration > 0 ? Math.max(0, Math.min(currentTime / duration, 1)) * 100 : 0}%`,
+      );
       this.$time.text(`${this.#formatTime(currentTime)} / ${this.#formatTime(duration)}`);
+      this.$skipBackward
+        .add(this.$skipForward)
+        .prop('disabled', !this.config.allowSeeking || duration <= 0);
     }
 
     #renderControls(inactiveAndExhausted) {
@@ -384,6 +395,7 @@
         'Seeking disabled.',
         'Seek',
       );
+      this.$skipBackward.add(this.$skipForward).prop('hidden', !this.config.allowSeeking);
 
       const muted = this.media.muted || this.media.volume === 0;
       const muteLabel = muted ? 'Unmute' : 'Mute';
@@ -449,13 +461,15 @@
       }
     }
 
-    #onSeekInput() {
+    #seekTo(nextTime) {
       if (!this.config.allowSeeking) {
         this.#showLockout(this.$seekLock);
         return;
       }
-      const nextTime = Number(this.$seek.val());
-      if (Number.isFinite(nextTime)) this.media.currentTime = nextTime;
+      const duration = this.media.duration;
+      if (!Number.isFinite(nextTime) || !Number.isFinite(duration) || duration <= 0) return;
+      this.media.currentTime = Math.max(0, Math.min(nextTime, duration));
+      this.#renderProgress();
     }
 
     async #playTestSound() {

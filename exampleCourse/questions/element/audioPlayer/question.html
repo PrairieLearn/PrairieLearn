@@ -10,8 +10,9 @@
   <pl-question-panel>
     <p>
       Set <code>file-name="arrival.wav"</code> to play a local recording. By default, playback is
-      unlimited, and students can pause, resume, and seek within the recording. Use
-      <code>label</code> to give each player a descriptive, accessible name.
+      unlimited, and students can pause, resume, and seek within the recording. The circular-arrow
+      buttons on either side of Play move backward or forward five seconds. Use <code>label</code>
+      to give each player a descriptive, accessible name.
     </p>
     <pl-audio-player file-name="arrival.wav" label="Practice recording" player-name="practice"></pl-audio-player>
   </pl-question-panel>
@@ -83,7 +84,12 @@
       player-name="direction-prompt"
     ></pl-audio-player>
   </pl-question-panel>
-  <pl-string-input answers-name="direction" ignore-case="true" label="Direction:"></pl-string-input>
+  <pl-string-input
+    answers-name="direction"
+    ignore-case="true"
+    allow-blank="true"
+    label="Direction:"
+  ></pl-string-input>
 </pl-card>
 
 <pl-card header="Listening comprehension">
@@ -91,7 +97,7 @@
     <p>Listen to the sentence, then select the stated arrival time. You can play it twice.</p>
     <pl-audio-player file-name="arrival.wav" label="Arrival announcement" max-plays="2"></pl-audio-player>
   </pl-question-panel>
-  <pl-multiple-choice answers-name="arrival_time">
+  <pl-multiple-choice answers-name="arrival_time" allow-blank="true">
     <pl-answer correct="false">2:30</pl-answer>
     <pl-answer correct="true">3:30</pl-answer>
     <pl-answer correct="false">4:30</pl-answer>

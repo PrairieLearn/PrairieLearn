@@ -24,12 +24,14 @@ const defaultConfig = {
 
 function createPlayer({
   config = {},
+  duration = 10,
   playsUsed = 0,
   storage = {},
   storageUnavailable = false,
   dom: existingDom,
 }: {
   config?: Partial<typeof defaultConfig>;
+  duration?: number;
   playsUsed?: number;
   storage?: Record<string, string>;
   storageUnavailable?: boolean;
@@ -63,14 +65,15 @@ function createPlayer({
   Object.defineProperties(media, {
     paused: { get: () => state.paused },
     ended: { get: () => state.ended },
-    duration: { value: 10 },
+    duration: { value: duration, configurable: true },
   });
   const dispatch = (name: string) => media.dispatchEvent(new dom.window.Event(name));
-  media.play = vi.fn(async () => {
+  const play = vi.fn(async () => {
     state.paused = false;
     state.ended = false;
     dispatch('play');
   });
+  media.play = play;
   media.pause = vi.fn(() => {
     state.paused = true;
     dispatch('pause');
@@ -99,6 +102,7 @@ function createPlayer({
     controls,
     placeholder,
     playButton,
+    play,
     count,
     dispatch,
     async initialize() {
@@ -179,6 +183,91 @@ afterEach(() => {
 });
 
 describe('pl-audio-player', () => {
+  it('jumps five seconds and clamps to the recording boundaries without starting playback', async () => {
+    const player = createPlayer({ config: { allowSeeking: true } });
+    const backward = player.container.querySelector<HTMLButtonElement>(
+      '.pl-audio-player-skip-backward',
+    )!;
+    const forward = player.container.querySelector<HTMLButtonElement>(
+      '.pl-audio-player-skip-forward',
+    )!;
+    const seek = player.container.querySelector<HTMLInputElement>('.pl-audio-player-seek')!;
+    const time = player.container.querySelector('.pl-audio-player-time')!;
+    expect(backward.hidden).toBe(true);
+    expect(forward.hidden).toBe(true);
+    await player.initialize();
+    expect(backward.hidden).toBe(false);
+    expect(forward.hidden).toBe(false);
+
+    forward.click();
+    expect(player.media.currentTime).toBe(5);
+    expect(seek.value).toBe('5');
+    expect(time.textContent).toBe('0:05 / 0:10');
+    backward.click();
+    backward.click();
+    expect(player.media.currentTime).toBe(0);
+
+    seek.value = '8';
+    seek.dispatchEvent(new player.dom.window.Event('input'));
+    expect(player.media.currentTime).toBe(8);
+    expect(time.textContent).toBe('0:08 / 0:10');
+    forward.click();
+    expect(player.media.currentTime).toBe(10);
+    expect(seek.value).toBe('10');
+    expect(time.textContent).toBe('0:10 / 0:10');
+    expect(player.media.paused).toBe(true);
+    expect(player.play).not.toHaveBeenCalled();
+    expect(player.count.value).toBe('0');
+  });
+
+  it('preserves playback and the final session budget when jumping', async () => {
+    const player = createPlayer({ config: { allowSeeking: true, maxPlays: 1 } });
+    await player.initialize();
+    const backward = player.container.querySelector<HTMLButtonElement>(
+      '.pl-audio-player-skip-backward',
+    )!;
+    const forward = player.container.querySelector<HTMLButtonElement>(
+      '.pl-audio-player-skip-forward',
+    )!;
+    player.start();
+    forward.click();
+    expect(player.media.currentTime).toBe(5);
+    backward.click();
+    expect(player.media.currentTime).toBe(0);
+    expect(player.media.paused).toBe(false);
+    expect(player.count.value).toBe('1');
+    player.playButton.click();
+    forward.click();
+    expect(player.media.currentTime).toBe(5);
+    expect(player.media.paused).toBe(true);
+    expect(player.count.value).toBe('1');
+    expect(player.play).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([Number.NaN, Infinity, 0])(
+    'waits for a finite, positive duration before allowing jumps: %s',
+    async (duration) => {
+      const player = createPlayer({ config: { allowSeeking: true }, duration });
+      await player.initialize();
+      const backward = player.container.querySelector<HTMLButtonElement>(
+        '.pl-audio-player-skip-backward',
+      )!;
+      const forward = player.container.querySelector<HTMLButtonElement>(
+        '.pl-audio-player-skip-forward',
+      )!;
+      expect(backward.disabled).toBe(true);
+      expect(forward.disabled).toBe(true);
+      forward.click();
+      expect(player.media.currentTime).toBe(0);
+      Object.defineProperty(player.media, 'duration', { value: 20 });
+      player.dispatch('loadedmetadata');
+      expect(backward.disabled).toBe(false);
+      expect(forward.disabled).toBe(false);
+      forward.click();
+      expect(player.media.currentTime).toBe(5);
+    },
+  );
+
   it.each([true, false])(
     'synchronizes test dots with tones and restores seeking permissions: %s',
     async (allowSeeking) => {
@@ -539,7 +628,22 @@ describe('pl-audio-player', () => {
     expect(
       player.dom.window.document.querySelector<HTMLInputElement>('.pl-audio-player-seek')!.disabled,
     ).toBe(true);
+    for (const button of player.container.querySelectorAll<HTMLButtonElement>(
+      '.pl-audio-player-skip',
+    )) {
+      expect(button.hidden).toBe(true);
+      expect(button.disabled).toBe(true);
+      button.dispatchEvent(new player.dom.window.Event('click'));
+      expect(player.media.currentTime).toBe(5);
+    }
+    player.media.currentTime = 10;
+    player.dispatch('timeupdate');
     player.finish();
+    expect(
+      player.container
+        .querySelector<HTMLInputElement>('.pl-audio-player-seek')!
+        .style.getPropertyValue('--pl-audio-player-progress'),
+    ).toBe('100%');
     player.media.currentTime = 0;
     player.dispatch('seeking');
     player.start();

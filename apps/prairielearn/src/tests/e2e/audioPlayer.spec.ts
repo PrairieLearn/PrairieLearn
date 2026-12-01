@@ -5,6 +5,23 @@ import { syncCourse } from '../helperCourse.js';
 
 import { expect, test } from './fixtures.js';
 
+function createAudio(duration: number) {
+  const audio = Buffer.alloc(44 + 32000 * duration);
+  audio.write('RIFF', 0);
+  audio.writeUInt32LE(audio.length - 8, 4);
+  audio.write('WAVEfmt ', 8);
+  audio.writeUInt32LE(16, 16);
+  audio.writeUInt16LE(1, 20);
+  audio.writeUInt16LE(1, 22);
+  audio.writeUInt32LE(16000, 24);
+  audio.writeUInt32LE(32000, 28);
+  audio.writeUInt16LE(2, 32);
+  audio.writeUInt16LE(16, 34);
+  audio.write('data', 36);
+  audio.writeUInt32LE(audio.length - 44, 40);
+  return audio;
+}
+
 test('keeps audio tests stable and preserves the playback budget through reloads, navigation, and submissions', async ({
   page,
   browser,
@@ -20,19 +37,7 @@ test('keeps audio tests stable and preserves the playback budget through reloads
   );
 
   // A short PCM clip exercises real browser playback without slowing down the test.
-  const audio = Buffer.alloc(44 + 8000);
-  audio.write('RIFF', 0);
-  audio.writeUInt32LE(audio.length - 8, 4);
-  audio.write('WAVEfmt ', 8);
-  audio.writeUInt32LE(16, 16);
-  audio.writeUInt16LE(1, 20);
-  audio.writeUInt16LE(1, 22);
-  audio.writeUInt32LE(16000, 24);
-  audio.writeUInt32LE(32000, 28);
-  audio.writeUInt16LE(2, 32);
-  audio.writeUInt16LE(16, 34);
-  audio.write('data', 36);
-  audio.writeUInt32LE(audio.length - 44, 40);
+  const audio = createAudio(0.25);
 
   try {
     await fs.mkdir(path.dirname(audioPath), { recursive: true });
@@ -193,6 +198,12 @@ test('keeps audio tests stable and preserves the playback budget through reloads
     ).toBeVisible();
     await expect(play).toBeDisabled();
 
+    await expect(controls.getByRole('slider', { name: 'Seek', exact: true })).toHaveCSS(
+      '--pl-audio-player-progress',
+      '100%',
+    );
+    await page.screenshot({ path: test.info().outputPath('completed-player.png') });
+
     await page.getByRole('button', { name: /Save & Grade/ }).click();
     await expect(page.getByRole('heading', { name: 'Submitted answer' })).toHaveCount(2);
     await expect(
@@ -207,6 +218,103 @@ test('keeps audio tests stable and preserves the playback budget through reloads
     ).toBeVisible();
     await expect(play).toBeDisabled();
     await page.screenshot({ path: test.info().outputPath('exhausted-after-reload.png') });
+  } finally {
+    await fs.writeFile(questionPath, original);
+    await fs.rm(audioPath);
+    await syncCourse(testCoursePath);
+  }
+});
+
+test('seeks five seconds with compact controls around Play and hides them when seeking is disabled', async ({
+  page,
+  testCoursePath,
+  courseInstance,
+}) => {
+  const questionPath = path.join(testCoursePath, 'questions/addNumbers/question.html');
+  const original = await fs.readFile(questionPath, 'utf8');
+  const audioPath = path.join(
+    testCoursePath,
+    'questions/addNumbers/clientFilesQuestion/seeking-test.wav',
+  );
+  try {
+    await fs.mkdir(path.dirname(audioPath), { recursive: true });
+    await fs.writeFile(audioPath, createAudio(20));
+    await fs.writeFile(
+      questionPath,
+      `${original}
+        <pl-question-panel>
+          <pl-audio-player file-name="seeking-test.wav" max-plays="1" allow-seeking="true" label="Seekable recording" player-name="seekable"></pl-audio-player>
+          <pl-audio-player file-name="seeking-test.wav" max-plays="1" label="Locked recording" player-name="locked"></pl-audio-player>
+        </pl-question-panel>`,
+    );
+    await syncCourse(testCoursePath);
+    await page.goto(`/pl/course_instance/${courseInstance.id}/assessments`);
+    await page.getByRole('link', { name: 'Homework for automatic test suite' }).click();
+    await page.getByRole('link', { name: 'Add two numbers' }).click();
+
+    const controls = page.getByRole('group', { name: 'Seekable recording', exact: true });
+    const locked = page.getByRole('group', { name: 'Locked recording', exact: true });
+    const forward = controls.getByRole('button', { name: 'Forward 5 seconds', exact: true });
+    const backward = controls.getByRole('button', { name: 'Back 5 seconds', exact: true });
+    const seek = controls.getByRole('slider', { name: 'Seek', exact: true });
+    await expect(forward).toBeEnabled();
+    await expect(backward).toBeEnabled();
+    await expect(locked.getByRole('button', { name: /5 seconds/ })).toHaveCount(0);
+    await expect(locked.getByRole('slider', { name: 'Seek', exact: true })).toBeDisabled();
+
+    await forward.click();
+    await expect(seek).toHaveValue('5');
+    await backward.press('Enter');
+    await expect(seek).toHaveValue('0');
+    await backward.click();
+    await expect(seek).toHaveValue('0');
+    await forward.press('Space');
+    await expect(seek).toHaveValue('5');
+    await seek.fill('18');
+    await forward.click();
+    await expect(seek).toHaveValue('20');
+    await expect(controls.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+    await expect(page.getByText('1 play left.', { exact: true })).toHaveCount(2);
+
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const player of [controls, locked]) {
+        const layout = await player.evaluate((element) => {
+          const play = element.querySelector<HTMLButtonElement>('button[aria-label="Play"]')!;
+          const playBounds = play.getBoundingClientRect();
+          return {
+            playWidth: playBounds.width,
+            playHeight: playBounds.height,
+            buttons: [...element.querySelectorAll<HTMLButtonElement>('button')]
+              .filter((button) => button !== play && !button.hidden)
+              .map((button) => {
+                const bounds = button.getBoundingClientRect();
+                return { width: bounds.width, height: bounds.height };
+              }),
+          };
+        });
+        for (const button of layout.buttons) {
+          expect(layout.playWidth).toBeGreaterThan(button.width);
+          expect(layout.playHeight).toBeGreaterThanOrEqual(button.height);
+        }
+      }
+      for (const button of [backward, forward]) {
+        await expect(button).toHaveCSS('border-top-width', '0px');
+      }
+      const positions = await Promise.all(
+        [backward, controls.getByRole('button', { name: 'Play', exact: true }), forward, seek].map(
+          (control) => control.boundingBox(),
+        ),
+      );
+      expect(positions[0]!.x).toBeLessThan(positions[1]!.x);
+      expect(positions[1]!.x).toBeLessThan(positions[2]!.x);
+      expect(positions[2]!.x).toBeLessThan(positions[3]!.x);
+      expect(positions[0]!.y + positions[0]!.height / 2).toBeCloseTo(
+        positions[3]!.y + positions[3]!.height / 2,
+        0,
+      );
+      await page.screenshot({ path: test.info().outputPath(`seeking-controls-${width}.png`) });
+    }
   } finally {
     await fs.writeFile(questionPath, original);
     await fs.rm(audioPath);
