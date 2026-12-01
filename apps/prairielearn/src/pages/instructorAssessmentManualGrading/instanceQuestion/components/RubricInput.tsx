@@ -341,11 +341,14 @@ function RubricGroup({
             </span>
           )}
         </button>
-        {(item.explanationRendered || item.graderNoteRendered) && !collapsed && (
-          // Lines up with the group name, after the chevron.
+        {(item.explanationRendered || item.graderNoteRendered) && (
+          // Lines up with the group name, after the chevron. Hidden rather than
+          // unmounted while collapsed, so math that MathJax typeset on page
+          // load is still rendered when the group is expanded.
           <div
             className="rubric-group-guidance small text-body-secondary"
             style={{ paddingLeft: '1.5rem' }}
+            hidden={collapsed}
           >
             {item.explanationRendered && (
               <div
