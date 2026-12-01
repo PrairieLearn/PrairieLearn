@@ -38,10 +38,7 @@ import { selectCourseInstanceGraderStaff } from '../../../models/course-instance
 import { selectStudentLabelsInCourseInstance } from '../../../models/student-label.js';
 
 import { AssessmentQuestionManualGrading } from './AssessmentQuestionManualGrading.html.js';
-import {
-  selectInstanceQuestionsForManualGrading,
-  selectRubricTemplateKeys,
-} from './queries.js';
+import { selectInstanceQuestionsForManualGrading, selectRubricTemplateKeys } from './queries.js';
 
 const router = Router();
 

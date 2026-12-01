@@ -61,13 +61,29 @@ function rubricItemEquals(a: RubricItemData['rubric_item'], b: RubricItemData['r
   );
 }
 
+export function getRubricExportFileName({
+  courseShortName,
+  courseInstanceShortName,
+  assessmentTid,
+  questionQid,
+}: {
+  courseShortName: string | null;
+  courseInstanceShortName: string | null;
+  assessmentTid: string | null;
+  questionQid: string | null;
+}) {
+  const base = `${courseShortName}__${courseInstanceShortName}__${assessmentTid}__${questionQid}__rubric_settings`;
+  return base.replaceAll(/[^a-zA-Z0-9_-]/g, '_') + '.json';
+}
+
 export function RubricSettings({
   hasCourseInstancePermissionEdit,
   assessmentQuestion,
   rubricData,
   csrfToken,
   aiGradingStats,
-  context,
+  exportFileName,
+  templateKeys,
   onSaved,
 }: {
   hasCourseInstancePermissionEdit: boolean;
@@ -75,13 +91,8 @@ export function RubricSettings({
   rubricData: RubricData | null | undefined;
   csrfToken: string;
   aiGradingStats: AiGradingGeneralStats | null;
-  context: {
-    course_short_name: string | null;
-    course_instance_short_name: string | null;
-    assessment_tid: string | null;
-    question_qid: string | null;
-    templateKeys: RubricTemplateKeys;
-  };
+  exportFileName: string;
+  templateKeys: RubricTemplateKeys;
   onSaved?: (data: {
     rubric_data: RubricData | null;
     aiGradingStats: AiGradingGeneralStats | null;
@@ -100,9 +111,7 @@ export function RubricSettings({
     })) ?? [];
   // Underscore-prefixed keys (e.g. `_files`) are reserved for system-defined data.
   const params = (['params', 'correct_answers', 'submitted_answers'] as const).flatMap((group) =>
-    context.templateKeys[group]
-      .filter((key) => !key.startsWith('_'))
-      .map((key) => `{{${group}.${key}}}`),
+    templateKeys[group].filter((key) => !key.startsWith('_')).map((key) => `{{${group}.${key}}}`),
   );
 
   // Define states
@@ -297,12 +306,6 @@ export function RubricSettings({
       })),
     };
 
-    const { course_short_name, course_instance_short_name, assessment_tid, question_qid } = context;
-    const exportFileName =
-      `${course_short_name}__${course_instance_short_name}__${assessment_tid}__${question_qid}__rubric_settings`.replaceAll(
-        /[^a-zA-Z0-9_-]/g,
-        '_',
-      ) + '.json';
     downloadAsJSON(rubricData, exportFileName);
   };
 

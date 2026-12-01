@@ -25,7 +25,7 @@ import {
   useTanstackTable,
 } from '@prairielearn/ui';
 
-import { RubricSettings } from '../../../../components/RubricSettings.js';
+import { RubricSettings, getRubricExportFileName } from '../../../../components/RubricSettings.js';
 import { AiGradingProgressInfo } from '../../../../components/ServerJobProgress/AiGradingProgressInfo.js';
 import { useServerJobProgress } from '../../../../components/ServerJobProgress/useServerJobProgress.js';
 import type { AiGradingGeneralStats } from '../../../../ee/lib/ai-grading/types.js';
@@ -669,13 +669,13 @@ export function AssessmentQuestionTable({
           rubricData={rubricData}
           csrfToken={csrfToken}
           aiGradingStats={aiGradingStats}
-          context={{
-            course_short_name: course.short_name,
-            course_instance_short_name: courseInstance.short_name,
-            assessment_tid: assessment.tid!,
-            question_qid: questionQid,
-            templateKeys: rubricTemplateKeys,
-          }}
+          exportFileName={getRubricExportFileName({
+            courseShortName: course.short_name,
+            courseInstanceShortName: courseInstance.short_name,
+            assessmentTid: assessment.tid,
+            questionQid,
+          })}
+          templateKeys={rubricTemplateKeys}
           onSaved={onRubricSettingsSaved}
         />
       </div>
