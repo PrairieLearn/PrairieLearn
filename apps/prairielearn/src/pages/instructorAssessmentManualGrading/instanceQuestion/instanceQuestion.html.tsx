@@ -392,9 +392,11 @@ export function InstanceQuestion({
                     course_instance_short_name: resLocals.course_instance.short_name,
                     assessment_tid: resLocals.assessment.tid,
                     question_qid: resLocals.question.qid,
-                    variant_params: resLocals.variant.params,
-                    variant_true_answer: resLocals.variant.true_answer,
-                    submission_submitted_answer: resLocals.submission?.submitted_answer,
+                    templateKeys: {
+                      params: Object.keys(resLocals.variant.params ?? {}),
+                      correct_answers: Object.keys(resLocals.variant.true_answer ?? {}),
+                      submitted_answers: Object.keys(resLocals.submission?.submitted_answer ?? {}),
+                    },
                   }}
                 />,
               )}

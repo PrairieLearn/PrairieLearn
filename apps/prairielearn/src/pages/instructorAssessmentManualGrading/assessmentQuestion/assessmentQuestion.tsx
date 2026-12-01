@@ -40,7 +40,7 @@ import { selectStudentLabelsInCourseInstance } from '../../../models/student-lab
 import { AssessmentQuestionManualGrading } from './AssessmentQuestionManualGrading.html.js';
 import {
   selectInstanceQuestionsForManualGrading,
-  selectRubricSettingsContextKeys,
+  selectRubricTemplateKeys,
 } from './queries.js';
 
 const router = Router();
@@ -90,7 +90,7 @@ router.get(
       res.locals.assessment_question,
     );
 
-    const rubricSettingsContextKeys = await selectRubricSettingsContextKeys({
+    const rubricTemplateKeys = await selectRubricTemplateKeys({
       assessment_question: res.locals.assessment_question,
     });
 
@@ -217,7 +217,7 @@ router.get(
                 questionNumber={Number(number_in_alternative_group)}
                 availableAiGradingProviders={availableAiGradingProviders}
                 aiGradingRelativeCosts={aiGradingRelativeCosts}
-                rubricSettingsContextKeys={rubricSettingsContextKeys}
+                rubricTemplateKeys={rubricTemplateKeys}
               />
             </Hydrate>
           </>

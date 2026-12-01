@@ -38,7 +38,7 @@ import type {
   StaffUser,
 } from '../../../../lib/client/safe-db-types.js';
 import type { EnumAiGradingProvider } from '../../../../lib/db-types.js';
-import type { RubricData } from '../../../../lib/manualGrading.types.js';
+import type { RubricData, RubricTemplateKeys } from '../../../../lib/manualGrading.types.js';
 import { useTRPC } from '../../../../trpc/assessmentQuestion/context.js';
 import type { ManualGradingError } from '../../../../trpc/assessmentQuestion/manual-grading.js';
 import {
@@ -46,7 +46,6 @@ import {
   type GradingStatusValue,
   type InstanceQuestionRowWithAIGradingStats,
 } from '../assessmentQuestion.types.js';
-import type { RubricSettingsContextKeys } from '../queries.js';
 import { createColumns } from '../utils/columnDefinitions.js';
 import { createColumnFilters } from '../utils/columnFilters.js';
 import { generateAiGraderName } from '../utils/columnUtils.js';
@@ -99,7 +98,7 @@ interface AssessmentQuestionTableProps {
   initialOngoingJobSequenceTokens: Record<string, string> | null;
   availableAiGradingProviders: EnumAiGradingProvider[];
   aiGradingRelativeCosts: Record<string, string>;
-  rubricSettingsContextKeys: RubricSettingsContextKeys;
+  rubricTemplateKeys: RubricTemplateKeys;
   onSetGroupInfoModalState: (modalState: GroupInfoModalState) => void;
   onSetConflictModalState: (modalState: ConflictModalState) => void;
   onRubricSettingsSaved: (data: {
@@ -156,7 +155,7 @@ export function AssessmentQuestionTable({
   initialOngoingJobSequenceTokens,
   availableAiGradingProviders,
   aiGradingRelativeCosts,
-  rubricSettingsContextKeys,
+  rubricTemplateKeys,
   onSetGroupInfoModalState,
   onSetConflictModalState,
   onRubricSettingsSaved,
@@ -675,7 +674,7 @@ export function AssessmentQuestionTable({
             course_instance_short_name: courseInstance.short_name,
             assessment_tid: assessment.tid!,
             question_qid: questionQid,
-            ...rubricSettingsContextKeys,
+            templateKeys: rubricTemplateKeys,
           }}
           onSaved={onRubricSettingsSaved}
         />

@@ -11,7 +11,11 @@ import { dispatchInstanceQuestionGradingPanelUpdate } from '../lib/client/manual
 import { mathjaxTypeset } from '../lib/client/mathjax.js';
 import type { StaffAssessmentQuestion } from '../lib/client/safe-db-types.js';
 import type { RubricItem } from '../lib/db-types.js';
-import type { RenderedRubricItem, RubricData } from '../lib/manualGrading.types.js';
+import type {
+  RenderedRubricItem,
+  RubricData,
+  RubricTemplateKeys,
+} from '../lib/manualGrading.types.js';
 
 type RubricItemData = Omit<RenderedRubricItem, 'rubric_item' | 'num_submissions'> & {
   rubric_item: Omit<RubricItem, 'rubric_id' | 'id' | 'number' | 'points' | 'show_to_students'> & {
@@ -71,7 +75,13 @@ export function RubricSettings({
   rubricData: RubricData | null | undefined;
   csrfToken: string;
   aiGradingStats: AiGradingGeneralStats | null;
-  context: Record<string, any>;
+  context: {
+    course_short_name: string | null;
+    course_instance_short_name: string | null;
+    assessment_tid: string | null;
+    question_qid: string | null;
+    templateKeys: RubricTemplateKeys;
+  };
   onSaved?: (data: {
     rubric_data: RubricData | null;
     aiGradingStats: AiGradingGeneralStats | null;
@@ -88,15 +98,12 @@ export function RubricSettings({
           ? rubricItemsWithDisagreementCount[item.rubric_item.id]
           : null,
     })) ?? [];
-  const { variant_params, variant_true_answer, submission_submitted_answer } = context;
-  const groups = {
-    params: variant_params,
-    correct_answers: variant_true_answer,
-    submitted_answers: submission_submitted_answer,
-  };
-  const params = Object.entries(groups).flatMap(([groupName, groupParams]) => {
-    return Object.keys(groupParams || {}).map((groupParam) => `{{${groupName}.${groupParam}}}`);
-  });
+  // Underscore-prefixed keys (e.g. `_files`) are reserved for system-defined data.
+  const params = (['params', 'correct_answers', 'submitted_answers'] as const).flatMap((group) =>
+    context.templateKeys[group]
+      .filter((key) => !key.startsWith('_'))
+      .map((key) => `{{${group}.${key}}}`),
+  );
 
   // Define states
   const [rubricItems, setRubricItems] = useState<RubricItemData[]>(rubricItemDataMerged);
