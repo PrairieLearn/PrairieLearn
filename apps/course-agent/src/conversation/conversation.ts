@@ -199,11 +199,12 @@ interface ReviewRecord {
   snapshot: ReviewSnapshot;
   result: RequestChangesResult | null;
   /**
-   * Set when a delivery turn ends without the agent receiving the result (stopped or failed), or
-   * when the instructor stops a turn while this review waits. The result then goes to the agent
-   * with the instructor's next message, or with Resume after a blocked sandbox is repaired, rather
-   * than in a turn of its own: an automatic approval never continues a turn they stopped, and a
-   * failing delivery is not repeated. The instructor's own decision clears it.
+   * Keeps the result from being delivered in a turn of its own; it goes to the agent with the
+   * instructor's next message instead. Set when a turn ends by Stop or the usage limit while this
+   * review is open, so an automatic approval doesn't continue a turn that was stopped, and when a
+   * delivery turn ends before the agent receives the result, so a failing delivery isn't
+   * repeated. The instructor's own decision and an explicit Resume clear it, and the result is
+   * then delivered in a turn of its own. Named for Resume, once the only way to clear it.
    */
   waitsForResume: boolean;
 }
@@ -965,12 +966,17 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const status = this.record.lifecycle.status;
     // Read with `review`: a denial recorded during the await settles the review it admits by.
     const deniedReviewId = continuation ? null : (this.record.deniedByMessage ?? null);
-    // A result waiting for the instructor goes to the agent with their next message.
-    const carried = !continuation && review?.result && review.waitsForResume ? review : null;
+    // The review result this turn gives the agent: in a continuation of its own, or, when it waits
+    // for the instructor, before their message.
+    const reviewResultDelivery =
+      review?.result && (continuation || review.waitsForResume)
+        ? { review, result: review.result, withMessage: !continuation }
+        : null;
     // deliverWaitingResult() claims the conversation before the SDK calls back for a continuation.
     const admitted = continuation
-      ? review?.result && status === 'waiting_for_agent'
-      : (!review || carried) && (status === 'offline' || status === 'waiting_for_user');
+      ? reviewResultDelivery && status === 'waiting_for_agent'
+      : (!review || reviewResultDelivery) &&
+        (status === 'offline' || status === 'waiting_for_user');
     const refuse = (reason: string) => {
       // The SDK has already saved the message. Count it as handled, or the next submit would
       // send this refused prompt in place of the user's next one.
@@ -1004,9 +1010,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     const startup = this.record.sandboxId === null;
     const source = this.record.config;
-    const delivered = continuation && review?.result ? review : null;
-    // The review whose result this turn gives the agent, by itself or with a message.
-    const received = delivered ?? carried;
     const location =
       message && UserMessageMetadataSchema.safeParse(message.metadata ?? {}).data?.location;
     // File parts are left out rather than joined as blank lines.
@@ -1016,19 +1019,19 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       )
       .join('\n\n');
     const input: TurnInput = {
-      ...(delivered?.result
+      ...(reviewResultDelivery && !reviewResultDelivery.withMessage
         ? {
-            tag: reviewTag(delivered.id),
+            tag: reviewTag(reviewResultDelivery.review.id),
             once: true,
-            text: describeReviewResult(delivered.result, source.type),
+            text: describeReviewResult(reviewResultDelivery.result, source.type),
           }
         : {
             tag: messageTag(message!.id),
             text: formatRequest(
               deniedReviewId
                 ? describeDenialMessage(messageText)
-                : carried?.result
-                  ? describeResultWithMessage(carried.result, source.type, messageText)
+                : reviewResultDelivery
+                  ? describeResultWithMessage(reviewResultDelivery.result, source.type, messageText)
                   : messageText,
               attachments,
               images,
@@ -1092,7 +1095,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         });
         const toWrite = [...attachmentsToWrite(earlier, null, startup), ...attachments];
         if (toWrite.length > 0) await this.sandbox.writeAttachments(this.name, toWrite);
-        if (received) await this.advanceLocalBaseline(received);
+        if (reviewResultDelivery) await this.advanceLocalBaseline(reviewResultDelivery.review);
       },
       addCourseFiles:
         startup && !this.record.checkpoint
@@ -1130,15 +1133,16 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           deniedByMessage: deniedReviewId ? null : this.record.deniedByMessage,
         });
         if (nativeTurnId) this.stash({ nativeTurnId });
-        if (delivered?.result) {
-          // The agent now has the result: mark the delivery in chat history, so an attempt that
-          // fails first leaves no marker, and drop the snapshot so new messages are admitted.
-          native.emit(turnMarker(input.tag, summarizeReview(delivered.result)));
-          this.settleReview(delivered.id);
-        }
-        if (carried?.result) {
-          native.emit(reviewResultMarker(carried.id, summarizeReview(carried.result)));
-          this.settleReview(carried.id);
+        if (reviewResultDelivery) {
+          // The agent now has the result: mark it in chat history, so an attempt that fails first
+          // leaves no marker, and drop the snapshot so new messages are admitted.
+          const summary = summarizeReview(reviewResultDelivery.result);
+          native.emit(
+            reviewResultDelivery.withMessage
+              ? reviewResultMarker(reviewResultDelivery.review.id, summary)
+              : turnMarker(input.tag, summary),
+          );
+          this.settleReview(reviewResultDelivery.review.id);
         }
       },
       log,
@@ -1152,7 +1156,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       released: Promise.withResolvers<undefined>(),
       stop: null,
       shutdown: false,
-      deliveringReviewId: received?.id ?? null,
+      deliveringReviewId: reviewResultDelivery?.review.id ?? null,
       finishing: false,
     };
     this.active = active;
