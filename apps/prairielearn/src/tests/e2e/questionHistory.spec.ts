@@ -51,6 +51,9 @@ test('history preserves collapse choices during loading and reuses the rendered 
   await expect(page.locator('.collapsing')).toHaveCount(0);
   await older.click();
   await expect(older).toHaveAttribute('aria-expanded', 'true');
+  // Bootstrap marks the section expanded when its transition starts. A click on a
+  // toggle inside it while it is still animating can be lost on slow machines.
+  await expect(page.locator('.collapsing')).toHaveCount(0);
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
