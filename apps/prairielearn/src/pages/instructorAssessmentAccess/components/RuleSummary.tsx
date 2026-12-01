@@ -901,7 +901,7 @@ export function DateTableView({
           </div>
         </div>
         {rows.map((row, index) => (
-          // eslint-disable-next-line @eslint-react/no-array-index-key
+          // oxlint-disable-next-line react/no-array-index-key
           <div key={index} className="access-summary-row" role="row">
             <div
               className={clsx(
@@ -936,7 +936,7 @@ export function DateTableView({
       {footerItems.length > 0 && (
         <div className="access-summary-card-footer">
           {footerItems.map((item, index) => (
-            // eslint-disable-next-line @eslint-react/no-array-index-key
+            // oxlint-disable-next-line react/no-array-index-key
             <Fragment key={index}>
               <span>{item}</span>
               {index < footerItems.length - 1 && <span className="mx-1">·</span>}
@@ -1115,14 +1115,14 @@ export function DefaultRuleCurrentIndicator({
 
 export function PrairieTestExamsTable({
   exams,
-  beforeReleaseListed,
+  dateControlEnabled,
   initialMetadata,
   ptHost,
   formErrors,
   canFetchMetadata,
 }: {
   exams: DefaultRuleData['prairieTestExams'];
-  beforeReleaseListed: boolean;
+  dateControlEnabled: boolean;
   initialMetadata: PrairieTestExamMetadata[];
   ptHost: string;
   formErrors?: FieldErrors<DefaultRuleData>;
@@ -1212,7 +1212,7 @@ export function PrairieTestExamsTable({
 
           return (
             // We don't use UUID as they might be duplicated in the list.
-            // eslint-disable-next-line @eslint-react/no-array-index-key
+            // oxlint-disable-next-line react/no-array-index-key
             <div key={index} className="access-summary-row" role="row">
               <div className="access-summary-cell access-summary-cell--first" role="cell">
                 {uuidError ? (
@@ -1261,9 +1261,8 @@ export function PrairieTestExamsTable({
         })}
       </div>
       <div className="access-summary-card-footer">
-        <span>{formatListedForStudents(beforeReleaseListed)} before the exam</span>
-        <span className="mx-1">·</span>
-        <span>PrairieTest controls access and time limits during reservations</span>
+        PrairieTest controls access and time limits during reservations.
+        {dateControlEnabled && <> Date control also allows access outside PrairieTest.</>}
       </div>
     </div>
   );

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 
-/* eslint-disable import-x/order */
 // IMPORTANT: this must come first so that it can properly instrument our
-// dependencies like `pg` and `express`.
+// dependencies like `pg` and `express`. The comment below keeps import sorting
+// (`partitionByComment` in `.oxfmtrc.json`) from moving these imports.
 import * as opentelemetry from '@prairielearn/opentelemetry';
 import * as Sentry from '@prairielearn/sentry';
-/* eslint-enable import-x/order */
+// End of instrumentation imports.
 
 import * as fs from 'node:fs';
 import * as http from 'node:http';
@@ -76,6 +76,12 @@ import { isEnterprise } from './lib/license.js';
 import * as lifecycleHooks from './lib/lifecycle-hooks.js';
 import * as load from './lib/load.js';
 import { APP_ROOT_PATH, REPOSITORY_ROOT_PATH } from './lib/paths.js';
+import { closePrintRenderer } from './lib/printing/index.js';
+import {
+  beginPrintExportShutdown,
+  initPrintExportWorker,
+  waitForPrintExportWorkers,
+} from './lib/printing/print-exports.js';
 import * as serverJobs from './lib/server-jobs.js';
 import * as serverJobProgressSocket from './lib/serverJobProgressSocket.js';
 import { PostgresSessionStore } from './lib/session-store.js';
@@ -86,7 +92,10 @@ import * as workspace from './lib/workspace.js';
 import { markAllWorkspaceHostsUnhealthy } from './lib/workspaceHost.js';
 import { enterpriseOnly } from './middlewares/enterpriseOnly.js';
 import staticNodeModules from './middlewares/staticNodeModules.js';
-import { makeWorkspaceProxyMiddleware } from './middlewares/workspaceProxy.js';
+import {
+  handleWorkspaceUpgrade,
+  makeWorkspaceProxyMiddleware,
+} from './middlewares/workspaceProxy.js';
 import { selectCourseById } from './models/course.js';
 import * as freeformServer from './question-servers/freeform.js';
 import * as sprocs from './sprocs/index.js';
@@ -114,14 +123,18 @@ if ('h' in argv || 'help' in argv) {
     --sync-course <course_id>           Synchronize a course and exit
 `;
 
-  // eslint-disable-next-line no-console
+  // oxlint-disable-next-line no-console
   console.log(msg);
   process.exit(0);
 }
 
-function excludeRoutes(routes: string[], handler: RequestHandler) {
+function excludeRoutes(routes: (string | RegExp)[], handler: RequestHandler) {
   return (req: Request, res: Response, next: NextFunction) => {
-    if (routes.some((route) => req.path.startsWith(route))) {
+    if (
+      routes.some((route) =>
+        typeof route === 'string' ? req.path.startsWith(route) : route.test(req.path),
+      )
+    ) {
       next();
     } else {
       handler(req, res, next);
@@ -151,6 +164,14 @@ export async function initExpress(): Promise<Express> {
     res.send('.');
   });
 
+  if (process.env.DANGEROUSLY_ENABLE_TEST_ROUTES && process.env.NODE_ENV === 'test') {
+    app.post(
+      '/__test__/config',
+      express.json(),
+      (await import('./middlewares/testConfigOverrides.js')).default,
+    );
+  }
+
   // Set res.locals variables first, so they will be available on
   // all pages including the error page (which we could jump to at
   // any point.
@@ -158,6 +179,9 @@ export async function initExpress(): Promise<Express> {
     setLocalsFromConfig(res.locals);
     next();
   });
+
+  // Print assets carry a short-lived job credential instead of an instructor session.
+  (await import('./lib/printing/print-asset-routes.js')).applyPrintAssetRoutes(app);
 
   const sessionMiddleware = createSessionMiddleware({
     secret: config.secretKey,
@@ -324,11 +348,9 @@ export async function initExpress(): Promise<Express> {
   async function makeWorkspaceContainerRoutes({
     url,
     containerPathRegex,
-    publicQuestionEndpoint,
   }: {
     url: string;
     containerPathRegex: RegExp;
-    publicQuestionEndpoint: boolean;
   }) {
     const workspaceAuthRouter = Router();
     workspaceAuthRouter.use([
@@ -344,7 +366,7 @@ export async function initExpress(): Promise<Express> {
       (await import('./middlewares/authzWorkspaceCookieCheck.js')).default, // short-circuits if we have the workspace-authz cookie
       (await import('./middlewares/date.js')).default,
       (await import('./middlewares/authn.js')).default, // jumps to error handler if authn fails
-      (await import('./middlewares/authzWorkspace.js')).default({ publicQuestionEndpoint }), // jumps to error handler if authz fails
+      (await import('./middlewares/authzWorkspace.js')).authzWorkspaceContainer(), // jumps to error handler if authz fails
       (await import('./middlewares/authzWorkspaceCookieSet.js')).default, // sets the workspace-authz cookie
     ]);
     app.use(url, [
@@ -362,15 +384,11 @@ export async function initExpress(): Promise<Express> {
       makeWorkspaceProxyMiddleware(containerPathRegex),
     ]);
   }
+  // Containers are served from this URL for both the public and non-public
+  // workspace pages; see `authzWorkspaceContainer` for details.
   await makeWorkspaceContainerRoutes({
     url: '/pl/workspace/:workspace_id(\\d+)/container',
     containerPathRegex: /^\/pl\/workspace\/([0-9]+)\/container\/(.*)/,
-    publicQuestionEndpoint: false,
-  });
-  await makeWorkspaceContainerRoutes({
-    url: '/pl/public/workspace/:workspace_id(\\d+)/container',
-    containerPathRegex: /^\/pl\/public\/workspace\/([0-9]+)\/container\/(.*)/,
-    publicQuestionEndpoint: true,
   });
 
   app.use((req, res, next) => {
@@ -501,6 +519,10 @@ export async function initExpress(): Promise<Express> {
     },
     (await import('./pages/authLogout/authLogout.js')).default,
   ]);
+  if (isEnterprise()) {
+    // Service authentication is handled by this router, independently of browser sessions.
+    app.use('/pl/api/course-agent', (await import('./ee/routers/courseAgentUsage.js')).default);
+  }
   app.use((await import('./middlewares/authn.js')).default); // authentication, set res.locals.authn_user
   app.use('/pl/api/v1', (await import('./middlewares/authnToken.js')).default); // authn for the API, set res.locals.authn_user
 
@@ -527,9 +549,14 @@ export async function initExpress(): Promise<Express> {
     await enterpriseOnly(async () => (await import('./ee/webhooks/stripe/index.js')).default),
   );
 
-  // Set and check `res.locals.__csrf_token`. We exclude API routes as those
-  // don't require CSRF protection (and in fact can't have it at all).
-  app.use(excludeRoutes(['/pl/api/'], (await import('./middlewares/csrfToken.js')).default));
+  // Set and check `res.locals.__csrf_token`. We exclude API routes and the course agent
+  // service's course data requests, which use tokens rather than cookies.
+  app.use(
+    excludeRoutes(
+      ['/pl/api/', /^\/pl\/course\/\d+\/course_agent\/data(?:\/|$)/],
+      (await import('./middlewares/csrfToken.js')).default,
+    ),
+  );
 
   app.use((await import('./middlewares/logRequest.js')).default);
 
@@ -764,8 +791,17 @@ export async function initExpress(): Promise<Express> {
   app.use('/pl/course/:course_id(\\d+)/trpc', courseTrpcRouter);
 
   if (isEnterprise()) {
-    // The course agent chat proxy, and the panel that PageLayout renders on
-    // instructor pages. Both run after the instructor chains above.
+    // The course agent's file links, its chat proxy, and the panel that PageLayout
+    // renders on instructor pages. All run after the instructor chains above.
+    app.use(
+      '/pl/course/:course_id(\\d+)/course_agent/file',
+      (await import('./ee/routers/courseAgentFile.js')).default,
+    );
+    // The course agent service's course data requests; middlewares/authn.ts authenticates them.
+    app.use(
+      '/pl/course/:course_id(\\d+)/course_agent/data',
+      (await import('./ee/routers/courseAgentData/index.js')).default,
+    );
     app.use(
       '/pl/course/:course_id(\\d+)/course_agent',
       (await import('./ee/routers/courseAgentChat.js')).default,
@@ -884,6 +920,9 @@ export async function initExpress(): Promise<Express> {
     '/pl/course_instance/:course_instance_id(\\d+)/instructor',
     asyncHandler(async (req, res, next) => {
       res.locals.lti11_enabled = await features.enabledFromLocals('lti11', res.locals);
+
+      const aiGradingEnabled = await features.enabledFromLocals('ai-grading', res.locals);
+      res.locals.ai_grading_enabled = aiGradingEnabled && isEnterprise();
       next();
     }),
   );
@@ -984,6 +1023,15 @@ export async function initExpress(): Promise<Express> {
       (await import('./pages/instructorAssessmentStatistics/instructorAssessmentStatistics.js'))
         .default,
     ],
+  );
+  app.use(
+    '/pl/course_instance/:course_instance_id(\\d+)/instructor/assessment/:assessment_id(\\d+)/print/exports',
+    (await import('./pages/instructorAssessmentPrintExport/instructorAssessmentPrintExport.js'))
+      .default,
+  );
+  app.use(
+    '/pl/course_instance/:course_instance_id(\\d+)/instructor/assessment/:assessment_id(\\d+)/print',
+    (await import('./pages/instructorAssessmentPrint/instructorAssessmentPrint.js')).default,
   );
   app.use(
     '/pl/course_instance/:course_instance_id(\\d+)/instructor/assessment/:assessment_id(\\d+)/downloads',
@@ -1109,6 +1157,12 @@ export async function initExpress(): Promise<Express> {
       },
       (await import('./pages/instructorAssessmentManualGrading/assessment/assessment.js')).default,
     ],
+  );
+
+  app.use(
+    '/pl/course_instance/:course_instance_id(\\d+)/instructor/assessment/:assessment_id(\\d+)/print_form/:print_form_id(\\d+)',
+    (await import('./pages/instructorAssessmentPrintForm/instructorAssessmentPrintForm.js'))
+      .default,
   );
 
   app.use(
@@ -1314,9 +1368,6 @@ export async function initExpress(): Promise<Express> {
         res.locals,
       );
       res.locals.billing_enabled = hasCourseInstanceBilling && isEnterprise();
-
-      const aiGradingEnabled = await features.enabledFromLocals('ai-grading', res.locals);
-      res.locals.ai_grading_enabled = aiGradingEnabled && isEnterprise();
       next();
     }),
   );
@@ -2168,7 +2219,9 @@ export async function startServer(app: express.Express) {
     : null;
   server.on('upgrade', (req, socket, head) => {
     if (req.url?.startsWith('/socket.io/')) return;
-    if (!handleCourseAgentUpgrade?.(app, req, head)) socket.destroy();
+    if (handleWorkspaceUpgrade(app, req, head)) return;
+    if (handleCourseAgentUpgrade?.(app, req, head)) return;
+    socket.destroy();
   });
 
   // Capture metrics about the server, including the number of active connections
@@ -2180,23 +2233,18 @@ export async function startServer(app: express.Express) {
   });
   server.on('connection', () => connectionCounter.add(1));
 
-  // @ts-expect-error: Hack to get us running in Bun, which doesn't currently support `getConnections`:
-  // https://github.com/oven-sh/bun/issues/4459
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-  if (server.getConnections) {
-    opentelemetry.createObservableValueGauges(
-      meter,
-      'http.connections.active',
-      {
-        valueType: opentelemetry.ValueType.INT,
-        interval: 1000,
-      },
-      // @ts-expect-error TODO: type correctly
-      () => {
-        return util.promisify(server!.getConnections.bind(server))();
-      },
-    );
-  }
+  opentelemetry.createObservableValueGauges(
+    meter,
+    'http.connections.active',
+    {
+      valueType: opentelemetry.ValueType.INT,
+      interval: 1000,
+    },
+    // @ts-expect-error TODO: type correctly
+    () => {
+      return util.promisify(server!.getConnections.bind(server))();
+    },
+  );
 
   const serverSocketActivity = new SocketActivityMetrics(meter, 'http');
   server.on('connection', (socket) => serverSocketActivity.addSocket(socket));
@@ -2703,6 +2751,7 @@ if (esMain(import.meta)) {
     // requests, as they may actually end up executing course code.
     await externalGraderResults.init();
     await externalGraderDeadLetters.init();
+    initPrintExportWorker();
 
     await cron.init();
     await lifecycleHooks.completeInstanceLaunch();
@@ -2778,6 +2827,8 @@ if (esMain(import.meta)) {
  * Stops background work before closing its dependencies and database pools.
  */
 async function close() {
+  beginPrintExportShutdown();
+
   // Disconnect clients before draining workspace startups, but keep Redis
   // adapters available for progress broadcasts from running jobs.
   socketServer.io?.engine.close();
@@ -2795,6 +2846,10 @@ async function close() {
   // Server jobs may render questions or publish progress after an await. Wait
   // for their final status writes and notifications before closing dependencies.
   await settleShutdownTasks([serverJobs.stop()]);
+
+  // Let print workers finish cleanup before closing the renderer they use.
+  await settleShutdownTasks([waitForPrintExportWorkers()]);
+  await settleShutdownTasks([closePrintRenderer()]);
 
   await settleShutdownTasks([
     serverJobProgressSocket.close(),
