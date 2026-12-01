@@ -139,7 +139,6 @@ function createAnswerKeyArea(answerBody: HTMLElement, responseHeight: number): H
   const content = document.createElement('div');
   content.className = 'printing-answer-key-content answer-body';
   content.append(...answerBody.childNodes);
-  if (content.querySelector('pre')) answerKey.classList.add('printing-answer-key-code');
   viewport.append(content);
   answerKey.append(label, viewport);
   return answerKey;
