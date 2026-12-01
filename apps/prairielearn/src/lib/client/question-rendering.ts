@@ -50,6 +50,54 @@ export async function waitForQuestionRendering(): Promise<void> {
 
 type DrawingLayer = HTMLCanvasElement | HTMLImageElement;
 
+/** Apply ancestor opacity to a group's composite, rather than to each overlapping layer. */
+function drawLayersWithOpacity(layers: DrawingLayer[], surface: HTMLCanvasElement): void {
+  interface Group {
+    opacity: number;
+    children: (Group | DrawingLayer)[];
+  }
+  const root: Group = { opacity: 1, children: [] };
+  const groups = new Map<Element, Group>();
+  for (const layer of layers) {
+    const ancestors: Element[] = [];
+    let ancestor: Element | null = layer;
+    while (ancestor) {
+      const tree = ancestor.getRootNode();
+      ancestor = ancestor.parentElement ?? (tree instanceof ShadowRoot ? tree.host : null);
+      if (ancestor && Number(getComputedStyle(ancestor).opacity) !== 1) ancestors.push(ancestor);
+    }
+    let parent = root;
+    for (const element of ancestors.reverse()) {
+      let group = groups.get(element);
+      if (!group) {
+        group = { opacity: Number(getComputedStyle(element).opacity), children: [] };
+        groups.set(element, group);
+        parent.children.push(group);
+      }
+      parent = group;
+    }
+    parent.children.push(layer);
+  }
+
+  const draw = (group: Group, target: HTMLCanvasElement) => {
+    const context = target.getContext('2d')!;
+    for (const child of group.children) {
+      if (child instanceof Element) {
+        context.globalAlpha = Number(getComputedStyle(child).opacity);
+        context.drawImage(child, 0, 0, target.width, target.height);
+      } else {
+        const composite = document.createElement('canvas');
+        composite.width = target.width;
+        composite.height = target.height;
+        draw(child, composite);
+        context.globalAlpha = child.opacity;
+        context.drawImage(composite, 0, 0);
+      }
+    }
+  };
+  draw(root, surface);
+}
+
 /** Find aligned layers that share a positioning container, including wrapped canvases. */
 function findDrawingLayers(root: ParentNode): Map<HTMLCanvasElement, DrawingLayer[]> {
   const groups = new Map<Element, Map<string, { layer: DrawingLayer; order: number }[]>>();
@@ -159,7 +207,7 @@ export function replaceCanvasesWithImages(
         (base instanceof HTMLImageElement ? base.alt.trim() : base.textContent.trim());
       if (description) image.alt = description;
       let surface = canvas;
-      if (layers.length > 1) {
+      if (combineLayers) {
         surface = document.createElement('canvas');
         const stackCanvases = layers.filter((layer) => layer instanceof HTMLCanvasElement);
         surface.width = Math.max(...stackCanvases.map((layer) => layer.width));
@@ -167,11 +215,7 @@ export function replaceCanvasesWithImages(
         if (surface.width * surface.height > maxPixels) {
           throw new Error('Combined canvas exceeds the rendering size limit');
         }
-        const context = surface.getContext('2d')!;
-        for (const layer of layers) {
-          context.globalAlpha = Number(getComputedStyle(layer).opacity);
-          context.drawImage(layer, 0, 0, surface.width, surface.height);
-        }
+        drawLayersWithOpacity(layers, surface);
       }
       image.src = surface.toDataURL('image/png');
       totalBytes += ((image.src.split(',')[1]?.length ?? 0) * 3) / 4;

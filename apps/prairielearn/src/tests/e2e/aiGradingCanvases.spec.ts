@@ -180,6 +180,55 @@ for (const base of ['canvas', 'img']) {
   });
 }
 
+for (const scenario of [
+  { name: 'shared wrapper', count: 3, wrapperOpacity: 0.5, separate: false },
+  { name: 'separate wrappers', count: 3, wrapperOpacity: 1, separate: true },
+  { name: 'nested wrappers', count: 3, wrapperOpacity: 0.5, separate: true },
+  { name: 'single canvas wrapper', count: 1, wrapperOpacity: 0.5, separate: false },
+]) {
+  test(`preserves opacity from ${scenario.name} in the captured PNG`, async ({ baseURL, page }) => {
+    const panelHtml = `
+      <div id="drawing" style="position: relative; width: 20px; height: 20px; opacity: ${scenario.wrapperOpacity}"></div>
+      <script>
+        const drawing = document.getElementById('drawing');
+        for (let i = 0; i < ${scenario.count}; i++) {
+          let parent = drawing;
+          if (${scenario.separate}) {
+            parent = document.createElement('div');
+            parent.style.opacity = [.8, .5, .25][i];
+            drawing.append(parent);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = 20;
+          canvas.height = 20;
+          canvas.style.cssText = 'position: absolute; inset: 0; border: 0';
+          const context = canvas.getContext('2d');
+          context.fillStyle = ['red', 'blue', 'lime'][i];
+          context.fillRect(0, 0, 20, 20);
+          parent.append(canvas);
+        }
+      </script>`;
+    await page.setContent(panelHtml);
+    const displayed = await page.locator('#drawing').screenshot();
+    const expected = await sharp(displayed).removeAlpha().raw().toBuffer();
+    const result = await prepareCanvasHtmlForAiGrading({
+      urlPrefix: `${baseURL}/pl/course_instance/1/instructor`,
+      assetScope: scope,
+      extraHeadersHtml: '',
+      panelHtml,
+    });
+    const $ = cheerio.load(result);
+    expect($('img')).toHaveLength(1);
+    const png = Buffer.from($('img').attr('src')!.split(',')[1], 'base64');
+    const actual = await sharp(png).flatten({ background: 'white' }).raw().toBuffer();
+    expect(actual.length).toBe(expected.length);
+    // Browser and canvas compositing can round color channels differently.
+    expect(
+      Math.max(...actual.map((value, i) => Math.abs(value - expected[i]))),
+    ).toBeLessThanOrEqual(2);
+  });
+}
+
 test('captures inline and dynamically created canvases after registered asynchronous work', async ({
   baseURL,
 }) => {
