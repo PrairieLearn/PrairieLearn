@@ -128,11 +128,16 @@ function findDrawingLayers(root: ParentNode): Map<HTMLCanvasElement, DrawingLaye
     const stack = byBounds.get(key) ?? [];
     byBounds.set(key, stack);
     // Static elements only participate in z-index ordering when they are flex or grid items.
-    const parentDisplay = layer.parentElement ? getComputedStyle(layer.parentElement).display : '';
+    let layoutParent = layer.parentElement;
+    while (layoutParent && getComputedStyle(layoutParent).display === 'contents') {
+      layoutParent = layoutParent.parentElement;
+    }
+    const parentDisplay = layoutParent ? getComputedStyle(layoutParent).display : '';
     const isFlexOrGridItem = ['flex', 'inline-flex', 'grid', 'inline-grid'].includes(parentDisplay);
     const isPositioned = style.position !== 'static';
     const zIndex = isPositioned || isFlexOrGridItem ? Number(style.zIndex) || 0 : 0;
-    const stacksAtZero = isPositioned || (isFlexOrGridItem && style.zIndex !== 'auto');
+    const stacksAtZero =
+      isPositioned || (isFlexOrGridItem && style.zIndex !== 'auto') || Number(style.opacity) < 1;
     stack.push({ layer, order: zIndex || (stacksAtZero ? 0 : -0.5) });
   }
 

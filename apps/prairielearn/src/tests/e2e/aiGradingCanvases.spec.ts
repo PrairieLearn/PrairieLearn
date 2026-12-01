@@ -180,8 +180,10 @@ for (const base of ['canvas', 'img']) {
   });
 }
 
-for (const display of ['block', 'flex', 'grid']) {
-  test(`uses browser z-index ordering for static canvases in a ${display} container`, async ({
+for (const { display, wrapped } of ['block', 'flex', 'grid'].flatMap((display) =>
+  [false, true].map((wrapped) => ({ display, wrapped })),
+)) {
+  test(`uses browser z-index ordering for static canvases in a ${display} container${wrapped ? ' through display:contents wrappers' : ''}`, async ({
     baseURL,
   }) => {
     const result = await prepareCanvasHtmlForAiGrading({
@@ -190,7 +192,9 @@ for (const display of ['block', 'flex', 'grid']) {
       extraHeadersHtml: '',
       panelHtml: `
         <div style="position: relative; display: ${display}; width: 20px; height: 20px">
-          <canvas id="static-layer" width="20" height="20" style="z-index: 10; border: 0"></canvas>
+          ${wrapped ? '<div style="display: contents"><div style="display: contents">' : ''}
+            <canvas id="static-layer" width="20" height="20" style="z-index: 10; border: 0"></canvas>
+          ${wrapped ? '</div></div>' : ''}
           <canvas id="positioned-layer" width="20" height="20" style="position: absolute; inset: 0; z-index: 1; border: 0"></canvas>
         </div>
         <script>
@@ -208,6 +212,43 @@ for (const display of ['block', 'flex', 'grid']) {
     expect([...pixels.subarray(0, 4)]).toEqual(
       display === 'block' ? [0, 0, 255, 255] : [255, 0, 0, 255],
     );
+  });
+}
+
+for (const opacity of [1, 0.5]) {
+  test(`orders a static canvas with opacity ${opacity} against a positioned zero-level layer`, async ({
+    baseURL,
+    page,
+  }) => {
+    const panelHtml = `
+      <div id="drawing" style="position: relative; width: 20px; height: 20px">
+        <canvas id="blue" width="20" height="20" style="position: absolute; inset: 0; border: 0"></canvas>
+        <canvas id="red" width="20" height="20" style="opacity: ${opacity}; border: 0"></canvas>
+      </div>
+      <script>
+        for (const color of ['blue', 'red']) {
+          const context = document.getElementById(color).getContext('2d');
+          context.fillStyle = color;
+          context.fillRect(0, 0, 20, 20);
+        }
+      </script>`;
+    await page.setContent(panelHtml);
+    const screenshot = await page.locator('#drawing').screenshot();
+    const expected = await sharp(screenshot).removeAlpha().raw().toBuffer();
+    const result = await prepareCanvasHtmlForAiGrading({
+      urlPrefix: `${baseURL}/pl/course_instance/1/instructor`,
+      assetScope: scope,
+      extraHeadersHtml: '',
+      panelHtml,
+    });
+    const $ = cheerio.load(result);
+    expect($('img')).toHaveLength(1);
+    const png = Buffer.from($('img').attr('src')!.split(',')[1], 'base64');
+    const actual = await sharp(png).flatten({ background: 'white' }).raw().toBuffer();
+    expect(actual.length).toBe(expected.length);
+    expect(
+      Math.max(...actual.map((value, i) => Math.abs(value - expected[i]))),
+    ).toBeLessThanOrEqual(1);
   });
 }
 
