@@ -133,7 +133,7 @@ export function isSortedHighestFirst(rows: EditorTreeRow[], i: number): boolean 
 export function subgroupBlocker(rows: EditorTreeRow[], i: number): string | null {
   const { min_selections, max_selections } = rows[i].rubric_item;
   if (min_selections != null || max_selections != null) {
-    return 'Groups with a selection rule can only contain items.';
+    return 'Only groups set to "Any number" can contain subgroups.';
   }
   if (rows[i].depth + 2 >= RUBRIC_MAX_DEPTH) {
     return `Groups can be nested at most ${RUBRIC_MAX_DEPTH} levels deep.`;
@@ -300,7 +300,7 @@ export function projectDrop<T extends EditorTreeRow>(
     const { min_selections, max_selections } = rest[parent].rubric_item;
     return min_selections == null && max_selections == null
       ? null
-      : "Groups can't go inside a group with a rule.";
+      : 'Groups can only go inside a group set to "Any number".';
   };
   const wanted = Math.min(Math.max(activeRow.depth + depthOffset, minDepth), maxDepth);
   const candidates = [
