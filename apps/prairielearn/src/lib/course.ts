@@ -85,7 +85,7 @@ export async function syncCourseFromDisk({
   job,
   preparedCourseData,
   editedPaths = [],
-  assessmentTitleEdit,
+  assessmentEdit,
   forceFull = false,
   fromWorkingTree = false,
 }: {
@@ -95,7 +95,7 @@ export async function syncCourseFromDisk({
   job: ServerJob;
   preparedCourseData?: PreparedCourseData;
   editedPaths?: string[];
-  assessmentTitleEdit?: AssessmentTitleEdit;
+  assessmentEdit?: AssessmentTitleEdit;
   forceFull?: boolean;
   fromWorkingTree?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
@@ -134,14 +134,14 @@ export async function syncCourseFromDisk({
     !forceFull &&
     !previousState?.incomplete &&
     changedKeys.length === 0;
-  if (canPlanPartialSync && startGitHash && expectedRevision && assessmentTitleEdit) {
+  if (canPlanPartialSync && startGitHash && expectedRevision && assessmentEdit) {
     const oldHash = startGitHash;
     const change = await withSyncFeatures(() =>
       planAssessmentTitleSync({
         course,
         oldHash,
         newHash: endGitHash,
-        edit: assessmentTitleEdit,
+        edit: assessmentEdit,
         editedPaths,
       }),
     );
