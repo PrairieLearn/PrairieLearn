@@ -78,16 +78,18 @@ export function RequestChangesCard({
   const actionsDisabled = !pending || decision.isPending;
   const canApprove = !!pending?.diff.files;
   const decided = data?.status === 'decided' ? data : null;
-  const showActions = !decided?.result && !decided?.autoApproved && !autoApproving;
+  // Once decided, the review no longer has a diff or choices, so the card shows only its progress.
+  const showActions = (!data || !!pending) && !autoApproving;
   const notices = (
     <>
       {decided && !decided.result && (
-        <p className="small text-muted mb-0" role="status">
+        <p className="mb-0" role="status">
+          <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
           Saving and syncing…
         </p>
       )}
       {data?.status === 'unavailable' && (
-        <p className="small text-muted mb-0">This review is no longer available.</p>
+        <p className="mb-0">This review is no longer available.</p>
       )}
       {/* A diff can fail transiently, for example while the course is locked by another save. */}
       {(review.isError || pending?.diff.error) && (
@@ -109,12 +111,7 @@ export function RequestChangesCard({
       )}
     </>
   );
-  const hasNotices =
-    (!!decided && !decided.result) ||
-    data?.status === 'unavailable' ||
-    review.isError ||
-    !!pending?.diff.error ||
-    !!failure;
+  const hasNotices = review.isError || !!pending?.diff.error || !!failure;
   return (
     <div className="card bg-body-tertiary">
       {showActions ? (
@@ -140,8 +137,8 @@ export function RequestChangesCard({
             <ReviewResult result={decided.result} />
           ) : (
             autoApproving &&
-            !decided?.autoApproved && (
-              <p className="small text-muted mb-0" role="status">
+            !decided && (
+              <p className="mb-0" role="status">
                 <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
                 Auto-approving…
               </p>
