@@ -170,7 +170,6 @@ A group that contains only rubric items (and no subgroups) can have a selection 
 - **Up to one**: at most one item. Selecting another item replaces the current selection, and the selection can still be cleared.
 - **Exactly one**: one item must be selected. Selecting another item replaces the current selection.
 - **At least one**: one or more items.
-- **Custom**: a minimum and/or maximum number of items.
 
 For example, a group with the rule "Exactly one" and the items "Complete and correct proof" (3 points), "Proof with a minor gap" (2 points) and "Proof with a major gap" (1 point) makes graders pick the single description that best matches the submission, instead of adding up partial credit from several of them.
 
