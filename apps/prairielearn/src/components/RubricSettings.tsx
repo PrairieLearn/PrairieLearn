@@ -48,6 +48,30 @@ const ExportedRubricDataSchema = z.object({
 
 type ExportedRubricData = z.infer<typeof ExportedRubricDataSchema>;
 
+/**
+ * Each row's depth, from the group it's stored in. This editor can't build
+ * groups yet (#6861), so this returns null when moving or deleting rows has
+ * put a row outside the group it belongs to, since saving would then silently
+ * move it into another group or to the top level.
+ */
+function rubricItemDepths(items: RubricItemData[]): number[] | null {
+  const depthById = new Map<string, number>();
+  const openGroups: string[] = [];
+  const depths: number[] = [];
+  for (const { rubric_item } of items) {
+    const { id, parent_id, is_group } = rubric_item;
+    const depth = parent_id == null ? 0 : (depthById.get(parent_id) ?? -1) + 1;
+    openGroups.length = Math.min(openGroups.length, depth);
+    if ((openGroups.at(-1) ?? null) !== parent_id) return null;
+    if (id != null) {
+      depthById.set(id, depth);
+      if (is_group) openGroups.push(id);
+    }
+    depths.push(depth);
+  }
+  return depths;
+}
+
 function rubricItemEquals(a: RubricItemData['rubric_item'], b: RubricItemData['rubric_item']) {
   return (
     a.id === b.id &&
@@ -429,9 +453,15 @@ export function RubricSettings({
   const submitSettings = async (use_rubric: boolean) => {
     if (use_rubric && !reportInputValidity()) return;
     if (isSubmitting) return;
+    const depths = rubricItemDepths(rubricItems);
+    if (use_rubric && depths == null) {
+      setSettingsError(
+        "Moving or deleting rows changed which group some items are in, which this editor can't do yet. Discard your changes and try again.",
+      );
+      return;
+    }
     setIsSubmitting(true);
     try {
-      const depthById = new Map<string, number>();
       const payload = {
         __csrf_token: csrfToken,
         __action: 'modify_rubric_settings',
@@ -442,25 +472,19 @@ export function RubricSettings({
         min_points: minPoints,
         max_extra_points: maxExtraPoints,
         grader_guidelines: graderGuidelines,
-        rubric_items: rubricItems.map((it, idx) => {
-          // Rows are in depth-first order, so a row's parent comes before it.
-          const { id, parent_id } = it.rubric_item;
-          const depth = parent_id == null ? 0 : (depthById.get(parent_id) ?? -1) + 1;
-          if (id != null) depthById.set(id, depth);
-          return {
-            id,
-            order: idx,
-            points: it.rubric_item.points,
-            description: it.rubric_item.description,
-            explanation: it.rubric_item.explanation,
-            grader_note: it.rubric_item.grader_note,
-            always_show_to_students: it.rubric_item.always_show_to_students,
-            depth,
-            is_group: it.rubric_item.is_group,
-            min_selections: it.rubric_item.min_selections,
-            max_selections: it.rubric_item.max_selections,
-          };
-        }),
+        rubric_items: rubricItems.map((it, idx) => ({
+          id: it.rubric_item.id,
+          order: idx,
+          points: it.rubric_item.points,
+          description: it.rubric_item.description,
+          explanation: it.rubric_item.explanation,
+          grader_note: it.rubric_item.grader_note,
+          always_show_to_students: it.rubric_item.always_show_to_students,
+          depth: depths?.[idx] ?? 0,
+          is_group: it.rubric_item.is_group,
+          min_selections: it.rubric_item.min_selections,
+          max_selections: it.rubric_item.max_selections,
+        })),
         tag_for_manual_grading: tagForGrading,
       };
 
