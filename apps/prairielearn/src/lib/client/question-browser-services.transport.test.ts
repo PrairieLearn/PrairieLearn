@@ -62,7 +62,7 @@ it('matches concurrent responses to requests across real ports and propagates fa
   expect(await a).toEqual(panels('first'));
   await expect(
     services.renderSubmission({ submissionId: '3', purpose: 'history' }, options),
-  ).rejects.toThrow('Question service request failed');
+  ).rejects.toMatchObject({ message: 'Question service request failed' });
   await expect(
     services.renderSubmission({ submissionId: '4', purpose: 'history' }, options),
   ).rejects.toMatchObject({ name: 'AbortError' });
@@ -132,15 +132,16 @@ it('waits for dialog closure and rejects dialog requests on failure or disposal'
   const onClosed = vi.fn();
   const copy = services.openCopyQuestion().then(onClosed);
   await vi.waitFor(() => expect(openCopyQuestion).toHaveBeenCalledOnce());
+  // Process a response on the same port before checking that copy is still pending.
+  await expect(services.openSubmissionInfo({ submissionId: '2' })).rejects.toMatchObject({
+    message: 'Question service request failed',
+  });
+  expect(openSubmissionInfo).toHaveBeenCalledWith({ submissionId: '2' });
   expect(onClosed).not.toHaveBeenCalled();
   closed.resolve(undefined);
   await copy;
   expect(onClosed).toHaveBeenCalledOnce();
 
-  await expect(services.openSubmissionInfo({ submissionId: '2' })).rejects.toThrow(
-    'Question service request failed',
-  );
-  expect(openSubmissionInfo).toHaveBeenCalledWith({ submissionId: '2' });
   await expect(services.openSubmissionInfo({ submissionId: '2' })).rejects.toMatchObject({
     name: 'AbortError',
   });

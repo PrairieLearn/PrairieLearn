@@ -165,10 +165,8 @@ it('updates an open submission dialog from server data without returning that da
 
 it('discards submission responses received after the view is disposed', async () => {
   const response = withResolvers<Response>();
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(() => response.promise),
-  );
+  const fetch = vi.fn(() => response.promise);
+  vi.stubGlobal('fetch', fetch);
   document.body.innerHTML = '<div id="question-score-panel">Original score</div>';
   const { services, dispose } = createServices({
     copyQuestion: null,
@@ -178,6 +176,7 @@ it('discards submission responses received after the view is disposed', async ()
     { submissionId: '2', purpose: 'grading-result' },
     { signal: new AbortController().signal },
   );
+  expect(fetch).toHaveBeenCalledOnce();
   dispose();
   response.resolve(
     Response.json({

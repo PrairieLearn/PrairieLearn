@@ -2,6 +2,7 @@ import type { Route } from '@playwright/test';
 
 import { withResolvers } from '@prairielearn/utils';
 
+import { features } from '../../lib/features/index.js';
 import { selectQuestionByQid } from '../../models/question.js';
 
 import { expect, test } from './fixtures.js';
@@ -9,7 +10,6 @@ import { expect, test } from './fixtures.js';
 test('question menus work with and without application dialogs', async ({
   page,
   courseInstance,
-  enableFeatureFlag,
 }) => {
   const question = await selectQuestionByQid({
     qid: 'addNumbers',
@@ -17,13 +17,22 @@ test('question menus work with and without application dialogs', async ({
   });
   const previewUrl = `/pl/course_instance/${courseInstance.id}/instructor/question/${question.id}/preview`;
 
-  for (const enabled of [false, true]) {
-    if (enabled) await enableFeatureFlag('question-hosting-update');
-    await page.goto(previewUrl);
-    await page.getByRole('button', { name: 'View…', exact: true }).click();
-    await expect(
-      page.getByRole('link', { name: 'Manual grading view', exact: true }),
-    ).toBeVisible();
+  const wasEnabled = await features.enabled('question-hosting-update');
+  try {
+    for (const enabled of [false, true]) {
+      await features[enabled ? 'enable' : 'disable']('question-hosting-update');
+      await page.goto(previewUrl);
+      await expect(page.locator('.question-container')).toHaveAttribute(
+        'data-question-hosting-update',
+        String(enabled),
+      );
+      await page.getByRole('button', { name: 'View…', exact: true }).click();
+      await expect(
+        page.getByRole('link', { name: 'Manual grading view', exact: true }),
+      ).toBeVisible();
+    }
+  } finally {
+    await features[wasEnabled ? 'enable' : 'disable']('question-hosting-update');
   }
 });
 
