@@ -289,7 +289,7 @@ function RubricGroup({
     <div className={clsx('pb-1', isTopLevel && 'mt-2')} data-testid="rubric-group">
       {/* The shaded header holds the name and, below it, the group's guidance,
           so the tree line starts right under it. */}
-      <div className="rounded bg-body-secondary px-1 py-1">
+      <div className={clsx('rounded bg-body-secondary px-1 pt-1', isTopLevel ? 'pb-2' : 'pb-1')}>
         <button
           type="button"
           // Same text size as item rows, so group and item text line up.
