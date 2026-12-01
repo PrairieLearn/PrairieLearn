@@ -25,6 +25,7 @@ import { type AssessmentEdit, planAssessmentEditSync } from '../sync/assessmentE
 import * as courseDB from '../sync/course-db.js';
 import { syncAssessmentEdit } from '../sync/fromDisk/assessments.js';
 import * as infofile from '../sync/infofile.js';
+import { planQuestionAssessmentSync } from '../sync/questionAssessmentSync.js';
 import { type QuestionRenameScope } from '../sync/questionRenameSync.js';
 import {
   getQuestionSyncPlan,
@@ -91,6 +92,7 @@ export async function syncCourseFromDisk({
   renameScope,
   newQuestion,
   assessmentEdit,
+  questionAssessmentEdit,
   forceFull = false,
   checkExternalDependencies = false,
 }: {
@@ -103,6 +105,7 @@ export async function syncCourseFromDisk({
   renameScope?: QuestionRenameScope | null;
   newQuestion?: { qid: string; uuid: string };
   assessmentEdit?: AssessmentEdit;
+  questionAssessmentEdit?: string;
   forceFull?: boolean;
   checkExternalDependencies?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
@@ -176,6 +179,7 @@ export async function syncCourseFromDisk({
           editedPaths,
           renameScope,
           newQuestion,
+          questionAssessmentEdit,
         })
       : null;
 
@@ -188,7 +192,16 @@ export async function syncCourseFromDisk({
       questionChanges = null;
     }
 
-    if (questionChanges !== null) {
+    const dependentAssessments =
+      questionChanges &&
+      (await planQuestionAssessmentSync({
+        course,
+        changes: questionChanges.flatMap((change) =>
+          change.kind === 'settings' && change.assessmentChange ? [change.assessmentChange] : [],
+        ),
+        sharingEnabled: configuration.features['question-sharing'],
+      }));
+    if (questionChanges !== null && dependentAssessments !== null) {
       const qids = questionChanges.map((change) => change.qid);
       job.info(`Syncing question changes: ${qids.join(', ') || 'no changes'}`);
       const prepared =
@@ -225,6 +238,10 @@ export async function syncCourseFromDisk({
           } else if (change.kind === 'metadata') {
             await syncQuestionMetadata(course, change);
           }
+        }
+        for (const assessment of dependentAssessments) {
+          await syncAssessmentEdit({ ...assessment, courseId: course.id });
+          for (const warning of assessment.assessment.warnings) job.warn(warning);
         }
         if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
         await updateCourseCommitHash(course);
