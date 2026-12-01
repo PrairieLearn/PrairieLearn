@@ -438,6 +438,7 @@ function getParamsForAssessment(
 
 function getAssessmentSettingsParams(assessment: AssessmentJson) {
   return {
+    type: assessment.type,
     number: assessment.number,
     title: assessment.title,
     multiple_instance: assessment.multipleInstance,
