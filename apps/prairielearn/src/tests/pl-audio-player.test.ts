@@ -199,17 +199,24 @@ describe('pl-audio-player', () => {
       expect(testSound.classList.contains('btn-primary')).toBe(true);
       expect(testSound.classList.contains('btn-outline-secondary')).toBe(false);
       expect(seekLock.dataset.testSoundPlaying).toBe('true');
-      expect(activeDots()).toEqual([true, false, false]);
+      expect(activeDots()).toEqual([false, false, false]);
+      expect(sound.oscillator.start).toHaveBeenCalledWith(10.3);
+      expect(sound.oscillator.stop).toHaveBeenCalledWith(expect.closeTo(11.36));
       for (const [time, active] of [
-        [10.22, [false, false, false]],
-        [10.3, [false, true, false]],
-        [10.5, [false, false, false]],
-        [10.6, [false, false, true]],
+        [10.29, [false, false, false]],
+        [10.4, [true, false, false]],
+        [10.52, [false, false, false]],
+        [10.6, [false, true, false]],
         [10.8, [false, false, false]],
+        [10.9, [false, false, true]],
+        [11.07, [false, false, false]],
+        [11.35, [false, false, false]],
       ] as const) {
         sound.advanceTo(time);
         expect(activeDots()).toEqual(active);
       }
+      expect(seekLock.dataset.testSoundPlaying).toBe('true');
+      expect(testSound.disabled).toBe(true);
       player.media.currentTime = 5;
       player.dispatch('timeupdate');
       sound.oscillator.onended!();
@@ -224,6 +231,8 @@ describe('pl-audio-player', () => {
       expect(player.count.value).toBe('0');
 
       testSound.click();
+      expect(activeDots()).toEqual([false, false, false]);
+      sound.advanceTo(11.75);
       expect(activeDots()).toEqual([true, false, false]);
       expect(sound.oscillator.start).toHaveBeenCalledTimes(2);
       sound.oscillator.onended!();

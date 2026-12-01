@@ -6,6 +6,7 @@
   const TEST_TONE_LEVELS = [0.08, 0.16, 0.32];
   const TEST_TONE_DURATION = 0.2;
   const TEST_TONE_GAP = 0.08;
+  const TEST_TONE_PADDING = 0.3;
   const volumePreferenceManagers = new WeakMap();
   let transientVolumePreferenceManager = null;
   let testSoundAudioContext = null;
@@ -477,7 +478,7 @@
         gain.connect(testSoundAudioContext.destination);
 
         const volume = this.media.muted ? 0 : this.media.volume;
-        const startTime = testSoundAudioContext.currentTime;
+        const startTime = testSoundAudioContext.currentTime + TEST_TONE_PADDING;
         for (const [index, level] of TEST_TONE_LEVELS.entries()) {
           const toneStart = startTime + index * (TEST_TONE_DURATION + TEST_TONE_GAP);
           const toneEnd = toneStart + TEST_TONE_DURATION;
@@ -497,7 +498,8 @@
         oscillator.stop(
           startTime +
             TEST_TONE_LEVELS.length * TEST_TONE_DURATION +
-            (TEST_TONE_LEVELS.length - 1) * TEST_TONE_GAP,
+            (TEST_TONE_LEVELS.length - 1) * TEST_TONE_GAP +
+            TEST_TONE_PADDING,
         );
         const renderDots = () => {
           const elapsed = testSoundAudioContext.currentTime - startTime;
