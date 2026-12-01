@@ -2,30 +2,22 @@
   "$schema": "http://json-schema.org/draft-04/schema#",
   "type": "object",
   "properties": {
-    "allow-muting": {
-      "type": "string",
-      "enum": ["auto", "true", "false"]
-    },
-    "allow-overlapping-playback": {
-      "type": "string",
-      "format": "boolean"
-    },
     "allow-pause": {
       "type": "string",
       "format": "boolean"
     },
     "allow-seeking": {
       "type": "string",
-      "enum": ["auto", "true", "false"]
+      "format": "boolean"
     },
     "directory": {
       "type": "string",
       "enum": ["clientFilesQuestion", "clientFilesCourse"]
     },
-    "extensions": {
+    "file-name": {
       "type": "string"
     },
-    "file-name": {
+    "label": {
       "type": "string"
     },
     "max-plays": {
@@ -36,14 +28,6 @@
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
     },
-    "randomize": {
-      "type": "string",
-      "format": "boolean"
-    },
-    "show-remaining": {
-      "type": "string",
-      "format": "boolean"
-    },
     "source-directory": {
       "type": "string"
     },
@@ -51,6 +35,5 @@
       "type": "string"
     }
   },
-  "required": ["player-name"],
   "additionalProperties": false
 }

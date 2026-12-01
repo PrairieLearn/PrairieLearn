@@ -14,14 +14,11 @@ const template = readFileSync(new URL('pl-audio-player.mustache', elementUrl), '
 const windows: JSDOM[] = [];
 
 const defaultConfig = {
-  allowMuting: false,
-  allowOverlappingPlayback: false,
   allowPause: true,
   allowSeeking: false,
   externalAudio: false,
   maxPlays: 2 as number | null,
   playerName: 'prompt',
-  showRemaining: true,
   variantId: '99',
 };
 
@@ -30,31 +27,37 @@ function createPlayer({
   playsUsed = 0,
   storage = {},
   storageUnavailable = false,
+  dom: existingDom,
 }: {
   config?: Partial<typeof defaultConfig>;
   playsUsed?: number;
   storage?: Record<string, string>;
   storageUnavailable?: boolean;
+  dom?: JSDOM;
 } = {}) {
   const resolvedConfig = { ...defaultConfig, ...config };
-  const dom = new JSDOM(
-    Mustache.render(template, {
-      config_json: JSON.stringify(resolvedConfig),
-      dom_id: resolvedConfig.playerName,
-      limited_playback: resolvedConfig.maxPlays !== null,
-      playback_count_name: `_pl_audio_player_plays_${resolvedConfig.playerName}`,
-      plays_used: playsUsed,
-      show_remaining: resolvedConfig.showRemaining,
-      src: '/clip.wav',
-    }),
-    { url: 'https://prairielearn.test/question', runScripts: 'outside-only' },
-  );
-  windows.push(dom);
+  const markup = Mustache.render(template, {
+    config_json: JSON.stringify(resolvedConfig),
+    dom_id: resolvedConfig.playerName,
+    limited_playback: resolvedConfig.maxPlays !== null,
+    playback_count_name: `_pl_audio_player_plays_${resolvedConfig.playerName}`,
+    plays_used: playsUsed,
+    src: '/clip.wav',
+  });
+  const dom =
+    existingDom ??
+    new JSDOM('', {
+      url: 'https://prairielearn.test/question',
+      runScripts: 'outside-only',
+    });
+  if (!existingDom) windows.push(dom);
   const { document } = dom.window;
-  const media = document.querySelector('audio')!;
-  const controls = document.querySelector<HTMLElement>('.pl-audio-player-controls')!;
-  const playButton = document.querySelector<HTMLButtonElement>('.pl-audio-player-play')!;
-  const count = document.querySelector<HTMLInputElement>('.pl-audio-player-playback-count')!;
+  document.body.insertAdjacentHTML('beforeend', markup);
+  const container = document.body.lastElementChild!;
+  const media = container.querySelector('audio')!;
+  const controls = container.querySelector<HTMLElement>('.pl-audio-player-controls')!;
+  const playButton = container.querySelector<HTMLButtonElement>('.pl-audio-player-play')!;
+  const count = container.querySelector<HTMLInputElement>('.pl-audio-player-playback-count')!;
   const state = { paused: true, ended: false };
   Object.defineProperties(media, {
     paused: { get: () => state.paused },
@@ -71,13 +74,13 @@ function createPlayer({
     state.paused = true;
     dispatch('pause');
   });
-  if (storageUnavailable) {
+  if (!existingDom && storageUnavailable) {
     Object.defineProperty(dom.window, 'localStorage', {
       get() {
         throw new Error('Storage unavailable');
       },
     });
-  } else {
+  } else if (!existingDom) {
     Object.defineProperty(dom.window, 'localStorage', {
       value: {
         getItem: (key: string) => storage[key] ?? null,
@@ -90,6 +93,7 @@ function createPlayer({
 
   return {
     dom,
+    container,
     media,
     controls,
     playButton,
@@ -125,6 +129,77 @@ afterEach(() => {
 });
 
 describe('pl-audio-player', () => {
+  it.each([true, false])(
+    'coordinates playback when the active player allows pausing: %s',
+    async (allowPause) => {
+      const first = createPlayer({ config: { allowPause } });
+      const second = createPlayer({ dom: first.dom, config: { playerName: 'second' } });
+      await first.initialize();
+      first.start();
+      second.start();
+      expect(first.media.paused).toBe(allowPause);
+      expect(second.media.paused).toBe(!allowPause);
+      expect(second.count.value).toBe(allowPause ? '1' : '0');
+      if (allowPause) first.start();
+      expect(second.media.paused).toBe(true);
+      expect(first.count.value).toBe('1');
+      expect(second.container.querySelector('.pl-audio-player-status')!.textContent).toBe(
+        allowPause ? '' : 'Another audio player is playing and cannot be interrupted.',
+      );
+    },
+  );
+
+  it('allows muting and restores zero volume while keeping mute state local', async () => {
+    const storage = {
+      'pl-audio-player:volume:v1': '{"volume":0,"lastAudibleVolume":0.4}',
+    };
+    const first = createPlayer({ storage });
+    const second = createPlayer({ dom: first.dom, config: { playerName: 'second' } });
+    await first.initialize();
+    expect(first.media.volume).toBe(0);
+    expect(second.media.volume).toBe(0);
+    const mute = first.container.querySelector<HTMLButtonElement>('.pl-audio-player-mute')!;
+    mute.click();
+    first.dispatch('volumechange');
+    expect(first.media.volume).toBe(0.4);
+    expect(first.media.muted).toBe(false);
+    expect(second.media.volume).toBe(0.4);
+    mute.click();
+    first.dispatch('volumechange');
+    expect(first.media.muted).toBe(true);
+    expect(second.media.muted).toBe(false);
+    const volume = second.container.querySelector<HTMLInputElement>('.pl-audio-player-volume')!;
+    expect(volume.min).toBe('0');
+    volume.value = '0';
+    volume.dispatchEvent(new second.dom.window.Event('input'));
+    second.dispatch('volumechange');
+    expect(second.media.volume).toBe(0);
+    expect(first.media.volume).toBe(0);
+    expect(JSON.parse(storage['pl-audio-player:volume:v1'])).toEqual({
+      volume: 0,
+      lastAudibleVolume: 0.4,
+    });
+    const restored = createPlayer({ storage });
+    await restored.initialize();
+    expect(restored.media.volume).toBe(0);
+    expect(restored.media.muted).toBe(false);
+  });
+
+  it('shows remaining plays for limited players and omits the count for unlimited players', async () => {
+    const limited = createPlayer();
+    await limited.initialize();
+    const remaining = limited.container.querySelector('.pl-audio-player-remaining')!;
+    expect(remaining.textContent).toBe('2 plays left.');
+    limited.start();
+    expect(remaining.textContent).toBe('1 play left.');
+    limited.finish();
+    limited.start();
+    expect(remaining.textContent).toBe('No plays left.');
+    const unlimited = createPlayer({ config: { maxPlays: null } });
+    await unlimited.initialize();
+    expect(unlimited.container.querySelector('.pl-audio-player-remaining')).toBeNull();
+  });
+
   it('keeps native controls until custom controls initialize successfully', async () => {
     const player = createPlayer();
     expect(player.media.controls).toBe(true);

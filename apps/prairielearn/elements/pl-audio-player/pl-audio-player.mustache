@@ -4,6 +4,9 @@
   id="pl-audio-player-{{dom_id}}"
   data-pl-audio-player-config="{{config_json}}"
 >
+  {{#label}}
+    <p class="fw-semibold mb-1" id="pl-audio-player-label-{{dom_id}}">{{label}}</p>
+  {{/label}}
   <input
     class="pl-audio-player-playback-count"
     type="hidden"
@@ -16,6 +19,8 @@
     controlslist="nodownload"
     preload="metadata"
     aria-describedby="pl-audio-player-status-{{dom_id}}"
+    {{#label}}aria-labelledby="pl-audio-player-label-{{dom_id}}"{{/label}}
+    {{^label}}aria-label="Audio playback controls"{{/label}}
   >
     <source src="{{src}}" {{#mime_type}} type="{{mime_type}}"{{/mime_type}} /> Your browser cannot
     play this audio file.
@@ -23,7 +28,8 @@
   <div
     class="pl-audio-player-controls rounded"
     role="group"
-    aria-label="Audio playback controls"
+    {{#label}}aria-labelledby="pl-audio-player-label-{{dom_id}}"{{/label}}
+    {{^label}}aria-label="Audio playback controls"{{/label}}
     hidden
   >
     <span class="pl-audio-player-control-lock pl-audio-player-play-lock" role="group" tabindex="-1">
@@ -111,11 +117,7 @@
           </span>
         </span>
       {{/limited_playback}}
-      <span
-        class="pl-audio-player-control-lock pl-audio-player-mute-lock"
-        role="group"
-        tabindex="-1"
-      >
+      <span class="pl-audio-player-mute-control">
         <button
           class="pl-audio-player-mute btn btn-outline-secondary btn-sm"
           type="button"
@@ -143,11 +145,6 @@
             <path d="m14 6-3.5 4"></path>
           </svg>
         </button>
-        <span
-          class="pl-audio-player-tooltip pl-audio-player-mute-tooltip bg-dark text-white rounded px-2 py-1 small shadow-sm"
-          id="pl-audio-player-mute-tooltip-{{dom_id}}"
-          role="tooltip"
-        ></span>
       </span>
     </span>
     <input
@@ -165,7 +162,9 @@
     {{#grading_play_count}}
       <span class="pl-audio-player-grading-play-count text-muted">{{grading_play_count}}</span>
     {{/grading_play_count}}
-    {{#show_remaining}}<span class="pl-audio-player-remaining text-muted"></span>{{/show_remaining}}
+    {{#limited_playback}}
+      <span class="pl-audio-player-remaining text-muted"></span>
+    {{/limited_playback}}
     <span class="pl-audio-player-status text-danger" id="pl-audio-player-status-{{dom_id}}"></span>
   </p>
 </div>

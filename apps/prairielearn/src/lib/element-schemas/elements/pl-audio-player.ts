@@ -5,17 +5,16 @@ import type { ElementSchemaModule } from '../types.js';
 
 const plAudioPlayerAttributesSchema = z
   .object({
-    'allow-muting': z.enum(['auto', 'true', 'false']).optional(),
-    'allow-overlapping-playback': booleanFormat().optional(),
     'allow-pause': booleanFormat().optional(),
-    'allow-seeking': z.enum(['auto', 'true', 'false']).optional(),
+    'allow-seeking': booleanFormat().optional(),
     directory: z.enum(['clientFilesQuestion', 'clientFilesCourse']).optional(),
-    extensions: z.string().optional(),
     'file-name': z.string().optional(),
+    label: z.string().optional(),
     'max-plays': integerFormat().optional(),
-    'player-name': z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
-    randomize: booleanFormat().optional(),
-    'show-remaining': booleanFormat().optional(),
+    'player-name': z
+      .string()
+      .regex(/^[A-Za-z][A-Za-z0-9_-]*$/)
+      .optional(),
     'source-directory': z.string().optional(),
     url: z.string().optional(),
   })

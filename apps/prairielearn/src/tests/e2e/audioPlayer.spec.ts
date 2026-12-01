@@ -7,6 +7,7 @@ import { expect, test } from './fixtures.js';
 
 test('preserves the playback budget through reloads, navigation, and submissions', async ({
   page,
+  browser,
   testCoursePath,
   courseInstance,
 }) => {
@@ -40,7 +41,7 @@ test('preserves the playback budget through reloads, navigation, and submissions
       questionPath,
       `${original}
         <pl-question-panel>
-          <pl-audio-player file-name="playback-test.wav" max-plays="2" player-name="prompt"></pl-audio-player>
+          <pl-audio-player file-name="playback-test.wav" max-plays="2" label="Listening prompt"></pl-audio-player>
         </pl-question-panel>`,
     );
     await syncCourse(testCoursePath);
@@ -48,7 +49,18 @@ test('preserves the playback budget through reloads, navigation, and submissions
     await page.getByRole('link', { name: 'Homework for automatic test suite' }).click();
     await page.getByRole('link', { name: 'Add two numbers' }).click();
     const questionUrl = page.url();
-    const controls = page.getByRole('group', { name: 'Audio playback controls' });
+    const controls = page.getByRole('group', { name: 'Listening prompt', exact: true });
+    await expect(page.getByText('Listening prompt', { exact: true })).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('labeled-player.png') });
+    const fallback = await browser.newPage({ javaScriptEnabled: false });
+    try {
+      await fallback.goto(questionUrl);
+      await expect(fallback.locator('audio')).toBeVisible();
+      await expect(fallback.locator('audio')).toHaveAccessibleName('Listening prompt');
+      await fallback.screenshot({ path: test.info().outputPath('native-fallback.png') });
+    } finally {
+      await fallback.close();
+    }
     const play = controls.getByRole('button', { name: 'Play', exact: true });
     await expect(page.getByText('2 plays left.', { exact: true })).toBeVisible();
     await expect(controls.getByRole('slider', { name: 'Seek', exact: true })).toBeDisabled();

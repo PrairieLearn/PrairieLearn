@@ -58,12 +58,12 @@
   z-index: 1;
 }
 
-.pl-audio-player-audio-buttons[data-test-sound-unavailable='true'] > .pl-audio-player-mute-lock {
+.pl-audio-player-audio-buttons[data-test-sound-unavailable='true'] > .pl-audio-player-mute-control {
   margin-left: 0;
 }
 
 .pl-audio-player-audio-buttons[data-test-sound-unavailable='true']
-  > .pl-audio-player-mute-lock
+  > .pl-audio-player-mute-control
   > button {
   border-bottom-left-radius: var(--bs-btn-border-radius, 0.25rem);
   border-top-left-radius: var(--bs-btn-border-radius, 0.25rem);
@@ -206,12 +206,6 @@
 
 .pl-audio-player-play-tooltip {
   left: 0;
-  transform: none;
-}
-
-.pl-audio-player-mute-tooltip {
-  left: auto;
-  right: 0;
   transform: none;
 }
 

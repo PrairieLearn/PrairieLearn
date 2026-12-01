@@ -62,8 +62,18 @@ def _directory(element: lxml.html.HtmlElement) -> Directory:
         ) from exc
 
 
-def _player_name(element: lxml.html.HtmlElement) -> str:
-    return pl.get_string_attrib(element, "player-name")
+def _player_name(element: lxml.html.HtmlElement, directory: Directory) -> str:
+    name = pl.get_string_attrib(element, "player-name", None)
+    if name is not None:
+        return name
+    for attribute in ("file-name", "url", "source-directory"):
+        if pl.has_attrib(element, attribute):
+            identity = [attribute, pl.get_string_attrib(element, attribute)]
+            if attribute != "url":
+                identity.append(directory.value)
+            digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+            return f"audio-{digest}"
+    raise ValueError("Provide exactly one of file-name, url, or source-directory.")
 
 
 def _playback_count_name(player_name: str) -> str:
@@ -110,25 +120,6 @@ def _resolve_within(root: Path, relative: PurePosixPath, *, attribute: str) -> P
     return candidate
 
 
-def _parse_extensions(element: lxml.html.HtmlElement) -> frozenset[str] | None:
-    raw = pl.get_string_attrib(element, "extensions", None)
-    if raw is None:
-        return None
-
-    values = []
-    for item in raw.split(","):
-        extension = item.strip().lower()
-        if not extension:
-            raise ValueError(
-                "extensions must be a comma-separated list without empty entries."
-            )
-        if not extension.startswith("."):
-            extension = f".{extension}"
-        values.append(extension)
-
-    return frozenset(values)
-
-
 def _validate_audio_extension(extension: str, *, attribute: str, value: str) -> None:
     if extension not in AUDIO_EXTENSIONS:
         raise ValueError(
@@ -168,36 +159,17 @@ def _max_plays(element: lxml.html.HtmlElement) -> int | None:
     return pl.get_integer_attrib(element, "max-plays")
 
 
-def _allow_control(
-    element: lxml.html.HtmlElement, attribute: str, max_plays: int | None
-) -> bool:
-    value = pl.get_string_attrib(element, attribute, "auto")
-    if value == "auto":
-        return max_plays is None
-    if value == "true":
-        return True
-    if value == "false":
-        return False
-    raise ValueError(
-        f'Invalid {attribute} value "{value}"; expected one of: auto, true, false.'
-    )
-
-
 @dataclass(frozen=True, kw_only=True, slots=True)
 class Config:
     """Validated element configuration shared by prepare and render."""
 
-    allow_muting: bool
-    allow_overlapping_playback: bool
     allow_pause: bool
     allow_seeking: bool
     directory: Directory
-    extensions: frozenset[str] | None
     file_name: str | None
+    label: str
     max_plays: int | None
     player_name: str
-    randomize: bool
-    show_remaining: bool
     source_directory: str | None
     url: str | None
 
@@ -205,25 +177,19 @@ class Config:
         """Enforce source combinations and playback limits after parsing attributes."""
         if self.max_plays is not None and self.max_plays < 1:
             raise ValueError("max-plays must be at least 1 when provided.")
-        if self.extensions is not None:
-            if not self.extensions:
-                raise ValueError("extensions must contain at least one entry.")
-            unsupported = self.extensions - AUDIO_EXTENSIONS
-            if unsupported:
-                joined = ", ".join(sorted(unsupported))
-                raise ValueError(f"Unsupported audio extensions: {joined}.")
+        if (
+            sum(
+                source is not None
+                for source in (self.file_name, self.url, self.source_directory)
+            )
+            != 1
+        ):
+            raise ValueError(
+                "Provide exactly one of file-name, url, or source-directory; "
+                "these attributes cannot be combined."
+            )
 
         if self.file_name is not None:
-            if (
-                self.source_directory is not None
-                or self.url is not None
-                or self.randomize
-                or self.extensions is not None
-            ):
-                raise ValueError(
-                    "file-name cannot be combined with url, source-directory, "
-                    "randomize=true, or extensions."
-                )
             _relative_path(self.file_name, attribute="file-name")
             _validate_audio_extension(
                 PurePosixPath(self.file_name).suffix.lower(),
@@ -231,62 +197,36 @@ class Config:
                 value=self.file_name,
             )
         elif self.url is not None:
-            if (
-                self.source_directory is not None
-                or self.randomize
-                or self.extensions is not None
-            ):
-                raise ValueError(
-                    "url cannot be combined with source-directory, randomize=true, "
-                    "or extensions."
-                )
             _validate_url(self.url)
-        else:
-            if not self.randomize or self.source_directory is None:
-                raise ValueError(
-                    "Provide file-name or url, or set both source-directory and "
-                    "randomize=true."
-                )
+        elif self.source_directory is not None:
             _relative_path(
                 self.source_directory, attribute="source-directory", allow_dot=True
             )
 
     @classmethod
     def from_element(cls, element: lxml.html.HtmlElement) -> Config:
-        url = pl.get_string_attrib(element, "url", None)
         directory = _directory(element)
         max_plays = _max_plays(element)
         return cls(
-            allow_muting=_allow_control(element, "allow-muting", max_plays),
-            allow_overlapping_playback=pl.get_boolean_attrib(
-                element, "allow-overlapping-playback", False
-            ),
             allow_pause=pl.get_boolean_attrib(element, "allow-pause", True),
-            allow_seeking=_allow_control(element, "allow-seeking", max_plays),
+            allow_seeking=pl.get_boolean_attrib(
+                element, "allow-seeking", max_plays is None
+            ),
             directory=directory,
-            extensions=_parse_extensions(element),
             file_name=pl.get_string_attrib(element, "file-name", None),
+            label=pl.get_string_attrib(element, "label", "").strip(),
             max_plays=max_plays,
-            player_name=_player_name(element),
-            randomize=pl.get_boolean_attrib(element, "randomize", False),
-            show_remaining=pl.get_boolean_attrib(element, "show-remaining", True),
+            player_name=_player_name(element, directory),
             source_directory=pl.get_string_attrib(element, "source-directory", None),
-            url=url,
+            url=pl.get_string_attrib(element, "url", None),
         )
-
-    @property
-    def discovery_extensions(self) -> frozenset[str]:
-        return self.extensions or AUDIO_EXTENSIONS
 
     def to_client_dict(self, variant_id: str) -> dict[str, bool | int | str | None]:
         return {
-            "allowMuting": self.allow_muting,
-            "allowOverlappingPlayback": self.allow_overlapping_playback,
             "allowPause": self.allow_pause,
             "allowSeeking": self.allow_seeking,
             "maxPlays": self.max_plays,
             "playerName": self.player_name,
-            "showRemaining": self.show_remaining,
             "variantId": variant_id,
         }
 
@@ -321,10 +261,9 @@ def _select_file(
             f'"{config.directory.value}".'
         )
 
-    extensions = config.discovery_extensions
     candidates = []
     for path in discovery_path.iterdir():
-        if not path.is_file() or path.suffix.lower() not in extensions:
+        if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
             continue
         try:
             path.resolve().relative_to(root)
@@ -368,7 +307,7 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
     if config.player_name in state:
         raise ValueError(
             f'Duplicate player-name "{config.player_name}". '
-            "Each pl-audio-player needs a unique name."
+            "Set distinct player-name values when multiple players use the same source."
         )
 
     if config.url is not None:
@@ -416,23 +355,21 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         src = f"{base_url}/{_url_path(file_name)}"
         extension = PurePosixPath(file_name).suffix.lower()
     dom_id = pl.get_uuid()
-    variant_id = str(data["options"].get("variant_id", data["variant_seed"]))
+    variant_id = str(data["options"]["variant_id"])
     client_config = config.to_client_dict(variant_id)
     client_config["externalAudio"] = "url" in selection
     if data["manual_grading"]:
         client_config.update({
-            "allowMuting": True,
-            "allowOverlappingPlayback": True,
             "allowPause": True,
             "allowSeeking": True,
             "maxPlays": None,
-            "showRemaining": False,
         })
 
     plays_used = _submitted_playback_count(data, config.player_name)
     params = {
         "config_json": json.dumps(client_config, separators=(",", ":")),
         "dom_id": dom_id,
+        "label": config.label,
         "grading_play_count": (
             f"Student played this audio {plays_used} "
             f"{'time' if plays_used == 1 else 'times'}."
@@ -443,7 +380,6 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "mime_type": MIME_TYPES.get(extension),
         "playback_count_name": _playback_count_name(config.player_name),
         "plays_used": plays_used,
-        "show_remaining": client_config["showRemaining"],
         "src": src,
     }
     template = (

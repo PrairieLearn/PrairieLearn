@@ -94,11 +94,7 @@
 
     requestPlayback(controller) {
       const conflicts = [...this.controllers].filter(
-        (other) =>
-          other !== controller &&
-          other.media.paused === false &&
-          !other.media.ended &&
-          (!controller.config.allowOverlappingPlayback || !other.config.allowOverlappingPlayback),
+        (other) => other !== controller && other.media.paused === false && !other.media.ended,
       );
       if (conflicts.some((other) => !other.config.allowPause)) return false;
       for (const other of conflicts) other.pauseForAnotherPlayer();
@@ -153,9 +149,7 @@
       this.$audioButtons = this.$container.find('.pl-audio-player-audio-buttons').first();
       this.$testSoundControl = this.$container.find('.pl-audio-player-test-sound-control').first();
       this.$testSoundButton = this.$container.find('.pl-audio-player-test-sound').first();
-      this.$muteLock = this.$container.find('.pl-audio-player-mute-lock').first();
       this.$muteButton = this.$container.find('.pl-audio-player-mute').first();
-      this.$muteTooltip = this.$container.find('.pl-audio-player-mute-tooltip').first();
       this.$volume = this.$container.find('.pl-audio-player-volume').first();
       this.$playbackCount = this.$container.find('.pl-audio-player-playback-count').first();
       this.$playbackWarning = this.$container.find('.pl-audio-player-playback-warning').first();
@@ -185,12 +179,7 @@
       if (!this.media) return;
       this.lastAudibleVolume = isAudibleVolume(this.media.volume) ? this.media.volume : 1;
       this.volumePreferenceManager.register(this);
-      if (!this.config.allowMuting && !this.volumePreferenceManager.preference) {
-        this.applyVolumePreference(
-          { volume: this.lastAudibleVolume, lastAudibleVolume: this.lastAudibleVolume },
-          true,
-        );
-      } else if (this.lastAppliedVolume === null) {
+      if (this.lastAppliedVolume === null) {
         this.lastAppliedVolume = this.media.volume;
         this.lastAppliedMuted = this.media.muted;
       }
@@ -268,18 +257,14 @@
       this.$volume.on('input', () => this.#onVolumeInput());
       this.#bindLockout(this.$playLock);
       this.#bindLockout(this.$seekLock);
-      this.#bindLockout(this.$muteLock);
     }
 
     applyVolumePreference(preference, initialize) {
       if (!this.media) return;
       this.lastAudibleVolume = preference.lastAudibleVolume;
-      const volume =
-        this.config.allowMuting || preference.volume > 0
-          ? preference.volume
-          : preference.lastAudibleVolume;
+      const volume = preference.volume;
       if (this.media.volume !== volume) this.media.volume = volume;
-      if ((!this.config.allowMuting || initialize) && this.media.muted) {
+      if (initialize && this.media.muted) {
         this.media.muted = false;
       }
       this.lastAppliedVolume = volume;
@@ -393,33 +378,21 @@
       const muteLabel = muted ? 'Unmute' : 'Mute';
       this.$muteButton.attr('data-icon', muted ? 'muted' : 'volume').attr('aria-label', muteLabel);
       this.$volume.attr('data-muted', String(muted));
-      this.#setLockedControl(
-        this.$muteLock,
-        this.$muteButton,
-        this.$muteTooltip,
-        !this.config.allowMuting,
-        'Muting disabled.',
-        muteLabel,
-      );
-      this.$volume.attr('min', this.config.allowMuting ? '0' : '0.01');
       this.$volume.val(String(this.media.volume));
       this.#renderProgress();
     }
 
     #renderState() {
-      if (this.config.showRemaining) {
-        const remaining = this.budget.remaining;
-        this.$remaining.prop('hidden', remaining === null);
-        this.$remaining.toggleClass('text-danger', remaining === 1);
-        this.$remaining.toggleClass('text-muted', remaining !== 1);
-        this.$remaining.text(
-          remaining === null
-            ? ''
-            : remaining === 0
-              ? 'No plays left.'
-              : `${remaining} ${remaining === 1 ? 'play' : 'plays'} left.`,
-        );
-      }
+      const remaining = this.budget.remaining;
+      this.$remaining.toggleClass('text-danger', remaining === 1);
+      this.$remaining.toggleClass('text-muted', remaining !== 1);
+      this.$remaining.text(
+        remaining === null
+          ? ''
+          : remaining === 0
+            ? 'No plays left.'
+            : `${remaining} ${remaining === 1 ? 'play' : 'plays'} left.`,
+      );
       const inactiveAndExhausted = this.budget.exhausted && !this.budget.sessionActive;
       this.#renderControls(inactiveAndExhausted);
       const finalUnpausableAttempt =
@@ -538,10 +511,6 @@
     }
 
     #toggleMuted() {
-      if (!this.config.allowMuting) {
-        this.#showLockout(this.$muteLock);
-        return;
-      }
       const unmute = this.media.muted || this.media.volume === 0;
       if (unmute && this.media.volume === 0) {
         this.media.volume = this.lastAudibleVolume;
@@ -552,16 +521,11 @@
     #onVolumeInput() {
       const nextVolume = Number(this.$volume.val());
       if (!isVolume(nextVolume)) return;
-      if (!this.config.allowMuting && nextVolume === 0) {
-        this.#showLockout(this.$muteLock);
-        this.$volume.val(String(this.media.volume));
-        return;
-      }
       this.media.volume = nextVolume;
       this.media.muted = nextVolume === 0;
     }
 
-    #denyPlayback(message = this.config.showRemaining ? '' : 'No plays left.') {
+    #denyPlayback(message = '') {
       this.internalPause = true;
       this.media.pause();
       this.#setStatus(message);
@@ -639,17 +603,6 @@
     }
 
     #onVolumeChange() {
-      if (!this.config.allowMuting && (this.media.muted || this.media.volume === 0)) {
-        const preference = this.volumePreferenceManager.preference ?? {
-          volume: this.lastAudibleVolume,
-          lastAudibleVolume: this.lastAudibleVolume,
-        };
-        this.applyVolumePreference(preference, false);
-        this.#setStatus('Muting disabled.');
-        this.#renderState();
-        return;
-      }
-
       if (
         this.media.volume === this.lastAppliedVolume &&
         this.media.muted === this.lastAppliedMuted

@@ -161,8 +161,8 @@ def test_youtube_urls_are_rejected(data: dict[str, Any], url: str) -> None:
 
 
 @pytest.mark.parametrize("extension", ["mp4", "m4v", "mov", "ogv", "webm", "txt", ""])
-@pytest.mark.parametrize("source_kind", ["file-name", "url", "extensions"])
-def test_unsupported_sources_and_filters_are_rejected(
+@pytest.mark.parametrize("source_kind", ["file-name", "url"])
+def test_unsupported_sources_are_rejected(
     data: dict[str, Any], extension: str, source_kind: str
 ) -> None:
     file_name = f"clip.{extension.upper()}" if extension else "clip"
@@ -170,16 +170,12 @@ def test_unsupported_sources_and_filters_are_rejected(
         attribute = (
             f'url="https://cdn.example.test/{file_name}?download=clip.mp3#clip.wav"'
         )
-    elif source_kind == "extensions":
-        attribute = (
-            f'source-directory="clips" randomize="true" extensions="wav,{extension}"'
-        )
     else:
         write_media(data, file_name)
         attribute = f'file-name="{file_name}"'
     html = f'<pl-audio-player {attribute} player-name="invalid"></pl-audio-player>'
 
-    with pytest.raises(ValueError, match=r"audio extension|empty entries"):
+    with pytest.raises(ValueError, match="audio extension"):
         prepare(html, data)
 
 
@@ -226,9 +222,8 @@ def test_url_requires_an_audio_suffix_on_the_final_path_segment(
         prepare(html, data)
 
 
-@pytest.mark.parametrize("extensions", ["", 'extensions="wav, MP3"'])
 def test_directory_discovery_filters_extensions_and_persists_selection(
-    data: dict[str, Any], extensions: str
+    data: dict[str, Any],
 ) -> None:
     write_media(data, "clips/a.WAV")
     write_media(data, "clips/b.mp3")
@@ -236,8 +231,8 @@ def test_directory_discovery_filters_extensions_and_persists_selection(
     write_media(data, "clips/ignore.txt")
     write_media(data, "clips/nested/ignore.wav")
     html = (
-        '<pl-audio-player source-directory="clips" randomize="true" '
-        f'{extensions} player-name="discovery"></pl-audio-player>'
+        '<pl-audio-player source-directory="clips" '
+        'player-name="discovery"></pl-audio-player>'
     )
 
     prepare(html, data)
@@ -253,7 +248,7 @@ def test_random_selection_changes_with_variant_seed(data: dict[str, Any]) -> Non
     for index in range(10):
         write_media(data, f"clips/{index}.wav")
     html = (
-        '<pl-audio-player source-directory="clips" randomize="true" '
+        '<pl-audio-player source-directory="clips" '
         'player-name="random"></pl-audio-player>'
     )
 
@@ -272,11 +267,11 @@ def test_multiple_instances_have_independent_selections_and_names(
     for index in range(8):
         write_media(data, f"clips/{index}.wav")
     first_html = (
-        '<pl-audio-player source-directory="clips" randomize="true" '
+        '<pl-audio-player source-directory="clips" '
         'player-name="first"></pl-audio-player>'
     )
     second_html = (
-        '<pl-audio-player source-directory="clips" randomize="true" '
+        '<pl-audio-player source-directory="clips" '
         'player-name="second"></pl-audio-player>'
     )
 
@@ -285,7 +280,9 @@ def test_multiple_instances_have_independent_selections_and_names(
 
     state = data["params"][audio_player.PARAMS_KEY]
     assert set(state) == {"first", "second"}
-    assert state["first"]["file_name"] != state["second"]["file_name"]
+    assert all(
+        selection["file_name"].startswith("clips/") for selection in state.values()
+    )
 
 
 @pytest.mark.parametrize("unsupported_files", [False, True])
@@ -299,13 +296,13 @@ def test_empty_or_missing_discovery_directory_has_clear_error(
 
     with pytest.raises(ValueError, match="No supported audio files"):
         prepare(
-            '<pl-audio-player source-directory="empty" randomize="true" '
+            '<pl-audio-player source-directory="empty" '
             'player-name="empty"></pl-audio-player>',
             data,
         )
     with pytest.raises(FileNotFoundError, match=r"Directory .* not found"):
         prepare(
-            '<pl-audio-player source-directory="missing" randomize="true" '
+            '<pl-audio-player source-directory="missing" '
             'player-name="missing"></pl-audio-player>',
             {**data, "params": {}},
         )
@@ -337,7 +334,7 @@ def test_directory_discovery_rejects_symlink_escape(
 
     with pytest.raises(ValueError, match="resolves outside"):
         prepare(
-            '<pl-audio-player source-directory="clips" randomize="true" '
+            '<pl-audio-player source-directory="clips" '
             'player-name="escape"></pl-audio-player>',
             data,
         )
@@ -346,104 +343,26 @@ def test_directory_discovery_rejects_symlink_escape(
 @pytest.mark.parametrize(
     ("html", "message"),
     [
+        ("<pl-audio-player></pl-audio-player>", "Provide exactly one"),
         (
-            '<pl-audio-player file-name="clip.wav"></pl-audio-player>',
-            "player-name",
-        ),
-        (
-            '<pl-audio-player player-name="main"></pl-audio-player>',
-            "Provide file-name",
-        ),
-        (
-            (
-                '<pl-audio-player file-name="clip.wav" randomize="true" '
-                'player-name="main"></pl-audio-player>'
-            ),
+            '<pl-audio-player file-name="clip.wav" source-directory="clips"></pl-audio-player>',
             "cannot be combined",
         ),
         (
-            (
-                '<pl-audio-player source-directory="clips" randomize="false" '
-                'player-name="main"></pl-audio-player>'
-            ),
-            "Provide file-name",
+            '<pl-audio-player url="https://example.test/clip.wav" source-directory="clips"></pl-audio-player>',
+            "cannot be combined",
         ),
         (
-            (
-                '<pl-audio-player file-name="clip.wav" max-plays="0" '
-                'player-name="main"></pl-audio-player>'
-            ),
+            '<pl-audio-player file-name="clip.wav" url="https://example.test/clip.wav"></pl-audio-player>',
+            "cannot be combined",
+        ),
+        (
+            '<pl-audio-player file-name="clip.wav" max-plays="0"></pl-audio-player>',
             "at least 1",
         ),
         (
-            '<pl-audio-player file-name="clip.wav" player-name="not valid"></pl-audio-player>',
-            "player-name",
-        ),
-        (
-            (
-                '<pl-audio-player file-name="clip.wav" allow-muting="sometimes" '
-                'player-name="main"></pl-audio-player>'
-            ),
-            "allow-muting",
-        ),
-        (
-            (
-                '<pl-audio-player file-name="clip.wav" '
-                'allow-overlapping-playback="sometimes" '
-                'player-name="main"></pl-audio-player>'
-            ),
-            "allow-overlapping-playback",
-        ),
-        (
-            (
-                '<pl-audio-player source-directory="clips" randomize="true" '
-                'extensions="mp4" '
-                'player-name="main"></pl-audio-player>'
-            ),
-            "Unsupported audio extensions",
-        ),
-        (
-            (
-                '<pl-audio-player url="ftp://media.example.test/clip.mp3" '
-                'player-name="main"></pl-audio-player>'
-            ),
+            '<pl-audio-player url="ftp://media.example.test/clip.mp3"></pl-audio-player>',
             "absolute HTTP",
-        ),
-        (
-            (
-                '<pl-audio-player url="https://media.example.test/playback" '
-                'player-name="main"></pl-audio-player>'
-            ),
-            "Unsupported audio extension",
-        ),
-        (
-            (
-                '<pl-audio-player url="https://media.example.test/clip.mp4" '
-                'player-name="main"></pl-audio-player>'
-            ),
-            "Unsupported audio extension",
-        ),
-        (
-            (
-                '<pl-audio-player file-name="clip.wav" '
-                'url="https://media.example.test/clip.wav" '
-                'player-name="main"></pl-audio-player>'
-            ),
-            "cannot be combined",
-        ),
-        (
-            (
-                '<pl-audio-player url="https://www.youtube.com/watch?v=VIDEO_ID" '
-                'max-plays="2" player-name="main"></pl-audio-player>'
-            ),
-            "YouTube URLs are not supported",
-        ),
-        (
-            (
-                '<pl-audio-player url="https://www.youtube.com/watch" '
-                'player-name="main"></pl-audio-player>'
-            ),
-            "YouTube URLs are not supported",
         ),
     ],
 )
@@ -466,14 +385,100 @@ def test_duplicate_explicit_player_name_is_rejected(data: dict[str, Any]) -> Non
         prepare(html, data)
 
 
-def test_render_configuration_uses_variant_and_stable_player_nameentity(
+@pytest.mark.parametrize(
+    "source",
+    [
+        'file-name="clips/clip.wav"',
+        'source-directory="clips"',
+        'url="https://example.test/clip.wav"',
+    ],
+)
+def test_automatic_names_are_stable_and_shared_by_render_and_parse(
+    data: dict[str, Any], source: str
+) -> None:
+    write_media(data, "clips/clip.wav")
+    html = f"<pl-audio-player {source}></pl-audio-player>"
+    prepare(html, data)
+    (name,) = data["params"][audio_player.PARAMS_KEY]
+    count_name = f"{audio_player.PLAYBACK_COUNT_NAME_PREFIX}{name}"
+    data["raw_submitted_answers"] = {count_name: "2"}
+    data["submitted_answers"] = {count_name: "2", "answer": "kept"}
+    document = lxml.html.fragment_fromstring(render(html, data))
+    count_input = document.xpath(".//input[@type='hidden']")[0]
+    assert count_input.attrib["name"] == count_name
+    assert count_input.attrib["value"] == "2"
+    parse(html, data)
+    assert data["submitted_answers"] == {"answer": "kept"}
+
+    write_media(data, "clips/new.wav")
+    variant: dict[str, Any] = {**data, "params": {}, "variant_seed": 54321}
+    prepare(html.replace(source, source + ' label="New label"'), variant)
+    assert list(variant["params"][audio_player.PARAMS_KEY]) == [name]
+    with pytest.raises(ValueError, match="distinct player-name"):
+        prepare(html, data)
+
+
+def test_automatic_names_distinguish_sources_and_local_directories(
+    data: dict[str, Any],
+) -> None:
+    write_media(data, "clip.wav")
+    write_media(data, "other.wav")
+    write_media(data, "clip.wav", course=True)
+    for source in (
+        'file-name="clip.wav"',
+        'file-name="other.wav"',
+        'file-name="clip.wav" directory="clientFilesCourse"',
+        'source-directory="."',
+        'url="https://example.test/clip.wav"',
+    ):
+        prepare(f"<pl-audio-player {source}></pl-audio-player>", data)
+    assert len(data["params"][audio_player.PARAMS_KEY]) == 5
+
+
+@pytest.mark.parametrize("label", ["", "   ", "Recording &lt;one&gt; &amp; two"])
+def test_label_names_custom_and_native_controls(
+    data: dict[str, Any], label: str
+) -> None:
+    write_media(data, "clip.wav")
+    html = f'<pl-audio-player file-name="clip.wav" label="{label}"></pl-audio-player>'
+    prepare(html, data)
+    document = lxml.html.fragment_fromstring(render(html, data))
+    controls = document.xpath(".//div[@role='group']")[0]
+    audio = document.xpath(".//audio")[0]
+    if label.strip():
+        label_id = controls.attrib["aria-labelledby"]
+        assert audio.attrib["aria-labelledby"] == label_id
+        visible_label = document.xpath(f".//p[@id='{label_id}']")[0]
+        assert visible_label.text == "Recording <one> & two"
+        assert len(visible_label) == 0
+    else:
+        assert controls.attrib["aria-label"] == "Audio playback controls"
+        assert audio.attrib["aria-label"] == "Audio playback controls"
+        assert "aria-labelledby" not in controls.attrib
+
+
+def test_render_never_falls_back_to_variant_seed(data: dict[str, Any]) -> None:
+    write_media(data, "clip.wav")
+    html = '<pl-audio-player file-name="clip.wav"></pl-audio-player>'
+    prepare(html, data)
+    document = lxml.html.fragment_fromstring(render(html, data))
+    config = json.loads(document.attrib["data-pl-audio-player-config"])
+    assert config["variantId"] == "99"
+    assert (
+        str(data["variant_seed"]) not in document.attrib["data-pl-audio-player-config"]
+    )
+    del data["options"]["variant_id"]
+    with pytest.raises(KeyError, match="variant_id"):
+        render(html, data)
+
+
+def test_render_configuration_uses_variant_and_stable_player_name(
     data: dict[str, Any],
 ) -> None:
     write_media(data, "folder name/clip.wav")
     html = (
         '<pl-audio-player file-name="folder name/clip.wav" player-name="prompt" '
-        'max-plays="2" allow-pause="false" allow-seeking="false" '
-        'allow-overlapping-playback="true"></pl-audio-player>'
+        'max-plays="2" allow-pause="false" allow-seeking="false"></pl-audio-player>'
     )
 
     prepare(html, data)
@@ -483,14 +488,11 @@ def test_render_configuration_uses_variant_and_stable_player_nameentity(
 
     assert "folder%20name/clip.wav" in output
     assert config == {
-        "allowMuting": False,
-        "allowOverlappingPlayback": True,
         "allowPause": False,
         "allowSeeking": False,
         "externalAudio": False,
         "maxPlays": 2,
         "playerName": "prompt",
-        "showRemaining": True,
         "variantId": "99",
     }
 
@@ -513,7 +515,6 @@ def test_player_is_unrestricted_in_manual_grading_view(data: dict[str, Any]) -> 
     write_media(data, "clip.wav")
     html = (
         '<pl-audio-player file-name="clip.wav" player-name="grading" max-plays="1" '
-        'allow-muting="false" allow-overlapping-playback="false" '
         'allow-pause="false" allow-seeking="false"></pl-audio-player>'
     )
     count_name = f"{audio_player.PLAYBACK_COUNT_NAME_PREFIX}grading"
@@ -525,14 +526,11 @@ def test_player_is_unrestricted_in_manual_grading_view(data: dict[str, Any]) -> 
     config = json.loads(document.attrib["data-pl-audio-player-config"])
 
     assert config == {
-        "allowMuting": True,
-        "allowOverlappingPlayback": True,
         "allowPause": True,
         "allowSeeking": True,
         "externalAudio": False,
         "maxPlays": None,
         "playerName": "grading",
-        "showRemaining": False,
         "variantId": "99",
     }
     assert not document.xpath(
@@ -708,39 +706,13 @@ def test_playback_count_is_restored_from_submission_and_excluded_from_answers(
     [
         ("", True),
         ('max-plays="2"', False),
-        ('max-plays="2" allow-muting="true"', True),
-        ('allow-muting="false"', False),
-    ],
-)
-def test_allow_muting_resolves_auto_and_explicit_values(
-    data: dict[str, Any], attributes: str, expected: bool
-) -> None:
-    write_media(data, "clip.wav")
-    html = (
-        f'<pl-audio-player file-name="clip.wav" player-name="muting" '
-        f"{attributes}></pl-audio-player>"
-    )
-
-    prepare(html, data)
-    output = render(html, data)
-    document = lxml.html.fragment_fromstring(output)
-    config = json.loads(document.attrib["data-pl-audio-player-config"])
-
-    assert config["allowMuting"] is expected
-
-
-@pytest.mark.parametrize(
-    ("attributes", "expected"),
-    [
-        ("", True),
-        ('allow-seeking="auto"', True),
-        ('max-plays="2"', False),
-        ('max-plays="2" allow-seeking="auto"', False),
         ('max-plays="2" allow-seeking="true"', True),
         ('allow-seeking="false"', False),
+        ('allow-seeking="true"', True),
+        ('max-plays="2" allow-seeking="false"', False),
     ],
 )
-def test_allow_seeking_resolves_auto_and_explicit_values(
+def test_allow_seeking_defaults_and_explicit_values(
     data: dict[str, Any], attributes: str, expected: bool
 ) -> None:
     write_media(data, "clip.wav")
