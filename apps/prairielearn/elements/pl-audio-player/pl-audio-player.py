@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path, PurePosixPath
+from sys import get_int_max_str_digits
 from urllib.parse import quote, unquote, urlsplit
 
 import chevron
@@ -70,13 +71,16 @@ def _playback_count_name(player_name: str) -> str:
     return f"{PLAYBACK_COUNT_NAME_PREFIX}{player_name}"
 
 
-def _submitted_playback_count(data: pl.QuestionData, player_name: str) -> int:
+def _submitted_playback_count(data: pl.QuestionData, player_name: str) -> int | None:
     raw_submitted_answers = data.get("raw_submitted_answers", {})
     if not isinstance(raw_submitted_answers, dict):
-        return 0
-    value = raw_submitted_answers.get(_playback_count_name(player_name))
+        return None
+    value = raw_submitted_answers.get(_playback_count_name(player_name), "0")
     if not isinstance(value, str) or re.fullmatch(r"\d+", value) is None:
-        return 0
+        return None
+    max_digits = get_int_max_str_digits()
+    if max_digits and len(value) > max_digits:
+        return None
     return int(value)
 
 
@@ -313,7 +317,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     plays_used = _submitted_playback_count(data, config.player_name)
     grading_play_count = None
     if data["manual_grading"] and not data["ai_grading"]:
-        if config.max_plays is not None:
+        if plays_used is None:
+            grading_play_count = "Playback count unavailable"
+        elif config.max_plays is not None:
             grading_play_count = (
                 f"Student used {plays_used} of {_plays(config.max_plays)}."
             )
@@ -326,7 +332,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "grading_play_count": grading_play_count,
         "limited_playback": client_config["maxPlays"] is not None,
         "playback_count_name": _playback_count_name(config.player_name),
-        "plays_used": plays_used,
+        "plays_used": plays_used if plays_used is not None else 0,
         "src": src,
     }
     template = (

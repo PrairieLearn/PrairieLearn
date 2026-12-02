@@ -243,6 +243,41 @@ def test_automatic_names_distinguish_sources_and_local_directories(
     assert len(data["params"][audio_player.PARAMS_KEY]) == 4
 
 
+@pytest.mark.parametrize(
+    ("count", "expected", "grading_count"),
+    [
+        ("0", "0", "Student used 0 plays."),
+        ("2", "2", "Student used 2 plays."),
+        ("invalid", "0", "Playback count unavailable"),
+        pytest.param("9" * 5000, "0", "Playback count unavailable", id="overlong"),
+    ],
+)
+def test_render_safely_restores_submitted_playback_count(
+    data: dict[str, Any], count: str, expected: str, grading_count: str
+) -> None:
+    html = (
+        '<pl-audio-player url="https://example.test/clip.wav" '
+        'player-name="prompt"></pl-audio-player>'
+    )
+    count_name = f"{audio_player.PLAYBACK_COUNT_NAME_PREFIX}prompt"
+    data["raw_submitted_answers"] = {count_name: count}
+    prepare(html, data)
+
+    document = lxml.html.fragment_fromstring(render(html, data))
+
+    assert document.xpath(".//input[@type='hidden']")[0].attrib["value"] == expected
+
+    data["manual_grading"] = True
+    document = lxml.html.fragment_fromstring(render(html, data))
+
+    assert (
+        document.xpath(
+            ".//span[contains(@class, 'pl-audio-player-grading-play-count')]"
+        )[0].text_content()
+        == grading_count
+    )
+
+
 @pytest.mark.parametrize("label", ["   ", "Recording &lt;one&gt; &amp; two"])
 def test_label_names_custom_and_native_controls(
     data: dict[str, Any], label: str
