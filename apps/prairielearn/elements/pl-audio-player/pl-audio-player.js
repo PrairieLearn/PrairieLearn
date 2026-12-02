@@ -432,6 +432,8 @@
     }
 
     #playbackBlockedByMute() {
+      // An external pause must resume an unpausable session, even when muted.
+      if (this.budget.sessionActive && !this.config.allowPause) return false;
       return this.budget.maxPlays !== null && (this.media.muted || this.media.volume === 0);
     }
 

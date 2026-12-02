@@ -357,6 +357,32 @@ describe('pl-audio-player', () => {
     expect(player.count.value).toBe('1');
   });
 
+  it('resumes an unpausable session while muted without spending another play', async () => {
+    const player = createPlayer({ config: { allowPause: false } });
+    await player.initialize();
+    player.start();
+    player.media.muted = true;
+    player.dispatch('volumechange');
+
+    player.media.pause();
+
+    expect(player.media.paused).toBe(false);
+    player.dispatch('playing');
+    expect(player.count.value).toBe('1');
+    expect(player.playButton.disabled).toBe(true);
+
+    player.finish();
+    expect(player.playButton.disabled).toBe(true);
+    await player.media.play();
+    expect(player.media.paused).toBe(true);
+    expect(player.count.value).toBe('1');
+
+    player.media.muted = false;
+    player.dispatch('volumechange');
+    player.start();
+    expect(player.count.value).toBe('2');
+  });
+
   it('keeps native controls hidden when initialization fails', async () => {
     const player = createPlayer();
     vi.spyOn(player.dom.window.console, 'error').mockImplementation(() => {});
