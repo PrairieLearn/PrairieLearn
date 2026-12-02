@@ -621,6 +621,29 @@ it("after Stop, sends an automatic approval with the next message but delivers t
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
 });
 
+it("keeps a review delivery's start time when it replaces a lost sandbox", async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  freezeTime();
+  stubFetch({ usage: async () => decision() });
+  const { conversation, sandbox } = await runningConversation();
+  await submitReview();
+  const reviewId = conversation.state.reviewId!;
+  await vi.mocked(SandboxTurn).mock.results.at(-1)!.value.stop();
+  await sdk.completeResponse('initial');
+  await vi.waitFor(() => expect(conversation.state.status).toBe('waiting_for_user'));
+  conversation.recordReviewResult(reviewId, approvedResult);
+  vi.setSystemTime('2026-10-27T03:11:00Z');
+  // The delivery finds the container gone after claiming the conversation.
+  sandbox.isRunning.mockImplementation(async () => {
+    vi.setSystemTime('2026-10-27T03:11:30Z');
+    return false;
+  });
+  await conversation.deliverWaitingResult();
+  await vi.waitFor(() => expect(conversation.state.status).toBe('starting'));
+  expect(conversation.state.workingSince).toBe('2026-10-27T03:11:00.000Z');
+});
+
 it('saves a review result while limited and delivers it once Resume clears the limit', async () => {
   freezeTime();
   stubFetch({ usage: async () => decision() });

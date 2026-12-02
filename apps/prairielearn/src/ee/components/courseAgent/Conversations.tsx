@@ -1097,11 +1097,19 @@ function Message({
   let cards: Card[] = [];
   // The agent's steps fold into one line between the things it writes. Reasoning is not shown, so
   // it does not split them.
-  let steps: { key: string; calls: ToolCall[] } | null = null;
+  let steps: { key: string; index: number; calls: ToolCall[] } | null = null;
+  // A review delivery carries on this message. Steps from before it were cut off if they were still
+  // running, so only the latest turn's steps can be live.
+  const latestTurn = message.parts.map((part) => part.type).lastIndexOf('data-turn');
   const endSteps = (ongoing = false) => {
     if (steps) {
       rendered.push(
-        <ToolCalls key={steps.key} calls={steps.calls} live={live} ongoing={ongoing} />,
+        <ToolCalls
+          key={steps.key}
+          calls={steps.calls}
+          live={live && steps.index > latestTurn}
+          ongoing={ongoing}
+        />,
       );
     }
     steps = null;
@@ -1110,7 +1118,7 @@ function Message({
     const key = `part-${index}`;
     const call = toolCallOf(part);
     if (call) {
-      steps ??= { key, calls: [] };
+      steps ??= { key, index, calls: [] };
       steps.calls.push(call);
       continue;
     }

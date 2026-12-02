@@ -392,7 +392,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const working = WORKING_STATUSES.has(record.lifecycle.status);
     const next = {
       ...record,
-      workingSince: working ? (this._record?.workingSince ?? new Date().toISOString()) : null,
+      workingSince: working
+        ? (this._record?.workingSince ?? record.workingSince ?? new Date().toISOString())
+        : null,
     };
     this.ctx.storage.kv.put('conversation', next);
     this._record = next;
@@ -1017,6 +1019,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     if (!continuation && !message) throw new Error('Expected a new user message');
     const abandoned = lost && this.record.sandboxId === checkedSandboxId;
+    // A delivery has already claimed the conversation, so its turn started before the loss.
+    const workingSince = this.record.workingSince ?? null;
     if (abandoned) this.abandonLostSandbox();
     if (message && earlier.length === 0 && !this.record.title) {
       this.startTitle(sent[0]);
@@ -1071,6 +1075,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       sandboxLost: abandoned || (continuation && this.record.sandboxLost),
       sandboxId: startup ? crypto.randomUUID() : this.record.sandboxId,
       lifecycle: { status: startup ? 'starting' : 'waiting_for_agent' },
+      workingSince,
       threadMayBeBehind: startup || this.record.threadMayBeBehind,
       // Prompts are never resubmitted, even if this turn fails before Codex accepts it.
       submittedMessageId: message?.id ?? this.record.submittedMessageId ?? null,

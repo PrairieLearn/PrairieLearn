@@ -101,6 +101,11 @@ export function useStickToBottom() {
         state.pressed = false;
         onResize();
       };
+      // A touch that turns into a pan cancels its pointer as scrolling begins. Catching up then
+      // would pull the area down under the user's finger, so its scroll events decide instead.
+      const onCancel = () => {
+        state.pressed = false;
+      };
       const observer = new ResizeObserver(onResize);
       scroller.addEventListener('scroll', onScroll, { passive: true });
       scroller.addEventListener('wheel', onWheel, { passive: true });
@@ -109,7 +114,7 @@ export function useStickToBottom() {
       scroller.addEventListener('click', onClick, { capture: true });
       scroller.addEventListener('pointerdown', onPointerDown);
       window.addEventListener('pointerup', onRelease);
-      window.addEventListener('pointercancel', onRelease);
+      window.addEventListener('pointercancel', onCancel);
       window.addEventListener('blur', onRelease);
       observer.observe(scroller);
       return () => {
@@ -121,7 +126,7 @@ export function useStickToBottom() {
         scroller.removeEventListener('click', onClick, { capture: true });
         scroller.removeEventListener('pointerdown', onPointerDown);
         window.removeEventListener('pointerup', onRelease);
-        window.removeEventListener('pointercancel', onRelease);
+        window.removeEventListener('pointercancel', onCancel);
         window.removeEventListener('blur', onRelease);
       };
     },

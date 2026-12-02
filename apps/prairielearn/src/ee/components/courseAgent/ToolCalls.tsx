@@ -432,11 +432,15 @@ function Step({ call, live, ongoing }: { call: ToolCall; live: boolean; ongoing:
 
 /**
  * What a run of steps did, by kind and in order, such as "Read 3 files, ran 2 commands". Failed
- * steps did not happen, so they are counted apart from it.
+ * steps did not happen and a step that was cut off may not have finished, so they are left out and
+ * noted apart. Null when no step finished but one was cut off, which its own line describes.
  */
-function summarize(calls: ToolCall[]) {
-  const done = calls.filter((call) => !isFailedStep(call));
-  if (done.length === 0) return `Could not finish ${count(calls.length, 'step')}`;
+function summarize(calls: ToolCall[], live: boolean) {
+  const stopped = (call: ToolCall) => statusOf(call, live) === 'interrupted';
+  const done = calls.filter((call) => !isFailedStep(call) && !stopped(call));
+  if (done.length === 0) {
+    return calls.some(stopped) ? null : `Could not finish ${count(calls.length, 'step')}`;
+  }
   return (
     <ClauseLabel
       clauses={tallyClauses(done.flatMap(classify))}
@@ -498,7 +502,7 @@ export function ToolCalls({
   return (
     <div>
       <Fold
-        label={ongoing ? last.label : summarize(calls)}
+        label={(ongoing ? null : summarize(calls, live)) ?? last.label}
         inProgress={ongoing && last.inProgress}
         failed={ongoing && last.failed}
         notes={ongoing ? [] : notes}
