@@ -79,7 +79,7 @@ export function describeDenialMessage(text: string) {
     DENIED_BY_MESSAGE,
     DENIAL_NOT_SAVED,
     'Respond to their message. If it asks for changes, make them and submit the revised changes for review. If it only asks a question, answer it, then submit the same changes for review again. If it says to drop the changes, do not resubmit.',
-    `Their message:\n\n${text}`,
+    text.trim() ? `Their message:\n\n${text}` : 'Their message has only the attached files.',
   ].join('\n\n');
 }
 
