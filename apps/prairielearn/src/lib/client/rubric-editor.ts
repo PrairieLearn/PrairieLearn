@@ -17,3 +17,11 @@ export function setRubricEditorOpen(open: boolean): void {
     collapse.hide();
   }
 }
+
+/** Whether the rubric editor is open, or opening or closing. */
+export function isRubricEditorOpen(): boolean {
+  const panel = document.getElementById('rubric-setting');
+  return (
+    panel != null && (panel.classList.contains('show') || panel.classList.contains('collapsing'))
+  );
+}
