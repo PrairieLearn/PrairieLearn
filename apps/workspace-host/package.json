@@ -32,7 +32,7 @@
     "dockerode": "^5.0.1",
     "express": "^4.22.3 <5",
     "express-async-handler": "^1.2.0",
-    "ioredis": "^6.1.0",
+    "ioredis": "^6.0.0",
     "minimist": "^1.2.8",
     "shlex": "^3.0.1",
     "zod": "^4.6.5"

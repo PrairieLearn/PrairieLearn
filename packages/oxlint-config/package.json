@@ -22,19 +22,19 @@
     "@tanstack/eslint-plugin-query": "^5.108.4",
     "eslint-plugin-no-floating-promise": "^2.0.0",
     "eslint-plugin-perfectionist": "^5.14.0",
-    "eslint-plugin-react-you-might-not-need-an-effect": "^1.3.3",
-    "oxlint-plugin-eslint": "^1.95.0"
+    "eslint-plugin-react-you-might-not-need-an-effect": "^1.0.2",
+    "oxlint-plugin-eslint": "^1.90.0"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
     "@types/node": "^24.19.4",
     "@typescript/native": "npm:typescript@^7.0.2",
-    "oxlint": "^1.95.0",
+    "oxlint": "^1.90.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   },
   "peerDependencies": {
     "eslint": "^10.0.0",
-    "oxlint": "^1.95.0",
+    "oxlint": "^1.90.0",
     "oxlint-tsgolint": "^7.0.2005"
   },
   "engines": {
