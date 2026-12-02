@@ -81,17 +81,18 @@ def _submitted_playback_count(data: pl.QuestionData, player_name: str) -> int:
 
 
 def _relative_path(
-    value: str, *, attribute: str, allow_dot: bool = False
+    value: str, *, attribute: str, directory: Directory, allow_dot: bool = False
 ) -> PurePosixPath:
     if not value or "\\" in value or "\0" in value:
         raise ValueError(f"{attribute} must be a nonempty POSIX relative path.")
     path = PurePosixPath(value)
     if path.is_absolute() or ".." in path.parts:
         raise ValueError(
-            f"{attribute} must stay inside the selected client-files directory."
+            f'{attribute} "{value}" must stay inside directory "{directory.value}". '
+            'Absolute paths and ".." components are not allowed.'
         )
-    if value != path.as_posix() or (not allow_dot and value == "."):
-        raise ValueError(f"{attribute} must be a normalized POSIX relative path.")
+    if not allow_dot and not path.parts:
+        raise ValueError(f"{attribute} must name a file.")
     return path
 
 
@@ -99,14 +100,15 @@ def _root(data: pl.QuestionData, directory: Directory) -> Path:
     return Path(data["options"][DIRECTORY_PATH_OPTIONS[directory]]).resolve()
 
 
-def _resolve_within(root: Path, relative: PurePosixPath, *, attribute: str) -> Path:
-    candidate = root.joinpath(*relative.parts).resolve()
-    try:
-        candidate.relative_to(root)
-    except ValueError as exc:
+def _resolve_within(
+    root: Path, relative: PurePosixPath, *, attribute: str, directory: Directory
+) -> Path:
+    candidate = (root / relative).resolve()
+    if not candidate.is_relative_to(root):
         raise ValueError(
-            f"{attribute} resolves outside the selected client-files directory."
-        ) from exc
+            f'{attribute} "{relative.as_posix()}" resolves outside directory '
+            f'"{directory.value}".'
+        )
     return candidate
 
 
@@ -180,7 +182,9 @@ class Config:
             )
 
         if self.file_name is not None:
-            _relative_path(self.file_name, attribute="file-name")
+            _relative_path(
+                self.file_name, attribute="file-name", directory=self.directory
+            )
             _validate_audio_extension(
                 PurePosixPath(self.file_name).suffix.lower(),
                 attribute="file-name",
@@ -190,7 +194,10 @@ class Config:
             _validate_url(self.url)
         elif self.source_directory is not None:
             _relative_path(
-                self.source_directory, attribute="source-directory", allow_dot=True
+                self.source_directory,
+                attribute="source-directory",
+                directory=self.directory,
+                allow_dot=True,
             )
 
     @classmethod
@@ -228,9 +235,14 @@ def _select_file(
     data: pl.QuestionData,
 ) -> str:
     if config.file_name is not None:
-        relative = _relative_path(config.file_name, attribute="file-name")
+        relative = _relative_path(
+            config.file_name, attribute="file-name", directory=config.directory
+        )
         path = _resolve_within(
-            _root(data, config.directory), relative, attribute="file-name"
+            _root(data, config.directory),
+            relative,
+            attribute="file-name",
+            directory=config.directory,
         )
         if not path.is_file():
             raise FileNotFoundError(
@@ -241,11 +253,17 @@ def _select_file(
 
     assert config.source_directory is not None
     relative_directory = _relative_path(
-        config.source_directory, attribute="source-directory", allow_dot=True
+        config.source_directory,
+        attribute="source-directory",
+        directory=config.directory,
+        allow_dot=True,
     )
     root = _root(data, config.directory)
     discovery_path = _resolve_within(
-        root, relative_directory, attribute="source-directory"
+        root,
+        relative_directory,
+        attribute="source-directory",
+        directory=config.directory,
     )
     if not discovery_path.is_dir():
         raise FileNotFoundError(
@@ -257,13 +275,11 @@ def _select_file(
     for path in discovery_path.iterdir():
         if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
             continue
-        try:
-            path.resolve().relative_to(root)
-        except ValueError as exc:
+        if not path.resolve().is_relative_to(root):
             raise ValueError(
-                f'Discovered file "{path.name}" resolves outside the selected '
-                "client-files directory."
-            ) from exc
+                f'Discovered file "{path.relative_to(root).as_posix()}" resolves '
+                f'outside directory "{config.directory.value}".'
+            )
         candidates.append(path.relative_to(root).as_posix())
     candidates.sort()
     if not candidates:
