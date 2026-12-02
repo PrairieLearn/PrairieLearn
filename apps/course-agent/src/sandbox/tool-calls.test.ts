@@ -101,6 +101,8 @@ describe('tool call history parts', () => {
     expect(web('pl-number-input', { type: 'search', query: 'pl-number-input' })).toEqual({
       query: 'pl-number-input',
     });
+    const long = 'q'.repeat(5_000);
+    expect(web(long, { type: 'search', query: long }).query).toBe('q'.repeat(500));
   });
 
   it('shows context compaction as its own row', () => {

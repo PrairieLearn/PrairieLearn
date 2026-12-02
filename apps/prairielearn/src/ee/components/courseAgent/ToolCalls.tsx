@@ -227,7 +227,7 @@ function classify(call: ToolCall): Action[] {
  * starting, have neither.
  */
 function webAction(call: Extract<ToolCall, { kind: 'tool' }>): Action {
-  const { url, query } = webArguments(call.arguments.text);
+  const { url, query } = webArguments(call.tool, call.arguments.text);
   if (call.tool === 'search' && query) {
     return {
       verb: 'search',
@@ -262,30 +262,30 @@ const WebArgumentsSchema = z.object({ url: z.string().optional(), query: z.strin
 
 /**
  * A web call's page address and its search query or the pattern it found in the page. Older history
- * has the address, if any, on a line of its own, then Codex's summary: the query, or "'pattern' in
- * address".
+ * has plain text instead: a search's query, or a page's address on a line of its own, then Codex's
+ * summary, which repeats the address or reads "'pattern' in address".
  */
-function webArguments(text: string): { url?: string; query?: string } {
-  if (text.startsWith('{')) {
-    try {
-      const parsed = WebArgumentsSchema.safeParse(JSON.parse(text));
-      if (parsed.success) return parsed.data;
-    } catch {
-      // History kept only part of a long call's JSON; its details show what is left.
-    }
-    return {};
+function webArguments(tool: string, text: string): { url?: string; query?: string } {
+  try {
+    const parsed = WebArgumentsSchema.safeParse(JSON.parse(text));
+    if (parsed.success) return parsed.data;
+  } catch {
+    // Older history is not JSON.
   }
-  const [first = '', second] = text.split('\n');
+  if (tool === 'search') return { query: text };
+  const [first = '', ...rest] = text.split('\n');
   const url = /^https?:\/\//.test(first) ? first : undefined;
-  const summary = url ? second : first;
-  return { url, query: summary && (/^'(.*)'(?: in .*)?$/s.exec(summary)?.[1] ?? summary) };
+  const summary = url ? rest.join('\n') : text;
+  if (summary === url) return { url };
+  const pattern = tool === 'findInPage' ? /^'(.*)'(?: in .*)?$/s.exec(summary)?.[1] : undefined;
+  return { url, query: pattern ?? summary };
 }
 
 /**
- * Whether a tool call's details show its arguments: it has some, and its line doesn't say them all,
- * as when history kept only part of them.
+ * Whether a tool call's arguments add to its line: it doesn't say them all, or history kept only
+ * part of them.
  */
-const showArguments = (call: Extract<ToolCall, { kind: 'tool' }>) =>
+const argumentsAddDetail = (call: Extract<ToolCall, { kind: 'tool' }>) =>
   call.arguments.omitted > 0 ||
   (call.arguments.text !== '' && !classify(call).every((action) => action.showsArguments));
 
@@ -500,19 +500,12 @@ function failureNote(call: ToolCall) {
 /** What a step's line opens to show, or nothing when that would only repeat the line. */
 function stepDetails(call: ToolCall) {
   const failure = failureNote(call);
-  if (
-    call.kind === 'tool' &&
-    !failure &&
-    !showArguments(call) &&
-    call.output === null &&
-    call.error === null
-  ) {
-    return undefined;
-  }
+  const details = toolCallDetails(call);
+  if (!failure && !details) return undefined;
   return (
     <div className="d-flex flex-column gap-1 my-1">
       {failure && <div className="small text-danger">{failure}</div>}
-      <ToolCallDetails call={call} />
+      {details}
     </div>
   );
 }
@@ -616,7 +609,7 @@ export function ToolCalls({
   );
 }
 
-function ToolCallDetails({ call }: { call: ToolCall }) {
+function toolCallDetails(call: ToolCall) {
   switch (call.kind) {
     case 'command':
       return (
@@ -659,14 +652,19 @@ function ToolCallDetails({ call }: { call: ToolCall }) {
           )}
         </>
       );
-    case 'tool':
+    case 'tool': {
+      const args = argumentsAddDetail(call);
+      if (!args && !call.output && !call.error) return null;
       return (
         <>
-          {showArguments(call) && (
-            <Output label="Arguments" clip={call.arguments}>
-              {call.arguments.text}
-            </Output>
-          )}
+          {args &&
+            (call.arguments.text ? (
+              <Output label="Arguments" clip={call.arguments}>
+                {call.arguments.text}
+              </Output>
+            ) : (
+              <ClipNote clip={call.arguments} />
+            ))}
           {call.output && (
             <Output label="Result" clip={call.output}>
               {call.output.text}
@@ -675,6 +673,7 @@ function ToolCallDetails({ call }: { call: ToolCall }) {
           {call.error && <div className="small text-danger">{call.error}</div>}
         </>
       );
+    }
     case 'compaction':
       return (
         <div className="small text-body-secondary">

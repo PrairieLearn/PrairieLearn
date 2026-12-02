@@ -251,21 +251,33 @@ export function toolCallFromItem(
       const { action } = item;
       const target =
         action?.type === 'openPage' || action?.type === 'findInPage' ? action.url : null;
-      // Codex's `query` summarizes the action, so it repeats the URL of a page it opened.
+      // Codex's `query` summarizes the action, such as "'pattern' in address"; page actions use
+      // their own fields instead.
       const query =
-        (action?.type === 'search' && (action.query || action.queries?.join(', '))) ||
-        (action?.type === 'findInPage' && action.pattern) ||
-        (item.query === target ? '' : item.query);
+        action?.type === 'search'
+          ? action.query || action.queries?.join(', ') || item.query
+          : action?.type === 'findInPage'
+            ? (action.pattern ?? '')
+            : action?.type === 'openPage'
+              ? ''
+              : item.query;
+      // These fields are the step's label, so history keeps them, from the start, whatever its
+      // budget. Clipping each field, not the JSON, keeps the arguments parseable.
+      const urlClip = clip(target ?? '', ARGUMENT_CHARS / 2, ARGUMENT_CHARS / 2);
+      const queryClip = clip(query, ARGUMENT_CHARS / 2, ARGUMENT_CHARS / 2);
       return {
         v: 1,
         kind: 'tool',
         status: status(phase, undefined),
         server: 'web',
         tool: action?.type ?? 'search',
-        arguments: clip(
-          json({ ...(target && { url: target }), ...(query && { query }) }),
-          keep(ARGUMENT_CHARS),
-        ),
+        arguments: {
+          text: json({
+            ...(urlClip.text && { url: urlClip.text }),
+            ...(queryClip.text && { query: queryClip.text }),
+          }),
+          omitted: urlClip.omitted + queryClip.omitted,
+        },
         output: null,
         error: null,
       };
