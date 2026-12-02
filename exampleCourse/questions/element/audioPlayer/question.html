@@ -6,8 +6,8 @@
   </p>
 </pl-question-panel>
 
-<pl-card header="Unlimited playback">
-  <pl-question-panel>
+<pl-question-panel>
+  <pl-card header="Unlimited playback">
     <p>
       Set <code>file-name="arrival.wav"</code> to play a local recording. By default, playback is
       unlimited, and students can pause, resume, and seek within the recording. The circular-arrow
@@ -15,11 +15,11 @@
       to give each player a descriptive, accessible name.
     </p>
     <pl-audio-player file-name="arrival.wav" label="Practice recording" player-name="practice"></pl-audio-player>
-  </pl-question-panel>
-</pl-card>
+  </pl-card>
+</pl-question-panel>
 
-<pl-card header="Two playback sessions">
-  <pl-question-panel>
+<pl-question-panel>
+  <pl-card header="Two playback sessions">
     <p>
       Set <code>max-plays="2"</code> to allow two playback sessions. Pausing and resuming uses the
       same session; replaying after the recording ends uses another. Seeking is disabled by default
@@ -36,11 +36,11 @@
       variant starts with a fresh count. Players that share a source need distinct
       <code>player-name</code> values to keep their counts separate.
     </p>
-  </pl-question-panel>
-</pl-card>
+  </pl-card>
+</pl-question-panel>
 
-<pl-card header="One uninterrupted playback">
-  <pl-question-panel>
+<pl-question-panel>
+  <pl-card header="One uninterrupted playback">
     <p>
       Combine <code>max-plays="1"</code> with <code>allow-pause="false"</code> for one uninterrupted
       playback. While this recording is playing, other players on the page cannot start. Otherwise,
@@ -53,14 +53,14 @@
       max-plays="1"
       player-name="uninterrupted"
     ></pl-audio-player>
-  </pl-question-panel>
-</pl-card>
+  </pl-card>
+</pl-question-panel>
 
-<pl-card header="Random recording">
-  <pl-question-panel>
+<pl-question-panel>
+  <pl-card header="Random recording">
     <p>
-      Choose a recording in <code>generate()</code> in <code>server.py</code>, store the file name in
-      <code>data["params"]</code>, and pass it to <code>file-name</code>. Here,
+      Choose a recording in <code>generate()</code> in <code>server.py</code>, store the file name
+      in <code>data["params"]</code>, and pass it to <code>file-name</code>. Here,
       <code>params.random_clip</code> contains either <code>clips/one.wav</code> or
       <code>clips/two.wav</code>. The choice stays the same for the current variant.
     </p>
@@ -69,8 +69,8 @@
       label="Random sample"
       player-name="random-sample"
     ></pl-audio-player>
-  </pl-question-panel>
-</pl-card>
+  </pl-card>
+</pl-question-panel>
 
 <pl-card header="Random recording with a matching answer">
   <pl-question-panel>
@@ -81,14 +81,14 @@
       <code>params.direction_clip</code>. An explicit <code>player-name</code> keeps the player's
       identity stable even though the file name varies.
     </p>
-    <p>Listen to the recording and type the one-word direction you hear.</p>
-    <pl-audio-player
-      file-name="{{params.direction_clip}}"
-      label="Direction prompt"
-      max-plays="2"
-      player-name="direction-prompt"
-    ></pl-audio-player>
   </pl-question-panel>
+  <p>Listen to the recording and type the one-word direction you hear.</p>
+  <pl-audio-player
+    file-name="{{params.direction_clip}}"
+    label="Direction prompt"
+    max-plays="2"
+    player-name="direction-prompt"
+  ></pl-audio-player>
   <pl-string-input
     answers-name="direction"
     ignore-case="true"
