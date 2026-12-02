@@ -1,0 +1,36 @@
+<pl-question-panel>
+  <p>
+    Rearrange the lines of code to create a function <code>count_words_of_length</code> that returns
+    how many of the strings in <code>words</code> have exactly <code>length</code> characters. For
+    example:
+  </p>
+  <pl-code language="python">
+count_words_of_length(["cat", "horse", "dog", "emu"], 3)</pl-code>
+  <p>should return <code>3</code>.</p>
+  {{#params.personalized}}
+  <p>
+    <small class="text-muted">
+      The incorrect blocks below were chosen from mistakes in your code for the previous question.
+    </small>
+  </p>
+  {{/params.personalized}}
+</pl-question-panel>
+
+<pl-order-blocks
+  answers-name="count"
+  format="code"
+  code-language="python"
+  grading-method="ranking"
+  feedback="first-wrong-verbose"
+  indentation="true"
+>
+  <pl-answer correct="true" ranking="1" indent="0">def count_words_of_length(words, length):</pl-answer>
+  <pl-answer correct="true" ranking="2" indent="1">count = 0</pl-answer>
+  <pl-answer correct="true" ranking="3" indent="1" tag="loop">for word in words:</pl-answer>
+  <pl-answer correct="true" ranking="4" indent="2" tag="if">if len(word) == length:</pl-answer>
+  <pl-answer correct="true" ranking="5" indent="3" tag="update">count += 1</pl-answer>
+  <pl-answer correct="true" ranking="6" indent="1" tag="return">return count</pl-answer>
+  {{#params.distractors}}
+  <pl-answer correct="false" distractor-for="{{for_tag}}" distractor-feedback="{{feedback}}">{{block}}</pl-answer>
+  {{/params.distractors}}
+</pl-order-blocks>

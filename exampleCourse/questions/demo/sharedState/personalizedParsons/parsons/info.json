@@ -1,0 +1,11 @@
+{
+  "uuid": "225d4e56-4d3b-45a8-b965-e385340bfbc0",
+  "title": "Demo: Personalized Parsons, part 2 (Parsons problem)",
+  "topic": "Demo",
+  "tags": ["v3"],
+  "type": "v3",
+  "singleVariant": true,
+  "sharedStateAccess": {
+    "misconceptions": "loopMisconceptions"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "uuid": "daaec550-5749-4415-8c70-2c5a7d35bc34",
+  "title": "Demo: Personalized Parsons, part 1 (write code)",
+  "topic": "Demo",
+  "tags": ["v3", "code"],
+  "type": "v3",
+  "singleVariant": true,
+  "gradingMethod": "External",
+  "externalGradingOptions": {
+    "image": "prairielearn/grader-python-pytest:lite",
+    "timeout": 30
+  },
+  "sharedStateAccess": {
+    "misconceptions": "loopMisconceptions"
+  }
+}
