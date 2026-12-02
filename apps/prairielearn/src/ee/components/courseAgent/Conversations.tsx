@@ -25,6 +25,7 @@ import {
   InputRequestPartSchema,
   type ReviewPart,
   ReviewPartSchema,
+  type ToolCall,
   ToolCallSchema,
 } from '@prairielearn/course-agent-types';
 import { formatInterval } from '@prairielearn/formatter';
@@ -58,13 +59,7 @@ import { ConversationStats } from './ConversationStats.js';
 import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
 import { RequestChangesCard } from './RequestChangesCard.js';
-import {
-  LiveOutput,
-  ToolCalls,
-  type WorkItem,
-  reasoningHeading,
-  runningLabel,
-} from './ToolCalls.js';
+import { ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
 import { currentPageLocation } from './pageLocation.js';
@@ -358,50 +353,6 @@ function Loading() {
   );
 }
 
-/** How long a status label stays up before the next one may replace it. */
-const MIN_LABEL_MS = 1000;
-
-/** The label for the moments between steps, when the agent has said nothing more specific. */
-const THINKING_LABEL = 'Thinking';
-
-const STARTING_SANDBOX_LABEL = 'Starting sandbox';
-
-/**
- * How long the agent must go without a new step before the line says it is thinking. It pauses
- * for a second between most steps, and the line would otherwise flip back and forth.
- */
-const THINKING_AFTER_MS = 3000;
-
-/**
- * How long the agent may go on working after a finished reply before the status line returns. A
- * turn normally ends with its reply, but text from a model that does not label its updates looks
- * like a reply while the agent carries on, and the chat would otherwise seem done.
- */
-const WORKING_AFTER_REPLY_MS = 2000;
-
-/**
- * Holds each label on screen long enough to read. A step that takes a tenth of a second would
- * otherwise flash its label and make the line flicker.
- */
-function useSteadyLabel(label: string) {
-  const [shown, setShown] = useState(label);
-  const shownAtRef = useRef(0);
-  // Switches to a new label once the current one has had its time on screen.
-  useEffect(() => {
-    if (label === shown) return;
-    const wait =
-      label === THINKING_LABEL && shown !== STARTING_SANDBOX_LABEL
-        ? THINKING_AFTER_MS
-        : Math.max(0, MIN_LABEL_MS - (Date.now() - shownAtRef.current));
-    const timeout = setTimeout(() => {
-      shownAtRef.current = Date.now();
-      setShown(label);
-    }, wait);
-    return () => clearTimeout(timeout);
-  }, [label, shown]);
-  return shown;
-}
-
 /** The agent service marks text the model wrote on its way to the reply, not as the reply. */
 function isUpdate(part: TextUIPart) {
   const metadata: { update?: unknown } | undefined = part.providerMetadata?.courseAgent;
@@ -417,25 +368,22 @@ function PendingStatus({ label }: { label: string }) {
 }
 
 /**
- * What the agent is doing now and for how long, shown for as long as it works. It stays mounted
- * from the sandbox starting to the turn ending, so the time covers both.
+ * That the agent is working and for how long, shown for as long as it works. It stays mounted from
+ * the sandbox starting to the turn ending, so the time covers both.
  */
 function ActivityStatus({
   conversationId,
   requestId,
   startingSandbox,
-  message,
   hidden,
 }: {
   conversationId: string;
   /** The message the agent is answering, once history has loaded. */
   requestId: string | undefined;
   startingSandbox: boolean;
-  message: UIMessage | undefined;
   /** Hides the line but keeps counting, for when the agent works again after it. */
   hidden: boolean;
 }) {
-  const call = latestCall(message);
   const storageKey = `course-agent-working-since:${conversationId}`;
   const [mountedAt] = useState(() => Date.now());
   const [stored] = useState(() => {
@@ -448,7 +396,6 @@ function ActivityStatus({
       ? stored.since
       : mountedAt;
   const [now, setNow] = useState(() => Date.now());
-  const label = useSteadyLabel(startingSandbox ? STARTING_SANDBOX_LABEL : activityLabel(message));
   // Advances the elapsed time once a second.
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 1000);
@@ -464,17 +411,18 @@ function ActivityStatus({
   if (hidden) return null;
   return (
     <div className="small text-body-secondary" role="status">
-      {/* The label changes with every step and the time every second, too often to announce. */}
+      {/* The time changes every second, too often to announce. */}
       <span className="visually-hidden">
         {startingSandbox ? 'Starting sandbox…' : 'The course agent is working…'}
       </span>
       <span className="d-flex gap-2" aria-hidden="true">
-        <span className="text-truncate course-agent-shimmer">{label}…</span>
+        <span className="course-agent-shimmer">
+          {startingSandbox ? 'Starting sandbox' : 'Thinking'}…
+        </span>
         <span className="course-agent-status-time flex-shrink-0">
           {formatInterval(now - startedAt)}
         </span>
       </span>
-      {call?.status === 'running' && <LiveOutput call={call} />}
     </div>
   );
 }
@@ -487,42 +435,6 @@ function ActivityStatus({
 function latestReply(message: UIMessage | undefined) {
   const part = message?.role === 'assistant' ? message.parts.at(-1) : undefined;
   return part?.type === 'text' && !isUpdate(part) && part.text.trim() !== '' ? part : null;
-}
-
-/** Whether a condition has held without a break for the given time. */
-function useHeldFor(condition: boolean, ms: number) {
-  const [held, setHeld] = useState(false);
-  if (!condition && held) setHeld(false);
-  // Counts the condition as held once it has lasted the whole time.
-  useEffect(() => {
-    if (!condition) return;
-    const timeout = setTimeout(() => setHeld(true), ms);
-    return () => clearTimeout(timeout);
-  }, [condition, ms]);
-  return held;
-}
-
-/** The call the agent made last, if nothing has followed it. */
-function latestCall(message: UIMessage | undefined) {
-  if (message?.role !== 'assistant') return null;
-  for (let i = message.parts.length - 1; i >= 0; i--) {
-    const part = message.parts[i];
-    const call = toolCallOf(part);
-    if (call) return call;
-    if ((part.type === 'text' || part.type === 'reasoning') && part.text.trim()) return null;
-  }
-  return null;
-}
-
-/**
- * What the agent is doing now, in plain words: the call it is running or what it is thinking
- * about.
- */
-function activityLabel(message: UIMessage | undefined) {
-  const call = latestCall(message);
-  if (call?.status === 'running') return runningLabel(call);
-  const part = message?.role === 'assistant' ? message.parts.at(-1) : undefined;
-  return (part?.type === 'reasoning' && reasoningHeading(part.text)) || THINKING_LABEL;
 }
 
 function Chat({
@@ -799,10 +711,6 @@ function Chat({
       ((lifecycle === null || lifecycle.status === 'offline') &&
         (awaitingStart || responseActive)));
   const reply = startingSandbox ? null : latestReply(messages.at(-1));
-  const workingAfterReply = useHeldFor(
-    working && reply !== null && reply.state !== 'streaming',
-    WORKING_AFTER_REPLY_MS,
-  );
   const showInitialText =
     initialText !== undefined && !messages.some((message) => message.role === 'user');
   const awaitingReviewId =
@@ -924,8 +832,7 @@ function Chat({
               conversationId={conversationId}
               requestId={lastUserIndex === -1 ? undefined : messages[lastUserIndex].id}
               startingSandbox={startingSandbox}
-              message={messages.at(-1)}
-              hidden={reply !== null && !workingAfterReply}
+              hidden={reply !== null}
             />
           )}
           {lifecycle?.status === 'blocked' && (
@@ -1335,75 +1242,54 @@ function Message({
     );
   const rendered: ReactNode[] = [];
   let cards: Card[] = [];
-  // What the agent does before a reply folds into one line. Text it writes is its reply unless
-  // the agent carries on afterwards, which makes that text an update along the way.
-  let work: { key: string; items: WorkItem[] } | null = null;
-  let reply: { key: string; part: TextUIPart } | null = null;
-  const flush = (settled: boolean) => {
-    // Thoughts alone show nothing, and an empty message would still take up a gap in the chat.
-    if (work?.items.some((item) => 'kind' in item || item.type === 'text')) {
+  // The agent's steps fold into one line between the things it writes. Reasoning is not shown, so
+  // it does not split them.
+  let steps: { key: string; calls: ToolCall[] } | null = null;
+  const endSteps = (ongoing = false) => {
+    if (steps) {
       rendered.push(
         <ToolCalls
-          key={work.key}
-          items={work.items}
+          key={steps.key}
+          calls={steps.calls}
           live={live}
-          settled={settled}
-          // The reply under it, which may yet turn out to be an update, is the latest word.
-          showUpdate={!reply}
-          urlTransform={linkTransform}
+          ongoing={ongoing}
           onExpand={onToolCallExpand}
         />,
       );
     }
-    if (reply) {
+    steps = null;
+  };
+  for (const [index, part] of message.parts.entries()) {
+    const key = `part-${index}`;
+    const call = toolCallOf(part);
+    if (call) {
+      steps ??= { key, calls: [] };
+      steps.calls.push(call);
+      continue;
+    }
+    if (part.type === 'reasoning') continue;
+    if (part.type === 'text') {
+      if (!part.text.trim()) continue;
+      endSteps();
       rendered.push(
         <TextPart
-          key={reply.key}
-          part={reply.part}
+          key={key}
+          part={part}
           urlTransform={linkTransform}
           codeBlock={ChatCodeBlock}
           math
         />,
       );
-    }
-    work = null;
-    reply = null;
-  };
-  for (const [index, part] of message.parts.entries()) {
-    const key = `part-${index}`;
-    if ((part.type === 'text' || part.type === 'reasoning') && !part.text.trim()) continue;
-    const step = toolCallOf(part) ?? (part.type === 'reasoning' ? part : null);
-    if (step) {
-      work ??= { key: reply?.key ?? key, items: [] };
-      if (reply) work.items.push(reply.part);
-      reply = null;
-      work.items.push(step);
-      continue;
-    }
-    if (part.type === 'text') {
-      // More text after it also makes it an update.
-      if (reply) {
-        work ??= { key: reply.key, items: [] };
-        work.items.push(reply.part);
-      }
-      reply = { key, part };
-      // The agent service says so when the model labels its updates, which saves waiting to see.
-      if (isUpdate(part)) {
-        work ??= { key, items: [] };
-        work.items.push(part);
-        reply = null;
-      }
       continue;
     }
     const navigation = navigationOf(part);
     if (navigation) {
-      flush(true);
+      endSteps();
       rendered.push(<NavigationCard key={key} navigation={navigation} />);
     } else if (isReloadPart(part)) {
-      flush(true);
+      endSteps();
       rendered.push(<ReloadCard key={key} />);
     } else if (part.type === 'data-review') {
-      // Cards wait for the end of the turn, so they do not split the work before the reply.
       const { reviewId, autoApproved } = ReviewPartSchema.parse(part.data);
       // An auto-approved review waits for no decision, so its card shows while the review loads.
       if (autoApproved || reviewId !== hiddenReviewId) {
@@ -1413,13 +1299,12 @@ function Message({
       const request = InputRequestPartSchema.safeParse(part.data).data;
       if (request) cards.push({ kind: 'input', key, request });
     } else if (part.type === 'data-turn') {
-      flush(true);
+      endSteps();
       rendered.push(...cards.map(renderCard));
       cards = [];
     }
   }
-  // Until the turn ends, text that looks like the reply may be followed by more work.
-  flush(!live);
+  endSteps(live);
   rendered.push(...cards.filter((card) => card.kind === 'review' || !turnRunning).map(renderCard));
   // A just-started reply has no visible parts yet and would otherwise add an empty gap.
   if (rendered.length === 0) return null;

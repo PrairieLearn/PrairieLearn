@@ -1,19 +1,9 @@
-import type { ReasoningUIPart, TextUIPart } from 'ai';
 import clsx from 'clsx';
 import { type ReactNode, useEffect, useId, useState } from 'react';
-import type { UrlTransform } from 'react-markdown';
 
 import type { Clip, ToolCall } from '@prairielearn/course-agent-types';
 
-import { ChatMarkdown } from '../ai/ChatMarkdown.js';
-
-/**
- * One thing the agent did on the way to its reply: a tool call, reasoning between calls, or an
- * update it wrote along the way.
- */
-export type WorkItem = ToolCall | ReasoningUIPart | TextUIPart;
-
-const isCall = (item: WorkItem): item is ToolCall => 'kind' in item;
+import { ChatDiff, preloadDiffHighlighting } from './ChatDiff.js';
 
 /** Where the sandbox keeps the agent's skills, which staff cannot see. */
 const SKILLS_DIR = '/etc/codex/skills/';
@@ -26,8 +16,6 @@ const isCourseData = (call: ToolCall) =>
 
 /** Reading its skills is how the agent checks how this kind of work is done. */
 const usesSkills = (call: ToolCall) => call.kind === 'command' && call.command.includes(SKILLS_DIR);
-
-import { ChatCodeBlock, ChatDiff, preloadDiffHighlighting } from './ChatDiff.js';
 
 type Verb =
   | 'read'
@@ -43,23 +31,19 @@ type Verb =
   | 'look up'
   | 'summarize';
 
-/**
- * Finished steps are worded as instructions, as the agent words the ones it labels itself, so a
- * list of steps reads the same way throughout.
- */
 const VERBS: Record<Verb, [running: string, done: string]> = {
   read: ['Reading', 'Read'],
-  list: ['Looking through', 'Look through'],
-  search: ['Searching', 'Search'],
-  browse: ['Browsing', 'Browse'],
-  run: ['Running', 'Run'],
-  edit: ['Editing', 'Edit'],
-  create: ['Creating', 'Create'],
-  delete: ['Deleting', 'Delete'],
-  call: ['Calling', 'Call'],
-  check: ['Checking', 'Check'],
-  'look up': ['Looking up', 'Look up'],
-  summarize: ['Summarizing', 'Summarize'],
+  list: ['Looking through', 'Looked through'],
+  search: ['Searching', 'Searched'],
+  browse: ['Browsing', 'Browsed'],
+  run: ['Running', 'Ran'],
+  edit: ['Editing', 'Edited'],
+  create: ['Creating', 'Created'],
+  delete: ['Deleting', 'Deleted'],
+  call: ['Calling', 'Called'],
+  check: ['Checking', 'Checked'],
+  'look up': ['Looking up', 'Looked up'],
+  summarize: ['Summarizing', 'Summarized'],
 };
 
 /** Codex runs commands through a login shell; the inner script is what the agent wrote. */
@@ -73,11 +57,6 @@ function unwrapShell(command: string) {
   const double = /^"((?:[^"\\]|\\[\s\S])*)"$/.exec(script);
   if (double) return double[1].replaceAll(/\\(["\\$`])/g, '$1');
   return command;
-}
-
-/** The narrow chat panel would truncate a full path before its file name. */
-function FileName({ path }: { path: string }) {
-  return <Code title={path}>{path.split('/').slice(-2).join('/')}</Code>;
 }
 
 function Code({ children, title }: { children: ReactNode; title?: string }) {
@@ -112,34 +91,32 @@ function category(call: ToolCall) {
   }
 }
 
+/** What a step acts on: plain words, course files, or a tool's name. */
+type Subject = string | { files: string[] } | { tool: string };
+
 /** A label built only from the call's own fields, so new tools need no copy of their own. */
-function describe(call: ToolCall): { verb: Verb; subject: ReactNode; meta?: string } {
+function describe(call: ToolCall): { verb: Verb; subject: Subject; meta?: string } {
   switch (call.kind) {
     case 'command': {
       if (usesSkills(call)) return { verb: 'check', subject: 'guidance' };
-      const { actions } = call;
-      const [action] = actions;
-      if (category(call) === 'read') {
-        return {
-          verb: 'read',
-          subject: actions.map((read, i) => (
-            // A command may read the same file twice.
-            // oxlint-disable-next-line react/no-array-index-key
-            <span key={i}>
-              {i > 0 && ', '}
-              {read.type === 'read' && <FileName path={read.path} />}
-            </span>
-          )),
-        };
-      }
       // Staff read what a step was for; its command, query, or path is in the step's details.
-      if (actions.length === 1 && action.type === 'listFiles') {
-        return { verb: 'list', subject: 'the course files' };
+      switch (category(call)) {
+        case 'read':
+          return {
+            verb: 'read',
+            subject: {
+              files: call.actions.flatMap((action) =>
+                action.type === 'read' ? [action.path] : [],
+              ),
+            },
+          };
+        case 'list':
+          return { verb: 'list', subject: 'the course files' };
+        case 'search':
+          return { verb: 'search', subject: 'the course files' };
+        default:
+          return { verb: 'run', subject: 'a command' };
       }
-      if (actions.length === 1 && action.type === 'search') {
-        return { verb: 'search', subject: 'the course files' };
-      }
-      return { verb: 'run', subject: 'a command' };
     }
     case 'fileChange': {
       const meta = changeMeta([call]);
@@ -148,22 +125,39 @@ function describe(call: ToolCall): { verb: Verb; subject: ReactNode; meta?: stri
       const [change] = call.changes;
       const verb =
         change.change === 'add' ? 'create' : change.change === 'delete' ? 'delete' : 'edit';
-      return { verb, subject: <FileName path={change.path} />, meta };
+      return { verb, subject: { files: [change.path] }, meta };
     }
     case 'tool':
       if (call.server === 'web') return describeWeb(call.tool, call.arguments.text);
       if (isCourseData(call)) return { verb: 'look up', subject: 'course data' };
-      return { verb: 'call', subject: <Code>{toolName(call)}</Code> };
+      return { verb: 'call', subject: { tool: toolName(call) } };
     case 'compaction':
       return { verb: 'summarize', subject: 'earlier conversation' };
   }
+}
+
+/** The narrow chat panel would truncate a full path before its file name. */
+const shortPath = (path: string) => path.split('/').slice(-2).join('/');
+
+/** A step's subject, with files and tools set as code. */
+function SubjectLabel({ subject }: { subject: Subject }) {
+  if (typeof subject === 'string') return subject;
+  if ('tool' in subject) return <Code>{subject.tool}</Code>;
+  return subject.files.map((path, i) => (
+    // A command may read the same file twice.
+    // oxlint-disable-next-line react/no-array-index-key
+    <span key={i}>
+      {i > 0 && ', '}
+      <Code title={path}>{shortPath(path)}</Code>
+    </span>
+  ));
 }
 
 /**
  * Codex's web tool. Its arguments are the page URL, if any, and then Codex's summary of the query,
  * page, or pattern. Opening a search result by reference, and a call still starting, have neither.
  */
-function describeWeb(action: string, text: string): { verb: Verb; subject: ReactNode } {
+function describeWeb(action: string, text: string): { verb: Verb; subject: Subject } {
   const known = text.split('\n').some(Boolean);
   if (action === 'openPage' && known) return { verb: 'read', subject: 'a web page' };
   if (action === 'findInPage' && known) return { verb: 'search', subject: 'a web page' };
@@ -192,7 +186,7 @@ function Fold({
   running = false,
   meta,
   stopped = false,
-  tail,
+  failed,
   className,
   onExpand,
   children,
@@ -202,8 +196,8 @@ function Fold({
   meta?: string;
   /** The turn ended before this finished. */
   stopped?: boolean;
-  /** Shown under the closed line; the details replace it when the line opens. */
-  tail?: ReactNode;
+  /** What did not go through, such as "1 failed". */
+  failed?: string;
   className?: string;
   onExpand?: () => void;
   children: ReactNode;
@@ -226,6 +220,7 @@ function Fold({
         {/* The spaces separate words in the button's accessible name; flex layout drops them. */}
         {meta && <span className="flex-shrink-0"> {meta}</span>}
         {running && <span className="visually-hidden"> (in progress)</span>}
+        {failed && <span className="flex-shrink-0 text-danger"> {failed}</span>}
         {stopped && <span className="flex-shrink-0 fw-semibold"> Stopped</span>}
         <i
           className={clsx(
@@ -235,26 +230,14 @@ function Fold({
           aria-hidden="true"
         />
       </button>
-      {expanded ? <div id={detailsId}>{children}</div> : tail}
+      {expanded && <div id={detailsId}>{children}</div>}
     </div>
   );
 }
 
-/** The end of a running command's output, so a long command shows that it is getting somewhere. */
-export function LiveOutput({ call }: { call: ToolCall }) {
-  if (call.kind !== 'command' || !call.output?.text.trim()) return null;
-  // A progress bar rewrites its line; only the last rewrite is on screen.
-  const line = call.output.text.trimEnd().split('\n').at(-1)?.split('\r').at(-1);
-  return (
-    <pre className="course-agent-live-output text-body-secondary mb-0 mt-1" aria-hidden="true">
-      {line}
-    </pre>
-  );
-}
-
 /**
- * The agent starts each command with a comment saying what it does, which is what staff read in
- * place of the command.
+ * The agent starts each command with a comment saying, in the past tense, what it did, which is
+ * what staff read in place of the finished command.
  */
 function commandNote(call: ToolCall) {
   if (call.kind !== 'command') return null;
@@ -262,50 +245,25 @@ function commandNote(call: ToolCall) {
     // A script that could not be unwrapped still starts after the shell and its opening quote.
     .replace(/^(?:\S*\/)?(?:ba|z)?sh -l?c ["']?/, '')
     .split('\n');
-  return /^#(?!!)\s*(.+)$/.exec(first.trim())?.[1] ?? null;
+  const line = first.trim();
+  return (
+    /^#(?!!)\s*(.+)$/.exec(line)?.[1] ??
+    // A comment can't share a line with the command it describes, so the agent sometimes prints it.
+    /^(?:echo|printf\s+(['"])%s\\n\1)\s+(['"])#\s*(.+?)\2\s*(?:&&|;|$)/.exec(line)?.[3] ??
+    null
+  );
 }
 
 /**
- * What a running call is doing, for the chat's status line. Many staff are not technical, so it
- * names files but never shows a command.
+ * A failed edit or tool call means something the agent meant to do did not happen, which its reply
+ * may not mention. Commands are left out: one that finds nothing, such as a search, also exits with
+ * an error.
  */
-export function runningLabel(call: ToolCall): string {
-  const name = (path: string) => path.split('/').at(-1);
-  switch (call.kind) {
-    case 'command': {
-      const note = commandNote(call);
-      if (note) return note;
-      if (usesSkills(call)) return 'Checking guidance';
-      const kind = category(call);
-      if (kind === 'read') {
-        const paths = call.actions.flatMap((action) =>
-          action.type === 'read' ? [action.path] : [],
-        );
-        return paths.length === 1 ? `Reading ${name(paths[0])}` : `Reading ${paths.length} files`;
-      }
-      if (kind === 'list') return 'Looking through the course files';
-      if (kind === 'search') return 'Searching the course files';
-      return 'Running a command';
-    }
-    case 'fileChange': {
-      const total = call.changes.length + call.omittedChanges;
-      if (total !== 1) return `Editing ${total} files`;
-      const [{ change, path }] = call.changes;
-      const verb = change === 'add' ? 'Creating' : change === 'delete' ? 'Deleting' : 'Editing';
-      return `${verb} ${name(path)}`;
-    }
-    case 'tool':
-      if (isCourseData(call)) return 'Looking up course data';
-      if (call.server !== 'web') return 'Getting information';
-      return call.tool === 'search' ? 'Searching the web' : 'Reading a web page';
-    case 'compaction':
-      return 'Summarizing earlier conversation';
-  }
-}
+const isFailedStep = (call: ToolCall) => call.kind !== 'command' && call.status === 'failed';
 
 /**
- * What went wrong with a step, for its details. The closed line stays quiet about failures, which
- * are routine, so the details must say when a command or an edit did not go through.
+ * What went wrong with a step, for its details. The closed line flags only failed edits and tool
+ * calls, so the details must say when a command did not go through.
  */
 function failureNote(call: ToolCall) {
   if (call.kind === 'command' && call.exitCode !== null && call.exitCode !== 0) {
@@ -317,11 +275,39 @@ function failureNote(call: ToolCall) {
   return call.kind === 'tool' && call.error ? null : 'This step failed.';
 }
 
+/**
+ * A step's label. While the agent is still on a step it reads in the present tense, as built-in
+ * labels do, and the agent's past-tense note replaces it once the agent has moved on.
+ */
+function stepLabel(call: ToolCall, inProgress: boolean) {
+  const { verb, subject } = describe(call);
+  return (
+    (!inProgress && commandNote(call)) || (
+      <>
+        {VERBS[verb][inProgress ? 0 : 1]} <SubjectLabel subject={subject} />
+      </>
+    )
+  );
+}
+
 /** One call in the list of steps, which opens to show its command, output, or changes. */
-function Step({ call, live, onExpand }: { call: ToolCall; live: boolean; onExpand?: () => void }) {
+function Step({
+  call,
+  live,
+  ongoing = false,
+  className,
+  onExpand,
+}: {
+  call: ToolCall;
+  live: boolean;
+  /** Whether the agent may add more steps after this one, which keeps it in the present tense. */
+  ongoing?: boolean;
+  className?: string;
+  onExpand?: () => void;
+}) {
   const status = statusOf(call, live);
-  const running = status === 'running';
-  const { verb, subject, meta } = describe(call);
+  const running = status === 'running' || ongoing;
+  const { meta } = describe(call);
   const failure = failureNote(call);
   const editedPaths =
     call.kind === 'fileChange' ? call.changes.map((change) => change.path).join('\n') : '';
@@ -335,16 +321,11 @@ function Step({ call, live, onExpand }: { call: ToolCall; live: boolean; onExpan
   }, [editedPaths]);
   return (
     <Fold
-      className="course-agent-step px-2 py-1"
-      label={
-        commandNote(call) ?? (
-          <>
-            {VERBS[verb][running ? 0 : 1]} {subject}
-          </>
-        )
-      }
+      className={className}
+      label={stepLabel(call, running)}
       running={running}
       meta={meta}
+      failed={isFailedStep(call) ? 'Failed' : undefined}
       stopped={status === 'interrupted'}
       onExpand={onExpand}
     >
@@ -356,108 +337,93 @@ function Step({ call, live, onExpand }: { call: ToolCall; live: boolean; onExpan
   );
 }
 
-/** Codex heads each section of a reasoning summary with a bold title; the latest names the topic. */
-export function reasoningHeading(text: string) {
-  return [...text.matchAll(/\*\*(.+?)\*\*/g)].at(-1)?.[1] ?? null;
+/** What a run of steps did, by kind and in order, such as "Read 3 files, ran 2 commands". */
+function summarize(calls: ToolCall[]) {
+  const counts = new Map<string, number>();
+  const add = (kind: string, n = 1) => counts.set(kind, (counts.get(kind) ?? 0) + n);
+  for (const call of calls) {
+    if (usesSkills(call)) add('guidance');
+    else if (call.kind === 'command' && category(call) === 'read') add('read', call.actions.length);
+    else if (call.kind === 'fileChange') add('edit', call.changes.length + call.omittedChanges);
+    else add(category(call));
+  }
+  const phrases = [...counts].map(([kind, n]): [Verb, string] => {
+    switch (kind) {
+      case 'guidance':
+        return ['check', 'guidance'];
+      case 'read':
+        return ['read', count(n, 'file')];
+      case 'edit':
+        return ['edit', count(n, 'file')];
+      case 'list':
+      case 'search':
+        return ['search', 'the course files'];
+      case 'web':
+        return ['search', 'the web'];
+      case 'data':
+        return ['look up', 'course data'];
+      case 'compaction':
+        return ['summarize', 'earlier conversation'];
+      case 'call':
+        return ['call', count(n, 'tool')];
+      default:
+        return ['run', count(n, 'command')];
+    }
+  });
+  return [...new Set(phrases.map(([verb, object]) => `${VERBS[verb][1]} ${object}`))]
+    .map((phrase, i) => (i === 0 ? phrase : phrase.charAt(0).toLowerCase() + phrase.slice(1)))
+    .join(', ');
 }
 
 /**
- * Everything the agent did before a reply, folded into one line so the chat reads as its replies.
- * Opening it shows the agent's updates and, between them, its steps as a list. Reasoning is left
- * out: the status line shows what the agent is thinking about while that matters.
+ * Steps the agent took one after another, between the things it wrote. One step is a line of its
+ * own; several fold into a line that sums them up, with each step one click further in.
  */
 export function ToolCalls({
-  items,
+  calls,
   live,
-  settled,
-  showUpdate,
-  urlTransform,
+  ongoing,
   onExpand,
 }: {
-  items: WorkItem[];
+  calls: ToolCall[];
   /** Whether the message is still streaming; otherwise a running call was cut off. */
   live: boolean;
-  /** Whether this work is over. */
-  settled: boolean;
-  /** Whether to show the agent's latest update under the line while it works. */
-  showUpdate: boolean;
-  /** Updates link to course files as replies do. */
-  urlTransform: UrlTransform;
+  /** Whether the agent may add more steps to this run, because nothing follows it yet. */
+  ongoing: boolean;
   /** Called before a line opens, which makes the chat taller. */
   onExpand?: () => void;
 }) {
-  const blocks: (ToolCall[] | TextUIPart)[] = [];
-  for (const item of items) {
-    const last = blocks.at(-1);
-    if (!isCall(item)) {
-      if (item.type === 'text') blocks.push(item);
-    } else if (Array.isArray(last)) {
-      last.push(item);
-    } else {
-      blocks.push([item]);
-    }
+  if (calls.length === 1) {
+    return <Step call={calls[0]} live={live} ongoing={ongoing} onExpand={onExpand} />;
   }
-  const calls = items.filter(isCall);
-  const updates = blocks.filter((block): block is TextUIPart => !Array.isArray(block));
-  // A new update starts out empty; the one before it stays up until there is text to replace it.
-  let update: TextUIPart | undefined;
-  for (const part of updates) {
-    if (part.text.trim()) update = part;
-  }
-  // With no steps to fold away, the updates stay in view; hiding them until the turn ended would
-  // have them pop back in above the reply.
-  if (calls.length === 0) {
-    // Updates only ever append to a streaming message, so their positions identify them.
-    // oxlint-disable-next-line react/no-array-index-key
-    return updates.map((part, i) => <Update key={i} part={part} urlTransform={urlTransform} />);
-  }
+  const failedSteps = calls.filter(isFailedStep).length;
+  // While the run goes on, the line says what the agent is doing, even between steps, so it does
+  // not flash the past tense; once the agent moves on, it sums up what was done.
+  const last = calls[calls.length - 1];
+  const running = ongoing || statusOf(last, live) === 'running';
   return (
     <Fold
-      label={
-        settled
-          ? `Worked through ${count(calls.length, 'step')}`
-          : `Working · ${count(calls.length, 'step')}`
-      }
-      // Failed steps are routine and stay in the details; a turn cut short is worth saying.
+      label={ongoing ? stepLabel(last, true) : summarize(calls)}
+      running={running}
+      // Failed commands are routine and stay in the details; a turn cut short is worth saying.
+      failed={failedSteps > 0 ? `${failedSteps} failed` : undefined}
       stopped={calls.some((call) => statusOf(call, live) === 'interrupted')}
-      // While it works, the agent's latest update says where it has got to.
-      tail={
-        !settled && showUpdate && update && <Update part={update} urlTransform={urlTransform} />
-      }
       onExpand={onExpand}
     >
-      <div className="d-flex flex-column gap-2 mt-2 mb-1">
-        {blocks.map((block, i) =>
-          Array.isArray(block) ? (
-            // Blocks only ever append to a streaming message, so their positions identify them.
+      <div className="border rounded-3 mt-1">
+        {calls.map((call, i) => (
+          <Step
+            // Calls only ever append to a streaming message, so their positions identify them.
             // oxlint-disable-next-line react/no-array-index-key
-            <div key={i} className="border rounded-3">
-              {block.map((call, j) => (
-                // oxlint-disable-next-line react/no-array-index-key
-                <Step key={j} call={call} live={live} onExpand={onExpand} />
-              ))}
-            </div>
-          ) : (
-            // oxlint-disable-next-line react/no-array-index-key
-            <Update key={i} part={block} urlTransform={urlTransform} />
-          ),
-        )}
+            key={i}
+            call={call}
+            live={live}
+            className="course-agent-step px-2 py-1"
+            onExpand={onExpand}
+          />
+        ))}
       </div>
     </Fold>
-  );
-}
-
-/** Something the agent wrote along the way, which is not part of its reply. */
-function Update({ part, urlTransform }: { part: TextUIPart; urlTransform: UrlTransform }) {
-  return (
-    <ChatMarkdown
-      className="markdown-body small text-body-secondary mt-1"
-      content={part.text}
-      streaming={part.state === 'streaming'}
-      urlTransform={urlTransform}
-      codeBlock={ChatCodeBlock}
-      math
-    />
   );
 }
 

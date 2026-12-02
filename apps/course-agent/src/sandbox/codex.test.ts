@@ -141,7 +141,6 @@ describe('course agent turns', () => {
         params: {
           threadId: 'thread',
           clientUserMessageId: 'review:1',
-          summary: 'auto',
           input: [{ type: 'text', text: 'The review finished.', text_elements: [] }],
         },
       },
@@ -310,62 +309,6 @@ describe('course agent turns', () => {
       },
       { id: 'tool:stuck', data: { status: 'running' } },
       { id: 'tool:stuck', data: { status: 'interrupted' } },
-    ]);
-  });
-
-  it("shows the end of a running command's output as a part replaced in place", async () => {
-    const { sandbox, native, emit } = runner();
-    const accepted = Promise.withResolvers<undefined>();
-    const turn = new SandboxTurn(
-      sandbox,
-      native,
-      options(() => accepted.resolve(undefined)),
-    );
-    await accepted.promise;
-    const ids = { threadId: 'thread', turnId: 'turn' };
-    emit({
-      method: 'item/started',
-      params: {
-        ...ids,
-        item: {
-          type: 'commandExecution',
-          id: 'tests',
-          command: 'pytest',
-          commandActions: [{ type: 'unknown', command: 'pytest' }],
-          aggregatedOutput: null,
-          exitCode: null,
-          status: 'inProgress',
-        },
-      },
-    });
-    const output = (delta: string) =>
-      emit({
-        method: 'item/commandExecution/outputDelta',
-        params: { ...ids, itemId: 'tests', delta },
-      });
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    output('x'.repeat(1000));
-    output('\n3 passed');
-    // Output is shown at a fixed pace, so both deltas arrive as one update.
-    await vi.advanceTimersByTimeAsync(1000);
-    vi.useRealTimers();
-    emit({
-      method: 'turn/completed',
-      params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
-    });
-    await turn.finished;
-    const chunks: UIMessageChunk[] = [];
-    for await (const chunk of turn.stream) chunks.push(chunk);
-    expect(chunks.filter((chunk) => chunk.type === 'data-tool')).toMatchObject([
-      { id: 'tool:tests', data: { status: 'running', output: null } },
-      {
-        id: 'tool:tests',
-        data: {
-          status: 'running',
-          output: { text: expect.stringMatching(/^x{591}\n3 passed$/), omitted: 409 },
-        },
-      },
-      { id: 'tool:tests', data: { status: 'interrupted', output: { omitted: 409 } } },
     ]);
   });
 

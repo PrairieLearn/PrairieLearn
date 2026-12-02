@@ -405,16 +405,6 @@ textarea.course-agent-composer-input {
   font-variant-numeric: tabular-nums;
 }
 
-/* Each line is cut off rather than wrapped, so the block keeps a steady height as output arrives. */
-.course-agent-live-output {
-  padding-left: 0.5rem;
-  overflow: hidden;
-  font-size: 0.75rem;
-  text-overflow: ellipsis;
-  white-space: pre;
-  border-left: 2px solid var(--bs-border-color);
-}
-
 /* One repeat of the gradient, so the loop has no seam. */
 @keyframes course-agent-shimmer {
   to {
@@ -543,9 +533,15 @@ body:has(.course-agent-panel-animate) .app-main {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* Slowed rather than stopped, as Bootstrap does for spinners, so work in progress stays visible. */
+  /* The status line can sweep for minutes; its ticking time still shows the agent is working. */
   .course-agent-shimmer {
-    animation-duration: 4s;
+    color: inherit;
+    background: none;
+    animation: none;
+  }
+
+  .course-agent-shimmer code {
+    color: inherit !important;
   }
 
   .course-agent-composer-pulse {
