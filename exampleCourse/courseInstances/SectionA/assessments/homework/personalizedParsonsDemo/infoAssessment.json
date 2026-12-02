@@ -1,0 +1,21 @@
+{
+  "uuid": "bf006beb-c4c9-40b7-98b7-9e50def4a649",
+  "type": "Homework",
+  "title": "Demo: Personalized Parsons problem from shared state",
+  "set": "Homework",
+  "module": "AnotherModule",
+  "number": "5",
+  "allowIssueReporting": true,
+  "zones": [
+    {
+      "title": "Part 1: write the code",
+      "questions": [{ "id": "demo/sharedState/personalizedParsons/writeCode", "autoPoints": 5 }]
+    },
+    {
+      "title": "Part 2: Parsons problem",
+      "lockpoint": true,
+      "questions": [{ "id": "demo/sharedState/personalizedParsons/parsons", "autoPoints": 5 }]
+    }
+  ],
+  "text": "<p>This assessment demonstrates using <strong>shared state</strong> to personalize a later question. Each submission to the Part 1 question is checked for common sorting misconceptions, and each one found is recorded as a boolean in a shared-state object. The Part 2 Parsons problem, which is locked until you move past Part 1, uses only the incorrect blocks that match your misconceptions. If none were found, it shows all of them.</p><p>Misconceptions are detected by an AI model, which requires the <code>OPENAI_API_KEY</code> environment variable to be set.</p>"
+}

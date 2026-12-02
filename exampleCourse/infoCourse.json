@@ -143,6 +143,18 @@
           "enum": ["sports", "cooking", "travel"]
         }
       }
+    },
+    "sortingMisconceptions": {
+      "uuid": "3eaf3659-3d30-42f4-b9da-00db3483d7e3",
+      "scope": "assessmentInstance",
+      "dataVersion": 1,
+      "properties": {
+        "sortReturnsNone": { "type": "boolean", "default": false },
+        "invalidSortCall": { "type": "boolean", "default": false },
+        "missingSort": { "type": "boolean", "default": false },
+        "wrongCondition": { "type": "boolean", "default": false },
+        "resultOverwritten": { "type": "boolean", "default": false }
+      }
     }
   }
 }
