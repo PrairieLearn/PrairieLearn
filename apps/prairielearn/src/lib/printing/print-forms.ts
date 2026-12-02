@@ -331,6 +331,7 @@ async function createPrintFormInternal({
     const label = nextPrintFormLabel(forms, replacedForm?.label);
     const defaultSettings = {
       ...DEFAULT_PRINT_SETTINGS,
+      showQuestionTitles: !!assessment.show_question_titles,
       includeHonorCode: !!assessment.require_honor_code,
     };
     const inheritedSettings = replacedForm

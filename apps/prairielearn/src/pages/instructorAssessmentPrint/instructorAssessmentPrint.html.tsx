@@ -82,6 +82,7 @@ interface PrintPreparationProps {
   courseInstanceId: string;
   displayTimezone: string;
   hasRandomization: boolean;
+  assessmentShowQuestionTitles: boolean;
   groupWork: boolean;
   canEditPrintForms: boolean;
   requireHonorCode: boolean;
@@ -118,6 +119,7 @@ function PrintPreparation({
   courseInstanceId,
   displayTimezone,
   hasRandomization,
+  assessmentShowQuestionTitles,
   groupWork,
   canEditPrintForms,
   requireHonorCode,
@@ -198,7 +200,11 @@ function PrintPreparation({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const validForm = forms.data.some((form) => form.id === formId);
   const [document, setDocument] = useState<PrintDocument>('assessment');
-  const defaultSettings = { ...DEFAULT_PRINT_SETTINGS, includeHonorCode: requireHonorCode };
+  const defaultSettings = {
+    ...DEFAULT_PRINT_SETTINGS,
+    includeHonorCode: requireHonorCode,
+    showQuestionTitles: assessmentShowQuestionTitles,
+  };
   const currentForm = forms.data.find((form) => form.id === formId);
   const settings = currentForm?.settings ?? defaultSettings;
   const questionSelectionLocked = currentForm?.question_selection_locked_at != null;
@@ -1358,6 +1364,7 @@ function PrintPreparation({
                   onArchive={({ id, label }) => openFormAction({ action: 'archive', id, label })}
                 />
                 <PaperLayoutCard
+                  assessmentShowQuestionTitles={assessmentShowQuestionTitles}
                   settings={settings}
                   settingsLocked={settingsLocked}
                   mixedPaperSizes={mixedPaperSizes}

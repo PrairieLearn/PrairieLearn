@@ -95,6 +95,14 @@ const LayoutQuerySchema = z.strictObject({
     .transform((value) => value === 'true'),
   identity_field: IdentityFieldsSchema,
   block_size: QuestionBlockSizeSchema.optional(),
+  show_question_points: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
+  show_question_titles: z
+    .enum(['true', 'false'])
+    .transform((value) => value === 'true')
+    .optional(),
   question_block_size: z
     .union([QuestionBlockSizeOverrideSchema, QuestionBlockSizeOverrideSchema.array()])
     .transform((overrides) => (Array.isArray(overrides) ? overrides : [overrides]))
@@ -139,6 +147,8 @@ interface PrintLayout {
   includeHonorCode: boolean | undefined;
   identityFields: string[];
   blockSize: QuestionBlockSize | undefined;
+  showQuestionPoints: boolean;
+  showQuestionTitles: boolean | undefined;
   questionBlockSizeOverrides: ReadonlyMap<string, QuestionBlockSize>;
   excludedQuestionNumbers: ReadonlySet<string>;
 }
@@ -151,6 +161,8 @@ function parsePrintLayout(query: z.infer<typeof LayoutQuerySchema>): PrintLayout
     includeHonorCode: query.include_honor_code,
     identityFields: query.identity_field,
     blockSize: query.block_size,
+    showQuestionPoints: query.show_question_points,
+    showQuestionTitles: query.show_question_titles,
     questionBlockSizeOverrides: new Map(
       query.question_block_size.map(({ questionNumber, blockSize }) => [questionNumber, blockSize]),
     ),
@@ -232,6 +244,8 @@ router.get(
     const printingResult = await renderPrintFormQuestions(res.locals, {
       signal,
       defaultQuestionBlockSize: layout.blockSize ?? 'auto',
+      showQuestionPoints: layout.showQuestionPoints,
+      showQuestionTitles: layout.showQuestionTitles,
       questionBlockSizeOverrides: layout.questionBlockSizeOverrides,
       excludedQuestionNumbers: layout.excludedQuestionNumbers,
       document,

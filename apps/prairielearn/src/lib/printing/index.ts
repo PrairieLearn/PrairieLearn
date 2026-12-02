@@ -253,6 +253,8 @@ export interface RenderPrintFormQuestionsOptions {
   /** Stops queueing and preparing questions once the request is aborted. */
   signal: AbortSignal;
   defaultQuestionBlockSize?: QuestionBlockSize;
+  showQuestionPoints?: boolean;
+  showQuestionTitles?: boolean;
   questionBlockSizeOverrides?: ReadonlyMap<string, QuestionBlockSize>;
   excludedQuestionNumbers?: ReadonlySet<string>;
   document?: PrintDocument;
@@ -263,6 +265,8 @@ async function renderPrintFormQuestionsUnbounded(
   {
     signal,
     defaultQuestionBlockSize = 'auto',
+    showQuestionPoints = true,
+    showQuestionTitles = !!resLocals.assessment.show_question_titles,
     questionBlockSizeOverrides = new Map(),
     excludedQuestionNumbers = new Set(),
     document = 'assessment',
@@ -369,6 +373,7 @@ async function renderPrintFormQuestionsUnbounded(
       const questionHtml = QuestionContainer({
         resLocals: {
           ...renderLocals,
+          assessment: { ...renderLocals.assessment, show_question_titles: showQuestionTitles },
           ...renderState,
           answerHtml:
             document === 'answer_key' && answerHtml.trim() === ''
@@ -379,7 +384,11 @@ async function renderPrintFormQuestionsUnbounded(
           issues: [],
         },
         questionContext: 'student_exam',
-        questionNumber: printableQuestion.print_form_question.question_number,
+        questionNumber: `${printableQuestion.print_form_question.question_number}${
+          showQuestionPoints
+            ? ` (${printableQuestion.print_form_question.max_points} ${printableQuestion.print_form_question.max_points === 1 ? 'point' : 'points'})`
+            : ''
+        }`,
         showFooter: false,
       }).toString();
 

@@ -14,6 +14,10 @@ export function printLayoutSearch(settings: PrintSettings): string {
   const search = new URLSearchParams({
     paper_size: settings.paperSize,
     block_size: settings.blockSize,
+    show_question_points: String(settings.showQuestionPoints),
+    ...(settings.showQuestionTitles === undefined
+      ? {}
+      : { show_question_titles: String(settings.showQuestionTitles) }),
   });
   if (settings.includeCoverPage) {
     search.set('include_honor_code', String(settings.includeHonorCode));
