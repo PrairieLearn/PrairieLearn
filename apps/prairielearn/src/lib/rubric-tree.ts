@@ -8,6 +8,8 @@
  * selected while grading; groups are headings with optional selection rules.
  */
 
+import type { EnumRubricItemSelectionRule } from './db-types.js';
+
 /** Maximum number of nesting levels, counting the top level. */
 export const RUBRIC_MAX_DEPTH = 3;
 
@@ -16,8 +18,7 @@ export interface RubricTreeNodeInput {
   depth?: number | null;
   is_group?: boolean | null;
   points?: number | null;
-  min_selections?: number | null;
-  max_selections?: number | null;
+  selection_rule?: EnumRubricItemSelectionRule | null;
 }
 
 export interface ResolvedRubricTree {
@@ -84,7 +85,7 @@ export function resolveRubricTree(rows: RubricTreeNodeInput[]): ResolvedRubricTr
       leafIndex.push(null);
       stack.push(i);
     } else {
-      if (row.min_selections != null || row.max_selections != null) {
+      if (row.selection_rule != null) {
         throw new Error('Selection rules can only be set on rubric groups.');
       }
       leafIndex.push(leafCount++);
@@ -94,28 +95,14 @@ export function resolveRubricTree(rows: RubricTreeNodeInput[]): ResolvedRubricTr
   // Selection rules depend on each group's children, so check them in a second
   // pass once the whole list has been walked. Both passes are O(n).
   rows.forEach((row, i) => {
-    if (!row.is_group) return;
-    const { min_selections: min, max_selections: max } = row;
-    if (min == null && max == null) return;
-
-    if (min != null && !isNonNegativeInteger(min)) {
-      throw new Error("A group's minimum selections must be a non-negative integer.");
-    }
-    if (max != null && !(isNonNegativeInteger(max) && max >= 1)) {
-      throw new Error("A group's maximum selections must be a positive integer.");
-    }
-    if (min != null && max != null && min > max) {
-      throw new Error("A group's minimum selections cannot be more than its maximum.");
-    }
+    if (!row.is_group || row.selection_rule == null) return;
     if (hasSubgroup[i]) {
       throw new Error(
         'Selection rules can only be set on groups that directly contain items, not other groups.',
       );
     }
-    if (min != null && min > childCount[i]) {
-      throw new Error(
-        'A group requires more selections than it has items, so it could never be satisfied.',
-      );
+    if (childCount[i] === 0 && row.selection_rule !== 'up_to_one') {
+      throw new Error('A group that requires a selection must contain at least one item.');
     }
   });
 
@@ -163,18 +150,13 @@ export function leafItems<T>(node: RubricTreeNode<T>): T[] {
   return node.children.flatMap(leafItems);
 }
 
-/**
- * Describes a group's selection rule, e.g. "Select one" or "Select at least 2".
- * Returns null for groups without a rule.
- */
-export function describeSelectionRule(
-  minSelections: number | null,
-  maxSelections: number | null,
-): string | null {
-  const min = minSelections ?? 0;
-  const count = (n: number) => (n === 1 ? 'one' : `${n}`);
-  if (maxSelections == null) return min > 0 ? `Select at least ${count(min)}` : null;
-  if (min === maxSelections) return `Select ${count(min)}`;
-  if (min === 0) return `Select up to ${count(maxSelections)}`;
-  return `Select ${min}–${maxSelections}`;
+const SELECTION_RULE_LABELS: Record<EnumRubricItemSelectionRule, string> = {
+  up_to_one: 'Select up to one',
+  exactly_one: 'Select one',
+  at_least_one: 'Select at least one',
+};
+
+/** Describes a group's selection rule, or returns null for groups without one. */
+export function describeSelectionRule(rule: EnumRubricItemSelectionRule | null): string | null {
+  return rule == null ? null : SELECTION_RULE_LABELS[rule];
 }

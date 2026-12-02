@@ -5,6 +5,7 @@ import * as async from 'async';
 import { omit, sum, sumBy } from 'es-toolkit';
 import { z } from 'zod';
 
+import * as error from '@prairielearn/error';
 import { html } from '@prairielearn/html';
 import { markdownToHtml } from '@prairielearn/markdown';
 import * as sqldb from '@prairielearn/postgres';
@@ -406,8 +407,7 @@ export async function updateAssessmentQuestionRubric({
           parent_id: parent == null ? null : saved_ids[parent],
           // Key bindings follow leaf order, so groups don't use up a key.
           leaf_number: leafIndex[number],
-          min_selections: is_group ? (input.min_selections ?? null) : null,
-          max_selections: is_group ? (input.max_selections ?? null) : null,
+          selection_rule: is_group ? (input.selection_rule ?? null) : null,
         };
         // Attempt to update the rubric item based on the ID. If the ID is not set or does not
         // exist, insert a new rubric item.
@@ -523,6 +523,29 @@ export async function insertRubricGrading(
       replace_auto_points: rubric_data.replace_auto_points,
     };
   });
+}
+
+/**
+ * Rejects a grade that selects more than one item in a group set to "Up to one"
+ * or "Exactly one". An unmet minimum is allowed, so a grader can save a grade
+ * partway through. Only grades from a grader are checked: regrading after a
+ * rubric change and AI grading keep selections that may predate the rule.
+ */
+export async function validateRubricSelections(
+  rubric_id: string,
+  rubric_item_ids: string[],
+): Promise<void> {
+  const group = await sqldb.queryOptionalScalar(
+    sql.select_group_over_selection_limit,
+    { rubric_id, rubric_item_ids },
+    z.string(),
+  );
+  if (group != null) {
+    throw new error.HttpStatusError(
+      400,
+      `Only one item can be selected in the rubric group "${group}".`,
+    );
+  }
 }
 
 const InstanceQuestionScoreInputSchema = z.object({

@@ -173,7 +173,7 @@ A group that contains only rubric items (and no subgroups) can have a selection 
 
 For example, a group with the rule "Exactly one" and the items "Complete and correct proof" (3 points), "Proof with a minor gap" (2 points) and "Proof with a major gap" (1 point) makes graders pick the single description that best matches the submission, instead of adding up partial credit from several of them.
 
-In the grading panel, once a group with a maximum above one is full, its other items are disabled, and a group whose minimum has not been met yet shows its rule as a warning. The rule is a guide for graders: a submission can still be graded while a minimum is not met. The editor shows the range of points each group can contribute under its rule, and warns when a rule can't be met, such as a minimum larger than the number of items in the group.
+In the grading panel, a group whose rule isn't met shows its rule as a warning. A submission can still be graded while a group that needs a selection has none, but not with more than one item selected in an "Up to one" or "Exactly one" group. This can happen when a group's rule is changed after grading has started. The editor shows the range of points each group can contribute under its rule, and a group that needs a selection can't be saved while it has no items.
 
 #### How groups appear to students
 

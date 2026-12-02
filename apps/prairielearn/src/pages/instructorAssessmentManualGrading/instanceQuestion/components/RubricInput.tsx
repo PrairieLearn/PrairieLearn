@@ -3,8 +3,6 @@ import { type ReactNode, type RefObject, useSyncExternalStore } from 'react';
 import Form from 'react-bootstrap/Form';
 import InputGroup from 'react-bootstrap/InputGroup';
 
-import { run } from '@prairielearn/run';
-
 import { setRubricEditorOpen } from '../../../../lib/client/rubric-editor.js';
 import {
   type RubricTreeNode as GenericRubricTreeNode,
@@ -224,11 +222,7 @@ function RubricTree({ nodes, ...props }: RubricTreeProps & { nodes: RubricTreeNo
   const collapsedGroupIds = new Set(parseCollapsedGroupIds(storedCollapsedGroups));
   const toggleCollapsed = toggleStoredCollapsedGroup;
 
-  const renderNode = (
-    node: RubricTreeNode,
-    parent: GradingPanelRubricItem | null,
-    parentChildren: string[],
-  ): ReactNode =>
+  const renderNode = (node: RubricTreeNode, parent: GradingPanelRubricItem | null): ReactNode =>
     node.isGroup ? (
       <RubricGroup
         key={node.item.id}
@@ -240,22 +234,10 @@ function RubricTree({ nodes, ...props }: RubricTreeProps & { nodes: RubricTreeNo
         {...props}
       />
     ) : (
-      <RubricItemRow
-        key={node.item.id}
-        item={node.item}
-        selectionBlocked={run(() => {
-          if (parent?.maxSelections == null || parent.maxSelections === 1) return false;
-          if (props.selectedRubricItemIds.has(node.item.id)) return false;
-          const selectedSiblings = parentChildren.filter((id) =>
-            props.selectedRubricItemIds.has(id),
-          );
-          return selectedSiblings.length >= parent.maxSelections;
-        })}
-        {...props}
-      />
+      <RubricItemRow key={node.item.id} item={node.item} {...props} />
     );
 
-  return <>{nodes.map((node) => renderNode(node, null, []))}</>;
+  return <>{nodes.map((node) => renderNode(node, null))}</>;
 }
 
 function RubricGroup({
@@ -273,19 +255,15 @@ function RubricGroup({
   isTopLevel: boolean;
   collapsed: boolean;
   onToggleCollapsed: () => void;
-  renderNode: (
-    node: RubricTreeNode,
-    parent: GradingPanelRubricItem | null,
-    parentChildren: string[],
-  ) => ReactNode;
+  renderNode: (node: RubricTreeNode, parent: GradingPanelRubricItem | null) => ReactNode;
 }) {
   const { item } = node;
-  const rule = describeSelectionRule(item.minSelections, item.maxSelections);
+  const rule = describeSelectionRule(item.selectionRule);
   const childIds = node.children.map((child) => child.item.id);
   const selectedChildCount = childIds.filter((id) => selectedRubricItemIds.has(id)).length;
   const selectedLeaves = leafItems(node).filter((leaf) => selectedRubricItemIds.has(leaf.id));
   const selectedPoints = selectedLeaves.reduce((sum, leaf) => sum + leaf.points, 0);
-  const selectionProblem = describeSelectionProblem(item, selectedChildCount);
+  const selectionProblem = describeSelectionProblem(item.selectionRule, selectedChildCount);
   const childrenId = `rubric-group-${context}-${item.id}`;
 
   return (
@@ -387,7 +365,7 @@ function RubricGroup({
       </div>
       {/* Collapsed groups stay mounted so their selected checkboxes are still submitted. */}
       <div id={childrenId} className="rubric-tree-children" hidden={collapsed}>
-        {node.children.map((child) => renderNode(child, item, childIds))}
+        {node.children.map((child) => renderNode(child, item))}
       </div>
     </div>
   );
@@ -395,7 +373,6 @@ function RubricGroup({
 
 function RubricItemRow({
   item,
-  selectionBlocked,
   aiSelectedRubricItemIds,
   context,
   disabled,
@@ -404,7 +381,7 @@ function RubricItemRow({
   onRubricItemChange,
   selectedRubricItemIds,
   usePercentage,
-}: RubricTreeProps & { item: GradingPanelRubricItem; selectionBlocked: boolean }) {
+}: RubricTreeProps & { item: GradingPanelRubricItem }) {
   const id = item.id;
   const selected = selectedRubricItemIds.has(id);
   const inputId = `rubric-item-${context}-${id}`;
@@ -419,7 +396,6 @@ function RubricItemRow({
         className={clsx(
           'js-selectable-rubric-item-label rubric-tree-item w-100 border rounded px-1 d-flex align-items-start',
           selected && 'bg-primary-subtle border-primary-subtle',
-          selectionBlocked && 'opacity-50',
         )}
         style={{ borderColor: selected ? undefined : 'transparent' }}
       >
@@ -444,7 +420,7 @@ function RubricItemRow({
             className="js-selectable-rubric-item"
             value={id}
             checked={selected}
-            disabled={disabled || selectionBlocked}
+            disabled={disabled}
             data-key-binding={keyBinding ?? undefined}
             onChange={(event) => onRubricItemChange(id, event.target.checked)}
           />

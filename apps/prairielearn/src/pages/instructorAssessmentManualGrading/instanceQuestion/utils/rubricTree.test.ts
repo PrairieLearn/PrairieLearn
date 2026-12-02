@@ -14,20 +14,19 @@ function item(id: string, extra: Partial<GradingPanelRubricItem> = {}): GradingP
     id,
     isGroup: false,
     keyBinding: null,
-    maxSelections: null,
-    minSelections: null,
     parentId: null,
     points: 1,
+    selectionRule: null,
     ...extra,
   };
 }
 
 const items = [
   item('correct'),
-  item('one', { isGroup: true, points: 0, maxSelections: 1, minSelections: 1 }),
+  item('one', { isGroup: true, points: 0, selectionRule: 'exactly_one' }),
   item('a', { parentId: 'one' }),
   item('b', { parentId: 'one' }),
-  item('two', { isGroup: true, points: 0, maxSelections: 2 }),
+  item('two', { isGroup: true, points: 0, selectionRule: 'at_least_one' }),
   item('c', { parentId: 'two' }),
   item('d', { parentId: 'two' }),
   item('e', { parentId: 'two' }),
@@ -39,22 +38,23 @@ describe('toggleRubricItem', () => {
     assert.sameMembers([...selected], ['correct', 'b']);
   });
 
-  it('refuses selections past a group limit', () => {
-    const before = new Set(['c', 'd']);
-    assert.strictEqual(toggleRubricItem(items, before, 'e', true), before);
-    assert.sameMembers([...toggleRubricItem(items, before, 'd', false)], ['c']);
+  it('allows any number of selections in other groups', () => {
+    const selected = toggleRubricItem(items, new Set(['c', 'd']), 'e', true);
+    assert.sameMembers([...selected], ['c', 'd', 'e']);
+    assert.sameMembers([...toggleRubricItem(items, selected, 'd', false)], ['c', 'e']);
   });
 });
 
 describe('describeSelectionProblem', () => {
   it.each([
-    [0, 'Not enough items selected'],
-    [1, null],
-    [2, 'Too many items selected'],
-  ])('%s selected in a select-one group', (selectedCount, expected) => {
-    assert.equal(
-      describeSelectionProblem({ minSelections: 1, maxSelections: 1 }, selectedCount),
-      expected,
-    );
+    ['exactly_one', 0, 'Not enough items selected'],
+    ['exactly_one', 1, null],
+    ['exactly_one', 2, 'Too many items selected'],
+    ['up_to_one', 0, null],
+    ['up_to_one', 2, 'Too many items selected'],
+    ['at_least_one', 0, 'Not enough items selected'],
+    ['at_least_one', 3, null],
+  ] as const)('%s with %s selected', (rule, selectedCount, expected) => {
+    assert.equal(describeSelectionProblem(rule, selectedCount), expected);
   });
 });

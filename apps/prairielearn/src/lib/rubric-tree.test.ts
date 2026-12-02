@@ -12,8 +12,8 @@ import {
 const leaf = (depth = 0, points = 1): RubricTreeNodeInput => ({ depth, points });
 const group = (
   depth = 0,
-  rule: Pick<RubricTreeNodeInput, 'min_selections' | 'max_selections'> = {},
-): RubricTreeNodeInput => ({ depth, is_group: true, ...rule });
+  selection_rule: RubricTreeNodeInput['selection_rule'] = null,
+): RubricTreeNodeInput => ({ depth, is_group: true, selection_rule });
 
 describe('resolveRubricTree', () => {
   it('treats a flat rubric as all top-level leaves numbered by position', () => {
@@ -92,51 +92,31 @@ describe('resolveRubricTree', () => {
     resolveRubricTree([{ ...group(0), points: 0 }, leaf(1)]);
   });
 
-  it('accepts select-one, required and exactly-one rules on a group of items', () => {
-    for (const rule of [
-      { max_selections: 1 },
-      { min_selections: 1 },
-      { min_selections: 1, max_selections: 1 },
-    ]) {
+  it('accepts each selection rule on a group of items', () => {
+    for (const rule of ['up_to_one', 'exactly_one', 'at_least_one'] as const) {
       resolveRubricTree([group(0, rule), leaf(1), leaf(1)]);
     }
   });
 
   it('rejects selection rules on leaves', () => {
     assert.throws(
-      () => resolveRubricTree([{ ...leaf(0), max_selections: 1 }]),
+      () => resolveRubricTree([{ ...leaf(0), selection_rule: 'up_to_one' }]),
       /only be set on rubric groups/,
     );
   });
 
   it('rejects selection rules on a group that contains groups', () => {
     assert.throws(
-      () => resolveRubricTree([group(0, { max_selections: 1 }), group(1), leaf(2)]),
+      () => resolveRubricTree([group(0, 'up_to_one'), group(1), leaf(2)]),
       /directly contain items/,
     );
   });
 
-  it('rejects invalid selection ranges', () => {
-    assert.throws(
-      () => resolveRubricTree([group(0, { max_selections: 0 }), leaf(1)]),
-      /positive integer/,
-    );
-    assert.throws(
-      () => resolveRubricTree([group(0, { min_selections: -1 }), leaf(1)]),
-      /non-negative integer/,
-    );
-    assert.throws(
-      () =>
-        resolveRubricTree([group(0, { min_selections: 2, max_selections: 1 }), leaf(1), leaf(1)]),
-      /cannot be more than/,
-    );
-  });
-
-  it('rejects a minimum that the group cannot satisfy', () => {
-    assert.throws(
-      () => resolveRubricTree([group(0, { min_selections: 2 }), leaf(1)]),
-      /could never be satisfied/,
-    );
+  it('rejects an empty group that requires a selection', () => {
+    resolveRubricTree([group(0, 'up_to_one')]);
+    for (const rule of ['exactly_one', 'at_least_one'] as const) {
+      assert.throws(() => resolveRubricTree([group(0, rule)]), /at least one item/);
+    }
   });
 });
 
@@ -178,13 +158,8 @@ describe('buildRubricTree', () => {
 });
 
 describe('describeSelectionRule', () => {
-  it.each([
-    [null, null, null],
-    [1, 1, 'Select one'],
-    [null, 1, 'Select up to one'],
-    [2, null, 'Select at least 2'],
-    [1, 3, 'Select 1–3'],
-  ])('min %s, max %s', (minSelections, maxSelections, expected) => {
-    assert.equal(describeSelectionRule(minSelections, maxSelections), expected);
+  it('labels each rule, and nothing for groups without one', () => {
+    assert.isNull(describeSelectionRule(null));
+    assert.equal(describeSelectionRule('exactly_one'), 'Select one');
   });
 });

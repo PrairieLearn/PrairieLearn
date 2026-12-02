@@ -1,5 +1,6 @@
 import { run } from '@prairielearn/run';
 
+import type { EnumRubricItemSelectionRule } from '../lib/db-types.js';
 import { RUBRIC_MAX_DEPTH } from '../lib/rubric-tree.js';
 
 /**
@@ -12,8 +13,7 @@ export interface EditorTreeRow {
   rubric_item: {
     is_group: boolean;
     points: number | null;
-    min_selections: number | null;
-    max_selections: number | null;
+    selection_rule: EnumRubricItemSelectionRule | null;
   };
 }
 
@@ -140,8 +140,7 @@ export function isSortedByPoints(
  * subgroup comes with an item inside it, so it needs two more levels.
  */
 export function subgroupBlocker(rows: EditorTreeRow[], i: number): string | null {
-  const { min_selections, max_selections } = rows[i].rubric_item;
-  if (min_selections != null || max_selections != null) {
+  if (rows[i].rubric_item.selection_rule != null) {
     return 'Only groups set to "Any number" can contain subgroups.';
   }
   if (rows[i].depth + 2 >= RUBRIC_MAX_DEPTH) {
@@ -174,7 +173,7 @@ export function rubricPointRange(rows: EditorTreeRow[]): { max: number; min: num
         const points = row.rubric_item.points ?? 0;
         max += Math.max(points, 0);
         min += Math.min(points, 0);
-      } else if (row.rubric_item.min_selections == null && row.rubric_item.max_selections == null) {
+      } else if (row.rubric_item.selection_rule == null) {
         const inner = range(i + 1, rowEnd, depth + 1);
         max += inner.max;
         min += inner.min;
@@ -183,8 +182,9 @@ export function rubricPointRange(rows: EditorTreeRow[]): { max: number; min: num
           .slice(i + 1, rowEnd)
           .filter((child) => child.depth === depth + 1 && !child.rubric_item.is_group)
           .map((child) => child.rubric_item.points ?? 0);
-        const required = Math.min(row.rubric_item.min_selections ?? 0, points.length);
-        const allowed = Math.min(row.rubric_item.max_selections ?? points.length, points.length);
+        const rule = row.rubric_item.selection_rule;
+        const required = rule === 'up_to_one' ? 0 : Math.min(1, points.length);
+        const allowed = rule === 'at_least_one' ? points.length : Math.min(1, points.length);
         const pick = (sorted: number[], keep: (points: number) => boolean) =>
           sorted.reduce(
             (sum, value, index) =>
@@ -208,35 +208,27 @@ export function rubricPointRange(rows: EditorTreeRow[]): { max: number; min: num
 }
 
 /**
- * A problem with group `i` that the editor flags on its row, or null. Saving
- * is still allowed: graders see the same problem as an unmet rule.
+ * A problem with group `i` that the editor flags on its row, or null. An empty
+ * group that requires a selection could never be graded, so it blocks saving.
  */
 export function groupWarning(
   rows: EditorTreeRow[],
   i: number,
-): { label: string; body: string } | null {
-  const { is_group, min_selections, max_selections } = rows[i].rubric_item;
-  if (!is_group) return null;
-  const end = subtreeEnd(rows, i);
-  if (end === i + 1) {
-    return { label: 'Empty group', body: 'Add items to this group, or delete it.' };
-  }
-  if (min_selections != null && max_selections != null && min_selections > max_selections) {
+): { label: string; body: string; blocksSave: boolean } | null {
+  const { is_group, selection_rule } = rows[i].rubric_item;
+  if (!is_group || subtreeEnd(rows, i) > i + 1) return null;
+  if (selection_rule === 'exactly_one' || selection_rule === 'at_least_one') {
     return {
-      label: 'Invalid rule',
-      body: `The minimum (${min_selections}) is more than the maximum (${max_selections}).`,
+      label: 'Empty group',
+      body: 'This group requires a selection. Add an item to it, change its rule, or delete it before saving.',
+      blocksSave: true,
     };
   }
-  const itemCount = rows
-    .slice(i + 1, end)
-    .filter((row) => row.depth === rows[i].depth + 1 && !row.rubric_item.is_group).length;
-  if (min_selections != null && min_selections > itemCount) {
-    return {
-      label: 'Not enough items',
-      body: `The rule asks for at least ${min_selections} selected, but the group has ${itemCount} item${itemCount === 1 ? '' : 's'}.`,
-    };
-  }
-  return null;
+  return {
+    label: 'Empty group',
+    body: 'Add items to this group, or delete it.',
+    blocksSave: false,
+  };
 }
 
 /**
@@ -306,8 +298,7 @@ export function projectDrop<T extends EditorTreeRow>(
     if (!activeRow.rubric_item.is_group || depth === 0) return null;
     let parent = insertAt - 1;
     while (rest[parent].depth >= depth) parent--;
-    const { min_selections, max_selections } = rest[parent].rubric_item;
-    return min_selections == null && max_selections == null
+    return rest[parent].rubric_item.selection_rule == null
       ? null
       : 'Groups can only go inside a group set to "Any number".';
   };
