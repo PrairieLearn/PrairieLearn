@@ -2,12 +2,11 @@
 
 Each misconception is a boolean in the `sortingMisconceptions` shared-state
 object, which the Parsons question in this assessment reads to choose its
-distractors. Misuse of sort/sorted is detected from the code's syntax tree. If
-the OPENAI_API_KEY environment variable is set, a model also looks for the
-misconceptions that need the code's logic to be understood.
+distractors. The misconceptions are detected by a model, which requires the
+OPENAI_API_KEY environment variable to be set. Without it, nothing is recorded
+and the Parsons question shows all of its distractors.
 """
 
-import ast
 import base64
 import json
 import os
@@ -50,39 +49,6 @@ RESPONSE_SCHEMA = {
 }
 
 
-def detect_from_syntax_tree(code: str) -> set[str]:
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return set()
-
-    # Calls whose return value is thrown away, like a bare `lst.sort()` line.
-    discarded = {
-        id(node.value)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
-    }
-    found: set[str] = set()
-    sorts = False
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        name = node.func.id if isinstance(node.func, ast.Name) else None
-        method = node.func.attr if isinstance(node.func, ast.Attribute) else None
-        if name == "sorted" and id(node) not in discarded:
-            sorts = True
-        elif method == "sort":
-            if id(node) in discarded:
-                sorts = True
-            else:
-                found.add("sortReturnsNone")
-        elif name == "sort" or method == "sorted":
-            found.add("invalidSortCall")
-    if not sorts and not found:
-        found.add("missingSort")
-    return found
-
-
 def detect_with_model(code: str, api_key: str) -> set[str]:
     body = {
         "model": "gpt-4o",
@@ -122,13 +88,15 @@ def parse(data):
     if not code.strip():
         return
 
-    found = detect_from_syntax_tree(code)
+    found: set[str] = set()
     error = None
     api_key = os.environ.get("OPENAI_API_KEY")
-    if api_key:
+    if not api_key:
+        error = "OPENAI_API_KEY is not set"
+    else:
         # A failed model call shouldn't block the submission from being graded.
         try:
-            found |= detect_with_model(code, api_key)
+            found = detect_with_model(code, api_key)
         except Exception as e:
             error = f"{type(e).__name__}: {e}"
 

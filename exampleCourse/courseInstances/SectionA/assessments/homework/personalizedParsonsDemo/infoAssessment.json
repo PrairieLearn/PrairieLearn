@@ -17,5 +17,5 @@
       "questions": [{ "id": "demo/sharedState/personalizedParsons/parsons", "autoPoints": 5 }]
     }
   ],
-  "text": "<p>This assessment demonstrates using <strong>shared state</strong> to personalize a later question. Each submission to the Part 1 question is checked for common sorting misconceptions, and each one found is recorded as a boolean in a shared-state object. The Part 2 Parsons problem, which is locked until you move past Part 1, uses only the incorrect blocks that match your misconceptions. If none were found, it shows all of them.</p><p>Misuse of <code>sort</code>/<code>sorted</code> is detected from the code itself. Other misconceptions are detected by an AI model when the <code>OPENAI_API_KEY</code> environment variable is set.</p>"
+  "text": "<p>This assessment demonstrates using <strong>shared state</strong> to personalize a later question. Each submission to the Part 1 question is checked for common sorting misconceptions, and each one found is recorded as a boolean in a shared-state object. The Part 2 Parsons problem, which is locked until you move past Part 1, uses only the incorrect blocks that match your misconceptions. If none were found, it shows all of them.</p><p>Misconceptions are detected by an AI model, which requires the <code>OPENAI_API_KEY</code> environment variable to be set.</p>"
 }
