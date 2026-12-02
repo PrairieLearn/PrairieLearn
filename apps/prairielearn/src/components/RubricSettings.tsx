@@ -534,6 +534,11 @@ export function RubricSettings({
     if (!reportInputValidity()) {
       return;
     }
+    // Exported files don't record groups yet, so importing one would flatten the rubric.
+    if (rubricItems.some((it) => it.rubric_item.is_group)) {
+      setSettingsError("Rubrics with groups can't be exported yet.");
+      return;
+    }
     const rubricData: ExportedRubricData = {
       max_extra_points: maxExtraPoints ?? 0,
       min_points: minPoints ?? 0,
