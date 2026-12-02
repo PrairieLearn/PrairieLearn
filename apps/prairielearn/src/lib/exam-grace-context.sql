@@ -36,6 +36,30 @@ WHERE
     )
   );
 
+-- BLOCK select_auto_close_contexts
+SELECT
+  c.institution_id,
+  ci.course_id,
+  ci.id AS course_instance_id,
+  COALESCE($user_id::bigint, tu.user_id) AS user_id
+FROM
+  assessments a
+  JOIN course_instances ci ON ci.id = a.course_instance_id
+  JOIN courses c ON c.id = ci.course_id
+  LEFT JOIN teams t ON t.id = $group_id
+  AND t.deleted_at IS NULL
+  LEFT JOIN team_users tu ON tu.team_id = t.id
+WHERE
+  a.id = $assessment_id
+  AND a.type = 'Exam'
+  AND a.deleted_at IS NULL
+  AND ci.deleted_at IS NULL
+  AND c.deleted_at IS NULL
+  AND (
+    $user_id::bigint IS NOT NULL
+    OR tu.user_id IS NOT NULL
+  );
+
 -- BLOCK select_optional_reservation
 SELECT
   r.id,
