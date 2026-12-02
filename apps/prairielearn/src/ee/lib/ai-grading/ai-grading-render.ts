@@ -3,35 +3,7 @@ import { type Element, isTag, isText } from 'domhandler';
 
 import { formatHtmlWithPrettier } from '../../../lib/prettier.js';
 
-// https://mimesniff.spec.whatwg.org/#javascript-mime-type
-const JAVASCRIPT_MIME_TYPES = new Set([
-  'application/ecmascript',
-  'application/javascript',
-  'application/x-ecmascript',
-  'application/x-javascript',
-  'text/ecmascript',
-  'text/javascript',
-  'text/javascript1.0',
-  'text/javascript1.1',
-  'text/javascript1.2',
-  'text/javascript1.3',
-  'text/javascript1.4',
-  'text/javascript1.5',
-  'text/jscript',
-  'text/livescript',
-  'text/x-ecmascript',
-  'text/x-javascript',
-]);
-
-/** Checks script types without trying to infer what their JavaScript does. */
-export function hasExecutableScript($: cheerio.CheerioAPI): boolean {
-  return $('script')
-    .toArray()
-    .some((script) => {
-      const type = ($(script).attr('type') ?? '').trim().toLowerCase();
-      return type === '' || type === 'module' || JAVASCRIPT_MIME_TYPES.has(type);
-    });
-}
+export const AI_GRADING_CANVAS_SELECTOR = 'canvas, [data-ai-grading-render]';
 
 /**
  * These attributes are chosen to be preserved because they can influence the
@@ -132,14 +104,9 @@ export async function stripHtmlForAiGrading(
 
   $('[aria-hidden="true"]').remove();
   if (showCanvasPlaceholders) {
-    const hasDrawing = $('canvas').length > 0;
-    const hasScript = hasExecutableScript($);
     const placeholder =
-      'Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.';
-    $('canvas').replaceWith(placeholder);
-    if (!hasDrawing && hasScript) {
-      $.root().append('<p>JavaScript-generated drawings may not appear in this preview.</p>');
-    }
+      '[Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.]';
+    $(AI_GRADING_CANVAS_SELECTOR).replaceWith(placeholder);
   }
 
   // Remove elements that are guaranteed to be irrelevant to grading.
@@ -155,6 +122,7 @@ export async function stripHtmlForAiGrading(
 
     delete el.attribs.id;
     delete el.attribs.class;
+    delete el.attribs['data-ai-grading-render'];
     stripStyleAttribute($, el);
     stripBootstrapAttributes(el);
   });

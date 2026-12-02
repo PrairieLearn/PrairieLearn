@@ -12,35 +12,53 @@ describe('stripHtmlForAiGrading', () => {
 
     expect(preview('div')).toHaveLength(1);
     expect(preview('div').text().replace(/\s+/g, ' ').trim()).toBe(
-      'Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.',
+      '[Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.]',
     );
     expect(preview('canvas, script').length).toBe(0);
     expect(await stripHtmlForAiGrading(html)).toBe('');
   });
 
-  it('uses a cautious notice for a script-initialized widget container', async () => {
-    const html = '<div class="widget-root"></div><script>initialize()</script>';
+  it('shows a placeholder for a marked drawing before its canvas exists', async () => {
+    const html =
+      '<div data-ai-grading-render><div class="widget-root"></div></div><script>initialize()</script>';
     const preview = await stripHtmlForAiGrading(html, { showCanvasPlaceholders: true });
 
-    expect(preview).toBe('<p>JavaScript-generated drawings may not appear in this preview.</p>');
+    expect(preview).toBe(
+      '[Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.]',
+    );
     expect(await stripHtmlForAiGrading(html)).toBe('');
   });
 
   it.each(['', 'module', 'text/javascript'])(
-    'uses a cautious preview notice for script-only content with type %j',
+    'omits unsupported script-only content without promising a drawing for type %j',
     async (type) => {
       const html = `<p>Question text</p><script type="${type}">initialize()</script>`;
       const preview = cheerio.load(
         await stripHtmlForAiGrading(html, { showCanvasPlaceholders: true }),
       );
 
-      expect(preview('p').last().text()).toBe(
-        'JavaScript-generated drawings may not appear in this preview.',
-      );
+      expect(preview('p')).toHaveLength(1);
+      expect(preview('p').text()).toBe('Question text');
       expect(preview('script')).toHaveLength(0);
       expect(await stripHtmlForAiGrading(html)).toBe('<p>Question text</p>');
     },
   );
+
+  it('uses one placeholder for a marked drawing containing multiple canvases', async () => {
+    const html =
+      '<div data-ai-grading-render><canvas></canvas><div data-ai-grading-render><canvas></canvas></div></div>';
+    expect(await stripHtmlForAiGrading(html, { showCanvasPlaceholders: true })).toBe(
+      '[Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.]',
+    );
+  });
+
+  it('removes the rendering marker from captured drawings', async () => {
+    const result = await stripHtmlForAiGrading(
+      '<div data-ai-grading-render><img src="diagram.png"></div>',
+    );
+    expect(cheerio.load(result)('[data-ai-grading-render]')).toHaveLength(0);
+    expect(cheerio.load(result)('img')).toHaveLength(1);
+  });
 
   it('does not add preview notices for script data or hidden drawings', async () => {
     const preview = await stripHtmlForAiGrading(

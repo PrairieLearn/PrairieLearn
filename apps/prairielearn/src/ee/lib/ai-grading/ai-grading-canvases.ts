@@ -10,7 +10,7 @@ import { initializeQuestionRendering } from '../../../lib/client/question-render
 import { config } from '../../../lib/config.js';
 import type { PrintAssetScope } from '../../../lib/printing/print-asset-access.js';
 
-import { hasExecutableScript, stripHtmlForAiGrading } from './ai-grading-render.js';
+import { AI_GRADING_CANVAS_SELECTOR, stripHtmlForAiGrading } from './ai-grading-render.js';
 import { renderForAiGrading } from './ai-grading-renderer.js';
 
 /** Prepare a single panel in isolation so authored IDs and scripts retain their original meaning. */
@@ -26,8 +26,8 @@ export async function prepareCanvasHtmlForAiGrading({
   assetScope: Omit<Extract<PrintAssetScope, { purpose: 'ai_grading' }>, 'purpose'>;
 }): Promise<string> {
   const panel = cheerio.load(panelHtml, null, false);
-  // Shared dependencies alone don't imply that this particular panel needs a browser.
-  if (panel('canvas').length === 0 && !hasExecutableScript(panel)) {
+  // Drawing elements mark their containers before JavaScript creates their canvases.
+  if (panel(AI_GRADING_CANVAS_SELECTOR).length === 0) {
     return await stripHtmlForAiGrading(panelHtml);
   }
   const documentHtml = html`

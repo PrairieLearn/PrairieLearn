@@ -47,12 +47,14 @@ const scope = {
   userId: '1',
 };
 
-test('skips browser rendering for static panels and script data despite shared dependencies', async ({
+test('skips browser rendering for panels without canvases or marked drawings', async ({
   baseURL,
 }) => {
   for (const panelHtml of [
     '<p>Reference answer</p>',
     '<p>Reference answer</p><div class="widget-root"></div>',
+    '<p>Reference answer</p><script>throw new Error("Panel scripts alone should not run")</script>',
+    '<p>Reference answer</p><script type="module">document.body.append(document.createElement("canvas"));</script>',
     '<p>Reference answer</p><!-- <canvas></canvas><script>draw()</script> -->',
     `<p>Reference answer</p>
       <script type="application/json">{"markup":"<canvas></canvas>"}</script>
@@ -71,7 +73,7 @@ test('skips browser rendering for static panels and script data despite shared d
   }
 });
 
-test('renders a script-only panel and loads its header dependencies', async ({ baseURL }) => {
+test('renders a marked drawing and loads its header dependencies', async ({ baseURL }) => {
   const result = await prepareCanvasHtmlForAiGrading({
     urlPrefix: `${baseURL}/pl/course_instance/1/instructor`,
     assetScope: scope,
@@ -86,7 +88,8 @@ test('renders a script-only panel and loads its header dependencies', async ({ b
         return canvas;
       };
     </script>`,
-    panelHtml: '<script type="module">document.body.append(window.createDiagram());</script>',
+    panelHtml:
+      '<div data-ai-grading-render></div><script type="module">document.querySelector("[data-ai-grading-render]").append(window.createDiagram());</script>',
   });
   const $ = cheerio.load(result);
   expect($('img')).toHaveLength(1);
@@ -260,7 +263,7 @@ for (const scenario of [
 ]) {
   test(`preserves opacity from ${scenario.name} in the captured PNG`, async ({ baseURL, page }) => {
     const panelHtml = `
-      <div id="drawing" style="position: relative; width: 20px; height: 20px; opacity: ${scenario.wrapperOpacity}"></div>
+      <div id="drawing" data-ai-grading-render style="position: relative; width: 20px; height: 20px; opacity: ${scenario.wrapperOpacity}"></div>
       <script>
         const drawing = document.getElementById('drawing');
         for (let i = 0; i < ${scenario.count}; i++) {
@@ -424,7 +427,7 @@ test('preserves explicitly typeset equations, including math inside pl-xss-safe'
     urlPrefix: `${baseURL}/pl/course_instance/1/instructor`,
     assetScope: scope,
     extraHeadersHtml: `<script src="${nodeModulesAssetPath('dompurify/dist/purify.min.js')}"></script>`,
-    panelHtml: `${safeHtml}<p id="display-math">\\[y=mx+b\\]</p>
+    panelHtml: `<div data-ai-grading-render>${safeHtml}<p id="display-math">\\[y=mx+b\\]</p></div>
       <script>
         PrairieLearnAssessmentPrinting.waitUntil(MathJax.startup.promise.then(() =>
           MathJax.typesetPromise([document.getElementById('display-math')])
@@ -445,7 +448,7 @@ test('preserves external image sources when unrelated scripts execute', async ({
     urlPrefix: `${baseURL}/pl/course_instance/1/instructor`,
     assetScope: scope,
     extraHeadersHtml: '',
-    panelHtml: `<p>Diagram</p><img src="${src}" alt="External diagram"><script>window.example = true;</script>`,
+    panelHtml: `<div data-ai-grading-render><p>Diagram</p><img src="${src}" alt="External diagram"></div><script>window.example = true;</script>`,
   });
   const $ = cheerio.load(result);
   expect($('img').attr('src')).toBe(src);
@@ -473,7 +476,7 @@ test('rejects readiness failures and oversized canvases before grading', async (
     prepareCanvasHtmlForAiGrading({
       ...context,
       panelHtml:
-        '<script>PrairieLearnAssessmentPrinting.waitUntil(Promise.reject(new Error("Drawing failed")))</script>',
+        '<canvas></canvas><script>PrairieLearnAssessmentPrinting.waitUntil(Promise.reject(new Error("Drawing failed")))</script>',
     }),
   ).rejects.toThrow('Drawing failed');
   await expect(

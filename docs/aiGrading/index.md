@@ -46,15 +46,15 @@ For example, an SVG file can be included with:
 <pl-figure file-name="diagram.svg"></pl-figure>
 ```
 
-Canvas drawings in the question and instructor reference answer, including `pl-drawing`, are rendered in a browser and included as PNG images. Question scripts and their declared dependencies run before the canvases are captured. Each panel is rendered separately, so its scripts should initialize drawings within that panel.
+Canvas drawings in the question and instructor reference answer, including `pl-drawing` and `pl-excalidraw`, are rendered in a browser and included as PNG images. Question scripts and their declared dependencies run before the canvases are captured. Each panel is rendered separately, so its scripts should initialize drawings within that panel.
 
 Canvas layers with the same displayed bounds and positioning container can be combined into one PNG. A loaded PrairieLearn or inline image aligned with a canvas can also be included in the combined image, for example when a canvas draws highlights over a base image.
 
-A panel uses browser rendering when its rendered HTML contains a `<canvas>` or an executable JavaScript `<script>`, including module scripts. Executable panel scripts trigger rendering conservatively, without inspecting their code to predict whether they create a drawing. Dependency headers alone, JSON data scripts, and import maps do not trigger rendering, so a plain reference answer does not launch a browser just because its question has drawing dependencies. Once a panel needs rendering, all of its declared dependencies are loaded. If a dependency script creates the entire drawing, include a canvas or an initialization script in the panel itself to trigger rendering.
+A panel uses browser rendering when its rendered HTML contains a `<canvas>` or a drawing container marked by a built-in element. `pl-drawing` and `pl-excalidraw` emit a `data-ai-grading-render` attribute on their drawing containers, allowing detection before JavaScript creates a canvas. Scripts and dependency headers alone do not trigger rendering. Custom drawings must include a `<canvas>` in the question HTML; canvases created entirely by arbitrary scripts are not supported. Once a panel needs rendering, all of its declared dependencies are loaded.
 
-The AI grading preview does not run question scripts. It shows a drawing placeholder for each canvas. When a panel has executable scripts but no recognized drawing, it instead notes that JavaScript-generated drawings may not appear in the preview. These preview notices are not included in the actual grading prompt.
+The AI grading preview does not run question scripts. It shows a placeholder for each marked drawing container or standalone canvas, including built-in drawings whose canvases are created later. These placeholders are not included in the actual grading prompt.
 
-Scripts may create canvases dynamically, including by appending them to `document.body`. Mathematical expressions explicitly typeset by question elements are restored to TeX before preparing the grading prompt. External `<img>` sources continue through the existing image loader; they do not need to load in the rendering browser. Images used by scripts to draw onto a canvas must still be served through PrairieLearn.
+Mathematical expressions explicitly typeset by question elements are restored to TeX before preparing the grading prompt. External `<img>` sources continue through the existing image loader; they do not need to load in the rendering browser. Images used by scripts to draw onto a canvas must still be served through PrairieLearn.
 
 For asynchronous drawing code, register a promise before initialization finishes:
 
@@ -66,7 +66,7 @@ For asynchronous drawing code, register a promise before initialization finishes
 </script>
 ```
 
-The promise should resolve after the final drawing operation. `pl-drawing` registers its initialization and mathematical labels automatically. Scripts that create canvases dynamically are supported as well. Animations should provide a completed frame through the readiness promise; arbitrary timers are not automatically awaited.
+The promise should resolve after the final drawing operation. `pl-drawing` registers its initialization and mathematical labels automatically. Animations should provide a completed frame through the readiness promise; arbitrary timers are not automatically awaited.
 
 Canvas rendering reuses the printing implementation and credentials, with a separate browser and queue for AI grading. Configure `printingCloudflareAccountId`, `printingCloudflareApiToken`, and `serverCanonicalHost` for Cloudflare Browser Run, or install the matching Playwright Chromium build for local development. Each app process runs at most one grading render at a time, with up to 100 requests waiting for at most five minutes. The 45-second rendering deadline starts after admission. Cloudflare browser connection throttling and temporary unavailability are retried up to three times with backoff, within that deadline. Separate browsers isolate rendering slots and browser failures; they still share Cloudflare account limits across all app processes.
 
