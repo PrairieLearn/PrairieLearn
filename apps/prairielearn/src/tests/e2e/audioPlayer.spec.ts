@@ -1,9 +1,24 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
+import { ensureUncheckedEnrollment } from '../../models/enrollment.js';
 import { syncCourse } from '../helperCourse.js';
+import { getOrCreateUser } from '../utils/auth.js';
 
-import { expect, test } from './fixtures.js';
+import { createTest, expect } from './fixtures.js';
+
+const STUDENT = {
+  uid: 'audio-player-e2e@example.com',
+  name: 'Audio Player E2E Student',
+  uin: 'E2E-AUDIO-PLAYER',
+};
+const test = createTest({
+  authUid: STUDENT.uid,
+  authName: STUDENT.name,
+  authUin: STUDENT.uin,
+  authEmail: STUDENT.uid,
+});
 
 function createAudio(duration: number) {
   const audio = Buffer.alloc(44 + 32000 * duration);
@@ -46,6 +61,17 @@ test('restores a used play from the submission without browser storage', async (
         </pl-question-panel>`,
     );
     await syncCourse(testCoursePath);
+
+    // A distinct student avoids reusing variants created before the audio element was added.
+    const student = await getOrCreateUser(STUDENT);
+    await ensureUncheckedEnrollment({
+      userId: student.id,
+      courseInstance,
+      authzData: dangerousFullSystemAuthz(),
+      requiredRole: ['System'],
+      actionDetail: 'implicit_joined',
+    });
+
     await page.goto(`/pl/course_instance/${courseInstance.id}/assessments`);
     await page.getByRole('link', { name: 'Homework for automatic test suite' }).click();
     await page.getByRole('link', { name: 'Add two numbers' }).click();
