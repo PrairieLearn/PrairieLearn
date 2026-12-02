@@ -1,6 +1,6 @@
 {{! htmlmustache-disable pl-prefer-pl-inputs }}
 <div
-  class="pl-audio-player"
+  class="pl-audio-player mx-auto mb-3 text-start w-100"
   id="pl-audio-player-{{dom_id}}"
   data-pl-audio-player-config="{{config_json}}"
 >
@@ -14,7 +14,10 @@
     value="{{plays_used}}"
     data-skip-unload-check="true"
   />
-  <div class="pl-audio-player-placeholder rounded-pill text-muted" role="status">
+  <div
+    class="pl-audio-player-placeholder d-flex align-items-center gap-2 bg-body-tertiary border rounded-pill py-2 text-muted"
+    role="status"
+  >
     <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
     <span>Loading audio player...</span>
   </div>
@@ -32,16 +35,16 @@
     Your browser cannot play this audio file.
   </audio>
   <div
-    class="pl-audio-player-controls rounded-pill"
+    class="pl-audio-player-controls d-flex align-items-center gap-2 bg-body-tertiary border rounded-pill py-2"
     role="group"
     {{#label}}aria-labelledby="pl-audio-player-label-{{dom_id}}"{{/label}}
     {{^label}}aria-label="Audio playback controls"{{/label}}
     hidden
   >
-    <span class="pl-audio-player-main-controls">
-      <span class="pl-audio-player-transport-controls">
+    <span class="pl-audio-player-main-controls d-flex align-items-center gap-2 flex-grow-1">
+      <span class="d-flex align-items-center gap-1 flex-shrink-0">
         <button
-          class="pl-audio-player-skip pl-audio-player-skip-backward btn btn-sm rounded-circle"
+          class="pl-audio-player-skip pl-audio-player-skip-backward btn btn-sm d-inline-flex align-items-center justify-content-center border-0 rounded-circle"
           type="button"
           aria-label="Back 5 seconds"
           hidden
@@ -58,12 +61,12 @@
           </svg>
         </button>
         <span
-          class="pl-audio-player-control-lock pl-audio-player-play-lock"
+          class="pl-audio-player-control-lock pl-audio-player-play-lock d-inline-flex position-relative"
           role="group"
           tabindex="-1"
         >
           <button
-            class="pl-audio-player-play btn btn-outline-secondary btn-sm rounded-pill"
+            class="pl-audio-player-play btn btn-outline-secondary btn-sm d-inline-flex align-items-center justify-content-center rounded-pill"
             type="button"
             aria-label="Play"
             aria-describedby="pl-audio-player-status-{{dom_id}}"
@@ -96,13 +99,13 @@
             </svg>
           </button>
           <span
-            class="pl-audio-player-tooltip pl-audio-player-play-tooltip bg-dark text-white rounded px-2 py-1 small shadow-sm"
+            class="pl-audio-player-tooltip pl-audio-player-play-tooltip position-absolute start-0 pe-none text-wrap z-1 bg-dark text-white rounded px-2 py-1 small shadow-sm"
             id="pl-audio-player-play-tooltip-{{dom_id}}"
             role="tooltip"
           ></span>
         </span>
         <button
-          class="pl-audio-player-skip pl-audio-player-skip-forward btn btn-sm rounded-circle"
+          class="pl-audio-player-skip pl-audio-player-skip-forward btn btn-sm d-inline-flex align-items-center justify-content-center border-0 rounded-circle"
           type="button"
           aria-label="Forward 5 seconds"
           hidden
@@ -119,14 +122,16 @@
           </svg>
         </button>
       </span>
-      <span class="pl-audio-player-time" aria-live="off">0:00 / 0:00</span>
+      <span class="pl-audio-player-time flex-shrink-0 text-nowrap" aria-live="off">
+        0:00 / 0:00
+      </span>
       <span
-        class="pl-audio-player-control-lock pl-audio-player-seek-lock"
+        class="pl-audio-player-control-lock pl-audio-player-seek-lock d-inline-flex position-relative"
         role="group"
         tabindex="-1"
       >
         <input
-          class="pl-audio-player-seek"
+          class="pl-audio-player-seek m-0 w-100"
           type="range"
           min="0"
           max="0"
@@ -134,7 +139,10 @@
           value="0"
           aria-label="Seek"
         />
-        <span class="pl-audio-player-test-sound-progress" aria-hidden="true">
+        <span
+          class="pl-audio-player-test-sound-progress d-flex align-items-center justify-content-center position-absolute pe-none"
+          aria-hidden="true"
+        >
           <svg
             class="pl-audio-player-icon pl-audio-player-icon-test-sound"
             viewBox="0 0 16 16"
@@ -144,22 +152,26 @@
             <path d="M4 5.7a4.3 4.3 0 1 1 8.6 0c0 4-4 4-4 6.6a2.3 2.3 0 0 1-4.6 0"></path>
             <path d="M10.3 5.7a2 2 0 1 0-4 0v.7a1.3 1.3 0 0 0 1.3 1.3H8"></path>
           </svg>
-          <span class="pl-audio-player-test-sound-dot"></span>
-          <span class="pl-audio-player-test-sound-dot"></span>
-          <span class="pl-audio-player-test-sound-dot"></span>
+          <span class="pl-audio-player-test-sound-dot rounded-circle flex-shrink-0"></span>
+          <span class="pl-audio-player-test-sound-dot rounded-circle flex-shrink-0"></span>
+          <span class="pl-audio-player-test-sound-dot rounded-circle flex-shrink-0"></span>
         </span>
         <span
-          class="pl-audio-player-tooltip pl-audio-player-seek-tooltip bg-dark text-white rounded px-2 py-1 small shadow-sm"
+          class="pl-audio-player-tooltip pl-audio-player-seek-tooltip position-absolute start-50 translate-middle-x pe-none text-wrap z-1 bg-dark text-white rounded px-2 py-1 small shadow-sm"
           id="pl-audio-player-seek-tooltip-{{dom_id}}"
           role="tooltip"
         ></span>
       </span>
     </span>
-    <span class="pl-audio-player-audio-buttons" role="group" aria-label="Audio controls">
+    <span
+      class="pl-audio-player-audio-buttons d-inline-flex align-items-center gap-2"
+      role="group"
+      aria-label="Audio controls"
+    >
       {{#limited_playback}}
-        <span class="pl-audio-player-test-sound-control">
+        <span class="pl-audio-player-test-sound-control d-inline-flex position-relative">
           <button
-            class="pl-audio-player-test-sound btn btn-outline-secondary btn-sm"
+            class="pl-audio-player-test-sound btn btn-outline-secondary btn-sm d-inline-flex align-items-center justify-content-center"
             type="button"
             aria-label="Play test sound"
             aria-describedby="pl-audio-player-test-sound-tooltip-{{dom_id}}"
@@ -175,7 +187,7 @@
             </svg>
           </button>
           <span
-            class="pl-audio-player-tooltip pl-audio-player-test-sound-tooltip bg-dark text-white rounded px-2 py-1 small shadow-sm"
+            class="pl-audio-player-tooltip pl-audio-player-test-sound-tooltip position-absolute start-50 translate-middle-x pe-none text-wrap z-1 bg-dark text-white rounded px-2 py-1 small shadow-sm"
             id="pl-audio-player-test-sound-tooltip-{{dom_id}}"
             role="tooltip"
           >
@@ -183,9 +195,11 @@
           </span>
         </span>
       {{/limited_playback}}
-      <span class="pl-audio-player-mute-control rounded-pill">
+      <span
+        class="pl-audio-player-mute-control d-inline-flex align-items-center position-relative rounded-pill pe-1"
+      >
         <button
-          class="pl-audio-player-mute btn btn-sm border-0 rounded-start-pill rounded-end-0"
+          class="pl-audio-player-mute btn btn-sm d-inline-flex align-items-center justify-content-center flex-shrink-0 border-0 rounded-start-pill rounded-end-0 p-1"
           type="button"
           aria-label="Mute"
           data-icon="volume"
@@ -212,7 +226,7 @@
           </svg>
         </button>
         <input
-          class="pl-audio-player-volume"
+          class="pl-audio-player-volume m-0 bg-transparent"
           type="range"
           min="0"
           max="1"
