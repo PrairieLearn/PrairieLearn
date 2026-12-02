@@ -614,8 +614,9 @@ function Chat({
   );
   const unreadSteers = sentSteers.filter(({ id }) => !readSteerIds.has(steerTag(id)));
   // The agent never gets a message the turn ended before it read, so it goes back to the composer.
-  // Chat history is complete only once the turn's response has ended.
-  if (sentSteers.length > 0 && lifecycle && !canStop && !responseActive) {
+  // Chat history is complete only once the turn's response has ended, and after a reconnect only
+  // once the server has sent it again.
+  if (sentSteers.length > 0 && lifecycle && historyReady && !canStop && !responseActive) {
     setSentSteers([]);
     if (unreadSteers.length > 0) {
       setDraft((current) =>
@@ -630,7 +631,7 @@ function Chat({
   const canSend = connected && readyToSend && !responseActive && !sending;
   // Files reach the agent when a turn starts, so a message with files waits for the next one.
   const waitingToSendFiles = canStop && !pendingReview && drafts.attachments.length > 0;
-  // Before Codex accepts the turn there is nothing to add a message to.
+  // A sandbox that is starting has no turn to add a message to yet.
   const canSteer =
     connected &&
     lifecycle?.status === 'waiting_for_agent' &&
