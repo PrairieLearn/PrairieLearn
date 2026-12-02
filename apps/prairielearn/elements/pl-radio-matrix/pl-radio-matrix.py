@@ -79,7 +79,7 @@ PRESET_OPTIONS_DEFAULT_MAP = {
         {"index": 6, "name": "Very Likely", "html": "Very Likely"}
     ],
     "quality":[
-        {"index": 0, "name": "Poor", "html": "Very Poor"},
+        {"index": 0, "name": "Poor", "html": "Poor"},
         {"index": 1, "name": "Inadequate", "html": "Inadequate"},
         {"index": 2, "name": "Below Average", "html": "Below Average"},
         {"index": 3, "name": "Average", "html": "Average"},
@@ -416,10 +416,22 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
         if min_response_per_option * len(options) > len(statements):
             radio_solvability_error += "The question is not solvable since the minimum option required is too high. "
         if builtin_grading:
-            correct_counts = Counter(statement["match"] for statement in display_statements)
-            min_answer_count = min(correct_counts.values())
-            if min_answer_count < min_response_per_option:
-                radio_solvability_error += "The question is not solvable since the minimum correct options are lower than the minimum options required. "
+            if len(distractors) > 0 and min_response_per_option != 0:
+                radio_solvability_error += "The question is not solvable since distractors should not be selected. "
+            correct_ans_option_count = {}
+            if nota:
+                correct_ans_option_count["nota"] = 0
+            for opt in display_options:
+                correct_ans_option_count[opt["key"]] = 0
+            for stmt in display_statements:
+                if stmt["match"] in correct_ans_option_count:
+                    correct_ans_option_count[stmt["match"]] += 1
+                elif nota and stmt["match"] not in correct_ans_option_count:
+                    correct_ans_option_count["nota"] += 1
+            min_selected_option = min(correct_ans_option_count.values())
+            if min_selected_option < min_response_per_option:
+                radio_solvability_error += "The question is not solvable since some options have correct count below the minumum needed. "
+
 
     if max_response_per_option is not None:
         if max_response_per_option < 1:
@@ -427,12 +439,11 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
         if max_response_per_option * len(options) < len(statements) and not allow_blank:
             radio_solvability_error += "The question is not solvable since the maximum options required is too low. "
         if builtin_grading:
-            correct_counts = Counter(statement["match"] for statement in display_statements)
+            correct_counts = Counter(correct_matches)
             max_answer_count = max(correct_counts.values())
             if max_answer_count > max_response_per_option:
                 radio_solvability_error += "The question is not solvable since the maximum correct options are higher than the maximum options required. "
-
-
+           
     
     if radio_solvability_error != "":
         raise ValueError(radio_solvability_error)
