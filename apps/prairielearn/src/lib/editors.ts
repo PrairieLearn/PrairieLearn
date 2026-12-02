@@ -665,7 +665,7 @@ export class AssessmentCopyEditor extends Editor {
     this.uuid = crypto.randomUUID();
   }
 
-  async write() {
+  async write(): Promise<WriteResult> {
     assert(this.course_instance.short_name, 'course_instance.short_name is required');
     assert(this.assessment.short_name, 'assessment.short_name is required');
 
@@ -754,8 +754,9 @@ export class AssessmentCopyEditor extends Editor {
       pathsToAdd: [assessmentPath],
       commitMessage: `${this.course_instance.short_name}: copy assessment ${this.assessment.short_name} to ${shortName}`,
       assessmentLifecycle: {
+        kind: 'copy',
         courseInstanceId: this.course_instance.id,
-        shortName,
+        assessmentShortName: shortName,
         uuid: this.uuid,
       },
     };
@@ -823,7 +824,7 @@ export class AssessmentRenameEditor extends Editor {
     this.assessment = assessment;
   }
 
-  async write() {
+  async write(): Promise<WriteResult | null> {
     assert(this.course_instance.short_name, 'course_instance.short_name is required');
     assert(this.assessment.short_name, 'assessment.short_name is required');
 
@@ -865,6 +866,7 @@ export class AssessmentRenameEditor extends Editor {
       commitMessage: `${this.course_instance.short_name}: rename assessment ${this.assessment.short_name} to ${this.short_name_new}`,
       assessmentLifecycle: this.assessment.uuid
         ? {
+            kind: 'rename',
             courseInstanceId: this.course_instance.id,
             assessmentShortName: this.short_name_new,
             uuid: this.assessment.uuid,
@@ -912,7 +914,7 @@ export class AssessmentAddEditor extends Editor {
     this.module = params.module;
   }
 
-  async write() {
+  async write(): Promise<WriteResult> {
     assert(this.course_instance.short_name, 'course_instance.short_name is required');
 
     debug('AssessmentAddEditor: write()');
@@ -993,8 +995,9 @@ export class AssessmentAddEditor extends Editor {
       pathsToAdd: [assessmentPath],
       commitMessage: `${this.course_instance.short_name}: add assessment ${shortName}`,
       assessmentLifecycle: {
+        kind: 'create',
         courseInstanceId: this.course_instance.id,
-        shortName,
+        assessmentShortName: shortName,
         uuid: this.uuid,
       },
     };
