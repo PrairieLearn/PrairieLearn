@@ -32,14 +32,14 @@ import type { StaffAssessmentQuestion } from '../lib/client/safe-db-types.js';
 import { isSideNavExpanded, setSideNavExpandedTemporarily } from '../lib/client/side-nav.js';
 import { useStickyTableHead } from '../lib/client/sticky-table-head.js';
 import { verticalBoundaryCollision } from '../lib/client/vertical-boundary-collision.js';
-import type { RubricItem } from '../lib/db-types.js';
+import { EnumRubricItemSelectionRuleSchema, type RubricItem } from '../lib/db-types.js';
 import type { RenderedRubricItem, RubricData } from '../lib/manualGrading.types.js';
 import {
   assignKeyBindings,
   customKeyBindingErrors,
   normalizeKeyBinding,
 } from '../lib/rubric-key-bindings.js';
-import { describeSelectionRule } from '../pages/instructorAssessmentManualGrading/instanceQuestion/utils/rubricTree.js';
+import { RUBRIC_MAX_DEPTH } from '../lib/rubric-tree.js';
 
 import {
   type EditorTreeRow,
@@ -84,10 +84,14 @@ const ExportedRubricItemSchema = z.object({
   grader_note: z.string(),
   always_show_to_students: z.boolean(),
   // Optional so that rubrics exported before groups existed can still be imported.
-  depth: z.number().int().nonnegative().optional(),
+  depth: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(RUBRIC_MAX_DEPTH - 1)
+    .optional(),
   is_group: z.boolean().optional(),
-  min_selections: z.number().int().nullable().optional(),
-  max_selections: z.number().int().nullable().optional(),
+  selection_rule: EnumRubricItemSelectionRuleSchema.nullable().optional(),
   /** Only custom keys are exported. */
   key_binding: z.string().nullable().optional(),
 });
@@ -115,8 +119,7 @@ function rubricItemEquals(a: RubricItemData['rubric_item'], b: RubricItemData['r
     (a.grader_note ?? '') === (b.grader_note ?? '') &&
     a.always_show_to_students === b.always_show_to_students &&
     a.is_group === b.is_group &&
-    a.min_selections === b.min_selections &&
-    a.max_selections === b.max_selections &&
+    a.selection_rule === b.selection_rule &&
     a.key_binding === b.key_binding
   );
 }
@@ -153,8 +156,7 @@ function newRubricRow(depth: number, isGroup: boolean): RubricItemData {
       key_binding_is_custom: false,
       points: isGroup ? 0 : 1,
       is_group: isGroup,
-      min_selections: null,
-      max_selections: null,
+      selection_rule: null,
     },
     depth,
     // Use a stable ID for the new row so that it can be used as a key in
@@ -574,8 +576,7 @@ export function RubricSettings({
         always_show_to_students: it.rubric_item.always_show_to_students,
         depth: it.depth,
         is_group: it.rubric_item.is_group,
-        min_selections: it.rubric_item.min_selections,
-        max_selections: it.rubric_item.max_selections,
+        selection_rule: it.rubric_item.selection_rule,
         key_binding: it.rubric_item.key_binding,
       })),
     };
@@ -667,8 +668,7 @@ export function RubricSettings({
           key_binding_is_custom: false,
           points: roundPoints(rubricItem.points * scaleFactor),
           is_group: rubricItem.is_group ?? false,
-          min_selections: rubricItem.min_selections ?? null,
-          max_selections: rubricItem.max_selections ?? null,
+          selection_rule: rubricItem.selection_rule ?? null,
         },
         depth: rubricItem.depth ?? 0,
         unique_key: `imported-row-${crypto.randomUUID()}`,
@@ -713,6 +713,12 @@ export function RubricSettings({
 
   const submitSettings = async (use_rubric: boolean) => {
     if (use_rubric && !reportInputValidity()) return;
+    if (use_rubric && rubricItems.some((_, idx) => groupWarning(rubricItems, idx)?.blocksSave)) {
+      setSettingsError(
+        'A group that requires a selection is empty. Add an item to it, change its rule, or delete it.',
+      );
+      return;
+    }
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {
@@ -736,8 +742,7 @@ export function RubricSettings({
           always_show_to_students: it.rubric_item.always_show_to_students,
           depth: it.depth,
           is_group: it.rubric_item.is_group,
-          min_selections: it.rubric_item.min_selections,
-          max_selections: it.rubric_item.max_selections,
+          selection_rule: it.rubric_item.selection_rule,
           key_binding: it.rubric_item.key_binding,
         })),
         tag_for_manual_grading: tagForGrading,
@@ -2107,7 +2112,7 @@ function buildDisplayRows(
         kind: 'add',
         groupIdx,
         depth: rows[groupIdx].depth + 1,
-        rubric_item: { is_group: false, points: null, min_selections: null, max_selections: null },
+        rubric_item: { is_group: false, points: null, selection_rule: null },
       });
     }
   };
@@ -2298,16 +2303,13 @@ function DeleteGroupModal({
   );
 }
 
-type SelectionRulePreset = 'none' | 'up-to-one' | 'exactly-one' | 'at-least-one';
-
-const SELECTION_RULE_PRESETS: Record<
-  SelectionRulePreset,
-  { label: string; min_selections: number | null; max_selections: number | null }
+const SELECTION_RULE_LABELS: Record<
+  NonNullable<RubricItemData['rubric_item']['selection_rule']>,
+  string
 > = {
-  none: { label: 'Any number', min_selections: null, max_selections: null },
-  'up-to-one': { label: 'Up to one', min_selections: null, max_selections: 1 },
-  'exactly-one': { label: 'Exactly one', min_selections: 1, max_selections: 1 },
-  'at-least-one': { label: 'At least one', min_selections: 1, max_selections: null },
+  up_to_one: 'Up to one',
+  exactly_one: 'Exactly one',
+  at_least_one: 'At least one',
 };
 
 function SelectionRuleInput({
@@ -2321,47 +2323,27 @@ function SelectionRuleInput({
   disabledReason: string | null;
   updateRubricItem: (patch: Partial<RubricItemData['rubric_item']>) => void;
 }) {
-  const { min_selections, max_selections } = item.rubric_item;
-  const matchingPreset = (
-    Object.entries(SELECTION_RULE_PRESETS) as [
-      SelectionRulePreset,
-      (typeof SELECTION_RULE_PRESETS)[SelectionRulePreset],
-    ][]
-  ).find(
-    ([, preset]) =>
-      preset.min_selections === min_selections && preset.max_selections === max_selections,
-  )?.[0];
-
   return (
     <div style={{ minWidth: '9rem' }} title={disabledReason ?? undefined}>
       <select
         className="form-select form-select-sm"
         aria-label="Items that can be selected"
-        value={matchingPreset ?? 'other'}
+        value={item.rubric_item.selection_rule ?? ''}
         disabled={disabled}
         onChange={(e) => {
-          const selected = e.currentTarget.value;
-          if (selected in SELECTION_RULE_PRESETS) {
-            const { min_selections, max_selections } =
-              SELECTION_RULE_PRESETS[selected as SelectionRulePreset];
-            updateRubricItem({ min_selections, max_selections });
-          }
+          updateRubricItem({
+            selection_rule: EnumRubricItemSelectionRuleSchema.nullable().parse(
+              e.currentTarget.value || null,
+            ),
+          });
         }}
       >
-        {Object.entries(SELECTION_RULE_PRESETS).map(([key, preset]) => (
-          <option key={key} value={key}>
-            {preset.label}
+        <option value="">Any number</option>
+        {Object.entries(SELECTION_RULE_LABELS).map(([rule, label]) => (
+          <option key={rule} value={rule}>
+            {label}
           </option>
         ))}
-        {/* Rubrics saved or imported with another rule keep it until it's changed. */}
-        {matchingPreset == null && (
-          <option value="other">
-            {describeSelectionRule({
-              minSelections: min_selections,
-              maxSelections: max_selections,
-            })}
-          </option>
-        )}
       </select>
     </div>
   );

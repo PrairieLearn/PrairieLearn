@@ -496,6 +496,12 @@ router.post(
             adjust_points: body.score_manual_adjust_points || null,
           }
         : undefined;
+      if (manual_rubric_data) {
+        await manualGrading.validateRubricSelections(
+          manual_rubric_data.rubric_id,
+          body.rubric_item_selected_manual,
+        );
+      }
       const { modified_at_conflict, grading_job_id } =
         await manualGrading.updateInstanceQuestionScore({
           assessment: res.locals.assessment,
@@ -627,6 +633,12 @@ router.post(
             adjust_points: body.score_manual_adjust_points || null,
           }
         : undefined;
+      if (manual_rubric_data) {
+        await manualGrading.validateRubricSelections(
+          manual_rubric_data.rubric_id,
+          body.rubric_item_selected_manual,
+        );
+      }
 
       for (const instanceQuestion of instanceQuestionsInGroup) {
         const { modified_at_conflict } = await manualGrading.updateInstanceQuestionScore({

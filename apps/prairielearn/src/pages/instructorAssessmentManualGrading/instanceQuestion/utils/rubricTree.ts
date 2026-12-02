@@ -2,6 +2,8 @@ import type { GradingPanelRubricData } from '../components/InstanceQuestionGradi
 
 export type GradingPanelRubricItem = GradingPanelRubricData['items'][number];
 
+type SelectionRule = NonNullable<GradingPanelRubricItem['selectionRule']>;
+
 export interface RubricTreeNode {
   item: GradingPanelRubricItem;
   children: RubricTreeNode[];
@@ -28,43 +30,37 @@ export function leafItems(node: RubricTreeNode): GradingPanelRubricItem[] {
   return node.children.flatMap(leafItems);
 }
 
-/**
- * Describes a group's selection rule, e.g. "Select one" or "Select at least 2".
- * Returns null for groups without a rule.
- */
-export function describeSelectionRule({
-  minSelections,
-  maxSelections,
-}: {
-  minSelections: number | null;
-  maxSelections: number | null;
-}): string | null {
-  const min = minSelections ?? 0;
-  const count = (n: number) => (n === 1 ? 'one' : `${n}`);
-  if (maxSelections == null) return min > 0 ? `Select at least ${count(min)}` : null;
-  if (min === maxSelections) return `Select ${count(min)}`;
-  if (min === 0) return `Select up to ${count(maxSelections)}`;
-  return `Select ${min}–${maxSelections}`;
+const SELECTION_RULE_LABELS: Record<SelectionRule, string> = {
+  up_to_one: 'Select up to one',
+  exactly_one: 'Select one',
+  at_least_one: 'Select at least one',
+};
+
+/** Describes a group's selection rule, or returns null for groups without one. */
+export function describeSelectionRule(rule: SelectionRule | null): string | null {
+  return rule == null ? null : SELECTION_RULE_LABELS[rule];
 }
 
 /**
  * Describes how a group's selection breaks its rule, or returns null if it
- * doesn't. Groups can be over their limit when the rule changed after grading,
- * or when a grade was saved without the grading panel.
+ * doesn't. Groups can be over their limit when the rule changed after grading.
  */
 export function describeSelectionProblem(
-  { minSelections, maxSelections }: Pick<GradingPanelRubricItem, 'minSelections' | 'maxSelections'>,
+  rule: SelectionRule | null,
   selectedCount: number,
 ): string | null {
-  if (minSelections != null && selectedCount < minSelections) return 'Not enough items selected';
-  if (maxSelections != null && selectedCount > maxSelections) return 'Too many items selected';
+  if ((rule === 'exactly_one' || rule === 'at_least_one') && selectedCount === 0) {
+    return 'Not enough items selected';
+  }
+  if ((rule === 'up_to_one' || rule === 'exactly_one') && selectedCount > 1) {
+    return 'Too many items selected';
+  }
   return null;
 }
 
 /**
  * Selecting an item in a group that allows only one selection replaces the
  * group's current selection, like a radio button that can still be cleared.
- * Groups that allow more than one selection refuse selections past the limit.
  */
 export function toggleRubricItem(
   items: GradingPanelRubricItem[],
@@ -80,16 +76,9 @@ export function toggleRubricItem(
 
   const item = items.find((candidate) => candidate.id === id);
   const parent = items.find((candidate) => candidate.id === item?.parentId);
-  if (parent?.maxSelections != null) {
-    const siblingIds = items
-      .filter((candidate) => candidate.parentId === parent.id && candidate.id !== id)
-      .map((candidate) => candidate.id);
-    if (parent.maxSelections === 1) {
-      for (const siblingId of siblingIds) next.delete(siblingId);
-    } else if (
-      siblingIds.filter((siblingId) => next.has(siblingId)).length >= parent.maxSelections
-    ) {
-      return selectedIds;
+  if (parent?.selectionRule === 'up_to_one' || parent?.selectionRule === 'exactly_one') {
+    for (const sibling of items) {
+      if (sibling.parentId === parent.id) next.delete(sibling.id);
     }
   }
   next.add(id);

@@ -118,6 +118,13 @@ export const EnumQuestionTypeSchema = z.enum([
 ]);
 export type EnumQuestionType = z.infer<typeof EnumQuestionTypeSchema>;
 
+export const EnumRubricItemSelectionRuleSchema = z.enum([
+  'up_to_one',
+  'exactly_one',
+  'at_least_one',
+]);
+export type EnumRubricItemSelectionRule = z.infer<typeof EnumRubricItemSelectionRuleSchema>;
+
 export const EnumRubricItemShowToStudentsSchema = z.enum(['always', 'when_selected', 'never']);
 export type EnumRubricItemShowToStudents = z.infer<typeof EnumRubricItemShowToStudentsSchema>;
 
@@ -1562,12 +1569,11 @@ export const RubricItemSchema = z.object({
   is_group: z.boolean(),
   key_binding: z.string().nullable(),
   key_binding_is_custom: z.boolean(),
-  max_selections: z.number().nullable(),
-  min_selections: z.number().nullable(),
   number: z.number(),
   parent_id: IdSchema.nullable(),
   points: z.number(),
   rubric_id: IdSchema,
+  selection_rule: EnumRubricItemSelectionRuleSchema.nullable(),
   show_to_students: EnumRubricItemShowToStudentsSchema,
 });
 export type RubricItem = z.infer<typeof RubricItemSchema>;

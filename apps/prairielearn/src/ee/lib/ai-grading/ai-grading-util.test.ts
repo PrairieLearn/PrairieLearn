@@ -35,8 +35,7 @@ function makeRubricItem(overrides: Partial<RubricItem> & Pick<RubricItem, 'id'>)
     key_binding_is_custom: false,
     is_group: false,
     parent_id: null,
-    min_selections: null,
-    max_selections: null,
+    selection_rule: null,
     ...overrides,
   };
 }
