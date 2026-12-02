@@ -25,9 +25,9 @@
     "brotli": 5917
   },
   "scripts/assessment-printing-client.ts": {
-    "raw": 31994,
-    "gzip": 9989,
-    "brotli": 8862
+    "raw": 32130,
+    "gzip": 10028,
+    "brotli": 8901
   },
   "scripts/calculatorClient.ts": {
     "raw": 3058450,
@@ -150,9 +150,9 @@
     "brotli": 396
   },
   "stylesheets/assessment-printing.css": {
-    "raw": 15991,
-    "gzip": 3391,
-    "brotli": 2949
+    "raw": 16057,
+    "gzip": 3396,
+    "brotli": 2957
   },
   "stylesheets/calculator.css": {
     "raw": 7431,
