@@ -9,6 +9,7 @@ import {
   type GradingPanelRubricItem,
   type RubricTreeNode,
   buildRubricTree,
+  describeSelectionProblem,
   describeSelectionRule,
   leafItems,
 } from '../utils/rubricTree.js';
@@ -281,7 +282,7 @@ function RubricGroup({
   const selectedChildCount = childIds.filter((id) => selectedRubricItemIds.has(id)).length;
   const selectedLeaves = leafItems(node).filter((leaf) => selectedRubricItemIds.has(leaf.id));
   const selectedPoints = selectedLeaves.reduce((sum, leaf) => sum + leaf.points, 0);
-  const needsSelection = item.minSelections != null && selectedChildCount < item.minSelections;
+  const selectionProblem = describeSelectionProblem(item, selectedChildCount);
   const childrenId = `rubric-group-${context}-${item.id}`;
 
   return (
@@ -308,14 +309,19 @@ function RubricGroup({
             <span
               className={clsx(
                 'badge ms-2 align-text-bottom',
-                needsSelection ? 'text-bg-warning' : 'text-bg-light border',
+                selectionProblem ? 'text-bg-warning' : 'text-bg-light border',
               )}
+              title={selectionProblem ?? undefined}
               data-testid="rubric-group-rule"
             >
-              {needsSelection && (
+              {selectionProblem && (
                 <i className="bi bi-exclamation-triangle me-1" aria-hidden="true" />
               )}
               {rule}
+              {/* Always mounted, so screen readers announce when a selection breaks the rule. */}
+              <span className="visually-hidden" role="status">
+                {selectionProblem && `: ${selectionProblem}`}
+              </span>
             </span>
           )}
         </span>
