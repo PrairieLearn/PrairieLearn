@@ -346,6 +346,10 @@ export abstract class Editor {
           if (
             startGitHash &&
             isDeepStrictEqual(this.course.sync_configuration, configuration) &&
+            (await features.enabled('partial-course-sync', {
+              course_id: this.course.id,
+              institution_id: this.course.institution_id,
+            })) &&
             (await changesOnlyQuestionContent(this.course.path, startGitHash, revision))
           ) {
             return;

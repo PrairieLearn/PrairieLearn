@@ -9,9 +9,56 @@ import { loadSqlEquiv, queryRows } from '@prairielearn/postgres';
 
 import { type Course, QuestionSchema } from '../lib/db-types.js';
 import { features } from '../lib/features/index.js';
-import { selectInstitutionForCourse } from '../models/institution.js';
 
 const sql = loadSqlEquiv(import.meta.url);
+
+/** Shared Git checks for sharing validation and partial sync. */
+export async function readQuestionContentChanges(
+  coursePath: string,
+  oldHash: string,
+  newHash: string,
+  editedFiles: string[] = [],
+): Promise<string[] | null> {
+  const gitOptions = { cwd: coursePath, reject: false } as const;
+  const diff = await execa(
+    'git',
+    [
+      'diff',
+      '--relative',
+      '--no-renames',
+      '--ignore-submodules=none',
+      '--raw',
+      '-z',
+      oldHash,
+      newHash,
+      '--',
+      '.',
+    ],
+    gitOptions,
+  );
+  if (diff.exitCode !== 0) return null;
+
+  const files = new Set(editedFiles);
+  const entries = diff.stdout.split('\0');
+  const regularOrAbsent = /^(100644|100755|000000)$/;
+  for (let index = 0; index < entries.length - 1; index += 2) {
+    const [modeBefore, modeAfter] = entries[index].slice(1).split(' ');
+    if (!regularOrAbsent.test(modeBefore) || !regularOrAbsent.test(modeAfter)) return null;
+    files.add(entries[index + 1]);
+  }
+  if (files.size === 0) return [];
+  if ([...files].some((file) => !file.startsWith('questions/'))) return null;
+
+  // Symlinks (120000) and gitlinks (160000) can reach files outside the verified diff.
+  const tracked = await execa('git', ['ls-files', '--stage', '-z', '--', '.'], gitOptions);
+  if (
+    tracked.exitCode !== 0 ||
+    tracked.stdout.split('\0').some((entry) => /^(120000|160000) /.test(entry))
+  ) {
+    return null;
+  }
+  return [...files];
+}
 
 /** Requires the course lock and final checkout. Returns null when changes require full sync. */
 export async function getQuestionContentPlan({
@@ -26,51 +73,40 @@ export async function getQuestionContentPlan({
   editedPaths?: string[];
 }): Promise<string[] | null> {
   if (!oldHash) return null;
-  const institution = await selectInstitutionForCourse({ course_id: course.id });
   if (
     !(await features.enabled('partial-course-sync', {
       course_id: course.id,
-      institution_id: institution.id,
+      institution_id: course.institution_id,
     }))
   ) {
     return null;
   }
-  const diff = await execa(
-    'git',
-    ['diff', '--relative', '--no-renames', '--name-status', '-z', oldHash, newHash, '--', '.'],
-    { cwd: course.path, reject: false },
-  );
-  if (diff.exitCode !== 0) return null;
 
-  const files = new Set<string>();
-  const changes = diff.stdout.split('\0').filter(Boolean);
-  for (let index = 0; index < changes.length; index += 2) {
-    if (!['M', 'A', 'D'].includes(changes[index])) return null;
-    files.add(changes[index + 1]);
-  }
   // A reverted edit can have an empty net diff but still need reconciliation.
-  for (const file of editedPaths) {
-    if (!contains(course.path, file)) return null;
-    files.add(path.relative(course.path, file));
-  }
-  if (files.size === 0) return [];
-  if ([...files].some((file) => !file.startsWith('questions/'))) return null;
-
-  // Git mode 120000 identifies symlinks, which can redirect content edits into metadata.
-  const { stdout: trackedFiles } = await execa('git', ['ls-files', '--stage', '-z', '--', '.'], {
-    cwd: course.path,
-  });
-  if (trackedFiles.split('\0').some((entry) => entry.startsWith('120000 '))) return null;
+  if (editedPaths.some((file) => !contains(course.path, file))) return null;
+  const files = await readQuestionContentChanges(
+    course.path,
+    oldHash,
+    newHash,
+    editedPaths.map((file) => path.relative(course.path, file)),
+  );
+  if (!files || files.length === 0) return files;
 
   const rows = await queryRows(
     sql.select_questions_for_files,
-    { course_id: course.id, file_paths: [...files] },
+    { course_id: course.id, file_paths: files },
     z.object({ file_path: z.string(), question: QuestionSchema.nullable() }),
   );
   const qids = new Set<string>();
   const realCoursePath = await fs.realpath(course.path);
   for (const { file_path: file, question } of rows) {
-    if (!question?.qid || file === `questions/${question.qid}/info.json`) return null;
+    if (!question?.qid) return null;
+    const infoPath = `questions/${question.qid}/info.json`;
+    if (file === infoPath) return null;
+    // Full sync creates diagnostic rows for directories without question metadata.
+    if (!qids.has(question.qid) && !(await fs.pathExists(path.join(course.path, infoPath)))) {
+      return null;
+    }
     const absolutePath = path.join(course.path, file);
     if (!contains(course.path, absolutePath)) return null;
     if (await fs.pathExists(absolutePath)) {
