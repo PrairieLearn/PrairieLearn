@@ -28,9 +28,11 @@ test('reports load failures and restores submitted usage without browser storage
   const play = page
     .getByRole('group', { name: 'Listening prompt', exact: true })
     .getByRole('button', { name: 'Play', exact: true });
-  const exhausted = page.getByRole('paragraph').getByText('No plays left.', { exact: true });
+  const exhausted = page.getByRole('status').getByText('No plays left', { exact: true });
   await play.click();
   await expect(exhausted).toBeVisible();
+  await page.getByRole('group', { name: 'Play. No plays left', exact: true }).hover();
+  await expect(page.getByRole('tooltip', { name: 'No plays left', exact: true })).toBeHidden();
 
   await page.getByRole('textbox', { name: 'Answer' }).fill('-1');
   await page.getByRole('button', { name: 'Save only', exact: true }).click();

@@ -35,7 +35,7 @@
     Your browser cannot play this audio file.
   </audio>
   <div
-    class="pl-audio-player-controls d-flex align-items-center gap-2 bg-body-tertiary border rounded-pill py-2"
+    class="pl-audio-player-controls d-flex align-items-center gap-2 bg-body-tertiary border py-2"
     role="group"
     {{#label}}aria-labelledby="pl-audio-player-label-{{dom_id}}"{{/label}}
     {{^label}}aria-label="Audio playback controls"{{/label}}
@@ -60,49 +60,61 @@
             <text x="12" y="16" text-anchor="middle">5</text>
           </svg>
         </button>
-        <span
-          class="pl-audio-player-control-lock pl-audio-player-play-lock d-inline-flex position-relative"
-          role="group"
-          tabindex="-1"
-        >
-          <button
-            class="pl-audio-player-play btn btn-outline-secondary btn-sm d-inline-flex align-items-center justify-content-center rounded-pill"
-            type="button"
-            aria-label="Play"
-            aria-describedby="pl-audio-player-status-{{dom_id}}"
-            data-icon="play"
-          >
-            <svg
-              class="pl-audio-player-icon pl-audio-player-icon-play"
-              viewBox="0 0 16 16"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <path d="M5 3.5 12.5 8 5 12.5Z"></path>
-            </svg>
-            <svg
-              class="pl-audio-player-icon pl-audio-player-icon-pause"
-              viewBox="0 0 16 16"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <rect x="4" y="3" width="3" height="10" rx="0.5"></rect>
-              <rect x="9" y="3" width="3" height="10" rx="0.5"></rect>
-            </svg>
-            <svg
-              class="pl-audio-player-icon pl-audio-player-icon-loading"
-              viewBox="0 0 16 16"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <circle cx="8" cy="8" r="5.5"></circle>
-            </svg>
-          </button>
+        <span class="d-inline-flex align-items-center gap-2">
           <span
-            class="pl-audio-player-tooltip pl-audio-player-play-tooltip position-absolute start-0 pe-none text-wrap z-1 bg-dark text-white rounded px-2 py-1 small shadow-sm"
-            id="pl-audio-player-play-tooltip-{{dom_id}}"
-            role="tooltip"
-          ></span>
+            class="pl-audio-player-control-lock pl-audio-player-play-lock d-inline-flex position-relative"
+            role="group"
+            tabindex="-1"
+          >
+            <button
+              class="pl-audio-player-play btn btn-outline-secondary btn-sm d-inline-flex align-items-center justify-content-center rounded-pill"
+              type="button"
+              aria-label="Play"
+              aria-describedby="{{#limited_playback}}pl-audio-player-playback-limit-{{dom_id}} {{/limited_playback}}pl-audio-player-playback-notice-{{dom_id}} pl-audio-player-status-{{dom_id}}"
+              data-icon="play"
+            >
+              <svg
+                class="pl-audio-player-icon pl-audio-player-icon-play"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path d="M5 3.5 12.5 8 5 12.5Z"></path>
+              </svg>
+              <svg
+                class="pl-audio-player-icon pl-audio-player-icon-pause"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <rect x="4" y="3" width="3" height="10" rx="0.5"></rect>
+                <rect x="9" y="3" width="3" height="10" rx="0.5"></rect>
+              </svg>
+              <svg
+                class="pl-audio-player-icon pl-audio-player-icon-loading"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <circle cx="8" cy="8" r="5.5"></circle>
+              </svg>
+            </button>
+            <span
+              class="pl-audio-player-tooltip pl-audio-player-play-tooltip position-absolute start-0 pe-none text-wrap z-1 bg-dark text-white rounded px-2 py-1 small shadow-sm"
+              id="pl-audio-player-play-tooltip-{{dom_id}}"
+              role="tooltip"
+            ></span>
+          </span>
+          {{#limited_playback}}
+            <span
+              class="small text-muted text-nowrap"
+              id="pl-audio-player-playback-limit-{{dom_id}}"
+              role="status"
+            >
+              <span class="visually-hidden">Playback limit:</span>
+              <span class="pl-audio-player-remaining"></span>
+            </span>
+          {{/limited_playback}}
         </span>
         <button
           class="pl-audio-player-skip pl-audio-player-skip-forward btn btn-sm d-inline-flex align-items-center justify-content-center border-0 rounded-circle"
@@ -237,14 +249,15 @@
       </span>
     </span>
   </div>
-  <p class="pl-audio-player-message small text-nowrap mb-0 ms-3" aria-live="polite">
-    <span class="pl-audio-player-playback-warning text-danger" hidden></span>
+  <p class="pl-audio-player-message small mb-0 ms-3" aria-live="polite">
+    <span
+      class="pl-audio-player-playback-notice text-warning-emphasis"
+      id="pl-audio-player-playback-notice-{{dom_id}}"
+      hidden
+    ></span>
     {{#grading_play_count}}
       <span class="pl-audio-player-grading-play-count text-muted">{{grading_play_count}}</span>
     {{/grading_play_count}}
-    {{#limited_playback}}
-      <span class="pl-audio-player-remaining text-muted"></span>
-    {{/limited_playback}}
     <span class="pl-audio-player-status text-danger" id="pl-audio-player-status-{{dom_id}}"></span>
   </p>
 </div>

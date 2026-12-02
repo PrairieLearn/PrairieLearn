@@ -408,11 +408,14 @@ describe('pl-audio-player', () => {
   it('consumes plays only on playback, preserves pause/resume, and prevents a third session', async () => {
     const player = createPlayer();
     await player.initialize();
+    const remaining = player.container.querySelector('.pl-audio-player-remaining')!;
+    expect(remaining.textContent).toBe('2 left');
     player.playButton.click();
     player.dispatch('error');
     expect(player.count.value).toBe('0');
     player.dispatch('playing');
     expect(player.count.value).toBe('1');
+    expect(remaining.textContent).toBe('1 left');
     expect(player.count.hasAttribute('data-skip-unload-check')).toBe(false);
     player.playButton.click();
     player.start();
@@ -421,12 +424,49 @@ describe('pl-audio-player', () => {
     expect(player.count.hasAttribute('data-skip-unload-check')).toBe(true);
     player.start();
     expect(player.count.value).toBe('2');
+    expect(remaining.textContent).toBe('Final play');
+    player.playButton.click();
+    expect(remaining.textContent).toBe('Final play');
+    expect(player.playButton.disabled).toBe(false);
+    player.start();
+    expect(player.count.value).toBe('2');
     player.finish();
+    expect(remaining.textContent).toBe('No plays left');
+    expect(
+      player.container.querySelector<HTMLElement>('.pl-audio-player-play-tooltip')!.hidden,
+    ).toBe(true);
     expect(player.playButton.disabled).toBe(true);
     await player.media.play();
     player.dispatch('playing');
     expect(player.media.paused).toBe(true);
     expect(player.count.value).toBe('2');
+  });
+
+  it('warns about uninterrupted playback before every play', async () => {
+    const player = createPlayer({ config: { allowPause: false } });
+    await player.initialize();
+    const notice = player.container.querySelector<HTMLElement>('.pl-audio-player-playback-notice')!;
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toBe('Pausing disabled; plays through once started.');
+    expect(notice.classList.contains('text-warning-emphasis')).toBe(true);
+    expect(player.playButton.classList.contains('btn-warning')).toBe(true);
+
+    player.start();
+    player.finish();
+    expect(player.playButton.classList.contains('btn-warning')).toBe(true);
+    expect(notice.hidden).toBe(false);
+    player.start();
+    expect(player.playButton.disabled).toBe(true);
+    expect(player.playButton.classList.contains('btn-warning')).toBe(false);
+    expect(player.playButton.classList.contains('btn-outline-secondary')).toBe(true);
+    expect(player.container.querySelector('.pl-audio-player-remaining')!.textContent).toBe(
+      'Final play',
+    );
+    player.finish();
+    expect(player.playButton.classList.contains('btn-warning')).toBe(false);
+    expect(player.playButton.classList.contains('btn-outline-secondary')).toBe(true);
+    expect(notice.hidden).toBe(true);
+    expect(notice.textContent).toBe('');
   });
 
   it('restores the same budget after navigation or in a new tab, with independent variants and players', async () => {

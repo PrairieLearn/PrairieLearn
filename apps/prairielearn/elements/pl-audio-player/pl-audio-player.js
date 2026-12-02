@@ -157,7 +157,7 @@
       this.$muteButton = this.$container.find('.pl-audio-player-mute').first();
       this.$volume = this.$container.find('.pl-audio-player-volume').first();
       this.$playbackCount = this.$container.find('.pl-audio-player-playback-count').first();
-      this.$playbackWarning = this.$container.find('.pl-audio-player-playback-warning').first();
+      this.$playbackNotice = this.$container.find('.pl-audio-player-playback-notice').first();
       this.$remaining = this.$container.find('.pl-audio-player-remaining').first();
       this.$status = this.$container.find('.pl-audio-player-status').first();
       this.storage = this.#browserStorage();
@@ -364,23 +364,18 @@
       const mutedPlayback = !isPlaying && this.#playbackBlockedByMute();
       const playLocked =
         inactiveAndExhausted || mutedPlayback || (isPlaying && !this.config.allowPause);
-      const finalUnpausableAttempt =
-        !isPlaying &&
-        !inactiveAndExhausted &&
-        !this.config.allowPause &&
-        this.budget.remaining === 1;
+      const warnBeforePlayback = !this.config.allowPause && !playLocked;
       const playMessage = inactiveAndExhausted
-        ? 'No plays left.'
+        ? 'No plays left'
         : mutedPlayback
           ? MUTED_PLAYBACK_MESSAGE
           : 'Pausing disabled.';
       this.$playButton
         .attr('data-icon', this.loading ? 'loading' : isPlaying ? 'pause' : 'play')
         .attr('aria-label', playLabel)
-        .attr('aria-busy', String(this.loading));
-      this.$playButton.attr('data-warning', String(finalUnpausableAttempt));
-      this.$playButton.toggleClass('btn-danger', finalUnpausableAttempt);
-      this.$playButton.toggleClass('btn-outline-secondary', !finalUnpausableAttempt);
+        .attr('aria-busy', String(this.loading))
+        .toggleClass('btn-warning', warnBeforePlayback)
+        .toggleClass('btn-outline-secondary', !warnBeforePlayback);
       this.#setLockedControl(
         this.$playLock,
         this.$playButton,
@@ -389,6 +384,7 @@
         playMessage,
         playLabel,
       );
+      this.$playTooltip.prop('hidden', inactiveAndExhausted);
 
       this.#setLockedControl(
         this.$seekLock,
@@ -410,25 +406,23 @@
 
     #renderState() {
       const remaining = this.budget.remaining;
-      this.$remaining.toggleClass('text-danger', remaining === 1);
-      this.$remaining.toggleClass('text-muted', remaining !== 1);
-      this.$remaining.text(
+      const remainingMessage =
         remaining === null
           ? ''
           : remaining === 0
-            ? 'No plays left.'
-            : `${remaining} ${remaining === 1 ? 'play' : 'plays'} left.`,
-      );
+            ? this.budget.sessionActive
+              ? 'Final play'
+              : 'No plays left'
+            : `${remaining} left`;
+      if (this.$remaining.text() !== remainingMessage) this.$remaining.text(remainingMessage);
       const inactiveAndExhausted = this.budget.exhausted && !this.budget.sessionActive;
       this.#renderControls(inactiveAndExhausted);
-      const finalUnpausableAttempt =
-        this.media.paused !== false &&
-        !inactiveAndExhausted &&
-        !this.config.allowPause &&
-        this.budget.remaining === 1;
-      this.$playbackWarning.prop('hidden', !finalUnpausableAttempt);
-      this.$playbackWarning.text(finalUnpausableAttempt ? 'Final play; pausing disabled.' : '');
-      this.$remaining.prop('hidden', finalUnpausableAttempt);
+      const notice =
+        this.config.allowPause || inactiveAndExhausted
+          ? ''
+          : 'Pausing disabled; plays through once started.';
+      if (this.$playbackNotice.text() !== notice) this.$playbackNotice.text(notice);
+      this.$playbackNotice.prop('hidden', !notice);
     }
 
     #playbackBlockedByMute() {

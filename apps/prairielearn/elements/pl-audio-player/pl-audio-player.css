@@ -7,6 +7,10 @@
   padding-inline: 0.75rem;
 }
 
+.pl-audio-player-controls {
+  border-radius: 2rem;
+}
+
 /* Bootstrap display utilities otherwise override the hidden attribute. */
 .pl-audio-player [hidden] {
   display: none !important;
@@ -304,10 +308,12 @@
 
 @media (max-width: 30rem) {
   .pl-audio-player-controls {
+    border-radius: 1rem;
     flex-wrap: wrap;
   }
 
   .pl-audio-player-main-controls {
     flex-basis: 100%;
+    flex-wrap: wrap;
   }
 }
