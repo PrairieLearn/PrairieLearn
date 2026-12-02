@@ -7,6 +7,7 @@ import clsx from 'clsx';
 import {
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
   type SyntheticEvent,
   useCallback,
   useEffect,
@@ -17,12 +18,13 @@ import {
 import { Alert, Button, Dropdown, Form, Spinner } from 'react-bootstrap';
 import type { UrlTransform } from 'react-markdown';
 import { useStickToBottom } from 'use-stick-to-bottom';
-import { z } from 'zod';
 
 import {
   type ConversationState,
   type InputRequestPart,
   InputRequestPartSchema,
+  type ReviewPart,
+  ReviewPartSchema,
   type ToolCall,
   ToolCallSchema,
 } from '@prairielearn/course-agent-types';
@@ -32,10 +34,12 @@ import { AppErrorAlert } from '@prairielearn/trpc/react';
 import { OverlayTrigger } from '@prairielearn/ui';
 
 import type { StaffCourseAgentConversation } from '../../../lib/client/safe-db-types.js';
+import type { EnumCourseAgentApprovalMode } from '../../../lib/db-types.js';
 import { useTRPC } from '../../../trpc/course/context.js';
 import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
 import { ReasoningBlock, TextPart } from '../ai/ChatParts.js';
 
+import { ApprovalModePicker } from './ApprovalModePicker.js';
 import {
   type DraftAttachment,
   DraftAttachmentList,
@@ -56,9 +60,6 @@ import { ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
 import { currentPageLocation } from './pageLocation.js';
-
-/** The agent service shows a review in chat history by its ID only. */
-const ReviewPartSchema = z.object({ reviewId: z.string() });
 
 const NEW_CONVERSATION = 'new';
 
@@ -140,6 +141,17 @@ function ConversationPicker({
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId);
 
   const [draft, setDraft] = useState('');
+  const starter = useStarterPrompt(setDraft);
+  // The mode a new conversation starts in: the one this user last chose in this course.
+  const defaultApprovalModeKey = trpc.courseAgent.defaultApprovalMode.queryKey();
+  const newApprovalMode =
+    useQuery(trpc.courseAgent.defaultApprovalMode.queryOptions()).data ?? 'approval_required';
+  const rememberApprovalMode = (mode: EnumCourseAgentApprovalMode) =>
+    queryClient.setQueryData(defaultApprovalModeKey, mode);
+  const saveDefaultApprovalMode = useMutation({
+    ...trpc.courseAgent.setApprovalMode.mutationOptions(),
+    onError: () => void queryClient.invalidateQueries({ queryKey: defaultApprovalModeKey }),
+  });
   const drafts = useDraftAttachments();
   // A new conversation's first message uploads its attachments once the conversation exists.
   const [initialAttachments, setInitialAttachments] = useState<DraftAttachment[]>([]);
@@ -163,14 +175,14 @@ function ConversationPicker({
     const text = draft.trim();
     if (!text || create.isPending) return;
     setInitialAttachments(drafts.attachments);
-    create.mutate({ text });
+    create.mutate({ text, approvalMode: newApprovalMode });
     setDraft('');
   };
 
   const createError = getAppError<CourseAgentError['Create']>(create.error);
   return (
     <div className="d-flex flex-column flex-grow-1 overflow-hidden">
-      <div className="d-flex gap-2 align-items-center border-bottom px-3 py-2">
+      <div className="d-flex gap-2 align-items-center border-bottom p-3">
         <Dropdown className="flex-grow-1" style={{ minWidth: 0 }}>
           <Dropdown.Toggle
             variant="light"
@@ -221,36 +233,42 @@ function ConversationPicker({
           courseId={courseId}
           conversationId={selectedId}
           showConversationStats={showConversationStats}
+          approvalMode={selectedConversation?.approval_mode ?? 'approval_required'}
           chatCsrfToken={chatCsrfToken}
           initialMessage={
             create.data?.id === selectedId && create.variables
               ? { text: create.variables.text, attachments: initialAttachments }
               : undefined
           }
+          onApprovalModeChosen={rememberApprovalMode}
           onInitialMessageSent={create.reset}
         />
       ) : active ? (
         <FileDropArea enabled={!create.isPending} onDrop={drafts.add}>
-          <div className="flex-grow-1 p-3">
+          <div className="flex-grow-1 overflow-auto p-3" style={{ minHeight: 0 }}>
             {create.isPending ? (
               <div className="d-flex flex-column gap-3">
                 <UserMessage text={create.variables.text} />
                 <PendingStatus label="Starting sandbox…" />
               </div>
             ) : (
-              <p className="text-muted text-center my-4">
-                Ask the course agent about your course or about PrairieLearn.
-              </p>
+              <EmptyConversation onStart={starter.start} />
             )}
             {create.isError && (
               <AppErrorAlert error={createError} render={{ UNKNOWN: ({ message }) => message }} />
             )}
           </div>
           <Composer
+            ref={starter.composerRef}
             draft={draft}
             disabled={create.isPending}
             pending={create.isPending}
             attachments={drafts.attachments}
+            approvalMode={newApprovalMode}
+            onApprovalModeChange={(mode) => {
+              rememberApprovalMode(mode);
+              saveDefaultApprovalMode.mutate({ approvalMode: mode });
+            }}
             onAttach={drafts.add}
             onRemoveAttachment={drafts.remove}
             onDraftChange={setDraft}
@@ -259,6 +277,73 @@ function ConversationPicker({
         </FileDropArea>
       ) : null}
     </div>
+  );
+}
+
+/** Requests staff can send as they are, for those who are not sure what to ask. */
+const STARTER_PROMPTS = [
+  { icon: 'bi-pencil-square', text: 'Help me write a new question' },
+  { icon: 'bi-file-earmark-pdf', text: 'Turn a PDF into a PrairieLearn assessment' },
+  { icon: 'bi-bar-chart', text: 'Find questions students struggled with on my last exam' },
+  { icon: 'bi-calendar-plus', text: 'Set up next semester from my current course instance' },
+];
+
+/**
+ * A starter fills the message box instead of sending, so staff can change it first. Focus and a
+ * brief pulse show where it went.
+ */
+function useStarterPrompt(setDraft: (draft: string) => void) {
+  const composerRef = useRef<HTMLDivElement>(null);
+  const start = (text: string) => {
+    setDraft(text);
+    const composer = composerRef.current;
+    composer?.querySelector('textarea')?.focus();
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      composer?.animate([{}, { transform: 'scale(1.02)' }, {}], {
+        duration: 400,
+        easing: 'ease-out',
+      });
+    }
+  };
+  return { composerRef, start };
+}
+
+function EmptyConversation({ onStart }: { onStart: (text: string) => void }) {
+  return (
+    <div className="my-3">
+      <h3 className="h5 mb-3">What can I help with?</h3>
+      <div className="course-agent-starters">
+        {STARTER_PROMPTS.map(({ icon, text }) => (
+          <StarterPromptButton key={text} icon={icon} text={text} onStart={onStart} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function StarterPromptButton({
+  icon,
+  text,
+  onStart,
+}: {
+  icon: string;
+  text: string;
+  onStart: (text: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="course-agent-starter btn border rounded-3 p-2 d-flex flex-column gap-2 small text-start"
+      onClick={() => onStart(text)}
+    >
+      <span
+        className="course-agent-starter-icon rounded-2 bg-primary-subtle text-primary d-flex align-items-center justify-content-center"
+        aria-hidden="true"
+      >
+        <i className={clsx('bi', icon)} />
+      </span>
+      {text}
+    </button>
   );
 }
 
@@ -288,12 +373,17 @@ function Chat({
   initialMessage,
   onInitialMessageSent,
   showConversationStats,
+  approvalMode,
+  onApprovalModeChosen,
 }: {
   courseId: string;
   conversationId: string;
   showConversationStats: boolean;
   chatCsrfToken: string;
   initialMessage: { text: string; attachments: DraftAttachment[] } | undefined;
+  approvalMode: EnumCourseAgentApprovalMode;
+  /** The instructor chose a mode, which their next new conversation starts in. */
+  onApprovalModeChosen: (mode: EnumCourseAgentApprovalMode) => void;
   onInitialMessageSent: () => void;
 }) {
   const trpc = useTRPC();
@@ -304,7 +394,9 @@ function Chat({
       // A list fetch that started before the save would otherwise restore the old title.
       await queryClient.cancelQueries({ queryKey: trpc.courseAgent.list.queryKey() });
       queryClient.setQueryData(trpc.courseAgent.list.queryKey(), (current) =>
-        current?.map((conversation) => (conversation.id === updated.id ? updated : conversation)),
+        current?.map((conversation) =>
+          conversation.id === updated.id ? { ...conversation, title: updated.title } : conversation,
+        ),
       );
     },
     // The next state update retries the save.
@@ -316,6 +408,36 @@ function Chat({
   const savingTitleRef = useRef<string | null>(null);
   const [historyReady, setHistoryReady] = useState(false);
   const [lifecycle, setLifecycle] = useState<ConversationState | null>(null);
+  const listKey = trpc.courseAgent.list.queryKey();
+  const saveApprovalMode = useMutation({
+    ...trpc.courseAgent.setApprovalMode.mutationOptions(),
+    // Saves run one at a time, so the last choice is the one the conversation keeps.
+    scope: { id: `course-agent-approval-mode:${conversationId}` },
+    // Refetching shows the modes PrairieLearn kept. This is an option of the mutation rather than
+    // of `mutate()`, so it still runs after the instructor switches to another conversation.
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: listKey });
+      void queryClient.invalidateQueries({
+        queryKey: trpc.courseAgent.defaultApprovalMode.queryKey(),
+      });
+    },
+  });
+  const saveApprovalModeError = getAppError<CourseAgentError['SetApprovalMode']>(
+    saveApprovalMode.error,
+  );
+  const changeApprovalMode = (mode: EnumCourseAgentApprovalMode) => {
+    // Cancel list fetches that started earlier, which would restore the old mode.
+    void queryClient.cancelQueries({ queryKey: listKey });
+    queryClient.setQueryData(listKey, (current) =>
+      current?.map((conversation) =>
+        conversation.id === conversationId
+          ? { ...conversation, approval_mode: mode }
+          : conversation,
+      ),
+    );
+    onApprovalModeChosen(mode);
+    saveApprovalMode.mutate({ conversationId, approvalMode: mode });
+  };
   const [connectionFailed, setConnectionFailed] = useState(false);
   // Chat remounts per conversation, so this is the message that created it.
   const [initialText, setInitialText] = useState(initialMessage?.text);
@@ -369,8 +491,10 @@ function Chat({
   const resumeError = getAppError<CourseAgentError['Resume']>(resume.error);
   const pendingReview = lifecycle?.reviewId != null;
   const agentIdle = lifecycle?.status === 'offline' || lifecycle?.status === 'waiting_for_user';
-  const readyToSend = !pendingReview && agentIdle;
+  // A result the agent has not received, for example after Stop, goes with the next message.
+  const readyToSend = (!pendingReview || lifecycle.reviewWaitsForMessage) && agentIdle;
   const [draft, setDraft] = useState('');
+  const starter = useStarterPrompt(setDraft);
   // A new conversation's first attachments start in the composer, where their uploads show progress.
   const drafts = useDraftAttachments(initialMessage?.attachments);
   const [sending, setSending] = useState(false);
@@ -400,6 +524,25 @@ function Chat({
     },
   });
   const denyError = getAppError<CourseAgentError['PostReviewDecision']>(deny.error);
+  // An automatic approval shows as in progress until the review is fetched again, since the card
+  // would otherwise show the decision buttons from its earlier fetch.
+  const [autoApprovingReviewId, setAutoApprovingReviewId] = useState<string | null>(null);
+  if (lifecycle?.reviewAutoApproving && lifecycle.reviewId !== autoApprovingReviewId) {
+    setAutoApprovingReviewId(lifecycle.reviewId);
+  }
+  const answeredReviewId = lifecycle?.reviewAutoApproving ? null : autoApprovingReviewId;
+  // PrairieLearn records the decision before the agent service stops asking, so refetch then.
+  useEffect(() => {
+    if (!answeredReviewId) return;
+    void queryClient
+      .invalidateQueries({
+        queryKey: trpc.courseAgent.getReview.queryKey({
+          conversationId,
+          reviewId: answeredReviewId,
+        }),
+      })
+      .finally(() => setAutoApprovingReviewId(null));
+  }, [answeredReviewId, conversationId, queryClient, trpc]);
   const canStop = lifecycle?.status === 'starting' || lifecycle?.status === 'waiting_for_agent';
   // Wait for initial history before allowing messages to be sent.
   const connected = agent.readyState === 1 && historyReady;
@@ -508,10 +651,6 @@ function Chat({
   const pendingLabel = startingSandbox ? 'Starting sandbox…' : showThinking ? 'Thinking…' : null;
   const showInitialText =
     initialText !== undefined && !messages.some((message) => message.role === 'user');
-  const awaitingReviewId =
-    !responseActive && (lifecycle?.status === 'waiting_for_user' || lifecycle?.status === 'offline')
-      ? (lifecycle.reviewId ?? null)
-      : null;
   // An input request is open until staff send their next message, which answers it however it is sent.
   const lastUserIndex = messages.map((message) => message.role).lastIndexOf('user');
   const latest = messages.at(-1);
@@ -519,8 +658,11 @@ function Chat({
   // waits for the turn to end rather than moving down as that text arrives. A review being
   // delivered is already decided and stays shown.
   const turnRunning = canStop;
+  // Under auto-approve the agent continues once the review is decided, so its card shows at once.
   const hiddenReviewId =
-    turnRunning && review.data?.status !== 'decided' ? (lifecycle.reviewId ?? null) : null;
+    turnRunning && review.data?.status !== 'decided' && approvalMode !== 'always_approve'
+      ? (lifecycle.reviewId ?? null)
+      : null;
   const inputRequestOpen =
     !turnRunning &&
     latest?.role === 'assistant' &&
@@ -555,14 +697,13 @@ function Chat({
         role="region"
         aria-label="Conversation"
       >
-        <div ref={stickToBottom.contentRef} className="d-flex flex-column gap-3 p-3">
+        {/* Extra room under the last message keeps it from sitting against the message box. */}
+        <div ref={stickToBottom.contentRef} className="d-flex flex-column gap-3 p-3 pb-5">
           {!showInitialText && !historyReady && !connectionError && !connectionFailed && (
             <Loading />
           )}
-          {historyReady && !showInitialText && messages.length === 0 && (
-            <p className="text-muted text-center my-4">
-              Ask the course agent about your course or about PrairieLearn.
-            </p>
+          {historyReady && !showInitialText && !sending && messages.length === 0 && (
+            <EmptyConversation onStart={starter.start} />
           )}
           {messages.map((message, index) => (
             <Message
@@ -571,12 +712,13 @@ function Chat({
               live={responseActive && index === messages.length - 1}
               conversationId={conversationId}
               uploadsUrl={uploadsUrl}
-              awaitingReviewId={awaitingReviewId}
+              autoApprovingReviewId={autoApprovingReviewId}
               hiddenReviewId={hiddenReviewId}
               turnRunning={turnRunning && index === messages.length - 1}
               linkTransform={linkTransform}
               answered={index < lastUserIndex}
               canAnswer={canSend}
+              onAlwaysApprove={() => changeApprovalMode('always_approve')}
               onToolCallExpand={stickToBottom.stopScroll}
               onAnswer={(text) => void send(text, [])}
             />
@@ -591,7 +733,8 @@ function Chat({
               <RequestChangesCard
                 conversationId={conversationId}
                 reviewId={lifecycle.reviewId}
-                canResume={awaitingReviewId === lifecycle.reviewId}
+                autoApproving={autoApprovingReviewId === lifecycle.reviewId}
+                onAlwaysApprove={() => changeApprovalMode('always_approve')}
               />
             )}
           {pendingLabel && <PendingStatus label={pendingLabel} />}
@@ -621,6 +764,14 @@ function Chat({
           {deny.isError && (
             <AppErrorAlert error={denyError} render={{ UNKNOWN: ({ message }) => message }} />
           )}
+          {saveApprovalModeError && (
+            <AppErrorAlert
+              error={saveApprovalModeError}
+              render={{
+                UNKNOWN: () => 'Could not change the approval mode. Choose it again to retry.',
+              }}
+            />
+          )}
           {(connectionError || connectionFailed) && (
             <Alert variant="danger">
               Could not connect to the course agent.{!connectionError && ' Reconnecting…'}
@@ -634,6 +785,7 @@ function Chat({
         </div>
       </div>
       <Composer
+        ref={starter.composerRef}
         draft={draft}
         disabled={!connected || !(readyToSend || replyDenies) || deny.isPending}
         placeholder={
@@ -646,7 +798,9 @@ function Chat({
         sendLabel={replyDenies ? 'Deny and send' : undefined}
         pending={sending || deny.isPending}
         attachments={drafts.attachments}
+        approvalMode={approvalMode}
         stopDisabled={!connected || !canStop}
+        onApprovalModeChange={changeApprovalMode}
         onAttach={drafts.add}
         onRemoveAttachment={drafts.remove}
         onDraftChange={setDraft}
@@ -662,6 +816,7 @@ function Chat({
 }
 
 function Composer({
+  ref,
   draft,
   onDraftChange,
   onSubmit,
@@ -670,12 +825,15 @@ function Composer({
   sendLabel = 'Send',
   pending = false,
   attachments,
+  approvalMode,
+  onApprovalModeChange,
   onAttach,
   onRemoveAttachment,
   stopDisabled = false,
   children,
   onStop,
 }: {
+  ref?: Ref<HTMLDivElement>;
   draft: string;
   onDraftChange: (draft: string) => void;
   onSubmit: (event?: SyntheticEvent) => void;
@@ -685,6 +843,8 @@ function Composer({
   /** Sending: the draft and its attachments stay visible but can't be edited. */
   pending?: boolean;
   attachments: DraftAttachment[];
+  approvalMode: EnumCourseAgentApprovalMode;
+  onApprovalModeChange: (mode: EnumCourseAgentApprovalMode) => void;
   onAttach: (files: File[]) => void;
   onRemoveAttachment: (key: string) => void;
   stopDisabled?: boolean;
@@ -705,7 +865,10 @@ function Composer({
 
   return (
     <Form className="border-top p-3" onSubmit={submit}>
-      <div className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}>
+      <div
+        ref={ref}
+        className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}
+      >
         <DraftAttachmentList
           attachments={attachments}
           sending={pending}
@@ -755,7 +918,8 @@ function Composer({
           >
             <i className="bi bi-plus-lg" aria-hidden="true" />
           </Button>
-          <div className="d-flex align-items-center gap-2 ms-auto">
+          <ApprovalModePicker mode={approvalMode} onChange={onApprovalModeChange} />
+          <div className="d-flex align-items-center gap-2 ms-auto flex-shrink-0">
             {children}
             {onStop ? (
               <Button
@@ -809,7 +973,8 @@ function Message({
   live,
   conversationId,
   uploadsUrl,
-  awaitingReviewId,
+  autoApprovingReviewId,
+  onAlwaysApprove,
   hiddenReviewId,
   turnRunning,
   linkTransform,
@@ -827,8 +992,9 @@ function Message({
   live: boolean;
   conversationId: string;
   uploadsUrl: string;
-  /** An idle conversation's review whose result the agent has not received. */
-  awaitingReviewId: string | null;
+  /** A review PrairieLearn is deciding whether to approve under auto-approve. */
+  autoApprovingReviewId: string | null;
+  onAlwaysApprove: () => void;
   /** A review requested by the running turn, whose card waits for the turn to end. */
   hiddenReviewId: string | null;
   /** The agent's turn that writes this message is running, so its input requests wait too. */
@@ -859,7 +1025,7 @@ function Message({
   // before the marker of the turn that continues this message (a review result's delivery), or at
   // the end of the message.
   type Card =
-    | { kind: 'review'; reviewId: string }
+    | ({ kind: 'review' } & ReviewPart)
     | { kind: 'input'; key: string; request: InputRequestPart };
   const renderCard = (card: Card) =>
     card.kind === 'review' ? (
@@ -868,7 +1034,8 @@ function Message({
         key={`review-${card.reviewId}`}
         conversationId={conversationId}
         reviewId={card.reviewId}
-        canResume={awaitingReviewId === card.reviewId}
+        autoApproving={autoApprovingReviewId === card.reviewId}
+        onAlwaysApprove={onAlwaysApprove}
       />
     ) : (
       <InputRequestCard

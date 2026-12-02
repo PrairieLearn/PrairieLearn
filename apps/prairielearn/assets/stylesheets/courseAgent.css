@@ -140,8 +140,98 @@ textarea.course-agent-composer-input {
   overflow-wrap: anywhere;
 }
 
+/*
+ * Keep words whole in cells, so a column is never narrower than its longest
+ * word. A table that doesn't fit scrolls sideways.
+ */
+.course-agent-panel .markdown-body :is(th, td) {
+  overflow-wrap: break-word;
+}
+
+/* A thin, faint scrollbar shows that a wide table scrolls. */
+.course-agent-panel .markdown-body .table-responsive {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--bs-emphasis-color-rgb), 0.35) transparent;
+}
+
+/* Scrollbars are often hidden until scrolling, so fade the edge that has more table past it. */
+@property --course-agent-table-fade-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --course-agent-table-fade-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes course-agent-table-fade-start {
+  to {
+    --course-agent-table-fade-start: 28px;
+  }
+}
+
+@keyframes course-agent-table-fade-end {
+  from {
+    --course-agent-table-fade-end: 28px;
+  }
+}
+
+@supports (animation-timeline: scroll()) {
+  .course-agent-panel .markdown-body .table-responsive {
+    animation:
+      course-agent-table-fade-start linear both,
+      course-agent-table-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    /* Ramp each fade over the first or last 28px of scrolling, not the whole scroll range. */
+    animation-range:
+      0 28px,
+      calc(100% - 28px) 100%;
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 var(--course-agent-table-fade-start),
+      #000 calc(100% - var(--course-agent-table-fade-end)),
+      transparent
+    );
+  }
+
+  /* The mask clips anything outside the box, so draw the focus ring inside it. */
+  .course-agent-panel .markdown-body .table-responsive:focus-visible {
+    outline-offset: -2px;
+  }
+}
+
 .course-agent-panel .markdown-body p:last-child {
   margin-bottom: 0;
+}
+
+.course-agent-starters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.course-agent-starter {
+  --bs-btn-font-size: 0.875rem;
+  --bs-btn-line-height: 1.4;
+
+  transition:
+    background-color 150ms,
+    border-color 150ms;
+}
+
+.course-agent-starter:hover,
+.course-agent-starter:focus-visible {
+  background-color: var(--bs-tertiary-bg);
+  border-color: var(--bs-primary) !important;
+}
+
+.course-agent-starter-icon {
+  width: 1.75rem;
+  height: 1.75rem;
 }
 
 /* Wide display math scrolls instead of widening the panel. */
