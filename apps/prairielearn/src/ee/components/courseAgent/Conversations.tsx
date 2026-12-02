@@ -833,14 +833,6 @@ function Chat({
             />
           ))}
           {showInitialText && <UserMessage text={initialText} />}
-          {unreadSteers.map(({ id, text }) => (
-            <div key={id} className="d-flex flex-column gap-1 opacity-75">
-              <UserMessage text={text} />
-              <small className="align-self-end text-body-secondary">
-                The agent will read this when it finishes its current step.
-              </small>
-            </div>
-          ))}
           {/* Stop can end the stream before history records the review, which would otherwise
               leave the conversation waiting on a review with no card to decide it. */}
           {historyReady &&
@@ -861,6 +853,15 @@ function Chat({
               writing={!startingSandbox && writing}
             />
           )}
+          {/* Messages sent while the agent works wait below what it is doing, as in Codex. */}
+          {unreadSteers.map(({ id, text }) => (
+            <div key={id} className="d-flex flex-column gap-1 opacity-75">
+              <UserMessage text={text} />
+              <small className="align-self-end text-body-secondary">
+                The agent will read this when it finishes its current step.
+              </small>
+            </div>
+          ))}
           {lifecycle?.status === 'blocked' && (
             <BlockedNotice
               state={lifecycle}
