@@ -331,12 +331,21 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     element = _element(element_html)
     config = Config.from_element(element)
     state = data["params"].get(PARAMS_KEY, {})
-    if not isinstance(state, dict) or config.player_name not in state:
-        raise ValueError(
-            f'No prepared audio selection exists for player-name "{config.player_name}". '
-            "Regenerate the question variant."
-        )
-    selection = state[config.player_name]
+    selection = state.get(config.player_name) if isinstance(state, dict) else None
+    # Existing variants are not prepared again when the question HTML changes.
+    if selection is None:
+        if config.url is not None:
+            selection = {"url": config.url}
+        elif config.file_name is not None:
+            selection = {
+                "directory": config.directory.value,
+                "file_name": _select_file(config, data),
+            }
+        else:
+            raise ValueError(
+                f'No prepared audio selection exists for player-name "{config.player_name}". '
+                "Regenerate the question variant."
+            )
     if "url" in selection:
         src = selection["url"]
     else:

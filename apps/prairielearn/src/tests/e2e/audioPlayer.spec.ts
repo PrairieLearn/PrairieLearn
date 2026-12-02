@@ -48,7 +48,7 @@ function createAudio(duration: number) {
   return audio;
 }
 
-test('restores a used play from the submission without browser storage', async ({
+test('adds audio to an existing variant and restores submitted usage without browser storage', async ({
   page,
   testCoursePath,
   courseInstance,
@@ -59,6 +59,19 @@ test('restores a used play from the submission without browser storage', async (
     testCoursePath,
     'questions/addNumbers/clientFilesQuestion/playback-test.wav',
   );
+
+  const student = await getOrCreateUser(STUDENT);
+  await ensureUncheckedEnrollment({
+    userId: student.id,
+    courseInstance,
+    authzData: dangerousFullSystemAuthz(),
+    requiredRole: ['System'],
+    actionDetail: 'implicit_joined',
+  });
+  await page.goto(`/pl/course_instance/${courseInstance.id}/assessments`);
+  await page.getByRole('link', { name: 'Homework for automatic test suite' }).click();
+  await page.getByRole('link', { name: 'Add two numbers' }).click();
+  await expect(page.getByRole('textbox')).toBeVisible();
 
   try {
     await fs.mkdir(path.dirname(audioPath), { recursive: true });
@@ -72,20 +85,7 @@ test('restores a used play from the submission without browser storage', async (
         </pl-question-panel>`,
     );
     await syncCourse(testCoursePath);
-
-    // A distinct student avoids reusing variants created before the audio element was added.
-    const student = await getOrCreateUser(STUDENT);
-    await ensureUncheckedEnrollment({
-      userId: student.id,
-      courseInstance,
-      authzData: dangerousFullSystemAuthz(),
-      requiredRole: ['System'],
-      actionDetail: 'implicit_joined',
-    });
-
-    await page.goto(`/pl/course_instance/${courseInstance.id}/assessments`);
-    await page.getByRole('link', { name: 'Homework for automatic test suite' }).click();
-    await page.getByRole('link', { name: 'Add two numbers' }).click();
+    await page.reload();
 
     const play = page
       .getByRole('group', { name: 'Listening prompt', exact: true })

@@ -72,8 +72,9 @@ def test_explicit_question_file_is_resolved_and_rendered(data: dict[str, Any]) -
 
 
 @pytest.mark.parametrize("source_kind", ["question", "course", "url"])
-def test_audio_sources_resolve_with_case_insensitive_extensions(
-    data: dict[str, Any], source_kind: str
+@pytest.mark.parametrize("prepared", [False, True])
+def test_explicit_audio_sources_render_with_or_without_prepared_state(
+    data: dict[str, Any], source_kind: str, prepared: bool
 ) -> None:
     file_name = "clips/prompt.WAV"
     if source_kind == "url":
@@ -88,10 +89,42 @@ def test_audio_sources_resolve_with_case_insensitive_extensions(
         expected_url = f"{data['options'][option]}/{file_name}"
     html = f'<pl-audio-player {attribute} player-name="prompt"></pl-audio-player>'
 
-    prepare(html, data)
+    if prepared:
+        prepare(html, data)
     document = lxml.html.fragment_fromstring(render(html, data))
 
     assert document.xpath(".//audio")[0].attrib["src"] == expected_url
+
+
+@pytest.mark.parametrize("attribute", ["file-name", "url"])
+def test_direct_source_edits_render_without_a_prepared_entry(
+    data: dict[str, Any], attribute: str
+) -> None:
+    if attribute == "file-name":
+        write_media(data, "before.wav")
+        write_media(data, "after.wav")
+        source = "before.wav"
+        expected_url = "/q/7/clientFilesQuestion/after.wav"
+    else:
+        source = "https://example.test/before.wav"
+        expected_url = "https://example.test/after.wav"
+    html = f'<pl-audio-player {attribute}="{source}"></pl-audio-player>'
+    prepare(html, data)
+    prepared_state = data["params"][audio_player.PARAMS_KEY].copy()
+
+    document = lxml.html.fragment_fromstring(
+        render(html.replace("before.wav", "after.wav"), data)
+    )
+
+    assert document.xpath(".//audio")[0].attrib["src"] == expected_url
+    assert data["params"][audio_player.PARAMS_KEY] == prepared_state
+
+
+def test_directory_source_requires_a_prepared_selection(data: dict[str, Any]) -> None:
+    html = '<pl-audio-player source-directory="clips"></pl-audio-player>'
+
+    with pytest.raises(ValueError, match="No prepared audio selection"):
+        render(html, data)
 
 
 @pytest.mark.parametrize(

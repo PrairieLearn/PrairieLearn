@@ -96,6 +96,8 @@ To choose a file from the question's `clientFilesQuestion/clips` directory:
 
 Selection is deterministic for the variant seed, player name, source directory, and available files. The selected path is saved during variant preparation, so rendering the same variant does not choose another file. Subdirectories and unsupported files are skipped. A missing directory or a directory without eligible files produces an error.
 
+Existing variants without a saved selection must be regenerated for `source-directory`. Players using `file-name` or `url` can render from their current attributes when no saved selection exists.
+
 Use this selection mode when the chosen recording does not change the correct answer. When the answer depends on the audio, select the file and answer together in `generate()` instead:
 
 ```python title="server.py"
