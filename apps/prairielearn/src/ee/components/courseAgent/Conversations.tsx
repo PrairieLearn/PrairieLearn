@@ -7,6 +7,7 @@ import clsx from 'clsx';
 import {
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
   type SyntheticEvent,
   useCallback,
   useEffect,
@@ -140,6 +141,7 @@ function ConversationPicker({
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId);
 
   const [draft, setDraft] = useState('');
+  const starter = useStarterPrompt(setDraft);
   // The mode a new conversation starts in: the one this user last chose in this course.
   const defaultApprovalModeKey = trpc.courseAgent.defaultApprovalMode.queryKey();
   const newApprovalMode =
@@ -180,7 +182,7 @@ function ConversationPicker({
   const createError = getAppError<CourseAgentError['Create']>(create.error);
   return (
     <div className="d-flex flex-column flex-grow-1 overflow-hidden">
-      <div className="d-flex gap-2 align-items-center border-bottom px-3 py-2">
+      <div className="d-flex gap-2 align-items-center border-bottom p-3">
         <Dropdown className="flex-grow-1" style={{ minWidth: 0 }}>
           <Dropdown.Toggle
             variant="light"
@@ -243,22 +245,21 @@ function ConversationPicker({
         />
       ) : active ? (
         <FileDropArea enabled={!create.isPending} onDrop={drafts.add}>
-          <div className="flex-grow-1 p-3">
+          <div className="flex-grow-1 overflow-auto p-3" style={{ minHeight: 0 }}>
             {create.isPending ? (
               <div className="d-flex flex-column gap-3">
                 <UserMessage text={create.variables.text} />
                 <PendingStatus label="Starting sandbox…" />
               </div>
             ) : (
-              <p className="text-muted text-center my-4">
-                Ask the course agent about your course or about PrairieLearn.
-              </p>
+              <EmptyConversation onStart={starter.start} />
             )}
             {create.isError && (
               <AppErrorAlert error={createError} render={{ UNKNOWN: ({ message }) => message }} />
             )}
           </div>
           <Composer
+            ref={starter.composerRef}
             draft={draft}
             disabled={create.isPending}
             pending={create.isPending}
@@ -276,6 +277,73 @@ function ConversationPicker({
         </FileDropArea>
       ) : null}
     </div>
+  );
+}
+
+/** Requests staff can send as they are, for those who are not sure what to ask. */
+const STARTER_PROMPTS = [
+  { icon: 'bi-pencil-square', text: 'Help me write a new question' },
+  { icon: 'bi-file-earmark-pdf', text: 'Turn a PDF into a PrairieLearn assessment' },
+  { icon: 'bi-bar-chart', text: 'Find questions students struggled with on my last exam' },
+  { icon: 'bi-calendar-plus', text: 'Set up next semester from my current course instance' },
+];
+
+/**
+ * A starter fills the message box instead of sending, so staff can change it first. Focus and a
+ * brief pulse show where it went.
+ */
+function useStarterPrompt(setDraft: (draft: string) => void) {
+  const composerRef = useRef<HTMLDivElement>(null);
+  const start = (text: string) => {
+    setDraft(text);
+    const composer = composerRef.current;
+    composer?.querySelector('textarea')?.focus();
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      composer?.animate([{}, { transform: 'scale(1.02)' }, {}], {
+        duration: 400,
+        easing: 'ease-out',
+      });
+    }
+  };
+  return { composerRef, start };
+}
+
+function EmptyConversation({ onStart }: { onStart: (text: string) => void }) {
+  return (
+    <div className="my-3">
+      <h3 className="h5 mb-3">What can I help with?</h3>
+      <div className="course-agent-starters">
+        {STARTER_PROMPTS.map(({ icon, text }) => (
+          <StarterPromptButton key={text} icon={icon} text={text} onStart={onStart} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function StarterPromptButton({
+  icon,
+  text,
+  onStart,
+}: {
+  icon: string;
+  text: string;
+  onStart: (text: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="course-agent-starter btn border rounded-3 p-2 d-flex flex-column gap-2 small text-start"
+      onClick={() => onStart(text)}
+    >
+      <span
+        className="course-agent-starter-icon rounded-2 bg-primary-subtle text-primary d-flex align-items-center justify-content-center"
+        aria-hidden="true"
+      >
+        <i className={clsx('bi', icon)} />
+      </span>
+      {text}
+    </button>
   );
 }
 
@@ -426,6 +494,7 @@ function Chat({
   // A result the agent has not received, for example after Stop, goes with the next message.
   const readyToSend = (!pendingReview || lifecycle.reviewWaitsForMessage) && agentIdle;
   const [draft, setDraft] = useState('');
+  const starter = useStarterPrompt(setDraft);
   // A new conversation's first attachments start in the composer, where their uploads show progress.
   const drafts = useDraftAttachments(initialMessage?.attachments);
   const [sending, setSending] = useState(false);
@@ -628,14 +697,13 @@ function Chat({
         role="region"
         aria-label="Conversation"
       >
-        <div ref={stickToBottom.contentRef} className="d-flex flex-column gap-3 p-3">
+        {/* Extra room under the last message keeps it from sitting against the message box. */}
+        <div ref={stickToBottom.contentRef} className="d-flex flex-column gap-3 p-3 pb-5">
           {!showInitialText && !historyReady && !connectionError && !connectionFailed && (
             <Loading />
           )}
-          {historyReady && !showInitialText && messages.length === 0 && (
-            <p className="text-muted text-center my-4">
-              Ask the course agent about your course or about PrairieLearn.
-            </p>
+          {historyReady && !showInitialText && !sending && messages.length === 0 && (
+            <EmptyConversation onStart={starter.start} />
           )}
           {messages.map((message, index) => (
             <Message
@@ -717,6 +785,7 @@ function Chat({
         </div>
       </div>
       <Composer
+        ref={starter.composerRef}
         draft={draft}
         disabled={!connected || !(readyToSend || replyDenies) || deny.isPending}
         placeholder={
@@ -747,6 +816,7 @@ function Chat({
 }
 
 function Composer({
+  ref,
   draft,
   onDraftChange,
   onSubmit,
@@ -763,6 +833,7 @@ function Composer({
   children,
   onStop,
 }: {
+  ref?: Ref<HTMLDivElement>;
   draft: string;
   onDraftChange: (draft: string) => void;
   onSubmit: (event?: SyntheticEvent) => void;
@@ -794,7 +865,10 @@ function Composer({
 
   return (
     <Form className="border-top p-3" onSubmit={submit}>
-      <div className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}>
+      <div
+        ref={ref}
+        className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}
+      >
         <DraftAttachmentList
           attachments={attachments}
           sending={pending}
