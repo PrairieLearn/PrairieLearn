@@ -379,7 +379,7 @@ describe('course agent turns', () => {
     ]);
   });
 
-  it("shows Codex's plan as a part replaced in place and marks it ended with the turn", async () => {
+  it("shows Codex's plan as a part replaced in place and clears it when the turn ends", async () => {
     const { sandbox, native, emit } = runner();
     const accepted = Promise.withResolvers<undefined>();
     const turn = new SandboxTurn(
@@ -398,6 +398,7 @@ describe('course agent turns', () => {
     update([
       { step: 'Read the question', status: 'completed' },
       { step: 'Run the tests', status: 'inProgress' },
+      { step: 'Report back', status: 'blocked' },
     ]);
     emit({
       method: 'turn/completed',
@@ -411,9 +412,9 @@ describe('course agent turns', () => {
       steps: [
         { text: 'Read the question', status: 'completed' },
         { text: 'Run the tests', status: 'inProgress' },
+        { text: 'Report back', status: 'pending' },
       ],
     };
-    // The turn's end marks its plan as over, so a later turn in the same message does not show it.
     expect(chunks.filter((chunk) => chunk.type === 'data-plan')).toEqual([
       {
         type: 'data-plan',
@@ -427,7 +428,7 @@ describe('course agent turns', () => {
         },
       },
       { type: 'data-plan', id: 'plan:turn', data: plan },
-      { type: 'data-plan', id: 'plan:turn', data: { ...plan, ended: true } },
+      { type: 'data-plan', id: 'plan:turn', data: { v: 1, steps: [] } },
     ]);
   });
 
@@ -586,7 +587,7 @@ describe('course agent turns', () => {
         dynamicTools: [
           { name: 'list_course_datasets' },
           { name: 'get_course_data' },
-            {
+          {
             name: 'offer_page',
             inputSchema: {
               properties: {

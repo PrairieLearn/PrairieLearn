@@ -418,18 +418,15 @@ export type InputRequestPart = z.infer<typeof InputRequestPartSchema>;
 export const PlanPartSchema = z.object({
   v: z.literal(1),
   /**
-   * Set when the plan's turn ends. A later turn can continue the same message, and until it
-   * writes anything, nothing else in the message says the plan is no longer being followed.
+   * No steps means nothing to show: the agent cleared its plan, or its turn ended. A later turn
+   * can continue the same message, so the end of a turn clears that turn's plan.
    */
-  ended: z.literal(true).optional(),
-  steps: z
-    .array(
-      z.object({
-        text: z.string(),
-        status: z.enum(['pending', 'inProgress', 'completed']),
-      }),
-    )
-    .min(1),
+  steps: z.array(
+    z.object({
+      text: z.string(),
+      status: z.enum(['pending', 'inProgress', 'completed']),
+    }),
+  ),
 });
 
 export type PlanPart = z.infer<typeof PlanPartSchema>;

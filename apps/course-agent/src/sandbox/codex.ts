@@ -30,7 +30,7 @@ import { createCodexConnection } from './codex-connection.js';
 import type { CourseSandbox } from './sandbox.js';
 import { MESSAGE_TOOL_CHARS, toolCallFromItem } from './tool-calls.js';
 
-/** The most of the agent's plan that history keeps. */
+/** Bounds on the plan part, which history keeps for every turn. */
 const MAX_PLAN_STEPS = 30;
 const PLAN_STEP_CHARS = 200;
 
@@ -45,12 +45,18 @@ const TextDelta = z.object({
   itemId: z.string(),
   delta: z.string(),
 });
-/** Codex's `update_plan` tool, enabled in its config, reports the whole plan on every change. */
+/**
+ * Codex's `update_plan` tool, enabled in its config, reports the whole plan on every change. The
+ * plan is only shown, so a status this adapter does not know must not fail the turn.
+ */
 const PlanUpdated = z.object({
   threadId: z.string(),
   turnId: z.string(),
   plan: z.array(
-    z.object({ step: z.string(), status: z.enum(['pending', 'inProgress', 'completed']) }),
+    z.object({
+      step: z.string(),
+      status: z.enum(['pending', 'inProgress', 'completed']).catch('pending'),
+    }),
   ),
 });
 const TurnCompleted = z.object({
@@ -163,8 +169,8 @@ export class CodexAppServerClient {
   private runningTools = new Map<string, ToolCall>();
   /** Chat parts for steered messages Codex has acknowledged but the agent has not read, by tag. */
   private undeliveredSteers = new Map<string, UIMessageChunk>();
-  /** The plan this turn is showing, which the turn's end marks as over. */
-  private plan: { id: string; data: PlanPart } | null = null;
+  /** The part of the plan this turn is showing, which the turn's end clears. */
+  private planId: string | null = null;
   /** Tool call characters in the open message, which continuation turns append to. */
   private toolChars = { messageId: '', used: 0 };
   private failure: Error | null = null;
@@ -184,7 +190,7 @@ export class CodexAppServerClient {
     this.parts.clear();
     this.runningTools.clear();
     this.undeliveredSteers.clear();
-    this.plan = null;
+    this.planId = null;
     if (this.toolChars.messageId !== messageId) this.toolChars = { messageId, used: 0 };
     this.onReview = onReview;
     void this.terminal.promise.catch(() => {});
@@ -569,25 +575,15 @@ export class CodexAppServerClient {
 
   private updatePlan({ threadId, turnId, plan }: z.infer<typeof PlanUpdated>) {
     if (threadId !== this.threadId || (this.turnId && turnId !== this.turnId)) return;
-    // One part per turn, replaced each time the agent sends its plan again. An empty plan leaves
-    // nothing to follow, so it ends the one shown.
+    if (plan.length === 0 && !this.planId) return;
+    // One part per turn, replaced each time the agent sends its plan again.
     const id = `plan:${turnId}`;
-    if (plan.length === 0) {
-      if (this.plan) this.emit({ type: 'data-plan', id, data: { ...this.plan.data, ended: true } });
-      this.plan = null;
-      return;
-    }
-    this.plan = {
-      id,
-      data: {
-        v: 1,
-        steps: plan.slice(0, MAX_PLAN_STEPS).map(({ step, status }) => ({
-          text: step.length > PLAN_STEP_CHARS ? `${step.slice(0, PLAN_STEP_CHARS - 1)}…` : step,
-          status,
-        })),
-      },
-    };
-    this.emit({ type: 'data-plan', ...this.plan });
+    const steps = plan.slice(0, MAX_PLAN_STEPS).map(({ step, status }) => ({
+      text: step.length > PLAN_STEP_CHARS ? `${step.slice(0, PLAN_STEP_CHARS - 1)}…` : step,
+      status,
+    }));
+    this.planId = steps.length > 0 ? id : null;
+    this.emit({ type: 'data-plan', id, data: { v: 1, steps } satisfies PlanPart });
   }
 
   /** A tool call's history part, replaced in place when the call completes. */
@@ -637,15 +633,15 @@ export class CodexAppServerClient {
     }
     this.runningTools.clear();
     // The plan was this turn's. A later turn continues the same message, and the chat would
-    // otherwise take the plan for that turn's until it wrote something.
-    if (this.plan) {
+    // otherwise take the plan for that turn's.
+    if (this.planId) {
       this.controller.enqueue({
         type: 'data-plan',
-        id: this.plan.id,
-        data: { ...this.plan.data, ended: true } satisfies PlanPart,
+        id: this.planId,
+        data: { v: 1, steps: [] } satisfies PlanPart,
       });
     }
-    this.plan = null;
+    this.planId = null;
     if (error) {
       this.controller.enqueue({
         type: 'error',

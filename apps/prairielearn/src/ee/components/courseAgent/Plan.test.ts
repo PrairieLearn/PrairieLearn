@@ -20,17 +20,7 @@ describe('planOf', () => {
   });
 
   it('hides a plan once its turn has ended', () => {
-    const message = assistant([
-      { type: 'data-plan', id: 'plan:turn', data: { v: 1, steps, ended: true } },
-    ]);
-    expect(planOf(message)).toBeNull();
-  });
-
-  it('hides an earlier turn’s plan when a later turn continues the message', () => {
-    const message = assistant([
-      { type: 'data-plan', id: 'plan:turn', data: { v: 1, steps } },
-      { type: 'data-turn', id: 'review:1', data: { tag: 'review:1' } },
-    ]);
+    const message = assistant([{ type: 'data-plan', id: 'plan:turn', data: { v: 1, steps: [] } }]);
     expect(planOf(message)).toBeNull();
   });
 });

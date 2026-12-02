@@ -13,32 +13,36 @@ export function planOf(message: UIMessage | undefined): PlanPart | null {
   if (message?.role !== 'assistant') return null;
   for (let i = message.parts.length - 1; i >= 0; i--) {
     const part = message.parts[i];
-    // A plan before this marker belongs to an earlier turn of the same message.
-    if (part.type === 'data-turn') return null;
     if (part.type === 'data-plan') {
       const plan = PlanPartSchema.safeParse(part.data).data;
-      return plan && !plan.ended ? plan : null;
+      return plan?.steps.length ? plan : null;
     }
   }
   return null;
 }
 
-/** Icons stay still, so the strip does not compete with the status line that shows it is working. */
-function StepIcon({ status }: { status: PlanStep['status'] }) {
+/** Centers an icon on the first line of the text beside it. */
+function IconSlot({ className }: { className: string }) {
   return (
     <span
       className="course-agent-plan-icon d-flex align-items-center justify-content-center flex-shrink-0"
       aria-hidden="true"
     >
-      <i
-        className={clsx(
-          'bi',
-          status === 'inProgress' && 'bi-arrow-right-circle-fill text-primary',
-          status === 'completed' && 'bi-check-circle-fill text-success',
-          status === 'pending' && 'bi-circle text-body-tertiary',
-        )}
-      />
+      <i className={clsx('bi', className)} />
     </span>
+  );
+}
+
+/** Icons stay still, so the strip does not compete with the status line that shows it is working. */
+function StepIcon({ status }: { status: PlanStep['status'] }) {
+  return (
+    <IconSlot
+      className={clsx(
+        status === 'inProgress' && 'bi-arrow-right-circle-fill text-primary',
+        status === 'completed' && 'bi-check-circle-fill text-success',
+        status === 'pending' && 'bi-circle text-body-tertiary',
+      )}
+    />
   );
 }
 
@@ -52,13 +56,14 @@ export function PlanChecklist({ plan }: { plan: PlanPart }) {
   const inProgress = plan.steps.findIndex((step) => step.status === 'inProgress');
   const pending = plan.steps.findIndex((step) => step.status === 'pending');
   // Between steps, the next one to start is the current one; after the last, the last is.
-  const index = inProgress !== -1 ? inProgress : pending !== -1 ? pending : plan.steps.length - 1;
-  const current = plan.steps[index];
-  const position = `Step ${index + 1} of ${plan.steps.length}`;
+  const currentIndex =
+    inProgress !== -1 ? inProgress : pending !== -1 ? pending : plan.steps.length - 1;
+  const current = plan.steps[currentIndex];
+  const position = `Step ${currentIndex + 1} of ${plan.steps.length}`;
 
   return (
     <div className="small border-top">
-      {/* Announces each step as the agent reaches it. */}
+      {/* Outside the button, so opening or closing the list does not announce the step again. */}
       <div className="visually-hidden" role="status">
         {position}: {current.text}
       </div>
@@ -81,17 +86,12 @@ export function PlanChecklist({ plan }: { plan: PlanPart }) {
           </>
         )}
         <span className="flex-shrink-0 text-body-secondary">{position}</span>
-        <span
-          className="course-agent-plan-icon d-flex align-items-center justify-content-center flex-shrink-0"
-          aria-hidden="true"
-        >
-          <i
-            className={clsx(
-              'bi small text-body-secondary',
-              expanded ? 'bi-chevron-down' : 'bi-chevron-right',
-            )}
-          />
-        </span>
+        <IconSlot
+          className={clsx(
+            'small text-body-secondary',
+            expanded ? 'bi-chevron-down' : 'bi-chevron-right',
+          )}
+        />
       </button>
       {expanded && (
         <ol
