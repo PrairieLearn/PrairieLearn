@@ -1,12 +1,19 @@
 -- BLOCK insert_course_agent_conversation
 INSERT INTO
-  course_agent_conversations (course_id, user_id, agent_conversation_id, title)
+  course_agent_conversations (
+    course_id,
+    user_id,
+    agent_conversation_id,
+    title,
+    approval_mode
+  )
 VALUES
   (
     $course_id,
     $user_id,
     $agent_conversation_id,
-    $title
+    $title,
+    $approval_mode
   )
 RETURNING
   *;
@@ -32,10 +39,27 @@ WHERE
   AND course_id = $course_id
   AND user_id = $user_id;
 
+-- BLOCK select_course_agent_conversation_by_agent_id
+SELECT
+  *
+FROM
+  course_agent_conversations
+WHERE
+  agent_conversation_id = $agent_conversation_id;
+
 -- BLOCK update_course_agent_conversation_title
 UPDATE course_agent_conversations
 SET
   title = $title
+WHERE
+  id = $id
+RETURNING
+  *;
+
+-- BLOCK update_course_agent_conversation_approval_mode
+UPDATE course_agent_conversations
+SET
+  approval_mode = $approval_mode
 WHERE
   id = $id
 RETURNING

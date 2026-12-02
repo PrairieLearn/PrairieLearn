@@ -1,6 +1,6 @@
 import * as crypto from 'node:crypto';
 
-import { createTRPCProxyClient, httpLink, unstable_localLink } from '@trpc/client';
+import { createTRPCProxyClient, httpLink, localLink } from '@trpc/client';
 import * as jose from 'jose';
 
 import { type CourseFilesRouter, courseFilesRouter } from '../api/trpc/index.js';
@@ -11,7 +11,7 @@ type CourseFilesClient = ReturnType<typeof createTRPCProxyClient<CourseFilesRout
 
 function getCourseFilesLink() {
   if (config.courseFilesApiTransport === 'process') {
-    return unstable_localLink({
+    return localLink({
       router: courseFilesRouter,
       createContext: async () => ({ jwt: null, bypassJwt: true }),
     });
