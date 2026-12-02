@@ -9,19 +9,17 @@ ADD COLUMN parent_id BIGINT;
 ALTER TABLE rubric_items
 ADD COLUMN is_group BOOLEAN NOT NULL DEFAULT FALSE;
 
--- Selection rules, only meaningful on groups. NULL means "no limit".
--- "Select one" is max_selections = 1; "required" is min_selections = 1.
-ALTER TABLE rubric_items
-ADD COLUMN min_selections INTEGER;
+-- How many of a group's items a grader can select. NULL means any number.
+CREATE TYPE enum_rubric_item_selection_rule AS ENUM('up_to_one', 'exactly_one', 'at_least_one');
 
 ALTER TABLE rubric_items
-ADD COLUMN max_selections INTEGER;
+ADD COLUMN selection_rule enum_rubric_item_selection_rule;
 
 ALTER TABLE rubric_items
 ADD CONSTRAINT rubric_items_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES rubric_items (id) ON UPDATE CASCADE ON DELETE CASCADE NOT VALID;
 
 -- Groups carry no points or key binding; selection rules are only allowed on
--- groups and must describe a satisfiable range.
+-- groups.
 ALTER TABLE rubric_items
 ADD CONSTRAINT rubric_items_group_fields_check CHECK (
   (
@@ -32,22 +30,8 @@ ADD CONSTRAINT rubric_items_group_fields_check CHECK (
     )
     OR (
       NOT is_group
-      AND min_selections IS NULL
-      AND max_selections IS NULL
+      AND selection_rule IS NULL
     )
-  )
-  AND (
-    min_selections IS NULL
-    OR min_selections >= 0
-  )
-  AND (
-    max_selections IS NULL
-    OR max_selections >= 1
-  )
-  AND (
-    min_selections IS NULL
-    OR max_selections IS NULL
-    OR min_selections <= max_selections
   )
   AND (
     parent_id IS NULL

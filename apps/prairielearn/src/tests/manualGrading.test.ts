@@ -60,8 +60,7 @@ interface RubricItem {
   always_show_to_students: boolean;
   depth?: number;
   is_group?: boolean;
-  min_selections?: number;
-  max_selections?: number;
+  selection_rule?: 'up_to_one' | 'exactly_one' | 'at_least_one';
   description_render?: string;
   explanation_render?: string;
   grader_note_render?: string;
@@ -137,7 +136,7 @@ let selected_rubric_items: number[] | undefined;
 
 async function submitGradeForm(
   method: 'rubric' | 'points' | 'percentage' = 'rubric',
-): Promise<void> {
+): Promise<Response> {
   const manualGradingIQPage = await (await fetch(manualGradingIQUrl)).text();
   const $manualGradingIQPage = cheerio.load(manualGradingIQPage);
   const form = $manualGradingIQPage('form[name=manual-grading-form]');
@@ -158,7 +157,7 @@ async function submitGradeForm(
       params.append('rubric_item_selected_manual', id);
     });
   if (method === 'percentage') params.append('use_score_perc', 'on');
-  await fetch(manualGradingIQUrl, {
+  return await fetch(manualGradingIQUrl, {
     method: 'POST',
     headers: { 'Content-type': 'application/x-www-form-urlencoded' },
     body: params,
@@ -1169,7 +1168,7 @@ describe('Manual Grading', { timeout: 80_000, concurrent: false }, function () {
             is_group: row.is_group,
             parent: rows.find((other) => other.id === row.parent_id)?.description ?? null,
             key_binding: row.key_binding,
-            max_selections: row.max_selections,
+            selection_rule: row.selection_rule,
           }));
         }
 
@@ -1198,7 +1197,7 @@ describe('Manual Grading', { timeout: 80_000, concurrent: false }, function () {
           // grading's applied items survive the re-score.
           const response = await saveRubricItems([
             first,
-            group('Select one', { max_selections: 1 }),
+            group('Select one', { selection_rule: 'up_to_one' }),
             { ...second, depth: 1 },
             { ...third, depth: 1 },
             group('Outer'),
@@ -1217,20 +1216,20 @@ describe('Manual Grading', { timeout: 80_000, concurrent: false }, function () {
             is_group: false,
             parent,
             key_binding,
-            max_selections: null,
+            selection_rule: null,
           });
           const groupRow = (
             description: string,
             parent: string | null,
-            max_selections: number | null = null,
-          ) => ({ description, is_group: true, parent, key_binding: null, max_selections });
+            selection_rule: RubricItem['selection_rule'] | null = null,
+          ) => ({ description, is_group: true, parent, key_binding: null, selection_rule });
 
           const rows = await selectRubricRows();
           assert.deepEqual(
             rows.map(({ id: _id, ...row }) => row),
             [
               leaf(first, null, '1'),
-              groupRow('Select one', null, 1),
+              groupRow('Select one', null, 'up_to_one'),
               leaf(second, 'Select one', '2'),
               leaf(third, 'Select one', '3'),
               groupRow('Outer', null),
@@ -1246,6 +1245,15 @@ describe('Manual Grading', { timeout: 80_000, concurrent: false }, function () {
         });
 
         test('nesting does not change the existing grade', async () => {
+          assert.equal(await selectManualPoints(), manualPointsBefore);
+        });
+
+        test('rejects a grade with two items selected in a select-one group', async () => {
+          const selectedBefore = selected_rubric_items;
+          selected_rubric_items = [1, 2];
+          const response = await submitGradeForm();
+          selected_rubric_items = selectedBefore;
+          assert.equal(response.status, 400);
           assert.equal(await selectManualPoints(), manualPointsBefore);
         });
 
@@ -1267,7 +1275,7 @@ describe('Manual Grading', { timeout: 80_000, concurrent: false }, function () {
           {
             case: 'a selection rule on a group that contains groups',
             items: [
-              group('Outer', { max_selections: 1 }),
+              group('Outer', { selection_rule: 'up_to_one' }),
               group('Inner', { depth: 1 }),
               { points: 1, description: 'Leaf', always_show_to_students: true, depth: 2 },
             ],
