@@ -15,7 +15,10 @@ import {
 
 type Row = EditorTreeRow & { name: string };
 
-/** Builds rows from strings like "  G name" (group) or "  name:3" (item with points). */
+/**
+ * Builds rows from strings like "  G name", "  G name exactly_one" (group with
+ * a selection rule) or "  name:3" (item with points).
+ */
 function rows(...specs: string[]): Row[] {
   return specs.map((spec) => {
     const depth = (spec.length - spec.trimStart().length) / 2;
@@ -23,15 +26,13 @@ function rows(...specs: string[]): Row[] {
     const isGroup = text.startsWith('G ');
     const [name, rule = ''] = (isGroup ? text.slice(2) : text).split(' ');
     const [label, points = '1'] = name.split(':');
-    const [min, max] = rule.split('-').map((n) => (n === '' ? null : Number(n)));
     return {
       name: label,
       depth,
       rubric_item: {
         is_group: isGroup,
         points: isGroup ? 0 : Number(points),
-        min_selections: rule ? min : null,
-        max_selections: rule ? max : null,
+        selection_rule: (rule || null) as EditorTreeRow['rubric_item']['selection_rule'],
       },
     };
   });
@@ -86,13 +87,17 @@ describe('rubricPointRange', () => {
   });
 
   it('counts only the allowed number of items in a group with a rule', () => {
-    assert.deepEqual(rubricPointRange(rows('G g 1-1', '  a:3', '  b:2', '  c:0')), {
+    assert.deepEqual(rubricPointRange(rows('G g exactly_one', '  a:3', '  b:2', '  c:0')), {
       max: 3,
       min: 0,
     });
-    assert.deepEqual(rubricPointRange(rows('G g -2', '  a:-1', '  b:-0.5', '  c:-2')), {
+    assert.deepEqual(rubricPointRange(rows('G g up_to_one', '  a:-1', '  b:-0.5', '  c:-2')), {
       max: 0,
-      min: -3,
+      min: -2,
+    });
+    assert.deepEqual(rubricPointRange(rows('G g at_least_one', '  a:1', '  b:-0.5', '  c:-2')), {
+      max: 1,
+      min: -2.5,
     });
   });
 });
@@ -113,7 +118,7 @@ describe('treeGuides', () => {
 
 describe('subgroupBlocker', () => {
   it('allows a subgroup only in top-level groups without a selection rule', () => {
-    const list = rows('G g', '  a', 'G r 1-1', '  b', 'G h', '  G i', '    c');
+    const list = rows('G g', '  a', 'G r exactly_one', '  b', 'G h', '  G i', '    c');
     assert.isNull(subgroupBlocker(list, 0));
     assert.match(subgroupBlocker(list, 2) ?? '', /Any number/);
     assert.match(subgroupBlocker(list, 5) ?? '', /at most 3 levels/);
@@ -121,25 +126,16 @@ describe('subgroupBlocker', () => {
 });
 
 describe('groupWarning', () => {
-  it('flags empty groups and rules the items cannot meet', () => {
-    const list = rows(
-      'G empty',
-      'G ok 1-1',
-      '  a',
-      '  b',
-      'G short 3-',
-      '  c',
-      'G flipped 2-1',
-      '  d',
-    );
-    assert.equal(groupWarning(list, 0)?.label, 'Empty group');
-    assert.isNull(groupWarning(list, 1));
+  it('flags empty groups, blocking saves when they require a selection', () => {
+    const list = rows('G empty', 'G required exactly_one', 'G ok exactly_one', '  a');
+    assert.deepEqual(groupWarning(list, 0), {
+      label: 'Empty group',
+      body: 'Add items to this group, or delete it.',
+      blocksSave: false,
+    });
+    assert.isTrue(groupWarning(list, 1)?.blocksSave);
     assert.isNull(groupWarning(list, 2));
-    assert.match(
-      groupWarning(list, 4)?.body ?? '',
-      /at least 3 selected, but the group has 1 item\./,
-    );
-    assert.equal(groupWarning(list, 6)?.label, 'Invalid rule');
+    assert.isNull(groupWarning(list, 3));
   });
 });
 
@@ -183,11 +179,11 @@ describe('projectDrop', () => {
     // Inside `h`, the item in `i` would be 4 levels deep, so `i` stops in `g`.
     assert.deepEqual(drop(deep, 3, 3, 2), ['g', '  h', '    a', '  i', '    b']);
     assert.equal(drop(deep, 3, 2), 'Rubrics can have at most 3 levels.');
-    const ruled = rows('G r 1-1', '  a', 'G g', '  b');
+    const ruled = rows('G r exactly_one', '  a', 'G g', '  b');
     assert.deepEqual(drop(ruled, 2, 2, 1), ['r', '  a', 'g', '  b']);
-    assert.deepEqual(drop(rows('G r 1-1', '  a', 'b'), 2, 2, 1), ['r', '  a', '  b']);
+    assert.deepEqual(drop(rows('G r exactly_one', '  a', 'b'), 2, 2, 1), ['r', '  a', '  b']);
     assert.equal(
-      drop(rows('G r 1-1', '  a', '  b', 'G g', '  c'), 3, 1),
+      drop(rows('G r exactly_one', '  a', '  b', 'G g', '  c'), 3, 1),
       'Groups can only go inside a group set to "Any number".',
     );
   });

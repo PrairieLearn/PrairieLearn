@@ -3,7 +3,12 @@ import { z } from 'zod';
 import { IdSchema } from '@prairielearn/zod';
 
 import { StaffRubricItemSchema, StaffRubricSchema } from './client/safe-db-types.js';
-import { RubricGradingItemSchema, RubricGradingSchema, type RubricItem } from './db-types.js';
+import {
+  EnumRubricItemSelectionRuleSchema,
+  RubricGradingItemSchema,
+  RubricGradingSchema,
+  type RubricItem,
+} from './db-types.js';
 
 export const AppliedRubricItemSchema = z.object({
   /** ID of the rubric item to be applied. */
@@ -113,8 +118,7 @@ export const RubricSettingsBodySchema = z.object({
         always_show_to_students: z.boolean(),
         depth: z.coerce.number().int().nonnegative().optional(),
         is_group: z.boolean().optional(),
-        min_selections: z.coerce.number().int().nullable().optional(),
-        max_selections: z.coerce.number().int().nullable().optional(),
+        selection_rule: EnumRubricItemSelectionRuleSchema.nullable().optional(),
       }),
     )
     .default([]),
