@@ -31,7 +31,6 @@ DIRECTORY_URL_OPTIONS = {
 
 AUDIO_EXTENSIONS = frozenset({".aac", ".flac", ".m4a", ".mp3", ".oga", ".ogg", ".wav"})
 
-PARAMS_KEY = "_pl_audio_player"
 PLAYBACK_COUNT_NAME_PREFIX = "_pl_audio_player_plays_"
 SCHEMA_PATH = Path(__file__).parent / "schemas" / "pl-audio-player.json"
 
@@ -244,13 +243,6 @@ def _source(
     return {"directory": config.directory.value, "file_name": relative.as_posix()}
 
 
-def _state(data: pl.QuestionData) -> dict[str, dict[str, str]]:
-    value = data["params"].setdefault(PARAMS_KEY, {})
-    if not isinstance(value, dict):
-        raise TypeError(f'data["params"]["{PARAMS_KEY}"] must be an object.')
-    return value
-
-
 def _plays(p: int) -> str:
     """Format and pluralize 'p plays'"""
     return f"{p} play{'s' if p != 1 else ''}"
@@ -261,14 +253,8 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
     pl.validate_element(element, SCHEMA_PATH)
     config = Config.from_element(element)
 
-    state = _state(data)
-    if config.player_name in state:
-        raise ValueError(
-            f'Duplicate player-name "{config.player_name}". '
-            "Set distinct player-name values when multiple players use the same source."
-        )
-
-    state[config.player_name] = _source(config, data)
+    pl.check_answers_names(data, _playback_count_name(config.player_name))
+    _source(config, data)
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:
@@ -289,11 +275,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
     element = _element(element_html)
     config = Config.from_element(element)
-    state = data["params"].get(PARAMS_KEY, {})
-    selection = state.get(config.player_name) if isinstance(state, dict) else None
-    # Existing variants are not prepared again when the question HTML changes.
-    if selection is None:
-        selection = _source(config, data)
+    selection = _source(config, data)
     if "url" in selection:
         src = selection["url"]
     else:

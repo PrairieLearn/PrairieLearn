@@ -19,6 +19,7 @@ def data(tmp_path: Path) -> dict[str, Any]:
     course_root.mkdir()
     return {
         "params": {},
+        "answers_names": {},
         "variant_seed": 12345,
         "manual_grading": False,
         "ai_grading": False,
@@ -91,6 +92,47 @@ def test_explicit_sources_render_in_variants_prepared_before_the_element_existed
     document = lxml.html.fragment_fromstring(render(html, data))
 
     assert document.xpath(".//audio")[0].attrib["src"] == expected_url
+
+
+@pytest.mark.parametrize("source_kind", ["question", "course", "url"])
+def test_source_corrections_apply_to_existing_variants(
+    data: dict[str, Any], source_kind: str
+) -> None:
+    original = write_media(data, "original.wav")
+    prepare(
+        '<pl-audio-player file-name="original.wav" player-name="prompt"></pl-audio-player>',
+        data,
+    )
+    # Older variants can still contain a source cached during preparation.
+    data["params"]["_pl_audio_player"] = {
+        "prompt": {
+            "directory": "clientFilesQuestion",
+            "file_name": "original.wav",
+        }
+    }
+    original.unlink()
+    if source_kind == "url":
+        attribute = 'url="https://cdn.example.test/corrected.wav"'
+        expected_url = "https://cdn.example.test/corrected.wav"
+    else:
+        course = source_kind == "course"
+        write_media(data, "corrected.wav", course=course)
+        directory = "clientFilesCourse" if course else "clientFilesQuestion"
+        attribute = f'file-name="corrected.wav" directory="{directory}"'
+        option = "client_files_course_url" if course else "client_files_question_url"
+        expected_url = f"{data['options'][option]}/corrected.wav"
+    count_name = f"{audio_player.PLAYBACK_COUNT_NAME_PREFIX}prompt"
+    data["raw_submitted_answers"] = {count_name: "1"}
+
+    document = lxml.html.fragment_fromstring(
+        render(
+            f'<pl-audio-player {attribute} player-name="prompt"></pl-audio-player>',
+            data,
+        )
+    )
+
+    assert document.xpath(".//audio")[0].attrib["src"] == expected_url
+    assert document.xpath(".//input[@type='hidden']")[0].attrib["value"] == "1"
 
 
 @pytest.mark.parametrize(
@@ -209,8 +251,7 @@ def test_automatic_names_are_stable_and_shared_by_render_and_parse(
     write_media(data, "clips/clip.wav")
     html = '<pl-audio-player file-name="clips/clip.wav"></pl-audio-player>'
     prepare(html, data)
-    (name,) = data["params"][audio_player.PARAMS_KEY]
-    count_name = f"{audio_player.PLAYBACK_COUNT_NAME_PREFIX}{name}"
+    (count_name,) = data["answers_names"]
     data["raw_submitted_answers"] = {count_name: "2"}
     data["submitted_answers"] = {count_name: "2", "answer": "kept"}
     document = lxml.html.fragment_fromstring(render(html, data))
@@ -220,10 +261,15 @@ def test_automatic_names_are_stable_and_shared_by_render_and_parse(
     parse(html, data)
     assert data["submitted_answers"] == {"answer": "kept"}
 
-    variant: dict[str, Any] = {**data, "params": {}, "variant_seed": 54321}
+    variant: dict[str, Any] = {
+        **data,
+        "params": {},
+        "answers_names": {},
+        "variant_seed": 54321,
+    }
     prepare(html.replace("></", ' label="New label"></'), variant)
-    assert list(variant["params"][audio_player.PARAMS_KEY]) == [name]
-    with pytest.raises(ValueError, match="distinct player-name"):
+    assert list(variant["answers_names"]) == [count_name]
+    with pytest.raises(KeyError, match='Duplicate "answers-name"'):
         prepare(html, data)
 
 
@@ -240,7 +286,7 @@ def test_automatic_names_distinguish_sources_and_local_directories(
         'url="https://example.test/clip.wav"',
     ):
         prepare(f"<pl-audio-player {source}></pl-audio-player>", data)
-    assert len(data["params"][audio_player.PARAMS_KEY]) == 4
+    assert len(data["answers_names"]) == 4
 
 
 @pytest.mark.parametrize(
