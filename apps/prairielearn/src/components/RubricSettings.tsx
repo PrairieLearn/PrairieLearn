@@ -965,7 +965,7 @@ export function RubricSettings({
                         Manual points (out of {assessmentQuestion.max_manual_points}, keep auto
                         points)
                       </label>
-                      <InfoButton
+                      <TooltipIconButton
                         label="More information about applying rubric to manual points"
                         title="If the rubric is applied to manual points only, then a student's auto points are kept, and the rubric items will be added to (or subtracted from) the autograder results."
                       />
@@ -986,7 +986,7 @@ export function RubricSettings({
                         />
                         Total points (out of {assessmentQuestion.max_points}, ignore auto points)
                       </label>
-                      <InfoButton
+                      <TooltipIconButton
                         label="More information about applying rubric to total points"
                         title={`If the rubric is applied to total points, then a student's auto points will be ignored, and the rubric items will be based on the total points of the question (${assessmentQuestion.max_points} points).`}
                       />
@@ -997,7 +997,7 @@ export function RubricSettings({
               <div className="mb-3" role="radiogroup" aria-labelledby={`${settingsId}-start`}>
                 <div id={`${settingsId}-start`} className="form-label mb-1">
                   Grading mode
-                  <InfoButton
+                  <TooltipIconButton
                     label="More information about grading mode"
                     title="This setting only affects starting points. Rubric items may always be added with positive or negative points."
                   />
@@ -1043,7 +1043,7 @@ export function RubricSettings({
                   <label className="form-label mb-1" htmlFor={`${settingsId}-min`}>
                     Minimum rubric score
                   </label>
-                  <InfoButton
+                  <TooltipIconButton
                     label="More information about minimum rubric score"
                     title="By default, penalties applied by rubric items cannot cause the rubric to have negative points. This value overrides this limit, e.g., for penalties that affect auto points or the assessment as a whole."
                   />
@@ -1065,7 +1065,7 @@ export function RubricSettings({
                   <label className="form-label mb-1" htmlFor={`${settingsId}-max`}>
                     Maximum extra credit
                   </label>
-                  <InfoButton
+                  <TooltipIconButton
                     label="More information about maximum extra credit"
                     title="By default, points are limited to the maximum points assigned to the question, and credit assigned by rubric items do not violate this limit. This value allows rubric points to extend beyond this limit, e.g., for bonus credit."
                   />
@@ -1097,7 +1097,7 @@ export function RubricSettings({
                   />
                   Require all graded submissions to be manually graded/reviewed
                 </label>
-                <InfoButton
+                <TooltipIconButton
                   label="More information about requiring manual grading"
                   title="Changes in rubric item values update the points for all previously graded submissions. If this option is selected, these submissions will also be tagged for manual grading, requiring a review by a grader."
                 />
@@ -1198,41 +1198,26 @@ export function RubricSettings({
                       explanation and grader note columns take the extra width. */}
                   <tr className="table-light fw-bold">
                     <td style={{ width: '1px' }} />
-                    <td style={{ width: '1px' }}>
-                      {hasCourseInstancePermissionEdit && rubricItems.length > 1 ? (
-                        // Sorts the items in every group at once, so it sits on
-                        // the column instead of on each group.
-                        <OverlayTrigger
-                          placement="top"
-                          tooltip={{
-                            props: { id: 'rubric-sort-by-points' },
-                            body: sortByPointsLabel,
-                          }}
-                        >
-                          <button
-                            type="button"
-                            className="btn btn-link p-0 border-0 fw-bold text-body text-decoration-none d-inline-flex align-items-center gap-1"
-                            aria-label={sortByPointsLabel}
-                            onClick={sortByPoints}
-                          >
-                            Points
-                            <i
-                              className={clsx('bi text-muted', {
-                                'bi-sort-numeric-down-alt': pointsOrder === 'highest-first',
-                                'bi-sort-numeric-down': pointsOrder === 'lowest-first',
-                                'bi-arrow-down-up': pointsOrder == null,
-                              })}
-                              aria-hidden="true"
-                            />
-                          </button>
-                        </OverlayTrigger>
-                      ) : (
-                        'Points'
+                    <td className="text-nowrap" style={{ width: '1px' }}>
+                      Points
+                      {/* Sorts the items in every group at once, so it sits on
+                          the column instead of on each group. */}
+                      {hasCourseInstancePermissionEdit && rubricItems.length > 1 && (
+                        <TooltipIconButton
+                          label={sortByPointsLabel}
+                          title={sortByPointsLabel}
+                          icon={clsx({
+                            'bi-sort-numeric-down-alt': pointsOrder === 'highest-first',
+                            'bi-sort-numeric-down': pointsOrder === 'lowest-first',
+                            'bi-arrow-down-up': pointsOrder == null,
+                          })}
+                          onClick={sortByPoints}
+                        />
                       )}
                     </td>
                     <td className="text-nowrap" style={{ width: '1px' }}>
                       Key
-                      <InfoButton
+                      <TooltipIconButton
                         label="More information about keyboard shortcuts"
                         title="The key that selects the item while grading. Leave blank to use the next free digit, shown in gray."
                       />
@@ -1242,7 +1227,7 @@ export function RubricSettings({
                     <td>Grader note</td>
                     <td className="text-nowrap" style={{ width: '1px' }}>
                       Always show
-                      <InfoButton
+                      <TooltipIconButton
                         label="More information about showing items to students"
                         title="Students always see checked items. They see unchecked items only when the item is selected for their submission."
                       />
@@ -1642,12 +1627,31 @@ function KeyBindingInput({
   );
 }
 
-function InfoButton({ label, title }: { label: string; title: string }) {
+/**
+ * A small icon button after a label, with a tooltip. Without `onClick` it only
+ * explains the label.
+ */
+function TooltipIconButton({
+  label,
+  title,
+  icon = 'bi-question-circle',
+  onClick,
+}: {
+  label: string;
+  title: string;
+  icon?: string;
+  onClick?: () => void;
+}) {
   const tooltipId = useId();
   return (
     <OverlayTrigger placement="bottom" tooltip={{ props: { id: tooltipId }, body: title }}>
-      <button type="button" className="btn btn-sm btn-ghost py-0 px-1" aria-label={label}>
-        <i className="bi bi-question-circle text-muted" aria-hidden="true" />
+      <button
+        type="button"
+        className="btn btn-sm btn-ghost py-0 px-1 ms-1"
+        aria-label={label}
+        onClick={onClick}
+      >
+        <i className={clsx('bi text-muted', icon)} aria-hidden="true" />
       </button>
     </OverlayTrigger>
   );
