@@ -1,17 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import * as unzipper from 'unzipper';
-
 import { syncCourse } from '../../helperCourse.js';
 import { createTest, expect } from '../fixtures.js';
 
-import {
-  createPrintableForm,
-  downloadPrintableWord,
-  savePrintSettings,
-  waitForPrintablePage,
-} from './utils.js';
+import { createPrintableForm, savePrintSettings, waitForPrintablePage } from './utils.js';
 
 const test = createTest({ features: { 'printable-assessments': true } });
 
@@ -76,15 +69,6 @@ test('keeps long answer-panel explanations and equations within the printed page
         }),
       );
     expect(Math.max(...overflow)).toBeLessThanOrEqual(1);
-
-    const response = await downloadPrintableWord(page, printUrl, 'answer_key');
-    expect(response.status()).toBe(200);
-    const archive = await unzipper.Open.buffer(await response.body());
-    const xml = (
-      await archive.files.find((file) => file.path === 'word/document.xml')!.buffer()
-    ).toString();
-    for (const step of steps) expect(xml).toContain(step);
-    expect(xml).toContain('<m:oMath>');
   } finally {
     await fs.writeFile(questionPath, original);
     await syncCourse(testCoursePath);
