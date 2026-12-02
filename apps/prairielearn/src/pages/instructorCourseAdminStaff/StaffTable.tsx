@@ -992,6 +992,7 @@ function StaffTableInner({
                   return (
                     <input
                       type="checkbox"
+                      autoComplete="off"
                       aria-label={`Select ${uid}`}
                       checked={row.getIsSelected()}
                       disabled={!row.getCanSelect()}

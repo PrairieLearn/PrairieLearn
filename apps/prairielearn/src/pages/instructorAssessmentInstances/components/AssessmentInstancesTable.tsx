@@ -278,6 +278,7 @@ export function AssessmentInstancesTable({
           cell: ({ row }) => (
             <input
               type="checkbox"
+              autoComplete="off"
               aria-label={`Select instance ${row.original.assessment_instance.id}`}
               checked={row.getIsSelected()}
               disabled={!row.getCanSelect()}

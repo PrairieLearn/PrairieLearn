@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
-import { Button, Dropdown, Modal, Spinner } from 'react-bootstrap';
+import { useRef, useState } from 'react';
+import { Button, Dropdown, Form, Modal, Spinner } from 'react-bootstrap';
 
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert } from '@prairielearn/trpc/react';
@@ -17,6 +17,8 @@ import type {
 import { PendingRegradeQuestionList } from './PendingRegradeQuestionList.js';
 import { TimeLimitModal } from './TimeLimitModal.js';
 import { useInvalidateAssessmentInstancesList } from './useInvalidateAssessmentInstancesList.js';
+
+const DELETE_ALL_CONFIRMATION_TEXT = 'delete all';
 
 type JobAction = 'grade' | 'gradeAndClose';
 type OpenModal = JobAction | 'regrade' | 'delete' | 'timeLimit' | null;
@@ -66,7 +68,9 @@ function describeTargetAssessmentInstances(target: AssessmentInstanceActionTarge
     case 'selected':
       return `${target.instances.length} assessment ${target.instances.length === 1 ? 'instance' : 'instances'}`;
     case 'all':
-      return 'all assessment instances';
+      return target.instances.length === 1
+        ? 'the only assessment instance'
+        : `all ${target.instances.length} assessment instances`;
     default:
       assertNever(target);
   }
@@ -145,7 +149,7 @@ export function AssessmentInstanceActions({
           </Dropdown.Item>
           <Dropdown.Item className="text-danger" onClick={() => setOpenModal('delete')}>
             <i className="bi bi-trash3 me-2" aria-hidden="true" />
-            Delete
+            {isAllInstancesTarget ? 'Delete all' : 'Delete'}
           </Dropdown.Item>
           {showLogsLink && (
             <>
@@ -381,17 +385,46 @@ function DeleteInstancesModal({
     },
   });
   const appError = getAppError<AssessmentInstancesError['delete']>(mutation.error);
+  const [confirmationText, setConfirmationText] = useState('');
+  const confirmationInputRef = useRef<HTMLInputElement>(null);
+  const requiresConfirmationText = target.kind === 'all';
+  const isConfirmed =
+    !requiresConfirmationText ||
+    confirmationText.trim().toLowerCase() === DELETE_ALL_CONFIRMATION_TEXT;
 
   return (
-    <Modal show={show} onHide={onHide} onExited={() => mutation.reset()}>
+    <Modal
+      show={show}
+      onHide={onHide}
+      onEntered={() => confirmationInputRef.current?.focus()}
+      onExited={() => {
+        mutation.reset();
+        setConfirmationText('');
+      }}
+    >
       <Modal.Header closeButton>
         <Modal.Title>{`Delete ${describeTargetForTitle(target)}`}</Modal.Title>
       </Modal.Header>
       <Modal.Body>
         <p>
           Are you sure you want to delete{' '}
-          <strong>{describeTargetAssessmentInstances(target)}</strong>? This cannot be undone.
+          <strong>{describeTargetAssessmentInstances(target)}</strong>?
+          {requiresConfirmationText && ' All submissions and scores will be permanently lost.'} This
+          cannot be undone.
         </p>
+        {requiresConfirmationText && (
+          <Form.Group controlId="delete-all-confirmation">
+            <Form.Label>
+              Type <strong>{DELETE_ALL_CONFIRMATION_TEXT}</strong> to confirm:
+            </Form.Label>
+            <Form.Control
+              ref={confirmationInputRef}
+              value={confirmationText}
+              autoComplete="off"
+              onChange={(e) => setConfirmationText(e.currentTarget.value)}
+            />
+          </Form.Group>
+        )}
         <AppErrorAlert
           error={appError}
           render={{ UNKNOWN: ({ message }) => message }}
@@ -404,7 +437,7 @@ function DeleteInstancesModal({
         </Button>
         <Button
           variant="danger"
-          disabled={mutation.isPending}
+          disabled={mutation.isPending || !isConfirmed}
           onClick={() => mutation.mutate({ assessmentInstanceIds })}
         >
           {mutation.isPending ? 'Deleting...' : `Delete ${describeTargetInstances(target)}`}

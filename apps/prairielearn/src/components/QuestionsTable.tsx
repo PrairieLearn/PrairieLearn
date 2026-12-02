@@ -184,6 +184,7 @@ export function QuestionsTable<TQueryKey extends readonly unknown[]>({
       cell: ({ row }) => (
         <input
           type="checkbox"
+          autoComplete="off"
           aria-label={`Select ${displayQid(row.original, qidPrefix)}`}
           checked={row.getIsSelected()}
           disabled={!row.getCanSelect()}
