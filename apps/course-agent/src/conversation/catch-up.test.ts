@@ -1,7 +1,13 @@
 import type { UIMessage } from 'ai';
 import { describe, expect, it } from 'vitest';
 
-import { buildCatchUp, historyBefore, missedTurns, nextUserMessage } from './catch-up.js';
+import {
+  buildCatchUp,
+  describeReviewResult,
+  historyBefore,
+  missedTurns,
+  nextUserMessage,
+} from './catch-up.js';
 
 // Deliveries are continuations, so both reviews' turns append to the same assistant message.
 const history: UIMessage[] = [
@@ -51,6 +57,135 @@ describe('missedTurns', () => {
   });
 });
 
+describe('messages sent while the agent was working', () => {
+  const steered: UIMessage[] = [
+    { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Edit the title' }] },
+    {
+      id: 'a1',
+      role: 'assistant',
+      parts: [
+        { type: 'text', text: 'Changing the title.' },
+        {
+          type: 'data-steer',
+          id: 'steer:s1',
+          data: { id: 's1', text: 'Fix the tags too', location: { path: '/pl', page: 'home' } },
+        },
+        { type: 'text', text: 'Changed both.' },
+      ],
+    },
+  ];
+
+  it('replays them as staff lines and finds the thread position from their tag', () => {
+    expect(missedTurns(steered, 'message:u1')).toEqual([
+      'Staff (on page "home"): Fix the tags too',
+      'You: Changed both.',
+    ]);
+    // Codex saved the message, so a thread restored after it missed only what followed.
+    expect(missedTurns(steered, 'steer:s1')).toEqual([]);
+    expect(missedTurns(steered, undefined)).toEqual([
+      'Staff: Edit the title',
+      'You: Changing the title.',
+      'Staff (on page "home"): Fix the tags too',
+      'You: Changed both.',
+    ]);
+  });
+});
+
+describe('page hints in catch-up', () => {
+  it('names the page and most specific item each staff line was sent from', () => {
+    const page = { path: '/pl/course_instance/1/instructor/assessment/2', page: 'assessment' };
+    const located: UIMessage[] = [
+      {
+        id: 'u1',
+        role: 'user',
+        metadata: { location: { ...page, courseInstance: 'Fa25', assessment: 'hw1' } },
+        parts: [{ type: 'text', text: 'Shorten this assessment' }],
+      },
+      {
+        id: 'u2',
+        role: 'user',
+        metadata: {
+          location: {
+            ...page,
+            courseInstance: 'Fa25',
+            question: 'algebra/add',
+            questionFromAnotherCourse: true,
+          },
+        },
+        parts: [{ type: 'text', text: 'Fix this question' }],
+      },
+      {
+        id: 'u3',
+        role: 'user',
+        metadata: {
+          location: { path: '/pl/course/1/course_admin/settings', page: 'course_admin.settings' },
+        },
+        parts: [{ type: 'text', text: 'Rename the course here' }],
+      },
+      {
+        id: 'u4',
+        role: 'user',
+        metadata: { location: 'bad' },
+        parts: [{ type: 'text', text: 'Hi' }],
+      },
+    ];
+    expect(missedTurns(located, undefined)).toEqual([
+      'Staff (on page "assessment", assessment "hw1"): Shorten this assessment',
+      'Staff (on page "assessment", question "algebra/add" shared from another course): Fix this question',
+      'Staff (on page "course_admin.settings"): Rename the course here',
+      'Staff: Hi',
+    ]);
+  });
+});
+
+describe('tool calls in catch-up', () => {
+  it('records changed files in one line and leaves other calls out', () => {
+    const diff = { text: '', omitted: 0 };
+    const calls: UIMessage[] = [
+      { id: 'u3', role: 'user', parts: [{ type: 'text', text: 'Fix it' }] },
+      {
+        id: 'a3',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'data-tool',
+            id: 'tool:ls',
+            data: {
+              v: 1,
+              kind: 'command',
+              status: 'completed',
+              command: 'cat questions/q/info.json',
+              actions: [],
+              exitCode: 0,
+              output: { text: '{"title": "Q"}', omitted: 0 },
+            },
+          },
+          {
+            type: 'data-tool',
+            id: 'tool:patch',
+            data: {
+              v: 1,
+              kind: 'fileChange',
+              status: 'completed',
+              changes: [
+                { path: 'a.md', change: 'update', movePath: null, added: 1, removed: 0, diff },
+                { path: 'b.md', change: 'update', movePath: 'c.md', added: 0, removed: 0, diff },
+              ],
+              omittedChanges: 2,
+            },
+          },
+          { type: 'text', text: 'Done.' },
+        ],
+      },
+    ];
+    expect(missedTurns(calls, undefined)).toEqual([
+      'Staff: Fix it',
+      'You: [Changed files: a.md, c.md, 2 more.]',
+      'You: Done.',
+    ]);
+  });
+});
+
 describe('buildCatchUp', () => {
   it('frames missed turns as reference only and keeps the newest within the limit', () => {
     const text = buildCatchUp(['Staff: Thanks', 'You: You are welcome.'], 'github')!;
@@ -93,4 +228,62 @@ describe('nextUserMessage', () => {
     // Records saved before submissions were tracked fall back to the newest user message.
     expect(nextUserMessage(queued, null)?.id).toBe('u3');
   });
+});
+
+describe('describeReviewResult', () => {
+  const denied = {
+    decision: 'denied',
+    publication: { status: 'not_attempted' },
+    sync: { status: 'not_attempted' },
+  } as const;
+
+  it('tells the agent to ask what to change after a denial without a message', () => {
+    expect(describeReviewResult(denied, 'github')).toContain(
+      'Do not revise or resubmit on your own.',
+    );
+  });
+});
+
+describe('denial by message', () => {
+  it('describes the message that denied a review before it in catch-up', () => {
+    const denial: UIMessage[] = [
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Use three midterms' }] },
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [
+          { type: 'data-denial', id: 'denial:r1', data: { reviewId: 'r1' } },
+          { type: 'text', text: 'Switching to three midterms.' },
+        ],
+      },
+    ];
+    expect(missedTurns(denial, undefined)).toEqual([
+      'PrairieLearn: The instructor denied the submitted changes by sending this message.',
+      'Staff: Use three midterms',
+      'You: Switching to three midterms.',
+    ]);
+  });
+});
+
+it('describes a result that went with a message before it in catch-up', () => {
+  const carried: UIMessage[] = [
+    { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Was that saved?' }] },
+    {
+      id: 'a1',
+      role: 'assistant',
+      parts: [
+        {
+          type: 'data-review-result',
+          id: 'review-result:r1',
+          data: { reviewId: 'r1', summary: 'The changes were saved.' },
+        },
+        { type: 'text', text: 'Yes, they were saved.' },
+      ],
+    },
+  ];
+  expect(missedTurns(carried, undefined)).toEqual([
+    'PrairieLearn: The changes were saved.',
+    'Staff: Was that saved?',
+    'You: Yes, they were saved.',
+  ]);
 });

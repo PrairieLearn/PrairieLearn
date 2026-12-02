@@ -2,7 +2,7 @@ import * as Sentry from '@sentry/cloudflare';
 import { env } from 'cloudflare:workers';
 
 /** Remove service credentials from text before it is logged or reported. */
-export function redactSecrets(text: string) {
+function redactSecrets(text: string) {
   const secrets = env as Env & { GITHUB_READ_TOKEN?: string; PL_SERVICE_TOKEN_PREVIOUS?: string };
   for (const secret of [
     secrets.PL_SERVICE_TOKEN,
@@ -48,7 +48,8 @@ export function sentryOptions(bindings: Env & { SENTRY_DSN?: string }): Sentry.C
     environment: bindings.SENTRY_ENVIRONMENT,
     release: bindings.VERSION_METADATA.id,
     defaultIntegrations: false,
-    integrations: [Sentry.requestDataIntegration()],
+    // Errors that cross RPC keep only the caller's frames, so `cause` often holds the real failure.
+    integrations: [Sentry.requestDataIntegration(), Sentry.linkedErrorsIntegration()],
     tracesSampleRate: 0,
     dataCollection: {
       userInfo: false,

@@ -177,12 +177,8 @@ async function fillFormulaEditor(formulaEditor: Locator, latex: string): Promise
   }, latex);
 }
 
-function getFormulaEditor(page: Page): Locator {
-  return page.locator('#symbolic-input-editor');
-}
-
-function getSetsFormulaEditor(page: Page): Locator {
-  return page.locator('#symbolic-input-sets-editor');
+function getFormulaEditor(page: Page, name = 'editor'): Locator {
+  return page.locator(`.pl-symbolic-input:has(input[name="${name}-latex"]) math-field`);
 }
 
 async function overrideNextSubmission(
@@ -214,7 +210,7 @@ async function showSubmittedErrorDetails(page: Page): Promise<void> {
 async function submitFormulaEditorMathJson(page: Page, rawMathJson: string): Promise<void> {
   await page.getByLabel('Raw symbolic expression').fill('x');
   await fillFormulaEditor(getFormulaEditor(page), 'x');
-  await fillFormulaEditor(getSetsFormulaEditor(page), String.raw`\{1\}`);
+  await fillFormulaEditor(getFormulaEditor(page, 'sets-editor'), String.raw`\{1\}`);
   await overrideNextSubmission(page, { 'editor-json': rawMathJson });
   await showSubmittedErrorDetails(page);
 }
@@ -417,7 +413,7 @@ test.describe('pl-symbolic-input', () => {
     });
 
     try {
-      const editor = page.locator('#symbolic-input-functions');
+      const editor = getFormulaEditor(page, 'functions');
       const mathJson = page.locator('input[name="functions-json"]');
       const expected = JSON.stringify(['Add', ['f', 'x'], ['myfun', 'x']]);
 
@@ -485,9 +481,9 @@ def generate(data):
     });
 
     try {
-      const declared = page.locator('#symbolic-input-declared');
-      const inferred = page.locator('#symbolic-input-inferred');
-      const product = page.locator('#symbolic-input-product');
+      const declared = getFormulaEditor(page, 'declared');
+      const inferred = getFormulaEditor(page, 'inferred');
+      const product = getFormulaEditor(page, 'product');
       await fillFormulaEditor(declared, 'time+time2+x');
       await fillFormulaEditor(inferred, 'position+x');
       await fillFormulaEditor(product, String.raw`a\cdot b`);
@@ -533,7 +529,7 @@ def generate(data):
 
       const formulaEditor = getFormulaEditor(page);
       await expect(formulaEditor).toBeVisible();
-      await expect(getSetsFormulaEditor(page)).toBeVisible();
+      await expect(getFormulaEditor(page, 'sets-editor')).toBeVisible();
 
       // Simulate the editor losing focus, mirroring how fillFormulaEditor
       // simulates editing with a synthetic input event.
@@ -597,9 +593,9 @@ def generate(data):
       await expect(page.getByText('Fill in the empty box.')).toBeHidden();
 
       // Each editor validates on its own blur.
-      await fillFormulaEditor(getSetsFormulaEditor(page), String.raw`\{1\}+2`);
+      await fillFormulaEditor(getFormulaEditor(page, 'sets-editor'), String.raw`\{1\}+2`);
       await expect(page.getByText('Expected a numeric expression.')).toBeHidden();
-      await blurFormulaEditor(getSetsFormulaEditor(page));
+      await blurFormulaEditor(getFormulaEditor(page, 'sets-editor'));
       await expect(page.getByText('Expected a numeric expression.')).toBeVisible();
 
       // Validation never blocks submission: grading with parse errors present

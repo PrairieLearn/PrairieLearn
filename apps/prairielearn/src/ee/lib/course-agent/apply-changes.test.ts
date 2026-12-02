@@ -11,12 +11,19 @@ import type { Course, CourseAgentConversation, User } from '../../../lib/db-type
 import { FileDeleteEditor, FileUploadEditor, type MultiEditor } from '../../../lib/editors.js';
 import { createServerJob, getJobSequence } from '../../../lib/server-jobs.js';
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
+import {
+  insertCoursePermissionsByUserUid,
+  updateCoursePermissionsRole,
+} from '../../../models/course-permissions.js';
 import { selectCourseById, updateCourseColumn } from '../../../models/course.js';
 import * as helperCourse from '../../../tests/helperCourse.js';
 import * as helperDb from '../../../tests/helperDb.js';
 import { getOrCreateUser } from '../../../tests/utils/auth.js';
 import { withConfig } from '../../../tests/utils/config.js';
-import { insertCourseAgentConversation } from '../../models/course-agent-conversation.js';
+import {
+  insertCourseAgentConversation,
+  updateCourseAgentConversationApprovalMode,
+} from '../../models/course-agent-conversation.js';
 import {
   insertCourseAgentReview,
   selectOptionalCourseAgentReview,
@@ -24,6 +31,7 @@ import {
 } from '../../models/course-agent-review.js';
 
 import {
+  autoApproveReview,
   deliverUndeliveredReviewResults,
   getReview,
   getReviewJobResult,
@@ -63,7 +71,7 @@ vi.mock('./client.js', () => ({
   deliverCourseAgentReviewResult: vi.fn(),
   resumeCourseAgentConversation: vi.fn(),
 }));
-vi.mock('./review-diff.js', () => ({ createReviewDiff: vi.fn(async () => 'reviewed diff') }));
+vi.mock('./review-diff.js', () => ({ createReviewDiff: vi.fn(async () => []) }));
 
 const PUBLISHED = {
   decision: 'approved',
@@ -93,6 +101,7 @@ beforeAll(async () => {
     user_id: user.id,
     agent_conversation_id: crypto.randomUUID(),
     title: 'Update question',
+    approval_mode: 'approval_required',
   });
   const serverJob = await createServerJob({
     type: 'sync',
@@ -154,7 +163,7 @@ afterEach(async () => {
   });
 });
 
-function decide(decision: 'approved' | 'denied', reviewId = review.id) {
+function decide(decision: 'approved' | 'denied', reviewId = review.id, viaMessage?: boolean) {
   return postReviewDecision({
     course,
     conversation,
@@ -162,6 +171,7 @@ function decide(decision: 'approved' | 'denied', reviewId = review.id) {
     authzData: { has_course_permission_edit: true, authn_user: { id: user.id } },
     reviewId,
     decision,
+    viaMessage,
   });
 }
 
@@ -205,9 +215,65 @@ it.each(modes)('saves an approved $type snapshot and delivers its result', async
     );
     expect(await getReview(course, conversation, review.id)).toEqual({
       status: 'decided',
+      autoApproved: false,
       result,
     });
   });
+});
+
+it('approves a submitted review as the owner only on auto-approve, while they can use the agent', async () => {
+  await insertCoursePermissionsByUserUid({
+    course_id: '1',
+    uid: user.uid,
+    course_role: 'Owner',
+    authn_user_id: '1',
+  });
+  const report = () =>
+    withConfig(
+      {
+        isEnterprise: true,
+        fileEditorUseGit: true,
+        courseAgentServiceUrl: 'http://agent.test',
+        courseAgentServiceToken: ['token'],
+        features: { 'course-agent': true },
+      },
+      () => autoApproveReview(conversation.agent_conversation_id, review.id),
+    );
+  await expect(report()).resolves.toEqual({ approved: false });
+
+  conversation = await updateCourseAgentConversationApprovalMode({
+    conversation,
+    approval_mode: 'always_approve',
+  });
+  await updateCoursePermissionsRole({
+    course_id: '1',
+    user_id: user.id,
+    course_role: 'Editor',
+    authn_user_id: '1',
+  });
+  await expect(report()).resolves.toEqual({ approved: false });
+  expect(await storedReview()).toBeNull();
+
+  await updateCoursePermissionsRole({
+    course_id: '1',
+    user_id: user.id,
+    course_role: 'Owner',
+    authn_user_id: '1',
+  });
+  await expect(report()).resolves.toEqual({ approved: true });
+  await vi.waitFor(async () => expect((await storedReview())?.result_delivered_at).toBeTruthy());
+  expect(await getReview(course, conversation, review.id)).toMatchObject({ autoApproved: true });
+  // The agent service holds an automatic approval for the next message if the turn was stopped.
+  expect(deliverCourseAgentReviewResult).toHaveBeenLastCalledWith(
+    conversation.agent_conversation_id,
+    review.id,
+    expect.objectContaining({ autoApproved: true }),
+  );
+  expect(FileUploadEditor).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      locals: expect.objectContaining({ user: expect.objectContaining({ id: user.id }) }),
+    }),
+  );
 });
 
 it('denies an unreadable review without starting a save job', async () => {
@@ -215,7 +281,7 @@ it('denies an unreadable review without starting a save job', async () => {
   await withConfig({ fileEditorUseGit: true }, async () => {
     expect(await getReview(course, conversation, review.id)).toEqual({
       status: 'pending',
-      diff: { patch: null, error: 'Missing review base' },
+      diff: { files: null, error: 'Missing review base' },
     });
   });
   await expect(decide('denied')).resolves.toEqual({ decision: 'denied' });
@@ -229,6 +295,61 @@ it('denies an unreadable review without starting a save job', async () => {
     },
   );
   expect(prepareJob).not.toHaveBeenCalled();
+});
+
+it('delivers a denial sent by message before the message is sent', async () => {
+  await expect(decide('denied', review.id, true)).resolves.toEqual({ decision: 'denied' });
+  const result = {
+    decision: 'denied',
+    publication: { status: 'not_attempted' },
+    sync: { status: 'not_attempted' },
+    viaMessage: true,
+  };
+  expect(deliverCourseAgentReviewResult).toHaveBeenCalledExactlyOnceWith(
+    conversation.agent_conversation_id,
+    review.id,
+    result,
+  );
+  expect(await getReview(course, conversation, review.id)).toEqual({
+    status: 'decided',
+    autoApproved: false,
+    result,
+  });
+  await expect(decide('denied', review.id, true)).resolves.toEqual({ decision: 'denied' });
+  expect(deliverCourseAgentReviewResult).toHaveBeenCalledOnce();
+});
+
+it('fails a denial by message the agent did not receive, and delivers it on retry', async () => {
+  vi.mocked(deliverCourseAgentReviewResult).mockRejectedValueOnce(new Error('Service unavailable'));
+  await expect(decide('denied', review.id, true)).rejects.toThrow('your message was not sent');
+  await expect(decide('denied', review.id, true)).resolves.toEqual({ decision: 'denied' });
+  expect(deliverCourseAgentReviewResult).toHaveBeenCalledTimes(2);
+  expect((await storedReview())?.result_delivered_at).toBeTruthy();
+});
+
+it('refuses a denial by message after a plain denial, whose delivery the agent is acting on', async () => {
+  await decide('denied');
+  await expect(decide('denied', review.id, true)).rejects.toThrow(
+    'already denied, so your message was not sent',
+  );
+});
+
+it('keeps an approval and refuses a message sent after it', async () => {
+  await withConfig({ fileEditorUseGit: true }, async () => {
+    await decide('approved');
+    await expect(decide('denied', review.id, true)).rejects.toThrow(
+      'already approved, so your message was not sent',
+    );
+    expect(prepareJob).toHaveBeenCalledOnce();
+  });
+});
+
+it('refuses an approval after a denial by message', async () => {
+  await withConfig({ fileEditorUseGit: true }, async () => {
+    await decide('denied', review.id, true);
+    await expect(decide('approved')).rejects.toThrow('already has a different decision');
+    expect(prepareJob).not.toHaveBeenCalled();
+  });
 });
 
 it('keeps the first decision and refuses a different one', async () => {

@@ -2,7 +2,19 @@ import type { UIMessageChunk } from 'ai';
 import { type MessageConnection, ParameterStructures } from 'vscode-jsonrpc/browser';
 import { z } from 'zod';
 
+import {
+  COURSE_DIR,
+  CourseDataQuerySchema,
+  type InputRequestPart,
+  type NavigationPart,
+  type NavigationTarget,
+  NavigationTargetSchema,
+  type PageCatalog,
+  type ToolCall,
+} from '@prairielearn/course-agent-types';
+
 import type { InitializeParams } from '../../generated/types/InitializeParams.js';
+import type { JsonValue } from '../../generated/types/serde_json/JsonValue.js';
 import type { DynamicToolCallParams } from '../../generated/types/v2/DynamicToolCallParams.js';
 import type { DynamicToolCallResponse } from '../../generated/types/v2/DynamicToolCallResponse.js';
 import type { DynamicToolSpec } from '../../generated/types/v2/DynamicToolSpec.js';
@@ -11,14 +23,17 @@ import type { ThreadResumeParams } from '../../generated/types/v2/ThreadResumePa
 import type { ThreadStartParams } from '../../generated/types/v2/ThreadStartParams.js';
 import type { TurnInterruptParams } from '../../generated/types/v2/TurnInterruptParams.js';
 import type { TurnStartParams } from '../../generated/types/v2/TurnStartParams.js';
+import type { TurnSteerParams } from '../../generated/types/v2/TurnSteerParams.js';
 
 import { createCodexConnection } from './codex-connection.js';
 import type { CourseSandbox } from './sandbox.js';
+import { MESSAGE_TOOL_CHARS, toolCallFromItem } from './tool-calls.js';
 
 // Validate only fields consumed by this adapter; Codex may return additional data.
 const EmptyResult = z.object({});
 const ThreadResult = z.object({ thread: z.object({ id: z.string() }) });
 const TurnResult = z.object({ turn: z.object({ id: z.string() }) });
+const SteerResult = z.object({ turnId: z.string() });
 const TextDelta = z.object({
   threadId: z.string(),
   turnId: z.string(),
@@ -34,17 +49,61 @@ const TurnCompleted = z.object({
   }),
 });
 
-const ItemCompleted = z.object({
+const ItemEvent = z.object({
   threadId: z.string(),
-  item: z.object({ id: z.string(), type: z.string() }),
+  turnId: z.string(),
+  item: z.looseObject({ id: z.string(), type: z.string() }),
 });
-const RequestChangesCall: z.ZodType<DynamicToolCallParams> = z.object({
+/**
+ * `request_changes` shows as a review card, and an offered page or reload as its own part; only a
+ * failed call needs a tool entry.
+ */
+const CardToolItem = z.object({
+  type: z.literal('dynamicToolCall'),
+  tool: z.enum(['request_changes', 'offer_page', 'offer_reload']),
+  success: z.boolean().nullable(),
+});
+/** A dynamic tool call from Codex; each tool validates its own arguments. */
+const DynamicToolCall = z.object({
   threadId: z.string(),
   turnId: z.string(),
   callId: z.string(),
   namespace: z.null(),
-  tool: z.literal('request_changes'),
-  arguments: z.strictObject({}),
+  tool: z.string(),
+  arguments: z.unknown(),
+});
+const RequestChangesArguments = z.strictObject({});
+const ListCourseDatasetsArguments = z.strictObject({});
+const CourseDataArguments = CourseDataQuerySchema.extend({
+  dataset: z.string().describe('Dataset to download, from list_course_datasets.'),
+});
+export type CourseDataRequest = z.infer<typeof CourseDataArguments>;
+
+/** Serves the course data tools; replies go to the model. */
+export interface CourseDataTools {
+  listCourseDatasets(): Promise<ToolReply>;
+  getCourseData(request: CourseDataRequest): Promise<ToolReply>;
+}
+/**
+ * `request_user_input_async` completes an agent message whose text Codex never streams, so its
+ * prompts are shown only through this item. Codex calls them questions.
+ */
+const InputRequestItem = z.object({
+  type: z.literal('agentMessage'),
+  id: z.string(),
+  delivery: z.literal('async'),
+  questions: z
+    .array(z.object({ title: z.string(), options: z.array(z.string()).nullable() }))
+    .min(1),
+});
+const DeliveredUserMessage = z.object({
+  type: z.literal('userMessage'),
+  clientId: z.string(),
+});
+const UnstreamedAsyncMessage = z.object({
+  type: z.literal('agentMessage'),
+  delivery: z.literal('async'),
+  text: z.string().min(1),
 });
 const ItemsPage = z.object({
   data: z.array(z.object({ item: z.object({ type: z.string(), clientId: z.string().nullish() }) })),
@@ -58,7 +117,15 @@ const ItemsPage = z.object({
 export interface TurnInput {
   text: string;
   tag: string;
+  /** Sandbox paths of attached images, which the model sees alongside the text. */
+  images?: string[];
   once?: boolean;
+  /**
+   * The page the instructor was viewing. Codex shows it to the model as untrusted context ahead
+   * of the text, keeps the text verbatim, and skips resending an unchanged page. Compaction
+   * drops that page until it changes: https://github.com/openai/codex/issues/38269
+   */
+  page?: string;
   /** Text to prepend given the thread's latest tag (undefined for a thread started this turn). */
   catchUp?: (latestTag: string | null | undefined) => string | null;
 }
@@ -79,16 +146,30 @@ export class CodexAppServerClient {
   /** Codex cannot list a new thread's history until its first user message. */
   private newThread = false;
   private parts = new Map<string, 'text' | 'reasoning'>();
+  /** Calls Codex has started but not finished, by history part ID. */
+  private runningTools = new Map<string, ToolCall>();
+  /** Chat parts for steered messages Codex has acknowledged but the agent has not read, by tag. */
+  private undeliveredSteers = new Map<string, UIMessageChunk>();
+  /** Tool call characters in the open message, which continuation turns append to. */
+  private toolChars = { messageId: '', used: 0 };
   private failure: Error | null = null;
   private onReview?: (call: DynamicToolCallParams) => Promise<ToolReply>;
 
-  constructor(private sandbox: DurableObjectStub<CourseSandbox>) {}
+  constructor(
+    private sandbox: DurableObjectStub<CourseSandbox>,
+    private courseData: CourseDataTools,
+    /** Resolves a navigation target to the part the chat shows, failing with a message for the agent. */
+    private resolveNavigation: (target: NavigationTarget) => Promise<NavigationPart>,
+  ) {}
 
   beginTurn(messageId: string, onReview?: (call: DynamicToolCallParams) => Promise<ToolReply>) {
     if (this.controller) throw new Error('An SDK response is already open');
     this.terminal = Promise.withResolvers<undefined>();
     this.turnId = null;
     this.parts.clear();
+    this.runningTools.clear();
+    this.undeliveredSteers.clear();
+    if (this.toolChars.messageId !== messageId) this.toolChars = { messageId, used: 0 };
     this.onReview = onReview;
     void this.terminal.promise.catch(() => {});
     return new ReadableStream<UIMessageChunk>({
@@ -102,11 +183,12 @@ export class CodexAppServerClient {
     });
   }
 
-  async connect() {
+  /** Starting a runner for this connection sets the sandbox's clock to `timezone`. */
+  async connect(timezone?: string) {
     if (this.failure) throw this.failure;
     if (this.rpc) return;
     const response = await this.sandbox.fetch('http://codex.internal/', {
-      headers: { Upgrade: 'websocket' },
+      headers: { Upgrade: 'websocket', ...(timezone && { 'X-Course-Timezone': timezone }) },
     });
     if (response.status !== 101 || !response.webSocket) {
       throw new Error('Native runner supplied no WebSocket');
@@ -129,9 +211,7 @@ export class CodexAppServerClient {
         }
       });
     rpc.onRequest('item/tool/call', async (value: unknown) => {
-      const call = this.parseReviewCall(value);
-      if (!this.onReview) throw new Error('Review handling is not configured');
-      const reply = await this.onReview(call);
+      const reply = await this.callTool(value);
       return {
         success: reply.success,
         contentItems: [{ type: 'inputText', text: reply.text }],
@@ -142,8 +222,44 @@ export class CodexAppServerClient {
     onNotification('item/reasoning/summaryTextDelta', TextDelta, (params) =>
       this.delta('reasoning', params),
     );
-    onNotification('item/completed', ItemCompleted, ({ threadId, item }) => {
-      if (threadId !== this.threadId) return;
+    onNotification('item/started', ItemEvent, (params) => this.toolCall('started', params));
+    onNotification('item/completed', ItemEvent, (params) => {
+      this.toolCall('completed', params);
+      const { threadId, turnId, item } = params;
+      if (threadId !== this.threadId || (this.turnId && turnId !== this.turnId)) return;
+      const delivered = DeliveredUserMessage.safeParse(item);
+      if (delivered.success) {
+        const marker = this.undeliveredSteers.get(delivered.data.clientId);
+        if (marker) {
+          this.undeliveredSteers.delete(delivered.data.clientId);
+          this.emit(marker);
+        }
+        return;
+      }
+      const request = InputRequestItem.safeParse(item);
+      if (request.success) {
+        this.emit({
+          type: 'data-input-request',
+          id: `input-request:${item.id}`,
+          data: {
+            v: 1,
+            itemId: item.id,
+            prompts: request.data.questions,
+          } satisfies InputRequestPart,
+        });
+        return;
+      }
+      // Async agent messages arrive only here, complete, never as streamed deltas, so the text
+      // handling below would drop them. If a Codex upgrade changes the input request shape so the
+      // check above fails, show the message's text rather than silently losing what was asked.
+      const unparsed = UnstreamedAsyncMessage.safeParse(item);
+      if (unparsed.success) {
+        const id = `text:${item.id}`;
+        this.emit({ type: 'text-start', id });
+        this.emit({ type: 'text-delta', id, delta: unparsed.data.text });
+        this.emit({ type: 'text-end', id });
+        return;
+      }
       const type =
         item.type === 'agentMessage' ? 'text' : item.type === 'reasoning' ? 'reasoning' : null;
       if (!type) return;
@@ -179,12 +295,59 @@ export class CodexAppServerClient {
     return this.rpc;
   }
 
-  private parseReviewCall(value: unknown): DynamicToolCallParams {
-    const parsed = RequestChangesCall.safeParse(value);
-    if (!parsed.success || parsed.data.threadId !== this.threadId) {
-      throw new Error('Invalid request_changes call');
+  private async callTool(value: unknown): Promise<ToolReply> {
+    const call = DynamicToolCall.safeParse(value);
+    if (!call.success || call.data.threadId !== this.threadId) {
+      throw new Error('Invalid dynamic tool call');
     }
-    return parsed.data;
+    switch (call.data.tool) {
+      case listCourseDatasetsTool.name: {
+        const request = ListCourseDatasetsArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() => this.courseData.listCourseDatasets());
+      }
+      case courseDataTool.name: {
+        const request = CourseDataArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() => this.courseData.getCourseData(request.data));
+      }
+      case requestChangesTool.name: {
+        // The tool is offered only when reviews are handled, so this call is a protocol error.
+        if (!this.onReview) throw new Error('Review handling is not configured');
+        const request = RequestChangesArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await this.onReview({ ...call.data, arguments: request.data });
+      }
+      case 'offer_page':
+        return await this.offerPage(call.data.callId, call.data.arguments);
+      case offerReloadTool.name:
+        // The chat shows this part as a button that reloads the page when the instructor clicks it.
+        this.emit({ type: 'data-reload', id: `reload:${call.data.callId}`, data: {} });
+        return {
+          success: true,
+          text: 'The instructor sees a "Reload this page" button; do not describe it.',
+        };
+      default:
+        throw new Error(`Unknown tool: ${call.data.tool}`);
+    }
+  }
+
+  private async offerPage(callId: string, args: unknown): Promise<ToolReply> {
+    const target = NavigationTargetSchema.safeParse(withoutEmptyParams(args));
+    if (!target.success) return invalidArguments(target.error);
+    return await replyWithError(async () => {
+      const controller = this.controller;
+      const navigation = await this.resolveNavigation(target.data);
+      // The chat shows this part as a button that opens the page when the instructor clicks it.
+      // A turn stopped during the lookup may already have given way to the next one's response.
+      if (this.controller === controller) {
+        this.emit({ type: 'data-navigation', id: `navigation:${callId}`, data: navigation });
+      }
+      return {
+        success: true,
+        text: 'The instructor sees a button that opens the page when clicked.',
+      };
+    });
   }
 
   private fail(error: Error) {
@@ -219,10 +382,15 @@ export class CodexAppServerClient {
     }
   }
 
-  async thread(config: { model: string; instructions: string; threadId: string | null }) {
+  async thread(config: {
+    model: string;
+    instructions: string;
+    threadId: string | null;
+    pages: PageCatalog;
+  }) {
     const settings = {
       model: config.model,
-      cwd: '/workspace/session/course',
+      cwd: COURSE_DIR,
       approvalPolicy: 'never' as const,
       sandbox: 'danger-full-access' as const,
       developerInstructions: config.instructions,
@@ -241,7 +409,13 @@ export class CodexAppServerClient {
           'thread/start',
           {
             ...settings,
-            dynamicTools: this.onReview ? [requestChangesTool] : [],
+            dynamicTools: [
+              ...(this.onReview ? [requestChangesTool] : []),
+              listCourseDatasetsTool,
+              courseDataTool,
+              ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
+              offerReloadTool,
+            ],
           } satisfies ThreadStartParams,
           ThreadResult,
         );
@@ -269,12 +443,45 @@ export class CodexAppServerClient {
         input: [
           ...(context ? [{ type: 'text' as const, text: context, text_elements: [] }] : []),
           { type: 'text', text: input.text, text_elements: [] },
+          ...(input.images ?? []).map((path) => ({ type: 'localImage' as const, path })),
         ],
+        ...(input.page
+          ? { additionalContext: { prairielearn_page: { kind: 'untrusted', value: input.page } } }
+          : {}),
       } satisfies TurnStartParams,
       TurnResult,
     );
     this.turnId = result.turn.id;
     accepted(this.turnId);
+  }
+
+  /**
+   * Add a message to the running turn. The agent reads it once the model reply or tool call in
+   * progress finishes, and `marker` is emitted then, so chat shows it where the agent read it. If
+   * the turn ends first, Codex discards it. Rejects if Codex refuses it, as it does once the turn
+   * has ended.
+   */
+  async steer(input: Pick<TurnInput, 'text' | 'tag' | 'page'>, marker: UIMessageChunk) {
+    if (!this.turnId) throw new Error('No native turn to add the message to');
+    this.undeliveredSteers.set(input.tag, marker);
+    try {
+      await this.request(
+        'turn/steer',
+        {
+          threadId: this.threadId!,
+          expectedTurnId: this.turnId,
+          clientUserMessageId: input.tag,
+          input: [{ type: 'text', text: input.text, text_elements: [] }],
+          ...(input.page
+            ? { additionalContext: { prairielearn_page: { kind: 'untrusted', value: input.page } } }
+            : {}),
+        } satisfies TurnSteerParams,
+        SteerResult,
+      );
+    } catch (error) {
+      this.undeliveredSteers.delete(input.tag);
+      throw error;
+    }
   }
 
   /** The client ID of the thread's most recent user message, read newest first. */
@@ -343,6 +550,32 @@ export class CodexAppServerClient {
     });
   }
 
+  /** A tool call's history part, replaced in place when the call completes. */
+  private toolCall(phase: 'started' | 'completed', params: z.infer<typeof ItemEvent>) {
+    if (params.threadId !== this.threadId || (this.turnId && params.turnId !== this.turnId)) {
+      return;
+    }
+    const card = CardToolItem.safeParse(params.item);
+    if (card.success && (phase === 'started' || card.data.success !== false)) return;
+    const call = toolCallFromItem(phase, params.item);
+    if (!call) return;
+    const id = `tool:${params.item.id}`;
+    if (phase === 'started') {
+      this.runningTools.set(id, call);
+      this.emit({ type: 'data-tool', id, data: call });
+    } else {
+      this.runningTools.delete(id);
+      const overBudget = this.toolChars.used + JSON.stringify(call).length > MESSAGE_TOOL_CHARS;
+      this.emitFinal(id, overBudget ? toolCallFromItem(phase, params.item, false)! : call);
+    }
+  }
+
+  /** History keeps a call's final form, so the message's budget counts only these. */
+  private emitFinal(id: string, call: ToolCall) {
+    this.toolChars.used += JSON.stringify(call).length;
+    this.emit({ type: 'data-tool', id, data: call });
+  }
+
   /** Whether chunks still reach the turn's SDK response. */
   get streaming() {
     return this.controller !== null;
@@ -358,6 +591,11 @@ export class CodexAppServerClient {
     for (const [id, type] of this.parts) {
       this.controller.enqueue({ type: type === 'text' ? 'text-end' : 'reasoning-end', id });
     }
+    // A call still running here never reports an outcome to this message.
+    for (const [id, call] of this.runningTools) {
+      this.emitFinal(id, { ...call, status: 'interrupted' });
+    }
+    this.runningTools.clear();
     if (error) {
       this.controller.enqueue({
         type: 'error',
@@ -378,10 +616,101 @@ export class CodexAppServerClient {
   }
 }
 
-const requestChangesTool: DynamicToolSpec = {
+/** Invalid arguments are the model's mistake, so it gets the reason and can retry. */
+function invalidArguments(error: z.ZodError): ToolReply {
+  return { success: false, text: `Invalid arguments: ${z.prettifyError(error)}` };
+}
+
+/** A failed PrairieLearn request is reported to the model rather than failing the turn. */
+async function replyWithError(call: () => Promise<ToolReply>): Promise<ToolReply> {
+  try {
+    return await call();
+  } catch (error) {
+    return { success: false, text: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Codex's tool input schema, generated from the Zod schema that validates the arguments. */
+function toolInputSchema(schema: z.ZodType) {
+  // Zod types its output with a non-enumerable `~standard` property that serialization drops.
+  const { $schema: _schema, ...inputSchema } = z.toJSONSchema(schema);
+  return inputSchema as JsonValue;
+}
+
+const listCourseDatasetsTool = {
+  type: 'function',
+  name: 'list_course_datasets',
+  description:
+    "List the datasets of this course's PrairieLearn data that get_course_data can download, with each column's type and meaning.",
+  inputSchema: toolInputSchema(ListCourseDatasetsArguments),
+} satisfies DynamicToolSpec;
+
+const courseDataTool = {
+  type: 'function',
+  name: 'get_course_data',
+  description:
+    "Download the selected columns of one dataset of this course's PrairieLearn data as a JSONL file in the sandbox, optionally filtered, sorted, and limited. To narrow results to a course instance, assessment, or question, filter by course_instance_short_name, assessment_tid, or qid, the directory names in the course files; there is no need to look up IDs first. The reply gives the file's path and row count, and says if the file does not hold every matching row.",
+  inputSchema: toolInputSchema(CourseDataArguments),
+} satisfies DynamicToolSpec;
+
+const requestChangesTool = {
   type: 'function',
   name: 'request_changes',
   description:
-    'Submit the current course edits for instructor review. If approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The decision arrives in a later message; do not push yourself.',
+    'Submit the current course edits for instructor review. Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. If approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The decision arrives in a later message; do not push yourself.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
-};
+} satisfies DynamicToolSpec;
+
+/** The model learns which pages exist from this tool, so the catalog is not repeated in instructions. */
+function navigateTool(pages: PageCatalog): DynamicToolSpec {
+  const lines = pages.map(({ key, label, params }) => {
+    const names = params.map((param) => (param.required ? param.name : `optional ${param.name}`));
+    return `${key}: ${label}${names.length > 0 ? ` (${names.join(', ')})` : ''}`;
+  });
+  // PrairieLearn defines the params, so a page that takes a new kind of name needs no change here.
+  const params = new Map(pages.flatMap((page) => page.params).map((p) => [p.name, p.description]));
+  return {
+    type: 'function',
+    name: 'offer_page',
+    description: [
+      'Show the instructor a button that opens a PrairieLearn page in place of the one they are viewing. Nothing changes until they click it. Pages, with the params each takes:',
+      ...lines,
+    ].join('\n'),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page: { type: 'string', enum: pages.map((page) => page.key) },
+        params: {
+          type: 'object',
+          properties: Object.fromEntries(
+            [...params].map(([name, description]) => [name, { type: 'string', description }]),
+          ),
+          additionalProperties: false,
+        },
+      },
+      required: ['page'],
+      additionalProperties: false,
+    },
+  };
+}
+
+const offerReloadTool = {
+  type: 'function',
+  name: 'offer_reload',
+  description:
+    'Show the instructor a button that reloads the PrairieLearn page they are viewing, for example so it shows changes that were saved and synced. Nothing changes until they click it.',
+  inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+} satisfies DynamicToolSpec;
+
+/** Models often send empty or null values for the params a page does not take. */
+function withoutEmptyParams(args: unknown) {
+  if (!args || typeof args !== 'object' || !('params' in args)) return args;
+  const { params } = args;
+  if (!params || typeof params !== 'object') return { ...args, params: {} };
+  return {
+    ...args,
+    params: Object.fromEntries(
+      Object.entries(params).filter(([, value]) => value !== '' && value !== null),
+    ),
+  };
+}

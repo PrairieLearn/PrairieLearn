@@ -3,9 +3,9 @@
   "dependencies": {
     "nodeModulesScripts": [
       "@cortex-js/compute-engine/dist/umd-min/compute-engine.cjs",
-      "mathlive/mathlive.min.js"
+      "mathlive/mathlive.min.js",
+      "@prairielearn/symbolic-input/dist/index.js"
     ],
-    "elementScripts": ["pl-symbolic-input.js"],
-    "elementStyles": ["pl-symbolic-input.css"]
+    "nodeModulesStyles": ["@prairielearn/symbolic-input/style.css"]
   }
 }

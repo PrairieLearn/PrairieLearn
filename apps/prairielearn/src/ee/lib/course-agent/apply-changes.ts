@@ -10,6 +10,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import {
+  type AutoApproveResponse,
   type RequestChangesResult,
   RequestChangesResultSchema,
   type Review,
@@ -19,6 +20,7 @@ import { HttpStatusError } from '@prairielearn/error';
 import { logger } from '@prairielearn/logger';
 import * as Sentry from '@prairielearn/sentry';
 
+import { constructCourseOrInstanceContext } from '../../../lib/authz-data.js';
 import { config } from '../../../lib/config.js';
 import type {
   Course,
@@ -31,6 +33,8 @@ import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { type ServerJobExecutor, getJobSequence } from '../../../lib/server-jobs.js';
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
 import { selectCourseById } from '../../../models/course.js';
+import { selectUserById, selectUserIsAdministrator } from '../../../models/user.js';
+import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
 import {
   expireUndeliveredCourseAgentReviews,
   insertCourseAgentReview,
@@ -41,13 +45,14 @@ import {
   updateCourseAgentReviewStuckReported,
 } from '../../models/course-agent-review.js';
 
+import { courseAgentEnabled } from './access.js';
 import {
   deliverCourseAgentReviewResult,
   getCourseAgentReview,
   resumeCourseAgentConversation,
 } from './client.js';
 import { ReviewConflictSchema, checkReviewConflicts } from './review-conflicts.js';
-import { createReviewDiff } from './review-diff.js';
+import { type ReviewDiffFile, createReviewDiff } from './review-diff.js';
 
 const jobDescriptions = {
   local: 'Save and sync reviewed local course edits',
@@ -116,15 +121,16 @@ export async function getReview(
   if (decided) {
     return {
       status: 'decided' as const,
+      autoApproved: decided.auto_approved,
       result: decided.result === null ? null : RequestChangesResultSchema.parse(decided.result),
     };
   }
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) return { status: 'unavailable' as const };
-  let diff: { patch: string | null; error: string | null };
+  let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
     verifyReviewBinding(course, review.snapshot);
-    diff = { patch: await createReviewDiff(course, review.snapshot), error: null };
+    diff = { files: await createReviewDiff(course, review.snapshot), error: null };
   } catch (error) {
     // A broken diff must not hide the pending review or prevent its owner from denying it.
     if (!(error instanceof HttpStatusError)) {
@@ -132,7 +138,7 @@ export async function getReview(
       Sentry.captureException(error);
     }
     diff = {
-      patch: null,
+      files: null,
       error: error instanceof Error ? error.message : 'Could not load the reviewed changes.',
     };
   }
@@ -140,11 +146,42 @@ export async function getReview(
 }
 
 /** Repeated decisions must agree with the first; the unique review row makes the first win. */
-function matchDecision(review: CourseAgentReview, decision: 'approved' | 'denied') {
+function matchDecision(
+  review: CourseAgentReview,
+  decision: 'approved' | 'denied',
+  viaMessage = false,
+) {
+  // The browser sends the message only after this succeeds, and only a denial via message
+  // leaves the agent waiting for it; after any other decision the agent is busy continuing.
+  if (viaMessage && !RequestChangesResultSchema.nullable().parse(review.result)?.viaMessage) {
+    throw new HttpStatusError(
+      409,
+      review.decision === 'approved'
+        ? 'These changes were already approved, so your message was not sent. Send it again once the course agent continues.'
+        : 'These changes were already denied, so your message was not sent. Send it again once the course agent continues.',
+    );
+  }
   if (review.decision !== decision) {
     throw new HttpStatusError(409, 'This review already has a different decision.');
   }
   return { decision };
+}
+
+/**
+ * The agent refuses the browser's message until it has the denial, so a delivery that failed
+ * fails the request, and a retry delivers again.
+ */
+async function deliverDenialByMessage(
+  conversation: CourseAgentConversation,
+  row: CourseAgentReview,
+) {
+  if (row.result_delivered_at !== null) return;
+  if (!(await deliverResult(conversation, row, RequestChangesResultSchema.parse(row.result)))) {
+    throw new HttpStatusError(
+      503,
+      'The changes were denied, but the course agent could not be reached, so your message was not sent. Try again.',
+    );
+  }
 }
 
 export async function postReviewDecision({
@@ -154,6 +191,8 @@ export async function postReviewDecision({
   authzData,
   reviewId,
   decision,
+  viaMessage = false,
+  autoApproved = false,
 }: {
   course: Pick<Course, 'id'>;
   conversation: CourseAgentConversation;
@@ -161,21 +200,39 @@ export async function postReviewDecision({
   authzData: { has_course_permission_edit: boolean; authn_user: Pick<User, 'id'> };
   reviewId: string;
   decision: 'approved' | 'denied';
+  /** The browser sends a chat message once this denial is recorded, which delivers it. */
+  viaMessage?: boolean;
+  /** PrairieLearn is approving for the owner because the conversation auto-approves. */
+  autoApproved?: boolean;
 }) {
   const key = { course_agent_conversation_id: conversation.id, agent_review_id: reviewId };
   const existing = await selectOptionalCourseAgentReview(key);
-  if (existing) return matchDecision(existing, decision);
+  if (existing) {
+    matchDecision(existing, decision, viaMessage);
+    if (viaMessage) await deliverDenialByMessage(conversation, existing);
+    return { decision };
+  }
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) throw new HttpStatusError(409, 'This review is no longer pending.');
   if (decision === 'denied') {
+    const result = viaMessage ? { ...DENIED, viaMessage: true as const } : DENIED;
     const row = await insertCourseAgentReview({
       ...key,
       decision,
       job_sequence_id: null,
-      result: DENIED,
+      result,
     });
-    if (!row) return matchDecision((await selectOptionalCourseAgentReview(key))!, decision);
-    await deliverResult(conversation, row, DENIED);
+    if (!row) {
+      const winner = (await selectOptionalCourseAgentReview(key))!;
+      matchDecision(winner, decision, viaMessage);
+      if (viaMessage) await deliverDenialByMessage(conversation, winner);
+      return { decision };
+    }
+    if (viaMessage) {
+      await deliverDenialByMessage(conversation, row);
+    } else {
+      await deliverResult(conversation, row, result);
+    }
     return { decision };
   }
   const course = await selectCourseById(courseContext.id);
@@ -202,6 +259,7 @@ export async function postReviewDecision({
   const row = await insertCourseAgentReview({
     ...key,
     decision,
+    auto_approved: autoApproved,
     job_sequence_id: serverJob.jobSequenceId,
     result: null,
   });
@@ -214,6 +272,58 @@ export async function postReviewDecision({
   }
   void applyChanges(editor, serverJob, course, conversation, row, review);
   return { decision };
+}
+
+/**
+ * Answers the agent service's request to auto-approve a review the agent just submitted. If the
+ * conversation auto-approves, and its owner can still use the course agent in the course, the
+ * review is approved as theirs, with the same checks and saving as when they click "Approve once".
+ */
+export async function autoApproveReview(
+  agentConversationId: string,
+  reviewId: string,
+): Promise<AutoApproveResponse> {
+  const conversation = await selectOptionalCourseAgentConversationByAgentId(agentConversationId);
+  if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
+  if (conversation.approval_mode !== 'always_approve') return { approved: false };
+  const user = await selectUserById(conversation.user_id);
+  const { authzData, course, institution } = await constructCourseOrInstanceContext({
+    user,
+    course_id: conversation.course_id,
+    course_instance_id: null,
+    ip: null,
+    req_date: new Date(),
+    is_administrator: await selectUserIsAdministrator(user.id),
+    // There is no request, so no IP address to derive exam mode from.
+    overrides: { mode: 'Public' },
+  });
+  if (
+    !authzData ||
+    !(await courseAgentEnabled({
+      course,
+      institution,
+      authn_user: user,
+      authz_data: {
+        has_course_permission_own: authzData.has_course_permission_own,
+        authn_has_course_permission_own: authzData.has_course_permission_own,
+      },
+    }))
+  ) {
+    return { approved: false };
+  }
+  await postReviewDecision({
+    course,
+    conversation,
+    user,
+    authzData: {
+      has_course_permission_edit: authzData.has_course_permission_edit,
+      authn_user: user,
+    },
+    reviewId,
+    decision: 'approved',
+    autoApproved: true,
+  });
+  return { approved: true };
 }
 
 async function applyChanges(
@@ -277,7 +387,7 @@ async function deliverResult(
     await deliverCourseAgentReviewResult(
       conversation.agent_conversation_id,
       row.agent_review_id,
-      result,
+      row.auto_approved ? { ...result, autoApproved: true } : result,
     );
     await updateCourseAgentReviewDelivered(row.id);
     return true;

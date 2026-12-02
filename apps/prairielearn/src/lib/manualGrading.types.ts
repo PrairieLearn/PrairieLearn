@@ -21,6 +21,13 @@ export interface RenderedRubricItem {
   grader_note_rendered?: string;
 }
 
+/** Top-level keys that rubric item Mustache templates can reference, by template group. */
+export interface RubricTemplateKeys {
+  params: string[];
+  correct_answers: string[];
+  submitted_answers: string[];
+}
+
 export const RubricDataSchema = z.object({
   rubric: StaffRubricSchema,
   rubric_items: z.array(
@@ -83,4 +90,4 @@ export const InstanceQuestionToUpdateSchema = RubricGradingSchema.extend({
   is_ai_graded: z.boolean(),
 });
 
-export type RubricItemInput = Partial<RubricItem> & { order: number };
+export type RubricItemInput = Partial<Omit<RubricItem, 'show_to_students'>> & { order: number };
