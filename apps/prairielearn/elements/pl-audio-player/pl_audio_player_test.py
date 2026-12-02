@@ -325,7 +325,9 @@ def test_label_names_custom_and_native_controls(
         assert "aria-labelledby" not in controls.attrib
 
 
-def test_render_never_falls_back_to_variant_seed(data: dict[str, Any]) -> None:
+def test_render_without_variant_id_never_falls_back_to_variant_seed(
+    data: dict[str, Any],
+) -> None:
     write_media(data, "clip.wav")
     html = '<pl-audio-player file-name="clip.wav"></pl-audio-player>'
     prepare(html, data)
@@ -336,8 +338,12 @@ def test_render_never_falls_back_to_variant_seed(data: dict[str, Any]) -> None:
         str(data["variant_seed"]) not in document.attrib["data-pl-audio-player-config"]
     )
     del data["options"]["variant_id"]
-    with pytest.raises(KeyError, match="variant_id"):
-        render(html, data)
+    document = lxml.html.fragment_fromstring(render(html, data))
+    config = json.loads(document.attrib["data-pl-audio-player-config"])
+    assert config["variantId"] is None
+    assert (
+        str(data["variant_seed"]) not in document.attrib["data-pl-audio-player-config"]
+    )
 
 
 def test_player_is_unrestricted_in_manual_grading_view(data: dict[str, Any]) -> None:

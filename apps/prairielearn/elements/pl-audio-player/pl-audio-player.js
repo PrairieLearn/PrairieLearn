@@ -162,7 +162,9 @@
       this.$remaining = this.$container.find('.pl-audio-player-remaining').first();
       this.$status = this.$container.find('.pl-audio-player-status').first();
       this.storage = this.#browserStorage();
-      this.playbackStorageKey = `pl-audio-player:v3:${config.variantId}:${config.playerName}`;
+      this.playbackStorageKey = config.variantId
+        ? `pl-audio-player:v3:${config.variantId}:${config.playerName}`
+        : null;
       this.volumePreferenceManager = volumePreferenceManager(this.storage);
       this.lastAllowedTime = 0;
       this.lastAudibleVolume = 1;
@@ -206,7 +208,7 @@
     }
 
     #readPersistedPlays() {
-      if (!this.storage) return 0;
+      if (!this.storage || !this.playbackStorageKey) return 0;
       try {
         const value = JSON.parse(this.storage.getItem(this.playbackStorageKey));
         return Number.isInteger(value?.playsUsed) && value.playsUsed >= 0 ? value.playsUsed : 0;
@@ -222,7 +224,7 @@
 
     #persist() {
       this.$playbackCount.val(String(this.budget.playsUsed));
-      if (!this.storage) return;
+      if (!this.storage || !this.playbackStorageKey) return;
       try {
         this.storage.setItem(
           this.playbackStorageKey,

@@ -221,7 +221,9 @@ class Config:
             url=pl.get_string_attrib(element, "url", None),
         )
 
-    def to_client_dict(self, variant_id: str) -> dict[str, bool | int | str | None]:
+    def to_client_dict(
+        self, variant_id: str | None
+    ) -> dict[str, bool | int | str | None]:
         return {
             "allowPause": self.allow_pause,
             "allowSeeking": self.allow_seeking,
@@ -355,8 +357,10 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         src = f"{base_url}/{_url_path(file_name)}"
         extension = PurePosixPath(file_name).suffix.lower()
     dom_id = pl.get_uuid()
-    variant_id = str(data["options"]["variant_id"])
-    client_config = config.to_client_dict(variant_id)
+    variant_id = data["options"].get("variant_id")
+    client_config = config.to_client_dict(
+        str(variant_id) if variant_id is not None else None
+    )
     client_config["externalAudio"] = "url" in selection
     if data["manual_grading"]:
         client_config.update({

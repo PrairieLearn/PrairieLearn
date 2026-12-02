@@ -327,7 +327,6 @@ describe('Internally graded question lifecycle tests', { timeout: 60_000 }, func
       assert.isEmpty(prepareGenerateIssues, 'Prepare/Generate should not produce any issues');
 
       const variant = rawVariant as Variant;
-      variant.id = 'vid';
       variant.num_tries = 0;
 
       // Render

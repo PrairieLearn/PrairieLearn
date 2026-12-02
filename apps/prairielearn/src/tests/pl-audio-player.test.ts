@@ -19,7 +19,7 @@ const defaultConfig = {
   externalAudio: false,
   maxPlays: 2 as number | null,
   playerName: 'prompt',
-  variantId: '99',
+  variantId: '99' as string | null,
 };
 
 function createPlayer({
@@ -423,6 +423,24 @@ describe('pl-audio-player', () => {
     expect(second.media.paused).toBe(true);
     expect(second.count.value).toBe('1');
     expect(second.playButton.disabled).toBe(true);
+  });
+
+  it('keeps playback counts local to the render when no variant ID exists', async () => {
+    const storage = { 'pl-audio-player:v3:null:prompt': '{"playsUsed":3}' };
+    const config = { variantId: null };
+    const first = createPlayer({ storage, config, playsUsed: 1 });
+    await first.initialize();
+    expect(first.count.value).toBe('1');
+    first.start();
+    first.finish();
+    expect(first.count.value).toBe('2');
+    expect(first.playButton.disabled).toBe(true);
+
+    const next = createPlayer({ storage, config });
+    await next.initialize();
+    expect(next.count.value).toBe('0');
+    expect(next.playButton.disabled).toBe(false);
+    expect(storage).toEqual({ 'pl-audio-player:v3:null:prompt': '{"playsUsed":3}' });
   });
 
   it('restores the greater submitted count and works when browser storage is blocked', async () => {
