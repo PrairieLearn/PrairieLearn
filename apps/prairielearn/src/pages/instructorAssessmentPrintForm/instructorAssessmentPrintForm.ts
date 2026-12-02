@@ -1,4 +1,5 @@
 import { type ErrorRequestHandler, type RequestHandler, Router, raw } from 'express';
+import objectHash from 'object-hash';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
@@ -42,6 +43,7 @@ import {
 } from '../../lib/printing/print-cover.js';
 import { queuePrintExport } from '../../lib/printing/print-exports.js';
 import { startPrintRequest } from '../../lib/printing/print-request.js';
+import type { PrintSettings } from '../../lib/printing/print-settings.js';
 import {
   checkPrintSnapshotId,
   createPrintSnapshotId,
@@ -81,6 +83,10 @@ const QuestionBlockSizeOverrideSchema = z
 
 const LayoutQuerySchema = z.strictObject({
   paper_size: z.enum(PAPER_SIZES),
+  custom_instructions_digest: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/)
+    .optional(),
   include_honor_code: z
     .enum(['true', 'false'])
     .transform((value) => value === 'true')
@@ -137,18 +143,34 @@ interface PrintLayout {
   includeCoverPage: boolean;
   includeGradingTable: boolean;
   includeHonorCode: boolean | undefined;
+  customInstructions: string | undefined;
   identityFields: string[];
   blockSize: QuestionBlockSize | undefined;
   questionBlockSizeOverrides: ReadonlyMap<string, QuestionBlockSize>;
   excludedQuestionNumbers: ReadonlySet<string>;
 }
 
-function parsePrintLayout(query: z.infer<typeof LayoutQuerySchema>): PrintLayout {
+function parsePrintLayout(
+  query: z.infer<typeof LayoutQuerySchema>,
+  settings: PrintSettings,
+): PrintLayout {
+  if (
+    query.custom_instructions_digest !== undefined &&
+    (!settings.useCustomInstructions ||
+      settings.customInstructions === null ||
+      objectHash(settings.customInstructions) !== query.custom_instructions_digest)
+  ) {
+    throw new HttpStatusError(400, STALE_PRINT_SNAPSHOT_MESSAGE);
+  }
   return {
     paperSize: query.paper_size,
     includeCoverPage: query.include_cover,
     includeGradingTable: query.grading_table,
     includeHonorCode: query.include_honor_code,
+    customInstructions:
+      query.custom_instructions_digest !== undefined
+        ? (settings.customInstructions ?? undefined)
+        : undefined,
     identityFields: query.identity_field,
     blockSize: query.block_size,
     questionBlockSizeOverrides: new Map(
@@ -167,7 +189,10 @@ function savedPrintLayout(resLocals: ResLocalsForPage<'print-form'>) {
       return [key, values.length === 1 ? values[0] : values];
     }),
   );
-  return { search, layout: parsePrintLayout(LayoutQuerySchema.parse(query)) };
+  return {
+    search,
+    layout: parsePrintLayout(LayoutQuerySchema.parse(query), resLocals.print_form.settings),
+  };
 }
 
 function printAssetScope(
@@ -216,7 +241,7 @@ router.get(
   typedAsyncHandler<'print-form'>(async (req, res) => {
     const { signal, disconnectSignal, remainingTimeoutMs } = startPrintRequest(res);
     const query = parseRequestQuery(req, DocumentQuerySchema);
-    const layout = parsePrintLayout(query);
+    const layout = parsePrintLayout(query, res.locals.print_form.settings);
     const { document } = query;
 
     if (!isBrowserRenderingAvailable()) {
@@ -256,6 +281,7 @@ router.get(
       extraHeadersHtml: printingResult.extraHeadersHtml,
       maxPoints: printingResult.maxPoints,
       assessmentTextHtml,
+      customInstructions: layout.customInstructions,
       honorCodeHtml,
     }).toString();
     const localPreviewUrl = new URL(
@@ -362,6 +388,7 @@ router.post(
         questionCount,
         maxPoints,
         assessmentTextHtml,
+        customInstructions: layout.customInstructions,
         honorCodeHtml,
         includeHonorCode:
           layout.includeHonorCode ?? res.locals.assessment.require_honor_code ?? false,

@@ -15,6 +15,7 @@ import {
   HONOR_CODE_HEADING,
   PRINT_FOOTER_SEPARATOR,
   answerKeyDescription,
+  getCustomPrintInstructionsHtml,
   getPrintCoverFields,
   getPrintFooter,
 } from '../../lib/printing/print-cover.js';
@@ -44,6 +45,7 @@ export function InstructorAssessmentPrintForm({
   extraHeadersHtml,
   maxPoints,
   assessmentTextHtml,
+  customInstructions,
   honorCodeHtml,
   includeHonorCode,
 }: {
@@ -60,6 +62,7 @@ export function InstructorAssessmentPrintForm({
   extraHeadersHtml: string;
   maxPoints: number;
   assessmentTextHtml: string | null;
+  customInstructions?: string;
   honorCodeHtml: string | null;
   includeHonorCode: boolean;
 }) {
@@ -223,29 +226,35 @@ export function InstructorAssessmentPrintForm({
                       </div>
                     </dl>
 
-                    <section
-                      class="assessment-cover-instructions"
-                      aria-labelledby="assessment-instructions-heading"
-                    >
-                      <h2 id="assessment-instructions-heading">
-                        ${isAnswerKey ? 'About this answer key' : 'Instructions'}
-                      </h2>
-                      ${
-                        isAnswerKey
-                          ? html`<p>${answerKeyDescription(formLabel)}</p>`
-                          : html`<ol>
-                              ${DEFAULT_ASSESSMENT_INSTRUCTIONS.map((instruction) => html`<li>${instruction}</li>`)}
-                            </ol>`
-                      }
-                      ${
-                        assessmentTextHtml
-                          ? html`<div class="assessment-cover-custom-instructions">
-                              ${unsafeHtml(assessmentTextHtml)}
-                            </div>`
-                          : ''
-                      }
-                    </section>
-
+                    ${
+                      isAnswerKey || (customInstructions?.trim() ?? true)
+                        ? html`<section
+                            class="assessment-cover-instructions"
+                            aria-labelledby="assessment-instructions-heading"
+                          >
+                            <h2 id="assessment-instructions-heading">
+                              ${isAnswerKey ? 'About this answer key' : 'Instructions'}
+                            </h2>
+                            ${
+                              isAnswerKey
+                                ? html`<p>${answerKeyDescription(formLabel)}</p>`
+                                : customInstructions !== undefined
+                                  ? unsafeHtml(getCustomPrintInstructionsHtml(customInstructions))
+                                  : html`<ol>
+                                      ${DEFAULT_ASSESSMENT_INSTRUCTIONS.map((instruction) => html`<li>${instruction}</li>`)}
+                                    </ol>`
+                            }
+                            ${
+                              assessmentTextHtml &&
+                              (isAnswerKey || customInstructions === undefined)
+                                ? html`<div class="assessment-cover-custom-instructions">
+                                    ${unsafeHtml(assessmentTextHtml)}
+                                  </div>`
+                                : ''
+                            }
+                          </section>`
+                        : ''
+                    }
                     ${
                       !isAnswerKey && includeHonorCode
                         ? html`

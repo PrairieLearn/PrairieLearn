@@ -57,6 +57,27 @@ export const DEFAULT_ASSESSMENT_INSTRUCTIONS: readonly string[] = [
   'If you need more room, identify the question number on any additional page.',
 ];
 
+/** The editable starting text includes both the standard and assessment instructions. */
+export function getDefaultPrintInstructions(assessmentTextHtml: string | null): string {
+  return [
+    DEFAULT_ASSESSMENT_INSTRUCTIONS.map((text, index) => `${index + 1}. ${text}`).join('\n'),
+    ...htmlToTextBlocks(assessmentTextHtml ?? '').map((block) =>
+      block.type === 'list'
+        ? block.items
+            .map(
+              (runs, index) =>
+                `${block.ordered ? `${index + 1}.` : '-'} ${runs.map((run) => run.text).join('')}`,
+            )
+            .join('\n')
+        : block.runs.map((run) => run.text).join(''),
+    ),
+  ].join('\n\n');
+}
+
+export function getCustomPrintInstructionsHtml(instructions: string): string {
+  return markdownToHtml(instructions, { allowHtml: false, interpretMath: false });
+}
+
 export function answerKeyDescription(formLabel: string): string {
   return `This key shows any answers provided by the questions in Form ${formLabel}.`;
 }
@@ -120,6 +141,7 @@ export function buildPrintableCover({
   questionCount,
   maxPoints,
   assessmentTextHtml,
+  customInstructions,
   honorCodeHtml,
   includeHonorCode,
   gradingTable,
@@ -131,6 +153,7 @@ export function buildPrintableCover({
   questionCount: number;
   maxPoints: number;
   assessmentTextHtml: string | null;
+  customInstructions?: string;
   honorCodeHtml: string | null;
   includeHonorCode: boolean;
   gradingTable?: PrintableCover['gradingTable'];
@@ -148,9 +171,18 @@ export function buildPrintableCover({
         },
     ...(assessmentTextHtml ? htmlToTextBlocks(assessmentTextHtml) : []),
   ];
-  const sections: PrintableCover['sections'] = [
-    { heading: isAnswerKey ? 'About this answer key' : 'Instructions', blocks: instructionBlocks },
-  ];
+  const sections: PrintableCover['sections'] = [];
+  if (isAnswerKey || customInstructions === undefined) {
+    sections.push({
+      heading: isAnswerKey ? 'About this answer key' : 'Instructions',
+      blocks: instructionBlocks,
+    });
+  } else if (customInstructions.trim()) {
+    sections.push({
+      heading: 'Instructions',
+      blocks: htmlToTextBlocks(getCustomPrintInstructionsHtml(customInstructions)),
+    });
+  }
   if (!isAnswerKey && includeHonorCode) {
     sections.push({
       heading: HONOR_CODE_HEADING,

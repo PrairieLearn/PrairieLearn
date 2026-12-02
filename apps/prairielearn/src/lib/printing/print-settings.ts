@@ -12,6 +12,8 @@ export const PrintSettingsSchema = z.strictObject({
   includeCoverPage: z.boolean().default(true),
   includeGradingTable: z.boolean().default(false),
   includeHonorCode: z.boolean().default(true),
+  useCustomInstructions: z.boolean().default(false),
+  customInstructions: z.string().nullable().default(null),
   identityFields: PrintIdentityFieldsTextSchema,
   blockSize: z.enum(QUESTION_BLOCK_SIZES),
   questionSizes: z.record(
@@ -43,6 +45,8 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   includeCoverPage: true,
   includeGradingTable: false,
   includeHonorCode: true,
+  useCustomInstructions: false,
+  customInstructions: null,
   identityFields: 'Student ID\nSection',
   blockSize: 'auto',
   questionSizes: {},
