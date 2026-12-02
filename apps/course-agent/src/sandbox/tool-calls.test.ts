@@ -48,12 +48,12 @@ describe('tool call history parts', () => {
   });
 
   it('falls back to the item type for unfamiliar or changed items and skips messages', () => {
-    expect(toolCallFromItem('started', { type: 'imageView', id: 'img', path: 'a.png' })).toEqual({
+    expect(toolCallFromItem('started', { type: 'futureItem', id: 'f', path: 'a.png' })).toEqual({
       v: 1,
       kind: 'tool',
       status: 'running',
       server: null,
-      tool: 'imageView',
+      tool: 'futureItem',
       arguments: { text: 'a.png', omitted: 0 },
       output: null,
       error: null,
@@ -65,6 +65,42 @@ describe('tool call history parts', () => {
       status: 'completed',
     });
     expect(toolCallFromItem('completed', { type: 'agentMessage' })).toBeNull();
+  });
+
+  it('shows what Codex built-in tools did', () => {
+    expect(
+      toolCallFromItem('completed', { type: 'sleep', id: 's', durationMs: 3000 }),
+    ).toMatchObject({ server: null, tool: 'sleep', arguments: { text: '3 seconds' } });
+    expect(
+      toolCallFromItem('completed', { type: 'sleep', id: 's', durationMs: 90_000 }),
+    ).toMatchObject({ arguments: { text: '1.5 minutes' } });
+    expect(
+      toolCallFromItem('completed', {
+        type: 'imageView',
+        id: 'img',
+        path: '/workspace/session/course/elements/plot.png',
+      }),
+    ).toMatchObject({ server: null, tool: 'view_image', arguments: { text: 'elements/plot.png' } });
+  });
+
+  it('shows each web action once, by its own fields', () => {
+    const web = (query: string, action: object) =>
+      toolCallFromItem('completed', { type: 'webSearch', id: 'w', query, action, results: null });
+    const url = 'https://docs.prairielearn.com/elements/';
+    expect(web(url, { type: 'openPage', url })).toMatchObject({
+      tool: 'openPage',
+      arguments: { text: url },
+    });
+    expect(
+      web("'pl-checkbox'", { type: 'findInPage', url: null, pattern: 'pl-checkbox' }),
+    ).toMatchObject({
+      tool: 'findInPage',
+      arguments: { text: 'pl-checkbox' },
+    });
+    expect(web('pl-number-input', { type: 'search', query: 'pl-number-input' })).toMatchObject({
+      tool: 'search',
+      arguments: { text: 'pl-number-input' },
+    });
   });
 
   it('shows context compaction as its own row', () => {
