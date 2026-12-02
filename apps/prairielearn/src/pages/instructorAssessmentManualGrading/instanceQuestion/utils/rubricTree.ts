@@ -22,6 +22,21 @@ export function describeSelectionProblem(
 }
 
 /**
+ * Whether any group set to "Up to one" or "Exactly one" has more than one item
+ * selected, which the server refuses to grade.
+ */
+export function hasOverLimitGroup(
+  items: GradingPanelRubricItem[],
+  selectedIds: Set<string>,
+): boolean {
+  return items.some(
+    (group) =>
+      (group.selectionRule === 'up_to_one' || group.selectionRule === 'exactly_one') &&
+      items.filter((item) => item.parentId === group.id && selectedIds.has(item.id)).length > 1,
+  );
+}
+
+/**
  * Selecting an item in a group that allows only one selection replaces the
  * group's current selection, like a radio button that can still be cleared.
  */

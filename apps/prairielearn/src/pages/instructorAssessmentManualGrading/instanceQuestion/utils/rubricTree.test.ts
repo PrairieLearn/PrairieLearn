@@ -3,6 +3,7 @@ import { assert, describe, it } from 'vitest';
 import {
   type GradingPanelRubricItem,
   describeSelectionProblem,
+  hasOverLimitGroup,
   toggleRubricItem,
 } from './rubricTree.js';
 
@@ -56,5 +57,12 @@ describe('describeSelectionProblem', () => {
     ['at_least_one', 3, null],
   ] as const)('%s with %s selected', (rule, selectedCount, expected) => {
     assert.equal(describeSelectionProblem(rule, selectedCount), expected);
+  });
+});
+
+describe('hasOverLimitGroup', () => {
+  it('finds a select-one group with more than one item selected', () => {
+    assert.isFalse(hasOverLimitGroup(items, new Set(['correct', 'a', 'c', 'd', 'e'])));
+    assert.isTrue(hasOverLimitGroup(items, new Set(['a', 'b'])));
   });
 });
