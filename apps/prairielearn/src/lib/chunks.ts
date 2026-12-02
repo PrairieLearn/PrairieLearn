@@ -22,6 +22,7 @@ import {
   beginQuestionVersionPublication,
   prepareEditedQuestionVersions,
   prepareQuestionVersions,
+  unchangedQuestionVersions,
   writeQuestionVersions,
 } from '../models/question-version.js';
 import * as courseDB from '../sync/course-db.js';
@@ -912,6 +913,40 @@ export async function prepareQuestionContentChunks({
     ? await createAndUploadChunks(course.path, course.id, changes.updatedChunks)
     : [];
   return { changes, generatedChunks, commitHash, versions };
+}
+
+/** Upload the assessment's client files and resolve the previous chunk before its TID changes. */
+export async function prepareAssessmentClientFilesChunk({
+  coursePath,
+  courseId,
+  commitHash,
+  courseInstanceName,
+  assessmentName,
+  previousAssessmentId,
+}: {
+  coursePath: string;
+  courseId: string;
+  commitHash: string;
+  courseInstanceName: string;
+  assessmentName: string;
+  previousAssessmentId?: string;
+}): Promise<PreparedChunks> {
+  const updatedChunks: ChunkMetadata[] = [
+    { type: 'clientFilesAssessment', courseInstanceName, assessmentName },
+  ];
+  const replacedChunkIds = previousAssessmentId
+    ? await sqldb.queryScalars(
+        sql.select_current_assessment_client_chunk_ids,
+        { course_id: courseId, assessment_ids: [previousAssessmentId] },
+        IdSchema,
+      )
+    : [];
+  return {
+    changes: { updatedChunks, deletedChunks: [], replacedChunkIds },
+    generatedChunks: await createAndUploadChunks(coursePath, courseId, updatedChunks),
+    commitHash,
+    versions: unchangedQuestionVersions(courseId),
+  };
 }
 
 export async function prepareChunksForCourse({
