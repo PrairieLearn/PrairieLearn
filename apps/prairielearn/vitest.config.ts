@@ -19,7 +19,7 @@ const isRunningOnDist = process.argv
   .slice(2)
   .some((arg) => arg.startsWith('dist/') || arg.includes('/dist/'));
 
-// Include patterns are relative to test.dir.
+// Relative to `test.dir` (`src/`).
 const dockerSmokeTests = ['tests/exampleCourseQuestions.test.ts'];
 
 export default defineConfig(({ mode }) => {
