@@ -510,6 +510,10 @@ html[data-print-document='answer_key'] .printing-answer-key-content pre {
   min-height: var(--printing-response-area-height, 2.15in);
 }
 
+.printing-blank-response .printing-response-lines {
+  background: none;
+}
+
 .printing-file-editor-name,
 .printing-file-editor-starter-label {
   font-size: 9pt;

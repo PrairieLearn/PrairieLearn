@@ -1,5 +1,5 @@
 import { Alert, Button, Form } from 'react-bootstrap';
-import { get, useController, useFormState, useWatch } from 'react-hook-form';
+import { useController, useFormState, useWatch } from 'react-hook-form';
 
 import { OverlayTrigger, RichSelect, type RichSelectItem } from '@prairielearn/ui';
 
@@ -451,20 +451,14 @@ export function DefaultAfterCompleteForm({
   });
 
   const { errors } = useFormState<AccessControlFormData>();
-  const qvVisibleFromError: string | undefined = get(
-    errors,
-    'defaultRule.questionVisibility.visibleFromDate',
-  )?.message;
-  const qvError: string | undefined = get(errors, 'defaultRule.questionVisibility')?.message;
-  const visibleUntilDateError: string | undefined = get(
-    errors,
-    'defaultRule.questionVisibility.visibleUntilDate',
-  )?.message;
-  const svVisibleFromError: string | undefined = get(
-    errors,
-    'defaultRule.scoreVisibility.visibleFromDate',
-  )?.message;
-  const svError: string | undefined = get(errors, 'defaultRule.scoreVisibility')?.message;
+  const qvVisibleFromError: string | undefined =
+    errors.defaultRule?.questionVisibility?.visibleFromDate?.message;
+  const qvError: string | undefined = errors.defaultRule?.questionVisibility?.message;
+  const visibleUntilDateError: string | undefined =
+    errors.defaultRule?.questionVisibility?.visibleUntilDate?.message;
+  const svVisibleFromError: string | undefined =
+    errors.defaultRule?.scoreVisibility?.visibleFromDate?.message;
+  const svError: string | undefined = errors.defaultRule?.scoreVisibility?.message;
 
   const dateControlEnabled = useWatch<AccessControlFormData, 'defaultRule.dateControlEnabled'>({
     name: 'defaultRule.dateControlEnabled',
@@ -554,20 +548,14 @@ export function OverrideAfterCompleteForm({
   const hasPrairieTest = prairieTestExams.length > 0;
 
   const { errors } = useFormState<AccessControlFormData>();
-  const qvVisibleFromError: string | undefined = get(
-    errors,
-    `overrides.${index}.questionVisibility.visibleFromDate`,
-  )?.message;
-  const qvError: string | undefined = get(errors, `overrides.${index}.questionVisibility`)?.message;
-  const visibleUntilDateError: string | undefined = get(
-    errors,
-    `overrides.${index}.questionVisibility.visibleUntilDate`,
-  )?.message;
-  const svVisibleFromError: string | undefined = get(
-    errors,
-    `overrides.${index}.scoreVisibility.visibleFromDate`,
-  )?.message;
-  const svError: string | undefined = get(errors, `overrides.${index}.scoreVisibility`)?.message;
+  const qvVisibleFromError: string | undefined =
+    errors.overrides?.[index]?.questionVisibility?.visibleFromDate?.message;
+  const qvError: string | undefined = errors.overrides?.[index]?.questionVisibility?.message;
+  const visibleUntilDateError: string | undefined =
+    errors.overrides?.[index]?.questionVisibility?.visibleUntilDate?.message;
+  const svVisibleFromError: string | undefined =
+    errors.overrides?.[index]?.scoreVisibility?.visibleFromDate?.message;
+  const svError: string | undefined = errors.overrides?.[index]?.scoreVisibility?.message;
 
   const {
     isOverridden: qvOverridden,
