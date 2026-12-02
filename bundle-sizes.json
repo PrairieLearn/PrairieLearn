@@ -160,9 +160,9 @@
     "brotli": 1736
   },
   "stylesheets/courseAgent.css": {
-    "raw": 30678,
-    "gzip": 5731,
-    "brotli": 4633
+    "raw": 31097,
+    "gzip": 5832,
+    "brotli": 4728
   },
   "stylesheets/instructorAiGenerateDraftEditor.css": {
     "raw": 2504,
@@ -230,9 +230,9 @@
     "brotli": 135326
   },
   "../src/ee/components/courseAgent/CourseAgentChat.tsx": {
-    "raw": 2549537,
-    "gzip": 731114,
-    "brotli": 626481
+    "raw": 2550740,
+    "gzip": 731601,
+    "brotli": 626883
   },
   "../../../node_modules/.pnpm/@zip.js+zip.js@2.18.2/node_modules/@zip.js/zip.js/lib/core/zip-reader.js": {
     "raw": 64596,
@@ -2477,7 +2477,7 @@
   "scripts/esm-bundles/hydrated-components/CourseAgentPanel.ts": {
     "raw": 393741,
     "gzip": 131495,
-    "brotli": 115043
+    "brotli": 115040
   },
   "scripts/esm-bundles/hydrated-components/AddQuestionToAssessment.ts": {
     "raw": 1109847,
