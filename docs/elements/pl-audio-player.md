@@ -4,7 +4,7 @@
 
     Before using audio or video in a Computer-Based Testing Facility (CBTF), check with your CBTF staff that its computers support audio playback.
 
-Play an audio prompt from a local file or a direct URL, with optional playback limits and controls for pausing and seeking. The player appears only in the question panel.
+Play an audio prompt from a local file, a dynamically generated file, or a direct URL, with optional playback limits and controls for pausing and seeking. The player appears only in the question panel.
 
 ??? tip "Want students to submit or download an audio file?"
 
@@ -42,16 +42,17 @@ To allow two playback sessions with pausing and resuming, but no seeking:
 
 ## Customizations
 
-| Attribute       | Type    | Default                 | Description                                                                                                                                                                                    |
-| --------------- | ------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `allow-pause`   | boolean | true                    | Allow pausing and resuming within an ongoing play.                                                                                                                                             |
-| `allow-seeking` | boolean | See description         | Allow moving to another position in the audio. Defaults to true, or false when `max-plays` is set.                                                                                             |
-| `directory`     | string  | `"clientFilesQuestion"` | The client-files directory containing `file-name`: `"clientFilesQuestion"` or `"clientFilesCourse"` (see [client and server files](../clientServerFiles.md)).                                  |
-| `file-name`     | string  | —                       | Path to an existing audio file relative to the selected `directory`. Cannot be combined with `url`.                                                                                            |
-| `label`         | string  | —                       | Plain-text label displayed above the player and used as its accessible name. Give players distinct, descriptive labels when a question includes multiple recordings. Empty labels are ignored. |
-| `max-plays`     | integer | Unlimited               | Maximum number of playback sessions. Must be at least 1 when provided.                                                                                                                         |
-| `player-name`   | string  | —                       | Required name, unique within the question. Must start with a letter and contain only letters, digits, underscores, and hyphens. See [player names](#player-names).                             |
-| `url`           | string  | —                       | A full `http(s)://...` URL pointing directly to an audio file with a supported extension. Cannot be combined with `file-name`.                                                                 |
+| Attribute       | Type                      | Default                 | Description                                                                                                                                                                                                       |
+| --------------- | ------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `allow-pause`   | boolean                   | true                    | Allow pausing and resuming within an ongoing play.                                                                                                                                                                |
+| `allow-seeking` | boolean                   | See description         | Allow moving to another position in the audio. Defaults to true, or false when `max-plays` is set.                                                                                                                |
+| `directory`     | string                    | `"clientFilesQuestion"` | The client-files directory containing a static `file-name`: `"clientFilesQuestion"` or `"clientFilesCourse"` (see [client and server files](../clientServerFiles.md)). Cannot be specified with `type="dynamic"`. |
+| `file-name`     | string                    | —                       | Relative path to an existing audio file, or the name passed to `file(data)` with `type="dynamic"`. Cannot be combined with `url`.                                                                                 |
+| `label`         | string                    | —                       | Plain-text label displayed above the player and used as its accessible name. Give players distinct, descriptive labels when a question includes multiple recordings. Empty labels are ignored.                    |
+| `max-plays`     | integer                   | Unlimited               | Maximum number of playback sessions. Must be at least 1 when provided.                                                                                                                                            |
+| `player-name`   | string                    | —                       | Required name, unique within the question. Must start with a letter and contain only letters, digits, underscores, and hyphens. See [player names](#player-names).                                                |
+| `type`          | `"static"` or `"dynamic"` | `"static"`              | Whether `file-name` refers to an existing file or a file generated by element code or `server.py`. Dynamic mode requires `file-name` and cannot be combined with `directory` or `url`.                            |
+| `url`           | string                    | —                       | A full `http(s)://...` URL pointing directly to an audio file with a supported extension. Cannot be combined with `file-name`.                                                                                    |
 
 ## Details
 
@@ -84,6 +85,26 @@ For externally hosted audio:
 ```
 
 The decoded URL path must end with a supported extension. Query strings and fragments do not affect this check, so a URL such as `https://example.com/prompt.mp3?token=example` is accepted. Extensionless endpoints and video files are rejected. The student's browser loads the remote audio directly; the element does not fetch it on the server.
+
+### Dynamically generated audio
+
+Use `type="dynamic"` to generate a short audio prompt on demand, following the same [`file(data)` contract as `pl-figure`](pl-figure.md#dynamically-generated-figures):
+
+```html title="question.html"
+<pl-audio-player
+  type="dynamic"
+  file-name="tone.wav"
+  player-name="generated-tone"
+  label="Generated tone"
+  max-plays="2"
+></pl-audio-player>
+```
+
+Define `file(data)` in `server.py` or element code. The requested name is available as `data["filename"]`. Return encoded audio as bytes or a binary file-like object, using a supported extension that matches the contents. A local file does not need to exist. File names must be relative paths without `..` components. Do not specify `directory` or `url`. See [element/audioPlayer] for a complete example that generates a WAV tone using Python's standard library.
+
+The browser requests the file when the player initializes and loads the complete response before preparing it for playback. This mode is intended for short prompts generated in a few seconds, subject to the existing question execution time limit. Choose variant-specific content in `generate()` and store those choices in `data["params"]`, so repeated file requests produce the same prompt and stay consistent with its answer.
+
+While preparing, the controls remain visible with a spinner and “Preparing audio...” message. Playback and seeking are disabled; volume controls and the test-sound button remain available. The duration is shown as `--:--` until known. When preparation finishes, the student clicks Play to start; playback does not start automatically. If preparation fails, Retry requests the same file again without resetting the playback count. Preparing audio and playing the test sound do not use a play.
 
 ### Player names
 

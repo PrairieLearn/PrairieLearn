@@ -25,6 +25,13 @@ import { setupCountdown } from './lib/countdown.js';
 // automatically garbage collected when the container is removed from the DOM,
 // so some of these observers don't need explicit cleanup logic.
 onDocumentReady(() => {
+  observe('[data-pl-audio-player-generated-src]', {
+    constructor: HTMLDivElement,
+    remove(player) {
+      if (!player.isConnected) player.dispatchEvent(new Event('pl-audio-player:remove'));
+    },
+  });
+
   // Safari does not fire load for PDF objects. Keep the URL usable until removal,
   // including while a preview is collapsed or moved within the document.
   // https://github.com/WebKit/WebKit/pull/43885

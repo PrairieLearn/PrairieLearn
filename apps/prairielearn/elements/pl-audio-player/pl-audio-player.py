@@ -73,6 +73,13 @@ def _audio_source(
             "these attributes cannot be combined."
         )
 
+    dynamic_audio = pl.get_string_attrib(element, "type", "static") == "dynamic"
+    if dynamic_audio:
+        if pl.has_attrib(element, "directory"):
+            raise ValueError('directory cannot be provided with type="dynamic".')
+        if url is not None:
+            raise ValueError('type="dynamic" requires file-name and cannot use url.')
+
     if url is not None:
         parsed = urlsplit(url)
         if parsed.scheme not in {"http", "https"} or parsed.hostname is None:
@@ -87,6 +94,19 @@ def _audio_source(
     _validate_audio_extension(
         PurePosixPath(file_name).suffix.lower(), attribute="file-name", value=file_name
     )
+    if dynamic_audio:
+        path = PurePosixPath(file_name)
+        if (
+            "\\" in file_name
+            or "\0" in file_name
+            or path.is_absolute()
+            or ".." in path.parts
+        ):
+            raise ValueError(
+                f'file-name "{file_name}" must stay inside the generated-file namespace.'
+            )
+        return path.as_posix()
+
     root = Path(data["options"][DIRECTORY_PATH_OPTIONS[directory]]).resolve()
     path = (root / file_name).resolve()
     if not path.is_relative_to(root):
@@ -132,10 +152,16 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     directory = pl.get_string_attrib(element, "directory", DIRECTORY_DEFAULT)
     player_name = pl.get_string_attrib(element, "player-name")
     source = _audio_source(element, data, directory)
+    dynamic_audio = pl.get_string_attrib(element, "type", "static") == "dynamic"
     if pl.has_attrib(element, "url"):
         src = source
     else:
-        base_url = str(data["options"][DIRECTORY_URL_OPTIONS[directory]]).rstrip("/")
+        url_option = (
+            "client_files_question_dynamic_url"
+            if dynamic_audio
+            else DIRECTORY_URL_OPTIONS[directory]
+        )
+        base_url = str(data["options"][url_option]).rstrip("/")
         src = f"{base_url}/{quote(source)}"
     configured_max_plays = _max_plays(element)
     max_plays = None if data["manual_grading"] else configured_max_plays
@@ -150,6 +176,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     client_config: dict[str, bool | int | str | None] = {
         "allowPause": allow_pause,
         "allowSeeking": allow_seeking,
+        "dynamicAudio": dynamic_audio,
         "maxPlays": max_plays,
         "playerName": player_name,
         "variantId": str(variant_id) if variant_id is not None else None,
@@ -169,6 +196,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     params = {
         "config_json": json.dumps(client_config, separators=(",", ":")),
         "dom_id": dom_id,
+        "dynamic_audio": dynamic_audio,
         "label": pl.get_string_attrib(element, "label", "").strip(),
         "grading_play_count": grading_play_count,
         "limited_playback": max_plays is not None,

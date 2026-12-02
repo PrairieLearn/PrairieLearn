@@ -60,6 +60,7 @@
     register(controller) {
       this.controllers.add(controller);
       if (this.preference) controller.applyVolumePreference(this.preference);
+      return () => this.controllers.delete(controller);
     }
 
     update(volume) {
@@ -82,6 +83,10 @@
 
     register(controller) {
       this.controllers.add(controller);
+    }
+
+    unregister(controller) {
+      this.controllers.delete(controller);
     }
 
     requestPlayback(controller) {
@@ -151,6 +156,7 @@
       this.$playbackNotice = this.$container.find('.pl-audio-player-playback-notice').first();
       this.$remaining = this.$container.find('.pl-audio-player-remaining').first();
       this.$status = this.$container.find('.pl-audio-player-status').first();
+      this.$retry = this.$container.find('.pl-audio-player-retry').first();
       this.playbackStorageKey = config.variantId
         ? `pl-audio-player:v3:${config.variantId}:${config.playerName}`
         : null;
@@ -159,7 +165,10 @@
       this.lastAppliedVolume = this.media.volume;
       this.lastAppliedMuted = this.media.muted;
       this.internalPause = false;
-      this.loading = this.media.readyState < 1;
+      this.loading = Boolean(config.dynamicAudio || this.media.readyState < 1);
+      this.generatedState = config.dynamicAudio ? 'preparing' : null;
+      this.generatedRequest = null;
+      this.generatedObjectUrl = null;
       this.testSoundPlaying = false;
       this.testSoundVolume = 0;
       this.testSoundAnimationFrame = null;
@@ -173,7 +182,7 @@
       // previously unavailable. Keep both recovery paths at the highest observed count.
       if (submittedPlays > persistedPlays) this.#persist();
 
-      volumePreferenceManager.register(this);
+      this.unregisterVolumePreference = volumePreferenceManager.register(this);
       this.#bind();
       this.#renderState();
       // Metadata can fail to load before the document-ready handler runs.
@@ -181,6 +190,81 @@
       playbackCoordinator.register(this);
       this.$placeholder.prop('hidden', true);
       this.$controls.prop('hidden', false);
+      if (config.dynamicAudio) void this.#loadGeneratedAudio();
+    }
+
+    async #loadGeneratedAudio() {
+      this.generatedRequest?.abort();
+      const request = new AbortController();
+      this.generatedRequest = request;
+      this.#setGeneratedState('preparing');
+      this.media.removeAttribute('src');
+      this.media.load();
+      this.#releaseGeneratedAudio();
+      try {
+        const response = await fetch(this.$container.attr('data-pl-audio-player-generated-src'), {
+          signal: request.signal,
+        });
+        if (request.signal.aborted) return;
+        if (!response.ok) throw new Error(`Audio request failed: ${response.status}`);
+        const blob = await response.blob();
+        if (request.signal.aborted) return;
+        if (blob.size === 0) throw new Error('Generated audio is empty.');
+        this.generatedObjectUrl = URL.createObjectURL(blob);
+        this.media.src = this.generatedObjectUrl;
+        this.media.load();
+        if (this.media.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) this.#onCanPlay();
+      } catch {
+        if (!request.signal.aborted) this.#onError();
+      }
+    }
+
+    #releaseGeneratedAudio() {
+      if (this.generatedObjectUrl !== null) {
+        URL.revokeObjectURL(this.generatedObjectUrl);
+        this.generatedObjectUrl = null;
+      }
+    }
+
+    #dispose() {
+      this.generatedRequest?.abort();
+      this.$media.off('.plAudioPlayer');
+      this.$container[0].removeEventListener('pl-audio-player:remove', this.removeHandler);
+      this.media.pause();
+      this.media.removeAttribute('src');
+      this.media.load();
+      this.#releaseGeneratedAudio();
+      this.unregisterVolumePreference();
+      playbackCoordinator.unregister(this);
+      this.#resetTestSound();
+    }
+
+    #setGeneratedState(state) {
+      this.generatedState = state;
+      this.loading = state === 'preparing';
+      this.$retry.prop('hidden', state !== 'error');
+      this.#setStatus(
+        state === 'preparing'
+          ? 'Preparing audio...'
+          : state === 'error'
+            ? this.budget.sessionActive
+              ? 'Audio stopped unexpectedly.'
+              : 'Audio could not be prepared; play not used.'
+            : '',
+      );
+      this.#renderState();
+    }
+
+    #generatedUnavailable() {
+      return this.config.dynamicAudio && this.generatedState !== 'ready';
+    }
+
+    #onCanPlay() {
+      if (this.generatedState === 'preparing' && this.generatedObjectUrl !== null) {
+        this.#setGeneratedState('ready');
+      } else {
+        this.#setLoading(false);
+      }
     }
 
     #readPersistedPlays() {
@@ -231,7 +315,7 @@
         'pause.plAudioPlayer': () => this.#onPause(),
         'ended.plAudioPlayer': () => this.#onEnded(),
         'loadedmetadata.plAudioPlayer': () => this.#renderProgress(),
-        'canplay.plAudioPlayer': () => this.#setLoading(false),
+        'canplay.plAudioPlayer': () => this.#onCanPlay(),
         'waiting.plAudioPlayer': () => this.#setLoading(true),
         'durationchange.plAudioPlayer': () => this.#renderProgress(),
         'timeupdate.plAudioPlayer': () => this.#onTimeUpdate(),
@@ -246,6 +330,11 @@
       this.$testSoundButton.on('click', () => this.#playTestSound());
       this.$muteButton.on('click', () => this.#toggleMuted());
       this.$volume.on('input', () => this.#onVolumeInput());
+      this.$retry.on('click', () => void this.#loadGeneratedAudio());
+      if (this.config.dynamicAudio) {
+        this.removeHandler = () => this.#dispose();
+        this.$container[0].addEventListener('pl-audio-player:remove', this.removeHandler);
+      }
       this.#bindLockout(this.$playLock);
       this.#bindLockout(this.$seekLock);
     }
@@ -264,11 +353,14 @@
     }
 
     #setStatus(message) {
-      this.$status.text(message);
+      this.$status
+        .text(message)
+        .toggleClass('text-danger', this.generatedState !== 'preparing')
+        .toggleClass('text-muted', this.generatedState === 'preparing');
     }
 
     #setLoading(loading) {
-      if (this.loading === loading) return;
+      if (this.#generatedUnavailable() || this.loading === loading) return;
       this.loading = loading;
       this.#renderState();
     }
@@ -288,6 +380,7 @@
     }
 
     #showLockout($lock) {
+      if (this.#generatedUnavailable()) return;
       const message = $lock.attr('data-lockout-message');
       if (!message) return;
       const playsExhausted =
@@ -327,24 +420,37 @@
         '--pl-audio-player-progress',
         `${duration > 0 ? Math.max(0, Math.min(currentTime / duration, 1)) * 100 : 0}%`,
       );
-      this.$time.text(`${this.#formatTime(currentTime)} / ${this.#formatTime(duration)}`);
+      const durationText =
+        this.config.dynamicAudio && duration <= 0 ? '--:--' : this.#formatTime(duration);
+      this.$time.text(`${this.#formatTime(currentTime)} / ${durationText}`);
       this.$skipBackward
         .add(this.$skipForward)
-        .prop('disabled', !this.config.allowSeeking || duration <= 0);
+        .prop(
+          'disabled',
+          this.#generatedUnavailable() || !this.config.allowSeeking || duration <= 0,
+        );
     }
 
     #renderControls(inactiveAndExhausted) {
       const isPlaying = this.media.paused === false && !this.media.ended;
       const playLabel = isPlaying ? 'Pause' : 'Play';
       const mutedPlayback = !isPlaying && this.#playbackBlockedByMute();
+      const unavailable = this.#generatedUnavailable();
       const playLocked =
-        inactiveAndExhausted || mutedPlayback || (isPlaying && !this.config.allowPause);
+        unavailable ||
+        inactiveAndExhausted ||
+        mutedPlayback ||
+        (isPlaying && !this.config.allowPause);
       const warnBeforePlayback = !this.config.allowPause && !playLocked;
-      const playMessage = inactiveAndExhausted
-        ? 'No plays left'
-        : mutedPlayback
-          ? MUTED_PLAYBACK_MESSAGE
-          : 'Pausing disabled.';
+      const playMessage = unavailable
+        ? this.generatedState === 'preparing'
+          ? 'Preparing audio...'
+          : 'Retry loading the audio.'
+        : inactiveAndExhausted
+          ? 'No plays left'
+          : mutedPlayback
+            ? MUTED_PLAYBACK_MESSAGE
+            : 'Pausing disabled.';
       this.$playButton
         .attr('data-icon', this.loading ? 'loading' : isPlaying ? 'pause' : 'play')
         .attr('aria-label', playLabel)
@@ -365,8 +471,8 @@
         this.$seekLock,
         this.$seek,
         this.$seekTooltip,
-        !this.config.allowSeeking,
-        'Seeking disabled.',
+        unavailable || !this.config.allowSeeking,
+        unavailable ? playMessage : 'Seeking disabled.',
         'Seek',
       );
       this.$skipBackward.add(this.$skipForward).prop('hidden', !this.config.allowSeeking);
@@ -419,6 +525,7 @@
     }
 
     #togglePlayback() {
+      if (this.#generatedUnavailable()) return;
       if (!this.media.paused) {
         this.media.pause();
         return;
@@ -437,6 +544,7 @@
     }
 
     #seekTo(nextTime) {
+      if (this.#generatedUnavailable()) return;
       const duration = this.media.duration;
       if (!Number.isFinite(nextTime) || !Number.isFinite(duration) || duration <= 0) return;
       this.media.currentTime = Math.max(0, Math.min(nextTime, duration));
@@ -554,6 +662,10 @@
     }
 
     #onPlay() {
+      if (this.#generatedUnavailable()) {
+        this.#denyPlayback(this.$status.text());
+        return;
+      }
       this.#syncPersistedPlays();
       if (!this.budget.sessionActive && this.budget.exhausted) {
         this.#denyPlayback();
@@ -572,6 +684,10 @@
     }
 
     #onPlaying() {
+      if (this.#generatedUnavailable()) {
+        this.#denyPlayback(this.$status.text());
+        return;
+      }
       this.#setLoading(false);
       if (!this.budget.sessionActive) {
         this.#syncPersistedPlays();
@@ -587,6 +703,10 @@
     }
 
     #onPause() {
+      if (this.#generatedUnavailable()) {
+        this.internalPause = false;
+        return;
+      }
       this.#setLoading(false);
       if (this.internalPause) {
         this.internalPause = false;
@@ -646,6 +766,10 @@
     }
 
     #onError() {
+      if (this.config.dynamicAudio) {
+        this.#setGeneratedState('error');
+        return;
+      }
       this.#setLoading(false);
       if (!this.budget.sessionActive) {
         this.#setStatus('Audio failed to load; your play count was not affected.');

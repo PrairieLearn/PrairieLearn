@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import chevron
 import lxml.html
 import pytest
 
@@ -28,6 +29,7 @@ def data(tmp_path: Path) -> dict[str, Any]:
             "client_files_question_path": str(question_root),
             "client_files_course_path": str(course_root),
             "client_files_question_url": "/q/7/clientFilesQuestion",
+            "client_files_question_dynamic_url": "/q/7/generatedFilesQuestion/variant/99",
             "client_files_course_url": "/pl/course/4/clientFilesCourse",
             "variant_id": 99,
         },
@@ -73,6 +75,49 @@ def test_explicit_question_file_is_resolved_and_rendered(data: dict[str, Any]) -
     assert document.xpath(".//audio")[0].attrib["src"] == (
         "/q/7/clientFilesQuestion/clips/hello%20world.wav"
     )
+
+
+@pytest.mark.parametrize("prepared", [False, True])
+def test_dynamic_audio_uses_generated_file_url_without_a_local_file(
+    data: dict[str, Any], prepared: bool
+) -> None:
+    html = (
+        '<pl-audio-player type="dynamic" file-name="./clips/hello world.wav" '
+        'player-name="generated"></pl-audio-player>'
+    )
+    if prepared:
+        prepare(html, data)
+    document = lxml.html.fragment_fromstring(render(html, data))
+    audio = document.xpath(".//audio")[0]
+
+    assert document.attrib["data-pl-audio-player-generated-src"] == (
+        "/q/7/generatedFilesQuestion/variant/99/clips/hello%20world.wav"
+    )
+    assert "src" not in audio.attrib
+    assert audio.attrib["preload"] == "auto"
+    config = json.loads(document.attrib["data-pl-audio-player-config"])
+    assert config["dynamicAudio"] is True
+
+
+def test_example_renders_and_parses_players_for_variants_without_new_parameters(
+    data: dict[str, Any],
+) -> None:
+    example_path = (
+        Path(__file__).parents[4] / "exampleCourse/questions/element/audioPlayer"
+    )
+    data["params"]["direction_clip"] = "south.wav"
+    data["submitted_answers"] = {}
+    document = lxml.html.fromstring(
+        chevron.render((example_path / "question.html").read_text(), data)
+    )
+    for element in document.xpath(".//pl-audio-player"):
+        if element.get("type") != "dynamic":
+            write_media(data, element.attrib["file-name"])
+        html = lxml.html.tostring(element, encoding="unicode")
+        prepare(html, data)
+        rendered = lxml.html.fragment_fromstring(render(html, data))
+        assert len(rendered.xpath(".//audio")) == 1
+        parse(html, data)
 
 
 @pytest.mark.parametrize("source_kind", ["question", "course", "url"])
@@ -188,6 +233,18 @@ def test_local_file_rejects_symlink_escape(
         (
             '<pl-audio-player file-name="clip.mp4" player-name="prompt"></pl-audio-player>',
             "audio extension",
+        ),
+        (
+            '<pl-audio-player type="dynamic" url="https://example.test/clip.wav" player-name="prompt"></pl-audio-player>',
+            "requires file-name",
+        ),
+        (
+            '<pl-audio-player type="dynamic" file-name="clip.wav" directory="clientFilesQuestion" player-name="prompt"></pl-audio-player>',
+            "directory cannot be provided",
+        ),
+        (
+            '<pl-audio-player type="dynamic" file-name="../clip.wav" player-name="prompt"></pl-audio-player>',
+            "generated-file namespace",
         ),
     ],
 )

@@ -28,6 +28,10 @@
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
     },
+    "type": {
+      "type": "string",
+      "enum": ["static", "dynamic"]
+    },
     "url": {
       "type": "string"
     }

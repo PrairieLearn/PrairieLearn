@@ -12,6 +12,7 @@ const plAudioPlayerAttributesSchema = z
     label: z.string().optional(),
     'max-plays': integerFormat().optional(),
     'player-name': z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
+    type: z.enum(['static', 'dynamic']).optional(),
     url: z.string().optional(),
   })
   .strict();

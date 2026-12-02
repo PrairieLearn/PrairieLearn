@@ -6,6 +6,8 @@ import { JSDOM } from 'jsdom';
 import Mustache from 'mustache';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { withResolvers } from '@prairielearn/utils';
+
 const require = createRequire(import.meta.url);
 const jquerySource = readFileSync(require.resolve('jquery'), 'utf8');
 const elementUrl = new URL('../../elements/pl-audio-player/', import.meta.url);
@@ -16,6 +18,7 @@ const windows: JSDOM[] = [];
 const defaultConfig = {
   allowPause: true,
   allowSeeking: false,
+  dynamicAudio: false,
   maxPlays: 2 as number | null,
   playerName: 'prompt',
   variantId: '99',
@@ -40,6 +43,7 @@ function createPlayer({
   const markup = Mustache.render(template, {
     config_json: JSON.stringify(resolvedConfig),
     dom_id: resolvedConfig.playerName,
+    dynamic_audio: resolvedConfig.dynamicAudio,
     limited_playback: resolvedConfig.maxPlays !== null,
     playback_count_name: `_pl_audio_player_plays_${resolvedConfig.playerName}`,
     plays_used: playsUsed,
@@ -127,12 +131,136 @@ function createPlayer({
   };
 }
 
+function mockGeneratedAudio(player: ReturnType<typeof createPlayer>) {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response('audio'));
+  const createObjectURL = vi.fn(() => 'blob:generated-audio');
+  const revokeObjectURL = vi.fn();
+  Object.defineProperty(player.dom.window, 'fetch', { value: fetch });
+  Object.defineProperties(player.dom.window.URL, {
+    createObjectURL: { value: createObjectURL },
+    revokeObjectURL: { value: revokeObjectURL },
+  });
+  player.dom.window.cancelAnimationFrame = vi.fn();
+  player.media.load = vi.fn();
+  return { fetch, createObjectURL, revokeObjectURL };
+}
+
 afterEach(() => {
   for (const dom of windows.splice(0)) dom.window.close();
   vi.restoreAllMocks();
 });
 
 describe('pl-audio-player', () => {
+  it('waits for playable generated audio without spending a play', async () => {
+    const player = createPlayer({
+      config: { dynamicAudio: true, allowSeeking: true },
+      duration: Number.NaN,
+    });
+    const generated = mockGeneratedAudio(player);
+    const response = withResolvers<Response>();
+    generated.fetch.mockReturnValueOnce(response.promise);
+    await player.initialize();
+
+    expect(player.playButton.disabled).toBe(true);
+    expect(player.playButton.getAttribute('aria-busy')).toBe('true');
+    expect(player.container.textContent).toContain('Preparing audio...');
+    expect(player.container.querySelector('.pl-audio-player-time')!.textContent).toBe(
+      '0:00 / --:--',
+    );
+    const seek = player.container.querySelector<HTMLInputElement>('.pl-audio-player-seek')!;
+    const volume = player.container.querySelector<HTMLInputElement>('.pl-audio-player-volume')!;
+    expect(seek.disabled).toBe(true);
+    expect(volume.disabled).toBe(false);
+    expect(player.count.value).toBe('0');
+
+    response.resolve(new Response('audio'));
+    await vi.waitFor(() => expect(generated.createObjectURL).toHaveBeenCalledOnce());
+    expect(player.media.src).toBe('blob:generated-audio');
+    Object.defineProperty(player.media, 'duration', { value: 10 });
+    player.dispatch('loadedmetadata');
+    expect(player.playButton.disabled).toBe(true);
+    expect(seek.disabled).toBe(true);
+    player.dispatch('canplay');
+    expect(player.playButton.disabled).toBe(false);
+    expect(seek.disabled).toBe(false);
+    expect(player.play).not.toHaveBeenCalled();
+    expect(player.count.value).toBe('0');
+
+    player.start();
+    expect(player.count.value).toBe('1');
+    player.dispatch('waiting');
+    expect(player.playButton.getAttribute('aria-busy')).toBe('true');
+    player.dispatch('canplay');
+    player.dispatch('playing');
+    expect(player.playButton.getAttribute('aria-busy')).toBe('false');
+    expect(player.count.value).toBe('1');
+  });
+
+  it.each(['request', 'decode'])(
+    'retries a generated audio %s failure without resetting usage',
+    async (failure) => {
+      const player = createPlayer({ config: { dynamicAudio: true }, playsUsed: 1 });
+      const generated = mockGeneratedAudio(player);
+      if (failure === 'request') {
+        generated.fetch.mockResolvedValueOnce(new Response(null, { status: 500 }));
+      }
+      await player.initialize();
+      await vi.waitFor(() =>
+        expect(generated.createObjectURL).toHaveBeenCalledTimes(failure === 'decode' ? 1 : 0),
+      );
+      if (failure === 'decode') player.dispatch('error');
+      const retry = player.container.querySelector<HTMLButtonElement>('.pl-audio-player-retry')!;
+      await vi.waitFor(() => expect(retry.hidden).toBe(false));
+      expect(player.container.textContent).toContain('Audio could not be prepared; play not used.');
+      expect(player.playButton.disabled).toBe(true);
+      expect(player.playButton.getAttribute('aria-busy')).toBe('false');
+
+      retry.click();
+      expect(retry.hidden).toBe(true);
+      await vi.waitFor(() => expect(player.media.getAttribute('src')).toBe('blob:generated-audio'));
+      player.dispatch('canplay');
+      expect(player.playButton.disabled).toBe(false);
+      expect(player.count.value).toBe('1');
+      expect(player.play).not.toHaveBeenCalled();
+      player.start();
+      expect(player.count.value).toBe('2');
+      expect(generated.fetch).toHaveBeenCalledTimes(2);
+      expect(generated.revokeObjectURL.mock.calls).toEqual(
+        failure === 'decode' ? [['blob:generated-audio']] : [],
+      );
+    },
+  );
+
+  it.each([false, true])(
+    'releases generated audio when removed with a pending request: %s',
+    async (pending) => {
+      const player = createPlayer({ config: { dynamicAudio: true } });
+      const generated = mockGeneratedAudio(player);
+      const response = withResolvers<Response>();
+      if (pending) generated.fetch.mockReturnValueOnce(response.promise);
+      await player.initialize();
+      await vi.waitFor(() =>
+        expect(generated.createObjectURL).toHaveBeenCalledTimes(pending ? 0 : 1),
+      );
+
+      runInContext(
+        "jQuery('[data-pl-audio-player-generated-src]').remove();",
+        player.dom.getInternalVMContext(),
+      );
+      player.container.dispatchEvent(new player.dom.window.Event('pl-audio-player:remove'));
+
+      const [, options] = generated.fetch.mock.calls[0];
+      expect(options!.signal!.aborted).toBe(true);
+      expect(player.media.hasAttribute('src')).toBe(false);
+      response.resolve(new Response('audio'));
+      await response.promise;
+      expect(generated.createObjectURL).toHaveBeenCalledTimes(pending ? 0 : 1);
+      expect(generated.revokeObjectURL.mock.calls).toEqual(
+        pending ? [] : [['blob:generated-audio']],
+      );
+    },
+  );
+
   it('jumps five seconds and clamps to the recording boundaries without starting playback', async () => {
     const player = createPlayer({ config: { allowSeeking: true }, duration: Number.NaN });
     await player.initialize();

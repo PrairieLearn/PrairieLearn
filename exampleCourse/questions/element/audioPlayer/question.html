@@ -1,7 +1,7 @@
 <pl-question-panel>
   <p>
     These examples showcase <code>pl-audio-player</code> with local recordings, playback limits, and
-    randomized listening questions. All recordings are stored in this question's
+    randomized listening questions. Static recordings are stored in this question's
     <code>clientFilesQuestion</code> directory so they can be copied with the question.
   </p>
 </pl-question-panel>
@@ -65,9 +65,27 @@
       <code>clips/two.wav</code>. The choice stays the same for the current variant.
     </p>
     <pl-audio-player
-      file-name="{{params.random_clip}}"
+      file-name="{{params.random_clip}}{{^params.random_clip}}clips/one.wav{{/params.random_clip}}"
       label="Random sample"
       player-name="random-sample"
+    ></pl-audio-player>
+  </pl-card>
+</pl-question-panel>
+
+<pl-question-panel>
+  <pl-card header="Dynamically generated audio">
+    <p>
+      Set <code>type="dynamic"</code> to generate audio with <code>file(data)</code> in
+      <code>server.py</code>. This example generates a one-second tone. While the audio is being
+      prepared, volume controls and the test-sound button remain available. Loading and checking your
+      audio do not use a play.
+    </p>
+    <pl-audio-player
+      type="dynamic"
+      file-name="tone.wav"
+      label="Generated tone"
+      max-plays="2"
+      player-name="generated-tone"
     ></pl-audio-player>
   </pl-card>
 </pl-question-panel>

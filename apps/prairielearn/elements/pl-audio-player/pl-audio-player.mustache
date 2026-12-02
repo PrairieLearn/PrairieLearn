@@ -3,6 +3,7 @@
   class="pl-audio-player mx-auto mb-3 text-start w-100"
   id="pl-audio-player-{{dom_id}}"
   data-pl-audio-player-config="{{config_json}}"
+  {{#dynamic_audio}}data-pl-audio-player-generated-src="{{src}}"{{/dynamic_audio}}
 >
   {{#label}}
     <p class="fw-semibold mb-1 ms-3" id="pl-audio-player-label-{{dom_id}}">{{label}}</p>
@@ -26,8 +27,8 @@
   </noscript>
   <audio
     hidden
-    preload="metadata"
-    src="{{src}}"
+    {{#dynamic_audio}}preload="auto"{{/dynamic_audio}}
+    {{^dynamic_audio}}preload="metadata" src="{{src}}"{{/dynamic_audio}}
     aria-describedby="pl-audio-player-status-{{dom_id}}"
     {{#label}}aria-labelledby="pl-audio-player-label-{{dom_id}}"{{/label}}
     {{^label}}aria-label="Audio playback controls"{{/label}}
@@ -35,7 +36,7 @@
     Your browser cannot play this audio file.
   </audio>
   <div
-    class="pl-audio-player-controls d-flex align-items-center gap-1 gap-sm-2 bg-body-tertiary border rounded-5 px-2 px-sm-3 py-2"
+    class="pl-audio-player-controls d-flex flex-wrap flex-sm-nowrap align-items-center gap-1 gap-sm-2 bg-body-tertiary border rounded-5 px-2 px-sm-3 py-2"
     role="group"
     {{#label}}aria-labelledby="pl-audio-player-label-{{dom_id}}"{{/label}}
     {{^label}}aria-label="Audio playback controls"{{/label}}
@@ -181,7 +182,7 @@
       0:00 / 0:00
     </span>
     <span
-      class="pl-audio-player-audio-buttons d-inline-flex align-items-center gap-sm-1 flex-shrink-0"
+      class="pl-audio-player-audio-buttons d-inline-flex align-items-center gap-sm-1 flex-shrink-0 ms-auto"
       role="group"
       aria-label="Audio controls"
     >
@@ -267,4 +268,7 @@
     {{/grading_play_count}}
     <span class="pl-audio-player-status text-danger" id="pl-audio-player-status-{{dom_id}}"></span>
   </p>
+  <button class="pl-audio-player-retry btn btn-outline-secondary btn-sm ms-3 mt-1" type="button" hidden>
+    Retry
+  </button>
 </div>

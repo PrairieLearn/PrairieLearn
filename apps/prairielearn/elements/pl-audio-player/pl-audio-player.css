@@ -371,6 +371,12 @@
   }
 }
 
+@media (width < 576px) {
+  .pl-audio-player-main-controls {
+    flex-basis: 100%;
+  }
+}
+
 @media (max-width: 30rem) {
   .pl-audio-player-play {
     min-width: 2rem;
