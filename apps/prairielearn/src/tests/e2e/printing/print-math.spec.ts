@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { load } from 'cheerio';
 import { PDFDocument } from 'pdf-lib';
+import sharp from 'sharp';
 import * as unzipper from 'unzipper';
 
 import { createPdfOutput } from '../../../lib/printing/pdf-output.js';
@@ -33,7 +34,7 @@ test('prints chemical formulas, reactions, and units in PDF and Word', async ({
       String.raw`<pl-question-panel>
         <p>Formula: \(\ce{H2O}\)</p>
         <p>Salt: \(\ce{NaCl}\)</p>
-        <p>Reaction: \(\ce{2H2 + O2 ->[Pt] 2H2O}\)</p>
+        <p>Reaction: \(\ce{2H2 + O2 ->[Pt][heat] 2H2O}\)</p>
         <p>Concentration: \(\pu{1 mol/L}\)</p>
       </pl-question-panel>
       <pl-number-input answers-name="c"></pl-number-input>
@@ -60,6 +61,10 @@ test('prints chemical formulas, reactions, and units in PDF and Word', async ({
       const pdf = await createPdfOutput().produce(page);
       expect((await PDFDocument.load(pdf)).getPageCount()).toBe(1);
 
+      const reaction = await page
+        .getByText(/^Reaction:/)
+        .locator('mjx-container > svg')
+        .boundingBox();
       const response = await downloadPrintableWord(page, printUrl, document);
       expect(response.status()).toBe(200);
       const archive = await unzipper.Open.buffer(await response.body());
@@ -73,6 +78,25 @@ test('prints chemical formulas, reactions, and units in PDF and Word', async ({
       expect(word('m\\:t').text()).not.toMatch(/[\uE000-\uF8FF]/);
       expect(word('a\\:blip')).toHaveLength(document === 'assessment' ? 2 : 3);
       expect(xml).not.toMatch(/failed to load|\\ce\{|\\pu\{/);
+
+      const reactionImageId = word('w\\:p')
+        .filter((_, element) => word(element).find('w\\:t').text().startsWith('Reaction:'))
+        .find('a\\:blip')
+        .attr('r:embed')!;
+      const relationships = load(
+        (
+          await archive.files.find((file) => file.path === 'word/_rels/document.xml.rels')!.buffer()
+        ).toString(),
+        { xml: true },
+      );
+      const imagePath = path.posix.join(
+        'word',
+        relationships(`Relationship[Id="${reactionImageId}"]`).attr('Target')!,
+      );
+      const image = await archive.files.find((file) => file.path === imagePath)!.buffer();
+      const { height } = await sharp(image).metadata();
+      // Word captures figures at 2x resolution; both arrow labels must fit in the image.
+      expect(height).toBeGreaterThanOrEqual(Math.floor(reaction!.height * 2));
     }
   } finally {
     await fs.writeFile(questionPath, original);

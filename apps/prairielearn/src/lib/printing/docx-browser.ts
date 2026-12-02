@@ -53,10 +53,15 @@ export function captureDocxSource(source: HTMLElement): DocxSource {
     }
 
     if (element.tagName.toLowerCase() === 'mjx-container') {
+      // Inline containers can be shorter than an equation with scripts or arrow labels.
+      const figure =
+        element.getAttribute('display') === 'true'
+          ? element
+          : (element.querySelector('svg') ?? element);
       const mathml =
         element.getAttribute('data-docx-math') ??
         element.querySelector('mjx-assistive-mml math')?.outerHTML;
-      if (!mathml) return recordFigure(element, 'Equation');
+      if (!mathml) return recordFigure(figure, 'Equation');
       // The converter exposes hidden sizing letters in mhchem's phantom boxes, and Word's
       // math fonts lack its private-use arrow and bond glyphs.
       const math = new DOMParser().parseFromString(mathml, 'application/xml');
@@ -64,7 +69,7 @@ export function captureDocxSource(source: HTMLElement): DocxSource {
         math.querySelector('mphantom, mpadded') ||
         /[\uE000-\uF8FF]/.test(math.documentElement.textContent)
       ) {
-        return recordFigure(element, 'Equation');
+        return recordFigure(figure, 'Equation');
       }
       const container = document.createElement('span');
       container.setAttribute('data-docx-math', mathml);
