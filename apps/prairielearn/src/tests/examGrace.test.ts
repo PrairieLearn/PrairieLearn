@@ -2,17 +2,15 @@ import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import { type IncomingMessage, request } from 'node:http';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 
 import { createTRPCClient, httpLink } from '@trpc/client';
 import JSZip from 'jszip';
 import superjson from 'superjson';
 import * as tmp from 'tmp-promise';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
-import { z } from 'zod';
 
 import { execute, loadSqlEquiv, queryRow, queryScalar } from '@prairielearn/postgres';
-import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
+import { generatePrefixCsrfToken, generateSignedToken } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
 
 import { makeAssessmentInstance, selectAssessmentInstanceLog } from '../lib/assessment.js';
@@ -41,8 +39,12 @@ const start = new Date('2026-04-05T00:00:00Z');
 const deadline = new Date(start.getTime() + 60_000);
 const at = (offset: number) => new Date(deadline.getTime() + offset);
 
-function cookie(date: Date, mode: 'Public' | 'Exam') {
-  return `pl_test_date=${date.toISOString()}; pl_test_mode=${mode}`;
+function cookie(date: Date, mode: 'Public' | 'Exam', password?: string) {
+  const passwordCookie =
+    password === undefined
+      ? ''
+      : `; pl2_assessmentpw=${generateSignedToken({ password }, config.secretKey)}`;
+  return `pl_test_date=${date.toISOString()}; pl_test_mode=${mode}${passwordCookie}`;
 }
 
 async function createFixture(
@@ -89,7 +91,13 @@ async function createFixture(
 
 type Fixture = Awaited<ReturnType<typeof createFixture>>;
 
-function client(fixture: Fixture, date: Date, mode = fixture.mode, user = fixture.user) {
+function client(
+  fixture: Fixture,
+  date: Date,
+  mode = fixture.mode,
+  user = fixture.user,
+  password?: string,
+) {
   const url = getAssessmentInstanceTrpcUrl({
     courseInstanceId,
     assessmentInstanceId: fixture.assessmentInstanceId,
@@ -105,7 +113,7 @@ function client(fixture: Fixture, date: Date, mode = fixture.mode, user = fixtur
             { url, authn_user_id: user.id },
             config.secretKey,
           ),
-          Cookie: cookie(date, mode),
+          Cookie: cookie(date, mode, password),
         },
       }),
     ],
@@ -213,6 +221,44 @@ describe('Exam grace server', { concurrent: false }, () => {
     });
   });
 
+  test('requires the current assessment password only for save-capable contexts', async () => {
+    await withExam(async (fixture) => {
+      const withPassword = (password: string) =>
+        client(fixture, start, fixture.mode, fixture.user, password);
+      try {
+        await execute(sql.set_assessment_password, {
+          assessment_instance_id: fixture.assessmentInstanceId,
+          password: 'original-password',
+        });
+        await expect(client(fixture, start).context.query()).rejects.toMatchObject({
+          data: { code: 'FORBIDDEN' },
+        });
+        expect((await withPassword('original-password').context.query()).canSave).toBe(true);
+
+        await execute(sql.set_assessment_password, {
+          assessment_instance_id: fixture.assessmentInstanceId,
+          password: 'updated-password',
+        });
+        const blockedPage = await fetch(fixture.questionUrl, {
+          redirect: 'manual',
+          headers: { Cookie: cookie(start, fixture.mode, 'original-password') },
+        });
+        expect(blockedPage.status).toBe(302);
+        expect(blockedPage.headers.get('location')).toBe('/pl/password');
+        await expect(withPassword('original-password').context.query()).rejects.toMatchObject({
+          data: { code: 'FORBIDDEN' },
+        });
+        expect((await withPassword('updated-password').context.query()).canSave).toBe(true);
+        expect((await client(fixture, at(1_000)).context.query()).canSave).toBe(false);
+      } finally {
+        await execute(sql.set_assessment_password, {
+          assessment_instance_id: fixture.assessmentInstanceId,
+          password: null,
+        });
+      }
+    });
+  });
+
   test('keeps ordinary expiry restrictions and saves grace answers with their original credit without grading', async () => {
     await withExam(async (fixture) => {
       const { token } = await client(fixture, start).context.query();
@@ -286,7 +332,7 @@ describe('Exam grace server', { concurrent: false }, () => {
       expect(await client(fixture, at(30_000)).finish.mutate({ token: completion.token })).toEqual({
         status: 'waiting',
       });
-      await client(fixture, at(60_000)).beginSave.mutate({ token, variantId: fixture.variantId });
+      await client(fixture, at(50_000)).beginSave.mutate({ token, variantId: fixture.variantId });
       await expect(
         client(fixture, at(61_000)).beginSave.mutate({ token, variantId: fixture.variantId }),
       ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
@@ -387,23 +433,39 @@ describe('Exam grace server', { concurrent: false }, () => {
     },
   );
 
-  test('uses request arrival before parsing and keeps a delayed admitted upload ahead of finalization', async () => {
+  test('rejects a timely request whose body completes after the admission window', async () => {
     await withExam(async (fixture) => {
       const { token } = await client(fixture, start).context.query();
-      const begin = await delayMutation(
-        fixture,
-        'beginSave',
-        { token, variantId: fixture.variantId },
-        at(60_100),
-      );
-      // Body parsing finishes after the cutoff, although the request arrived before it.
-      await sleep(250);
-      begin.release();
-      const admitted = await begin.result;
-      expect(admitted.status).toBe(200);
-      const saveId = z
-        .object({ result: z.object({ data: z.object({ json: z.object({ id: z.uuid() }) }) }) })
-        .parse(admitted.body).result.data.json.id;
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(at(1_000));
+        // The emulated request date is read only after body parsing finishes.
+        const begin = await delayMutation(
+          fixture,
+          'beginSave',
+          { token, variantId: fixture.variantId },
+          at(62_000),
+        );
+        vi.setSystemTime(at(62_000));
+        begin.release();
+        expect((await begin.result).status).toBe(403);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(true);
+      expect(await client(fixture, at(62_000)).finish.mutate({ token })).toEqual({
+        status: 'finished',
+      });
+    });
+  });
+
+  test('keeps a delayed admitted upload ahead of finalization after the server cutoff', async () => {
+    await withExam(async (fixture) => {
+      const { token } = await client(fixture, start).context.query();
+      const { id: saveId } = await client(fixture, at(50_000)).beginSave.mutate({
+        token,
+        variantId: fixture.variantId,
+      });
       const upload = await delayMutation(
         fixture,
         'save',

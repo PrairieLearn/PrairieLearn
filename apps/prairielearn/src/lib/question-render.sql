@@ -49,6 +49,7 @@ SELECT
   s.credit,
   s.date,
   s.duration,
+  s.grace_period,
   s.gradable,
   s.graded_at,
   s.grading_requested_at,

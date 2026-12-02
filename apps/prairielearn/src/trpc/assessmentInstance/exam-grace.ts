@@ -15,6 +15,7 @@ import {
 import { features } from '../../lib/features/index.js';
 import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import { getCurrentRequestDate, getRequestReceivedDate } from '../../middlewares/date.js';
+import { hasCorrectAssessmentPassword } from '../../middlewares/studentAssessmentAccess.js';
 
 import { requireAssessmentInstanceAccess, requireExamGraceCapability, t } from './init.js';
 
@@ -45,6 +46,15 @@ const context = t.procedure
     action(async () => {
       const grant = await createExamGraceContext(ctx.assessmentInstanceLocals);
       if (!grant) throw new TRPCError({ code: 'FORBIDDEN', message: 'No timed exam is available' });
+      if (
+        grant.canSave &&
+        !hasCorrectAssessmentPassword(ctx.req, ctx.assessmentInstanceLocals.authz_result.password)
+      ) {
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: 'The current assessment password is required',
+        });
+      }
       return grant;
     }),
   );

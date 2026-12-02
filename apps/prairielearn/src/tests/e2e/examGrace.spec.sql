@@ -1,3 +1,10 @@
+-- BLOCK set_assessment_instance_date
+UPDATE assessment_instances
+SET
+  date = $date
+WHERE
+  id = $assessment_instance_id;
+
 -- BLOCK select_instance_question
 SELECT
   iq.id

@@ -47,6 +47,22 @@ SET
 WHERE
   id = $assessment_instance_id;
 
+-- BLOCK set_assessment_password
+UPDATE assessment_access_control_rules
+SET
+  date_control_password = $password,
+  date_control_password_overridden = $password::text IS NOT NULL
+WHERE
+  assessment_id = (
+    SELECT
+      assessment_id
+    FROM
+      assessment_instances
+    WHERE
+      id = $assessment_instance_id
+  )
+  AND number = 0;
+
 -- BLOCK enable_legacy_pt_rule
 WITH
   updated_assessment AS (

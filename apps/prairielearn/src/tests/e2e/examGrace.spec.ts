@@ -88,6 +88,10 @@ async function setupExam(
     date: start,
     client_fingerprint_id: null,
   });
+  await execute(sql.set_assessment_instance_date, {
+    assessment_instance_id: assessmentInstanceId,
+    date: start,
+  });
   const instanceQuestionId = await queryScalar(
     sql.select_instance_question,
     { assessment_instance_id: assessmentInstanceId, qid: workspace ? 'workspace' : 'addNumbers' },
@@ -143,6 +147,18 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
       await expect(
         page.getByRole('heading', { name: 'Save your work on other tabs' }),
       ).toBeVisible();
+      await page.route('**/trpc/examGrace.status?*', (route) => route.abort(), { times: 1 });
+      await page.reload();
+      await expect(page.getByRole('heading', { name: 'Unable to check your exam' })).toBeVisible();
+      await page.getByRole('button', { name: 'Try again', exact: true }).click();
+      await expect(
+        page.getByRole('heading', { name: 'Save your work on other tabs' }),
+      ).toBeVisible();
+      await page.goto(exam.overviewUrl);
+      await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+      await expect(
+        page.getByRole('heading', { name: 'Save your work on other tabs' }),
+      ).toBeVisible();
       await page.screenshot({
         path: testInfo.outputPath('prairietest-saving-overview.png'),
         animations: 'disabled',
@@ -165,6 +181,12 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
         page.getByRole('heading', { name: 'Assessment is no longer available' }),
       ).toBeVisible();
       expect((await selectAssessmentInstanceById(exam.assessmentInstanceId)).open).toBe(true);
+      await page.evaluate(() => sessionStorage.clear());
+      await page.goto(exam.overviewUrl);
+      await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+      await expect(
+        page.getByRole('heading', { name: 'Assessment is no longer available' }),
+      ).toBeVisible();
       await page.screenshot({
         path: testInfo.outputPath('prairietest-expired-overview.png'),
         animations: 'disabled',
@@ -278,4 +300,7 @@ test('unloads an expired workspace and prompts to save its final files from clea
   });
   await workspaceModal.getByRole('button', { name: 'Discard answers', exact: true }).click();
   await expect(workspaceTab).toHaveURL(`${exam.overviewUrl}/grace`);
+  await workspaceTab.goto(`/pl/workspace/${workspaceId}`);
+  await expect(workspaceTab).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(workspaceTab.getByTitle('Workspace', { exact: true })).toHaveCount(0);
 });
