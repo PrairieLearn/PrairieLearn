@@ -27,29 +27,30 @@ To allow two playback sessions with pausing and resuming, but no seeking:
 
 ## Customizations
 
-| Attribute          | Type    | Default                 | Description                                                                                                                                                                                                             |
-| ------------------ | ------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `allow-pause`      | boolean | true                    | Allow pausing and resuming within the current playback session.                                                                                                                                                         |
-| `allow-seeking`    | boolean | See description         | Allow moving to another position in the audio. Defaults to true, or false when `max-plays` is set.                                                                                                                      |
-| `directory`        | string  | `"clientFilesQuestion"` | The client-files directory containing `file-name` or `source-directory`: `"clientFilesQuestion"` or `"clientFilesCourse"` (see [client and server files](../clientServerFiles.md)).                                     |
-| `file-name`        | string  | —                       | Path to an existing audio file relative to the selected `directory`. Cannot be combined with `url` or `source-directory`.                                                                                               |
-| `label`            | string  | —                       | Plain-text label displayed above the player and used as its accessible name. Give players distinct, descriptive labels when a question includes multiple recordings. Empty labels are ignored.                          |
-| `max-plays`        | integer | Unlimited               | Maximum number of playback sessions. Must be at least 1 when provided.                                                                                                                                                  |
-| `player-name`      | string  | Derived from source     | Optional name, unique within the question. Must start with a letter and contain only letters, digits, underscores, and hyphens. See [player names](#player-names).                                                      |
-| `source-directory` | string  | —                       | Selects a random audio file from this directory, relative to the selected `directory`. Only files directly inside it are considered. Use `"."` for the client-files root. Cannot be combined with `file-name` or `url`. |
-| `url`              | string  | —                       | A full `http(s)://...` URL pointing directly to an audio file with a supported extension. Cannot be combined with `file-name` or `source-directory`.                                                                    |
+| Attribute       | Type    | Default                 | Description                                                                                                                                                                                    |
+| --------------- | ------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `allow-pause`   | boolean | true                    | Allow pausing and resuming within the current playback session.                                                                                                                                |
+| `allow-seeking` | boolean | See description         | Allow moving to another position in the audio. Defaults to true, or false when `max-plays` is set.                                                                                             |
+| `directory`     | string  | `"clientFilesQuestion"` | The client-files directory containing `file-name`: `"clientFilesQuestion"` or `"clientFilesCourse"` (see [client and server files](../clientServerFiles.md)).                                  |
+| `file-name`     | string  | —                       | Path to an existing audio file relative to the selected `directory`. Cannot be combined with `url`.                                                                                            |
+| `label`         | string  | —                       | Plain-text label displayed above the player and used as its accessible name. Give players distinct, descriptive labels when a question includes multiple recordings. Empty labels are ignored. |
+| `max-plays`     | integer | Unlimited               | Maximum number of playback sessions. Must be at least 1 when provided.                                                                                                                         |
+| `player-name`   | string  | Derived from source     | Optional name, unique within the question. Must start with a letter and contain only letters, digits, underscores, and hyphens. See [player names](#player-names).                             |
+| `url`           | string  | —                       | A full `http(s)://...` URL pointing directly to an audio file with a supported extension. Cannot be combined with `file-name`.                                                                 |
 
 ## Details
 
 ### Audio sources
 
-Choose exactly one source: `file-name`, `url`, or `source-directory`. Supported file extensions are `.aac`, `.flac`, `.m4a`, `.mp3`, `.oga`, `.ogg`, and `.wav`, matched case-insensitively.
+Choose exactly one source: `file-name` or `url`. Supported file extensions are `.aac`, `.flac`, `.m4a`, `.mp3`, `.oga`, `.ogg`, and `.wav`, matched case-insensitively.
 
 !!! warning "Audio playback depends on the device a student uses"
 
-    Actual playback depends on the audio codec and the student's browser and operating system. The element checks extensions without inspecting or converting the audio contents.
+    Actual playback depends on the audio codec and the student's browser and operating system.
+    The element checks extensions without inspecting or converting the audio contents.
+    _It can not check compatibility with student systems._
 
-Local paths use forward slashes and must stay inside the selected client-files directory. Paths such as `./clip.mp3` and `clips/./prompt.wav` are accepted; redundant `.` components and repeated slashes are normalized. Absolute paths, `..` components, and symlinks that resolve outside the selected directory are rejected. The referenced file or directory must exist.
+Local paths use forward slashes and must stay inside the selected client-files directory. Paths such as `./clip.mp3` and `clips/./prompt.wav` are accepted; redundant `.` components and repeated slashes are normalized. Absolute paths, `..` components, and symlinks that resolve outside the selected directory are rejected. The referenced file must exist.
 
 For a file stored in `clientFilesCourse/shared/prompt.wav`:
 
@@ -69,7 +70,7 @@ The decoded URL path must end with a supported extension. Query strings and frag
 
 ### Player names
 
-When `player-name` is omitted, the element derives a stable name from the source attribute and its value, including the selected `directory` for local sources. For `source-directory`, the name identifies the directory rather than the selected recording. Labels do not affect player names.
+When `player-name` is omitted, the element derives a stable name from the source attribute and its value, including the selected `directory` for local sources. Labels do not affect player names.
 
 Players using the same source need distinct explicit names, for example:
 
@@ -90,15 +91,7 @@ Keep names stable to preserve playback counts for existing variants. Set an expl
 
 ### Random selection
 
-To choose a file from the question's `clientFilesQuestion/clips` directory:
-
-```html title="question.html"
-<pl-audio-player label="Listening prompt" source-directory="clips"></pl-audio-player>
-```
-
-Existing variants without a saved selection must be regenerated for `source-directory`. Players using `file-name` or `url` can render from their current attributes when no saved selection exists.
-
-Use this selection mode when the chosen recording does not change the correct answer. When the answer depends on the audio, select the file and answer together in `generate()` instead:
+To randomize the recording, choose a file in `generate()` in `server.py`, store its name in `data["params"]`, and pass it to `file-name`. When the answer depends on the audio, select the file and answer together:
 
 ```python title="server.py"
 import random

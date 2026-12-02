@@ -28,9 +28,6 @@
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
     },
-    "source-directory": {
-      "type": "string"
-    },
     "url": {
       "type": "string"
     }

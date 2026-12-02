@@ -56,14 +56,19 @@
   </pl-question-panel>
 </pl-card>
 
-<pl-card header="Random recording from a directory">
+<pl-card header="Random recording">
   <pl-question-panel>
     <p>
-      Set <code>source-directory="clips"</code> to choose a random recording from
-      <code>clientFilesQuestion/clips</code>. The choice stays the same for the current variant. Use
-      this option when the selected recording does not affect the correct answer.
+      Choose a recording in <code>generate()</code> in <code>server.py</code>, store the file name in
+      <code>data["params"]</code>, and pass it to <code>file-name</code>. Here,
+      <code>params.random_clip</code> contains either <code>clips/one.wav</code> or
+      <code>clips/two.wav</code>. The choice stays the same for the current variant.
     </p>
-    <pl-audio-player source-directory="clips" label="Random sample"></pl-audio-player>
+    <pl-audio-player
+      file-name="{{params.random_clip}}"
+      label="Random sample"
+      player-name="random-sample"
+    ></pl-audio-player>
   </pl-question-panel>
 </pl-card>
 

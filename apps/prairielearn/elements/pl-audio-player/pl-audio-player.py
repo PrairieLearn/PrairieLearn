@@ -56,14 +56,14 @@ def _player_name(element: lxml.html.HtmlElement, directory: Directory) -> str:
     name = pl.get_string_attrib(element, "player-name", None)
     if name is not None:
         return name
-    for attribute in ("file-name", "url", "source-directory"):
+    for attribute in ("file-name", "url"):
         if pl.has_attrib(element, attribute):
             identity = [attribute, pl.get_string_attrib(element, attribute)]
             if attribute != "url":
                 identity.append(directory.value)
             digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
             return f"audio-{digest}"
-    raise ValueError("Provide exactly one of file-name, url, or source-directory.")
+    raise ValueError("Provide exactly one of file-name or url.")
 
 
 def _playback_count_name(player_name: str) -> str:
@@ -81,7 +81,7 @@ def _submitted_playback_count(data: pl.QuestionData, player_name: str) -> int:
 
 
 def _relative_path(
-    value: str, *, attribute: str, directory: Directory, allow_dot: bool = False
+    value: str, *, attribute: str, directory: Directory
 ) -> PurePosixPath:
     if not value or "\\" in value or "\0" in value:
         raise ValueError(f"{attribute} must be a nonempty POSIX relative path.")
@@ -91,7 +91,7 @@ def _relative_path(
             f'{attribute} "{value}" must stay inside directory "{directory.value}". '
             'Absolute paths and ".." components are not allowed.'
         )
-    if not allow_dot and not path.parts:
+    if not path.parts:
         raise ValueError(f"{attribute} must name a file.")
     return path
 
@@ -162,22 +162,15 @@ class Config:
     label: str
     max_plays: int | None
     player_name: str
-    source_directory: str | None
     url: str | None
 
     def __post_init__(self) -> None:
         """Enforce source combinations and playback limits after parsing attributes."""
         if self.max_plays is not None and self.max_plays < 1:
             raise ValueError("max-plays must be at least 1 when provided.")
-        if (
-            sum(
-                source is not None
-                for source in (self.file_name, self.url, self.source_directory)
-            )
-            != 1
-        ):
+        if (self.file_name is None) == (self.url is None):
             raise ValueError(
-                "Provide exactly one of file-name, url, or source-directory; "
+                "Provide exactly one of file-name or url; "
                 "these attributes cannot be combined."
             )
 
@@ -192,13 +185,6 @@ class Config:
             )
         elif self.url is not None:
             _validate_url(self.url)
-        elif self.source_directory is not None:
-            _relative_path(
-                self.source_directory,
-                attribute="source-directory",
-                directory=self.directory,
-                allow_dot=True,
-            )
 
     @classmethod
     def from_element(cls, element: lxml.html.HtmlElement) -> Config:
@@ -214,7 +200,6 @@ class Config:
             label=pl.get_string_attrib(element, "label", "").strip(),
             max_plays=max_plays,
             player_name=_player_name(element, directory),
-            source_directory=pl.get_string_attrib(element, "source-directory", None),
             url=pl.get_string_attrib(element, "url", None),
         )
 
@@ -230,73 +215,29 @@ class Config:
         }
 
 
-def _select_file(
+def _source(
     config: Config,
     data: pl.QuestionData,
-) -> str:
-    if config.file_name is not None:
-        relative = _relative_path(
-            config.file_name, attribute="file-name", directory=config.directory
-        )
-        path = _resolve_within(
-            _root(data, config.directory),
-            relative,
-            attribute="file-name",
-            directory=config.directory,
-        )
-        if not path.is_file():
-            raise FileNotFoundError(
-                f'File "{config.file_name}" not found in directory '
-                f'"{config.directory.value}".'
-            )
-        return relative.as_posix()
+) -> dict[str, str]:
+    if config.url is not None:
+        return {"url": config.url}
 
-    assert config.source_directory is not None
-    relative_directory = _relative_path(
-        config.source_directory,
-        attribute="source-directory",
-        directory=config.directory,
-        allow_dot=True,
+    assert config.file_name is not None
+    relative = _relative_path(
+        config.file_name, attribute="file-name", directory=config.directory
     )
-    root = _root(data, config.directory)
-    discovery_path = _resolve_within(
-        root,
-        relative_directory,
-        attribute="source-directory",
+    path = _resolve_within(
+        _root(data, config.directory),
+        relative,
+        attribute="file-name",
         directory=config.directory,
     )
-    if not discovery_path.is_dir():
+    if not path.is_file():
         raise FileNotFoundError(
-            f'Directory "{config.source_directory}" not found in '
+            f'File "{config.file_name}" not found in directory '
             f'"{config.directory.value}".'
         )
-
-    candidates = []
-    for path in discovery_path.iterdir():
-        if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
-            continue
-        if not path.resolve().is_relative_to(root):
-            raise ValueError(
-                f'Discovered file "{path.relative_to(root).as_posix()}" resolves '
-                f'outside directory "{config.directory.value}".'
-            )
-        candidates.append(path.relative_to(root).as_posix())
-    candidates.sort()
-    if not candidates:
-        raise ValueError(
-            f"No supported audio files found in "
-            f'"{config.directory.value}/{config.source_directory}".'
-        )
-
-    seed = ":".join([
-        str(data["variant_seed"]),
-        config.player_name,
-        config.directory.value,
-        config.source_directory,
-        *candidates,
-    ])
-    digest = hashlib.sha256(seed.encode()).digest()
-    return candidates[int.from_bytes(digest[:8], "big") % len(candidates)]
+    return {"directory": config.directory.value, "file_name": relative.as_posix()}
 
 
 def _state(data: pl.QuestionData) -> dict[str, dict[str, str]]:
@@ -318,14 +259,7 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
             "Set distinct player-name values when multiple players use the same source."
         )
 
-    if config.url is not None:
-        state[config.player_name] = {"url": config.url}
-    else:
-        file_name = _select_file(config, data)
-        state[config.player_name] = {
-            "directory": config.directory.value,
-            "file_name": file_name,
-        }
+    state[config.player_name] = _source(config, data)
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:
@@ -350,18 +284,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     selection = state.get(config.player_name) if isinstance(state, dict) else None
     # Existing variants are not prepared again when the question HTML changes.
     if selection is None:
-        if config.url is not None:
-            selection = {"url": config.url}
-        elif config.file_name is not None:
-            selection = {
-                "directory": config.directory.value,
-                "file_name": _select_file(config, data),
-            }
-        else:
-            raise ValueError(
-                f'No prepared audio selection exists for player-name "{config.player_name}". '
-                "Regenerate the question variant."
-            )
+        selection = _source(config, data)
     if "url" in selection:
         src = selection["url"]
     else:

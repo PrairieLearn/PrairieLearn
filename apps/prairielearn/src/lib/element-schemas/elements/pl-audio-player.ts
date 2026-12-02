@@ -15,7 +15,6 @@ const plAudioPlayerAttributesSchema = z
       .string()
       .regex(/^[A-Za-z][A-Za-z0-9_-]*$/)
       .optional(),
-    'source-directory': z.string().optional(),
     url: z.string().optional(),
   })
   .strict();

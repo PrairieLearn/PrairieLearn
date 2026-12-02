@@ -143,81 +143,22 @@ def test_url_requires_an_audio_suffix_on_the_final_path_segment(
         prepare(html, data)
 
 
-def test_directory_discovery_filters_extensions_and_persists_selection(
-    data: dict[str, Any],
-) -> None:
-    write_media(data, "clips/a.WAV")
-    write_media(data, "clips/b.mp3")
-    write_media(data, "clips/ignore.mp4")
-    write_media(data, "clips/ignore.txt")
-    write_media(data, "clips/nested/ignore.wav")
-    html = (
-        '<pl-audio-player source-directory="./clips//./" '
-        'player-name="discovery"></pl-audio-player>'
-    )
-
-    prepare(html, data)
-    selected = data["params"][audio_player.PARAMS_KEY]["discovery"]["file_name"]
-    write_media(data, "clips/new.wav")
-    output = render(html, data)
-
-    assert selected in {"clips/a.WAV", "clips/b.mp3"}
-    assert f"/q/7/clientFilesQuestion/{selected}" in output
-
-
-def test_random_selection_changes_with_variant_seed(data: dict[str, Any]) -> None:
-    for index in range(10):
-        write_media(data, f"clips/{index}.wav")
-    html = (
-        '<pl-audio-player source-directory="clips" '
-        'player-name="random"></pl-audio-player>'
-    )
-
-    selected = set()
-    for seed in range(20):
-        variant: dict[str, Any] = {**data, "params": {}, "variant_seed": seed}
-        prepare(html, variant)
-        selected.add(variant["params"][audio_player.PARAMS_KEY]["random"]["file_name"])
-
-    assert len(selected) > 1
-
-
-def test_discovery_directory_without_audio_has_clear_error(
-    data: dict[str, Any],
-) -> None:
-    write_media(data, "empty/clip.mp4")
-
-    with pytest.raises(ValueError, match="No supported audio files"):
-        prepare(
-            '<pl-audio-player source-directory="empty" '
-            'player-name="empty"></pl-audio-player>',
-            data,
-        )
-
-
 @pytest.mark.parametrize(
-    ("attribute", "path"),
-    [("file-name", "./../secret.wav"), ("source-directory", "/absolute")],
+    "path", ["./../secret.wav", "/absolute.wav", "nested/../../secret.wav"]
 )
-def test_path_traversal_is_rejected(
-    data: dict[str, Any], attribute: str, path: str
-) -> None:
+def test_path_traversal_is_rejected(data: dict[str, Any], path: str) -> None:
     with pytest.raises(ValueError, match="stay inside") as exc_info:
         prepare(
-            f'<pl-audio-player {attribute}="{path}"></pl-audio-player>',
+            f'<pl-audio-player file-name="{path}"></pl-audio-player>',
             data,
         )
 
-    assert f'{attribute} "{path}"' in str(exc_info.value)
+    assert f'file-name "{path}"' in str(exc_info.value)
     assert 'directory "clientFilesQuestion"' in str(exc_info.value)
 
 
-@pytest.mark.parametrize(
-    ("attribute", "path"),
-    [("file-name", "escape/clip.wav"), ("source-directory", "escape")],
-)
-def test_local_sources_reject_symlink_escape(
-    data: dict[str, Any], tmp_path: Path, attribute: str, path: str
+def test_local_file_rejects_symlink_escape(
+    data: dict[str, Any], tmp_path: Path
 ) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -227,31 +168,12 @@ def test_local_sources_reject_symlink_escape(
 
     with pytest.raises(ValueError, match="resolves outside") as exc_info:
         prepare(
-            f'<pl-audio-player {attribute}="./{path}" directory="clientFilesCourse"></pl-audio-player>',
+            '<pl-audio-player file-name="./escape/clip.wav" directory="clientFilesCourse"></pl-audio-player>',
             data,
         )
 
-    assert f'{attribute} "{path}"' in str(exc_info.value)
+    assert 'file-name "escape/clip.wav"' in str(exc_info.value)
     assert 'directory "clientFilesCourse"' in str(exc_info.value)
-
-
-def test_directory_discovery_rejects_symlink_escape(
-    data: dict[str, Any], tmp_path: Path
-) -> None:
-    discovery_path = Path(data["options"]["client_files_question_path"], "clips")
-    discovery_path.mkdir()
-    outside = tmp_path / "outside.wav"
-    outside.write_bytes(b"outside")
-    (discovery_path / "escape.wav").symlink_to(outside)
-
-    with pytest.raises(ValueError, match="resolves outside") as exc_info:
-        prepare(
-            '<pl-audio-player source-directory="clips"></pl-audio-player>',
-            data,
-        )
-
-    assert 'Discovered file "clips/escape.wav"' in str(exc_info.value)
-    assert 'directory "clientFilesQuestion"' in str(exc_info.value)
 
 
 @pytest.mark.parametrize(
@@ -315,11 +237,10 @@ def test_automatic_names_distinguish_sources_and_local_directories(
         'file-name="clip.wav"',
         'file-name="other.wav"',
         'file-name="clip.wav" directory="clientFilesCourse"',
-        'source-directory="./"',
         'url="https://example.test/clip.wav"',
     ):
         prepare(f"<pl-audio-player {source}></pl-audio-player>", data)
-    assert len(data["params"][audio_player.PARAMS_KEY]) == 5
+    assert len(data["params"][audio_player.PARAMS_KEY]) == 4
 
 
 @pytest.mark.parametrize("label", ["   ", "Recording &lt;one&gt; &amp; two"])
