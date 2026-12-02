@@ -2320,9 +2320,9 @@
     "brotli": 436495
   },
   "scripts/esm-bundles/hydrated-components/RubricSettings.ts": {
-    "raw": 878212,
-    "gzip": 234703,
-    "brotli": 200912
+    "raw": 878167,
+    "gzip": 234686,
+    "brotli": 200902
   },
   "scripts/esm-bundles/hydrated-components/InstructorCourseAdminInstances.ts": {
     "raw": 1380910,
@@ -2455,8 +2455,8 @@
     "brotli": 363145
   },
   "scripts/esm-bundles/hydrated-components/AssessmentQuestionManualGrading.ts": {
-    "raw": 1823692,
-    "gzip": 515683,
+    "raw": 1823648,
+    "gzip": 515664,
     "brotli": 422791
   },
   "scripts/esm-bundles/hydrated-components/AssessmentQuestionsEditor.ts": {
