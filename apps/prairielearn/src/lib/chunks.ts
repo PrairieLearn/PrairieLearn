@@ -1023,6 +1023,39 @@ export async function preparePartialCourseChunks({
   };
 }
 
+/** Upload the assessment's client files and resolve the previous chunk before its TID changes. */
+export async function prepareAssessmentClientFilesChunk({
+  coursePath,
+  courseId,
+  commitHash,
+  courseInstanceName,
+  assessmentName,
+  previousAssessmentId,
+}: {
+  coursePath: string;
+  courseId: string;
+  commitHash: string;
+  courseInstanceName: string;
+  assessmentName: string;
+  previousAssessmentId?: string;
+}): Promise<PreparedChunks> {
+  const updatedChunks: ChunkMetadata[] = [
+    { type: 'clientFilesAssessment', courseInstanceName, assessmentName },
+  ];
+  const replacedChunkIds = previousAssessmentId
+    ? await sqldb.queryScalars(
+        sql.select_current_assessment_client_chunk_ids,
+        { course_id: courseId, assessment_ids: [previousAssessmentId] },
+        IdSchema,
+      )
+    : [];
+  return {
+    changes: { updatedChunks, deletedChunks: [], replacedChunkIds },
+    generatedChunks: await createAndUploadChunks(coursePath, courseId, updatedChunks),
+    commitHash,
+  };
+}
+
 export async function prepareChunksForCourse({
   coursePath,
   courseId,
