@@ -235,9 +235,9 @@
     "brotli": 147783
   },
   "../src/ee/components/courseAgent/CourseAgentChat.tsx": {
-    "raw": 2599273,
-    "gzip": 749186,
-    "brotli": 642363
+    "raw": 2601207,
+    "gzip": 749832,
+    "brotli": 642994
   },
   "../../../node_modules/.pnpm/@zip.js+zip.js@2.25.0/node_modules/@zip.js/zip.js/lib/core/zip-reader.js": {
     "raw": 67342,
@@ -2482,7 +2482,7 @@
   "scripts/esm-bundles/hydrated-components/CourseAgentPanel.ts": {
     "raw": 397460,
     "gzip": 132709,
-    "brotli": 116161
+    "brotli": 116166
   },
   "scripts/esm-bundles/hydrated-components/AddQuestionToAssessment.ts": {
     "raw": 1128211,
