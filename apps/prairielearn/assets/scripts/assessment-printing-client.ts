@@ -233,16 +233,6 @@ function replaceCanvasesWithImages(source: HTMLElement): void {
   }
 }
 
-function freezePrintMathDimensions(source: HTMLElement): void {
-  // MathJax uses font-relative SVG sizes, which can change when a paginated snapshot is reopened.
-  for (const svg of source.querySelectorAll<SVGSVGElement>('mjx-container[jax="SVG"] > svg')) {
-    const bounds = svg.getBoundingClientRect();
-    svg.style.width = `${bounds.width}px`;
-    svg.style.height = `${bounds.height}px`;
-    svg.style.verticalAlign = getComputedStyle(svg).verticalAlign;
-  }
-}
-
 /** Convert details to regular blocks so closed content prints and long content can span pages. */
 function materializePrintableDetails(source: HTMLElement): void {
   const detailsBlocks = [
@@ -546,7 +536,6 @@ async function paginateAssessment(): Promise<{ totalPages: number }> {
   } else {
     fitPrintChoiceImages(source.querySelectorAll<HTMLElement>('.printing-question'), pageHeight);
   }
-  freezePrintMathDimensions(source);
   keepPrintableGroupsTogether(source, pageHeight);
   window.__PL_PRINT_DOCX_SOURCE__ = captureDocxSource(source);
   const layout = layoutQuestions(source);
@@ -555,6 +544,12 @@ async function paginateAssessment(): Promise<{ totalPages: number }> {
 
   const flow = await window.PagedPolyfill.preview(source, undefined, output);
   validatePagedLayout(output, layout);
+  // Paged.js uses columns to find page breaks. Completed pages must not fragment again on reload.
+  for (const content of output.querySelectorAll<HTMLElement>('.pagedjs_page_content')) {
+    content.style.columnWidth = 'auto';
+    content.style.columnCount = 'auto';
+    content.style.columnGap = 'normal';
+  }
   const questionHeadingLevel = output.querySelector('.assessment-cover h1') ? '2' : '1';
   for (const heading of output.querySelectorAll(
     '.printing-question .question-block > .card-header h1',
