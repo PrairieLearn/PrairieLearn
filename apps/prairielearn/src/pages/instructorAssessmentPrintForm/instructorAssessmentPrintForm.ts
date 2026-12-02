@@ -112,6 +112,14 @@ const LayoutQuerySchema = z.strictObject({
       (numbers) => new Set(numbers).size === numbers.length,
       'exclude_question may only be specified once for each question',
     ),
+  show_zone_titles: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  page_break_between_zones: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
 });
 const DocumentQuerySchema = LayoutQuerySchema.extend({
   document: z.enum(PRINT_DOCUMENTS).default('assessment'),
@@ -141,6 +149,8 @@ interface PrintLayout {
   blockSize: QuestionBlockSize | undefined;
   questionBlockSizeOverrides: ReadonlyMap<string, QuestionBlockSize>;
   excludedQuestionNumbers: ReadonlySet<string>;
+  showZoneTitles: boolean;
+  pageBreakBetweenZones: boolean;
 }
 
 function parsePrintLayout(query: z.infer<typeof LayoutQuerySchema>): PrintLayout {
@@ -155,6 +165,8 @@ function parsePrintLayout(query: z.infer<typeof LayoutQuerySchema>): PrintLayout
       query.question_block_size.map(({ questionNumber, blockSize }) => [questionNumber, blockSize]),
     ),
     excludedQuestionNumbers: new Set(query.exclude_question),
+    showZoneTitles: query.show_zone_titles,
+    pageBreakBetweenZones: query.page_break_between_zones,
   };
 }
 
@@ -235,6 +247,8 @@ router.get(
       questionBlockSizeOverrides: layout.questionBlockSizeOverrides,
       excludedQuestionNumbers: layout.excludedQuestionNumbers,
       document,
+      showZoneTitles: layout.showZoneTitles,
+      pageBreakBetweenZones: layout.pageBreakBetweenZones,
     });
     const coverHtml = getPrintCoverHtml(res.locals.assessment, res.locals.urlPrefix);
     const { assessmentTextHtml, honorCodeHtml } = coverHtml;

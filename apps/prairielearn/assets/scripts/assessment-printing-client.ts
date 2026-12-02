@@ -373,7 +373,13 @@ function layoutQuestions(source: HTMLElement): PrintLayout {
       question.dataset.printStudentHeight ?? question.getBoundingClientRect().height,
     );
     questionElements.set(id, question);
-    return { id, label, naturalHeight, blockSize };
+    return {
+      id,
+      label,
+      naturalHeight,
+      blockSize,
+      breakBefore: question.dataset.printBreakBefore === 'true',
+    };
   });
   const pages = planPrintQuestionPages({ questions: measurements, pageHeight });
   const laidOutPages = document.createDocumentFragment();
@@ -545,7 +551,12 @@ async function paginateAssessment(): Promise<{ totalPages: number }> {
 
   const flow = await window.PagedPolyfill.preview(source, undefined, output);
   validatePagedLayout(output, layout);
-  const questionHeadingLevel = output.querySelector('.assessment-cover h1') ? '2' : '1';
+  const headingLevel = output.querySelector('.assessment-cover h1') ? 2 : 1;
+  const zoneHeadings = output.querySelectorAll('.printing-zone-title');
+  for (const heading of zoneHeadings) {
+    heading.setAttribute('aria-level', String(headingLevel));
+  }
+  const questionHeadingLevel = String(headingLevel + (zoneHeadings.length > 0 ? 1 : 0));
   for (const heading of output.querySelectorAll(
     '.printing-question .question-block > .card-header h1',
   )) {

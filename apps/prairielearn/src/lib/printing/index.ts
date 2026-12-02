@@ -211,7 +211,7 @@ function selectIncludedQuestions(
 }
 
 function digestPrintableQuestions(questions: PrintableQuestion[]): string {
-  const identities = questions.map(({ print_form_question, question }) => [
+  const identities = questions.map(({ print_form_question, question, zone }) => [
     print_form_question.id,
     print_form_question.assessment_question_id,
     print_form_question.variant_id,
@@ -219,6 +219,8 @@ function digestPrintableQuestions(questions: PrintableQuestion[]): string {
     print_form_question.question_number,
     print_form_question.max_points,
     question.id,
+    zone?.id,
+    zone?.title,
   ]);
   return createHash('sha256').update(JSON.stringify(identities)).digest('hex');
 }
@@ -256,6 +258,8 @@ export interface RenderPrintFormQuestionsOptions {
   questionBlockSizeOverrides?: ReadonlyMap<string, QuestionBlockSize>;
   excludedQuestionNumbers?: ReadonlySet<string>;
   document?: PrintDocument;
+  showZoneTitles?: boolean;
+  pageBreakBetweenZones?: boolean;
 }
 
 async function renderPrintFormQuestionsUnbounded(
@@ -266,6 +270,8 @@ async function renderPrintFormQuestionsUnbounded(
     questionBlockSizeOverrides = new Map(),
     excludedQuestionNumbers = new Set(),
     document = 'assessment',
+    showZoneTitles = false,
+    pageBreakBetweenZones = false,
   }: RenderPrintFormQuestionsOptions,
 ): Promise<{
   questionHtmls: string[];
@@ -281,6 +287,7 @@ async function renderPrintFormQuestionsUnbounded(
   const renderedQuestions: { html: string; namespace: string }[] = [];
   const questionResults: PrintingQuestionResult[] = [];
   let maxPoints = 0;
+  let previousZoneId: string | undefined;
 
   for (const printableQuestion of includedQuestions) {
     signal.throwIfAborted();
@@ -383,6 +390,9 @@ async function renderPrintFormQuestionsUnbounded(
         showFooter: false,
       }).toString();
 
+      const zoneChanged = printableQuestion.zone?.id !== previousZoneId;
+      const zoneTitle = showZoneTitles && zoneChanged ? printableQuestion.zone?.title : null;
+      const breakBefore = pageBreakBetweenZones && zoneChanged && renderedQuestions.length > 0;
       renderedQuestions.push({
         namespace: `printing-pfq-${printableQuestion.print_form_question.id}`,
         html: html`
@@ -391,11 +401,15 @@ async function renderPrintFormQuestionsUnbounded(
             data-print-block-size="${questionBlockSizeOverrides.get(printableQuestion.print_form_question.question_number) ?? defaultQuestionBlockSize}"
             data-question-number="${printableQuestion.print_form_question.question_number}"
             aria-label="Question ${printableQuestion.print_form_question.question_number}"
+            data-print-zone-title="${zoneTitle ?? ''}"
+            data-print-break-before="${breakBefore}"
           >
+            ${zoneTitle ? html`<h2 class="printing-zone-title">${zoneTitle}</h2>` : ''}
             ${unsafeHtml(questionHtml)}
           </section>
         `.toString(),
       });
+      previousZoneId = printableQuestion.zone?.id;
       questionResults.push({ ...base, status: 'rendered' });
       maxPoints += printableQuestion.print_form_question.max_points;
     } catch (error) {

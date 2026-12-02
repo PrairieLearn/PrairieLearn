@@ -93,3 +93,9 @@ Choosing an individual file from **Download…** starts preparing it. For a comb
 Select **Download all forms PDF**. If students are enrolled in the course instance, the dialog tells you how many copies of each form to print to cover the class. The PDF contains one copy of each current form; print the complete file that many times to make an even set of forms. Download the answer keys separately and set them aside before distributing student copies.
 
 Always check the downloaded files before printing, including the cover pages and page breaks for every form.
+
+## Zone layout
+
+Under **Paper and layout**, select **Show zone titles** to print each zone's title before its first included question. Select **Start each zone on a new page** to separate zones with page breaks. Both options are off by default and save with the selected form. They apply to student copies and answer keys in the preview, PDFs, and Word files.
+
+Zones with no included questions do not add a title or a page. Questions keep the saved form's order, including any shuffled order; a zone's title appears again if the form returns to that zone.
