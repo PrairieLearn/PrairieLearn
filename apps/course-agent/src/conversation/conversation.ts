@@ -5,11 +5,12 @@ import {
 } from '@cloudflare/ai-chat';
 import { MessageType } from '@cloudflare/ai-chat/types';
 import type { DirectoryBackupRecord } from '@cloudflare/sandbox';
-import type { Connection, ConnectionContext } from 'agents';
+import { type Connection, type ConnectionContext, callable } from 'agents';
 import { type UIMessage, createUIMessageStreamResponse, parseJsonEventStream } from 'ai';
 import { z } from 'zod';
 
 import {
+  AutoApproveResponseSchema,
   type BlockedReason,
   type ConversationLifecycle,
   type ConversationState,
@@ -17,7 +18,9 @@ import {
   type RequestChangesResult,
   RequestChangesResultSchema,
   type Review,
+  type ReviewPart,
   type ReviewSnapshot,
+  SteerInputSchema,
   type Usage,
   UsageDecisionSchema,
   type UsageReport,
@@ -27,6 +30,7 @@ import {
   emptyUsage,
   isEmptyUsage,
   reviewTag,
+  steerTag,
 } from '@prairielearn/course-agent-types';
 
 import { logEvent, reportError } from '../monitoring.js';
@@ -51,11 +55,14 @@ import {
   buildCatchUp,
   denialMarker,
   describeDenialMessage,
+  describeResultWithMessage,
   describeReviewResult,
   historyBefore,
   messageTag,
   missedTurns,
   nextUserMessage,
+  reviewResultMarker,
+  steerMarker,
   summarizeReview,
   turnMarker,
 } from './catch-up.js';
@@ -99,6 +106,8 @@ const MAX_FLUSH_RETRY_SECONDS = 60 * 60;
 // Codex makes one provider request at a time; this bounds what a misbehaving sandbox can start
 // within one decision.
 const MAX_PROVIDER_REQUESTS = 4;
+// Auto-approving a review fetches its snapshot and starts the save before PrairieLearn answers.
+const AUTO_APPROVE_TIMEOUT_MS = 30_000;
 
 const OPENAI_API = 'https://api.openai.com';
 
@@ -193,8 +202,12 @@ interface ReviewRecord {
   snapshot: ReviewSnapshot;
   result: RequestChangesResult | null;
   /**
-   * Set when a delivery turn ends without the agent receiving the result (stopped or failed),
-   * so only Resume retries it, even across wakes, rather than repeating a failing delivery.
+   * Keeps the result from being delivered in a turn of its own; it goes to the agent with the
+   * instructor's next message instead. Set when a turn ends by Stop or the usage limit while this
+   * review is open, so an automatic approval doesn't continue a turn that was stopped, and when a
+   * delivery turn ends before the agent receives the result, so a failing delivery isn't
+   * repeated. The instructor's own decision and an explicit Resume clear it, and the result is
+   * then delivered in a turn of its own. Named for Resume, once the only way to clear it.
    */
   waitsForResume: boolean;
 }
@@ -269,6 +282,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     deadlineAt: null,
     sandboxLost: false,
     reviewId: null,
+    reviewAutoApproving: false,
+    reviewWaitsForMessage: false,
     title: null,
   };
 
@@ -297,6 +312,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private recovering = false;
   /** Shared by every shutdown caller; delivery waits for it to finish. */
   private sandboxShutdown: Promise<void> | null = null;
+  /** In memory because a restart ends the request, and the review then waits for the instructor. */
+  private autoApprovingReviewId: string | null = null;
   private readonly uploadQuota = new UploadQuota(async () => {
     // The delimiter leaves out thumbnails, which are one level down and don't count.
     const { objects } = await this.env.CHECKPOINTS.list({
@@ -345,6 +362,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const common = {
       sandboxLost: this.record.sandboxLost,
       reviewId: this.record.review?.id ?? null,
+      reviewAutoApproving:
+        !!this.record.review && this.record.review.id === this.autoApprovingReviewId,
+      reviewWaitsForMessage: !!this.record.review?.result && this.record.review.waitsForResume,
       title: this.record.title ?? null,
     };
     // The usage limit is shown once the sandbox is at rest; in-flight states still show progress.
@@ -648,21 +668,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     let response: Response;
     try {
-      const url = new URL(
-        `pl/api/course-agent/conversations/${this.name}/usage`,
-        this.env.PL_SERVICE_URL.endsWith('/')
-          ? this.env.PL_SERVICE_URL
-          : `${this.env.PL_SERVICE_URL}/`,
-      );
-      response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.env.PL_SERVICE_TOKEN}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(report),
-        signal: AbortSignal.timeout(10_000),
-      });
+      response = await this.postPlWebserver(`conversations/${this.name}/usage`, report);
     } catch (error) {
       logEvent('usage_report_unavailable', { conversationId: this.name, error: String(error) });
       return false;
@@ -695,6 +701,51 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     });
     this.allowedAt = decision.data.status === 'allowed' ? Date.now() : null;
     return true;
+  }
+
+  /**
+   * POSTs back to the PrairieLearn web server's course agent service routes, relative to its
+   * configured URL so a path prefix is kept.
+   */
+  private postPlWebserver(path: string, body: unknown, timeoutMs = 10_000) {
+    const base = this.env.PL_SERVICE_URL.endsWith('/')
+      ? this.env.PL_SERVICE_URL
+      : `${this.env.PL_SERVICE_URL}/`;
+    return fetch(new URL(`pl/api/course-agent/${path}`, base), {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.env.PL_SERVICE_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  }
+
+  /**
+   * Asks PrairieLearn to auto-approve a new review, which it does if the instructor chose
+   * auto-approve, and returns whether it did. Otherwise the review waits for the instructor.
+   */
+  private async requestAutoApproval(reviewId: string) {
+    try {
+      const response = await this.postPlWebserver(
+        `conversations/${this.name}/reviews/${reviewId}/request-auto-approval`,
+        {},
+        AUTO_APPROVE_TIMEOUT_MS,
+      );
+      if (!response.ok) throw new Error(`PrairieLearn answered ${response.status}`);
+      return AutoApproveResponseSchema.parse(await response.json()).approved;
+    } catch (error) {
+      // PrairieLearn answers a review it doesn't approve with approved: false, so any failure is
+      // unexpected, such as a timeout or a Worker deployed ahead of PrairieLearn.
+      this.reportError(error);
+      logEvent('auto_approve_request_failed', {
+        conversationId: this.name,
+        reviewId,
+        error: String(error),
+      });
+      return false;
+    }
   }
 
   /**
@@ -918,10 +969,17 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const status = this.record.lifecycle.status;
     // Read with `review`: a denial recorded during the await settles the review it admits by.
     const deniedReviewId = continuation ? null : (this.record.deniedByMessage ?? null);
+    // The review result this turn gives the agent: in a continuation of its own, or, when it waits
+    // for the instructor, before their message.
+    const reviewResultDelivery =
+      review?.result && (continuation || review.waitsForResume)
+        ? { review, result: review.result, withMessage: !continuation }
+        : null;
     // deliverWaitingResult() claims the conversation before the SDK calls back for a continuation.
     const admitted = continuation
-      ? review?.result && status === 'waiting_for_agent'
-      : !review && (status === 'offline' || status === 'waiting_for_user');
+      ? reviewResultDelivery && status === 'waiting_for_agent'
+      : (!review || reviewResultDelivery) &&
+        (status === 'offline' || status === 'waiting_for_user');
     const refuse = (reason: string) => {
       // The SDK has already saved the message. Count it as handled, or the next submit would
       // send this refused prompt in place of the user's next one.
@@ -955,7 +1013,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     const startup = this.record.sandboxId === null;
     const source = this.record.config;
-    const delivered = continuation && review?.result ? review : null;
     const location =
       message && UserMessageMetadataSchema.safeParse(message.metadata ?? {}).data?.location;
     // File parts are left out rather than joined as blank lines.
@@ -965,16 +1022,20 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       )
       .join('\n\n');
     const input: TurnInput = {
-      ...(delivered?.result
+      ...(reviewResultDelivery && !reviewResultDelivery.withMessage
         ? {
-            tag: reviewTag(delivered.id),
+            tag: reviewTag(reviewResultDelivery.review.id),
             once: true,
-            text: describeReviewResult(delivered.result, source.type),
+            text: describeReviewResult(reviewResultDelivery.result, source.type),
           }
         : {
             tag: messageTag(message!.id),
             text: formatRequest(
-              deniedReviewId ? describeDenialMessage(messageText) : messageText,
+              deniedReviewId
+                ? describeDenialMessage(messageText)
+                : reviewResultDelivery
+                  ? describeResultWithMessage(reviewResultDelivery.result, source.type, messageText)
+                  : messageText,
               attachments,
               images,
             ),
@@ -1037,7 +1098,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         });
         const toWrite = [...attachmentsToWrite(earlier, null, startup), ...attachments];
         if (toWrite.length > 0) await this.sandbox.writeAttachments(this.name, toWrite);
-        if (delivered) await this.advanceLocalBaseline(delivered);
+        if (reviewResultDelivery) await this.advanceLocalBaseline(reviewResultDelivery.review);
       },
       addCourseFiles:
         startup && !this.record.checkpoint
@@ -1075,11 +1136,16 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           deniedByMessage: deniedReviewId ? null : this.record.deniedByMessage,
         });
         if (nativeTurnId) this.stash({ nativeTurnId });
-        if (delivered?.result) {
-          // The agent now has the result: mark the delivery in chat history, so an attempt that
-          // fails first leaves no marker, and drop the snapshot so new messages are admitted.
-          native.emit(turnMarker(input.tag, summarizeReview(delivered.result)));
-          this.settleReview(delivered.id);
+        if (reviewResultDelivery) {
+          // The agent now has the result: mark it in chat history, so an attempt that fails first
+          // leaves no marker, and drop the snapshot so new messages are admitted.
+          const summary = summarizeReview(reviewResultDelivery.result);
+          native.emit(
+            reviewResultDelivery.withMessage
+              ? reviewResultMarker(reviewResultDelivery.review.id, summary)
+              : turnMarker(input.tag, summary),
+          );
+          this.settleReview(reviewResultDelivery.review.id);
         }
       },
       log,
@@ -1093,7 +1159,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       released: Promise.withResolvers<undefined>(),
       stop: null,
       shutdown: false,
-      deliveringReviewId: delivered?.id ?? null,
+      deliveringReviewId: reviewResultDelivery?.review.id ?? null,
       finishing: false,
     };
     this.active = active;
@@ -1118,6 +1184,38 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       })
       .finally(() => options.abortSignal?.removeEventListener('abort', abort));
     return createUIMessageStreamResponse({ stream: execution.stream });
+  }
+
+  /**
+   * RPC from the chat socket: add a message to the turn that is running, so staff do not wait
+   * for it to end. Returns false if no turn can take it, and the browser keeps the text then.
+   */
+  @callable()
+  async steer(body: unknown) {
+    const steer = SteerInputSchema.parse(body);
+    const native = this.native;
+    // A review awaiting its result refuses input here as it does between turns.
+    if (
+      !this.active ||
+      !native?.streaming ||
+      this.record.lifecycle.status !== 'waiting_for_agent' ||
+      this.record.review
+    ) {
+      return false;
+    }
+    const input = {
+      tag: steerTag(steer.id),
+      text: steer.text,
+      ...(steer.location ? { page: describePageLocation(steer.location) } : {}),
+    };
+    try {
+      await native.steer(input, steerMarker(steer));
+    } catch (error) {
+      // Codex refuses a message once the turn has ended; a failed connection ends the turn too.
+      logEvent('steer_refused', { conversationId: this.name, reason: String(error) });
+      return false;
+    }
+    return true;
   }
 
   /** Runs alongside sandbox startup, so the title adds no latency to the first turn. */
@@ -1172,9 +1270,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       elapsedMs: Date.now() - active.startedAt,
     });
     if (result.stopped || result.error) this.native = null;
-    // A delivery turn that ended before the agent received its result waits for Resume.
+    // A delivery turn that ended before the agent received its result waits for the next message.
+    // So does a review whose turn was stopped, so that an automatic approval cannot continue it.
     const review = this.record.review;
-    if (review && review.id === active.deliveringReviewId) {
+    const stoppedByUser = result.stopped && !active.shutdown;
+    if (review && (review.id === active.deliveringReviewId || stoppedByUser)) {
       this.setRecord({ ...this.record, review: { ...review, waitsForResume: true } });
     }
     if (result.error) {
@@ -1342,7 +1442,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return { success: false, text: 'Another submission is already waiting for the instructor.' };
     }
     // A turn that stopped or failed during capture can no longer show the review, so it must not
-    // record one. Recording and showing it below happen without an intervening await.
+    // record one.
     if (!turn || this.active !== turn || turn.stop || !this.native?.streaming) {
       return { success: false, text: 'The turn ended before the changes were submitted.' };
     }
@@ -1350,6 +1450,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return { success: false, text: 'There are no course changes to review.' };
     }
     const id = crypto.randomUUID();
+    this.autoApprovingReviewId = id;
     snapshot.additions.forEach((file, index) =>
       this.ctx.storage.kv.put(reviewFileKey(id, index), file.contents),
     );
@@ -1365,8 +1466,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         waitsForResume: false,
       },
     });
-    // Chat history shows the review by ID; its contents and outcome stay out of history.
-    this.native?.emit({ type: 'data-review', id, data: { reviewId: id } });
+    // Chat history shows the review by ID; its contents and outcome stay out of history. It is
+    // emitted with no await since the checks above, so the stream is still open to record it.
+    this.native.emit({ type: 'data-review', id, data: { reviewId: id } satisfies ReviewPart });
+    await this.requestAutoApproval(id);
+    this.finishAutoApproving(id);
     return {
       success: true,
       text: 'Submitted the changes for instructor review; edits after this point are not part of it. The decision arrives in a later message. End your turn now with a brief summary of the submitted changes for staff, unless you already gave one, and make no further edits or tool calls.',
@@ -1378,6 +1482,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       path: file.path,
       contents: this.ctx.storage.kv.get<string>(reviewFileKey(review.id, index))!,
     }));
+  }
+
+  /** PrairieLearn answered, or the request failed; a review it did not approve waits as usual. */
+  private finishAutoApproving(reviewId: string) {
+    if (this.autoApprovingReviewId !== reviewId) return;
+    this.autoApprovingReviewId = null;
+    this.setState(this.publicState);
   }
 
   /** The agent has received the result: drop the snapshot so new messages are admitted. */
@@ -1426,7 +1537,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       this.setRecord({ ...this.record, deniedByMessage: reviewId });
       return true;
     }
-    this.setRecord({ ...this.record, review: { ...review, result } });
+    // The instructor's own decision continues a turn they stopped; an automatic approval does not.
+    const waitsForResume = review.waitsForResume && result.autoApproved === true;
+    this.setRecord({ ...this.record, review: { ...review, result, waitsForResume } });
     return true;
   }
 

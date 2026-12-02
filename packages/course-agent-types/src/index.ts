@@ -32,8 +32,15 @@ export type ConversationState = ConversationLifecycle & {
   deadlineAt: string | null;
   /** The container stopped unexpectedly; the sandbox was restored from its last checkpoint. */
   sandboxLost: boolean;
-  /** A review whose outcome the agent has not yet received. New messages wait for it. */
+  /**
+   * A review whose outcome the agent has not yet received. New messages wait for it, unless its
+   * result waits for the next message.
+   */
   reviewId: string | null;
+  /** The agent service is asking PrairieLearn to approve that review under auto-approve. */
+  reviewAutoApproving: boolean;
+  /** That review's result goes to the agent with the next message instead of a turn of its own. */
+  reviewWaitsForMessage: boolean;
   /** Generated from the first message; PrairieLearn shows its own fallback until then. */
   title: string | null;
 };
@@ -137,6 +144,11 @@ export const RequestChangesResultSchema = z
      * message's turn rather than in a turn of its own.
      */
     viaMessage: z.literal(true).optional(),
+    /**
+     * PrairieLearn approved for the instructor under auto-approve. Since no one acted on this
+     * review, it never continues a turn the instructor stopped; it goes with their next message.
+     */
+    autoApproved: z.literal(true).optional(),
   })
   .refine((result) => {
     if (result.decision === 'denied') {
@@ -331,6 +343,48 @@ export type PageLocation = z.infer<typeof PageLocationSchema>;
 
 /** Metadata the browser attaches to a user message. */
 export const UserMessageMetadataSchema = z.object({ location: PageLocationSchema.optional() });
+
+/** Tags a message sent while the agent was working, on its part and on Codex's copy of it. */
+export const steerTag = (steerId: string) => `steer:${steerId}`;
+
+export const MAX_STEER_CHARS = 20_000;
+
+/**
+ * A message staff send while the agent is working. The agent takes it into account in the turn
+ * that is running, so it has no reply of its own. The browser chooses the ID, which tags the
+ * message in Codex and in chat history.
+ */
+export const SteerInputSchema = z.strictObject({
+  id: z.uuid(),
+  text: z.string().trim().min(1).max(MAX_STEER_CHARS),
+  location: PageLocationSchema.optional(),
+});
+
+/**
+ * A `data-steer` part: a message staff sent while the agent was working, placed in the agent's
+ * reply where the agent read it. Unknown fields are stripped, so either side can add one before
+ * the other.
+ */
+export const SteerPartSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  location: PageLocationSchema.optional(),
+});
+
+export type SteerPart = z.infer<typeof SteerPartSchema>;
+
+/**
+ * A `data-review` part, which shows a review in chat history by ID. The card loads the review's
+ * state, including whether PrairieLearn approved it automatically, from PrairieLearn.
+ */
+export const ReviewPartSchema = z.object({ reviewId: z.string() });
+
+export type ReviewPart = z.infer<typeof ReviewPartSchema>;
+
+/** Whether PrairieLearn approved a review for its owner because the conversation auto-approves. */
+export const AutoApproveResponseSchema = z.strictObject({ approved: z.boolean() });
+
+export type AutoApproveResponse = z.infer<typeof AutoApproveResponseSchema>;
 
 /**
  * Input the agent requested from staff with Codex's `request_user_input_async`, in a
