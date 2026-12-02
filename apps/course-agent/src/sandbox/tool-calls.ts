@@ -88,6 +88,18 @@ const WebSearchItem = z.object({
 });
 const SleepItem = z.object({ type: z.literal('sleep'), durationMs: z.number() });
 const ImageViewItem = z.object({ type: z.literal('imageView'), path: z.string() });
+const SubAgentItem = z.object({
+  type: z.literal('subAgentActivity'),
+  kind: z.string(),
+  agentPath: z.string(),
+});
+const CollabItem = z.object({
+  type: z.literal('collabAgentToolCall'),
+  tool: z.string(),
+  status: Status,
+  prompt: z.string().nullable(),
+  agentsStates: z.record(z.string(), z.object({ message: z.string().nullable() }).optional()),
+});
 const CompactionItem = z.object({ type: z.literal('contextCompaction') });
 const Item = z.discriminatedUnion('type', [
   CommandItem,
@@ -97,6 +109,8 @@ const Item = z.discriminatedUnion('type', [
   WebSearchItem,
   SleepItem,
   ImageViewItem,
+  SubAgentItem,
+  CollabItem,
   CompactionItem,
 ]);
 const OtherItem = z.object({ type: z.string(), path: z.string().nullish(), status: Status });
@@ -151,12 +165,17 @@ function countLines(diff: string, marker: '+' | '-') {
   return diff.split('\n').filter((line) => line.startsWith(marker)).length;
 }
 
-function builtinCall(phase: 'started' | 'completed', tool: string, text: string): ToolCall {
+function builtinCall(
+  phase: 'started' | 'completed',
+  tool: string,
+  text: string,
+  server: string | null = null,
+): ToolCall {
   return {
     v: 1,
     kind: 'tool',
     status: status(phase, undefined),
-    server: null,
+    server,
     tool,
     arguments: { text, omitted: 0 },
     output: null,
@@ -293,6 +312,27 @@ export function toolCallFromItem(
       return builtinCall(phase, 'sleep', duration(item.durationMs));
     case 'imageView':
       return builtinCall(phase, 'view_image', coursePath(item.path));
+    // Sub-agents, by what happened to them, as web calls are by their action.
+    case 'subAgentActivity':
+      // The agent's own calls to wait for, message, or stop a sub-agent show the rest.
+      if (item.kind !== 'started') return null;
+      return builtinCall(phase, 'started', item.agentPath.split('/').at(-1) ?? '', 'agents');
+    case 'collabAgentToolCall': {
+      const replies = Object.values(item.agentsStates)
+        .map((state) => state?.message)
+        .filter(Boolean)
+        .join('\n\n');
+      return {
+        v: 1,
+        kind: 'tool',
+        status: status(phase, item.status),
+        server: 'agents',
+        tool: item.tool,
+        arguments: clip(item.prompt ?? '', keep(ARGUMENT_CHARS)),
+        output: replies ? clip(replies, keep(OUTPUT_CHARS)) : null,
+        error: null,
+      };
+    }
     case 'contextCompaction':
       return { v: 1, kind: 'compaction', status: status(phase, undefined) };
   }

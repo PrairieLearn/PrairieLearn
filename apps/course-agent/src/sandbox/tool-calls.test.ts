@@ -83,6 +83,44 @@ describe('tool call history parts', () => {
     ).toMatchObject({ server: null, tool: 'view_image', arguments: { text: 'elements/plot.png' } });
   });
 
+  it('shows sub-agents by name when they start, and what they replied', () => {
+    const activity = (kind: string) =>
+      toolCallFromItem('completed', {
+        type: 'subAgentActivity',
+        id: 'a',
+        kind,
+        agentThreadId: 't',
+        agentPath: '/root/hello',
+        model: null,
+        reasoningEffort: null,
+      });
+    expect(activity('started')).toMatchObject({
+      server: 'agents',
+      tool: 'started',
+      arguments: { text: 'hello' },
+    });
+    expect(activity('completed')).toBeNull();
+    expect(
+      toolCallFromItem('completed', {
+        type: 'collabAgentToolCall',
+        id: 'c',
+        tool: 'wait',
+        status: 'completed',
+        senderThreadId: 's',
+        receiverThreadIds: ['t'],
+        prompt: null,
+        model: null,
+        reasoningEffort: null,
+        agentsStates: { t: { status: 'completed', message: 'hello' } },
+      }),
+    ).toMatchObject({
+      server: 'agents',
+      tool: 'wait',
+      arguments: { text: '' },
+      output: { text: 'hello' },
+    });
+  });
+
   it('shows each web action once, by its own fields', () => {
     const web = (query: string, action: object) =>
       toolCallFromItem('completed', { type: 'webSearch', id: 'w', query, action, results: null });

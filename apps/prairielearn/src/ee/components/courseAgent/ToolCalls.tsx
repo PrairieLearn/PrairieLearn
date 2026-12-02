@@ -28,6 +28,11 @@ const VERBS = {
   create: ['Creating', 'Created'],
   delete: ['Deleting', 'Deleted'],
   move: ['Moving', 'Moved'],
+  view: ['Viewing', 'Viewed'],
+  wait: ['Waiting', 'Waited'],
+  start: ['Starting', 'Started'],
+  message: ['Messaging', 'Messaged'],
+  stop: ['Stopping', 'Stopped'],
   call: ['Calling', 'Called'],
   check: ['Checking', 'Checked'],
   'look up': ['Looking up', 'Looked up'],
@@ -180,6 +185,15 @@ function classify(call: ToolCall): Action[] {
       ];
     case 'tool':
       if (call.server === 'web') return [webAction(call)];
+      if (call.server === 'agents') return [agentAction(call)];
+      if (call.server === null && call.tool === 'sleep') {
+        const words = 'a while';
+        return [{ verb: 'wait', subject: [call.arguments.text || words], tally: { words } }];
+      }
+      if (call.server === null && call.tool === 'view_image') {
+        const path = call.arguments.text;
+        return [{ verb: 'view', subject: [shortPath(path)], tally: { noun: 'image', id: path } }];
+      }
       if (isCourseData(call)) {
         const words = 'course data';
         return [{ verb: 'look up', subject: [words], tally: { words } }];
@@ -210,15 +224,69 @@ function webAction(call: Extract<ToolCall, { kind: 'tool' }>): Action {
   if (call.tool === 'openPage' && url) {
     return { verb: 'read', subject: [webPage(url)], tally: { noun: 'web page', id: url } };
   }
-  if (call.tool === 'findInPage' && url) {
-    const pattern = /^'(.*)' in /.exec(second)?.[1];
+  if (call.tool === 'findInPage' && (url || first)) {
+    // Older history has Codex's summary, "'pattern' in address", where the pattern now is.
+    const text = url ? second : first;
+    const pattern = /^'(.*)'(?: in .*)?$/s.exec(text)?.[1] ?? text;
     return {
       verb: 'search',
-      subject: [webPage(url), ...(pattern ? [' for ', { code: pattern }] : [])],
-      tally: { noun: 'web page', id: url },
+      subject: [url ? webPage(url) : 'a page', ...(pattern ? [' for ', { code: pattern }] : [])],
+      tally: url ? { noun: 'web page', id: url } : { words: 'the web' },
     };
   }
   return { verb: 'browse', subject: ['the web'], tally: { words: 'the web' } };
+}
+
+/** A sub-agent step: one starting, named by the Worker, or the agent's own call to manage them. */
+function agentAction(call: Extract<ToolCall, { kind: 'tool' }>): Action {
+  switch (call.tool) {
+    case 'started': {
+      const name = call.arguments.text;
+      return {
+        verb: 'start',
+        subject: ['sub-agent ', { code: name }],
+        tally: { noun: 'sub-agent', id: name },
+      };
+    }
+    case 'spawnAgent':
+    case 'resumeAgent':
+      return { verb: 'start', subject: ['a sub-agent'], tally: { noun: 'sub-agent' } };
+    case 'wait': {
+      const words = 'for sub-agents';
+      return { verb: 'wait', subject: [words], tally: { words } };
+    }
+    case 'sendInput':
+    case 'sendMessage':
+    case 'followupTask':
+      return { verb: 'message', subject: ['a sub-agent'], tally: { noun: 'sub-agent' } };
+    case 'closeAgent':
+    case 'interruptAgent':
+      return { verb: 'stop', subject: ['a sub-agent'], tally: { noun: 'sub-agent' } };
+    case 'listAgents': {
+      const words = 'sub-agents';
+      return { verb: 'check', subject: [words], tally: { words } };
+    }
+    default:
+      return { verb: 'call', subject: [{ code: toolName(call) }], tally: { noun: 'tool' } };
+  }
+}
+
+/** Calls whose line already says all their arguments do. */
+const argumentsInLine = (call: Extract<ToolCall, { kind: 'tool' }>) =>
+  call.server === 'web' ||
+  (call.server === 'agents' && call.tool === 'started') ||
+  (call.server === null && ['sleep', 'view_image'].includes(call.tool));
+
+/** Whether a step's details would add to its line; a step without any does not open. */
+function hasDetails(call: ToolCall) {
+  if (call.kind !== 'tool') return true;
+  const args = call.arguments.text !== '' || call.arguments.omitted > 0;
+  return (
+    call.output !== null ||
+    call.error !== null ||
+    failureNote(call) !== null ||
+    (args && !argumentsInLine(call))
+  );
 }
 
 /** One clause of a line, such as "read 3 files". */
@@ -349,37 +417,49 @@ function Fold({
   meta?: string;
   /** Said after the label, such as "1 failed" or "stopped". */
   notes?: { text: string; danger?: boolean }[];
-  children: ReactNode;
+  /** What the line opens to show; a line without any does not open. */
+  children?: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
+  const line = (
+    <>
+      <span
+        className={clsx(
+          'text-truncate',
+          inProgress && 'course-agent-shimmer',
+          failed && 'text-danger',
+        )}
+      >
+        {label}
+      </span>
+      {/* The spaces separate words in the button's accessible name; flex layout drops them. */}
+      {meta && <span className="flex-shrink-0"> {meta}</span>}
+      {inProgress && <span className="visually-hidden"> (in progress)</span>}
+      {notes.map((note) => (
+        <span key={note.text} className={clsx('flex-shrink-0', note.danger && 'text-danger')}>
+          {' '}
+          · {note.text}
+        </span>
+      ))}
+    </>
+  );
+  const className = 'd-flex align-items-center gap-1 mw-100 text-start text-body-secondary';
+  // Matches the button's font size, so lines that open and lines that don't read alike.
+  if (children === undefined) return <div className={clsx('small', className)}>{line}</div>;
   return (
     <>
       <button
         type="button"
-        className="course-agent-fold btn btn-link p-0 border-0 d-flex align-items-center gap-1 mw-100 text-start text-decoration-none text-body-secondary"
+        className={clsx(
+          'course-agent-fold btn btn-link p-0 border-0 text-decoration-none',
+          className,
+        )}
         aria-expanded={expanded}
         aria-controls={expanded ? detailsId : undefined}
         onClick={() => setExpanded(!expanded)}
       >
-        <span
-          className={clsx(
-            'text-truncate',
-            inProgress && 'course-agent-shimmer',
-            failed && 'text-danger',
-          )}
-        >
-          {label}
-        </span>
-        {/* The spaces separate words in the button's accessible name; flex layout drops them. */}
-        {meta && <span className="flex-shrink-0"> {meta}</span>}
-        {inProgress && <span className="visually-hidden"> (in progress)</span>}
-        {notes.map((note) => (
-          <span key={note.text} className={clsx('flex-shrink-0', note.danger && 'text-danger')}>
-            {' '}
-            · {note.text}
-          </span>
-        ))}
+        {line}
         <i
           className={clsx(
             'bi small flex-shrink-0',
@@ -425,7 +505,7 @@ function StepDetails({ call }: { call: ToolCall }) {
 function Step({ call, live, ongoing }: { call: ToolCall; live: boolean; ongoing: boolean }) {
   return (
     <Fold {...stepLine(call, live, ongoing)}>
-      <StepDetails call={call} />
+      {hasDetails(call) ? <StepDetails call={call} /> : undefined}
     </Fold>
   );
 }
@@ -483,7 +563,7 @@ export function ToolCalls({
     return (
       <div>
         <Fold {...stepLine(calls[0], live, ongoing)}>
-          <StepDetails call={calls[0]} />
+          {hasDetails(calls[0]) ? <StepDetails call={calls[0]} /> : undefined}
         </Fold>
       </div>
     );
@@ -572,9 +652,11 @@ function ToolCallDetails({ call }: { call: ToolCall }) {
     case 'tool':
       return (
         <>
-          <Output label="Arguments" clip={call.arguments}>
-            {call.arguments.text || <span className="text-body-secondary">(no arguments)</span>}
-          </Output>
+          {(call.arguments.text !== '' || call.arguments.omitted > 0) && !argumentsInLine(call) && (
+            <Output label="Arguments" clip={call.arguments}>
+              {call.arguments.text}
+            </Output>
+          )}
           {call.output && (
             <Output label="Result" clip={call.output}>
               {call.output.text}
