@@ -7,6 +7,7 @@ import { QueryClientProviderDebug } from '@prairielearn/trpc/react';
 
 import { subscribeToInstanceQuestionGradingPanelUpdates } from '../../../../lib/client/manual-grading-events.js';
 import { mathjaxTypeset } from '../../../../lib/client/mathjax.js';
+import { isRubricEditorOpen } from '../../../../lib/client/rubric-editor.js';
 import {
   createFormState,
   percentageValue,
@@ -147,7 +148,10 @@ function InstanceQuestionGradingPanelInner({
         event.metaKey ||
         !(event.target instanceof HTMLElement) ||
         isEditableShortcutTarget(event.target) ||
-        document.querySelector('.modal.show')
+        document.querySelector('.modal.show') ||
+        // The grading form is hidden while the rubric editor is open, and
+        // grading from it would lose the editor's unsaved changes.
+        isRubricEditorOpen()
       ) {
         return;
       }
