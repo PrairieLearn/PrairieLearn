@@ -1,5 +1,6 @@
 import { Alert, Form, InputGroup } from 'react-bootstrap';
 import {
+  type FieldError,
   type FieldPath,
   get,
   useController,
@@ -120,8 +121,11 @@ function AfterLastDeadlineInput({
     : ['defaultRule.due', 'defaultRule.lateDeadlines'];
 
   const { register, getValues } = useFormContext<AccessControlFormData>();
-  const { errors } = useFormState();
-  const creditError: string | undefined = get(errors, creditFieldPath)?.message;
+  const { errors } = useFormState<AccessControlFormData>();
+  const creditError: string | undefined = get<typeof errors, FieldError | undefined>(
+    errors,
+    creditFieldPath,
+  )?.message;
 
   // Watch these fields so this component re-renders when they change.
   useWatch<AccessControlFormData>({ name: creditDeps });
