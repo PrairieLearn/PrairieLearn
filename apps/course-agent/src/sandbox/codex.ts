@@ -190,8 +190,9 @@ export class CodexAppServerClient {
     this.parts.clear();
     this.runningTools.clear();
     this.undeliveredSteers.clear();
-    // A cancelled stream could not clear its plan, so a turn that continues its message does.
-    const stalePlanId = this.toolChars.messageId === messageId ? this.planId : null;
+    // A cancelled stream could not clear its plan, so the next turn does. Its message ID cannot say
+    // whether it continues that message, since the SDK ignores the ID of a continuation.
+    const stalePlanId = this.planId;
     this.planId = null;
     if (this.toolChars.messageId !== messageId) this.toolChars = { messageId, used: 0 };
     this.onReview = onReview;

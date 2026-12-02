@@ -432,11 +432,14 @@ describe('course agent turns', () => {
     ]);
   });
 
-  it('clears a cancelled turn’s plan when a later turn continues the message', async () => {
+  it('clears a cancelled turn’s plan when the next turn starts', async () => {
     const { sandbox, native, emit } = runner();
     const accepted = Promise.withResolvers<undefined>();
-    const turnOptions = options(() => accepted.resolve(undefined));
-    const turn = new SandboxTurn(sandbox, native, turnOptions);
+    const turn = new SandboxTurn(
+      sandbox,
+      native,
+      options(() => accepted.resolve(undefined)),
+    );
     await accepted.promise;
     emit({
       method: 'turn/plan/updated',
@@ -457,7 +460,7 @@ describe('course agent turns', () => {
       params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
     });
     await turn.finished;
-    const reader = native.beginTurn(turnOptions.messageId).getReader();
+    const reader = native.beginTurn(crypto.randomUUID()).getReader();
     await reader.read();
     expect((await reader.read()).value).toEqual({
       type: 'data-plan',
