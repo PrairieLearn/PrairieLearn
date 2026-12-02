@@ -87,7 +87,6 @@ const WebSearchItem = z.object({
     .nullable(),
 });
 const SleepItem = z.object({ type: z.literal('sleep'), durationMs: z.number() });
-const ImageViewItem = z.object({ type: z.literal('imageView'), path: z.string() });
 const CompactionItem = z.object({ type: z.literal('contextCompaction') });
 const Item = z.discriminatedUnion('type', [
   CommandItem,
@@ -96,7 +95,6 @@ const Item = z.discriminatedUnion('type', [
   DynamicItem,
   WebSearchItem,
   SleepItem,
-  ImageViewItem,
   CompactionItem,
 ]);
 const OtherItem = z.object({ type: z.string(), path: z.string().nullish(), status: Status });
@@ -130,12 +128,6 @@ function json(value: unknown) {
   return JSON.stringify(value, null, 2);
 }
 
-function duration(ms: number) {
-  const [value, unit] = ms < 60_000 ? [ms / 1000, 'second'] : [ms / 60_000, 'minute'];
-  const rounded = Math.round(value * 10) / 10;
-  return `${rounded} ${unit}${rounded === 1 ? '' : 's'}`;
-}
-
 /** New and deleted files arrive as whole contents; mark their lines so every change is a diff. */
 function diffOf(kind: 'add' | 'delete' | 'update', diff: string) {
   if (kind === 'update') return diff;
@@ -149,19 +141,6 @@ function diffOf(kind: 'add' | 'delete' | 'update', diff: string) {
 /** Codex's diffs start at their first hunk, with no file headers. */
 function countLines(diff: string, marker: '+' | '-') {
   return diff.split('\n').filter((line) => line.startsWith(marker)).length;
-}
-
-function builtinCall(phase: 'started' | 'completed', tool: string, text: string): ToolCall {
-  return {
-    v: 1,
-    kind: 'tool',
-    status: status(phase, undefined),
-    server: null,
-    tool,
-    arguments: { text, omitted: 0 },
-    output: null,
-    error: null,
-  };
 }
 
 /** The chat history form of a Codex item, or null if it is not a tool call. */
@@ -288,11 +267,17 @@ export function toolCallFromItem(
         error: null,
       };
     }
-    // Codex's own tools, named as the agent calls them.
     case 'sleep':
-      return builtinCall(phase, 'sleep', duration(item.durationMs));
-    case 'imageView':
-      return builtinCall(phase, 'view_image', coursePath(item.path));
+      return {
+        v: 1,
+        kind: 'tool',
+        status: status(phase, undefined),
+        server: null,
+        tool: 'sleep',
+        arguments: { text: String(item.durationMs), omitted: 0 },
+        output: null,
+        error: null,
+      };
     case 'contextCompaction':
       return { v: 1, kind: 'compaction', status: status(phase, undefined) };
   }

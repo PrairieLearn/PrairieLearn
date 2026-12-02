@@ -92,6 +92,8 @@ interface Action {
    * where actions with the same `id` count once; or the same words whatever the count.
    */
   tally: { noun: string; id?: string } | { words: string };
+  /** Whether the line says all a tool call's arguments do, so its details need not repeat them. */
+  showsArguments?: boolean;
 }
 
 /** The narrow chat panel would truncate a full path before its file name. */
@@ -183,12 +185,28 @@ function classify(call: ToolCall): Action[] {
     case 'tool':
       if (call.server === 'web') return [webAction(call)];
       if (call.server === null && call.tool === 'sleep') {
+        // Its arguments are the duration in milliseconds, which older history left out.
+        const ms = Number(call.arguments.text);
         const words = 'a while';
-        return [{ verb: 'wait', subject: [call.arguments.text || words], tally: { words } }];
+        return [
+          {
+            verb: 'wait',
+            subject: [call.arguments.text && ms >= 0 ? duration(ms) : words],
+            tally: { words },
+            showsArguments: true,
+          },
+        ];
       }
-      if (call.server === null && call.tool === 'view_image') {
+      if (call.server === null && call.tool === 'imageView' && call.arguments.text) {
         const path = call.arguments.text;
-        return [{ verb: 'view', subject: [shortPath(path)], tally: { noun: 'image', id: path } }];
+        return [
+          {
+            verb: 'view',
+            subject: [shortPath(path)],
+            tally: { noun: 'image', id: path },
+            showsArguments: true,
+          },
+        ];
       }
       if (isCourseData(call)) {
         const words = 'course data';
@@ -203,9 +221,9 @@ function classify(call: ToolCall): Action[] {
 }
 
 /**
- * Codex's web tool, read from its arguments: the page's address, if any, and then Codex's summary.
- * A search's summary is its query, and a find in a page's is "'pattern' in address". Opening a
- * search result by reference, and a call still starting, have neither.
+ * Codex's web tool, read from its arguments: the page's address, if any, and then the search query
+ * or the pattern found in the page. Opening a search result by reference, and a call still
+ * starting, have neither.
  */
 function webAction(call: Extract<ToolCall, { kind: 'tool' }>): Action {
   const [first = '', second = ''] = call.arguments.text.split('\n');
@@ -213,12 +231,18 @@ function webAction(call: Extract<ToolCall, { kind: 'tool' }>): Action {
   if (call.tool === 'search' && first) {
     return {
       verb: 'search',
-      subject: ['the web for ', { code: first }],
+      subject: ['the web for ', { code: first, title: first }],
       tally: { words: 'the web' },
+      showsArguments: true,
     };
   }
   if (call.tool === 'openPage' && url) {
-    return { verb: 'read', subject: [webPage(url)], tally: { noun: 'web page', id: url } };
+    return {
+      verb: 'read',
+      subject: [webPage(url)],
+      tally: { noun: 'web page', id: url },
+      showsArguments: true,
+    };
   }
   if (call.tool === 'findInPage' && (url || first)) {
     // Older history has Codex's summary, "'pattern' in address", where the pattern now is.
@@ -226,27 +250,26 @@ function webAction(call: Extract<ToolCall, { kind: 'tool' }>): Action {
     const pattern = /^'(.*)'(?: in .*)?$/s.exec(text)?.[1] ?? text;
     return {
       verb: 'search',
-      subject: [url ? webPage(url) : 'a page', ...(pattern ? [' for ', { code: pattern }] : [])],
+      subject: [
+        url ? webPage(url) : 'a page',
+        ...(pattern ? [' for ', { code: pattern, title: pattern }] : []),
+      ],
       tally: url ? { noun: 'web page', id: url } : { words: 'the web' },
+      showsArguments: true,
     };
   }
   return { verb: 'browse', subject: ['the web'], tally: { words: 'the web' } };
 }
 
-/** Calls whose line already says all their arguments do. */
-const argumentsInLine = (call: Extract<ToolCall, { kind: 'tool' }>) =>
-  call.server === 'web' || (call.server === null && ['sleep', 'view_image'].includes(call.tool));
+/** Whether a tool call's details show its arguments: it has some, and its line doesn't say them. */
+const showArguments = (call: Extract<ToolCall, { kind: 'tool' }>) =>
+  (call.arguments.text !== '' || call.arguments.omitted > 0) &&
+  !classify(call).every((action) => action.showsArguments);
 
-/** Whether a step's details would add to its line; a step without any does not open. */
-function hasDetails(call: ToolCall) {
-  if (call.kind !== 'tool') return true;
-  const args = call.arguments.text !== '' || call.arguments.omitted > 0;
-  return (
-    call.output !== null ||
-    call.error !== null ||
-    failureNote(call) !== null ||
-    (args && !argumentsInLine(call))
-  );
+function duration(ms: number) {
+  const [value, unit] = ms < 60_000 ? [ms / 1000, 'second'] : [ms / 60_000, 'minute'];
+  const rounded = Math.round(value * 10) / 10;
+  return `${rounded} ${unit}${rounded === 1 ? '' : 's'}`;
 }
 
 /** One clause of a line, such as "read 3 files". */
@@ -451,8 +474,18 @@ function failureNote(call: ToolCall) {
   return call.kind === 'tool' && call.error ? null : 'This step failed.';
 }
 
-function StepDetails({ call }: { call: ToolCall }) {
+/** What a step's line opens to show, or nothing when that would only repeat the line. */
+function stepDetails(call: ToolCall) {
   const failure = failureNote(call);
+  if (
+    call.kind === 'tool' &&
+    !failure &&
+    !showArguments(call) &&
+    call.output === null &&
+    call.error === null
+  ) {
+    return undefined;
+  }
   return (
     <div className="d-flex flex-column gap-1 my-1">
       {failure && <div className="small text-danger">{failure}</div>}
@@ -463,11 +496,7 @@ function StepDetails({ call }: { call: ToolCall }) {
 
 /** One call in the list of steps, which opens to show its command, output, or changes. */
 function Step({ call, live, ongoing }: { call: ToolCall; live: boolean; ongoing: boolean }) {
-  return (
-    <Fold {...stepLine(call, live, ongoing)}>
-      {hasDetails(call) ? <StepDetails call={call} /> : undefined}
-    </Fold>
-  );
+  return <Fold {...stepLine(call, live, ongoing)}>{stepDetails(call)}</Fold>;
 }
 
 /**
@@ -522,9 +551,7 @@ export function ToolCalls({
   if (calls.length === 1) {
     return (
       <div>
-        <Fold {...stepLine(calls[0], live, ongoing)}>
-          {hasDetails(calls[0]) ? <StepDetails call={calls[0]} /> : undefined}
-        </Fold>
+        <Fold {...stepLine(calls[0], live, ongoing)}>{stepDetails(calls[0])}</Fold>
       </div>
     );
   }
@@ -612,7 +639,7 @@ function ToolCallDetails({ call }: { call: ToolCall }) {
     case 'tool':
       return (
         <>
-          {(call.arguments.text !== '' || call.arguments.omitted > 0) && !argumentsInLine(call) && (
+          {showArguments(call) && (
             <Output label="Arguments" clip={call.arguments}>
               {call.arguments.text}
             </Output>

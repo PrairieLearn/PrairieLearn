@@ -67,20 +67,10 @@ describe('tool call history parts', () => {
     expect(toolCallFromItem('completed', { type: 'agentMessage' })).toBeNull();
   });
 
-  it('shows what Codex built-in tools did', () => {
+  it('keeps the duration of a sleep, which has no fields of its own to fall back on', () => {
     expect(
       toolCallFromItem('completed', { type: 'sleep', id: 's', durationMs: 3000 }),
-    ).toMatchObject({ server: null, tool: 'sleep', arguments: { text: '3 seconds' } });
-    expect(
-      toolCallFromItem('completed', { type: 'sleep', id: 's', durationMs: 90_000 }),
-    ).toMatchObject({ arguments: { text: '1.5 minutes' } });
-    expect(
-      toolCallFromItem('completed', {
-        type: 'imageView',
-        id: 'img',
-        path: '/workspace/session/course/elements/plot.png',
-      }),
-    ).toMatchObject({ server: null, tool: 'view_image', arguments: { text: 'elements/plot.png' } });
+    ).toMatchObject({ server: null, tool: 'sleep', arguments: { text: '3000' } });
   });
 
   it('shows each web action once, by its own fields', () => {
