@@ -3,6 +3,7 @@ import { assert, describe, it } from 'vitest';
 import {
   type GradingPanelRubricItem,
   buildRubricTree,
+  describeSelectionProblem,
   describeSelectionRule,
   toggleRubricItem,
 } from './rubricTree.js';
@@ -70,5 +71,18 @@ describe('describeSelectionRule', () => {
     [1, 3, 'Select 1–3'],
   ])('min %s, max %s', (minSelections, maxSelections, expected) => {
     assert.equal(describeSelectionRule({ minSelections, maxSelections }), expected);
+  });
+});
+
+describe('describeSelectionProblem', () => {
+  it.each([
+    [0, 'Not enough items selected'],
+    [1, null],
+    [2, 'Too many items selected'],
+  ])('%s selected in a select-one group', (selectedCount, expected) => {
+    assert.equal(
+      describeSelectionProblem({ minSelections: 1, maxSelections: 1 }, selectedCount),
+      expected,
+    );
   });
 });

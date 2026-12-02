@@ -48,6 +48,20 @@ export function describeSelectionRule({
 }
 
 /**
+ * Describes how a group's selection breaks its rule, or returns null if it
+ * doesn't. Groups can be over their limit when the rule changed after grading,
+ * or when a grade was saved without the grading panel.
+ */
+export function describeSelectionProblem(
+  { minSelections, maxSelections }: Pick<GradingPanelRubricItem, 'minSelections' | 'maxSelections'>,
+  selectedCount: number,
+): string | null {
+  if (minSelections != null && selectedCount < minSelections) return 'Not enough items selected';
+  if (maxSelections != null && selectedCount > maxSelections) return 'Too many items selected';
+  return null;
+}
+
+/**
  * Selecting an item in a group that allows only one selection replaces the
  * group's current selection, like a radio button that can still be cleared.
  * Groups that allow more than one selection refuse selections past the limit.
