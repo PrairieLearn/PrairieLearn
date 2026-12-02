@@ -401,6 +401,7 @@
       this.$muteButton.attr('data-icon', muted ? 'muted' : 'volume').attr('aria-label', muteLabel);
       this.$volume.attr('data-muted', String(muted));
       this.$volume.val(String(this.media.volume));
+      this.$volume.css('--pl-audio-player-volume', `${this.media.volume * 100}%`);
       this.#renderProgress();
     }
 
@@ -485,10 +486,7 @@
       }
 
       this.testSoundPlaying = true;
-      this.$testSoundButton
-        .prop('disabled', true)
-        .removeClass('btn-outline-secondary')
-        .addClass('btn-primary');
+      this.$testSoundButton.prop('disabled', true).addClass('btn-primary');
       this.$seekLock.attr('data-test-sound-playing', 'true');
       let oscillator = null;
       let gain = null;
@@ -554,10 +552,7 @@
       cancelAnimationFrame(this.testSoundAnimationFrame);
       this.testSoundAnimationFrame = null;
       this.testSoundPlaying = false;
-      this.$testSoundButton
-        .prop('disabled', false)
-        .removeClass('btn-primary')
-        .addClass('btn-outline-secondary');
+      this.$testSoundButton.prop('disabled', false).removeClass('btn-primary');
       this.$seekLock.removeAttr('data-test-sound-playing');
       this.$testSoundDots.removeClass('active');
     }

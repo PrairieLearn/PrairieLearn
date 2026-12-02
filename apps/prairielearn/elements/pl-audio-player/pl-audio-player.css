@@ -36,9 +36,17 @@
   z-index: 1;
 }
 
+.pl-audio-player-audio-buttons {
+  flex-shrink: 0;
+}
+
+.pl-audio-player-test-sound-control {
+  flex-shrink: 0;
+}
+
 .pl-audio-player-seek-lock {
   flex: 1 1 10rem;
-  min-width: 4rem;
+  min-width: 1.5rem;
 }
 
 .pl-audio-player-test-sound-progress {
@@ -92,10 +100,21 @@
   min-width: 2.75rem;
 }
 
+.pl-audio-player-play.btn-outline-secondary {
+  --bs-btn-color: var(--bs-secondary-color, #6c757d);
+  --bs-btn-border-color: var(--bs-secondary-color, #6c757d);
+}
+
 .pl-audio-player-skip,
+.pl-audio-player-test-sound:not(.btn-primary),
 .pl-audio-player-mute {
   color: var(--bs-secondary-color, #6c757d);
   min-width: 1.75rem;
+}
+
+.pl-audio-player-test-sound {
+  min-width: 2rem;
+  width: 2rem;
 }
 
 .pl-audio-player-skip {
@@ -104,19 +123,21 @@
 }
 
 .pl-audio-player-skip:hover,
+.pl-audio-player-test-sound:not(.btn-primary):hover,
 .pl-audio-player-mute:hover {
   color: var(--bs-emphasis-color, #212529);
 }
 
-.pl-audio-player-skip:hover {
+.pl-audio-player-skip:hover,
+.pl-audio-player-test-sound:not(.btn-primary):hover {
   background: var(--bs-secondary-bg, #e9ecef);
 }
 
 .pl-audio-player-icon {
   display: none;
-  height: 1rem;
+  height: 1.25rem;
   pointer-events: none;
-  width: 1rem;
+  width: 1.25rem;
 }
 
 .pl-audio-player-play > .pl-audio-player-icon {
@@ -162,8 +183,8 @@
 }
 
 .pl-audio-player-icon-skip {
-  height: 1.25rem;
-  width: 1.25rem;
+  height: 1.5rem;
+  width: 1.5rem;
 }
 
 .pl-audio-player-icon-skip > text {
@@ -246,10 +267,56 @@
 }
 
 .pl-audio-player-volume {
-  accent-color: var(--bs-secondary-color, #6c757d);
-  flex: 0 1 6rem;
-  min-width: 3rem;
-  width: 6rem;
+  appearance: none;
+  flex: 0 0 4.125rem;
+  height: 1rem;
+  min-width: 2rem;
+  padding: 0;
+  width: 4.125rem;
+}
+
+.pl-audio-player-volume::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to right,
+    rgba(var(--bs-primary-rgb, 13, 110, 253), 0.35) var(--pl-audio-player-volume, 100%),
+    var(--bs-secondary-bg, #e9ecef) 0
+  );
+  border: 0;
+  border-radius: 1rem;
+  height: 0.25rem;
+}
+
+.pl-audio-player-volume::-webkit-slider-thumb {
+  appearance: none;
+  background: var(--bs-primary, #0d6efd);
+  border: 0;
+  border-radius: 50%;
+  height: 0.625rem;
+  margin-top: -0.1875rem;
+  width: 0.625rem;
+}
+
+.pl-audio-player-volume::-moz-range-track,
+.pl-audio-player-volume::-moz-range-progress {
+  border: 0;
+  border-radius: 1rem;
+  height: 0.25rem;
+}
+
+.pl-audio-player-volume::-moz-range-track {
+  background: var(--bs-secondary-bg, #e9ecef);
+}
+
+.pl-audio-player-volume::-moz-range-progress {
+  background: rgba(var(--bs-primary-rgb, 13, 110, 253), 0.35);
+}
+
+.pl-audio-player-volume::-moz-range-thumb {
+  background: var(--bs-primary, #0d6efd);
+  border: 0;
+  border-radius: 50%;
+  height: 0.625rem;
+  width: 0.625rem;
 }
 
 .pl-audio-player-volume[data-muted='true'] {
@@ -257,8 +324,21 @@
   opacity: 0.5;
 }
 
-.pl-audio-player-time {
+.pl-audio-player-time,
+.pl-audio-player-playback-limit {
+  align-items: center;
+  display: inline-flex;
   font-variant-numeric: tabular-nums;
+  height: 2rem;
+  line-height: 1;
+}
+
+.pl-audio-player-time {
+  font-size: 0.75rem;
+}
+
+.pl-audio-player-playback-limit {
+  font-size: 0.75rem;
 }
 
 .pl-audio-player-tooltip {
@@ -307,13 +387,44 @@
 }
 
 @media (max-width: 30rem) {
-  .pl-audio-player-controls {
-    border-radius: 1rem;
-    flex-wrap: wrap;
+  .pl-audio-player-controls,
+  .pl-audio-player-placeholder {
+    padding-inline: 0.5rem;
   }
 
-  .pl-audio-player-main-controls {
-    flex-basis: 100%;
-    flex-wrap: wrap;
+  .pl-audio-player-play {
+    min-width: 2rem;
+  }
+
+  .pl-audio-player-volume {
+    flex-basis: 2rem;
+    width: 2rem;
+  }
+
+  .pl-audio-player-test-sound-progress {
+    gap: 0.125rem;
+  }
+
+  .pl-audio-player-test-sound-progress > .pl-audio-player-icon-test-sound {
+    display: none;
+  }
+
+  .pl-audio-player-test-sound-dot,
+  .pl-audio-player-test-sound-dot:nth-of-type(2),
+  .pl-audio-player-test-sound-dot:nth-of-type(3) {
+    height: 0.375rem;
+    width: 0.375rem;
+  }
+}
+
+@media (max-width: 22rem) {
+  .pl-audio-player-seek-lock {
+    min-width: 1.25rem;
+  }
+
+  .pl-audio-player-volume {
+    flex-basis: 1.5rem;
+    min-width: 1.5rem;
+    width: 1.5rem;
   }
 }
