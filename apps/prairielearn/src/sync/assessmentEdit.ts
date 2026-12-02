@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { DEFAULT_ASSESSMENT_MODULE_NAME } from '../lib/assessment-modules.shared.js';
 import { type Course } from '../lib/db-types.js';
 import { getAssessmentInfoJsonPath } from '../lib/editorUtil.js';
+import { LEGACY_GROUP_KEYS } from '../lib/group-config.js';
 import { selectAssessmentHasInstances } from '../models/assessment-instance.js';
 import { selectAssessmentModulesForCourse } from '../models/assessment-module.js';
 import { selectAssessmentSetsForCourse } from '../models/assessment-set.js';
@@ -22,6 +23,7 @@ export interface AssessmentEdit {
   assessmentId: string;
   infoPath: string;
   typeChange?: boolean;
+  policy?: 'access' | 'groups' | 'sharing';
 }
 
 const inheritedFields = ['allowRealTimeGrading', 'gradeRateMinutes', 'advanceScorePerc'];
@@ -44,7 +46,18 @@ const settingsFields = new Set([
   'module',
   ...inheritedFields,
 ]);
-const supportedFields = new Set(['title', 'zones', 'tools', ...settingsFields]);
+const policyFields = {
+  access: new Set<string>(['accessControl', 'allowAccess']),
+  groups: new Set<string>(['groups', ...LEGACY_GROUP_KEYS]),
+  sharing: new Set<string>(['shareSourcePublicly']),
+};
+const supportedFields = new Set([
+  'title',
+  'zones',
+  'tools',
+  ...settingsFields,
+  ...Object.values(policyFields).flatMap((fields) => [...fields]),
+]);
 
 async function readAssessmentChange(options: Parameters<typeof readSingleJsonChange>[0]) {
   const change = await readSingleJsonChange(options);
@@ -78,10 +91,10 @@ function getQuestionQids(assessment: AssessmentJson) {
 function hasExternalDependencies(
   assessment: AssessmentJson,
   qids: Set<string>,
-  allowImports = false,
+  { allowImports = false, allowPublicSource = false } = {},
 ) {
   return (
-    assessment.shareSourcePublicly ||
+    (assessment.shareSourcePublicly && !allowPublicSource) ||
     assessment.allowAccess?.some((rule) => rule.examUuid) ||
     assessment.accessControl?.some((rule) => rule.integrations?.prairieTest) ||
     (!allowImports && [...qids].some((qid) => qid.startsWith('@')))
@@ -179,6 +192,19 @@ async function planAssessmentChange({
 }) {
   const typeChanged = change.fields.includes('type');
   if (typeChanged && !edit.typeChange) return null;
+  const matchesPolicy = (policy: keyof typeof policyFields) =>
+    edit.policy === policy && change.fields.some((field) => policyFields[policy].has(field));
+  if (
+    Object.entries(policyFields).some(
+      ([policy, fields]) =>
+        policy !== edit.policy && change.fields.some((field) => fields.has(field)),
+    )
+  ) {
+    return null;
+  }
+  const syncAccess = matchesPolicy('access');
+  const syncGroups = matchesPolicy('groups');
+  const syncSharing = matchesPolicy('sharing');
   const parsed = AssessmentJsonSchema.safeParse(change.after);
   if (!parsed.success) return null;
 
@@ -200,7 +226,7 @@ async function planAssessmentChange({
   }
 
   const qids = getQuestionQids(parsed.data);
-  if (hasExternalDependencies(parsed.data, qids)) return null;
+  if (hasExternalDependencies(parsed.data, qids, { allowPublicSource: syncSharing })) return null;
   const gradingChanged = [...qids].some((qid) => gradingQids?.has(qid));
   if (
     change.titleOnly &&
@@ -213,13 +239,17 @@ async function planAssessmentChange({
   const previous = AssessmentJsonSchema.safeParse(change.before);
   if (
     !previous.success ||
-    hasExternalDependencies(previous.data, getQuestionQids(previous.data)) ||
-    target.assessment.share_source_publicly ||
+    hasExternalDependencies(previous.data, getQuestionQids(previous.data), {
+      allowPublicSource: syncSharing,
+    }) ||
+    (target.assessment.share_source_publicly && !syncSharing) ||
     target.course_instance.share_source_publicly ||
     target.course_instance.sync_errors ||
-    target.assessment.team_work ||
-    parsed.data.groups ||
-    parsed.data.groupWork
+    ((target.assessment.team_work || parsed.data.groups || parsed.data.groupWork) && !syncGroups) ||
+    (syncAccess &&
+      (target.assessment.modern_access_control !== (previous.data.allowAccess == null) ||
+        parsed.data.allowAccess != null)) ||
+    (syncSharing && !sharingEnabled)
   ) {
     return null;
   }
@@ -280,14 +310,21 @@ async function planAssessmentChange({
     sharingEnabled,
     proposedPreferences,
     typeChanged,
+    allowGroups: syncGroups,
+    allowPublicSource: syncSharing,
   });
   if (!prepared) return null;
 
   return {
     kind: 'assessment' as const,
     settingsChanged: change.fields.some((field) => settingsFields.has(field)),
+    syncAccess,
+    migrateAccess: syncAccess && previous.data.allowAccess != null,
+    syncGroups,
+    syncSharing,
     syncStructure:
       typeChanged ||
+      syncGroups ||
       gradingChanged ||
       change.fields.includes('zones') ||
       inheritedFields.some((field) => change.fields.includes(field)),
@@ -309,6 +346,8 @@ export async function prepareAssessmentStructure({
   recovering,
   sharedQuestions,
   typeChanged = false,
+  allowGroups = false,
+  allowPublicSource = false,
 }: {
   course: Course;
   target: NonNullable<Awaited<ReturnType<typeof selectOptionalAssessmentInCourse>>>;
@@ -321,6 +360,8 @@ export async function prepareAssessmentStructure({
     ids: Record<string, string>;
     preferences: Record<string, QuestionPreferencesSchemaJson | null>;
   };
+  allowGroups?: boolean;
+  allowPublicSource?: boolean;
   recovering?: {
     added: ReadonlyMap<string, QuestionJson['preferences']>;
     removed: ReadonlySet<string>;
@@ -334,16 +375,21 @@ export async function prepareAssessmentStructure({
     instance.sync_errors ||
     row.uuid !== data.uuid.toLowerCase() ||
     (row.type !== data.type && !typeChanged && !(recovering && row.title === null)) ||
-    row.share_source_publicly ||
+    (row.share_source_publicly && !allowPublicSource) ||
     instance.share_source_publicly ||
-    row.team_work ||
-    data.groups ||
-    data.groupWork
+    ((row.team_work || data.groups || data.groupWork) && !allowGroups)
   ) {
     return null;
   }
   const qids = getQuestionQids(data);
-  if (hasExternalDependencies(data, qids, sharedQuestions !== undefined)) return null;
+  if (
+    hasExternalDependencies(data, qids, {
+      allowImports: sharedQuestions !== undefined,
+      allowPublicSource,
+    })
+  ) {
+    return null;
+  }
   const importedQids = [...qids].filter((qid) => qid.startsWith('@'));
   if (importedQids.some((qid) => !sharedQuestions?.ids[qid])) return null;
 
@@ -355,7 +401,15 @@ export async function prepareAssessmentStructure({
   const newQids = [...qids].filter((qid) => recovering?.added.has(qid));
   if (
     questions.length !== existingQids.length ||
-    questions.some((question) => !question.uuid || question.sync_errors)
+    questions.some(
+      (question) =>
+        !question.uuid ||
+        question.sync_errors ||
+        (allowPublicSource &&
+          data.shareSourcePublicly &&
+          !question.share_publicly &&
+          !question.share_source_publicly),
+    )
   ) {
     return null;
   }
