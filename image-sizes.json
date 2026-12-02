@@ -1,22 +1,22 @@
 {
   "prairielearn/executor": {
     "linux/amd64": {
-      "digest": "sha256:4a10811ade503db746650e4eff03aad669ddcbfd9324b34f5dc2035fe5d12d34",
-      "size": 1523840594
+      "digest": "sha256:52f93dd70f052493ba57cc843364059718ff65c1d795ffdcfb835769236c6e46",
+      "size": 1523845700
     },
     "linux/arm64": {
-      "digest": "sha256:17fec800e0b59242cb585e1316d064949f67b4012dca0700f260645a8159cf3e",
-      "size": 1493522779
+      "digest": "sha256:8b234f0238db023685a6082fa7e93ec35a1500499ca819ff98781919ec66d636",
+      "size": 1493519744
     }
   },
   "prairielearn/prairielearn": {
     "linux/amd64": {
-      "digest": "sha256:22824505db2ba25cdfde73532e62a39cd1e5075519e9659e79a933d9e6d4d238",
-      "size": 1523837754
+      "digest": "sha256:53843f41a72f936a54d7949a1085bdd724134a74ed25ee79edf51a23db7d712d",
+      "size": 1523842860
     },
     "linux/arm64": {
-      "digest": "sha256:0c21699cecdfc852dab4948956b7cc403c7a199ce807948f7fbdf63fd8dc5fce",
-      "size": 1493519944
+      "digest": "sha256:c0dd195bb88804062e5f025504ffb450b5eaf14dc17d40278a75be64c12298d7",
+      "size": 1493516910
     }
   },
   "prairielearn/workspace-desktop": {
