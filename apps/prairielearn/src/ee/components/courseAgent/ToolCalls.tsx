@@ -92,7 +92,7 @@ function category(call: ToolCall) {
 }
 
 /** What a step acts on: plain words, course files, or a tool's name. */
-type Subject = string | { files: string[] } | { tool: string };
+type Subject = string | { files: string[] } | { tool: string } | { command: string };
 
 /** A label built only from the call's own fields, so new tools need no copy of their own. */
 function describe(call: ToolCall): { verb: Verb; subject: Subject; meta?: string } {
@@ -115,7 +115,7 @@ function describe(call: ToolCall): { verb: Verb; subject: Subject; meta?: string
         case 'search':
           return { verb: 'search', subject: 'the course files' };
         default:
-          return { verb: 'run', subject: 'a command' };
+          return { verb: 'run', subject: { command: call.command } };
       }
     }
     case 'fileChange': {
@@ -143,6 +143,11 @@ const shortPath = (path: string) => path.split('/').slice(-2).join('/');
 function SubjectLabel({ subject }: { subject: Subject }) {
   if (typeof subject === 'string') return subject;
   if ('tool' in subject) return <Code>{subject.tool}</Code>;
+  if ('command' in subject) {
+    // A closed step has room for one line; the whole command is in its details.
+    const [first, ...rest] = unwrapShell(subject.command).trim().split('\n');
+    return <Code>{rest.length > 0 ? `${first} …` : first}</Code>;
+  }
   return subject.files.map((path, i) => (
     // A command may read the same file twice.
     // oxlint-disable-next-line react/no-array-index-key
@@ -236,25 +241,6 @@ function Fold({
 }
 
 /**
- * The agent starts each command with a comment saying, in the past tense, what it did, which is
- * what staff read in place of the finished command.
- */
-function commandNote(call: ToolCall) {
-  if (call.kind !== 'command') return null;
-  const [first] = unwrapShell(call.command)
-    // A script that could not be unwrapped still starts after the shell and its opening quote.
-    .replace(/^(?:\S*\/)?(?:ba|z)?sh -l?c ["']?/, '')
-    .split('\n');
-  const line = first.trim();
-  return (
-    /^#(?!!)\s*(.+)$/.exec(line)?.[1] ??
-    // A comment can't share a line with the command it describes, so the agent sometimes prints it.
-    /^(?:echo|printf\s+(['"])%s\\n\1)\s+(['"])#\s*(.+?)\2\s*(?:&&|;|$)/.exec(line)?.[3] ??
-    null
-  );
-}
-
-/**
  * A failed edit or tool call means something the agent meant to do did not happen, which its reply
  * may not mention. Commands are left out: one that finds nothing, such as a search, also exits with
  * an error.
@@ -275,18 +261,13 @@ function failureNote(call: ToolCall) {
   return call.kind === 'tool' && call.error ? null : 'This step failed.';
 }
 
-/**
- * A step's label. While the agent is still on a step it reads in the present tense, as built-in
- * labels do, and the agent's past-tense note replaces it once the agent has moved on.
- */
+/** A step's label, in the present tense while the agent is still on the step. */
 function stepLabel(call: ToolCall, inProgress: boolean) {
   const { verb, subject } = describe(call);
   return (
-    (!inProgress && commandNote(call)) || (
-      <>
-        {VERBS[verb][inProgress ? 0 : 1]} <SubjectLabel subject={subject} />
-      </>
-    )
+    <>
+      {VERBS[verb][inProgress ? 0 : 1]} <SubjectLabel subject={subject} />
+    </>
   );
 }
 
