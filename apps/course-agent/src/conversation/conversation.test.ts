@@ -22,6 +22,8 @@ const sdk = vi.hoisted(() => ({
   continuationCallback: () => Promise.resolve(),
 }));
 
+vi.mock('agents', () => ({ callable: () => (method: unknown) => method }));
+
 vi.mock('@cloudflare/ai-chat', () => ({
   AIChatAgent: class {
     messages: UIMessage[] = [];
@@ -642,6 +644,36 @@ it("keeps a review delivery's start time when it replaces a lost sandbox", async
   await conversation.deliverWaitingResult();
   await vi.waitFor(() => expect(conversation.state.status).toBe('starting'));
   expect(conversation.state.workingSince).toBe('2026-10-27T03:11:00.000Z');
+});
+
+it('adds a message to the running turn only while the agent works', async () => {
+  stubFetch({ usage: async () => decision() });
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  const steer = vi.spyOn(CodexAppServerClient.prototype, 'steer').mockResolvedValue();
+  const state = await runningConversation();
+  const { conversation } = state;
+  const message = {
+    id: crypto.randomUUID(),
+    text: 'Use SI units',
+    location: { path: '/pl/course/1/question/2/preview', page: 'question.preview' },
+  };
+  expect(await conversation.steer(message)).toBe(true);
+  expect(steer).toHaveBeenCalledWith(
+    {
+      tag: `steer:${message.id}`,
+      text: 'Use SI units',
+      page: expect.stringContaining('"question.preview"'),
+    },
+    { type: 'data-steer', id: `steer:${message.id}`, data: message },
+  );
+
+  // A review awaiting its result holds new input here as it does between turns.
+  await submitReview();
+  expect(conversation.state.reviewId).not.toBeNull();
+  expect(await conversation.steer({ id: crypto.randomUUID(), text: 'One more' })).toBe(false);
+  await state.finish();
+  expect(await conversation.steer({ id: crypto.randomUUID(), text: 'After' })).toBe(false);
+  expect(steer).toHaveBeenCalledOnce();
 });
 
 it('saves a review result while limited and delivers it once Resume clears the limit', async () => {
