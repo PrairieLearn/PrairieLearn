@@ -19,6 +19,7 @@ function runner({
       text: 'Not used in this test',
     }),
   },
+  refuseSteer = false,
 } = {}) {
   const commands: { id: number; method: string; params: unknown; result?: unknown }[] = [];
   const emit = (frame: unknown) =>
@@ -49,6 +50,13 @@ function runner({
       }
       if (frame.method === 'turn/start' && !loseAcceptance) {
         emit({ id: frame.id, result: { turn: { id: 'turn' } } });
+      }
+      if (frame.method === 'turn/steer') {
+        emit(
+          refuseSteer
+            ? { id: frame.id, error: { code: -32600, message: 'no active turn to steer' } }
+            : { id: frame.id, result: { turnId: 'turn' } },
+        );
       }
       if (frame.method === 'turn/interrupt') {
         emit({ id: frame.id, result: {} });
@@ -141,7 +149,6 @@ describe('course agent turns', () => {
         params: {
           threadId: 'thread',
           clientUserMessageId: 'review:1',
-          summary: 'auto',
           input: [{ type: 'text', text: 'The review finished.', text_elements: [] }],
         },
       },
@@ -194,6 +201,65 @@ describe('course agent turns', () => {
     });
     native.closeStream();
     disconnect();
+  });
+
+  it('shows a steered message once the agent reads it, not when Codex acknowledges it', async () => {
+    const start = async (refuseSteer: boolean) => {
+      const state = runner({ refuseSteer });
+      const stream = state.native.beginTurn('assistant');
+      await state.native.connect();
+      await state.native.thread({ ...thread, threadId: 'thread' });
+      await state.native.run({ tag: 'message:1', text: 'Edit my question' }, () => {});
+      const delivered = (clientId: string) =>
+        state.emit({
+          method: 'item/completed',
+          params: {
+            threadId: 'thread',
+            turnId: 'turn',
+            item: { id: clientId, type: 'userMessage', clientId },
+          },
+        });
+      const steerParts = async () => {
+        // The connection dispatches notifications on a later task.
+        await new Promise((resolve) => setTimeout(resolve));
+        state.native.closeStream();
+        const chunks: UIMessageChunk[] = [];
+        for await (const chunk of stream) chunks.push(chunk);
+        state.disconnect();
+        return chunks.filter((chunk) => chunk.type === 'data-steer');
+      };
+      return { ...state, delivered, steerParts };
+    };
+    const message = { tag: 'steer:1', text: 'Use SI units', page: 'On "algebra/add".' };
+    const marker: UIMessageChunk = {
+      type: 'data-steer',
+      id: 'steer:1',
+      data: { id: '1', text: 'Use SI units' },
+    };
+
+    const running = await start(false);
+    await running.native.steer(message, marker);
+    expect(running.commands.find((command) => command.method === 'turn/steer')?.params).toEqual({
+      threadId: 'thread',
+      expectedTurnId: 'turn',
+      clientUserMessageId: 'steer:1',
+      input: [{ type: 'text', text: 'Use SI units', text_elements: [] }],
+      additionalContext: { prairielearn_page: { kind: 'untrusted', value: 'On "algebra/add".' } },
+    });
+    // Acknowledged but never read, as when the turn stops first.
+    await running.native.steer(
+      { tag: 'steer:2', text: 'And add a figure' },
+      { ...marker, id: 'steer:2' },
+    );
+    running.delivered('message:1');
+    running.delivered('steer:1');
+    expect(await running.steerParts()).toEqual([marker]);
+
+    // Codex refuses a message once the turn has ended, and chat never shows it.
+    const ended = await start(true);
+    await expect(ended.native.steer(message, marker)).rejects.toThrow('no active turn to steer');
+    ended.delivered('steer:1');
+    expect(await ended.steerParts()).toEqual([]);
   });
 
   it('reuses the native session for follow-ups and stops processes only on explicit Stop', async () => {
@@ -313,7 +379,7 @@ describe('course agent turns', () => {
     ]);
   });
 
-  it("shows the plan and the end of a running command's output as parts replaced in place", async () => {
+  it('shows the plan as a part replaced in place and marks it ended with the turn', async () => {
     const { sandbox, native, emit } = runner();
     const accepted = Promise.withResolvers<undefined>();
     const turn = new SandboxTurn(
@@ -340,32 +406,6 @@ describe('course agent turns', () => {
       },
     });
     emit({
-      method: 'item/started',
-      params: {
-        ...ids,
-        item: {
-          type: 'commandExecution',
-          id: 'tests',
-          command: 'pytest',
-          commandActions: [{ type: 'unknown', command: 'pytest' }],
-          aggregatedOutput: null,
-          exitCode: null,
-          status: 'inProgress',
-        },
-      },
-    });
-    const output = (delta: string) =>
-      emit({
-        method: 'item/commandExecution/outputDelta',
-        params: { ...ids, itemId: 'tests', delta },
-      });
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    output('x'.repeat(1000));
-    output('\n3 passed');
-    // Output is shown at a fixed pace, so both deltas arrive as one update.
-    await vi.advanceTimersByTimeAsync(1000);
-    vi.useRealTimers();
-    emit({
       method: 'turn/completed',
       params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
     });
@@ -383,17 +423,6 @@ describe('course agent turns', () => {
     expect(chunks.filter((chunk) => chunk.type === 'data-plan')).toEqual([
       { type: 'data-plan', id: 'plan:turn', data: plan },
       { type: 'data-plan', id: 'plan:turn', data: { ...plan, ended: true } },
-    ]);
-    expect(chunks.filter((chunk) => chunk.type === 'data-tool')).toMatchObject([
-      { id: 'tool:tests', data: { status: 'running', output: null } },
-      {
-        id: 'tool:tests',
-        data: {
-          status: 'running',
-          output: { text: expect.stringMatching(/^x{591}\n3 passed$/), omitted: 409 },
-        },
-      },
-      { id: 'tool:tests', data: { status: 'interrupted', output: { omitted: 409 } } },
     ]);
   });
 
@@ -461,42 +490,6 @@ describe('course agent turns', () => {
     });
     expect(byId[13]).toMatchObject({ success: false });
     expect(courseData.getCourseData).toHaveBeenCalledTimes(2);
-  });
-
-  it('marks text that Codex labels as commentary, so the chat can tell an update from the reply', async () => {
-    const { sandbox, native, emit } = runner();
-    const accepted = Promise.withResolvers<undefined>();
-    const turn = new SandboxTurn(
-      sandbox,
-      native,
-      options(() => accepted.resolve(undefined)),
-    );
-    await accepted.promise;
-    const ids = { threadId: 'thread', turnId: 'turn' };
-    for (const [id, phase] of [
-      ['update', 'commentary'],
-      ['reply', 'final_answer'],
-    ]) {
-      const item = { type: 'agentMessage', id, text: '', phase };
-      emit({ method: 'item/started', params: { ...ids, item } });
-      emit({ method: 'item/agentMessage/delta', params: { ...ids, itemId: id, delta: 'Hi' } });
-      emit({ method: 'item/completed', params: { ...ids, item: { ...item, text: 'Hi' } } });
-    }
-    emit({
-      method: 'turn/completed',
-      params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
-    });
-    await turn.finished;
-    const chunks: UIMessageChunk[] = [];
-    for await (const chunk of turn.stream) chunks.push(chunk);
-    expect(chunks.filter((chunk) => chunk.type === 'text-start')).toEqual([
-      {
-        type: 'text-start',
-        id: 'text:update',
-        providerMetadata: { courseAgent: { update: true } },
-      },
-      { type: 'text-start', id: 'text:reply' },
-    ]);
   });
 
   it('shows input the agent requests as an input request part', async () => {

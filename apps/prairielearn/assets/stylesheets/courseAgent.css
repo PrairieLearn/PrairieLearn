@@ -239,6 +239,11 @@ textarea.course-agent-composer-input {
   --bs-btn-font-size: 0.875rem;
 }
 
+/* The line has no underline, so it darkens on hover to show that it opens. */
+.course-agent-fold:hover {
+  color: var(--bs-emphasis-color) !important;
+}
+
 /* The agent's steps sit in one bordered list, each divided from the next. */
 .course-agent-step + .course-agent-step {
   border-top: 1px solid var(--bs-border-color);
@@ -300,16 +305,6 @@ textarea.course-agent-composer-input {
 /* Digits of one width keep the elapsed time from shifting as it counts. */
 .course-agent-status-time {
   font-variant-numeric: tabular-nums;
-}
-
-/* Each line is cut off rather than wrapped, so the block keeps a steady height as output arrives. */
-.course-agent-live-output {
-  padding-left: 0.5rem;
-  overflow: hidden;
-  font-size: 0.75rem;
-  text-overflow: ellipsis;
-  white-space: pre;
-  border-left: 2px solid var(--bs-border-color);
 }
 
 /* One repeat of the gradient, so the loop has no seam. */
@@ -440,9 +435,19 @@ body:has(.course-agent-panel-animate) .app-main {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* Slowed rather than stopped, as Bootstrap does for spinners, so work in progress stays visible. */
+  /*
+   * The highlight can sweep for minutes. Without it, what is in progress still says so: steps read
+   * in the present tense, and the status line keeps its ticking time.
+   */
   .course-agent-shimmer {
-    animation-duration: 4s;
+    color: inherit;
+    background: none;
+    animation: none;
+  }
+
+  .course-agent-shimmer code {
+    color: var(--bs-body-color) !important;
+    background-color: var(--bs-tertiary-bg) !important;
   }
 
   .course-agent-panel-animate,
