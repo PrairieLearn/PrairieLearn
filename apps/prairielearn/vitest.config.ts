@@ -19,7 +19,8 @@ const isRunningOnDist = process.argv
   .slice(2)
   .some((arg) => arg.startsWith('dist/') || arg.includes('/dist/'));
 
-const dockerSmokeTests = ['src/tests/exampleCourseQuestions.test.ts'];
+// Include patterns are relative to test.dir.
+const dockerSmokeTests = ['tests/exampleCourseQuestions.test.ts'];
 
 export default defineConfig(({ mode }) => {
   // For CI, we want to run a subset of tests natively, and a subset of tests only in Docker.
@@ -52,7 +53,6 @@ export default defineConfig(({ mode }) => {
           : isRunningOnDist
             ? [join(import.meta.dirname, './dist/tests/vitest.testSetup.js')]
             : [join(import.meta.dirname, './src/tests/vitest.testSetup.ts')],
-        passWithNoTests: true,
         // With `isolate: false`, the first file on each worker pays for importing
         // the entire app in `helperServer.before()`. Under CI coverage and CPU
         // contention, that alone has exceeded 20s.
