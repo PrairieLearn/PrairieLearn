@@ -239,7 +239,12 @@ interface RecordData {
   title?: string | null;
   /** Pages the agent can open; absent in records saved before PrairieLearn sent a catalog. */
   pages?: PageCatalog;
+  /** When the current turn started; set by `setRecord`, absent in records saved before it. */
+  workingSince?: string | null;
 }
+
+/** The states of a turn under way, from starting the sandbox to the turn having stopped. */
+const WORKING_STATUSES = new Set(['starting', 'waiting_for_agent', 'stopping']);
 
 // Destruction is a private phase because the replacement checkpoint is committed
 // before container removal can be attempted.
@@ -280,6 +285,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   override initialState: ConversationState = {
     status: 'offline',
     deadlineAt: null,
+    workingSince: null,
     sandboxLost: false,
     reviewId: null,
     reviewAutoApproving: false,
@@ -366,6 +372,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         !!this.record.review && this.record.review.id === this.autoApprovingReviewId,
       reviewWaitsForMessage: !!this.record.review?.result && this.record.review.waitsForResume,
       title: this.record.title ?? null,
+      workingSince: this.record.workingSince ?? null,
     };
     // The usage limit is shown once the sandbox is at rest; in-flight states still show progress.
     const retryAt = this.metering.limitedUntil;
@@ -383,7 +390,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * Save a complete private record before publishing its public projection. Saving a record that
    * is idle with a result to deliver schedules the delivery, so no release point has to.
    */
-  private setRecord(next: ConversationRecord) {
+  private setRecord(record: ConversationRecord) {
+    // A turn keeps the time it started through each of its states; the next turn gets its own.
+    const working = WORKING_STATUSES.has(record.lifecycle.status);
+    const next = {
+      ...record,
+      workingSince: working
+        ? (this._record?.workingSince ?? record.workingSince ?? new Date().toISOString())
+        : null,
+    };
     this.ctx.storage.kv.put('conversation', next);
     this._record = next;
     this.setState(this.publicState);
@@ -1007,6 +1022,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     if (!continuation && !message) throw new Error('Expected a new user message');
     const abandoned = lost && this.record.sandboxId === checkedSandboxId;
+    // A delivery has already claimed the conversation, so its turn started before the loss.
+    const workingSince = this.record.workingSince ?? null;
     if (abandoned) this.abandonLostSandbox();
     if (message && earlier.length === 0 && !this.record.title) {
       this.startTitle(sent[0]);
@@ -1061,6 +1078,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       sandboxLost: abandoned || (continuation && this.record.sandboxLost),
       sandboxId: startup ? crypto.randomUUID() : this.record.sandboxId,
       lifecycle: { status: startup ? 'starting' : 'waiting_for_agent' },
+      workingSince,
       threadMayBeBehind: startup || this.record.threadMayBeBehind,
       // Prompts are never resubmitted, even if this turn fails before Codex accepts it.
       submittedMessageId: message?.id ?? this.record.submittedMessageId ?? null,
