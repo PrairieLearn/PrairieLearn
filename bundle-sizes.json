@@ -65,19 +65,19 @@
     "brotli": 532
   },
   "scripts/instructorAssessmentQuestionsClient.ts": {
-    "raw": 52978,
-    "gzip": 18592,
-    "brotli": 16420
+    "raw": 60642,
+    "gzip": 22663,
+    "brotli": 19135
   },
   "scripts/instructorAssessmentStatisticsClient.ts": {
-    "raw": 62912,
-    "gzip": 21225,
-    "brotli": 18721
+    "raw": 70577,
+    "gzip": 25397,
+    "brotli": 21427
   },
   "scripts/instructorAssessmentsClient.ts": {
-    "raw": 64643,
-    "gzip": 22972,
-    "brotli": 20220
+    "raw": 72317,
+    "gzip": 26865,
+    "brotli": 23034
   },
   "scripts/instructorCourseAdminSettingsClient.ts": {
     "raw": 1472,
@@ -90,9 +90,9 @@
     "brotli": 2188
   },
   "scripts/instructorFileEditorHtmlMustacheLinterClient.ts": {
-    "raw": 393880,
-    "gzip": 113623,
-    "brotli": 98487
+    "raw": 396067,
+    "gzip": 113746,
+    "brotli": 98625
   },
   "scripts/instructorGradingJobClient.ts": {
     "raw": 772,
@@ -100,9 +100,9 @@
     "brotli": 369
   },
   "scripts/instructorQuestionStatisticsClient.ts": {
-    "raw": 52979,
-    "gzip": 18594,
-    "brotli": 16439
+    "raw": 60643,
+    "gzip": 22672,
+    "brotli": 19156
   },
   "scripts/instructorRequestCourseClient.ts": {
     "raw": 5581,
@@ -160,9 +160,9 @@
     "brotli": 1736
   },
   "stylesheets/courseAgent.css": {
-    "raw": 31097,
-    "gzip": 5832,
-    "brotli": 4728
+    "raw": 31096,
+    "gzip": 5830,
+    "brotli": 4719
   },
   "stylesheets/instructorAiGenerateDraftEditor.css": {
     "raw": 2504,
@@ -224,20 +224,30 @@
     "gzip": 345,
     "brotli": 256
   },
+  "../src/ee/components/courseAgent/ChatCodeViews.tsx": {
+    "raw": 478418,
+    "gzip": 137593,
+    "brotli": 110156
+  },
   "../src/ee/components/courseAgent/ReviewDiff.tsx": {
-    "raw": 548188,
-    "gzip": 162973,
-    "brotli": 135326
+    "raw": 591874,
+    "gzip": 179739,
+    "brotli": 147783
   },
   "../src/ee/components/courseAgent/CourseAgentChat.tsx": {
-    "raw": 2550740,
-    "gzip": 731601,
-    "brotli": 626883
+    "raw": 2599273,
+    "gzip": 749186,
+    "brotli": 642363
   },
-  "../../../node_modules/.pnpm/@zip.js+zip.js@2.18.2/node_modules/@zip.js/zip.js/lib/core/zip-reader.js": {
-    "raw": 64596,
-    "gzip": 24211,
-    "brotli": 21171
+  "../../../node_modules/.pnpm/@zip.js+zip.js@2.25.0/node_modules/@zip.js/zip.js/lib/core/zip-reader.js": {
+    "raw": 67342,
+    "gzip": 25057,
+    "brotli": 21855
+  },
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/wit.mjs": {
+    "raw": 22471,
+    "gzip": 3501,
+    "brotli": 3104
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/wolfram.mjs": {
     "raw": 263399,
@@ -251,8 +261,8 @@
   },
   "../../../node_modules/.pnpm/shiki@4.6.0/node_modules/shiki/dist/langs.mjs": {
     "raw": 20278,
-    "gzip": 6200,
-    "brotli": 5240
+    "gzip": 6201,
+    "brotli": 5243
   },
   "../../../node_modules/.pnpm/shiki@4.6.0/node_modules/shiki/dist/engine-oniguruma.mjs": {
     "raw": 7774,
@@ -269,15 +279,15 @@
     "gzip": 21361,
     "brotli": 19384
   },
-  "../../../node_modules/.pnpm/@pierre+diffs@1.6.4_@shikijs+themes@4.6.0_react-dom@19.3.0_react@19.3.0__react@19.3.0/node_modules/@pierre/diffs/dist/highlighter/backends/shiki.js": {
-    "raw": 157362,
-    "gzip": 52987,
-    "brotli": 47496
+  "../../../node_modules/.pnpm/@pierre+diffs@1.7.2_@shikijs+themes@4.6.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@pierre/diffs/dist/highlighter/backends/shiki.js": {
+    "raw": 159303,
+    "gzip": 53859,
+    "brotli": 48248
   },
-  "../src/ee/components/courseAgent/ChatCodeViews.tsx": {
-    "raw": 434977,
-    "gzip": 120946,
-    "brotli": 97773
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/vue.mjs": {
+    "raw": 496798,
+    "gzip": 61722,
+    "brotli": 49448
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/vue-html.mjs": {
     "raw": 184343,
@@ -314,10 +324,10 @@
     "gzip": 5371,
     "brotli": 4493
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/wit.mjs": {
-    "raw": 22471,
-    "gzip": 3501,
-    "brotli": 3104
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/twig.mjs": {
+    "raw": 2126800,
+    "gzip": 239338,
+    "brotli": 171833
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/typespec.mjs": {
     "raw": 28006,
@@ -331,8 +341,8 @@
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/typst.mjs": {
     "raw": 3277332,
-    "gzip": 409608,
-    "brotli": 318110
+    "gzip": 409596,
+    "brotli": 318062
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/v.mjs": {
     "raw": 14332,
@@ -354,10 +364,10 @@
     "gzip": 7340,
     "brotli": 6492
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/vue.mjs": {
-    "raw": 496798,
-    "gzip": 61721,
-    "brotli": 49450
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/talonscript.mjs": {
+    "raw": 7769,
+    "gzip": 2106,
+    "brotli": 1845
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/tasl.mjs": {
     "raw": 4293,
@@ -386,7 +396,7 @@
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/ts-tags.mjs": {
     "raw": 616899,
-    "gzip": 84489,
+    "gzip": 84488,
     "brotli": 69008
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/tsv.mjs": {
@@ -394,10 +404,10 @@
     "gzip": 956,
     "brotli": 795
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/twig.mjs": {
-    "raw": 2126800,
-    "gzip": 239346,
-    "brotli": 171868
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/ssh-config.mjs": {
+    "raw": 4628,
+    "gzip": 2210,
+    "brotli": 1977
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/stata.mjs": {
     "raw": 81709,
@@ -434,10 +444,10 @@
     "gzip": 3152,
     "brotli": 2767
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/talonscript.mjs": {
-    "raw": 7769,
-    "gzip": 2106,
-    "brotli": 1845
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/shellsession.mjs": {
+    "raw": 43243,
+    "gzip": 7157,
+    "brotli": 6270
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/smalltalk.mjs": {
     "raw": 15136,
@@ -474,10 +484,10 @@
     "gzip": 2137,
     "brotli": 1869
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/ssh-config.mjs": {
-    "raw": 4628,
-    "gzip": 2210,
-    "brotli": 1977
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/riscv.mjs": {
+    "raw": 7920,
+    "gzip": 2590,
+    "brotli": 2351
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/ron.mjs": {
     "raw": 4918,
@@ -491,8 +501,8 @@
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/rst.mjs": {
     "raw": 1979334,
-    "gzip": 207513,
-    "brotli": 144163
+    "gzip": 207509,
+    "brotli": 144150
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/sas.mjs": {
     "raw": 33784,
@@ -514,10 +524,10 @@
     "gzip": 4903,
     "brotli": 4294
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/shellsession.mjs": {
-    "raw": 43243,
-    "gzip": 7157,
-    "brotli": 6270
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/qml.mjs": {
+    "raw": 181202,
+    "gzip": 18534,
+    "brotli": 13692
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/qmldir.mjs": {
     "raw": 2009,
@@ -554,10 +564,10 @@
     "gzip": 1699,
     "brotli": 1480
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/riscv.mjs": {
-    "raw": 7920,
-    "gzip": 2590,
-    "brotli": 2351
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/powerquery.mjs": {
+    "raw": 6914,
+    "gzip": 2128,
+    "brotli": 1867
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/powershell.mjs": {
     "raw": 21340,
@@ -594,10 +604,10 @@
     "gzip": 3844,
     "brotli": 3407
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/qml.mjs": {
-    "raw": 181202,
-    "gzip": 18534,
-    "brotli": 13692
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/zig.mjs": {
+    "raw": 6438,
+    "gzip": 2269,
+    "brotli": 1996
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/xsl.mjs": {
     "raw": 35183,
@@ -606,8 +616,8 @@
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/org.mjs": {
     "raw": 2957759,
-    "gzip": 362896,
-    "brotli": 278453
+    "gzip": 362891,
+    "brotli": 278454
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/pascal.mjs": {
     "raw": 5157,
@@ -634,10 +644,10 @@
     "gzip": 1738,
     "brotli": 1538
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/powerquery.mjs": {
-    "raw": 6914,
-    "gzip": 2128,
-    "brotli": 1867
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/ocaml.mjs": {
+    "raw": 63549,
+    "gzip": 5734,
+    "brotli": 4957
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/odin.mjs": {
     "raw": 17518,
@@ -651,8 +661,8 @@
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/php.mjs": {
     "raw": 459614,
-    "gzip": 84073,
-    "brotli": 71479
+    "gzip": 84071,
+    "brotli": 71488
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/vb.mjs": {
     "raw": 7167,
@@ -674,10 +684,10 @@
     "gzip": 4654,
     "brotli": 4072
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/zig.mjs": {
-    "raw": 6438,
-    "gzip": 2269,
-    "brotli": 1996
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/nextflow.mjs": {
+    "raw": 16077,
+    "gzip": 3971,
+    "brotli": 3529
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/nginx.mjs": {
     "raw": 124118,
@@ -686,8 +696,8 @@
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/nim.mjs": {
     "raw": 477604,
-    "gzip": 67820,
-    "brotli": 56593
+    "gzip": 67823,
+    "brotli": 56591
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/nix.mjs": {
     "raw": 16519,
@@ -714,10 +724,10 @@
     "gzip": 31240,
     "brotli": 24277
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/ocaml.mjs": {
-    "raw": 63549,
-    "gzip": 5734,
-    "brotli": 4957
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/mdx.mjs": {
+    "raw": 137118,
+    "gzip": 23964,
+    "brotli": 21598
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/mermaid.mjs": {
     "raw": 55822,
@@ -754,10 +764,10 @@
     "gzip": 2890,
     "brotli": 2539
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/nextflow.mjs": {
-    "raw": 16077,
-    "gzip": 3971,
-    "brotli": 3529
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/llvm.mjs": {
+    "raw": 6045,
+    "gzip": 2622,
+    "brotli": 2334
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/log.mjs": {
     "raw": 3950,
@@ -794,10 +804,10 @@
     "gzip": 56580,
     "brotli": 47544
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/mdx.mjs": {
-    "raw": 137118,
-    "gzip": 23964,
-    "brotli": 21598
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/kdl.mjs": {
+    "raw": 4633,
+    "gzip": 1656,
+    "brotli": 1453
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/kotlin.mjs": {
     "raw": 9792,
@@ -834,10 +844,10 @@
     "gzip": 45278,
     "brotli": 37608
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/llvm.mjs": {
-    "raw": 6045,
-    "gzip": 2622,
-    "brotli": 2334
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/jsonc.mjs": {
+    "raw": 4209,
+    "gzip": 1509,
+    "brotli": 1287
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/jsonl.mjs": {
     "raw": 4017,
@@ -867,17 +877,17 @@
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/perl.mjs": {
     "raw": 386754,
     "gzip": 59188,
-    "brotli": 50015
+    "brotli": 50016
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/just.mjs": {
     "raw": 2012315,
-    "gzip": 208682,
-    "brotli": 145236
+    "gzip": 208677,
+    "brotli": 145223
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/kdl.mjs": {
-    "raw": 4633,
-    "gzip": 1656,
-    "brotli": 1453
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/hurl.mjs": {
+    "raw": 765937,
+    "gzip": 76050,
+    "brotli": 56391
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/hxml.mjs": {
     "raw": 38893,
@@ -914,10 +924,10 @@
     "gzip": 1447,
     "brotli": 1240
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/jsonc.mjs": {
-    "raw": 4209,
-    "gzip": 1509,
-    "brotli": 1287
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/hack.mjs": {
+    "raw": 391866,
+    "gzip": 75186,
+    "brotli": 63977
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/handlebars.mjs": {
     "raw": 310205,
@@ -951,13 +961,13 @@
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/http.mjs": {
     "raw": 810022,
-    "gzip": 82551,
-    "brotli": 62134
+    "gzip": 82550,
+    "brotli": 62126
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/hurl.mjs": {
-    "raw": 765937,
-    "gzip": 76054,
-    "brotli": 56394
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/git-rebase.mjs": {
+    "raw": 43629,
+    "gzip": 7298,
+    "brotli": 6387
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/gleam.mjs": {
     "raw": 3583,
@@ -994,10 +1004,10 @@
     "gzip": 4317,
     "brotli": 3783
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/hack.mjs": {
-    "raw": 391866,
-    "gzip": 75186,
-    "brotli": 63977
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/fortran-fixed-form.mjs": {
+    "raw": 91681,
+    "gzip": 12596,
+    "brotli": 10514
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/fsharp.mjs": {
     "raw": 85806,
@@ -1034,15 +1044,15 @@
     "gzip": 1985,
     "brotli": 1683
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/git-rebase.mjs": {
-    "raw": 43629,
-    "gzip": 7298,
-    "brotli": 6387
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/ruby.mjs": {
+    "raw": 1888437,
+    "gzip": 192316,
+    "brotli": 131303
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/erb.mjs": {
     "raw": 1890495,
-    "gzip": 192871,
-    "brotli": 131783
+    "gzip": 192865,
+    "brotli": 131770
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/markdown.mjs": {
     "raw": 60438,
@@ -1074,10 +1084,10 @@
     "gzip": 11993,
     "brotli": 9977
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/fortran-fixed-form.mjs": {
-    "raw": 91681,
-    "gzip": 12596,
-    "brotli": 10514
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/elixir.mjs": {
+    "raw": 303410,
+    "gzip": 44212,
+    "brotli": 36747
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/elm.mjs": {
     "raw": 87803,
@@ -1101,8 +1111,8 @@
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/graphql.mjs": {
     "raw": 728600,
-    "gzip": 69086,
-    "brotli": 50296
+    "gzip": 69084,
+    "brotli": 50286
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/lua.mjs": {
     "raw": 88818,
@@ -1114,10 +1124,10 @@
     "gzip": 2983,
     "brotli": 2600
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/ruby.mjs": {
-    "raw": 1888437,
-    "gzip": 192319,
-    "brotli": 131318
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/dart.mjs": {
+    "raw": 9714,
+    "gzip": 2717,
+    "brotli": 2376
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/dax.mjs": {
     "raw": 6369,
@@ -1154,10 +1164,10 @@
     "gzip": 58563,
     "brotli": 46691
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/elixir.mjs": {
-    "raw": 303410,
-    "gzip": 44212,
-    "brotli": 36747
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/cpp.mjs": {
+    "raw": 870506,
+    "gzip": 67368,
+    "brotli": 31303
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/shellscript.mjs": {
     "raw": 42585,
@@ -1194,10 +1204,10 @@
     "gzip": 9079,
     "brotli": 7888
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/dart.mjs": {
-    "raw": 9714,
-    "gzip": 2717,
-    "brotli": 2376
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/cobol.mjs": {
+    "raw": 353350,
+    "gzip": 56461,
+    "brotli": 47763
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/codeowners.mjs": {
     "raw": 1558,
@@ -1234,10 +1244,10 @@
     "gzip": 12672,
     "brotli": 10507
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/cpp.mjs": {
-    "raw": 870506,
-    "gzip": 67368,
-    "brotli": 31303
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/c3.mjs": {
+    "raw": 27389,
+    "gzip": 4596,
+    "brotli": 4055
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/cadence.mjs": {
     "raw": 24677,
@@ -1274,10 +1284,10 @@
     "gzip": 4086,
     "brotli": 3466
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/cobol.mjs": {
-    "raw": 353350,
-    "gzip": 56462,
-    "brotli": 47765
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/bicep.mjs": {
+    "raw": 6388,
+    "gzip": 1766,
+    "brotli": 1533
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/bird2.mjs": {
     "raw": 39687,
@@ -1296,8 +1306,8 @@
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/blade.mjs": {
     "raw": 452353,
-    "gzip": 83857,
-    "brotli": 71525
+    "gzip": 83856,
+    "brotli": 71515
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/sdbl.mjs": {
     "raw": 9301,
@@ -1314,15 +1324,15 @@
     "gzip": 11217,
     "brotli": 9234
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/c3.mjs": {
-    "raw": 27389,
-    "gzip": 4596,
-    "brotli": 4055
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/tsx.mjs": {
+    "raw": 176634,
+    "gzip": 17222,
+    "brotli": 12545
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/astro.mjs": {
     "raw": 619291,
-    "gzip": 72543,
-    "brotli": 56453
+    "gzip": 72545,
+    "brotli": 56470
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/awk.mjs": {
     "raw": 6465,
@@ -1354,15 +1364,15 @@
     "gzip": 1551,
     "brotli": 1334
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/bicep.mjs": {
-    "raw": 6388,
-    "gzip": 1766,
-    "brotli": 1533
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/json.mjs": {
+    "raw": 3923,
+    "gzip": 1491,
+    "brotli": 1261
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/apl.mjs": {
     "raw": 348846,
-    "gzip": 51862,
-    "brotli": 43375
+    "gzip": 51860,
+    "brotli": 43360
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/applescript.mjs": {
     "raw": 30634,
@@ -1394,10 +1404,10 @@
     "gzip": 2633,
     "brotli": 2332
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/tsx.mjs": {
-    "raw": 176634,
-    "gzip": 17222,
-    "brotli": 12545
+  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/html.mjs": {
+    "raw": 287077,
+    "gzip": 41404,
+    "brotli": 34251
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/angular-html.mjs": {
     "raw": 311358,
@@ -1411,7 +1421,7 @@
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/angular-ts.mjs": {
     "raw": 522279,
-    "gzip": 66165,
+    "gzip": 66167,
     "brotli": 53392
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/apache.mjs": {
@@ -1434,10 +1444,10 @@
     "gzip": 6232,
     "brotli": 5503
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/json.mjs": {
-    "raw": 3923,
-    "gzip": 1491,
-    "brotli": 1261
+  "../../../node_modules/.pnpm/@pierre+diffs@1.7.2_@shikijs+themes@4.6.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@pierre/diffs/dist/highlighter/backends/highlights.js": {
+    "raw": 640739,
+    "gzip": 275870,
+    "brotli": 229366
   },
   "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/abap.mjs": {
     "raw": 16857,
@@ -1474,11 +1484,6 @@
     "gzip": 13150,
     "brotli": 11691
   },
-  "../../../node_modules/.pnpm/@shikijs+langs@4.6.0/node_modules/@shikijs/langs/dist/html.mjs": {
-    "raw": 287077,
-    "gzip": 41404,
-    "brotli": 34251
-  },
   "../../../node_modules/.pnpm/@shikijs+themes@4.6.0/node_modules/@shikijs/themes/dist/synthwave-84.mjs": {
     "raw": 15049,
     "gzip": 3478,
@@ -1509,15 +1514,15 @@
     "gzip": 3646,
     "brotli": 3153
   },
-  "../../../node_modules/.pnpm/@pierre+theming@1.0.2_@pierre+theme@2.0.0_@shikijs+themes@4.6.0_react-dom@19.3.0_react@19.3.0__react@19.3.0_shiki@4.6.0/node_modules/@pierre/theming/dist/themes.js": {
+  "../../../node_modules/.pnpm/@pierre+theming@1.0.2_@pierre+theme@2.1.0_@shikijs+themes@4.6.0_react-dom@19.3.1_react@19.3.1__react@19.3.1_shiki@4.6.0/node_modules/@pierre/theming/dist/themes.js": {
     "raw": 9887,
-    "gzip": 3493,
-    "brotli": 3031
+    "gzip": 3495,
+    "brotli": 3027
   },
-  "../../../node_modules/.pnpm/@pierre+diffs@1.6.4_@shikijs+themes@4.6.0_react-dom@19.3.0_react@19.3.0__react@19.3.0/node_modules/@pierre/diffs/dist/highlighter/backends/highlights.js": {
-    "raw": 539145,
-    "gzip": 222725,
-    "brotli": 184844
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/emitter.wasm.mjs": {
+    "raw": 9754,
+    "gzip": 5265,
+    "brotli": 4933
   },
   "../../../node_modules/.pnpm/@shikijs+themes@4.6.0/node_modules/@shikijs/themes/dist/rose-pine.mjs": {
     "raw": 22753,
@@ -1799,30 +1804,30 @@
     "gzip": 4614,
     "brotli": 3988
   },
-  "../../../node_modules/.pnpm/@pierre+theme@2.0.0/node_modules/@pierre/theme/dist/pierre-light.mjs": {
-    "raw": 31565,
-    "gzip": 5366,
-    "brotli": 4662
+  "../../../node_modules/.pnpm/@pierre+theme@2.1.0/node_modules/@pierre/theme/dist/pierre-light.mjs": {
+    "raw": 31739,
+    "gzip": 5397,
+    "brotli": 4687
   },
-  "../../../node_modules/.pnpm/@pierre+theme@2.0.0/node_modules/@pierre/theme/dist/pierre-light-soft.mjs": {
-    "raw": 31580,
-    "gzip": 5374,
-    "brotli": 4671
+  "../../../node_modules/.pnpm/@pierre+theme@2.1.0/node_modules/@pierre/theme/dist/pierre-light-soft.mjs": {
+    "raw": 31754,
+    "gzip": 5411,
+    "brotli": 4698
   },
-  "../../../node_modules/.pnpm/@pierre+theme@2.0.0/node_modules/@pierre/theme/dist/pierre-light-vibrant.mjs": {
-    "raw": 45785,
-    "gzip": 5932,
-    "brotli": 5040
+  "../../../node_modules/.pnpm/@pierre+theme@2.1.0/node_modules/@pierre/theme/dist/pierre-light-vibrant.mjs": {
+    "raw": 46107,
+    "gzip": 5980,
+    "brotli": 5071
   },
-  "../../../node_modules/.pnpm/@pierre+theme@2.0.0/node_modules/@pierre/theme/dist/pierre-light-protanopia-deuteranopia.mjs": {
-    "raw": 31639,
-    "gzip": 5346,
-    "brotli": 4654
+  "../../../node_modules/.pnpm/@pierre+theme@2.1.0/node_modules/@pierre/theme/dist/pierre-light-protanopia-deuteranopia.mjs": {
+    "raw": 31813,
+    "gzip": 5380,
+    "brotli": 4680
   },
-  "../../../node_modules/.pnpm/@pierre+theme@2.0.0/node_modules/@pierre/theme/dist/pierre-light-tritanopia.mjs": {
-    "raw": 31598,
-    "gzip": 5320,
-    "brotli": 4644
+  "../../../node_modules/.pnpm/@pierre+theme@2.1.0/node_modules/@pierre/theme/dist/pierre-light-tritanopia.mjs": {
+    "raw": 31772,
+    "gzip": 5352,
+    "brotli": 4667
   },
   "../../../node_modules/.pnpm/@shikijs+themes@4.6.0/node_modules/@shikijs/themes/dist/andromeeda.mjs": {
     "raw": 10026,
@@ -1839,684 +1844,684 @@
     "gzip": 4557,
     "brotli": 3935
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/vitesse-light.js": {
-    "raw": 6040,
-    "gzip": 1890,
-    "brotli": 1628
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/vitesse-light.js": {
+    "raw": 6059,
+    "gzip": 1892,
+    "brotli": 1639
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/loader.js": {
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/loader.js": {
     "raw": 5562,
-    "gzip": 1938,
-    "brotli": 1704
+    "gzip": 1936,
+    "brotli": 1705
   },
   "../../../node_modules/.pnpm/shiki@4.6.0/node_modules/shiki/dist/core.mjs": {
     "raw": 118265,
     "gzip": 38082,
     "brotli": 33988
   },
-  "../../../node_modules/.pnpm/@pierre+theme@2.0.0/node_modules/@pierre/theme/dist/pierre-dark.mjs": {
-    "raw": 31561,
-    "gzip": 5377,
-    "brotli": 4677
+  "../../../node_modules/.pnpm/@pierre+theme@2.1.0/node_modules/@pierre/theme/dist/pierre-dark.mjs": {
+    "raw": 31735,
+    "gzip": 5406,
+    "brotli": 4691
   },
-  "../../../node_modules/.pnpm/@pierre+theme@2.0.0/node_modules/@pierre/theme/dist/pierre-dark-soft.mjs": {
-    "raw": 31576,
-    "gzip": 5407,
-    "brotli": 4685
+  "../../../node_modules/.pnpm/@pierre+theme@2.1.0/node_modules/@pierre/theme/dist/pierre-dark-soft.mjs": {
+    "raw": 31750,
+    "gzip": 5439,
+    "brotli": 4712
   },
-  "../../../node_modules/.pnpm/@pierre+theme@2.0.0/node_modules/@pierre/theme/dist/pierre-dark-vibrant.mjs": {
-    "raw": 45781,
-    "gzip": 5950,
-    "brotli": 5068
+  "../../../node_modules/.pnpm/@pierre+theme@2.1.0/node_modules/@pierre/theme/dist/pierre-dark-vibrant.mjs": {
+    "raw": 46103,
+    "gzip": 6003,
+    "brotli": 5089
   },
-  "../../../node_modules/.pnpm/@pierre+theme@2.0.0/node_modules/@pierre/theme/dist/pierre-dark-protanopia-deuteranopia.mjs": {
-    "raw": 31635,
-    "gzip": 5398,
-    "brotli": 4682
+  "../../../node_modules/.pnpm/@pierre+theme@2.1.0/node_modules/@pierre/theme/dist/pierre-dark-protanopia-deuteranopia.mjs": {
+    "raw": 31809,
+    "gzip": 5421,
+    "brotli": 4706
   },
-  "../../../node_modules/.pnpm/@pierre+theme@2.0.0/node_modules/@pierre/theme/dist/pierre-dark-tritanopia.mjs": {
-    "raw": 31594,
-    "gzip": 5313,
-    "brotli": 4623
+  "../../../node_modules/.pnpm/@pierre+theme@2.1.0/node_modules/@pierre/theme/dist/pierre-dark-tritanopia.mjs": {
+    "raw": 31768,
+    "gzip": 5342,
+    "brotli": 4655
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/snazzy-light.js": {
-    "raw": 3390,
-    "gzip": 1440,
-    "brotli": 1237
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/snazzy-light.js": {
+    "raw": 3408,
+    "gzip": 1445,
+    "brotli": 1241
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/solarized-dark.js": {
-    "raw": 4734,
-    "gzip": 1743,
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/solarized-dark.js": {
+    "raw": 4754,
+    "gzip": 1749,
     "brotli": 1488
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/solarized-light.js": {
-    "raw": 4737,
-    "gzip": 1722,
-    "brotli": 1460
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/solarized-light.js": {
+    "raw": 4758,
+    "gzip": 1728,
+    "brotli": 1470
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/synthwave-84.js": {
-    "raw": 11803,
-    "gzip": 2774,
-    "brotli": 2374
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/synthwave-84.js": {
+    "raw": 11821,
+    "gzip": 2780,
+    "brotli": 2381
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/tokyo-night.js": {
-    "raw": 5440,
-    "gzip": 1858,
-    "brotli": 1588
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/tokyo-night.js": {
+    "raw": 5457,
+    "gzip": 1863,
+    "brotli": 1591
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/vesper.js": {
-    "raw": 3475,
-    "gzip": 1424,
-    "brotli": 1235
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/vesper.js": {
+    "raw": 3487,
+    "gzip": 1432,
+    "brotli": 1239
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/vitesse-black.js": {
-    "raw": 6095,
-    "gzip": 1899,
-    "brotli": 1631
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/vitesse-black.js": {
+    "raw": 6114,
+    "gzip": 1904,
+    "brotli": 1635
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/vitesse-dark.js": {
-    "raw": 6093,
-    "gzip": 1898,
-    "brotli": 1631
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/vitesse-dark.js": {
+    "raw": 6111,
+    "gzip": 1901,
+    "brotli": 1635
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/plastic.js": {
-    "raw": 4024,
-    "gzip": 1511,
-    "brotli": 1275
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/plastic.js": {
+    "raw": 4037,
+    "gzip": 1516,
+    "brotli": 1278
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/poimandres.js": {
-    "raw": 3712,
-    "gzip": 1463,
-    "brotli": 1263
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/poimandres.js": {
+    "raw": 3728,
+    "gzip": 1471,
+    "brotli": 1277
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/red.js": {
-    "raw": 4577,
-    "gzip": 1725,
-    "brotli": 1464
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/red.js": {
+    "raw": 4586,
+    "gzip": 1730,
+    "brotli": 1471
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/rose-pine.js": {
-    "raw": 3799,
-    "gzip": 1467,
-    "brotli": 1268
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/rose-pine.js": {
+    "raw": 3814,
+    "gzip": 1473,
+    "brotli": 1273
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/rose-pine-dawn.js": {
-    "raw": 3810,
-    "gzip": 1467,
-    "brotli": 1272
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/rose-pine-dawn.js": {
+    "raw": 3830,
+    "gzip": 1473,
+    "brotli": 1276
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/rose-pine-moon.js": {
-    "raw": 3809,
-    "gzip": 1469,
-    "brotli": 1269
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/rose-pine-moon.js": {
+    "raw": 3829,
+    "gzip": 1476,
+    "brotli": 1276
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/slack-dark.js": {
-    "raw": 3203,
-    "gzip": 1399,
-    "brotli": 1210
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/slack-ochin.js": {
-    "raw": 3359,
-    "gzip": 1423,
-    "brotli": 1221
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/pierre-dark-soft.js": {
-    "raw": 5618,
-    "gzip": 1895,
-    "brotli": 1624
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/pierre-dark-tritanopia.js": {
-    "raw": 5630,
-    "gzip": 1869,
-    "brotli": 1612
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/pierre-dark-vibrant.js": {
-    "raw": 10600,
-    "gzip": 2268,
-    "brotli": 1844
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/pierre-light.js": {
-    "raw": 5611,
-    "gzip": 1871,
-    "brotli": 1598
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/pierre-light-protanopia-deuteranopia.js": {
-    "raw": 5661,
-    "gzip": 1890,
-    "brotli": 1628
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/pierre-light-soft.js": {
-    "raw": 5621,
-    "gzip": 1873,
-    "brotli": 1611
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/pierre-light-tritanopia.js": {
-    "raw": 5633,
-    "gzip": 1865,
-    "brotli": 1610
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/pierre-light-vibrant.js": {
-    "raw": 10603,
-    "gzip": 2249,
-    "brotli": 1840
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/monokai.js": {
-    "raw": 4588,
-    "gzip": 1681,
-    "brotli": 1450
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/night-owl.js": {
-    "raw": 4405,
-    "gzip": 1668,
-    "brotli": 1430
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/night-owl-light.js": {
-    "raw": 4397,
-    "gzip": 1601,
-    "brotli": 1364
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/nord.js": {
-    "raw": 3758,
-    "gzip": 1501,
-    "brotli": 1298
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/one-dark-pro.js": {
-    "raw": 3764,
-    "gzip": 1583,
-    "brotli": 1350
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/one-light.js": {
-    "raw": 4274,
-    "gzip": 1601,
-    "brotli": 1358
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/pierre-dark.js": {
-    "raw": 5608,
-    "gzip": 1878,
-    "brotli": 1613
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/pierre-dark-protanopia-deuteranopia.js": {
-    "raw": 5658,
-    "gzip": 1905,
-    "brotli": 1640
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/light-plus.js": {
-    "raw": 4605,
-    "gzip": 1714,
-    "brotli": 1462
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/material-theme.js": {
-    "raw": 3449,
-    "gzip": 1412,
-    "brotli": 1190
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/material-theme-darker.js": {
-    "raw": 3463,
-    "gzip": 1417,
-    "brotli": 1201
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/material-theme-lighter.js": {
-    "raw": 3466,
-    "gzip": 1412,
-    "brotli": 1201
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/material-theme-ocean.js": {
-    "raw": 3461,
-    "gzip": 1424,
-    "brotli": 1206
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/material-theme-palenight.js": {
-    "raw": 3469,
-    "gzip": 1426,
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/slack-dark.js": {
+    "raw": 3219,
+    "gzip": 1404,
     "brotli": 1216
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/min-dark.js": {
-    "raw": 3457,
-    "gzip": 1396,
-    "brotli": 1193
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/slack-ochin.js": {
+    "raw": 3376,
+    "gzip": 1427,
+    "brotli": 1233
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/min-light.js": {
-    "raw": 3401,
-    "gzip": 1384,
-    "brotli": 1179
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/pierre-dark-soft.js": {
+    "raw": 5640,
+    "gzip": 1901,
+    "brotli": 1630
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/gruvbox-light-soft.js": {
-    "raw": 4149,
-    "gzip": 1618,
-    "brotli": 1384
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/pierre-dark-tritanopia.js": {
+    "raw": 5658,
+    "gzip": 1872,
+    "brotli": 1621
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/horizon.js": {
-    "raw": 3401,
-    "gzip": 1438,
-    "brotli": 1227
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/pierre-dark-vibrant.js": {
+    "raw": 10625,
+    "gzip": 2276,
+    "brotli": 1868
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/horizon-bright.js": {
-    "raw": 3354,
-    "gzip": 1451,
-    "brotli": 1240
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/pierre-light.js": {
+    "raw": 5629,
+    "gzip": 1872,
+    "brotli": 1605
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/houston.js": {
-    "raw": 5887,
-    "gzip": 1889,
-    "brotli": 1608
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/pierre-light-protanopia-deuteranopia.js": {
+    "raw": 5703,
+    "gzip": 1896,
+    "brotli": 1635
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/kanagawa-dragon.js": {
-    "raw": 4159,
-    "gzip": 1612,
-    "brotli": 1397
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/pierre-light-soft.js": {
+    "raw": 5644,
+    "gzip": 1877,
+    "brotli": 1621
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/kanagawa-lotus.js": {
-    "raw": 4158,
-    "gzip": 1603,
-    "brotli": 1381
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/pierre-light-tritanopia.js": {
+    "raw": 5662,
+    "gzip": 1868,
+    "brotli": 1622
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/kanagawa-wave.js": {
-    "raw": 4155,
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/pierre-light-vibrant.js": {
+    "raw": 10629,
+    "gzip": 2253,
+    "brotli": 1862
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/monokai.js": {
+    "raw": 4601,
+    "gzip": 1687,
+    "brotli": 1454
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/night-owl.js": {
+    "raw": 4420,
+    "gzip": 1677,
+    "brotli": 1433
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/night-owl-light.js": {
+    "raw": 4418,
     "gzip": 1605,
-    "brotli": 1370
+    "brotli": 1369
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/laserwave.js": {
-    "raw": 3269,
-    "gzip": 1390,
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/nord.js": {
+    "raw": 3768,
+    "gzip": 1508,
+    "brotli": 1305
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/one-dark-pro.js": {
+    "raw": 3782,
+    "gzip": 1587,
+    "brotli": 1363
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/one-light.js": {
+    "raw": 4289,
+    "gzip": 1606,
+    "brotli": 1367
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/pierre-dark.js": {
+    "raw": 5625,
+    "gzip": 1884,
+    "brotli": 1617
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/pierre-dark-protanopia-deuteranopia.js": {
+    "raw": 5699,
+    "gzip": 1910,
+    "brotli": 1649
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/light-plus.js": {
+    "raw": 4621,
+    "gzip": 1717,
+    "brotli": 1463
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/material-theme.js": {
+    "raw": 3469,
+    "gzip": 1418,
+    "brotli": 1198
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/material-theme-darker.js": {
+    "raw": 3490,
+    "gzip": 1423,
+    "brotli": 1212
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/material-theme-lighter.js": {
+    "raw": 3494,
+    "gzip": 1417,
+    "brotli": 1213
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/material-theme-ocean.js": {
+    "raw": 3487,
+    "gzip": 1428,
+    "brotli": 1216
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/material-theme-palenight.js": {
+    "raw": 3499,
+    "gzip": 1430,
+    "brotli": 1223
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/min-dark.js": {
+    "raw": 3471,
+    "gzip": 1400,
+    "brotli": 1202
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/min-light.js": {
+    "raw": 3416,
+    "gzip": 1389,
+    "brotli": 1186
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/gruvbox-light-soft.js": {
+    "raw": 4173,
+    "gzip": 1625,
+    "brotli": 1396
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/horizon.js": {
+    "raw": 3414,
+    "gzip": 1443,
+    "brotli": 1229
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/horizon-bright.js": {
+    "raw": 3374,
+    "gzip": 1456,
+    "brotli": 1243
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/houston.js": {
+    "raw": 5900,
+    "gzip": 1892,
+    "brotli": 1614
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/kanagawa-dragon.js": {
+    "raw": 4180,
+    "gzip": 1617,
+    "brotli": 1401
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/kanagawa-lotus.js": {
+    "raw": 4178,
+    "gzip": 1608,
+    "brotli": 1386
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/kanagawa-wave.js": {
+    "raw": 4174,
+    "gzip": 1611,
+    "brotli": 1376
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/laserwave.js": {
+    "raw": 3284,
+    "gzip": 1396,
     "brotli": 1210
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/github-light.js": {
-    "raw": 4232,
-    "gzip": 1653,
-    "brotli": 1405
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/github-light-default.js": {
-    "raw": 4287,
-    "gzip": 1633,
-    "brotli": 1392
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/github-light-high-contrast.js": {
-    "raw": 4299,
-    "gzip": 1651,
-    "brotli": 1412
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/gruvbox-dark-hard.js": {
-    "raw": 4146,
-    "gzip": 1608,
-    "brotli": 1383
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/gruvbox-dark-medium.js": {
-    "raw": 4150,
-    "gzip": 1604,
-    "brotli": 1371
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/gruvbox-dark-soft.js": {
-    "raw": 4146,
-    "gzip": 1608,
-    "brotli": 1375
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/gruvbox-light-hard.js": {
-    "raw": 4149,
-    "gzip": 1617,
-    "brotli": 1379
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/gruvbox-light-medium.js": {
-    "raw": 4153,
-    "gzip": 1617,
-    "brotli": 1372
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/dracula.js": {
-    "raw": 4374,
-    "gzip": 1638,
-    "brotli": 1403
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/dracula-soft.js": {
-    "raw": 3383,
-    "gzip": 1416,
-    "brotli": 1221
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/everforest-dark.js": {
-    "raw": 3589,
-    "gzip": 1466,
-    "brotli": 1258
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/everforest-light.js": {
-    "raw": 3592,
-    "gzip": 1465,
-    "brotli": 1256
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/github-dark.js": {
-    "raw": 4231,
-    "gzip": 1653,
-    "brotli": 1420
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/github-dark-default.js": {
-    "raw": 3369,
-    "gzip": 1450,
-    "brotli": 1250
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/github-dark-dimmed.js": {
-    "raw": 4282,
-    "gzip": 1649,
-    "brotli": 1422
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/github-dark-high-contrast.js": {
-    "raw": 4296,
-    "gzip": 1647,
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/github-light.js": {
+    "raw": 4250,
+    "gzip": 1656,
     "brotli": 1414
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/ayu-dark.js": {
-    "raw": 4032,
-    "gzip": 1578,
-    "brotli": 1356
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/github-light-default.js": {
+    "raw": 4313,
+    "gzip": 1637,
+    "brotli": 1412
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/ayu-light.js": {
-    "raw": 4035,
-    "gzip": 1567,
-    "brotli": 1345
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/github-light-high-contrast.js": {
+    "raw": 4331,
+    "gzip": 1654,
+    "brotli": 1420
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/ayu-mirage.js": {
-    "raw": 4036,
-    "gzip": 1576,
-    "brotli": 1360
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/gruvbox-dark-hard.js": {
+    "raw": 4169,
+    "gzip": 1614,
+    "brotli": 1387
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/catppuccin-frappe.js": {
-    "raw": 6499,
-    "gzip": 2005,
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/gruvbox-dark-medium.js": {
+    "raw": 4175,
+    "gzip": 1609,
+    "brotli": 1387
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/gruvbox-dark-soft.js": {
+    "raw": 4169,
+    "gzip": 1614,
+    "brotli": 1381
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/gruvbox-light-hard.js": {
+    "raw": 4173,
+    "gzip": 1624,
+    "brotli": 1398
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/gruvbox-light-medium.js": {
+    "raw": 4179,
+    "gzip": 1621,
+    "brotli": 1390
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/dracula.js": {
+    "raw": 4387,
+    "gzip": 1644,
+    "brotli": 1409
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/dracula-soft.js": {
+    "raw": 3401,
+    "gzip": 1423,
+    "brotli": 1225
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/everforest-dark.js": {
+    "raw": 3610,
+    "gzip": 1472,
+    "brotli": 1261
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/everforest-light.js": {
+    "raw": 3614,
+    "gzip": 1472,
+    "brotli": 1261
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/github-dark.js": {
+    "raw": 4248,
+    "gzip": 1658,
+    "brotli": 1426
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/github-dark-default.js": {
+    "raw": 3394,
+    "gzip": 1456,
+    "brotli": 1267
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/github-dark-dimmed.js": {
+    "raw": 4306,
+    "gzip": 1653,
+    "brotli": 1435
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/github-dark-high-contrast.js": {
+    "raw": 4327,
+    "gzip": 1650,
+    "brotli": 1428
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/ayu-dark.js": {
+    "raw": 4046,
+    "gzip": 1583,
+    "brotli": 1359
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/ayu-light.js": {
+    "raw": 4050,
+    "gzip": 1572,
+    "brotli": 1353
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/ayu-mirage.js": {
+    "raw": 4052,
+    "gzip": 1582,
+    "brotli": 1365
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/catppuccin-frappe.js": {
+    "raw": 6522,
+    "gzip": 2012,
+    "brotli": 1734
+  },
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/catppuccin-latte.js": {
+    "raw": 6517,
+    "gzip": 2008,
     "brotli": 1726
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/catppuccin-latte.js": {
-    "raw": 6495,
-    "gzip": 2004,
-    "brotli": 1720
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/catppuccin-macchiato.js": {
+    "raw": 6528,
+    "gzip": 2019,
+    "brotli": 1737
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/catppuccin-macchiato.js": {
-    "raw": 6502,
-    "gzip": 2012,
-    "brotli": 1727
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/catppuccin-mocha.js": {
+    "raw": 6516,
+    "gzip": 2010,
+    "brotli": 1721
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/catppuccin-mocha.js": {
-    "raw": 6494,
-    "gzip": 2005,
-    "brotli": 1724
-  },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/dark-plus.js": {
-    "raw": 4562,
-    "gzip": 1722,
-    "brotli": 1474
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/dark-plus.js": {
+    "raw": 4577,
+    "gzip": 1724,
+    "brotli": 1475
   },
   "scripts/esm-bundles/hydrated-components/SampleQuestions.ts": {
-    "raw": 327919,
-    "gzip": 107144,
-    "brotli": 93106
+    "raw": 331638,
+    "gzip": 108359,
+    "brotli": 94250
   },
   "scripts/esm-bundles/hydrated-components/StaffTable.ts": {
-    "raw": 962956,
-    "gzip": 303173,
-    "brotli": 261775
+    "raw": 986396,
+    "gzip": 310843,
+    "brotli": 268453
   },
   "scripts/esm-bundles/hydrated-components/TagsTopicsTable.ts": {
-    "raw": 1598913,
-    "gzip": 446109,
-    "brotli": 360755
+    "raw": 1613954,
+    "gzip": 451317,
+    "brotli": 365227
   },
   "scripts/esm-bundles/hydrated-components/UserSettingsPage.ts": {
-    "raw": 1086185,
-    "gzip": 337108,
-    "brotli": 290417
+    "raw": 1104449,
+    "gzip": 343211,
+    "brotli": 295704
   },
-  "../../../node_modules/.pnpm/streamdown@2.7.1_react-dom@19.3.0_react@19.3.0__react@19.3.0_supports-color@10.2.2/node_modules/streamdown/dist/highlighted-body-JLMTFACH.js": {
-    "raw": 352500,
-    "gzip": 112436,
-    "brotli": 98437
+  "../../../node_modules/.pnpm/streamdown@2.8.1_react-dom@19.3.1_react@19.3.1__react@19.3.1_supports-color@10.2.2/node_modules/streamdown/dist/highlighted-body-6RAV4W6J.js": {
+    "raw": 382524,
+    "gzip": 123809,
+    "brotli": 108462
   },
-  "../../../node_modules/.pnpm/streamdown@2.7.1_react-dom@19.3.0_react@19.3.0__react@19.3.0_supports-color@10.2.2/node_modules/streamdown/dist/mermaid-WFAXDIZX.js": {
-    "raw": 351975,
-    "gzip": 112131,
-    "brotli": 98166
+  "../../../node_modules/.pnpm/streamdown@2.8.1_react-dom@19.3.1_react@19.3.1__react@19.3.1_supports-color@10.2.2/node_modules/streamdown/dist/mermaid-2K7CK3J4.js": {
+    "raw": 381999,
+    "gzip": 123501,
+    "brotli": 108184
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/andromeeda.js": {
-    "raw": 4862,
-    "gzip": 1778,
-    "brotli": 1506
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/andromeeda.js": {
+    "raw": 4878,
+    "gzip": 1783,
+    "brotli": 1510
   },
-  "../../../node_modules/.pnpm/@pierre+highlights@0.4.0/node_modules/@pierre/highlights/dist/themes/aurora-x.js": {
-    "raw": 4337,
-    "gzip": 1571,
-    "brotli": 1343
+  "../../../node_modules/.pnpm/@pierre+highlights@0.6.0/node_modules/@pierre/highlights/dist/themes/aurora-x.js": {
+    "raw": 4351,
+    "gzip": 1576,
+    "brotli": 1347
   },
   "scripts/esm-bundles/hydrated-components/InstructorStudentDetail.ts": {
-    "raw": 1814294,
-    "gzip": 511447,
-    "brotli": 417499
+    "raw": 1829878,
+    "gzip": 516648,
+    "brotli": 421940
   },
   "scripts/esm-bundles/hydrated-components/InstructorStudents.ts": {
-    "raw": 1714334,
-    "gzip": 484487,
-    "brotli": 414943
+    "raw": 1737774,
+    "gzip": 492141,
+    "brotli": 421628
   },
   "scripts/esm-bundles/hydrated-components/InstructorStudentsLabels.ts": {
-    "raw": 1503715,
-    "gzip": 421125,
-    "brotli": 359871
+    "raw": 1527155,
+    "gzip": 428792,
+    "brotli": 366560
   },
   "scripts/esm-bundles/hydrated-components/JobSequenceResults.ts": {
-    "raw": 515900,
-    "gzip": 160751,
-    "brotli": 139803
+    "raw": 519619,
+    "gzip": 161959,
+    "brotli": 140943
   },
   "scripts/esm-bundles/hydrated-components/PublicQuestionsTable.ts": {
-    "raw": 1127874,
-    "gzip": 351778,
-    "brotli": 283800
+    "raw": 1144599,
+    "gzip": 357434,
+    "brotli": 288695
   },
   "scripts/esm-bundles/hydrated-components/QtiImportForm.ts": {
-    "raw": 1262524,
-    "gzip": 422840,
-    "brotli": 364716
+    "raw": 1281757,
+    "gzip": 429236,
+    "brotli": 370116
   },
   "scripts/esm-bundles/hydrated-components/RichTextEditor.ts": {
-    "raw": 1592144,
-    "gzip": 496205,
-    "brotli": 424884
+    "raw": 1633136,
+    "gzip": 510148,
+    "brotli": 436495
   },
   "scripts/esm-bundles/hydrated-components/RubricSettings.ts": {
-    "raw": 874493,
-    "gzip": 233485,
-    "brotli": 199800
+    "raw": 878212,
+    "gzip": 234703,
+    "brotli": 200912
   },
   "scripts/esm-bundles/hydrated-components/InstructorCourseAdminInstances.ts": {
-    "raw": 1359009,
-    "gzip": 421528,
-    "brotli": 344684
+    "raw": 1380910,
+    "gzip": 428745,
+    "brotli": 350903
   },
   "scripts/esm-bundles/hydrated-components/InstructorCourseAdminSharing.ts": {
-    "raw": 1413215,
-    "gzip": 396761,
-    "brotli": 339041
+    "raw": 1436655,
+    "gzip": 404438,
+    "brotli": 345735
   },
   "scripts/esm-bundles/hydrated-components/InstructorGradebookTable.ts": {
-    "raw": 1520461,
-    "gzip": 422365,
-    "brotli": 360925
+    "raw": 1537086,
+    "gzip": 427980,
+    "brotli": 365776
   },
   "scripts/esm-bundles/hydrated-components/InstructorInstanceAdminAiGrading.ts": {
-    "raw": 2563556,
-    "gzip": 784118,
-    "brotli": 653987
+    "raw": 2586996,
+    "gzip": 791793,
+    "brotli": 660720
   },
   "scripts/esm-bundles/hydrated-components/InstructorInstanceAdminBillingForm.ts": {
-    "raw": 291516,
-    "gzip": 93526,
-    "brotli": 81050
+    "raw": 295235,
+    "gzip": 94737,
+    "brotli": 82191
   },
   "scripts/esm-bundles/hydrated-components/InstructorInstanceAdminSettings.ts": {
-    "raw": 1192797,
-    "gzip": 373568,
-    "brotli": 322717
+    "raw": 1216237,
+    "gzip": 381236,
+    "brotli": 329368
   },
   "scripts/esm-bundles/hydrated-components/InstructorQuestionSettingsForm.ts": {
-    "raw": 1748232,
-    "gzip": 494346,
-    "brotli": 403916
+    "raw": 1768449,
+    "gzip": 501123,
+    "brotli": 409761
   },
   "scripts/esm-bundles/hydrated-components/InstructorQuestionsTable.ts": {
-    "raw": 1715998,
-    "gzip": 485003,
-    "brotli": 395553
+    "raw": 1734362,
+    "gzip": 491147,
+    "brotli": 400911
   },
   "scripts/esm-bundles/hydrated-components/InstanceQuestionGradingConflictModal.ts": {
-    "raw": 902623,
-    "gzip": 282361,
-    "brotli": 242843
+    "raw": 919248,
+    "gzip": 287982,
+    "brotli": 247702
   },
   "scripts/esm-bundles/hydrated-components/InstanceQuestionGradingPanel.ts": {
-    "raw": 901129,
-    "gzip": 281753,
-    "brotli": 242320
+    "raw": 917754,
+    "gzip": 287370,
+    "brotli": 247178
   },
   "scripts/esm-bundles/hydrated-components/InstructorAssessmentDownloads.ts": {
-    "raw": 395872,
-    "gzip": 125317,
-    "brotli": 109459
+    "raw": 399591,
+    "gzip": 126528,
+    "brotli": 110596
   },
   "scripts/esm-bundles/hydrated-components/InstructorAssessmentGroups.ts": {
-    "raw": 1541045,
-    "gzip": 429389,
-    "brotli": 367132
+    "raw": 1564485,
+    "gzip": 437062,
+    "brotli": 373826
   },
   "scripts/esm-bundles/hydrated-components/InstructorAssessmentInstanceActions.ts": {
-    "raw": 1093663,
-    "gzip": 339293,
-    "brotli": 292403
+    "raw": 1111927,
+    "gzip": 345399,
+    "brotli": 297691
   },
   "scripts/esm-bundles/hydrated-components/InstructorAssessmentInstances.ts": {
-    "raw": 1323254,
-    "gzip": 409706,
-    "brotli": 333991
+    "raw": 1341618,
+    "gzip": 415851,
+    "brotli": 339275
   },
   "scripts/esm-bundles/hydrated-components/InstructorAssessmentPrint.ts": {
-    "raw": 1650590,
-    "gzip": 470356,
-    "brotli": 403220
+    "raw": 1674275,
+    "gzip": 478140,
+    "brotli": 409969
   },
   "scripts/esm-bundles/hydrated-components/InstructorAssessmentSettings.ts": {
-    "raw": 1489098,
-    "gzip": 420654,
-    "brotli": 359473
+    "raw": 1512538,
+    "gzip": 428330,
+    "brotli": 366168
   },
   "scripts/esm-bundles/hydrated-components/CourseInstancePublishing.ts": {
-    "raw": 1690446,
-    "gzip": 474461,
-    "brotli": 406035
+    "raw": 1712247,
+    "gzip": 481645,
+    "brotli": 412223
   },
   "scripts/esm-bundles/hydrated-components/CreateQuestionForm.ts": {
-    "raw": 430506,
-    "gzip": 136218,
-    "brotli": 119000
+    "raw": 435079,
+    "gzip": 137581,
+    "brotli": 120292
   },
   "scripts/esm-bundles/hydrated-components/DeleteCourseInstanceModal.ts": {
-    "raw": 290137,
-    "gzip": 92927,
-    "brotli": 80532
+    "raw": 293856,
+    "gzip": 94139,
+    "brotli": 81677
   },
   "scripts/esm-bundles/hydrated-components/EnrollmentCodeRequired.ts": {
-    "raw": 879521,
-    "gzip": 277076,
-    "brotli": 238237
+    "raw": 899638,
+    "gzip": 283812,
+    "brotli": 244081
   },
   "scripts/esm-bundles/hydrated-components/FileEditor.ts": {
-    "raw": 1722849,
-    "gzip": 508353,
-    "brotli": 427708
+    "raw": 1742570,
+    "gzip": 512554,
+    "brotli": 432077
   },
   "scripts/esm-bundles/hydrated-components/GithubRepositoryAccess.ts": {
-    "raw": 939476,
-    "gzip": 296814,
-    "brotli": 256157
+    "raw": 962916,
+    "gzip": 304484,
+    "brotli": 262849
   },
   "scripts/esm-bundles/hydrated-components/HomeCards.ts": {
-    "raw": 887209,
-    "gzip": 278937,
-    "brotli": 239859
+    "raw": 907326,
+    "gzip": 285673,
+    "brotli": 245711
   },
   "scripts/esm-bundles/hydrated-components/InstanceQuestionAiGrade.ts": {
-    "raw": 1425853,
-    "gzip": 401534,
-    "brotli": 343212
+    "raw": 1444117,
+    "gzip": 407642,
+    "brotli": 348508
   },
   "scripts/esm-bundles/hydrated-components/AssessmentLogsTable.ts": {
-    "raw": 1576202,
-    "gzip": 437320,
-    "brotli": 372564
+    "raw": 1591143,
+    "gzip": 442487,
+    "brotli": 377002
   },
   "scripts/esm-bundles/hydrated-components/AssessmentModulesPage.ts": {
-    "raw": 1463800,
-    "gzip": 415950,
-    "brotli": 356459
+    "raw": 1487240,
+    "gzip": 423627,
+    "brotli": 363145
   },
   "scripts/esm-bundles/hydrated-components/AssessmentQuestionManualGrading.ts": {
-    "raw": 1805328,
-    "gzip": 509542,
-    "brotli": 417462
+    "raw": 1823692,
+    "gzip": 515683,
+    "brotli": 422791
   },
   "scripts/esm-bundles/hydrated-components/AssessmentQuestionsEditor.ts": {
-    "raw": 1899740,
-    "gzip": 536800,
-    "brotli": 440748
+    "raw": 1923280,
+    "gzip": 544510,
+    "brotli": 447426
   },
   "scripts/esm-bundles/hydrated-components/AssessmentSetsPage.ts": {
-    "raw": 1436128,
-    "gzip": 403396,
-    "brotli": 344366
+    "raw": 1456245,
+    "gzip": 410129,
+    "brotli": 350218
   },
   "scripts/esm-bundles/hydrated-components/AuthzAccessMismatch.ts": {
-    "raw": 291819,
-    "gzip": 93767,
-    "brotli": 81270
+    "raw": 295538,
+    "gzip": 94980,
+    "brotli": 82410
   },
   "scripts/esm-bundles/hydrated-components/CopyCourseInstanceModal.ts": {
-    "raw": 1185462,
-    "gzip": 323847,
-    "brotli": 278379
+    "raw": 1194357,
+    "gzip": 326630,
+    "brotli": 280835
   },
   "scripts/esm-bundles/hydrated-components/CourseAgentPanel.ts": {
-    "raw": 393741,
-    "gzip": 131495,
-    "brotli": 115040
+    "raw": 397460,
+    "gzip": 132709,
+    "brotli": 116161
   },
   "scripts/esm-bundles/hydrated-components/AddQuestionToAssessment.ts": {
-    "raw": 1109847,
-    "gzip": 347941,
-    "brotli": 280504
+    "raw": 1128211,
+    "gzip": 354084,
+    "brotli": 285829
   },
   "scripts/esm-bundles/hydrated-components/AdminCreditPoolSection.ts": {
-    "raw": 2497669,
-    "gzip": 761878,
-    "brotli": 633929
+    "raw": 2515933,
+    "gzip": 767984,
+    "brotli": 639244
   },
   "scripts/esm-bundles/hydrated-components/AdministratorCourseRequests.ts": {
-    "raw": 1799751,
-    "gzip": 508845,
-    "brotli": 436667
+    "raw": 1824045,
+    "gzip": 516674,
+    "brotli": 443552
   },
   "scripts/esm-bundles/hydrated-components/AdministratorCourses.ts": {
-    "raw": 1233759,
-    "gzip": 384860,
-    "brotli": 333128
+    "raw": 1258053,
+    "gzip": 392692,
+    "brotli": 340008
   },
   "scripts/esm-bundles/hydrated-components/AdministratorInstitutionSsoForm.ts": {
-    "raw": 289190,
-    "gzip": 92772,
-    "brotli": 80382
+    "raw": 292909,
+    "gzip": 93984,
+    "brotli": 81527
   },
   "scripts/esm-bundles/hydrated-components/AdministratorInstitutionsTable.ts": {
-    "raw": 1683710,
-    "gzip": 479246,
-    "brotli": 411196
+    "raw": 1708004,
+    "gzip": 487078,
+    "brotli": 418069
   },
   "scripts/esm-bundles/hydrated-components/AiQuestionGenerationEditor.ts": {
-    "raw": 3331931,
-    "gzip": 967692,
-    "brotli": 823484
+    "raw": 3408912,
+    "gzip": 995262,
+    "brotli": 847010
   },
   "scripts/esm-bundles/hydrated-components/AssessmentAccessControl.ts": {
-    "raw": 1762544,
-    "gzip": 500066,
-    "brotli": 429057
+    "raw": 1785935,
+    "gzip": 507725,
+    "brotli": 435721
   }
 }
