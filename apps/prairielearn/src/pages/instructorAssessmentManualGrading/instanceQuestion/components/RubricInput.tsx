@@ -18,7 +18,7 @@ import {
   subscribeToCollapsedGroups,
   toggleStoredCollapsedGroup,
 } from '../utils/collapsedRubricGroups.js';
-import type { GradingPanelRubricItem } from '../utils/rubricTree.js';
+import { type GradingPanelRubricItem, describeSelectionProblem } from '../utils/rubricTree.js';
 
 import type {
   GradingPanelRubricData,
@@ -285,7 +285,7 @@ function RubricGroup({
   const selectedChildCount = childIds.filter((id) => selectedRubricItemIds.has(id)).length;
   const selectedLeaves = leafItems(node).filter((leaf) => selectedRubricItemIds.has(leaf.id));
   const selectedPoints = selectedLeaves.reduce((sum, leaf) => sum + leaf.points, 0);
-  const needsSelection = item.minSelections != null && selectedChildCount < item.minSelections;
+  const selectionProblem = describeSelectionProblem(item, selectedChildCount);
   const childrenId = `rubric-group-${context}-${item.id}`;
 
   return (
@@ -323,14 +323,19 @@ function RubricGroup({
                 // this one centered on the group name.
                 className={clsx(
                   'badge top-0',
-                  needsSelection ? 'text-bg-warning' : 'text-bg-light border',
+                  selectionProblem ? 'text-bg-warning' : 'text-bg-light border',
                 )}
+                title={selectionProblem ?? undefined}
                 data-testid="rubric-group-rule"
               >
-                {needsSelection && (
+                {selectionProblem && (
                   <i className="bi bi-exclamation-triangle me-1" aria-hidden="true" />
                 )}
                 {rule}
+                {/* Always mounted, so screen readers announce when a selection breaks the rule. */}
+                <span className="visually-hidden" role="status">
+                  {selectionProblem && `: ${selectionProblem}`}
+                </span>
               </span>
             )}
           </span>

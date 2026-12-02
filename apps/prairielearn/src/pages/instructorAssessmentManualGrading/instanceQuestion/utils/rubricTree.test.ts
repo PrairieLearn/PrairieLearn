@@ -1,6 +1,10 @@
 import { assert, describe, it } from 'vitest';
 
-import { type GradingPanelRubricItem, toggleRubricItem } from './rubricTree.js';
+import {
+  type GradingPanelRubricItem,
+  describeSelectionProblem,
+  toggleRubricItem,
+} from './rubricTree.js';
 
 function item(id: string, extra: Partial<GradingPanelRubricItem> = {}): GradingPanelRubricItem {
   return {
@@ -39,5 +43,18 @@ describe('toggleRubricItem', () => {
     const before = new Set(['c', 'd']);
     assert.strictEqual(toggleRubricItem(items, before, 'e', true), before);
     assert.sameMembers([...toggleRubricItem(items, before, 'd', false)], ['c']);
+  });
+});
+
+describe('describeSelectionProblem', () => {
+  it.each([
+    [0, 'Not enough items selected'],
+    [1, null],
+    [2, 'Too many items selected'],
+  ])('%s selected in a select-one group', (selectedCount, expected) => {
+    assert.equal(
+      describeSelectionProblem({ minSelections: 1, maxSelections: 1 }, selectedCount),
+      expected,
+    );
   });
 });
