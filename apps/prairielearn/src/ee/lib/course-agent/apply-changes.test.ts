@@ -215,6 +215,7 @@ it.each(modes)('saves an approved $type snapshot and delivers its result', async
     );
     expect(await getReview(course, conversation, review.id)).toEqual({
       status: 'decided',
+      autoApproved: false,
       result,
     });
   });
@@ -261,6 +262,13 @@ it('approves a submitted review as the owner only on auto-approve, while they ca
   });
   await expect(report()).resolves.toEqual({ approved: true });
   await vi.waitFor(async () => expect((await storedReview())?.result_delivered_at).toBeTruthy());
+  expect(await getReview(course, conversation, review.id)).toMatchObject({ autoApproved: true });
+  // The agent service holds an automatic approval for the next message if the turn was stopped.
+  expect(deliverCourseAgentReviewResult).toHaveBeenLastCalledWith(
+    conversation.agent_conversation_id,
+    review.id,
+    expect.objectContaining({ autoApproved: true }),
+  );
   expect(FileUploadEditor).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
       locals: expect.objectContaining({ user: expect.objectContaining({ id: user.id }) }),
@@ -302,7 +310,11 @@ it('delivers a denial sent by message before the message is sent', async () => {
     review.id,
     result,
   );
-  expect(await getReview(course, conversation, review.id)).toEqual({ status: 'decided', result });
+  expect(await getReview(course, conversation, review.id)).toEqual({
+    status: 'decided',
+    autoApproved: false,
+    result,
+  });
   await expect(decide('denied', review.id, true)).resolves.toEqual({ decision: 'denied' });
   expect(deliverCourseAgentReviewResult).toHaveBeenCalledOnce();
 });
