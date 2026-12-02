@@ -7,7 +7,7 @@ import re
 import shlex
 import subprocess
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any, Literal, TypedDict, TypeGuard
 
 import lxml.etree as et
@@ -73,7 +73,7 @@ class UngradableError(Exception):
 UngradableException = UngradableError
 
 
-def is_str_list(val: list[float | str | int]) -> TypeGuard[list[str]]:
+def is_str_list(val: Sequence[object]) -> TypeGuard[list[str]]:
     """Determines whether all objects in the list are strings"""
     return all(isinstance(x, str) for x in val)
 
@@ -162,7 +162,7 @@ class CGrader:
         objcopy_args: Iterable[str] | None = None,
     ) -> tuple[str, list[str]] | str:
         cflags = flags
-        if cflags and isinstance(cflags, str):
+        if isinstance(cflags, str):
             cflags = shlex.split(cflags)
         elif not cflags:
             cflags = []
@@ -287,7 +287,7 @@ class CGrader:
         ungradable_if_failed: bool = True,  # ruff:ignore[boolean-type-hint-positional-argument]
         enable_asan: bool = False,  # ruff:ignore[boolean-type-hint-positional-argument]
     ) -> str:
-        if flags and isinstance(flags, str):
+        if isinstance(flags, str):
             flags = shlex.split(flags)
         elif not flags:
             flags = []
@@ -299,10 +299,10 @@ class CGrader:
         elif isinstance(student_obj_files, str):
             student_obj_files = [student_obj_files]
 
-        if not add_obj_files:
-            add_obj_files = []
-        elif isinstance(add_obj_files, str):
+        if isinstance(add_obj_files, str):
             add_obj_files = [add_obj_files]
+        else:
+            add_obj_files = list(add_obj_files or [])
         if add_obj_files:
             flags.append("-Wl,--allow-multiple-definition")
 
@@ -711,7 +711,7 @@ class CGrader:
             json.dump(self.result, resfile)
 
     def start(self) -> None:
-        self.result = {
+        self.result: dict[str, Any] = {
             "score": 0.0,
             "points": 0,
             "max_points": 0,

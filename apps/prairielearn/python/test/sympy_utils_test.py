@@ -8,6 +8,10 @@ import prairielearn.sympy_utils as psu
 import pytest
 import sympy
 
+# Used instead of `sympy.Function(name)`, which ty can't infer is callable:
+# https://github.com/astral-sh/ty/issues/2825
+from sympy.core.function import UndefinedFunction
+
 
 def _caret_template(template_expr: str) -> tuple[str, str]:
     """Build a caret assertion from a single-string template.
@@ -35,8 +39,8 @@ def _caret_template(template_expr: str) -> tuple[str, str]:
 def test_evaluate() -> None:
     """Test evaluate in the case of custom functions"""
     z = sympy.Symbol("z")
-    f = sympy.Function("f")
-    custom_function = sympy.Function("custom_function")
+    f = UndefinedFunction("f")
+    custom_function = UndefinedFunction("custom_function")
 
     locals_for_eval: psu.LocalsForEval = {
         "functions": {str(f): f, str(custom_function): custom_function},
@@ -58,7 +62,7 @@ def test_evaluate() -> None:
 
 def test_evaluate_does_not_mutate_locals() -> None:
     z = sympy.Symbol("z")
-    f = sympy.Function("f")
+    f = UndefinedFunction("f")
     locals_for_eval: psu.LocalsForEval = {
         "functions": {"f": f},
         "variables": {"z": z},
@@ -104,10 +108,10 @@ class TestSympy:
 
     FUNCTION_NAMES = ("f", "g", "beef", "\u03c6")
     # Any annotations here to ignore annoying typechecking complaining
-    F: Any = sympy.Function("f")
-    G: Any = sympy.Function("g")
-    BEEF: Any = sympy.Function("beef")
-    PHI: Any = sympy.Function("phi")
+    F: Any = UndefinedFunction("f")
+    G: Any = UndefinedFunction("g")
+    BEEF: Any = UndefinedFunction("beef")
+    PHI: Any = UndefinedFunction("phi")
 
     CUSTOM_FUNCTION_PAIRS = (
         ("f(1) + g(2)", F(1) + G(2)),
@@ -707,21 +711,21 @@ class TestSympy:
         fn_name: str,
         fn_args: tuple[Any, ...],
     ) -> None:
-        expr = sympy.Function(fn_name)(*fn_args)
+        expr = UndefinedFunction(fn_name)(*fn_args)
         assert isinstance(expr, sympy.Basic)
 
         without_sets = psu.sympy_to_json(expr, allow_sets=False)
         with_sets = psu.sympy_to_json(expr, allow_sets=True)
 
-        assert without_sets["_custom_functions"] == [fn_name]  # type: ignore
-        assert with_sets["_custom_functions"] == []  # type: ignore
+        assert without_sets["_custom_functions"] == [fn_name]
+        assert with_sets["_custom_functions"] == []
 
     @pytest.mark.parametrize("simplify_expression", [True, False])
     def test_custom_complement_round_trips_with_sets(
         self, *, simplify_expression: bool
     ) -> None:
         x = sympy.Symbol("x")
-        expected = sympy.Function("Complement")(x)
+        expected = UndefinedFunction("Complement")(x)
 
         parsed = psu.convert_string_to_sympy(
             "Complement(x)",
@@ -745,7 +749,7 @@ class TestSympy:
 
     def test_sets_reserveds_are_custom_functions_by_default(self) -> None:
         x = sympy.Symbol("x")
-        union = sympy.Function("Union")
+        union = UndefinedFunction("Union")
         expr = union(x)
 
         assert psu.json_to_sympy(psu.sympy_to_json(expr)) == expr

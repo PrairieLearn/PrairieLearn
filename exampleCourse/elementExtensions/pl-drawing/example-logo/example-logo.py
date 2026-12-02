@@ -1,4 +1,3 @@
-# pyright: reportMissingParameterType=false, reportUnknownParameterType=false
 from os import path
 
 import prairielearn as pl

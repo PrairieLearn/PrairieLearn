@@ -9,7 +9,6 @@
 # to upload the new scores and feedback for each submission.
 
 # ruff:file-ignore[unused-variable]
-# pyright: reportUnusedVariable=false
 
 import argparse
 import csv

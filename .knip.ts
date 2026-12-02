@@ -90,7 +90,6 @@ const CLI_ONLY_DEPS = [
   'linkinator',
   'htmlhint',
   'markdownlint-cli2',
-  'pyright',
   's3rver',
   '@postgres-language-server/cli',
   '@typescript/native',
