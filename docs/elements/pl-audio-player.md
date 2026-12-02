@@ -64,7 +64,7 @@ For externally hosted audio:
 <pl-audio-player url="https://example.com/audio/prompt.mp3"></pl-audio-player>
 ```
 
-The decoded URL path must end with a supported extension. Query strings and fragments do not affect this check, so a URL such as `https://example.com/prompt.mp3?token=example` is accepted. Extensionless endpoints, video files, and YouTube URLs are rejected. The student's browser loads the remote audio directly; the element does not fetch it on the server.
+The decoded URL path must end with a supported extension. Query strings and fragments do not affect this check, so a URL such as `https://example.com/prompt.mp3?token=example` is accepted. Extensionless endpoints and video files are rejected. The student's browser loads the remote audio directly; the element does not fetch it on the server.
 
 ### Player names
 

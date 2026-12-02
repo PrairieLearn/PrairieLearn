@@ -134,12 +134,6 @@ def _validate_url(url: str) -> None:
         raise ValueError("url must be a valid absolute HTTP(S) URL.") from exc
     if parsed.scheme not in {"http", "https"} or hostname is None:
         raise ValueError("url must be a valid absolute HTTP(S) URL.")
-    hostname = hostname.lower().rstrip(".")
-    if any(
-        hostname == domain or hostname.endswith(f".{domain}")
-        for domain in ("youtube.com", "youtube-nocookie.com", "youtu.be")
-    ):
-        raise ValueError("YouTube URLs are not supported; use a direct audio URL.")
     _validate_audio_extension(_url_extension(url), attribute="url", value=url)
 
 

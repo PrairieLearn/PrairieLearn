@@ -135,16 +135,6 @@ def test_source_corrections_apply_to_existing_variants(
     assert document.xpath(".//input[@type='hidden']")[0].attrib["value"] == "1"
 
 
-@pytest.mark.parametrize(
-    "url", ["https://youtu.be/VIDEO_ID", "https://YOUTUBE.COM./pretend.mp3"]
-)
-def test_youtube_urls_are_rejected(data: dict[str, Any], url: str) -> None:
-    html = f'<pl-audio-player url="{url}" player-name="youtube"></pl-audio-player>'
-
-    with pytest.raises(ValueError, match="YouTube URLs are not supported"):
-        prepare(html, data)
-
-
 def test_unsupported_file_extension_is_rejected(data: dict[str, Any]) -> None:
     write_media(data, "clip.mp4")
     html = (
@@ -171,15 +161,19 @@ def test_external_url_extension_is_decoded_without_changing_source(
 
 
 @pytest.mark.parametrize(
-    "path", ["clip.mp3/", "clip.mp3%2F", "playback?file=clip.mp3", "playback#clip.wav"]
+    "url",
+    [
+        "https://cdn.example.test/clip.mp3/",
+        "https://cdn.example.test/clip.mp3%2F",
+        "https://cdn.example.test/playback?file=clip.mp3",
+        "https://cdn.example.test/playback#clip.wav",
+        "https://youtu.be/VIDEO_ID",
+    ],
 )
 def test_url_requires_an_audio_suffix_on_the_final_path_segment(
-    data: dict[str, Any], path: str
+    data: dict[str, Any], url: str
 ) -> None:
-    html = (
-        f'<pl-audio-player url="https://cdn.example.test/{path}" '
-        'player-name="endpoint"></pl-audio-player>'
-    )
+    html = f'<pl-audio-player url="{url}" player-name="endpoint"></pl-audio-player>'
 
     with pytest.raises(ValueError, match="Unsupported audio extension"):
         prepare(html, data)
