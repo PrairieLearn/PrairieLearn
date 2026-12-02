@@ -190,6 +190,8 @@ export class CodexAppServerClient {
     this.parts.clear();
     this.runningTools.clear();
     this.undeliveredSteers.clear();
+    // A cancelled stream could not clear its plan, so a turn that continues its message does.
+    const stalePlanId = this.toolChars.messageId === messageId ? this.planId : null;
     this.planId = null;
     if (this.toolChars.messageId !== messageId) this.toolChars = { messageId, used: 0 };
     this.onReview = onReview;
@@ -198,6 +200,9 @@ export class CodexAppServerClient {
       start: (controller) => {
         this.controller = controller;
         controller.enqueue({ type: 'start', messageId });
+        if (stalePlanId) {
+          controller.enqueue({ type: 'data-plan', id: stalePlanId, data: { v: 1, steps: [] } });
+        }
       },
       cancel: () => {
         this.controller = null;

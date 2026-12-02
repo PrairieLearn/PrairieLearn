@@ -432,6 +432,36 @@ describe('course agent turns', () => {
     ]);
   });
 
+  it('clears a cancelled turn’s plan when a later turn continues the message', async () => {
+    const { sandbox, native, emit } = runner();
+    const accepted = Promise.withResolvers<undefined>();
+    const turnOptions = options(() => accepted.resolve(undefined));
+    const turn = new SandboxTurn(sandbox, native, turnOptions);
+    await accepted.promise;
+    emit({
+      method: 'turn/plan/updated',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn',
+        explanation: null,
+        plan: [{ step: 'Read the question', status: 'inProgress' }],
+      },
+    });
+    await turn.stream.cancel();
+    emit({
+      method: 'turn/completed',
+      params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
+    });
+    await turn.finished;
+    const reader = native.beginTurn(turnOptions.messageId).getReader();
+    await reader.read();
+    expect((await reader.read()).value).toEqual({
+      type: 'data-plan',
+      id: 'plan:turn',
+      data: { v: 1, steps: [] },
+    });
+  });
+
   it('offers the course data tools to new threads and returns their replies to the model', async () => {
     const courseData = {
       listCourseDatasets: vi.fn(async () => ({ success: true, text: 'Course datasets' })),
