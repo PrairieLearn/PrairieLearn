@@ -428,6 +428,7 @@
         this.budget.remaining === 1;
       this.$playbackWarning.prop('hidden', !finalUnpausableAttempt);
       this.$playbackWarning.text(finalUnpausableAttempt ? 'Final play; pausing disabled.' : '');
+      this.$remaining.prop('hidden', finalUnpausableAttempt);
     }
 
     #playbackBlockedByMute() {
