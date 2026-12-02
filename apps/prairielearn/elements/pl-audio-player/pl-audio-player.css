@@ -14,7 +14,7 @@
   gap: 0.5rem;
   margin-inline: auto;
   max-width: 40rem;
-  padding: 0.5rem;
+  padding: 0.5rem 0.75rem;
   width: 100%;
 }
 
@@ -56,38 +56,28 @@
   display: none;
 }
 
+.pl-audio-player-mute-control {
+  align-items: center;
+  min-width: 0;
+  padding-inline-end: 0.25rem;
+  transition: background-color 0.15s ease-in-out;
+}
+
+.pl-audio-player-mute-control:has(> .pl-audio-player-mute:hover),
+.pl-audio-player-mute-control:has(> .pl-audio-player-mute:focus-visible) {
+  background-color: var(--bs-secondary-bg, #e9ecef);
+}
+
 .pl-audio-player-audio-buttons {
+  align-items: center;
   display: inline-flex;
-}
-
-.pl-audio-player-audio-buttons > :not(:first-child) {
-  margin-left: -1px;
-}
-
-.pl-audio-player-audio-buttons > :not(:first-child) > button {
-  border-bottom-left-radius: 0;
-  border-top-left-radius: 0;
-}
-
-.pl-audio-player-audio-buttons > :not(:last-child) > button {
-  border-bottom-right-radius: 0;
-  border-top-right-radius: 0;
+  gap: 0.5rem;
+  min-width: 0;
 }
 
 .pl-audio-player-audio-buttons > :hover,
 .pl-audio-player-audio-buttons > :focus-within {
   z-index: 1;
-}
-
-.pl-audio-player-audio-buttons[data-test-sound-unavailable='true'] > .pl-audio-player-mute-control {
-  margin-left: 0;
-}
-
-.pl-audio-player-audio-buttons[data-test-sound-unavailable='true']
-  > .pl-audio-player-mute-control
-  > button {
-  border-bottom-left-radius: var(--bs-btn-border-radius, 0.25rem);
-  border-top-left-radius: var(--bs-btn-border-radius, 0.25rem);
 }
 
 .pl-audio-player-seek-lock {
@@ -164,9 +154,20 @@
   padding: 0.125rem;
 }
 
+.pl-audio-player-mute {
+  color: var(--bs-secondary-color, #6c757d);
+  flex-shrink: 0;
+  min-width: 1.75rem;
+  padding: 0.25rem;
+}
+
+.pl-audio-player-skip:hover,
+.pl-audio-player-mute:hover {
+  color: var(--bs-emphasis-color, #212529);
+}
+
 .pl-audio-player-skip:hover {
   background: var(--bs-secondary-bg, #e9ecef);
-  color: var(--bs-emphasis-color, #212529);
 }
 
 .pl-audio-player-icon {
@@ -312,8 +313,11 @@
 }
 
 .pl-audio-player-volume {
+  accent-color: var(--bs-secondary-color, #6c757d);
+  background: transparent;
   flex: 0 1 6rem;
   min-width: 3rem;
+  width: 6rem;
 }
 
 .pl-audio-player-volume[data-muted='true'] {
@@ -374,6 +378,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .pl-audio-player-mute-control {
+    transition: none;
+  }
+
   .pl-audio-player-icon-loading {
     animation-duration: 1.5s;
   }

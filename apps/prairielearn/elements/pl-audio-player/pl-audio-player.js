@@ -151,7 +151,6 @@
       this.$seek = this.$container.find('.pl-audio-player-seek').first();
       this.$seekTooltip = this.$container.find('.pl-audio-player-seek-tooltip').first();
       this.$time = this.$container.find('.pl-audio-player-time').first();
-      this.$audioButtons = this.$container.find('.pl-audio-player-audio-buttons').first();
       this.$testSoundControl = this.$container.find('.pl-audio-player-test-sound-control').first();
       this.$testSoundButton = this.$container.find('.pl-audio-player-test-sound').first();
       this.$testSoundDots = this.$container.find('.pl-audio-player-test-sound-dot');
@@ -571,7 +570,6 @@
     #hideTestSound(message, error) {
       this.#resetTestSound();
       this.$testSoundControl.prop('hidden', true);
-      this.$audioButtons.attr('data-test-sound-unavailable', 'true');
       if (error) console.error(message, error);
       else console.error(message);
     }

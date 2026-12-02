@@ -5,7 +5,7 @@
   data-pl-audio-player-config="{{config_json}}"
 >
   {{#label}}
-    <p class="fw-semibold mb-1" id="pl-audio-player-label-{{dom_id}}">{{label}}</p>
+    <p class="fw-semibold mb-1 ms-3" id="pl-audio-player-label-{{dom_id}}">{{label}}</p>
   {{/label}}
   <input
     class="pl-audio-player-playback-count"
@@ -14,7 +14,7 @@
     value="{{plays_used}}"
     data-skip-unload-check="true"
   />
-  <div class="pl-audio-player-placeholder rounded text-muted" role="status">
+  <div class="pl-audio-player-placeholder rounded-pill text-muted" role="status">
     <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
     <span>Loading audio player...</span>
   </div>
@@ -32,7 +32,7 @@
     Your browser cannot play this audio file.
   </audio>
   <div
-    class="pl-audio-player-controls rounded"
+    class="pl-audio-player-controls rounded-pill"
     role="group"
     {{#label}}aria-labelledby="pl-audio-player-label-{{dom_id}}"{{/label}}
     {{^label}}aria-label="Audio playback controls"{{/label}}
@@ -41,7 +41,7 @@
     <span class="pl-audio-player-main-controls">
       <span class="pl-audio-player-transport-controls">
         <button
-          class="pl-audio-player-skip pl-audio-player-skip-backward btn btn-sm"
+          class="pl-audio-player-skip pl-audio-player-skip-backward btn btn-sm rounded-circle"
           type="button"
           aria-label="Back 5 seconds"
           hidden
@@ -57,9 +57,13 @@
             <text x="12" y="16" text-anchor="middle">5</text>
           </svg>
         </button>
-        <span class="pl-audio-player-control-lock pl-audio-player-play-lock" role="group" tabindex="-1">
+        <span
+          class="pl-audio-player-control-lock pl-audio-player-play-lock"
+          role="group"
+          tabindex="-1"
+        >
           <button
-            class="pl-audio-player-play btn btn-outline-secondary btn-sm"
+            class="pl-audio-player-play btn btn-outline-secondary btn-sm rounded-pill"
             type="button"
             aria-label="Play"
             aria-describedby="pl-audio-player-status-{{dom_id}}"
@@ -98,7 +102,7 @@
           ></span>
         </span>
         <button
-          class="pl-audio-player-skip pl-audio-player-skip-forward btn btn-sm"
+          class="pl-audio-player-skip pl-audio-player-skip-forward btn btn-sm rounded-circle"
           type="button"
           aria-label="Forward 5 seconds"
           hidden
@@ -110,15 +114,17 @@
             aria-hidden="true"
             focusable="false"
           >
-            <path
-              d="M5.5 6.5A8 8 0 1 1 4 15.5M5.5 2.5v4h4"
-              transform="translate(24 0) scale(-1 1)"
-            ></path>
+            <path d="M5.5 6.5A8 8 0 1 1 4 15.5M5.5 2.5v4h4" transform="translate(24 0) scale(-1 1)"></path>
             <text x="12" y="16" text-anchor="middle">5</text>
           </svg>
         </button>
       </span>
-      <span class="pl-audio-player-control-lock pl-audio-player-seek-lock" role="group" tabindex="-1">
+      <span class="pl-audio-player-time" aria-live="off">0:00 / 0:00</span>
+      <span
+        class="pl-audio-player-control-lock pl-audio-player-seek-lock"
+        role="group"
+        tabindex="-1"
+      >
         <input
           class="pl-audio-player-seek"
           type="range"
@@ -149,7 +155,6 @@
         ></span>
       </span>
     </span>
-    <span class="pl-audio-player-time" aria-live="off">0:00 / 0:00</span>
     <span class="pl-audio-player-audio-buttons" role="group" aria-label="Audio controls">
       {{#limited_playback}}
         <span class="pl-audio-player-test-sound-control">
@@ -178,9 +183,9 @@
           </span>
         </span>
       {{/limited_playback}}
-      <span class="pl-audio-player-mute-control">
+      <span class="pl-audio-player-mute-control rounded-pill">
         <button
-          class="pl-audio-player-mute btn btn-outline-secondary btn-sm"
+          class="pl-audio-player-mute btn btn-sm border-0 rounded-start-pill rounded-end-0"
           type="button"
           aria-label="Mute"
           data-icon="volume"
@@ -206,19 +211,19 @@
             <path d="m14 6-3.5 4"></path>
           </svg>
         </button>
+        <input
+          class="pl-audio-player-volume"
+          type="range"
+          min="0"
+          max="1"
+          step="0.05"
+          value="1"
+          aria-label="Volume"
+        />
       </span>
     </span>
-    <input
-      class="pl-audio-player-volume"
-      type="range"
-      min="0"
-      max="1"
-      step="0.05"
-      value="1"
-      aria-label="Volume"
-    />
   </div>
-  <p class="pl-audio-player-message small text-nowrap mb-0" aria-live="polite">
+  <p class="pl-audio-player-message small text-nowrap mb-0 ms-3" aria-live="polite">
     <span class="pl-audio-player-playback-warning text-danger" hidden></span>
     {{#grading_play_count}}
       <span class="pl-audio-player-grading-play-count text-muted">{{grading_play_count}}</span>
