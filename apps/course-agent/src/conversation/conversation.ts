@@ -5,7 +5,7 @@ import {
 } from '@cloudflare/ai-chat';
 import { MessageType } from '@cloudflare/ai-chat/types';
 import type { DirectoryBackupRecord } from '@cloudflare/sandbox';
-import type { Connection, ConnectionContext } from 'agents';
+import { type Connection, type ConnectionContext, callable } from 'agents';
 import { type UIMessage, createUIMessageStreamResponse, parseJsonEventStream } from 'ai';
 import { z } from 'zod';
 
@@ -20,6 +20,7 @@ import {
   type Review,
   type ReviewPart,
   type ReviewSnapshot,
+  SteerInputSchema,
   type Usage,
   UsageDecisionSchema,
   type UsageReport,
@@ -29,6 +30,7 @@ import {
   emptyUsage,
   isEmptyUsage,
   reviewTag,
+  steerTag,
 } from '@prairielearn/course-agent-types';
 
 import { logEvent, reportError } from '../monitoring.js';
@@ -60,6 +62,7 @@ import {
   missedTurns,
   nextUserMessage,
   reviewResultMarker,
+  steerMarker,
   summarizeReview,
   turnMarker,
 } from './catch-up.js';
@@ -1181,6 +1184,38 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       })
       .finally(() => options.abortSignal?.removeEventListener('abort', abort));
     return createUIMessageStreamResponse({ stream: execution.stream });
+  }
+
+  /**
+   * RPC from the chat socket: add a message to the turn that is running, so staff do not wait
+   * for it to end. Returns false if no turn can take it, and the browser keeps the text then.
+   */
+  @callable()
+  async steer(body: unknown) {
+    const steer = SteerInputSchema.parse(body);
+    const native = this.native;
+    // A review awaiting its result refuses input here as it does between turns.
+    if (
+      !this.active ||
+      !native?.streaming ||
+      this.record.lifecycle.status !== 'waiting_for_agent' ||
+      this.record.review
+    ) {
+      return false;
+    }
+    const input = {
+      tag: steerTag(steer.id),
+      text: steer.text,
+      ...(steer.location ? { page: describePageLocation(steer.location) } : {}),
+    };
+    try {
+      await native.steer(input, steerMarker(steer));
+    } catch (error) {
+      // Codex refuses a message once the turn has ended; a failed connection ends the turn too.
+      logEvent('steer_refused', { conversationId: this.name, reason: String(error) });
+      return false;
+    }
+    return true;
   }
 
   /** Runs alongside sandbox startup, so the title adds no latency to the first turn. */

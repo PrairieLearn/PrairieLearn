@@ -7,6 +7,7 @@ import clsx from 'clsx';
 import {
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
   type SyntheticEvent,
   useCallback,
   useEffect,
@@ -22,10 +23,13 @@ import {
   type ConversationState,
   type InputRequestPart,
   InputRequestPartSchema,
+  MAX_STEER_CHARS,
   type ReviewPart,
   ReviewPartSchema,
+  SteerPartSchema,
   type ToolCall,
   ToolCallSchema,
+  steerTag,
 } from '@prairielearn/course-agent-types';
 import { run } from '@prairielearn/run';
 import { getAppError } from '@prairielearn/trpc/client';
@@ -140,6 +144,7 @@ function ConversationPicker({
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId);
 
   const [draft, setDraft] = useState('');
+  const starter = useStarterPrompt(setDraft);
   // The mode a new conversation starts in: the one this user last chose in this course.
   const defaultApprovalModeKey = trpc.courseAgent.defaultApprovalMode.queryKey();
   const newApprovalMode =
@@ -180,7 +185,7 @@ function ConversationPicker({
   const createError = getAppError<CourseAgentError['Create']>(create.error);
   return (
     <div className="d-flex flex-column flex-grow-1 overflow-hidden">
-      <div className="d-flex gap-2 align-items-center border-bottom px-3 py-2">
+      <div className="d-flex gap-2 align-items-center border-bottom p-3">
         <Dropdown className="flex-grow-1" style={{ minWidth: 0 }}>
           <Dropdown.Toggle
             variant="light"
@@ -243,22 +248,21 @@ function ConversationPicker({
         />
       ) : active ? (
         <FileDropArea enabled={!create.isPending} onDrop={drafts.add}>
-          <div className="flex-grow-1 p-3">
+          <div className="flex-grow-1 overflow-auto p-3" style={{ minHeight: 0 }}>
             {create.isPending ? (
               <div className="d-flex flex-column gap-3">
                 <UserMessage text={create.variables.text} />
                 <PendingStatus label="Starting sandbox…" />
               </div>
             ) : (
-              <p className="text-muted text-center my-4">
-                Ask the course agent about your course or about PrairieLearn.
-              </p>
+              <EmptyConversation onStart={starter.start} />
             )}
             {create.isError && (
               <AppErrorAlert error={createError} render={{ UNKNOWN: ({ message }) => message }} />
             )}
           </div>
           <Composer
+            ref={starter.composerRef}
             draft={draft}
             disabled={create.isPending}
             pending={create.isPending}
@@ -276,6 +280,73 @@ function ConversationPicker({
         </FileDropArea>
       ) : null}
     </div>
+  );
+}
+
+/** Requests staff can send as they are, for those who are not sure what to ask. */
+const STARTER_PROMPTS = [
+  { icon: 'bi-pencil-square', text: 'Help me write a new question' },
+  { icon: 'bi-file-earmark-pdf', text: 'Turn a PDF into a PrairieLearn assessment' },
+  { icon: 'bi-bar-chart', text: 'Find questions students struggled with on my last exam' },
+  { icon: 'bi-calendar-plus', text: 'Set up next semester from my current course instance' },
+];
+
+/**
+ * A starter fills the message box instead of sending, so staff can change it first. Focus and a
+ * brief pulse show where it went.
+ */
+function useStarterPrompt(setDraft: (draft: string) => void) {
+  const composerRef = useRef<HTMLDivElement>(null);
+  const start = (text: string) => {
+    setDraft(text);
+    const composer = composerRef.current;
+    composer?.querySelector('textarea')?.focus();
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      composer?.animate([{}, { transform: 'scale(1.02)' }, {}], {
+        duration: 400,
+        easing: 'ease-out',
+      });
+    }
+  };
+  return { composerRef, start };
+}
+
+function EmptyConversation({ onStart }: { onStart: (text: string) => void }) {
+  return (
+    <div className="my-3">
+      <h3 className="h5 mb-3">What can I help with?</h3>
+      <div className="course-agent-starters">
+        {STARTER_PROMPTS.map(({ icon, text }) => (
+          <StarterPromptButton key={text} icon={icon} text={text} onStart={onStart} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function StarterPromptButton({
+  icon,
+  text,
+  onStart,
+}: {
+  icon: string;
+  text: string;
+  onStart: (text: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="course-agent-starter btn border rounded-3 p-2 d-flex flex-column gap-2 small text-start"
+      onClick={() => onStart(text)}
+    >
+      <span
+        className="course-agent-starter-icon rounded-2 bg-primary-subtle text-primary d-flex align-items-center justify-content-center"
+        aria-hidden="true"
+      >
+        <i className={clsx('bi', icon)} />
+      </span>
+      {text}
+    </button>
   );
 }
 
@@ -426,6 +497,7 @@ function Chat({
   // A result the agent has not received, for example after Stop, goes with the next message.
   const readyToSend = (!pendingReview || lifecycle.reviewWaitsForMessage) && agentIdle;
   const [draft, setDraft] = useState('');
+  const starter = useStarterPrompt(setDraft);
   // A new conversation's first attachments start in the composer, where their uploads show progress.
   const drafts = useDraftAttachments(initialMessage?.attachments);
   const [sending, setSending] = useState(false);
@@ -476,6 +548,11 @@ function Chat({
       .finally(() => setAutoApprovingReviewId(null));
   }, [answeredReviewId, conversationId, queryClient, trpc]);
   const canStop = lifecycle?.status === 'starting' || lifecycle?.status === 'waiting_for_agent';
+  // A message sent while the agent works joins the turn that is running, so it is not sent as a
+  // chat message, which would start a turn of its own. It waits here until the agent reads it.
+  const [steering, setSteering] = useState(false);
+  const [steerFailed, setSteerFailed] = useState(false);
+  const [sentSteers, setSentSteers] = useState<{ id: string; text: string }[]>([]);
   // Wait for initial history before allowing messages to be sent.
   const connected = agent.readyState === 1 && historyReady;
 
@@ -595,21 +672,69 @@ function Chat({
     turnRunning && review.data?.status !== 'decided' && approvalMode !== 'always_approve'
       ? (lifecycle.reviewId ?? null)
       : null;
+  // A message staff sent while the agent worked answers what the agent asked before it.
+  const latestPartTypes = latest?.role === 'assistant' ? latest.parts.map(({ type }) => type) : [];
   const inputRequestOpen =
     !turnRunning &&
-    latest?.role === 'assistant' &&
-    latest.parts.some((part) => part.type === 'data-input-request');
+    latestPartTypes.lastIndexOf('data-input-request') > latestPartTypes.lastIndexOf('data-steer');
+  const readSteerIds = new Set(
+    messages.flatMap(({ parts }) =>
+      parts.flatMap((part) => (part.type === 'data-steer' ? [part.id] : [])),
+    ),
+  );
+  const unreadSteers = sentSteers.filter(({ id }) => !readSteerIds.has(steerTag(id)));
+  // The agent never gets a message the turn ended before it read, so it goes back to the composer.
+  // Chat history is complete only once the turn's response has ended, and after a reconnect only
+  // once the server has sent it again.
+  if (sentSteers.length > 0 && lifecycle && historyReady && !canStop && !responseActive) {
+    setSentSteers([]);
+    if (unreadSteers.length > 0) {
+      setDraft((current) =>
+        [...unreadSteers.map(({ text }) => text), current.trim()].filter(Boolean).join('\n\n'),
+      );
+    }
+  }
   const stickToBottom = useStickToBottom({ initial: 'instant', resize: 'smooth' });
   // A stable transform lets memoized Markdown blocks skip re-rendering.
   const linkTransform = useMemo(() => courseFileLinkTransform(courseId), [courseId]);
 
   const canSend = connected && readyToSend && !responseActive && !sending;
+  // Files reach the agent when a turn starts, so a message with files waits for the next one.
+  const waitingToSendFiles = canStop && !pendingReview && drafts.attachments.length > 0;
+  // A sandbox that is starting has no turn to add a message to yet.
+  const canSteer =
+    connected &&
+    lifecycle?.status === 'waiting_for_agent' &&
+    !pendingReview &&
+    drafts.attachments.length === 0;
+  const tooLongToSteer = canSteer && draft.trim().length > MAX_STEER_CHARS;
 
   const submit = (event?: SyntheticEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if (!text || responseActive || !connected || sending || deny.isPending) return;
+    if (!text || !connected || sending || deny.isPending || steering) return;
+    if (canSteer) {
+      if (tooLongToSteer) return;
+      const steer = { id: crypto.randomUUID(), text, location: currentPageLocation() };
+      setSteering(true);
+      setSteerFailed(false);
+      void agent
+        .call<boolean>('steer', [steer])
+        .then(
+          (sent) => {
+            // A message the turn ended too soon to take stays in the composer, to send as usual.
+            if (!sent) return;
+            setSentSteers((steers) => [...steers, { id: steer.id, text }]);
+            setDraft('');
+          },
+          () => setSteerFailed(true),
+        )
+        .finally(() => setSteering(false));
+      return;
+    }
+    if (responseActive) return;
     if (!replyDenies && !canSend) return;
+    setSteerFailed(false);
     void send(text, drafts.attachments, replyDenies ? lifecycle.reviewId! : undefined).then(
       (sent) => {
         if (sent) setDraft('');
@@ -629,14 +754,13 @@ function Chat({
         role="region"
         aria-label="Conversation"
       >
-        <div ref={stickToBottom.contentRef} className="d-flex flex-column gap-3 p-3">
+        {/* Extra room under the last message keeps it from sitting against the message box. */}
+        <div ref={stickToBottom.contentRef} className="d-flex flex-column gap-3 p-3 pb-5">
           {!showInitialText && !historyReady && !connectionError && !connectionFailed && (
             <Loading />
           )}
-          {historyReady && !showInitialText && messages.length === 0 && (
-            <p className="text-muted text-center my-4">
-              Ask the course agent about your course or about PrairieLearn.
-            </p>
+          {historyReady && !showInitialText && !sending && messages.length === 0 && (
+            <EmptyConversation onStart={starter.start} />
           )}
           {messages.map((message, index) => (
             <Message
@@ -657,6 +781,14 @@ function Chat({
             />
           ))}
           {showInitialText && <UserMessage text={initialText} />}
+          {unreadSteers.map(({ id, text }) => (
+            <div key={id} className="d-flex flex-column gap-1 opacity-75">
+              <UserMessage text={text} />
+              <small className="align-self-end text-body-secondary">
+                The agent will read this when it finishes its current step.
+              </small>
+            </div>
+          ))}
           {/* Stop can end the stream before history records the review, which would otherwise
               leave the conversation waiting on a review with no card to decide it. */}
           {historyReady &&
@@ -697,6 +829,9 @@ function Chat({
           {deny.isError && (
             <AppErrorAlert error={denyError} render={{ UNKNOWN: ({ message }) => message }} />
           )}
+          {steerFailed && (
+            <Alert variant="danger">Could not send your message. Send it again.</Alert>
+          )}
           {saveApprovalModeError && (
             <AppErrorAlert
               error={saveApprovalModeError}
@@ -718,8 +853,9 @@ function Chat({
         </div>
       </div>
       <Composer
+        ref={starter.composerRef}
         draft={draft}
-        disabled={!connected || !(readyToSend || replyDenies) || deny.isPending}
+        disabled={!connected || !(readyToSend || replyDenies || canSteer) || deny.isPending}
         placeholder={
           replyDenies
             ? 'Explain what to change…'
@@ -728,7 +864,15 @@ function Chat({
               : undefined
         }
         sendLabel={replyDenies ? 'Deny and send' : undefined}
-        pending={sending || deny.isPending}
+        pending={sending || deny.isPending || steering}
+        notice={
+          waitingToSendFiles
+            ? 'You can send files once the agent finishes.'
+            : tooLongToSteer
+              ? 'This message is too long to send while the agent works. Shorten it, or send it once the agent finishes.'
+              : undefined
+        }
+        sendWhileRunning={canSteer && !tooLongToSteer}
         attachments={drafts.attachments}
         approvalMode={approvalMode}
         stopDisabled={!connected || !canStop}
@@ -748,6 +892,7 @@ function Chat({
 }
 
 function Composer({
+  ref,
   draft,
   onDraftChange,
   onSubmit,
@@ -755,6 +900,8 @@ function Composer({
   placeholder = 'Ask the course agent…',
   sendLabel = 'Send',
   pending = false,
+  notice,
+  sendWhileRunning = false,
   attachments,
   approvalMode,
   onApprovalModeChange,
@@ -764,6 +911,7 @@ function Composer({
   children,
   onStop,
 }: {
+  ref?: Ref<HTMLDivElement>;
   draft: string;
   onDraftChange: (draft: string) => void;
   onSubmit: (event?: SyntheticEvent) => void;
@@ -772,6 +920,10 @@ function Composer({
   sendLabel?: string;
   /** Sending: the draft and its attachments stay visible but can't be edited. */
   pending?: boolean;
+  /** Why the message can't be sent yet. */
+  notice?: string;
+  /** Show Send beside Stop: the agent takes messages while it works. */
+  sendWhileRunning?: boolean;
   attachments: DraftAttachment[];
   approvalMode: EnumCourseAgentApprovalMode;
   onApprovalModeChange: (mode: EnumCourseAgentApprovalMode) => void;
@@ -795,7 +947,10 @@ function Composer({
 
   return (
     <Form className="border-top p-3" onSubmit={submit}>
-      <div className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}>
+      <div
+        ref={ref}
+        className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}
+      >
         <DraftAttachmentList
           attachments={attachments}
           sending={pending}
@@ -808,7 +963,8 @@ function Composer({
           value={draft}
           placeholder={placeholder}
           aria-label="Message"
-          disabled={pending}
+          // Read-only rather than disabled, so the box keeps focus for the next message.
+          readOnly={pending}
           onChange={(event) => onDraftChange(event.target.value)}
           onKeyDown={onKeyDown}
           onPaste={(event) => {
@@ -824,6 +980,11 @@ function Composer({
             onAttach([...event.clipboardData.files]);
           }}
         />
+        {notice && (
+          <div className="small text-body-secondary mt-2" role="status">
+            {notice}
+          </div>
+        )}
         <div className="d-flex align-items-center gap-2 mt-2">
           <input
             ref={fileInputRef}
@@ -848,7 +1009,7 @@ function Composer({
           <ApprovalModePicker mode={approvalMode} onChange={onApprovalModeChange} />
           <div className="d-flex align-items-center gap-2 ms-auto flex-shrink-0">
             {children}
-            {onStop ? (
+            {onStop && (
               <Button
                 variant="outline-secondary"
                 size="sm"
@@ -858,7 +1019,8 @@ function Composer({
                 <i className="bi bi-stop-fill me-1" aria-hidden="true" />
                 Stop
               </Button>
-            ) : (
+            )}
+            {(!onStop || sendWhileRunning) && (
               <Button
                 type="submit"
                 size="sm"
@@ -954,7 +1116,7 @@ function Message({
   // the end of the message.
   type Card =
     | ({ kind: 'review' } & ReviewPart)
-    | { kind: 'input'; key: string; request: InputRequestPart };
+    | { kind: 'input'; key: string; request: InputRequestPart; answered?: boolean };
   const renderCard = (card: Card) =>
     card.kind === 'review' ? (
       // One key per review, so the card keeps its state when the marker arrives.
@@ -969,7 +1131,7 @@ function Message({
       <InputRequestCard
         key={card.key}
         part={card.request}
-        answered={answered}
+        answered={answered || card.answered === true}
         canAnswer={canAnswer}
         onAnswer={onAnswer}
       />
@@ -1012,6 +1174,20 @@ function Message({
     } else if (part.type === 'data-input-request') {
       const request = InputRequestPartSchema.safeParse(part.data).data;
       if (request) cards.push({ kind: 'input', key, request });
+    } else if (part.type === 'data-steer') {
+      const steer = SteerPartSchema.safeParse(part.data).data;
+      if (!steer) continue;
+      // It answers what the agent asked before it, so those cards go above it as answered.
+      rendered.push(
+        ...cards.map((card) =>
+          renderCard(card.kind === 'input' ? { ...card, answered: true } : card),
+        ),
+        // Spaced like a message of its own, which is how staff sent it.
+        <div key={key} className="d-flex flex-column my-2">
+          <UserMessage text={steer.text} />
+        </div>,
+      );
+      cards = [];
     } else if (part.type === 'data-turn') {
       rendered.push(...cards.map(renderCard));
       cards = [];
