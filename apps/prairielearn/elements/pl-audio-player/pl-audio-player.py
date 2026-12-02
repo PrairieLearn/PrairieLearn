@@ -365,7 +365,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "grading_play_count": (
             f"Student played this audio {plays_used} "
             f"{'time' if plays_used == 1 else 'times'}."
-            if data["manual_grading"]
+            if data["manual_grading"] and not data["ai_grading"]
             else None
         ),
         "limited_playback": client_config["maxPlays"] is not None,

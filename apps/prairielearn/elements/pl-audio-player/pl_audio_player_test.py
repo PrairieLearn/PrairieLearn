@@ -21,6 +21,7 @@ def data(tmp_path: Path) -> dict[str, Any]:
         "params": {},
         "variant_seed": 12345,
         "manual_grading": False,
+        "ai_grading": False,
         "panel": "question",
         "options": {
             "client_files_question_path": str(question_root),
@@ -364,6 +365,20 @@ def test_player_is_unrestricted_in_manual_grading_view(data: dict[str, Any]) -> 
         ".//span[contains(@class, 'pl-audio-player-grading-play-count')]"
     )[0]
     assert grading_count.text_content() == "Student played this audio 1 time."
+
+
+def test_ai_grading_does_not_invent_a_student_playback_count(
+    data: dict[str, Any],
+) -> None:
+    html = '<pl-audio-player url="https://example.test/clip.wav"></pl-audio-player>'
+    prepare(html, data)
+    data["manual_grading"] = True
+    data["ai_grading"] = True
+    data["raw_submitted_answers"] = {}
+
+    document = lxml.html.fragment_fromstring(render(html, data))
+
+    assert "Student played this audio" not in document.text_content()
 
 
 @pytest.mark.parametrize(
