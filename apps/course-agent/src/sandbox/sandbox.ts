@@ -175,9 +175,21 @@ function repositorySnapshotKey(
   return `repository-snapshots/${courseId}/${repository}@${branch}.json`;
 }
 
-// The named types ctx.container.start() accepts; it rejects `basic`.
+// The named types ctx.container.start() accepts; it rejects `basic`. A custom size is JSON, such as
+// {"vcpu":2,"memoryMib":6144,"diskMb":12000}: CPU is billed only while in use, but memory and disk
+// for as long as the sandbox runs, so vCPUs can be added without paying for more of either.
 // https://developers.cloudflare.com/containers/configuration/scheduling-policy/#choose-an-instance-size-at-runtime
 const InstanceTypeSchema = z.enum(['lite', 'standard-1', 'standard-2', 'standard-3', 'standard-4']);
+const CustomInstanceSchema = z.strictObject({
+  vcpu: z.number().positive(),
+  memoryMib: z.number().int().positive(),
+  diskMb: z.number().int().positive(),
+});
+
+function parseInstance(value: string) {
+  const named = InstanceTypeSchema.safeParse(value);
+  return named.success ? named.data : CustomInstanceSchema.parse(JSON.parse(value));
+}
 
 // Cloudflare's maximum time a container can stay disconnected from its Durable Object.
 // AGENT_TURN_SECONDS + USER_IDLE_SECONDS must fit within it.
@@ -355,7 +367,7 @@ export class CourseSandbox extends DurableObject<Env> {
     checkpoint: DirectoryBackupRecord | null,
   ) {
     if (this.container.running) throw new Error('Refusing to reinitialize a running sandbox');
-    const instance = InstanceTypeSchema.parse(this.env.SANDBOX_INSTANCE_TYPE);
+    const instance = parseInstance(this.env.SANDBOX_INSTANCE_TYPE);
     const started = Date.now();
     // The default `lite` (256 MiB) is too small for Codex and course tooling, and running out of
     // memory restarts the instance, losing unsaved edits.
@@ -412,7 +424,7 @@ export class CourseSandbox extends DurableObject<Env> {
     // Returned rather than only logged: this Durable Object's logs can arrive late or not at all
     // while its container keeps it busy, so the conversation logs startup instead.
     return {
-      instance,
+      instance: this.env.SANDBOX_INSTANCE_TYPE,
       workspaceFilesystem,
       containerStartMs: containerStarted - started,
       setupMs: Date.now() - containerStarted,
