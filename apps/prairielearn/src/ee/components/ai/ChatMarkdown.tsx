@@ -91,6 +91,10 @@ const components: Components = {
 // outside of code spans; without `raw`, HTML is shown as written instead.
 const rehypePlugins = [defaultRehypePlugins.sanitize, defaultRehypePlugins.harden];
 
+// A new array on each render would have Streamdown render every finished block of a reply again
+// whenever the reply grows.
+const remarkPlugins = Object.values(defaultRemarkPlugins);
+
 // Streamdown runs the math plugin's rehype step after the sanitizer, which
 // would otherwise strip KaTeX's markup. KaTeX's defaults reject commands like
 // `\href` and `\htmlClass` that would put links or classes from a reply into
@@ -110,13 +114,15 @@ const mathPlugins = {
  */
 const STREAM_ANIMATION = {
   animation: 'fadeIn',
+  // `courseAgent.css` holds words to this length.
   duration: 400,
   easing: 'ease-out',
   sep: 'word',
+  // The longest a word waits to start fading in, so words that arrive together don't lag far behind.
+  maxBacklogMs: 320,
 } satisfies AnimateOptions;
 
-/** The longest Streamdown makes a word wait to start fading in, plus the fade itself. */
-const FADE_TAIL_MS = 320 + STREAM_ANIMATION.duration;
+const FADE_TAIL_MS = STREAM_ANIMATION.maxBacklogMs + STREAM_ANIMATION.duration;
 
 /**
  * Keeps words fading for a moment after the text stops streaming. Streamdown drops the fade as
@@ -184,7 +190,7 @@ export function ChatMarkdown({
       parseMarkdownIntoBlocksFn={math ? parseMarkdownIntoChatBlocks : undefined}
       plugins={math ? mathPlugins : undefined}
       rehypePlugins={rehypePlugins}
-      remarkPlugins={Object.values(defaultRemarkPlugins)}
+      remarkPlugins={remarkPlugins}
       // A link that is still streaming has no destination yet, so it is shown
       // as text until it is complete.
       remend={{

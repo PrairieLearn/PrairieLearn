@@ -273,16 +273,13 @@ textarea.course-agent-composer-input {
   }
 }
 
-/* A tick pops in when approved changes are saved. */
-.course-agent-pop {
-  animation: course-agent-pop 250ms ease-out;
-}
-
-@keyframes course-agent-pop {
-  from {
-    opacity: 0;
-    transform: scale(0.4);
-  }
+/*
+ * Streamdown sets a word's fade to 0ms once it has rendered the word, so rendering its paragraph
+ * again, as each new chunk of a reply does, would show the words still fading all at once. This
+ * keeps their fade at `STREAM_ANIMATION.duration` in `ChatMarkdown`.
+ */
+[data-sd-animate] {
+  animation-duration: 400ms;
 }
 
 /* As tall as the choices it replaces, so the card keeps its size while the changes are saved. */
@@ -467,11 +464,8 @@ body:has(.course-agent-panel-animate) .app-main {
 
   .course-agent-rise,
   .course-agent-fade,
-  .course-agent-pop {
-    animation: none;
-  }
-
-  [data-sd-animate] {
+  [data-sd-animate],
+  [data-sd-animate-marker]::marker {
     animation: none;
   }
 

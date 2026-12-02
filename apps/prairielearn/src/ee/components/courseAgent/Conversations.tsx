@@ -388,7 +388,6 @@ function ActivityStatus({
   workingSince,
   startingSandbox,
   writing,
-  fadeIn,
 }: {
   /**
    * When the agent service says the turn started; null if it does not say, as an older service
@@ -398,8 +397,6 @@ function ActivityStatus({
   startingSandbox: boolean;
   /** The agent's text is streaming in, which shows it at work, as in Codex. */
   writing: boolean;
-  /** False when the line takes over from the one shown while the conversation was created. */
-  fadeIn: boolean;
 }) {
   const [shown, setShown] = useState(!writing);
   if (writing && shown) setShown(false);
@@ -420,14 +417,7 @@ function ActivityStatus({
     return () => clearInterval(interval);
   }, []);
   return (
-    <div
-      className={clsx(
-        'small text-body-secondary',
-        fadeIn && 'course-agent-fade',
-        !shown && 'visually-hidden',
-      )}
-      role="status"
-    >
+    <div className={clsx('small text-body-secondary', !shown && 'visually-hidden')} role="status">
       {/* The time changes every second, too often to announce. */}
       <span className="visually-hidden">
         {startingSandbox ? 'Starting sandbox…' : 'The course agent is working…'}
@@ -527,8 +517,6 @@ function Chat({
   // Messages from this position on arrived while the chat was open, and ease in. A conversation's
   // first message rose into view before this chat existed, so only the reply to it eases in.
   const [enteringFrom, setEnteringFrom] = useState(initialMessage ? 1 : Infinity);
-  // A new conversation's first status line replaces the one shown while it was created.
-  const [continuesPending] = useState(initialMessage !== undefined);
   const agent = useAgent<ConversationState>({
     agent: 'Conversation',
     basePath: `pl/course/${courseId}/course_agent/conversations/${conversationId}`,
@@ -716,9 +704,6 @@ function Chat({
   // A dropped connection does not stop the turn, so its steps still read as running meanwhile.
   const turnActive = responseActive || lifecycle?.status === 'waiting_for_agent';
   const working = turnActive && !connectionFailed && !connectionError;
-  // Only a turn that starts while the chat is open eases in, not one already running on load.
-  const [sawAgentIdle, setSawAgentIdle] = useState(false);
-  if (agentIdle && !responseActive && !sawAgentIdle) setSawAgentIdle(true);
   // The server reports the turn's lifecycle before the SDK marks the response active.
   const startingSandbox =
     !connectionFailed &&
@@ -849,7 +834,10 @@ function Chat({
               answered={index < lastUserIndex}
               canAnswer={canSend}
               onAlwaysApprove={() => changeApprovalMode('always_approve')}
-              onAnswer={(text) => void send(text, [])}
+              onAnswer={(text) => {
+                setEnteringFrom(messages.length);
+                void send(text, []);
+              }}
             />
           ))}
           {showInitialText && <UserMessage text={initialText} />}
@@ -871,7 +859,6 @@ function Chat({
               workingSince={lifecycle === null ? undefined : (lifecycle.workingSince ?? null)}
               startingSandbox={startingSandbox}
               writing={!startingSandbox && writing}
-              fadeIn={sawAgentIdle && (!continuesPending || lastUserIndex > 0)}
             />
           )}
           {/* Messages sent while the agent works wait below what it is doing, as in Codex. */}
@@ -1245,7 +1232,7 @@ function Message({
           part={part}
           urlTransform={linkTransform}
           codeBlock={ChatCodeBlock}
-          arriving={live}
+          arriving={live && entering}
           math
           animated
         />,

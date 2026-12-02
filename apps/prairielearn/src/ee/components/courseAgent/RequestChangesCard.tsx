@@ -78,12 +78,11 @@ export function RequestChangesCard({
   const actionsDisabled = !pending || decision.isPending;
   const canApprove = !!pending?.diff.files;
   const approving = decision.isPending && decision.variables.decision === 'approved';
-  // What the card is waiting on once the changes are approved, shown in place of the choices.
-  const progress =
-    (data?.status === 'decided' && !data.result) || approving ? 'Saving and syncing' : null;
+  // Approved changes are being saved, which shows in place of the choices.
+  const saving = (data?.status === 'decided' && !data.result) || approving;
   // A result that arrives while the card is open eases in; one loaded with history is just shown.
   const [sawUndecided, setSawUndecided] = useState(false);
-  if ((pending || progress) && !sawUndecided) setSawUndecided(true);
+  if ((pending || saving) && !sawUndecided) setSawUndecided(true);
   return (
     <div className="border rounded p-2">
       {data?.status === 'decided' && data.autoApproved && (
@@ -95,7 +94,7 @@ export function RequestChangesCard({
       {data?.status === 'decided' && data.result ? (
         <ReviewResult result={data.result} entering={sawUndecided} />
       ) : data?.status === 'decided' && data.autoApproved ? (
-        progress && <ReviewProgress progress={progress} />
+        <SavingStatus />
       ) : autoApproving ? (
         <p className="small text-muted mb-0" role="status">
           <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
@@ -106,7 +105,7 @@ export function RequestChangesCard({
           disabled={actionsDisabled}
           canApprove={canApprove}
           fileCount={pending?.diff.files?.length ?? null}
-          progress={progress}
+          saving={saving}
           onViewChanges={() => setShowChanges(true)}
           onDecision={decide}
           onApproveAlways={() => setConfirmingAlways(true)}
@@ -168,7 +167,7 @@ export function RequestChangesCard({
   );
 }
 
-function ReviewProgress({ progress }: { progress: string }) {
+function SavingStatus() {
   return (
     <div
       className="course-agent-review-progress course-agent-fade d-flex align-items-center gap-2 small"
@@ -180,7 +179,7 @@ function ReviewProgress({ progress }: { progress: string }) {
         style={{ width: '0.875rem', height: '0.875rem', borderWidth: '0.125em' }}
         aria-hidden="true"
       />
-      <span className="course-agent-shimmer">{progress}…</span>
+      <span>Saving and syncing…</span>
     </div>
   );
 }
@@ -189,7 +188,7 @@ function ReviewActions({
   disabled,
   canApprove,
   fileCount,
-  progress,
+  saving,
   onViewChanges,
   onDecision,
   onApproveAlways,
@@ -197,8 +196,8 @@ function ReviewActions({
   disabled: boolean;
   canApprove: boolean;
   fileCount: number | null;
-  /** What is happening to approved changes, which replaces the choices while it does. */
-  progress: string | null;
+  /** Approved changes are being saved, which replaces the choices while it happens. */
+  saving: boolean;
   onViewChanges: () => void;
   onDecision: (decision: 'approved' | 'denied') => void;
   onApproveAlways: () => void;
@@ -214,9 +213,9 @@ function ReviewActions({
           ? 'View changes'
           : `View ${fileCount === 1 ? '1 changed file' : `${fileCount} changed files`}`}
       </Button>
-      {progress ? (
+      {saving ? (
         <div className="ms-auto">
-          <ReviewProgress progress={progress} />
+          <SavingStatus />
         </div>
       ) : (
         <div className="d-flex align-items-center gap-2 flex-shrink-0 ms-auto">
@@ -361,10 +360,7 @@ function ReviewResult({
     <div className={clsx(entering && 'course-agent-fade')} role="status">
       <p className="d-flex align-items-baseline gap-2 mb-0">
         {saved && result.sync.status === 'succeeded' && (
-          <i
-            className={clsx('bi bi-check-circle-fill text-success', entering && 'course-agent-pop')}
-            aria-hidden="true"
-          />
+          <i className="bi bi-check-circle-fill text-success" aria-hidden="true" />
         )}
         <span>{message}</span>
       </p>
