@@ -194,6 +194,8 @@
       }
       this.#bind();
       this.#renderState();
+      // Metadata can fail to load before the document-ready handler runs.
+      if (this.media.error) this.#onError();
       playbackCoordinator.register(this);
       this.$placeholder.prop('hidden', true);
       this.$controls.prop('hidden', false);
@@ -456,6 +458,10 @@
       const started = this.media.play();
       if (started && typeof started.catch === 'function') {
         started.catch(() => {
+          if (this.media.error) {
+            this.#onError();
+            return;
+          }
           this.#setLoading(false);
           this.#setStatus('Could not start playback.');
           this.#renderState();

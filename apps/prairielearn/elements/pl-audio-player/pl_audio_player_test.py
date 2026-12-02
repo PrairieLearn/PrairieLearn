@@ -62,7 +62,7 @@ def test_explicit_question_file_is_resolved_and_rendered(data: dict[str, Any]) -
     prepare(html, data)
     document = lxml.html.fragment_fromstring(render(html, data))
 
-    assert document.xpath(".//source")[0].attrib["src"] == (
+    assert document.xpath(".//audio")[0].attrib["src"] == (
         "/q/7/clientFilesQuestion/clips/hello%20world.wav"
     )
     audio = document.xpath(".//audio")[0]
@@ -90,10 +90,7 @@ def test_audio_sources_resolve_with_case_insensitive_extensions(
     prepare(html, data)
     document = lxml.html.fragment_fromstring(render(html, data))
 
-    assert document.xpath(".//audio/source")[0].attrib == {
-        "src": expected_url,
-        "type": "audio/wav",
-    }
+    assert document.xpath(".//audio")[0].attrib["src"] == expected_url
 
 
 @pytest.mark.parametrize(
@@ -128,7 +125,7 @@ def test_external_url_extension_is_decoded_without_changing_source(
     prepare(html, data)
     document = lxml.html.fragment_fromstring(render(html, data))
 
-    assert document.xpath(".//source")[0].attrib == {"src": url, "type": "audio/mpeg"}
+    assert document.xpath(".//audio")[0].attrib["src"] == url
 
 
 @pytest.mark.parametrize(

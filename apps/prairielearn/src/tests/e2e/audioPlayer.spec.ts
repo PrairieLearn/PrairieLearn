@@ -19,6 +19,17 @@ const test = createTest({
   authUin: STUDENT.uin,
   authEmail: STUDENT.uid,
 });
+const LOAD_FAILURE_STUDENT = {
+  ...STUDENT,
+  uid: 'audio-player-load-failure-e2e@example.com',
+  uin: 'E2E-AUDIO-LOAD-FAILURE',
+};
+const loadFailureTest = createTest({
+  authUid: LOAD_FAILURE_STUDENT.uid,
+  authName: LOAD_FAILURE_STUDENT.name,
+  authUin: LOAD_FAILURE_STUDENT.uin,
+  authEmail: LOAD_FAILURE_STUDENT.uid,
+});
 
 function createAudio(duration: number) {
   const audio = Buffer.alloc(44 + 32000 * duration);
@@ -96,3 +107,62 @@ test('restores a used play from the submission without browser storage', async (
     await syncCourse(testCoursePath);
   }
 });
+
+loadFailureTest(
+  'reports local and external load failures without using a play',
+  async ({ page, testCoursePath, courseInstance }) => {
+    const questionPath = path.join(testCoursePath, 'questions/addNumbers/question.html');
+    const original = await fs.readFile(questionPath, 'utf8');
+    const audioPath = path.join(
+      testCoursePath,
+      'questions/addNumbers/clientFilesQuestion/unavailable.wav',
+    );
+
+    try {
+      await fs.mkdir(path.dirname(audioPath), { recursive: true });
+      await fs.writeFile(audioPath, createAudio(0.25));
+      await fs.writeFile(
+        questionPath,
+        `${original}
+        <pl-question-panel>
+          <pl-audio-player file-name="unavailable.wav" max-plays="1" label="Local recording"></pl-audio-player>
+          <pl-audio-player url="https://audio.example.test/unavailable.wav" max-plays="1" label="External recording"></pl-audio-player>
+        </pl-question-panel>`,
+      );
+      await syncCourse(testCoursePath);
+      const student = await getOrCreateUser(LOAD_FAILURE_STUDENT);
+      await ensureUncheckedEnrollment({
+        userId: student.id,
+        courseInstance,
+        authzData: dangerousFullSystemAuthz(),
+        requiredRole: ['System'],
+        actionDetail: 'implicit_joined',
+      });
+      await page.route('**/unavailable.wav', (route) => route.fulfill({ status: 404 }));
+
+      await page.goto(`/pl/course_instance/${courseInstance.id}/assessments`);
+      await page.getByRole('link', { name: 'Homework for automatic test suite' }).click();
+      await page.getByRole('link', { name: 'Add two numbers' }).click();
+
+      await expect(
+        page.getByText('Audio failed to load; play not used.', { exact: true }),
+      ).toHaveCount(2);
+      for (const label of ['Local recording', 'External recording']) {
+        const play = page
+          .getByRole('group', { name: label, exact: true })
+          .getByRole('button', { name: 'Play', exact: true });
+        await expect(play).toBeEnabled();
+        await play.click();
+        await expect(play).toHaveAttribute('aria-busy', 'false');
+      }
+      await expect(
+        page.getByText('Audio failed to load; play not used.', { exact: true }),
+      ).toHaveCount(2);
+      await expect(page.getByText('1 play left.', { exact: true })).toHaveCount(2);
+    } finally {
+      await fs.writeFile(questionPath, original);
+      await fs.rm(audioPath);
+      await syncCourse(testCoursePath);
+    }
+  },
+);

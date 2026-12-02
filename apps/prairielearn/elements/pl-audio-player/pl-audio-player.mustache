@@ -24,12 +24,12 @@
   <audio
     hidden
     preload="metadata"
+    src="{{src}}"
     aria-describedby="pl-audio-player-status-{{dom_id}}"
     {{#label}}aria-labelledby="pl-audio-player-label-{{dom_id}}"{{/label}}
     {{^label}}aria-label="Audio playback controls"{{/label}}
   >
-    <source src="{{src}}" {{#mime_type}} type="{{mime_type}}"{{/mime_type}} /> Your browser cannot
-    play this audio file.
+    Your browser cannot play this audio file.
   </audio>
   <div
     class="pl-audio-player-controls rounded"

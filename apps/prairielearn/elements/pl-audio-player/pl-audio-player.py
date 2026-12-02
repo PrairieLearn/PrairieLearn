@@ -30,16 +30,6 @@ DIRECTORY_URL_OPTIONS = {
 
 AUDIO_EXTENSIONS = frozenset({".aac", ".flac", ".m4a", ".mp3", ".oga", ".ogg", ".wav"})
 
-MIME_TYPES = {
-    ".aac": "audio/aac",
-    ".flac": "audio/flac",
-    ".m4a": "audio/mp4",
-    ".mp3": "audio/mpeg",
-    ".oga": "audio/ogg",
-    ".ogg": "audio/ogg",
-    ".wav": "audio/wav",
-}
-
 PARAMS_KEY = "_pl_audio_player"
 PLAYBACK_COUNT_NAME_PREFIX = "_pl_audio_player_plays_"
 SCHEMA_PATH = Path(__file__).parent / "schemas" / "pl-audio-player.json"
@@ -349,13 +339,11 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     selection = state[config.player_name]
     if "url" in selection:
         src = selection["url"]
-        extension = _url_extension(src)
     else:
         directory = Directory(selection["directory"])
         file_name = selection["file_name"]
         base_url = str(data["options"][DIRECTORY_URL_OPTIONS[directory]]).rstrip("/")
         src = f"{base_url}/{_url_path(file_name)}"
-        extension = PurePosixPath(file_name).suffix.lower()
     dom_id = pl.get_uuid()
     variant_id = data["options"].get("variant_id")
     client_config = config.to_client_dict(
@@ -381,7 +369,6 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             else None
         ),
         "limited_playback": client_config["maxPlays"] is not None,
-        "mime_type": MIME_TYPES.get(extension),
         "playback_count_name": _playback_count_name(config.player_name),
         "plays_used": plays_used,
         "src": src,

@@ -374,6 +374,17 @@ describe('pl-audio-player', () => {
     );
   });
 
+  it('reports audio that failed before the controls initialized', async () => {
+    const player = createPlayer({ config: { externalAudio: true } });
+    Object.defineProperty(player.media, 'error', { value: { code: 4 } });
+
+    await player.initialize();
+
+    expect(player.playButton.getAttribute('aria-busy')).toBe('false');
+    expect(player.container.textContent).toContain('Audio failed to load; play not used.');
+    expect(player.count.value).toBe('0');
+  });
+
   it('consumes plays only on playback, preserves pause/resume, and prevents a third session', async () => {
     const player = createPlayer();
     await player.initialize();
