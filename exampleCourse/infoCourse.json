@@ -143,6 +143,16 @@
           "enum": ["sports", "cooking", "travel"]
         }
       }
+    },
+    "sortingMistakes": {
+      "uuid": "32ad798d-6b9b-41b6-a174-9590985376cb",
+      "scope": "assessmentInstance",
+      "dataVersion": 1,
+      "properties": {
+        "items": { "type": "string", "default": "[]" },
+        "hashes": { "type": "string", "default": "{}" },
+        "submitted": { "type": "boolean", "default": false }
+      }
     }
   }
 }

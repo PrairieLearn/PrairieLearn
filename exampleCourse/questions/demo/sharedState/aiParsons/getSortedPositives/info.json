@@ -1,0 +1,16 @@
+{
+  "uuid": "1c7a6577-4d1e-41db-870b-2c099a4dd826",
+  "title": "Demo: AI Parsons, sorted positive values (write code)",
+  "topic": "Demo",
+  "tags": ["v3", "code"],
+  "type": "v3",
+  "singleVariant": true,
+  "gradingMethod": "External",
+  "externalGradingOptions": {
+    "image": "prairielearn/grader-python-pytest:lite",
+    "timeout": 30
+  },
+  "sharedStateAccess": {
+    "mistakes": "sortingMistakes"
+  }
+}

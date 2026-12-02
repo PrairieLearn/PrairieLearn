@@ -1,0 +1,28 @@
+{
+  "uuid": "bf006beb-c4c9-40b7-98b7-9e50def4a649",
+  "type": "Homework",
+  "title": "Demo: Parsons problems with distractors from your own mistakes",
+  "set": "Homework",
+  "module": "AnotherModule",
+  "number": "5",
+  "allowIssueReporting": true,
+  "zones": [
+    {
+      "title": "Part 1: write the code",
+      "questions": [
+        { "id": "demo/sharedState/aiParsons/checkIfSorted", "autoPoints": 5 },
+        { "id": "demo/sharedState/aiParsons/getSortedPositives", "autoPoints": 5 },
+        { "id": "demo/sharedState/aiParsons/sumSmallestN", "autoPoints": 5 }
+      ]
+    },
+    {
+      "title": "Part 2: Parsons problems with distractors from your mistakes",
+      "lockpoint": true,
+      "questions": [
+        { "id": "demo/sharedState/aiParsons/collectEvensInOrder", "autoPoints": 5 },
+        { "id": "demo/sharedState/aiParsons/flattenNSort", "autoPoints": 5 }
+      ]
+    }
+  ],
+  "text": "<p>This assessment demonstrates using <strong>shared state</strong> to personalize later questions. In Part 1 you write three functions. Every submission is analyzed, and the mistakes you make across all three are collected in a shared-state object. Part 2 is locked until you move past Part 1; it has two Parsons problems for <em>different</em> functions whose incorrect blocks are chosen from your Part 1 mistakes. If no mistakes were collected, Part 2 uses its standard hand-written distractors.</p><p>Syntax errors are always detected. Detecting logic errors, and mapping mistakes that have no hand-written distractor, requires an OpenAI API key; see <code>serverFilesCourse/ai_distractors.py</code>.</p>"
+}

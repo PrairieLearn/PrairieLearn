@@ -1,0 +1,16 @@
+{
+  "uuid": "32f95bc7-d514-4d5e-8c76-03583e02fd3f",
+  "title": "Demo: AI Parsons, sum the smallest N values (write code)",
+  "topic": "Demo",
+  "tags": ["v3", "code"],
+  "type": "v3",
+  "singleVariant": true,
+  "gradingMethod": "External",
+  "externalGradingOptions": {
+    "image": "prairielearn/grader-python-pytest:lite",
+    "timeout": 30
+  },
+  "sharedStateAccess": {
+    "mistakes": "sortingMistakes"
+  }
+}

@@ -1,0 +1,18 @@
+<pl-question-panel>
+  <p>
+  Rearrange the lines of code to create a function called <code>flatten_n_sort</code> that takes a list of
+  lists of numbers and returns a single sorted list of numbers. For example,
+  the following function call:</p>
+  <pl-code language="python">
+flatten_n_sort([[2, 1, 2, 3], [7, 4, 1, 6]])</pl-code>
+  <p> should return <code>[1, 1, 2, 2, 3, 4, 6, 7]</code>.</p>
+</pl-question-panel>
+
+<pl-order-blocks format="code" code-language="python" answers-name="flattennsort" grading-method="ranking" feedback="first-wrong-verbose" indentation="true">
+  {{#params.blocks}}
+  <pl-answer tag="{{tag}}" correct="true" indent="{{indent}}" ranking="{{ranking}}">{{text}}</pl-answer>
+  {{/params.blocks}}
+  {{#params.distractors}}
+  <pl-answer correct="false" distractor-for="{{for_tag}}" distractor-feedback="{{feedback}}">{{block}}</pl-answer>
+  {{/params.distractors}}
+</pl-order-blocks>

@@ -1,0 +1,11 @@
+{
+  "uuid": "5febcb3c-4049-4f41-b570-8714e6e6c7ef",
+  "title": "Demo: AI Parsons, flatten and sort (Parsons)",
+  "topic": "Demo",
+  "tags": ["v3"],
+  "type": "v3",
+  "singleVariant": true,
+  "sharedStateAccess": {
+    "mistakes": "sortingMistakes"
+  }
+}
