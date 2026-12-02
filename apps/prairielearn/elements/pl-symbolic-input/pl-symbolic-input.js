@@ -663,6 +663,10 @@
   }
 
   const sourceErrorColor = '#dc3545';
+  const literalErrorColorRun = new RegExp(
+    String.raw`\\textcolor\{${sourceErrorColor}\}\{([a-zA-Z0-9+-]+)\}`,
+    'g',
+  );
 
   /**
    * @param {unknown} value
@@ -1050,7 +1054,6 @@
     });
     if (items.length === 0) {
       clearClientParseError(inputEl, errorEl);
-      clearSourceErrorHighlights(inputEl);
       return;
     }
     const rangesPerItem = applySourceErrorHighlights(inputEl, items);
@@ -1124,6 +1127,7 @@
    * @param {HTMLElement | null | undefined} errorEl
    */
   function clearClientParseError(inputEl, errorEl) {
+    clearSourceErrorHighlights(inputEl);
     if (inputEl.dataset.clientParseWasValid === 'true') {
       inputEl.classList.remove('is-invalid');
       inputEl.removeAttribute('aria-invalid');
@@ -1147,7 +1151,7 @@
    * @returns {[number, number][][]} The highlighted mathfield ranges for each item
    */
   function applySourceErrorHighlights(inputEl, items) {
-    removeSourceErrorHighlights(inputEl);
+    clearSourceErrorHighlights(inputEl);
     if (!('getValue' in inputEl) || !('applyStyle' in inputEl)) return items.map(() => []);
 
     const mf = /** @type {import('mathlive').MathfieldElement} */ (inputEl);
@@ -1156,12 +1160,18 @@
     // rendered as ▢), which can't be color-styled but accepts a background
     // style; custom shadow CSS then renders that background as a red outline
     // of the glyph instead of a solid fill.
-    const freePlaceholders = collectPlaceholderOffsets(mf);
+    const offsets = mapLatexOffsets(
+      mf,
+      items.flatMap(({ sourceOffsets }) => sourceOffsets ?? []),
+    );
+    /** @type {number[] | undefined} */
+    let freePlaceholders;
     return items.map(({ sourceOffsets }) => {
       if (!sourceOffsets) return [];
       const [start, end] = sourceOffsets;
       if (start === end) {
-        const near = latexOffsetToMathfieldOffset(mf, start) ?? mf.lastOffset;
+        freePlaceholders ??= collectPlaceholderOffsets(mf);
+        const near = offsets.get(start) ?? mf.lastOffset;
         const index = nearestOffsetIndex(freePlaceholders, near);
         if (index === -1) return [];
         const offset = freePlaceholders[index];
@@ -1170,7 +1180,7 @@
         mf.applyStyle({ backgroundColor: sourceErrorColor }, applyStyleOptions(range));
         return [range];
       }
-      const range = latexOffsetsToMathfieldRange(mf, start, end);
+      const range = mathfieldErrorRange(mf, offsets.get(start), offsets.get(end));
       if (!range) return [];
       mf.applyStyle({ color: sourceErrorColor }, applyStyleOptions(range));
       return [range];
@@ -1210,25 +1220,39 @@
    * @param {HTMLElement} inputEl
    */
   function clearSourceErrorHighlights(inputEl) {
-    removeSourceErrorHighlights(inputEl);
+    // Restyling a deeply nested MathLive field is expensive even when no styles change.
+    if (!errorPromptState.get(inputEl)?.prompts.some(({ ranges }) => ranges.length > 0)) return;
+    clearErrorColors(/** @type {import('mathlive').MathfieldElement} */ (inputEl));
   }
 
   /**
-   * @param {HTMLElement} inputEl
+   * @param {import('mathlive').MathfieldElement} mf
+   * @param {string} [styled]
    */
-  function removeSourceErrorHighlights(inputEl) {
-    if (!('applyStyle' in inputEl)) return;
-
-    const mf = /** @type {import('mathlive').MathfieldElement} */ (inputEl);
-    if (mf.lastOffset <= 0) return;
-    // Clear across the whole field rather than just the previously highlighted
-    // ranges: a newly typed character inherits the style of the atom to its
-    // left, so typing next to a red error token (or placeholder box) leaves the
-    // new character styled red even once the expression parses cleanly.
-    mf.applyStyle(
-      { color: 'none', backgroundColor: 'none' },
-      applyStyleOptions([0, mf.lastOffset]),
-    );
+  function clearErrorColors(mf, styled = mf.getValue('latex')) {
+    // A flat field with only error-colored literals is cheap to clear as a whole,
+    // and has no other foreground colors to preserve. Don't inspect its DOM per atom.
+    const plain = styled.replace(literalErrorColorRun, '$1');
+    if (plain.length === mf.lastOffset && /^[a-zA-Z0-9+-]*$/.test(plain)) {
+      if (plain !== styled) mf.applyStyle({ color: 'none' }, applyStyleOptions([0, mf.lastOffset]));
+      return;
+    }
+    // Edits can move the old ranges or extend them when a typed atom inherits red.
+    // Read the current styles before writing: getElementInfo also measures layout.
+    const styles = Array.from({ length: mf.lastOffset + 1 }, (_, i) => mf.getElementInfo(i)?.style);
+    for (const property of /** @type {const} */ (['color', 'backgroundColor'])) {
+      let start = null;
+      for (let i = 0; i <= styles.length; i++) {
+        if (styles[i]?.[property] === sourceErrorColor) {
+          start ??= Math.max(0, i - 1);
+        } else if (start !== null) {
+          if (start < i - 1) {
+            mf.applyStyle({ [property]: 'none' }, applyStyleOptions([start, i - 1]));
+          }
+          start = null;
+        }
+      }
+    }
   }
 
   /**
@@ -1241,15 +1265,12 @@
 
   /**
    * @param {import('mathlive').MathfieldElement} mf
-   * @param {number} start
-   * @param {number} end
-   * @returns {[number, number] | null} A non-empty MathLive range for the LaTeX offsets.
+   * @param {number | undefined} startOffset
+   * @param {number | undefined} endOffset
+   * @returns {[number, number] | null} A non-empty MathLive highlight range.
    */
-  function latexOffsetsToMathfieldRange(mf, start, end) {
-    let startOffset = latexOffsetToMathfieldOffset(mf, start);
-    let endOffset = latexOffsetToMathfieldOffset(mf, end);
-
-    if (startOffset === null || endOffset === null) {
+  function mathfieldErrorRange(mf, startOffset, endOffset) {
+    if (startOffset === undefined || endOffset === undefined) {
       return mf.lastOffset > 0 ? [0, mf.lastOffset] : null;
     }
 
@@ -1266,17 +1287,32 @@
 
   /**
    * @param {import('mathlive').MathfieldElement} mf
-   * @param {number} latexOffset
-   * @returns {number | null} The MathLive field offset for the LaTeX source offset.
+   * @param {number[]} latexOffsets
+   * @returns {Map<number, number>} The first field offset reaching each requested LaTeX offset.
    */
-  function latexOffsetToMathfieldOffset(mf, latexOffset) {
-    for (let offset = 0; offset <= mf.lastOffset; offset++) {
-      const prefixLength = mf.getValue(0, offset, 'latex-unstyled').length;
-      if (prefixLength >= latexOffset) {
-        return offset;
+  function mapLatexOffsets(mf, latexOffsets) {
+    const pending = [...new Set(latexOffsets)].sort((a, b) => a - b);
+    const result = new Map();
+    const latex = mf.getValue('latex-unstyled');
+    let literalPrefix = true;
+    let next = 0;
+    // Resolve all boundaries in one pass. Nested structures can change how an
+    // earlier prefix serializes, so don't binary-search the prefix lengths.
+    for (let offset = 0; next < pending.length && offset <= mf.lastOffset; offset++) {
+      // Single-character math literals concatenate unchanged. Read one atom
+      // at a time until a command, group, or other nonliteral needs MathLive.
+      if (literalPrefix && offset > 0) {
+        const char = latex.charAt(offset - 1);
+        literalPrefix =
+          /^[a-zA-Z0-9+-]$/.test(char) &&
+          mf.getValue(offset - 1, offset, 'latex-unstyled') === char;
+      }
+      const length = literalPrefix ? offset : mf.getValue(0, offset, 'latex-unstyled').length;
+      while (next < pending.length && pending[next] <= length) {
+        result.set(pending[next++], offset);
       }
     }
-    return null;
+    return result;
   }
 
   /**
@@ -1289,11 +1325,12 @@
    * parse cleanly and must not gain a placeholder, which would itself parse
    * as a missing value.
    * @param {import('mathlive').MathfieldElement} mf
+   * @param {string} latex
+   * @param {import('@cortex-js/compute-engine').MathJsonExpression} json
    * @returns {boolean} Whether the mathfield value was rewritten
    */
-  function insertMissingValuePlaceholders(mf) {
-    const latex = mf.getValue('latex-unstyled');
-    const items = collectMathJSONParseErrors(parseLatex(createSyntax(mf), latex));
+  function insertMissingValuePlaceholders(mf, latex, json) {
+    const items = collectMathJSONParseErrors(json);
     const insertAt = new Set();
     for (const { sourceOffsets } of items) {
       if (!sourceOffsets || sourceOffsets[0] !== sourceOffsets[1]) continue;
@@ -1626,12 +1663,25 @@
         errorPromptState.get(/** @type {HTMLElement} */ (mf))?.value !== latex
       ) {
         clearClientParseError(/** @type {HTMLElement} */ (mf), clientErrorEl);
-        clearSourceErrorHighlights(/** @type {HTMLElement} */ (mf));
       }
+      return json;
     };
 
     updateSubmissionData();
-    mf.addEventListener('input', updateSubmissionData);
+    mf.addEventListener('input', (event) => {
+      updateSubmissionData();
+      if (mf.dataset.clientParseError === 'true') return;
+      // History and rich paste can import error colors without a live prompt.
+      // MathLive reports plain LaTeX paste as insertText and uses data for the type in Safari.
+      const { inputType, data } = /** @type {InputEvent} */ (event);
+      if (
+        ['historyUndo', 'historyRedo', 'insertFromPaste'].includes(inputType || data || '') ||
+        data?.includes(sourceErrorColor)
+      ) {
+        const styled = mf.getValue('latex');
+        if (styled.includes(sourceErrorColor)) clearErrorColors(mf, styled);
+      }
+    });
     // Refresh before the unload tracker snapshots the submitted form in the bubbling phase.
     mf.closest('form')?.addEventListener('submit', updateSubmissionData, { capture: true });
 
@@ -1641,8 +1691,9 @@
     // both "Save only" and "Save & Grade" always submit, and the server
     // reports any remaining errors on the submission itself.
     mf.addEventListener('blur', () => {
-      if (insertMissingValuePlaceholders(mf)) updateSubmissionData();
-      const json = parseLatex(createSyntax(mf), mf.getValue('latex-unstyled'));
+      const latex = mf.getValue('latex-unstyled');
+      let json = parseLatex(createSyntax(mf), latex);
+      if (insertMissingValuePlaceholders(mf, latex, json)) json = updateSubmissionData();
       syncClientParseError(/** @type {HTMLElement} */ (mf), clientErrorEl, json);
     });
     mf.addEventListener('selection-change', () =>

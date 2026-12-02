@@ -563,6 +563,25 @@ def generate(data):
         await expect(page.getByText(message)).toBeHidden();
       }
 
+      // Correcting a highlighted operator must clear its color, including on
+      // the newly typed atom and when MathLive restores the edit from history.
+      await fillFormulaEditor(formulaEditor, 'x+');
+      await blurFormulaEditor(formulaEditor);
+      await expect(formulaEditor).toHaveJSProperty('value', String.raw`x\textcolor{#dc3545}{+}`);
+      await formulaEditor.press('End');
+      await formulaEditor.press('1');
+      await expect(formulaEditor).toHaveJSProperty('value', 'x+1');
+      const restoreEdit = (command: 'undo' | 'redo') =>
+        formulaEditor.evaluate(
+          (el, command) =>
+            (el as HTMLElement & { executeCommand(command: string): void }).executeCommand(command),
+          command,
+        );
+      await restoreEdit('undo');
+      await expect(formulaEditor).not.toHaveJSProperty('value', 'x+1');
+      await restoreEdit('redo');
+      await expect(formulaEditor).toHaveJSProperty('value', 'x+1');
+
       // Missing values always render a highlighted placeholder box, even when
       // the student deleted a slot's contents, and each error renders as its
       // own prompt.
