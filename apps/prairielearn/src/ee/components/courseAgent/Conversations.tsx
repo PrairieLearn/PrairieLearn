@@ -250,7 +250,7 @@ function ConversationPicker({
           <div className="flex-grow-1 overflow-auto p-3" style={{ minHeight: 0 }}>
             {create.isPending ? (
               <div className="d-flex flex-column gap-3">
-                <UserMessage text={create.variables.text} />
+                <UserMessage text={create.variables.text} entering />
                 <PendingStatus label="Starting sandbox…" />
               </div>
             ) : (
@@ -388,6 +388,7 @@ function ActivityStatus({
   workingSince,
   startingSandbox,
   writing,
+  fadeIn,
 }: {
   /**
    * When the agent service says the turn started; null if it does not say, as an older service
@@ -397,6 +398,8 @@ function ActivityStatus({
   startingSandbox: boolean;
   /** The agent's text is streaming in, which shows it at work, as in Codex. */
   writing: boolean;
+  /** False when the line takes over from the one shown while the conversation was created. */
+  fadeIn: boolean;
 }) {
   const [shown, setShown] = useState(!writing);
   if (writing && shown) setShown(false);
@@ -417,7 +420,14 @@ function ActivityStatus({
     return () => clearInterval(interval);
   }, []);
   return (
-    <div className={clsx('small text-body-secondary', !shown && 'visually-hidden')} role="status">
+    <div
+      className={clsx(
+        'small text-body-secondary',
+        fadeIn && 'course-agent-fade',
+        !shown && 'visually-hidden',
+      )}
+      role="status"
+    >
       {/* The time changes every second, too often to announce. */}
       <span className="visually-hidden">
         {startingSandbox ? 'Starting sandbox…' : 'The course agent is working…'}
@@ -514,6 +524,11 @@ function Chat({
   const [initialText, setInitialText] = useState(initialMessage?.text);
   // Bridges sending to an offline sandbox and the server reporting that it is starting.
   const [awaitingStart, setAwaitingStart] = useState(initialMessage !== undefined);
+  // Messages from this position on arrived while the chat was open, and ease in. A conversation's
+  // first message rose into view before this chat existed, so only the reply to it eases in.
+  const [enteringFrom, setEnteringFrom] = useState(initialMessage ? 1 : Infinity);
+  // A new conversation's first status line replaces the one shown while it was created.
+  const [continuesPending] = useState(initialMessage !== undefined);
   const agent = useAgent<ConversationState>({
     agent: 'Conversation',
     basePath: `pl/course/${courseId}/course_agent/conversations/${conversationId}`,
@@ -701,6 +716,9 @@ function Chat({
   // A dropped connection does not stop the turn, so its steps still read as running meanwhile.
   const turnActive = responseActive || lifecycle?.status === 'waiting_for_agent';
   const working = turnActive && !connectionFailed && !connectionError;
+  // Only a turn that starts while the chat is open eases in, not one already running on load.
+  const [sawAgentIdle, setSawAgentIdle] = useState(false);
+  if (agentIdle && !responseActive && !sawAgentIdle) setSawAgentIdle(true);
   // The server reports the turn's lifecycle before the SDK marks the response active.
   const startingSandbox =
     !connectionFailed &&
@@ -788,6 +806,7 @@ function Chat({
     if (responseActive) return;
     if (!replyDenies && !canSend) return;
     setSteerFailed(false);
+    setEnteringFrom(messages.length);
     void send(text, drafts.attachments, replyDenies ? lifecycle.reviewId! : undefined).then(
       (sent) => {
         if (sent) setDraft('');
@@ -820,6 +839,7 @@ function Chat({
               key={message.id}
               message={message}
               live={turnActive && index === messages.length - 1}
+              entering={index >= enteringFrom}
               conversationId={conversationId}
               uploadsUrl={uploadsUrl}
               autoApprovingReviewId={autoApprovingReviewId}
@@ -851,12 +871,13 @@ function Chat({
               workingSince={lifecycle === null ? undefined : (lifecycle.workingSince ?? null)}
               startingSandbox={startingSandbox}
               writing={!startingSandbox && writing}
+              fadeIn={sawAgentIdle && (!continuesPending || lastUserIndex > 0)}
             />
           )}
           {/* Messages sent while the agent works wait below what it is doing, as in Codex. */}
           {unreadSteers.map(({ id, text }) => (
             <div key={id} className="d-flex flex-column gap-1 opacity-75">
-              <UserMessage text={text} />
+              <UserMessage text={text} entering />
               <small className="align-self-end text-body-secondary">
                 The agent will read this when it finishes its current step.
               </small>
@@ -1119,6 +1140,7 @@ function toolCallOf(part: UIMessage['parts'][number]) {
 function Message({
   message,
   live,
+  entering,
   conversationId,
   uploadsUrl,
   autoApprovingReviewId,
@@ -1137,6 +1159,8 @@ function Message({
   onAnswer: (text: string) => void;
   /** Whether this message is still streaming. */
   live: boolean;
+  /** Whether this message arrived while the chat was open, so it eases in. */
+  entering: boolean;
   conversationId: string;
   uploadsUrl: string;
   /** A review PrairieLearn is deciding whether to approve under auto-approve. */
@@ -1153,7 +1177,7 @@ function Message({
     return (
       <div className="d-flex flex-column align-items-end gap-2">
         <SentAttachments message={message} uploadsUrl={uploadsUrl} />
-        <UserMessage text={text} />
+        <UserMessage text={text} entering={entering} />
       </div>
     );
   }
@@ -1221,7 +1245,9 @@ function Message({
           part={part}
           urlTransform={linkTransform}
           codeBlock={ChatCodeBlock}
+          arriving={live}
           math
+          animated
         />,
       );
       continue;
@@ -1264,5 +1290,9 @@ function Message({
   rendered.push(...cards.filter((card) => card.kind === 'review' || !turnRunning).map(renderCard));
   // A just-started reply has no visible parts yet and would otherwise add an empty gap.
   if (rendered.length === 0) return null;
-  return <div className="d-flex flex-column gap-2">{rendered}</div>;
+  return (
+    <div className={clsx('d-flex flex-column gap-2', entering && 'course-agent-fade')}>
+      {rendered}
+    </div>
+  );
 }
