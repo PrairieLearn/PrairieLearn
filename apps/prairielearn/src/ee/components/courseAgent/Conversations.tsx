@@ -2,7 +2,7 @@ import { useAgentChat } from '@cloudflare/ai-chat/react';
 import { MessageType, type OutgoingMessage } from '@cloudflare/ai-chat/types';
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAgent } from 'agents/react';
-import { type TextUIPart, type UIMessage } from 'ai';
+import { type UIMessage } from 'ai';
 import clsx from 'clsx';
 import {
   type KeyboardEvent,
@@ -17,7 +17,6 @@ import {
 } from 'react';
 import { Alert, Button, Dropdown, Form, Spinner } from 'react-bootstrap';
 import type { UrlTransform } from 'react-markdown';
-import { useStickToBottom } from 'use-stick-to-bottom';
 
 import {
   type ConversationState,
@@ -31,7 +30,7 @@ import {
 import { formatInterval } from '@prairielearn/formatter';
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert } from '@prairielearn/trpc/react';
-import { OverlayTrigger } from '@prairielearn/ui';
+import { OverlayTrigger, useStickToBottom } from '@prairielearn/ui';
 
 import type { StaffCourseAgentConversation } from '../../../lib/client/safe-db-types.js';
 import type { EnumCourseAgentApprovalMode } from '../../../lib/db-types.js';
@@ -357,10 +356,17 @@ function Loading() {
   );
 }
 
-/** The agent service marks text the model wrote on its way to the reply, not as the reply. */
-function isUpdate(part: TextUIPart) {
-  const metadata: { update?: unknown } | undefined = part.providerMetadata?.courseAgent;
-  return metadata?.update === true;
+/** The last part of the agent's message that the chat shows, if the agent wrote last. */
+function lastShownPart(message: UIMessage | undefined) {
+  if (message?.role !== 'assistant') return undefined;
+  return [...message.parts]
+    .reverse()
+    .find(
+      (part) =>
+        part.type !== 'reasoning' &&
+        part.type !== 'step-start' &&
+        !(part.type === 'text' && part.text.trim() === ''),
+    );
 }
 
 function PendingStatus({ label }: { label: string }) {
@@ -372,73 +378,60 @@ function PendingStatus({ label }: { label: string }) {
 }
 
 /**
- * That the agent is working and for how long, shown for as long as it works. It stays mounted from
- * the sandbox starting to the turn ending, so the time covers both.
+ * That the agent is working and for how long, for as long as it works. It stays mounted for the turn
+ * so screen readers announce it once; only the visible line steps aside while the agent writes.
  */
 function ActivityStatus({
-  conversationId,
-  requestId,
+  workingSince,
   startingSandbox,
-  hidden,
+  writing,
 }: {
-  conversationId: string;
-  /** The message the agent is answering, once history has loaded. */
-  requestId: string | undefined;
+  /**
+   * When the agent service says the turn started; null if it does not say, as an older service
+   * does not, and undefined until its state arrives.
+   */
+  workingSince: string | null | undefined;
   startingSandbox: boolean;
-  /** Hides the line but keeps counting, for when the agent works again after it. */
-  hidden: boolean;
+  /** The agent's text is streaming in, which shows it at work, as in Codex. */
+  writing: boolean;
 }) {
-  const storageKey = `course-agent-working-since:${conversationId}`;
+  const [shown, setShown] = useState(!writing);
+  if (writing && shown) setShown(false);
+  // Shows the line a second after the agent stops writing. Its turn often ends, or its next text
+  // starts, a fraction of a second later, and the line would flash.
+  useEffect(() => {
+    if (writing || shown) return;
+    const timeout = setTimeout(() => setShown(true), 1000);
+    return () => clearTimeout(timeout);
+  }, [writing, shown]);
+  // A service that does not report the turn's start gets the time from when this line appeared.
   const [mountedAt] = useState(() => Date.now());
-  const [stored] = useState(() => {
-    const [request, since] = (sessionStorage.getItem(storageKey) ?? '').split(' ');
-    return { request, since: Number(since) };
-  });
-  // A time left by an earlier request, whose cleanup leaving the page skipped, is not this one's.
-  const startedAt =
-    stored.since && (requestId === undefined || stored.request === requestId)
-      ? stored.since
-      : mountedAt;
+  const startedAt = workingSince ? Date.parse(workingSince) : mountedAt;
   const [now, setNow] = useState(() => Date.now());
   // Advances the elapsed time once a second.
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(interval);
   }, []);
-  // Remembers when the agent started, so reloading the page mid-turn does not restart the time.
-  // Leaving the page skips the cleanup; the turn ending runs it.
-  useEffect(() => {
-    if (requestId === undefined) return;
-    sessionStorage.setItem(storageKey, `${requestId} ${startedAt}`);
-    return () => sessionStorage.removeItem(storageKey);
-  }, [storageKey, requestId, startedAt]);
-  if (hidden) return null;
   return (
-    <div className="small text-body-secondary" role="status">
+    <div className={clsx('small text-body-secondary', !shown && 'visually-hidden')} role="status">
       {/* The time changes every second, too often to announce. */}
       <span className="visually-hidden">
         {startingSandbox ? 'Starting sandbox…' : 'The course agent is working…'}
       </span>
       <span className="d-flex gap-2" aria-hidden="true">
         <span className="course-agent-shimmer">
-          {startingSandbox ? 'Starting sandbox' : 'Thinking'}…
+          {startingSandbox ? 'Starting sandbox' : 'Working'}…
         </span>
-        <span className="course-agent-status-time flex-shrink-0">
-          {formatInterval(now - startedAt)}
-        </span>
+        {workingSince !== undefined && (
+          <span className="course-agent-status-time flex-shrink-0">
+            {/* A browser clock behind the service's would otherwise count from below zero. */}
+            {formatInterval(Math.max(0, now - startedAt))}
+          </span>
+        )}
       </span>
     </div>
   );
-}
-
-/**
- * The agent's reply, if that is the latest thing it wrote. The reply shows the agent is still at
- * work, and a status line under it would only drop below each new line and then vanish when the
- * turn ends a moment later.
- */
-function latestReply(message: UIMessage | undefined) {
-  const part = message?.role === 'assistant' ? message.parts.at(-1) : undefined;
-  return part?.type === 'text' && !isUpdate(part) && part.text.trim() !== '' ? part : null;
 }
 
 function Chat({
@@ -697,10 +690,9 @@ function Chat({
 
   const responseActive =
     status === 'submitted' || status === 'streaming' || isServerStreaming || isRecovering;
-  const working =
-    (responseActive || lifecycle?.status === 'waiting_for_agent') &&
-    !connectionFailed &&
-    !connectionError;
+  // A dropped connection does not stop the turn, so its steps still read as running meanwhile.
+  const turnActive = responseActive || lifecycle?.status === 'waiting_for_agent';
+  const working = turnActive && !connectionFailed && !connectionError;
   // The server reports the turn's lifecycle before the SDK marks the response active.
   const startingSandbox =
     !connectionFailed &&
@@ -708,12 +700,14 @@ function Chat({
     (lifecycle?.status === 'starting' ||
       ((lifecycle === null || lifecycle.status === 'offline') &&
         (awaitingStart || responseActive)));
-  const reply = startingSandbox ? null : latestReply(messages.at(-1));
   const showInitialText =
     initialText !== undefined && !messages.some((message) => message.role === 'user');
   // An input request is open until staff send their next message, which answers it however it is sent.
   const lastUserIndex = messages.map((message) => message.role).lastIndexOf('user');
   const latest = messages.at(-1);
+  const lastShown = lastShownPart(latest);
+  // The text itself shows the agent at work while it streams, as in Codex.
+  const writing = lastShown?.type === 'text' && lastShown.state === 'streaming';
   // The agent writes its closing message after requesting a review or input, so the request's card
   // waits for the turn to end rather than moving down as that text arrives. A review being
   // delivered is already decided and stays shown.
@@ -727,26 +721,7 @@ function Chat({
     !turnRunning &&
     latest?.role === 'assistant' &&
     latest.parts.some((part) => part.type === 'data-input-request');
-  const stickToBottom = useStickToBottom({ initial: 'instant', resize: 'instant' });
-  // Follows new content, and the message box taking more room, before the browser paints.
-  // The hook scrolls a frame later, so the status line at the bottom would drop with every chunk
-  // of text and then jump back.
-  useEffect(() => {
-    const scroller = stickToBottom.scrollRef.current;
-    const content = stickToBottom.contentRef.current;
-    if (!scroller || !content) return;
-    const observer = new ResizeObserver(() => {
-      // Scrolling under a selection being made would drag it along, so that waits for the hook,
-      // which holds off until the selection is done.
-      const selection = document.getSelection();
-      const selecting =
-        selection !== null && !selection.isCollapsed && scroller.contains(selection.anchorNode);
-      if (stickToBottom.state.isAtBottom && !selecting) scroller.scrollTop = scroller.scrollHeight;
-    });
-    observer.observe(content);
-    observer.observe(scroller);
-    return () => observer.disconnect();
-  }, [stickToBottom.scrollRef, stickToBottom.contentRef, stickToBottom.state]);
+  const stickToBottom = useStickToBottom();
   // A stable transform lets memoized Markdown blocks skip re-rendering.
   const linkTransform = useMemo(() => courseFileLinkTransform(courseId), [courseId]);
 
@@ -788,7 +763,7 @@ function Chat({
             <Message
               key={message.id}
               message={message}
-              live={responseActive && index === messages.length - 1}
+              live={turnActive && index === messages.length - 1}
               conversationId={conversationId}
               uploadsUrl={uploadsUrl}
               autoApprovingReviewId={autoApprovingReviewId}
@@ -798,7 +773,6 @@ function Chat({
               answered={index < lastUserIndex}
               canAnswer={canSend}
               onAlwaysApprove={() => changeApprovalMode('always_approve')}
-              onToolCallExpand={stickToBottom.stopScroll}
               onAnswer={(text) => void send(text, [])}
             />
           ))}
@@ -818,10 +792,9 @@ function Chat({
             )}
           {(startingSandbox || working) && (
             <ActivityStatus
-              conversationId={conversationId}
-              requestId={lastUserIndex === -1 ? undefined : messages[lastUserIndex].id}
+              workingSince={lifecycle === null ? undefined : (lifecycle.workingSince ?? null)}
               startingSandbox={startingSandbox}
-              hidden={reply !== null}
+              writing={!startingSandbox && writing}
             />
           )}
           {lifecycle?.status === 'blocked' && (
@@ -1064,7 +1037,6 @@ function Message({
   hiddenReviewId,
   turnRunning,
   linkTransform,
-  onToolCallExpand,
   answered,
   canAnswer,
   onAnswer,
@@ -1086,8 +1058,6 @@ function Message({
   /** The agent's turn that writes this message is running, so its input requests wait too. */
   turnRunning: boolean;
   linkTransform: UrlTransform;
-  /** Opening a tool call must not scroll it out from under the pointer. */
-  onToolCallExpand: () => void;
 }) {
   if (message.role === 'user') {
     const text = message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('');
@@ -1131,13 +1101,7 @@ function Message({
   const endSteps = (ongoing = false) => {
     if (steps) {
       rendered.push(
-        <ToolCalls
-          key={steps.key}
-          calls={steps.calls}
-          live={live}
-          ongoing={ongoing}
-          onExpand={onToolCallExpand}
-        />,
+        <ToolCalls key={steps.key} calls={steps.calls} live={live} ongoing={ongoing} />,
       );
     }
     steps = null;

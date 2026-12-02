@@ -239,6 +239,11 @@ textarea.course-agent-composer-input {
   --bs-btn-font-size: 0.875rem;
 }
 
+/* The line has no underline, so it darkens on hover to show that it opens. */
+.course-agent-fold:hover {
+  color: var(--bs-emphasis-color) !important;
+}
+
 /* The agent's steps sit in one bordered list, each divided from the next. */
 .course-agent-step + .course-agent-step {
   border-top: 1px solid var(--bs-border-color);
@@ -404,7 +409,10 @@ body:has(.course-agent-panel-animate) .app-main {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* The status line can sweep for minutes; its ticking time still shows the agent is working. */
+  /*
+   * The highlight can sweep for minutes. Without it, what is in progress still says so: steps read
+   * in the present tense, and the status line keeps its ticking time.
+   */
   .course-agent-shimmer {
     color: inherit;
     background: none;
@@ -412,7 +420,8 @@ body:has(.course-agent-panel-animate) .app-main {
   }
 
   .course-agent-shimmer code {
-    color: inherit !important;
+    color: var(--bs-body-color) !important;
+    background-color: var(--bs-tertiary-bg) !important;
   }
 
   .course-agent-panel-animate,

@@ -28,9 +28,6 @@ import { createCodexConnection } from './codex-connection.js';
 import type { CourseSandbox } from './sandbox.js';
 import { MESSAGE_TOOL_CHARS, toolCallFromItem } from './tool-calls.js';
 
-/** Marks a text part as an update, which the chat folds in with the agent's work. */
-const UPDATE_METADATA = { courseAgent: { update: true } };
-
 // Validate only fields consumed by this adapter; Codex may return additional data.
 const EmptyResult = z.object({});
 const ThreadResult = z.object({ thread: z.object({ id: z.string() }) });
@@ -143,8 +140,6 @@ export class CodexAppServerClient {
   /** Codex cannot list a new thread's history until its first user message. */
   private newThread = false;
   private parts = new Map<string, 'text' | 'reasoning'>();
-  /** Messages Codex labels as written along the way, not as the reply. Not every model says. */
-  private updates = new Set<string>();
   /** Calls Codex has started but not finished, by history part ID. */
   private runningTools = new Map<string, ToolCall>();
   /** Tool call characters in the open message, which continuation turns append to. */
@@ -164,7 +159,6 @@ export class CodexAppServerClient {
     this.terminal = Promise.withResolvers<undefined>();
     this.turnId = null;
     this.parts.clear();
-    this.updates.clear();
     this.runningTools.clear();
     if (this.toolChars.messageId !== messageId) this.toolChars = { messageId, used: 0 };
     this.onReview = onReview;
@@ -219,11 +213,7 @@ export class CodexAppServerClient {
     onNotification('item/reasoning/summaryTextDelta', TextDelta, (params) =>
       this.delta('reasoning', params),
     );
-    onNotification('item/started', ItemEvent, (params) => {
-      const { item } = params;
-      if (item.type === 'agentMessage' && item.phase === 'commentary') this.updates.add(item.id);
-      this.toolCall('started', params);
-    });
+    onNotification('item/started', ItemEvent, (params) => this.toolCall('started', params));
     onNotification('item/completed', ItemEvent, (params) => {
       this.toolCall('completed', params);
       const { threadId, turnId, item } = params;
@@ -504,15 +494,7 @@ export class CodexAppServerClient {
     const id = `${type}:${params.itemId}`;
     if (!this.parts.has(id)) {
       this.parts.set(id, type);
-      this.controller.enqueue(
-        type === 'reasoning'
-          ? { type: 'reasoning-start', id }
-          : {
-              type: 'text-start',
-              id,
-              ...(this.updates.has(params.itemId) ? { providerMetadata: UPDATE_METADATA } : {}),
-            },
-      );
+      this.controller.enqueue({ type: type === 'text' ? 'text-start' : 'reasoning-start', id });
     }
     this.controller.enqueue({
       type: type === 'text' ? 'text-delta' : 'reasoning-delta',

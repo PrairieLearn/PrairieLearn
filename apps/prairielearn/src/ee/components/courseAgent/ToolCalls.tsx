@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { type ReactNode, useEffect, useId, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useId, useState } from 'react';
 
 import type { Clip, ToolCall } from '@prairielearn/course-agent-types';
 
@@ -17,34 +17,24 @@ const isCourseData = (call: ToolCall) =>
 /** Reading its skills is how the agent checks how this kind of work is done. */
 const usesSkills = (call: ToolCall) => call.kind === 'command' && call.command.includes(SKILLS_DIR);
 
-type Verb =
-  | 'read'
-  | 'list'
-  | 'search'
-  | 'browse'
-  | 'run'
-  | 'edit'
-  | 'create'
-  | 'delete'
-  | 'call'
-  | 'check'
-  | 'look up'
-  | 'summarize';
-
-const VERBS: Record<Verb, [running: string, done: string]> = {
+/** Each verb a step can take, as staff read it while the step runs and once it is done. */
+const VERBS = {
   read: ['Reading', 'Read'],
-  list: ['Looking through', 'Looked through'],
+  list: ['Listing', 'Listed'],
   search: ['Searching', 'Searched'],
   browse: ['Browsing', 'Browsed'],
   run: ['Running', 'Ran'],
   edit: ['Editing', 'Edited'],
   create: ['Creating', 'Created'],
   delete: ['Deleting', 'Deleted'],
+  move: ['Moving', 'Moved'],
   call: ['Calling', 'Called'],
   check: ['Checking', 'Checked'],
   'look up': ['Looking up', 'Looked up'],
   summarize: ['Summarizing', 'Summarized'],
-};
+} satisfies Record<string, [running: string, done: string]>;
+
+type Verb = keyof typeof VERBS;
 
 /** Codex runs commands through a login shell; the inner script is what the agent wrote. */
 function unwrapShell(command: string) {
@@ -72,108 +62,236 @@ const toolName = (call: Extract<ToolCall, { kind: 'tool' }>) =>
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
-/** What kind of thing a call does, which decides how it is described. */
-function category(call: ToolCall) {
-  switch (call.kind) {
-    case 'command': {
-      const types = new Set(call.actions.map((action) => action.type));
-      if (types.size === 1 && types.has('read')) return 'read';
-      if (call.actions.length === 1 && types.has('listFiles')) return 'list';
-      if (call.actions.length === 1 && types.has('search')) return 'search';
-      return 'run';
-    }
-    case 'fileChange':
-      return 'edit';
-    case 'tool':
-      return call.server === 'web' ? 'web' : isCourseData(call) ? 'data' : 'call';
-    case 'compaction':
-      return 'compaction';
-  }
+type CommandAction = Extract<ToolCall, { kind: 'command' }>['actions'][number];
+type KnownAction = Exclude<CommandAction, { type: 'unknown' }>;
+
+/**
+ * What Codex found a command to do: reads, lists, and searches, in order. A command with anything
+ * else in it is described by its text instead, so this is null.
+ */
+function knownActions(call: ToolCall) {
+  if (call.kind !== 'command' || call.actions.length === 0) return null;
+  const { actions } = call;
+  return actions.every((action): action is KnownAction => action.type !== 'unknown')
+    ? actions
+    : null;
 }
 
-/** What a step acts on: plain words, course files, or a tool's name. */
-type Subject = string | { files: string[] } | { tool: string } | { command: string };
+/** What a step acts on, in words and code: file paths, queries, commands, and tool names. */
+type Subject = (string | { code: string; title?: string })[];
 
-/** A label built only from the call's own fields, so new tools need no copy of their own. */
-function describe(call: ToolCall): { verb: Verb; subject: Subject; meta?: string } {
-  switch (call.kind) {
-    case 'command': {
-      if (usesSkills(call)) return { verb: 'check', subject: 'guidance' };
-      // Staff read what a step was for; its command, query, or path is in the step's details.
-      switch (category(call)) {
-        case 'read':
-          return {
-            verb: 'read',
-            subject: {
-              files: call.actions.flatMap((action) =>
-                action.type === 'read' ? [action.path] : [],
-              ),
-            },
-          };
-        case 'list':
-          return { verb: 'list', subject: 'the course files' };
-        case 'search':
-          return { verb: 'search', subject: 'the course files' };
-        default:
-          return { verb: 'run', subject: { command: call.command } };
-      }
-    }
-    case 'fileChange': {
-      const meta = changeMeta([call]);
-      const count = call.changes.length + call.omittedChanges;
-      if (count !== 1) return { verb: 'edit', subject: `${count} files`, meta };
-      const [change] = call.changes;
-      const verb =
-        change.change === 'add' ? 'create' : change.change === 'delete' ? 'delete' : 'edit';
-      return { verb, subject: { files: [change.path] }, meta };
-    }
-    case 'tool':
-      if (call.server === 'web') return describeWeb(call.tool, call.arguments.text);
-      if (isCourseData(call)) return { verb: 'look up', subject: 'course data' };
-      return { verb: 'call', subject: { tool: toolName(call) } };
-    case 'compaction':
-      return { verb: 'summarize', subject: 'earlier conversation' };
-  }
+/** One thing a step did, such as reading a file. */
+interface Action {
+  verb: Verb;
+  /** What the step's own line names. */
+  subject: Subject;
+  /**
+   * How a summary of several actions puts it: a noun it counts, such as "file" in "Read 3 files",
+   * where actions with the same `id` count once; or the same words whatever the count.
+   */
+  tally: { noun: string; id?: string } | { words: string };
 }
 
 /** The narrow chat panel would truncate a full path before its file name. */
-const shortPath = (path: string) => path.split('/').slice(-2).join('/');
+const shortPath = (path: string): Subject[number] => ({
+  code: path.split('/').slice(-2).join('/'),
+  title: path,
+});
 
-/** A step's subject, with files and tools set as code. */
-function SubjectLabel({ subject }: { subject: Subject }) {
-  if (typeof subject === 'string') return subject;
-  if ('tool' in subject) return <Code>{subject.tool}</Code>;
-  if ('command' in subject) {
-    // A closed step has room for one line; the whole command is in its details.
-    const [first, ...rest] = unwrapShell(subject.command).trim().split('\n');
-    return <Code>{rest.length > 0 ? `${first} …` : first}</Code>;
+/** A path Codex reports for the course root names no folder of its own. */
+const inFolder = (path: string | null): Subject =>
+  path && path !== '.' ? [' in ', shortPath(path)] : [];
+
+/** A page by its address without the scheme, which says nothing staff need. */
+const webPage = (url: string): Subject[number] => ({
+  code: url.replace(/^https?:\/\//, '').replace(/\/$/, ''),
+  title: url,
+});
+
+const FILE_VERBS = { add: 'create', delete: 'delete', update: 'edit' } as const;
+
+/**
+ * What a call did, built only from its own fields, so new tools need no copy of their own. The
+ * step's line and every summary read from this.
+ */
+function classify(call: ToolCall): Action[] {
+  switch (call.kind) {
+    case 'command': {
+      if (usesSkills(call)) {
+        const words = 'PrairieLearn guidance';
+        return [{ verb: 'check', subject: [words], tally: { words } }];
+      }
+      const actions = knownActions(call);
+      if (!actions) {
+        // A closed step has room for one line; the whole command is in its details.
+        const [first, ...rest] = unwrapShell(call.command).trim().split('\n');
+        const code = rest.length > 0 ? `${first} …` : first;
+        return [
+          {
+            verb: 'run',
+            subject: first ? [{ code, title: first }] : ['a command'],
+            tally: { noun: 'command' },
+          },
+        ];
+      }
+      return actions.map((action): Action => {
+        switch (action.type) {
+          case 'read':
+            return {
+              verb: 'read',
+              subject: [shortPath(action.path)],
+              tally: { noun: 'file', id: action.path },
+            };
+          case 'listFiles':
+            return {
+              verb: 'list',
+              subject: ['files', ...inFolder(action.path)],
+              tally: { words: 'files' },
+            };
+          case 'search':
+            return {
+              verb: 'search',
+              subject: action.query
+                ? ['for ', { code: action.query }, ...inFolder(action.path)]
+                : ['files', ...inFolder(action.path)],
+              tally: { words: 'files' },
+            };
+        }
+      });
+    }
+    case 'fileChange':
+      // A patch whose files are not known yet, as when it has just started, still edits files.
+      if (call.changes.length + call.omittedChanges === 0) {
+        return [{ verb: 'edit', subject: ['files'], tally: { words: 'files' } }];
+      }
+      return [
+        ...call.changes.map((change): Action => ({
+          verb: change.movePath ? 'move' : FILE_VERBS[change.change],
+          subject: change.movePath
+            ? [shortPath(change.path), ' to ', shortPath(change.movePath)]
+            : [shortPath(change.path)],
+          tally: { noun: 'file', id: change.path },
+        })),
+        ...Array.from({ length: call.omittedChanges }, (): Action => ({
+          verb: 'edit',
+          subject: ['a file'],
+          tally: { noun: 'file' },
+        })),
+      ];
+    case 'tool':
+      if (call.server === 'web') return [webAction(call)];
+      if (isCourseData(call)) {
+        const words = 'course data';
+        return [{ verb: 'look up', subject: [words], tally: { words } }];
+      }
+      return [{ verb: 'call', subject: [{ code: toolName(call) }], tally: { noun: 'tool' } }];
+    case 'compaction': {
+      const words = 'earlier conversation';
+      return [{ verb: 'summarize', subject: [words], tally: { words } }];
+    }
   }
-  return subject.files.map((path, i) => (
-    // A command may read the same file twice.
-    // oxlint-disable-next-line react/no-array-index-key
-    <span key={i}>
-      {i > 0 && ', '}
-      <Code title={path}>{shortPath(path)}</Code>
-    </span>
-  ));
 }
 
 /**
- * Codex's web tool. Its arguments are the page URL, if any, and then Codex's summary of the query,
- * page, or pattern. Opening a search result by reference, and a call still starting, have neither.
+ * Codex's web tool, read from its arguments: the page's address, if any, and then Codex's summary.
+ * A search's summary is its query, and a find in a page's is "'pattern' in address". Opening a
+ * search result by reference, and a call still starting, have neither.
  */
-function describeWeb(action: string, text: string): { verb: Verb; subject: Subject } {
-  const known = text.split('\n').some(Boolean);
-  if (action === 'openPage' && known) return { verb: 'read', subject: 'a web page' };
-  if (action === 'findInPage' && known) return { verb: 'search', subject: 'a web page' };
-  if (action === 'search' && known) return { verb: 'search', subject: 'the web' };
-  return { verb: 'browse', subject: 'the web' };
+function webAction(call: Extract<ToolCall, { kind: 'tool' }>): Action {
+  const [first = '', second = ''] = call.arguments.text.split('\n');
+  const url = /^https?:\/\//.test(first) ? first : null;
+  if (call.tool === 'search' && first) {
+    return {
+      verb: 'search',
+      subject: ['the web for ', { code: first }],
+      tally: { words: 'the web' },
+    };
+  }
+  if (call.tool === 'openPage' && url) {
+    return { verb: 'read', subject: [webPage(url)], tally: { noun: 'web page', id: url } };
+  }
+  if (call.tool === 'findInPage' && url) {
+    const pattern = /^'(.*)' in /.exec(second)?.[1];
+    return {
+      verb: 'search',
+      subject: [webPage(url), ...(pattern ? [' for ', { code: pattern }] : [])],
+      tally: { noun: 'web page', id: url },
+    };
+  }
+  return { verb: 'browse', subject: ['the web'], tally: { words: 'the web' } };
 }
 
-function changeMeta(calls: ToolCall[]) {
-  const changes = calls.flatMap((call) => (call.kind === 'fileChange' ? call.changes : []));
-  const added = changes.reduce((sum, change) => sum + change.added, 0);
-  const removed = changes.reduce((sum, change) => sum + change.removed, 0);
+/** One clause of a line, such as "read 3 files". */
+interface Clause {
+  verb: Verb;
+  subject: Subject;
+}
+
+/**
+ * Actions summed up by verb and what they act on, in the order each first came. A group of one
+ * keeps its action, such as a file read in parts.
+ */
+function tally(actions: Action[]) {
+  const groups = new Map<string, { first: Action; ids: Set<string> }>();
+  for (const [i, action] of actions.entries()) {
+    const { verb, tally } = action;
+    const key = `${verb}:${'noun' in tally ? tally.noun : tally.words}`;
+    let group = groups.get(key);
+    if (!group) groups.set(key, (group = { first: action, ids: new Set() }));
+    // Each action without an id is one of its own.
+    group.ids.add('noun' in tally && tally.id !== undefined ? tally.id : `#${i}`);
+  }
+  return [...groups.values()];
+}
+
+/** A line that sums up actions, such as "Read 3 files, ran 2 commands". */
+const tallyClauses = (actions: Action[]): Clause[] =>
+  tally(actions).map(({ first: { verb, tally }, ids }) => ({
+    verb,
+    subject: ['noun' in tally ? count(ids.size, tally.noun) : tally.words],
+  }));
+
+/** A step that did one thing names what it acted on; one that did several sums them up. */
+function clausesOf(call: ToolCall): Clause[] {
+  const actions = classify(call);
+  const groups = tally(actions);
+  return groups.length === 1 && groups[0].ids.size === 1
+    ? [groups[0].first]
+    : tallyClauses(actions);
+}
+
+function SubjectLabel({ subject }: { subject: Subject }) {
+  return subject.map((part, i) =>
+    typeof part === 'string' ? (
+      part
+    ) : (
+      // A step's subject never changes order, so positions identify its parts.
+      // oxlint-disable-next-line react/no-array-index-key
+      <Code key={i} title={part.title}>
+        {part.code}
+      </Code>
+    ),
+  );
+}
+
+/** Clauses as a line, each led by the word `wordFor` gives its verb. */
+function ClauseLabel({ clauses, wordFor }: { clauses: Clause[]; wordFor: (verb: Verb) => string }) {
+  return clauses.map(({ verb, subject }, i) => {
+    const word = wordFor(verb);
+    return (
+      // A line's clauses never change order, so positions identify them.
+      // oxlint-disable-next-line react/no-array-index-key
+      <Fragment key={i}>
+        {i === 0 ? word : `, ${word.toLowerCase()}`} <SubjectLabel subject={subject} />
+      </Fragment>
+    );
+  });
+}
+
+function changeMeta(call: ToolCall) {
+  if (call.kind !== 'fileChange') return undefined;
+  const added = call.changes.reduce((sum, change) => sum + change.added, 0);
+  const removed = call.changes.reduce((sum, change) => sum + change.removed, 0);
   return `+${added} −${removed}`;
 }
 
@@ -183,50 +301,85 @@ function statusOf(call: ToolCall, live: boolean): ToolCall['status'] {
 }
 
 /**
- * A line that opens to show more: its label, then a chevron. Steps are listed this way so they
- * read as sentences, with commands and paths one click further in.
+ * A failed edit or tool call means something the agent meant to do did not happen, which its reply
+ * may not mention. Commands are left out: one that finds nothing, such as a search, also exits with
+ * an error.
  */
+const isFailedStep = (call: ToolCall) => call.kind !== 'command' && call.status === 'failed';
+
+/** How a step's line reads, as props for its `Fold`: what it did, is doing, or could not do. */
+function stepLine(call: ToolCall, live: boolean, ongoing: boolean) {
+  const status = statusOf(call, live);
+  const failed = isFailedStep(call);
+  const stopped = status === 'interrupted';
+  // The latest step of a run still going reads in the present tense, even between steps, so the
+  // line does not flash the past tense before the next step starts.
+  const inProgress = status === 'running' || (ongoing && !failed && !stopped);
+  return {
+    label: (
+      <ClauseLabel
+        clauses={clausesOf(call)}
+        // A stopped step reads as what was going on when it stopped, since it may not have finished.
+        wordFor={(verb) =>
+          failed ? `Could not ${verb}` : VERBS[verb][inProgress || stopped ? 0 : 1]
+        }
+      />
+    ),
+    inProgress,
+    failed,
+    // A failed or stopped edit may not have changed those lines, so its line counts none.
+    meta: failed || stopped ? undefined : changeMeta(call),
+    notes: stopped ? [{ text: 'stopped' }] : [],
+  };
+}
+
+/** A line that opens to show more: its label, then a chevron. */
 function Fold({
   label,
-  running = false,
+  inProgress = false,
+  failed = false,
   meta,
-  stopped = false,
-  failed,
-  className,
-  onExpand,
+  notes = [],
   children,
 }: {
   label: ReactNode;
-  running?: boolean;
+  inProgress?: boolean;
+  /** Sets the label as an error. */
+  failed?: boolean;
   meta?: string;
-  /** The turn ended before this finished. */
-  stopped?: boolean;
-  /** What did not go through, such as "1 failed". */
-  failed?: string;
-  className?: string;
-  onExpand?: () => void;
+  /** Said after the label, such as "1 failed" or "stopped". */
+  notes?: { text: string; danger?: boolean }[];
   children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
   return (
-    <div className={className}>
+    <>
       <button
         type="button"
         className="course-agent-fold btn btn-link p-0 border-0 d-flex align-items-center gap-1 mw-100 text-start text-decoration-none text-body-secondary"
         aria-expanded={expanded}
-        aria-controls={detailsId}
-        onClick={() => {
-          if (!expanded) onExpand?.();
-          setExpanded(!expanded);
-        }}
+        aria-controls={expanded ? detailsId : undefined}
+        onClick={() => setExpanded(!expanded)}
       >
-        <span className={clsx('text-truncate', running && 'course-agent-shimmer')}>{label}</span>
+        <span
+          className={clsx(
+            'text-truncate',
+            inProgress && 'course-agent-shimmer',
+            failed && 'text-danger',
+          )}
+        >
+          {label}
+        </span>
         {/* The spaces separate words in the button's accessible name; flex layout drops them. */}
         {meta && <span className="flex-shrink-0"> {meta}</span>}
-        {running && <span className="visually-hidden"> (in progress)</span>}
-        {failed && <span className="flex-shrink-0 text-danger"> {failed}</span>}
-        {stopped && <span className="flex-shrink-0 fw-semibold"> Stopped</span>}
+        {inProgress && <span className="visually-hidden"> (in progress)</span>}
+        {notes.map((note) => (
+          <span key={note.text} className={clsx('flex-shrink-0', note.danger && 'text-danger')}>
+            {' '}
+            · {note.text}
+          </span>
+        ))}
         <i
           className={clsx(
             'bi small flex-shrink-0',
@@ -236,23 +389,20 @@ function Fold({
         />
       </button>
       {expanded && <div id={detailsId}>{children}</div>}
-    </div>
+    </>
   );
 }
 
 /**
- * A failed edit or tool call means something the agent meant to do did not happen, which its reply
- * may not mention. Commands are left out: one that finds nothing, such as a search, also exits with
- * an error.
- */
-const isFailedStep = (call: ToolCall) => call.kind !== 'command' && call.status === 'failed';
-
-/**
- * What went wrong with a step, for its details. The closed line flags only failed edits and tool
- * calls, so the details must say when a command did not go through.
+ * What went wrong with a step, for its details. A failed edit or tool call already says so on its
+ * line, so this also covers commands, whose errors the line leaves out.
  */
 function failureNote(call: ToolCall) {
   if (call.kind === 'command' && call.exitCode !== null && call.exitCode !== 0) {
+    // Search tools exit with 1 when nothing matches, which is an answer rather than an error.
+    if (call.exitCode === 1 && knownActions(call)?.every((action) => action.type === 'search')) {
+      return null;
+    }
     return `This command ended with an error (exit code ${call.exitCode}).`;
   }
   if (call.status !== 'failed') return null;
@@ -261,150 +411,114 @@ function failureNote(call: ToolCall) {
   return call.kind === 'tool' && call.error ? null : 'This step failed.';
 }
 
-/** A step's label, in the present tense while the agent is still on the step. */
-function stepLabel(call: ToolCall, inProgress: boolean) {
-  const { verb, subject } = describe(call);
+function StepDetails({ call }: { call: ToolCall }) {
+  const failure = failureNote(call);
   return (
-    <>
-      {VERBS[verb][inProgress ? 0 : 1]} <SubjectLabel subject={subject} />
-    </>
+    <div className="d-flex flex-column gap-1 my-1">
+      {failure && <div className="small text-danger">{failure}</div>}
+      <ToolCallDetails call={call} />
+    </div>
   );
 }
 
 /** One call in the list of steps, which opens to show its command, output, or changes. */
-function Step({
-  call,
+function Step({ call, live, ongoing }: { call: ToolCall; live: boolean; ongoing: boolean }) {
+  return (
+    <Fold {...stepLine(call, live, ongoing)}>
+      <StepDetails call={call} />
+    </Fold>
+  );
+}
+
+/**
+ * What a run of steps did, by kind and in order, such as "Read 3 files, ran 2 commands". Failed
+ * steps did not happen, so they are counted apart from it.
+ */
+function summarize(calls: ToolCall[]) {
+  const done = calls.filter((call) => !isFailedStep(call));
+  if (done.length === 0) return `Could not finish ${count(calls.length, 'step')}`;
+  return (
+    <ClauseLabel
+      clauses={tallyClauses(done.flatMap(classify))}
+      wordFor={(verb) => VERBS[verb][1]}
+    />
+  );
+}
+
+/**
+ * Steps the agent took one after another, between the things it wrote. One step is a line of its
+ * own; several fold into a line that says what the agent is doing while the run goes on, and then
+ * sums up what it did, with each step one click further in.
+ */
+export function ToolCalls({
+  calls,
   live,
-  ongoing = false,
-  className,
-  onExpand,
+  ongoing,
 }: {
-  call: ToolCall;
+  calls: ToolCall[];
+  /** Whether the agent is still working on this message; otherwise a running call was cut off. */
   live: boolean;
-  /** Whether the agent may add more steps after this one, which keeps it in the present tense. */
-  ongoing?: boolean;
-  className?: string;
-  onExpand?: () => void;
+  /** Whether the agent may add more steps to this run, because nothing follows it yet. */
+  ongoing: boolean;
 }) {
-  const status = statusOf(call, live);
-  const running = status === 'running' || ongoing;
-  const { meta } = describe(call);
-  const failure = failureNote(call);
-  const editedPaths =
-    call.kind === 'fileChange' ? call.changes.map((change) => change.path).join('\n') : '';
-  // An edit's changes stay hidden until the row is expanded. Loading their language's highlighting
-  // now means they are colored as soon as they're shown.
+  const editedPaths = calls
+    .flatMap((call) =>
+      call.kind === 'fileChange' ? call.changes.map((change) => change.path) : [],
+    )
+    .join('\n');
+  // An edit's changes stay hidden until its line opens. Loading their language's highlighting now
+  // means they are colored as soon as they're shown.
   useEffect(() => {
     if (editedPaths === '') return;
     // This starts a download; no data goes to a parent.
     // oxlint-disable-next-line react-you-might-not-need-an-effect/no-pass-data-to-parent
     for (const path of editedPaths.split('\n')) preloadDiffHighlighting(path);
   }, [editedPaths]);
-  return (
-    <Fold
-      className={className}
-      label={stepLabel(call, running)}
-      running={running}
-      meta={meta}
-      failed={isFailedStep(call) ? 'Failed' : undefined}
-      stopped={status === 'interrupted'}
-      onExpand={onExpand}
-    >
-      <div className="d-flex flex-column gap-1 my-1">
-        {failure && <div className="small text-danger">{failure}</div>}
-        <ToolCallDetails call={call} />
-      </div>
-    </Fold>
-  );
-}
-
-/** What a run of steps did, by kind and in order, such as "Read 3 files, ran 2 commands". */
-function summarize(calls: ToolCall[]) {
-  const counts = new Map<string, number>();
-  const add = (kind: string, n = 1) => counts.set(kind, (counts.get(kind) ?? 0) + n);
-  for (const call of calls) {
-    if (usesSkills(call)) add('guidance');
-    else if (call.kind === 'command' && category(call) === 'read') add('read', call.actions.length);
-    else if (call.kind === 'fileChange') add('edit', call.changes.length + call.omittedChanges);
-    else add(category(call));
-  }
-  const phrases = [...counts].map(([kind, n]): [Verb, string] => {
-    switch (kind) {
-      case 'guidance':
-        return ['check', 'guidance'];
-      case 'read':
-        return ['read', count(n, 'file')];
-      case 'edit':
-        return ['edit', count(n, 'file')];
-      case 'list':
-      case 'search':
-        return ['search', 'the course files'];
-      case 'web':
-        return ['search', 'the web'];
-      case 'data':
-        return ['look up', 'course data'];
-      case 'compaction':
-        return ['summarize', 'earlier conversation'];
-      case 'call':
-        return ['call', count(n, 'tool')];
-      default:
-        return ['run', count(n, 'command')];
-    }
-  });
-  return [...new Set(phrases.map(([verb, object]) => `${VERBS[verb][1]} ${object}`))]
-    .map((phrase, i) => (i === 0 ? phrase : phrase.charAt(0).toLowerCase() + phrase.slice(1)))
-    .join(', ');
-}
-
-/**
- * Steps the agent took one after another, between the things it wrote. One step is a line of its
- * own; several fold into a line that sums them up, with each step one click further in.
- */
-export function ToolCalls({
-  calls,
-  live,
-  ongoing,
-  onExpand,
-}: {
-  calls: ToolCall[];
-  /** Whether the message is still streaming; otherwise a running call was cut off. */
-  live: boolean;
-  /** Whether the agent may add more steps to this run, because nothing follows it yet. */
-  ongoing: boolean;
-  /** Called before a line opens, which makes the chat taller. */
-  onExpand?: () => void;
-}) {
+  // One line either way, so a step opened on its own stays open when the next step joins it.
   if (calls.length === 1) {
-    return <Step call={calls[0]} live={live} ongoing={ongoing} onExpand={onExpand} />;
+    return (
+      <div>
+        <Fold {...stepLine(calls[0], live, ongoing)}>
+          <StepDetails call={calls[0]} />
+        </Fold>
+      </div>
+    );
   }
+  const last = stepLine(calls[calls.length - 1], live, ongoing);
   const failedSteps = calls.filter(isFailedStep).length;
-  // While the run goes on, the line says what the agent is doing, even between steps, so it does
-  // not flash the past tense; once the agent moves on, it sums up what was done.
-  const last = calls[calls.length - 1];
-  const running = ongoing || statusOf(last, live) === 'running';
+  const notes = [
+    // Failed commands are routine and stay in the details; failed edits and tools are not.
+    // A summary of steps that all failed says so already.
+    ...(failedSteps > 0 && failedSteps < calls.length
+      ? [{ text: `${count(failedSteps, 'step')} failed`, danger: true }]
+      : []),
+    // A turn cut short is worth saying.
+    ...(calls.some((call) => statusOf(call, live) === 'interrupted') ? [{ text: 'stopped' }] : []),
+  ];
   return (
-    <Fold
-      label={ongoing ? stepLabel(last, true) : summarize(calls)}
-      running={running}
-      // Failed commands are routine and stay in the details; a turn cut short is worth saying.
-      failed={failedSteps > 0 ? `${failedSteps} failed` : undefined}
-      stopped={calls.some((call) => statusOf(call, live) === 'interrupted')}
-      onExpand={onExpand}
-    >
-      <div className="border rounded-3 mt-1">
-        {calls.map((call, i) => (
-          <Step
+    <div>
+      <Fold
+        label={ongoing ? last.label : summarize(calls)}
+        inProgress={ongoing && last.inProgress}
+        failed={ongoing && last.failed}
+        notes={ongoing ? [] : notes}
+      >
+        <ul className="list-unstyled border rounded-3 mt-1 mb-0">
+          {calls.map((call, i) => (
             // Calls only ever append to a streaming message, so their positions identify them.
             // oxlint-disable-next-line react/no-array-index-key
-            key={i}
-            call={call}
-            live={live}
-            className="course-agent-step px-2 py-1"
-            onExpand={onExpand}
-          />
-        ))}
-      </div>
-    </Fold>
+            <li key={i} className="course-agent-step px-2 py-1">
+              <Step
+                call={call}
+                live={live}
+                // The latest step reads as the line above it does, so the two never disagree.
+                ongoing={ongoing && i === calls.length - 1}
+              />
+            </li>
+          ))}
+        </ul>
+      </Fold>
+    </div>
   );
 }
 

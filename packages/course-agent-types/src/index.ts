@@ -30,6 +30,11 @@ export type ConversationLifecycle =
  */
 export type ConversationState = ConversationLifecycle & {
   deadlineAt: string | null;
+  /**
+   * When the agent started working on the current turn, from starting the sandbox until the turn
+   * has stopped; null while it is not working.
+   */
+  workingSince: string | null;
   /** The container stopped unexpectedly; the sandbox was restored from its last checkpoint. */
   sandboxLost: boolean;
   /**
