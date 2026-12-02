@@ -17,6 +17,7 @@ import { CSS } from '@dnd-kit/utilities';
 import clsx from 'clsx';
 import { type CSSProperties, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { Alert, Modal, Overlay, Popover } from 'react-bootstrap';
+import { flushSync } from 'react-dom';
 import { z } from 'zod';
 
 import { downloadAsJSON, executeScripts, parseHTMLElement } from '@prairielearn/browser-utils';
@@ -316,6 +317,7 @@ export function RubricSettings({
     if ((minPoints ?? 0) !== defaultMinPointsRef.current) return true;
     if ((maxExtraPoints ?? 0) !== defaultMaxExtraPointsRef.current) return true;
     if (graderGuidelines !== defaultGraderGuidelinesRef.current) return true;
+    if (tagForGrading) return true;
     if (rubricItems.length !== defaultRubricItems.length) return true;
     return rubricItems.some(
       (it, i) =>
@@ -388,7 +390,8 @@ export function RubricSettings({
     const hidden = rubricItems.map(() => false);
     for (const [idx] of rubricItems.entries()) {
       if (hidden[idx] || !isCollapsedGroup(idx)) continue;
-      for (let child = idx + 1; child < subtreeEnd(rubricItems, idx); child++) hidden[child] = true;
+      const end = subtreeEnd(rubricItems, idx);
+      for (let child = idx + 1; child < end; child++) hidden[child] = true;
     }
     return hidden;
   });
@@ -555,7 +558,9 @@ export function RubricSettings({
     setMinPoints(defaultMinPointsRef.current);
     setMaxExtraPoints(defaultMaxExtraPointsRef.current);
     setGraderGuidelines(defaultGraderGuidelinesRef.current);
+    setTagForGrading(false);
     setSettingsError(null);
+    endDrag();
   };
 
   const exportRubric = () => {
@@ -706,6 +711,34 @@ export function RubricSettings({
   };
 
   const reportInputValidity = () => {
+    // Rows inside collapsed groups aren't rendered, so the browser can't check
+    // them. Expand the groups hiding an unfinished row before checking.
+    const hiddenUnfinished = rubricItems.flatMap(({ rubric_item }, idx) =>
+      isHidden(idx) &&
+      (rubric_item.description === '' || (!rubric_item.is_group && rubric_item.points == null))
+        ? [idx]
+        : [],
+    );
+    if (hiddenUnfinished.length > 0) {
+      // Rendered right away, so their inputs exist for the checks below. This
+      // only runs when saving or exporting.
+      // oxlint-disable-next-line @eslint-react/dom-no-flush-sync
+      flushSync(() =>
+        setCollapsedKeys((prev) => {
+          const next = new Set(prev);
+          for (const idx of hiddenUnfinished) {
+            for (
+              let a = parentIndex(rubricItems, idx);
+              a != null;
+              a = parentIndex(rubricItems, a)
+            ) {
+              next.delete(rubricItems[a].unique_key);
+            }
+          }
+          return next;
+        }),
+      );
+    }
     // Performs validation on the all inputs
     // This will make sure that all non-nullable inputs are filled, and number inputs parse as numbers
     const inputs = document.querySelectorAll<HTMLInputElement>('#rubric-editor input');
@@ -1693,7 +1726,7 @@ function RubricRow({
   collapse: { isCollapsed: boolean; itemCount: number; toggle: () => void } | null;
   /** For groups: the points that selecting items inside could add. */
   pointRange: { min: number; max: number } | null;
-  warning: { label: string; body: string } | null;
+  warning: { label: string; body: string; blocksSave: boolean } | null;
   showAiGradingStats: boolean;
   submissionCount: number;
   ruleDisabled: boolean;
@@ -1834,6 +1867,7 @@ function RubricRow({
               disabledReason={
                 ruleDisabled ? 'Rules can only be set on groups that contain only items.' : null
               }
+              error={warning?.blocksSave ? warning.body : null}
               updateRubricItem={updateRubricItem}
             />
           </div>
@@ -2330,18 +2364,23 @@ function SelectionRuleInput({
   item,
   disabled,
   disabledReason,
+  error,
   updateRubricItem,
 }: {
   item: RubricItemData;
   disabled: boolean;
   disabledReason: string | null;
+  error: string | null;
   updateRubricItem: (patch: Partial<RubricItemData['rubric_item']>) => void;
 }) {
+  const errorId = `${item.unique_key}-rule-error`;
   return (
     <div style={{ minWidth: '9rem' }} title={disabledReason ?? undefined}>
       <select
         className="form-select form-select-sm"
         aria-label="Items that can be selected"
+        aria-invalid={error ? true : undefined}
+        aria-errormessage={error ? errorId : undefined}
         value={item.rubric_item.selection_rule ?? ''}
         disabled={disabled}
         onChange={(e) => {
@@ -2359,6 +2398,12 @@ function SelectionRuleInput({
           </option>
         ))}
       </select>
+      {/* The row's warning icon shows this visually. */}
+      {error && (
+        <span id={errorId} className="visually-hidden">
+          {error}
+        </span>
+      )}
     </div>
   );
 }
