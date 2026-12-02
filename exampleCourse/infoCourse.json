@@ -143,6 +143,18 @@
           "enum": ["sports", "cooking", "travel"]
         }
       }
+    },
+    "loopMisconceptions": {
+      "uuid": "afb50b20-5117-4bfe-b8e0-6b973ae3e5d3",
+      "scope": "assessmentInstance",
+      "dataVersion": 1,
+      "properties": {
+        "missingColon": { "type": "boolean", "default": false },
+        "assignInCondition": { "type": "boolean", "default": false },
+        "accumulatorOverwritten": { "type": "boolean", "default": false },
+        "resultNotStored": { "type": "boolean", "default": false },
+        "printInsteadOfReturn": { "type": "boolean", "default": false }
+      }
     }
   }
 }
