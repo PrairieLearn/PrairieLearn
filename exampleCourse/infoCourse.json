@@ -144,14 +144,16 @@
         }
       }
     },
-    "sortingMistakes": {
-      "uuid": "32ad798d-6b9b-41b6-a174-9590985376cb",
+    "sortingMisconceptions": {
+      "uuid": "3eaf3659-3d30-42f4-b9da-00db3483d7e3",
       "scope": "assessmentInstance",
       "dataVersion": 1,
       "properties": {
-        "items": { "type": "string", "default": "[]" },
-        "hashes": { "type": "string", "default": "{}" },
-        "submitted": { "type": "boolean", "default": false }
+        "sortReturnsNone": { "type": "boolean", "default": false },
+        "invalidSortCall": { "type": "boolean", "default": false },
+        "missingSort": { "type": "boolean", "default": false },
+        "wrongCondition": { "type": "boolean", "default": false },
+        "resultOverwritten": { "type": "boolean", "default": false }
       }
     }
   }

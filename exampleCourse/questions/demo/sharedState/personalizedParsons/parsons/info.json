@@ -1,11 +1,11 @@
 {
   "uuid": "6d961407-a425-4046-a185-241e13103991",
-  "title": "Demo: AI Parsons, collect even numbers in order (Parsons)",
+  "title": "Demo: Personalized Parsons, part 2 (Parsons problem)",
   "topic": "Demo",
   "tags": ["v3"],
   "type": "v3",
   "singleVariant": true,
   "sharedStateAccess": {
-    "mistakes": "sortingMistakes"
+    "misconceptions": "sortingMisconceptions"
   }
 }

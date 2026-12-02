@@ -1,0 +1,36 @@
+<pl-question-panel>
+  <p>
+    Rearrange the lines of code to create a function <code>collect_evens_in_order</code> that takes
+    in a list of numbers <code>nums</code> and returns a new list containing only the even numbers
+    from the original list, in ascending order. For example:
+  </p>
+  <pl-code language="python">
+collect_evens_in_order([5, 2, 7, 9, 10, 4, 6, 8, 3, 1])</pl-code>
+  <p>should return <code>[2, 4, 6, 8, 10]</code>.</p>
+  {{#params.personalized}}
+  <p>
+    <small class="text-muted">
+      The incorrect blocks below were chosen from mistakes in your code for the previous question.
+    </small>
+  </p>
+  {{/params.personalized}}
+</pl-question-panel>
+
+<pl-order-blocks
+  answers-name="evens"
+  format="code"
+  code-language="python"
+  grading-method="ranking"
+  feedback="first-wrong-verbose"
+  indentation="true"
+>
+  <pl-answer correct="true" ranking="1" indent="0">def collect_evens_in_order(nums):</pl-answer>
+  <pl-answer correct="true" ranking="2" indent="1">even_nums = []</pl-answer>
+  <pl-answer correct="true" ranking="3" indent="1" tag="loop">for num in sorted(nums):</pl-answer>
+  <pl-answer correct="true" ranking="4" indent="2" tag="if">if num % 2 == 0:</pl-answer>
+  <pl-answer correct="true" ranking="5" indent="3" tag="append">even_nums.append(num)</pl-answer>
+  <pl-answer correct="true" ranking="6" indent="1">return even_nums</pl-answer>
+  {{#params.distractors}}
+  <pl-answer correct="false" distractor-for="{{for_tag}}" distractor-feedback="{{feedback}}">{{block}}</pl-answer>
+  {{/params.distractors}}
+</pl-order-blocks>
