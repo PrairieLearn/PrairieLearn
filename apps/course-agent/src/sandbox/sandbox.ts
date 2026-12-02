@@ -8,6 +8,7 @@ import {
 } from '@cloudflare/sandbox';
 // `this.ctx.exports` is a Sentry proxy, and Container methods reject proxied Fetchers, so the
 // loopback bindings handed to the container come from the module's own `exports`.
+// https://github.com/getsentry/sentry-javascript/issues/27091
 import { DurableObject, WorkerEntrypoint, exports as workerExports } from 'cloudflare:workers';
 import { z } from 'zod';
 
