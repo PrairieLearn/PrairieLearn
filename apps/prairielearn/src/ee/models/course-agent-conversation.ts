@@ -1,23 +1,38 @@
 import { loadSqlEquiv, queryOptionalRow, queryRow, queryRows } from '@prairielearn/postgres';
 
-import { type CourseAgentConversation, CourseAgentConversationSchema } from '../../lib/db-types.js';
+import {
+  type CourseAgentConversation,
+  CourseAgentConversationSchema,
+  type EnumCourseAgentApprovalMode,
+} from '../../lib/db-types.js';
 
 const sql = loadSqlEquiv(import.meta.url);
+
+/** Usage reports may arrive after a course is soft-deleted, so deleted courses are included. */
+export async function selectOptionalCourseAgentConversationByAgentId(agentConversationId: string) {
+  return await queryOptionalRow(
+    sql.select_course_agent_conversation_by_agent_id,
+    { agent_conversation_id: agentConversationId },
+    CourseAgentConversationSchema,
+  );
+}
 
 export async function insertCourseAgentConversation({
   course_id,
   user_id,
   agent_conversation_id,
   title,
+  approval_mode,
 }: {
   course_id: string;
   user_id: string;
   agent_conversation_id: string;
   title: string;
+  approval_mode: EnumCourseAgentApprovalMode;
 }) {
   return await queryRow(
     sql.insert_course_agent_conversation,
-    { course_id, user_id, agent_conversation_id, title },
+    { course_id, user_id, agent_conversation_id, title, approval_mode },
     CourseAgentConversationSchema,
   );
 }
@@ -66,6 +81,21 @@ export async function updateCourseAgentConversationTitle({
   return await queryRow(
     sql.update_course_agent_conversation_title,
     { id: conversation.id, title },
+    CourseAgentConversationSchema,
+  );
+}
+
+/** Applies to the next review the conversation submits. */
+export async function updateCourseAgentConversationApprovalMode({
+  conversation,
+  approval_mode,
+}: {
+  conversation: CourseAgentConversation;
+  approval_mode: EnumCourseAgentApprovalMode;
+}) {
+  return await queryRow(
+    sql.update_course_agent_conversation_approval_mode,
+    { id: conversation.id, approval_mode },
     CourseAgentConversationSchema,
   );
 }

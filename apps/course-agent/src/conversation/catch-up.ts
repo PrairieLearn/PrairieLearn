@@ -2,6 +2,7 @@ import type { UIMessage, UIMessageChunk } from 'ai';
 
 import {
   InputRequestPartSchema,
+  NavigationPartSchema,
   type RequestChangesResult,
   ToolCallSchema,
   UserMessageMetadataSchema,
@@ -40,7 +41,13 @@ export function historyBefore(history: UIMessage[], message: UIMessage | null) {
 export function summarizeReview(result: RequestChangesResult) {
   if (result.decision === 'denied') return 'The instructor denied the submitted changes.';
   const approved = 'The instructor approved the submitted changes';
-  const sync = result.sync.status === 'failed' ? ', but the course sync failed' : '';
+  // The agent offers the page that shows the changes only once they are synced, so say so.
+  const sync =
+    result.sync.status === 'failed'
+      ? ', but the course sync failed'
+      : result.sync.status === 'succeeded'
+        ? ' and the course synced'
+        : '';
   switch (result.publication.status) {
     case 'published':
       return `${approved}; they were published${sync}.`;
@@ -69,6 +76,22 @@ export function describeDenialMessage(text: string) {
     DENIED_BY_MESSAGE,
     DENIAL_NOT_SAVED,
     'Respond to their message. If it asks for changes, make them and submit the revised changes for review. If it only asks a question, answer it, then submit the same changes for review again. If it says to drop the changes, do not resubmit.',
+    `Their message:\n\n${text}`,
+  ].join('\n\n');
+}
+
+/**
+ * A result the agent has not received, sent with the instructor's next message: they stopped the
+ * agent, or its delivery failed, so the result waited for them instead of starting a turn.
+ */
+export function describeResultWithMessage(
+  result: RequestChangesResult,
+  source: 'github' | 'local',
+  text: string,
+) {
+  return [
+    describeReviewResult(result, source),
+    'The instructor has since sent a message, which comes first if it changes what to do next.',
     `Their message:\n\n${text}`,
   ].join('\n\n');
 }
@@ -122,6 +145,15 @@ export function describeReviewResult(result: RequestChangesResult, source: 'gith
  */
 export function turnMarker(tag: string, summary: string): UIMessageChunk {
   return { type: 'data-turn', id: tag, data: { tag, summary } };
+}
+
+/** Marks, in chat history, that the turn's user message carried a review's result. */
+export function reviewResultMarker(reviewId: string, summary: string): UIMessageChunk {
+  return {
+    type: 'data-review-result',
+    id: `review-result:${reviewId}`,
+    data: { reviewId, summary },
+  };
 }
 
 /** Marks, in chat history, that the turn's user message denied a pending review. */
@@ -189,6 +221,12 @@ function describePart(part: UIMessage['parts'][number]) {
       return describeInputRequest(part.data);
     case 'data-tool':
       return describeFileChange(part.data);
+    case 'data-navigation': {
+      const navigation = NavigationPartSchema.safeParse(part.data).data;
+      return navigation ? `[Offered to open ${navigation.label} (${navigation.subtitle}).]` : '';
+    }
+    case 'data-reload':
+      return '[Offered to reload the page.]';
     case 'file': {
       const attachment = attachmentOf(part);
       return attachment ? `[Attached ${attachmentPath(attachment)}]` : '';
@@ -209,6 +247,12 @@ function splitTurns(history: UIMessage[]) {
       if (part.type === 'data-turn') {
         const { tag, summary } = part.data as { tag: string; summary: string };
         turns.push({ tag, entries: [`PrairieLearn: ${summary}`] });
+        continue;
+      }
+      if (part.type === 'data-review-result') {
+        // Like a denial marker, it describes the user message before it.
+        const { summary } = part.data as { summary: string };
+        turns.at(-1)?.entries.unshift(`PrairieLearn: ${summary}`);
         continue;
       }
       if (part.type === 'data-denial') {
