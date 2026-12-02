@@ -117,7 +117,7 @@ Limited players include a test-sound button that plays three tones at increasing
 
 ### Manual grading
 
-In the manual grading view, playback is unlimited, pausing, seeking, and muting are allowed, and the remaining count is hidden. The player shows the student's playback count from the submission. This count is metadata and is not included as a gradable answer.
+In the manual grading view, playback is unlimited, pausing, seeking, and muting are allowed, and the number of student plays is shown. This count is metadata and is not included as a gradable answer.
 
 ## Example implementations
 

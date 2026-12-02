@@ -247,6 +247,11 @@ def _state(data: pl.QuestionData) -> dict[str, dict[str, str]]:
     return value
 
 
+def _plays(p: int) -> str:
+    """Format and pluralize 'p plays'"""
+    return f"{p} play{'s' if p != 1 else ''}"
+
+
 def prepare(element_html: str, data: pl.QuestionData) -> None:
     element = _element(element_html)
     pl.validate_element(element, SCHEMA_PATH)
@@ -306,16 +311,19 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         })
 
     plays_used = _submitted_playback_count(data, config.player_name)
+    grading_play_count = None
+    if data["manual_grading"] and not data["ai_grading"]:
+        if config.max_plays is not None:
+            grading_play_count = (
+                f"Student used {plays_used} of {_plays(config.max_plays)}."
+            )
+        else:
+            grading_play_count = f"Student used {_plays(plays_used)}."
     params = {
         "config_json": json.dumps(client_config, separators=(",", ":")),
         "dom_id": dom_id,
         "label": config.label,
-        "grading_play_count": (
-            f"Student played this audio {plays_used} "
-            f"{'time' if plays_used == 1 else 'times'}."
-            if data["manual_grading"] and not data["ai_grading"]
-            else None
-        ),
+        "grading_play_count": grading_play_count,
         "limited_playback": client_config["maxPlays"] is not None,
         "playback_count_name": _playback_count_name(config.player_name),
         "plays_used": plays_used,

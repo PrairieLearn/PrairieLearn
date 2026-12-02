@@ -282,10 +282,20 @@ def test_render_without_variant_id_never_falls_back_to_variant_seed(
     )
 
 
-def test_player_is_unrestricted_in_manual_grading_view(data: dict[str, Any]) -> None:
+@pytest.mark.parametrize(
+    ("attributes", "expected_count"),
+    [
+        ('max-plays="1"', "Student used 1 of 1 play."),
+        ('max-plays="3"', "Student used 1 of 3 plays."),
+        ("", "Student used 1 play."),
+    ],
+)
+def test_player_is_unrestricted_in_manual_grading_view(
+    data: dict[str, Any], attributes: str, expected_count: str
+) -> None:
     write_media(data, "clip.wav")
     html = (
-        '<pl-audio-player file-name="clip.wav" player-name="grading" max-plays="1" '
+        f'<pl-audio-player file-name="clip.wav" player-name="grading" {attributes} '
         'allow-pause="false" allow-seeking="false"></pl-audio-player>'
     )
     count_name = f"{audio_player.PLAYBACK_COUNT_NAME_PREFIX}grading"
@@ -302,7 +312,7 @@ def test_player_is_unrestricted_in_manual_grading_view(data: dict[str, Any]) -> 
     grading_count = document.xpath(
         ".//span[contains(@class, 'pl-audio-player-grading-play-count')]"
     )[0]
-    assert grading_count.text_content() == "Student played this audio 1 time."
+    assert grading_count.text_content() == expected_count
 
 
 def test_ai_grading_does_not_invent_a_student_playback_count(
@@ -316,7 +326,9 @@ def test_ai_grading_does_not_invent_a_student_playback_count(
 
     document = lxml.html.fragment_fromstring(render(html, data))
 
-    assert "Student played this audio" not in document.text_content()
+    assert not document.xpath(
+        ".//span[contains(@class, 'pl-audio-player-grading-play-count')]"
+    )
 
 
 @pytest.mark.parametrize(
