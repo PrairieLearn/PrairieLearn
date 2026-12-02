@@ -33,6 +33,17 @@ WHERE
   AND q.qid = ANY ($qids::text[])
   AND q.deleted_at IS NULL;
 
+-- BLOCK select_current_assessment_chunk_ids
+SELECT
+  id
+FROM
+  chunks
+WHERE
+  course_id = $course_id
+  AND assessment_id = $assessment_id
+  AND type = 'clientFilesAssessment'
+  AND superseded_at IS NULL;
+
 -- BLOCK select_course_chunks_at_date
 SELECT
   chunks.*

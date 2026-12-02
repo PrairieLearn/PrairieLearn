@@ -210,6 +210,15 @@ export async function syncCourseFromDisk({
       });
       if (change) {
         job.info(`Syncing assessment ${assessmentLifecycle.tid}`);
+        const preparedChunks =
+          config.chunksGenerator && change.clientFiles
+            ? await chunks.prepareAssessmentClientFilesChunk({
+                coursePath: course.path,
+                courseId: course.id,
+                commitHash: expectedRevision,
+                ...change.clientFiles,
+              })
+            : null;
         await sqldb.runInTransactionAsync(async () => {
           const { name_to_id_map } = await syncAssessmentDefinitions({
             assessments: change.assessments,
@@ -224,9 +233,11 @@ export async function syncCourseFromDisk({
           await syncAccessControl(change.instance.id, change.instance.display_timezone, [
             { assessmentId, rules: change.accessRules },
           ]);
+          if (preparedChunks) await chunks.applyPreparedChunks(course.id, preparedChunks);
           await updateCourseCommitHash(course);
           await updateCourseSyncConfiguration(course.id, configuration);
         });
+        if (preparedChunks) chunks.logChunkChangesToJob(preparedChunks.changes, job);
         for (const warning of change.warnings) job.warn(warning);
         return { status: 'complete', hadJsonErrors: false };
       }

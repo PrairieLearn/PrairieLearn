@@ -19,12 +19,14 @@ import { validateAccessControl } from './fromDisk/accessControl.js';
 import { preValidateAssessmentPreferences } from './fromDisk/assessments.js';
 import { hasErrors } from './infofile.js';
 
-export interface AssessmentLifecycle {
+export type AssessmentLifecycle = {
   courseInstanceId: string;
   tid: string;
   uuid: string;
-  previous?: { id: string; tid: string };
-}
+} & (
+  | { kind: 'create' | 'copy'; previous?: never }
+  | { kind: 'rename'; previous: { id: string; tid: string } }
+);
 
 export async function readPrivateAssessmentLifecycleChange({
   course,
@@ -53,7 +55,11 @@ export async function readPrivateAssessmentLifecycleChange({
   const absoluteDirectory = path.join(course.path, directory);
   if (!contains(path.join(course.path, root), absoluteDirectory, false)) return null;
   const file = path.join(directory, 'infoAssessment.json');
-  const previousFile = edit.previous && path.join(root, edit.previous.tid, 'infoAssessment.json');
+  const clientFiles = path.join(directory, 'clientFilesAssessment');
+  const previousDirectory = edit.previous && path.join(root, edit.previous.tid);
+  const previousFile = previousDirectory && path.join(previousDirectory, 'infoAssessment.json');
+  const previousClientFiles =
+    previousDirectory && path.join(previousDirectory, 'clientFilesAssessment');
   const gitOptions = { cwd: course.path, reject: false } as const;
   const [diff, tracked] = await Promise.all([
     execa(
@@ -64,29 +70,57 @@ export async function readPrivateAssessmentLifecycleChange({
     execa('git', ['ls-files', '--stage', '-z', '--', '.'], gitOptions),
   ]);
   if (diff.exitCode !== 0 || tracked.exitCode !== 0) return null;
-  // Assessment client files need their own chunk handling. Only metadata may have moved.
   const entries = diff.stdout.split('\0');
-  if (entries.length !== (previousFile ? 5 : 3)) return null;
+  let addedMetadata = false;
+  let deletedMetadata = false;
+  let addedClientFiles = false;
+  let deletedClientFiles = false;
   for (let i = 0; i < entries.length - 1; i += 2) {
     const [mode, changedFile] = entries.slice(i, i + 2);
-    if (changedFile === file && /^:000000 100(?:644|755) [0-9a-f]+ [0-9a-f]+ A$/.test(mode)) {
-      continue;
-    }
-    if (
-      changedFile === previousFile &&
-      /^:100(?:644|755) 000000 [0-9a-f]+ [0-9a-f]+ D$/.test(mode)
-    ) {
-      continue;
+    if (/^:000000 100(?:644|755) [0-9a-f]+ [0-9a-f]+ A$/.test(mode)) {
+      if (changedFile === file) {
+        addedMetadata = true;
+        continue;
+      }
+      if (edit.kind !== 'create' && changedFile.startsWith(clientFiles + path.sep)) {
+        addedClientFiles = true;
+        continue;
+      }
+    } else if (/^:100(?:644|755) 000000 [0-9a-f]+ [0-9a-f]+ D$/.test(mode)) {
+      if (changedFile === previousFile) {
+        deletedMetadata = true;
+        continue;
+      }
+      if (previousClientFiles && changedFile.startsWith(previousClientFiles + path.sep)) {
+        deletedClientFiles = true;
+        continue;
+      }
     }
     return null;
+  }
+  if (!addedMetadata || (previousFile && !deletedMetadata)) return null;
+  if (previousClientFiles) {
+    if (addedClientFiles !== deletedClientFiles) return null;
+    if (addedClientFiles) {
+      // A Git tree identifies the relative paths, modes, and contents of all client files.
+      const trees = await execa(
+        'git',
+        ['rev-parse', `${oldHash}:./${previousClientFiles}`, `${newHash}:./${clientFiles}`],
+        gitOptions,
+      );
+      const [before, after] = trees.stdout.split('\n');
+      if (trees.exitCode !== 0 || !before || before !== after) return null;
+    }
   }
   for (const entry of tracked.stdout.split('\0')) {
     if (/^(120000|160000) /.test(entry)) return null;
     const trackedFile = entry.slice(entry.indexOf('\t') + 1);
+    // Assessment discovery stops at the assessment root, so client files are assets.
     if (
       !trackedFile.startsWith(root + path.sep) ||
       !trackedFile.endsWith('/infoAssessment.json') ||
-      trackedFile === file
+      trackedFile === file ||
+      trackedFile.startsWith(clientFiles + path.sep)
     ) {
       continue;
     }
@@ -144,7 +178,14 @@ export async function readPrivateAssessmentLifecycleChange({
     ),
   ];
   if (qids.some((qid) => qid.startsWith('@'))) return null;
-  return { instance, shortName: instance.short_name, file, data: parsed.data, qids };
+  return {
+    instance,
+    shortName: instance.short_name,
+    file,
+    data: parsed.data,
+    qids,
+    addedClientFiles,
+  };
 }
 
 export async function planAssessmentLifecycle({
@@ -153,7 +194,7 @@ export async function planAssessmentLifecycle({
 }: Parameters<typeof readPrivateAssessmentLifecycleChange>[0] & { sharingEnabled: boolean }) {
   const change = await readPrivateAssessmentLifecycleChange(options);
   if (!change) return null;
-  const { instance, shortName, file, data, qids } = change;
+  const { instance, shortName, file, data, qids, addedClientFiles } = change;
   const { course, edit } = options;
   const [questions, sets, modules] = await Promise.all([
     selectLiveQuestionsByQids(course.id, qids),
@@ -200,5 +241,12 @@ export async function planAssessmentLifecycle({
     questionIds: Object.fromEntries(questions.map(({ id, qid }) => [qid, id])),
     warnings: assessment.warnings,
     accessRules: assessment.data.accessControl ?? [],
+    clientFiles: addedClientFiles
+      ? {
+          courseInstanceName: shortName,
+          assessmentName: edit.tid,
+          previousAssessmentId: edit.previous?.id,
+        }
+      : null,
   };
 }
