@@ -449,6 +449,10 @@ describe('course agent turns', () => {
     });
     await turn.stream.cancel();
     emit({
+      method: 'turn/plan/updated',
+      params: { threadId: 'thread', turnId: 'turn', explanation: null, plan: [] },
+    });
+    emit({
       method: 'turn/completed',
       params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
     });

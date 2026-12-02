@@ -580,7 +580,8 @@ export class CodexAppServerClient {
 
   private updatePlan({ threadId, turnId, plan }: z.infer<typeof PlanUpdated>) {
     if (threadId !== this.threadId || (this.turnId && turnId !== this.turnId)) return;
-    if (plan.length === 0 && !this.planId) return;
+    // A cancelled stream shows nothing more, and keeps its plan for the next turn to clear.
+    if (!this.controller || (plan.length === 0 && !this.planId)) return;
     // One part per turn, replaced each time the agent sends its plan again.
     const id = `plan:${turnId}`;
     const steps = plan.slice(0, MAX_PLAN_STEPS).map(({ step, status }) => ({
