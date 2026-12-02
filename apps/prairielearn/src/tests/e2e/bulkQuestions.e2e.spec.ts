@@ -4,7 +4,11 @@ import path from 'node:path';
 
 import type { Locator, Page } from '@playwright/test';
 
-import { getCourseAdminQuestionsUrl, getQuestionPreviewUrl } from '../../lib/client/url.js';
+import {
+  getCourseAdminQuestionsUrl,
+  getCourseTrpcUrl,
+  getQuestionPreviewUrl,
+} from '../../lib/client/url.js';
 import { selectQuestionByQid } from '../../models/question.js';
 import { syncCourse } from '../helperCourse.js';
 
@@ -124,58 +128,74 @@ async function selectQuestions(page: Page, qids: string[]) {
 }
 
 test.describe('Adding a question from preview', () => {
-  test('adds the question to an assessment from the course instance preview', async ({
-    page,
-    testCoursePath,
-    courseInstance,
-  }) => {
-    const suffix = uniqueSuffix();
-    const assessmentTid = `hw-preview-question-${suffix}`;
-    const assessmentNumber = `9${suffix.slice(0, 4)}`;
-    await writeBulkAssessment({ testCoursePath, tid: assessmentTid, number: assessmentNumber });
+  for (const route of ['course', 'course instance']) {
+    test(`adds the question to an assessment from the ${route} preview`, async ({
+      page,
+      testCoursePath,
+      courseInstance,
+    }) => {
+      const suffix = uniqueSuffix();
+      const assessmentTid = `hw-preview-question-${suffix}`;
+      const assessmentNumber = `9${suffix.slice(0, 4)}`;
+      await writeBulkAssessment({ testCoursePath, tid: assessmentTid, number: assessmentNumber });
 
-    const question = await selectQuestionByQid({
-      qid: 'addNumbers',
-      course_id: courseInstance.course_id,
+      const question = await selectQuestionByQid({
+        qid: 'addNumbers',
+        course_id: courseInstance.course_id,
+      });
+      const courseInstanceId = route === 'course instance' ? courseInstance.id : undefined;
+      await page.goto(
+        getQuestionPreviewUrl({
+          courseId: courseInstance.course_id,
+          courseInstanceId,
+          questionId: question.id,
+        }),
+      );
+      const addButton = page.getByRole('button', { name: 'Add to assessments', exact: true });
+      await addButton.click();
+
+      const dialog = page.getByRole('dialog', { name: 'Add question to assessments' });
+      const courseInstancePicker = dialog.getByLabel('Course instance');
+      if (courseInstanceId) {
+        await expect(courseInstancePicker).toHaveValue(courseInstanceId);
+      } else {
+        await courseInstancePicker.selectOption(courseInstance.id);
+      }
+      await expect(dialog.getByText('1 selected question', { exact: true })).toHaveCount(0);
+      await expect(dialog.getByText('Add two numbers', { exact: true })).toHaveCount(0);
+      await expect(dialog.getByText('addNumbers', { exact: true })).toHaveCount(0);
+      await expandAssessmentGroups(dialog);
+      const existingAssessmentCheckbox = dialog.getByRole('checkbox', { name: /^HW1\b/ });
+      await expect(existingAssessmentCheckbox).toBeChecked();
+      await expect(existingAssessmentCheckbox).toBeDisabled();
+      await expect(dialog.getByText('Already added', { exact: true })).toHaveCount(0);
+      await expect(dialog.getByRole('button', { name: 'Add to 0 assessments' })).toBeDisabled();
+
+      const assessmentCheckbox = dialog.getByRole('checkbox', { name: `HW${assessmentNumber}` });
+      await expect(assessmentCheckbox).toBeVisible();
+      await expect(assessmentCheckbox).not.toBeChecked();
+      await assessmentCheckbox.check();
+      const savePath = `${getCourseTrpcUrl(courseInstance.course_id, courseInstanceId)}/questions.addToAssessment`;
+      const saveResponse = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' && new URL(response.url()).pathname === savePath,
+      );
+      await dialog.getByRole('button', { name: 'Add to 1 assessment' }).click();
+      expect((await saveResponse).ok()).toBe(true);
+
+      await expect(dialog).toBeHidden();
+      await expect(
+        page.getByText('Added question to 1 assessment.', { exact: true }),
+      ).toBeVisible();
+      const assessment = await readInfoAssessment(testCoursePath, assessmentTid);
+      expect(assessment.zones[1].questions).toEqual([{ id: 'addNumbers', autoPoints: 1 }]);
+
+      await addButton.click();
+      await expandAssessmentGroups(dialog);
+      await expect(assessmentCheckbox).toBeChecked();
+      await expect(assessmentCheckbox).toBeDisabled();
     });
-    await page.goto(
-      getQuestionPreviewUrl({
-        courseId: courseInstance.course_id,
-        courseInstanceId: courseInstance.id,
-        questionId: question.id,
-      }),
-    );
-    const addButton = page.getByRole('button', { name: 'Add to assessments', exact: true });
-    await addButton.click();
-
-    const dialog = page.getByRole('dialog', { name: 'Add question to assessments' });
-    await expect(dialog.getByLabel('Course instance')).toHaveValue(courseInstance.id);
-    await expect(dialog.getByText('1 selected question', { exact: true })).toHaveCount(0);
-    await expect(dialog.getByText('Add two numbers', { exact: true })).toHaveCount(0);
-    await expect(dialog.getByText('addNumbers', { exact: true })).toHaveCount(0);
-    await expandAssessmentGroups(dialog);
-    const existingAssessmentCheckbox = dialog.getByRole('checkbox', { name: /^HW1\b/ });
-    await expect(existingAssessmentCheckbox).toBeChecked();
-    await expect(existingAssessmentCheckbox).toBeDisabled();
-    await expect(dialog.getByText('Already added', { exact: true })).toHaveCount(0);
-    await expect(dialog.getByRole('button', { name: 'Add to 0 assessments' })).toBeDisabled();
-
-    const assessmentCheckbox = dialog.getByRole('checkbox', { name: `HW${assessmentNumber}` });
-    await expect(assessmentCheckbox).toBeVisible();
-    await expect(assessmentCheckbox).not.toBeChecked();
-    await assessmentCheckbox.check();
-    await dialog.getByRole('button', { name: 'Add to 1 assessment' }).click();
-
-    await expect(dialog).toBeHidden();
-    await expect(page.getByText('Added question to 1 assessment.', { exact: true })).toBeVisible();
-    const assessment = await readInfoAssessment(testCoursePath, assessmentTid);
-    expect(assessment.zones[1].questions).toEqual([{ id: 'addNumbers', autoPoints: 1 }]);
-
-    await addButton.click();
-    await expandAssessmentGroups(dialog);
-    await expect(assessmentCheckbox).toBeChecked();
-    await expect(assessmentCheckbox).toBeDisabled();
-  });
+  }
 
   test('offers the picker on the course preview to editors only', async ({
     page,
