@@ -1400,7 +1400,7 @@ export function RubricSettings({
                 )}
               </span>
               <span>
-                <span className="fw-semibold">Lowest possible score:</span> {totalNegative} /{' '}
+                <span className="fw-semibold">Total of negative items:</span> {totalNegative} /{' '}
                 {minRubricScore} points
                 {minPointsShortfall > 0 && rubricItems.length > 0 && (
                   <span className="ms-2">
