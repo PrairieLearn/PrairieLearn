@@ -471,6 +471,11 @@ export function RubricSettings({
       return;
     }
     if (key !== activeDragKey) return;
+    // Leaving the handle cancels the drag, without trapping focus on it.
+    if (event.key === 'Tab') {
+      endDrag();
+      return;
+    }
     event.preventDefault();
     if (isDropKey) {
       if (dropProjection) {
@@ -871,7 +876,7 @@ export function RubricSettings({
         // No close button: on the grading page the editor closes only by
         // saving or discarding, so it never holds unsaved changes while closed.
         <div className="card-header d-flex flex-wrap align-items-center gap-2">
-          <h2>Editing rubric</h2>
+          <h2>{hasCourseInstancePermissionEdit ? 'Editing rubric' : 'Rubric'}</h2>
           {wholeRubricActions}
         </div>
       ) : (
@@ -1529,6 +1534,15 @@ export function RubricSettings({
                 </button>
               </div>
             )}
+            {!hasCourseInstancePermissionEdit && openedFromGradingPanel && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setRubricEditorOpen(false)}
+              >
+                Close
+              </button>
+            )}
           </div>
         </fieldset>
       </div>
@@ -2015,7 +2029,7 @@ const noSortingShift: SortingStrategy = () => null;
 /** "Up to 3 pts", or "-1 to 3 pts" when items can also take points away. */
 function formatPointRange({ min, max }: { min: number; max: number }) {
   const round = (points: number) => Math.round(points * 100) / 100;
-  return min < 0 ? `${round(min)} to ${round(max)} pts` : `Up to ${round(max)} pts`;
+  return min === 0 ? `Up to ${round(max)} pts` : `${round(min)} to ${round(max)} pts`;
 }
 
 /**

@@ -1301,10 +1301,15 @@ describe('Manual Grading', { timeout: 80_000, concurrent: false }, function () {
           assert.deepEqual(await selectRubricRows(), rowsBefore);
         });
 
-        test('rejects a rubric item that appears twice', async () => {
+        test.each([
+          { case: 'with the same ID', id: (id: string) => id },
+          { case: 'with a zero-padded ID', id: (id: string) => `0${id}` },
+        ])('rejects a rubric item that appears twice $case', async ({ id }) => {
           assert.isDefined(rubric_items);
+          const [first] = rubric_items;
+          assert.isDefined(first.id);
           const rowsBefore = await selectRubricRows();
-          const response = await saveRubricItems([...rubric_items, rubric_items[0]]);
+          const response = await saveRubricItems([...rubric_items, { ...first, id: id(first.id) }]);
           assert.isFalse(response.ok);
           assert.deepEqual(await selectRubricRows(), rowsBefore);
         });

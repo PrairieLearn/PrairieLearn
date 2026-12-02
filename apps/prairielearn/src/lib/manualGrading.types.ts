@@ -109,7 +109,12 @@ export const RubricSettingsBodySchema = z.object({
   rubric_items: z
     .array(
       z.object({
-        id: z.string().optional(),
+        // Canonical digits only, so that the same row can't be listed twice
+        // under different spellings such as "1" and "01".
+        id: z
+          .string()
+          .regex(/^[1-9]\d*$/)
+          .optional(),
         order: z.coerce.number(),
         points: z.coerce.number(),
         description: z.string(),

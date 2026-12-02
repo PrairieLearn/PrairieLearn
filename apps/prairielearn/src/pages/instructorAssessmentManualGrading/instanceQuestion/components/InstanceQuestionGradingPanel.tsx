@@ -1,4 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
+import clsx from 'clsx';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Form from 'react-bootstrap/Form';
 
@@ -256,17 +257,21 @@ function InstanceQuestionGradingPanelInner({
           }}
         >
           <h2 className="h6 mb-0 fw-normal">Grading</h2>
-          {!data.disabled && (
+          {/* The main panel is only disabled for staff who can't edit, who can still view the rubric. */}
+          {(!data.disabled || data.rubricData) && (
             <button
               type="button"
               className="btn btn-sm btn-outline-secondary ms-auto"
               onClick={openRubricEditor}
             >
               <i
-                className={`bi ${data.rubricData ? 'bi-pencil' : 'bi-plus-lg'} me-1`}
+                className={clsx(
+                  'bi me-1',
+                  data.disabled ? 'bi-eye' : data.rubricData ? 'bi-pencil' : 'bi-plus-lg',
+                )}
                 aria-hidden="true"
               />
-              {data.rubricData ? 'Edit rubric' : 'Create rubric'}
+              {data.disabled ? 'View rubric' : data.rubricData ? 'Edit rubric' : 'Create rubric'}
             </button>
           )}
         </div>
