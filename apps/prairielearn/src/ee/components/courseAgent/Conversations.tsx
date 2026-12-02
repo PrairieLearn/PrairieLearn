@@ -518,6 +518,9 @@ function Chat({
   // Messages from this position on arrived while the chat was open, and ease in. A conversation's
   // first message rose into view before this chat existed, so only the reply to it eases in.
   const [enteringFrom, setEnteringFrom] = useState(initialMessage ? 1 : Infinity);
+  // Text that first shows after history has rendered arrived while the chat was open, including
+  // a reply that continues a message loaded with history, such as one to an approved review.
+  const [historyRendered, setHistoryRendered] = useState(false);
   const agent = useAgent<ConversationState>({
     agent: 'Conversation',
     basePath: `pl/course/${courseId}/course_agent/conversations/${conversationId}`,
@@ -545,7 +548,10 @@ function Chat({
     },
     onMessage: (event) => {
       const message = JSON.parse(event.data) as OutgoingMessage;
-      if (message.type === MessageType.CF_AGENT_CHAT_MESSAGES) setHistoryReady(true);
+      if (message.type !== MessageType.CF_AGENT_CHAT_MESSAGES) return;
+      setHistoryReady(true);
+      // After the render that shows history, so its own text is already in place and does not fade.
+      setTimeout(() => setHistoryRendered(true));
     },
   });
   const {
@@ -828,6 +834,7 @@ function Chat({
               message={message}
               live={turnActive && index === messages.length - 1}
               entering={index >= enteringFrom}
+              arriving={historyRendered}
               conversationId={conversationId}
               uploadsUrl={uploadsUrl}
               autoApprovingReviewId={autoApprovingReviewId}
@@ -1132,6 +1139,7 @@ function Message({
   message,
   live,
   entering,
+  arriving,
   conversationId,
   uploadsUrl,
   autoApprovingReviewId,
@@ -1152,6 +1160,8 @@ function Message({
   live: boolean;
   /** Whether this message arrived while the chat was open, so it eases in. */
   entering: boolean;
+  /** Text this message adds from now on is arriving, so it fades in even if it comes in one piece. */
+  arriving: boolean;
   conversationId: string;
   uploadsUrl: string;
   /** A review PrairieLearn is deciding whether to approve under auto-approve. */
@@ -1236,7 +1246,7 @@ function Message({
           part={part}
           urlTransform={linkTransform}
           codeBlock={ChatCodeBlock}
-          arriving={live && entering}
+          arriving={live && arriving}
           math
           animated
         />,
