@@ -220,8 +220,7 @@ export function RubricSettings({
           points: 1,
           is_group: false,
           parent_id: null,
-          min_selections: null,
-          max_selections: null,
+          selection_rule: null,
         },
         // Use a stable ID for the new row so that it can be used as a key in
         // the list. This is important for React to correctly identify and
@@ -407,8 +406,7 @@ export function RubricSettings({
           points: roundPoints(rubricItem.points * scaleFactor),
           is_group: false,
           parent_id: null,
-          min_selections: null,
-          max_selections: null,
+          selection_rule: null,
         },
         unique_key: `imported-row-${crypto.randomUUID()}`,
         num_submissions: null,
@@ -482,8 +480,7 @@ export function RubricSettings({
           always_show_to_students: it.rubric_item.always_show_to_students,
           depth: depths?.[idx] ?? 0,
           is_group: it.rubric_item.is_group,
-          min_selections: it.rubric_item.min_selections,
-          max_selections: it.rubric_item.max_selections,
+          selection_rule: it.rubric_item.selection_rule,
         })),
         tag_for_manual_grading: tagForGrading,
       };

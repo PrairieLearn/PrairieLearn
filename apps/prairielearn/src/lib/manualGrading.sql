@@ -278,8 +278,7 @@ SET
   END,
   is_group = $is_group,
   parent_id = $parent_id,
-  min_selections = $min_selections,
-  max_selections = $max_selections,
+  selection_rule = $selection_rule,
   always_show_to_students = COALESCE($always_show_to_students, always_show_to_students),
   show_to_students = CASE
     WHEN COALESCE($always_show_to_students, always_show_to_students) THEN 'always'::enum_rubric_item_show_to_students
@@ -306,8 +305,7 @@ INSERT INTO
     show_to_students,
     is_group,
     parent_id,
-    min_selections,
-    max_selections
+    selection_rule
   )
 VALUES
   (
@@ -329,11 +327,31 @@ VALUES
     END,
     $is_group,
     $parent_id,
-    $min_selections,
-    $max_selections
+    $selection_rule
   )
 RETURNING
   id;
+
+-- BLOCK select_group_over_selection_limit
+SELECT
+  g.description
+FROM
+  rubric_items AS g
+  JOIN rubric_items AS ri ON (ri.parent_id = g.id)
+WHERE
+  g.rubric_id = $rubric_id
+  AND g.deleted_at IS NULL
+  AND g.selection_rule IN ('up_to_one', 'exactly_one')
+  AND ri.deleted_at IS NULL
+  AND ri.id = ANY ($rubric_item_ids::bigint[])
+GROUP BY
+  g.id
+HAVING
+  COUNT(*) > 1
+ORDER BY
+  g.number
+LIMIT
+  1;
 
 -- BLOCK select_instance_questions_to_update
 WITH
