@@ -23,6 +23,7 @@ import type { ThreadResumeParams } from '../../generated/types/v2/ThreadResumePa
 import type { ThreadStartParams } from '../../generated/types/v2/ThreadStartParams.js';
 import type { TurnInterruptParams } from '../../generated/types/v2/TurnInterruptParams.js';
 import type { TurnStartParams } from '../../generated/types/v2/TurnStartParams.js';
+import type { TurnSteerParams } from '../../generated/types/v2/TurnSteerParams.js';
 
 import { createCodexConnection } from './codex-connection.js';
 import type { CourseSandbox } from './sandbox.js';
@@ -32,6 +33,7 @@ import { MESSAGE_TOOL_CHARS, toolCallFromItem } from './tool-calls.js';
 const EmptyResult = z.object({});
 const ThreadResult = z.object({ thread: z.object({ id: z.string() }) });
 const TurnResult = z.object({ turn: z.object({ id: z.string() }) });
+const SteerResult = z.object({ turnId: z.string() });
 const TextDelta = z.object({
   threadId: z.string(),
   turnId: z.string(),
@@ -94,6 +96,10 @@ const InputRequestItem = z.object({
     .array(z.object({ title: z.string(), options: z.array(z.string()).nullable() }))
     .min(1),
 });
+const DeliveredUserMessage = z.object({
+  type: z.literal('userMessage'),
+  clientId: z.string(),
+});
 const UnstreamedAsyncMessage = z.object({
   type: z.literal('agentMessage'),
   delivery: z.literal('async'),
@@ -142,6 +148,8 @@ export class CodexAppServerClient {
   private parts = new Map<string, 'text' | 'reasoning'>();
   /** Calls Codex has started but not finished, by history part ID. */
   private runningTools = new Map<string, ToolCall>();
+  /** Chat parts for steered messages Codex has acknowledged but the agent has not read, by tag. */
+  private undeliveredSteers = new Map<string, UIMessageChunk>();
   /** Tool call characters in the open message, which continuation turns append to. */
   private toolChars = { messageId: '', used: 0 };
   private failure: Error | null = null;
@@ -160,6 +168,7 @@ export class CodexAppServerClient {
     this.turnId = null;
     this.parts.clear();
     this.runningTools.clear();
+    this.undeliveredSteers.clear();
     if (this.toolChars.messageId !== messageId) this.toolChars = { messageId, used: 0 };
     this.onReview = onReview;
     void this.terminal.promise.catch(() => {});
@@ -218,6 +227,15 @@ export class CodexAppServerClient {
       this.toolCall('completed', params);
       const { threadId, turnId, item } = params;
       if (threadId !== this.threadId || (this.turnId && turnId !== this.turnId)) return;
+      const delivered = DeliveredUserMessage.safeParse(item);
+      if (delivered.success) {
+        const marker = this.undeliveredSteers.get(delivered.data.clientId);
+        if (marker) {
+          this.undeliveredSteers.delete(delivered.data.clientId);
+          this.emit(marker);
+        }
+        return;
+      }
       const request = InputRequestItem.safeParse(item);
       if (request.success) {
         this.emit({
@@ -435,6 +453,35 @@ export class CodexAppServerClient {
     );
     this.turnId = result.turn.id;
     accepted(this.turnId);
+  }
+
+  /**
+   * Add a message to the running turn. The agent reads it once the model reply or tool call in
+   * progress finishes, and `marker` is emitted then, so chat shows it where the agent read it. If
+   * the turn ends first, Codex discards it. Rejects if Codex refuses it, as it does once the turn
+   * has ended.
+   */
+  async steer(input: Pick<TurnInput, 'text' | 'tag' | 'page'>, marker: UIMessageChunk) {
+    if (!this.turnId) throw new Error('No native turn to add the message to');
+    this.undeliveredSteers.set(input.tag, marker);
+    try {
+      await this.request(
+        'turn/steer',
+        {
+          threadId: this.threadId!,
+          expectedTurnId: this.turnId,
+          clientUserMessageId: input.tag,
+          input: [{ type: 'text', text: input.text, text_elements: [] }],
+          ...(input.page
+            ? { additionalContext: { prairielearn_page: { kind: 'untrusted', value: input.page } } }
+            : {}),
+        } satisfies TurnSteerParams,
+        SteerResult,
+      );
+    } catch (error) {
+      this.undeliveredSteers.delete(input.tag);
+      throw error;
+    }
   }
 
   /** The client ID of the thread's most recent user message, read newest first. */

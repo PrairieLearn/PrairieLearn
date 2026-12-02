@@ -19,6 +19,7 @@ function runner({
       text: 'Not used in this test',
     }),
   },
+  refuseSteer = false,
 } = {}) {
   const commands: { id: number; method: string; params: unknown; result?: unknown }[] = [];
   const emit = (frame: unknown) =>
@@ -49,6 +50,13 @@ function runner({
       }
       if (frame.method === 'turn/start' && !loseAcceptance) {
         emit({ id: frame.id, result: { turn: { id: 'turn' } } });
+      }
+      if (frame.method === 'turn/steer') {
+        emit(
+          refuseSteer
+            ? { id: frame.id, error: { code: -32600, message: 'no active turn to steer' } }
+            : { id: frame.id, result: { turnId: 'turn' } },
+        );
       }
       if (frame.method === 'turn/interrupt') {
         emit({ id: frame.id, result: {} });
@@ -193,6 +201,65 @@ describe('course agent turns', () => {
     });
     native.closeStream();
     disconnect();
+  });
+
+  it('shows a steered message once the agent reads it, not when Codex acknowledges it', async () => {
+    const start = async (refuseSteer: boolean) => {
+      const state = runner({ refuseSteer });
+      const stream = state.native.beginTurn('assistant');
+      await state.native.connect();
+      await state.native.thread({ ...thread, threadId: 'thread' });
+      await state.native.run({ tag: 'message:1', text: 'Edit my question' }, () => {});
+      const delivered = (clientId: string) =>
+        state.emit({
+          method: 'item/completed',
+          params: {
+            threadId: 'thread',
+            turnId: 'turn',
+            item: { id: clientId, type: 'userMessage', clientId },
+          },
+        });
+      const steerParts = async () => {
+        // The connection dispatches notifications on a later task.
+        await new Promise((resolve) => setTimeout(resolve));
+        state.native.closeStream();
+        const chunks: UIMessageChunk[] = [];
+        for await (const chunk of stream) chunks.push(chunk);
+        state.disconnect();
+        return chunks.filter((chunk) => chunk.type === 'data-steer');
+      };
+      return { ...state, delivered, steerParts };
+    };
+    const message = { tag: 'steer:1', text: 'Use SI units', page: 'On "algebra/add".' };
+    const marker: UIMessageChunk = {
+      type: 'data-steer',
+      id: 'steer:1',
+      data: { id: '1', text: 'Use SI units' },
+    };
+
+    const running = await start(false);
+    await running.native.steer(message, marker);
+    expect(running.commands.find((command) => command.method === 'turn/steer')?.params).toEqual({
+      threadId: 'thread',
+      expectedTurnId: 'turn',
+      clientUserMessageId: 'steer:1',
+      input: [{ type: 'text', text: 'Use SI units', text_elements: [] }],
+      additionalContext: { prairielearn_page: { kind: 'untrusted', value: 'On "algebra/add".' } },
+    });
+    // Acknowledged but never read, as when the turn stops first.
+    await running.native.steer(
+      { tag: 'steer:2', text: 'And add a figure' },
+      { ...marker, id: 'steer:2' },
+    );
+    running.delivered('message:1');
+    running.delivered('steer:1');
+    expect(await running.steerParts()).toEqual([marker]);
+
+    // Codex refuses a message once the turn has ended, and chat never shows it.
+    const ended = await start(true);
+    await expect(ended.native.steer(message, marker)).rejects.toThrow('no active turn to steer');
+    ended.delivered('steer:1');
+    expect(await ended.steerParts()).toEqual([]);
   });
 
   it('reuses the native session for follow-ups and stops processes only on explicit Stop', async () => {

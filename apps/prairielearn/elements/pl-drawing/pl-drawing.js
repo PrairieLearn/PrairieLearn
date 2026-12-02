@@ -269,7 +269,6 @@ window.PLDrawingApi = {
       submittedAnswer._set(existing_answer_submission);
       window.PLDrawingApi.restoreAnswer(canvas, submittedAnswer);
     }
-    if (window.PrairieLearnAssessmentPrinting) canvas.renderAll();
   },
 };
 
