@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 import { Fragment, type ReactNode, useEffect, useId, useState } from 'react';
+import { z } from 'zod';
 
 import type { Clip, ToolCall } from '@prairielearn/course-agent-types';
 
@@ -226,12 +227,11 @@ function classify(call: ToolCall): Action[] {
  * starting, have neither.
  */
 function webAction(call: Extract<ToolCall, { kind: 'tool' }>): Action {
-  const [first = '', second = ''] = call.arguments.text.split('\n');
-  const url = /^https?:\/\//.test(first) ? first : null;
-  if (call.tool === 'search' && first) {
+  const { url, query } = webArguments(call.arguments.text);
+  if (call.tool === 'search' && query) {
     return {
       verb: 'search',
-      subject: ['the web for ', { code: first, title: first }],
+      subject: ['the web for ', { code: query, title: query }],
       tally: { words: 'the web' },
       showsArguments: true,
     };
@@ -244,15 +244,12 @@ function webAction(call: Extract<ToolCall, { kind: 'tool' }>): Action {
       showsArguments: true,
     };
   }
-  if (call.tool === 'findInPage' && (url || first)) {
-    // Older history has Codex's summary, "'pattern' in address", where the pattern now is.
-    const text = url ? second : first;
-    const pattern = /^'(.*)'(?: in .*)?$/s.exec(text)?.[1] ?? text;
+  if (call.tool === 'findInPage' && (url || query)) {
     return {
       verb: 'search',
       subject: [
         url ? webPage(url) : 'a page',
-        ...(pattern ? [' for ', { code: pattern, title: pattern }] : []),
+        ...(query ? [' for ', { code: query, title: query }] : []),
       ],
       tally: url ? { noun: 'web page', id: url } : { words: 'the web' },
       showsArguments: true,
@@ -261,10 +258,36 @@ function webAction(call: Extract<ToolCall, { kind: 'tool' }>): Action {
   return { verb: 'browse', subject: ['the web'], tally: { words: 'the web' } };
 }
 
-/** Whether a tool call's details show its arguments: it has some, and its line doesn't say them. */
+const WebArgumentsSchema = z.object({ url: z.string().optional(), query: z.string().optional() });
+
+/**
+ * A web call's page address and its search query or the pattern it found in the page. Older history
+ * has the address, if any, on a line of its own, then Codex's summary: the query, or "'pattern' in
+ * address".
+ */
+function webArguments(text: string): { url?: string; query?: string } {
+  if (text.startsWith('{')) {
+    try {
+      const parsed = WebArgumentsSchema.safeParse(JSON.parse(text));
+      if (parsed.success) return parsed.data;
+    } catch {
+      // History kept only part of a long call's JSON; its details show what is left.
+    }
+    return {};
+  }
+  const [first = '', second] = text.split('\n');
+  const url = /^https?:\/\//.test(first) ? first : undefined;
+  const summary = url ? second : first;
+  return { url, query: summary && (/^'(.*)'(?: in .*)?$/s.exec(summary)?.[1] ?? summary) };
+}
+
+/**
+ * Whether a tool call's details show its arguments: it has some, and its line doesn't say them all,
+ * as when history kept only part of them.
+ */
 const showArguments = (call: Extract<ToolCall, { kind: 'tool' }>) =>
-  (call.arguments.text !== '' || call.arguments.omitted > 0) &&
-  !classify(call).every((action) => action.showsArguments);
+  call.arguments.omitted > 0 ||
+  (call.arguments.text !== '' && !classify(call).every((action) => action.showsArguments));
 
 function duration(ms: number) {
   const [value, unit] = ms < 60_000 ? [ms / 1000, 'second'] : [ms / 60_000, 'minute'];

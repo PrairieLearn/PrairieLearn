@@ -262,7 +262,10 @@ export function toolCallFromItem(
         status: status(phase, undefined),
         server: 'web',
         tool: action?.type ?? 'search',
-        arguments: clip([target, query].filter(Boolean).join('\n'), keep(ARGUMENT_CHARS)),
+        arguments: clip(
+          json({ ...(target && { url: target }), ...(query && { query }) }),
+          keep(ARGUMENT_CHARS),
+        ),
         output: null,
         error: null,
       };

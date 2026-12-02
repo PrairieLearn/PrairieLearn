@@ -73,23 +73,33 @@ describe('tool call history parts', () => {
     ).toMatchObject({ server: null, tool: 'sleep', arguments: { text: '3000' } });
   });
 
-  it('shows each web action once, by its own fields', () => {
-    const web = (query: string, action: object) =>
-      toolCallFromItem('completed', { type: 'webSearch', id: 'w', query, action, results: null });
+  it("keeps each web action's page and query apart, once each", () => {
+    const web = (query: string, action: object) => {
+      const call = toolCallFromItem('completed', {
+        type: 'webSearch',
+        id: 'w',
+        query,
+        action,
+        results: null,
+      });
+      return call?.kind === 'tool' ? JSON.parse(call.arguments.text) : null;
+    };
     const url = 'https://docs.prairielearn.com/elements/';
-    expect(web(url, { type: 'openPage', url })).toMatchObject({
-      tool: 'openPage',
-      arguments: { text: url },
-    });
+    expect(web(url, { type: 'openPage', url })).toEqual({ url });
+    // A pattern that looks like an address, or has quotes of its own, stays the pattern.
     expect(
-      web("'pl-checkbox'", { type: 'findInPage', url: null, pattern: 'pl-checkbox' }),
-    ).toMatchObject({
-      tool: 'findInPage',
-      arguments: { text: 'pl-checkbox' },
+      web("'https://example.com'", {
+        type: 'findInPage',
+        url: null,
+        pattern: 'https://example.com',
+      }),
+    ).toEqual({ query: 'https://example.com' });
+    expect(web("''x''", { type: 'findInPage', url, pattern: "'x'" })).toEqual({
+      url,
+      query: "'x'",
     });
-    expect(web('pl-number-input', { type: 'search', query: 'pl-number-input' })).toMatchObject({
-      tool: 'search',
-      arguments: { text: 'pl-number-input' },
+    expect(web('pl-number-input', { type: 'search', query: 'pl-number-input' })).toEqual({
+      query: 'pl-number-input',
     });
   });
 
