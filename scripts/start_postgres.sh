@@ -30,23 +30,20 @@ if [[ $? == 4 ]]; then
         echo "Failed to initialize postgres database at ${PGDATA}" >&2
         exit 1
     fi
-    INIT_RESOLVE=0
+    INITIALIZED_CLUSTER=true
     ACTION=start
 fi
 
-# Only locally start postgres if we weren't given a PGHOST environment variable
-if [[ -z "$PGHOST" ]]; then
-    if ! su postgres -c "pg_ctl --silent --log=${PGDATA}/postgresql.log ${ACTION}"; then
-        tail -n 20 "${PGDATA}/postgresql.log" >&2
-        exit 1
-    fi
+if ! su postgres -c "pg_ctl --silent --log=${PGDATA}/postgresql.log ${ACTION}"; then
+    tail -n 20 "${PGDATA}/postgresql.log" >&2
+    exit 1
 fi
 
 if [[ "$ACTION" == "start" ]]; then
-    # wait for postgres to start (local or PGHOST)
+    # wait for postgres to accept connections
     until pg_isready -q; do sleep 1; done
 fi
 
-if [[ $INIT_RESOLVE ]]; then
+if [[ "$INITIALIZED_CLUSTER" == true ]]; then
     su postgres -c "createuser -s root"
 fi

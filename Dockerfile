@@ -49,14 +49,16 @@ RUN pnpm install --frozen-lockfile \
 COPY . .
 
 # set up PrairieLearn and run migrations to initialize the DB
+#
+# `TURBO_CACHE=local:` turns off Turbo's local cache, which would otherwise
+# store a second copy of the build output in the image.
 # hadolint ignore=SC3009
 RUN chmod +x /PrairieLearn/scripts/init.sh \
     && mkdir /course{,{2..9}} \
     && mkdir -p /workspace_{main,host}_zips \
     && mkdir -p /jobs \
     && /PrairieLearn/scripts/start_postgres.sh \
-    && make build \
-    && rm -rf /PrairieLearn/.turbo \
+    && TURBO_CACHE=local: make build \
     && node apps/prairielearn/dist/server.js --migrate-and-exit \
     && /PrairieLearn/scripts/start_postgres.sh stop \
     && /PrairieLearn/scripts/gen_ssl.sh \
