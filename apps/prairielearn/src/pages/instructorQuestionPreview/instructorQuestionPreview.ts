@@ -145,7 +145,6 @@ router.get(
     }
 
     const addQuestionToAssessmentProps = await run(async () => {
-      // Preview requests can run on chunk servers. The course tRPC handler writes to the checkout.
       if (
         !res.locals.authz_data.has_course_permission_edit ||
         course.example_course ||
