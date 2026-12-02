@@ -117,6 +117,8 @@ export async function syncCourseFromDisk({
           })
         : null;
 
+    // Explicit pulls reconcile external imports even with an empty diff. Full sync
+    // already validates imports, while partial saves focus on the files being published.
     if (
       qids !== null &&
       checkExternalDependencies &&
@@ -169,15 +171,15 @@ export async function syncCourseFromDisk({
             previousConfiguration?.chunksGenerator !== true,
         })
       : undefined;
-    const result = await sqldb.runInTransactionAsync(async () => {
-      const result = await syncDiskToSqlWithLock(course, job, data);
-      if (result.status !== 'complete') return result;
+    // Keep the per-phase transactions so course instances can sync concurrently.
+    // Metadata sync clears the configuration so an incomplete publication forces a full retry.
+    const result = await syncDiskToSqlWithLock(course, job, data);
+    if (result.status !== 'complete') return { status: 'sharing_error' };
+    await sqldb.runInTransactionAsync(async () => {
       if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
       await updateCourseCommitHash(course);
       await updateCourseSyncConfiguration(course.id, configuration);
-      return result;
     });
-    if (result.status !== 'complete') return { status: 'sharing_error' };
     if (prepared) chunks.logChunkChangesToJob(prepared.changes, job);
     return { status: 'complete', hadJsonErrors: result.hadJsonErrors };
   });

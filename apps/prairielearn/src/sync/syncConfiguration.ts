@@ -1,7 +1,6 @@
 import { config } from '../lib/config.js';
 import type { Course } from '../lib/db-types.js';
 import { features } from '../lib/features/index.js';
-import { selectInstitutionForCourse } from '../models/institution.js';
 import { CourseJsonSchema } from '../schemas/index.js';
 
 import { loadInfoFile } from './course-db.js';
@@ -10,9 +9,8 @@ import { loadInfoFile } from './course-db.js';
 const SYNC_VERSION = 1;
 
 /** Includes external inputs that can change persisted metadata or sync diagnostics. */
-export async function getSyncConfiguration(course: Pick<Course, 'id' | 'path'>) {
-  const institution = await selectInstitutionForCourse({ course_id: course.id });
-  const context = { course_id: course.id, institution_id: institution.id };
+export async function getSyncConfiguration(course: Pick<Course, 'id' | 'path' | 'institution_id'>) {
+  const context = { course_id: course.id, institution_id: course.institution_id };
   const info = await loadInfoFile<unknown>({
     coursePath: course.path,
     filePath: 'infoCourse.json',

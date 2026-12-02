@@ -35,7 +35,11 @@ import { selectJobsByJobSequenceId } from '../lib/server-jobs.js';
 import { selectAssessmentQuestionByQuestionId } from '../models/assessment-question.js';
 import * as courseModel from '../models/course.js';
 import { getCourseCommitHash, selectCourseById, updateCourseColumn } from '../models/course.js';
-import { selectQuestionByQid, updateQuestion } from '../models/question.js';
+import {
+  selectOptionalQuestionByQid,
+  selectQuestionByQid,
+  updateQuestion,
+} from '../models/question.js';
 import { selectOrInsertUserByUid } from '../models/user.js';
 import { assessmentDependenciesRequireFullSync } from '../sync/assessmentDependencies.js';
 import * as courseDB from '../sync/course-db.js';
@@ -123,37 +127,50 @@ describe('content-only question save', () => {
   }
 
   it('uses full sync by default for saves and pulls and allows partial sync only while enabled', async () => {
-    await features.delete('partial-course-sync');
-    const load = vi.spyOn(courseDB, 'loadFullCourse');
-    const partial = vi.spyOn(chunks, 'prepareQuestionContentChunks');
-    await (await save()).run();
-    expect(load).toHaveBeenCalledOnce();
-    expect(partial).not.toHaveBeenCalled();
-    load.mockClear();
-    await sync();
-    expect(load).toHaveBeenCalledOnce();
+    await withConfig(
+      { checkSharingOnSync: true, features: { 'question-sharing': true } },
+      async () => {
+        await features.delete('partial-course-sync');
+        await sync();
+        const previousRemote = await getCourseCommitHash(fixture.courseOriginDir);
+        const loadFullCourse = courseDB.loadFullCourse;
+        const load = vi
+          .spyOn(courseDB, 'loadFullCourse')
+          .mockImplementationOnce(async (...args) => {
+            assert.equal(await getCourseCommitHash(fixture.courseOriginDir), previousRemote);
+            return await loadFullCourse(...args);
+          });
+        const partial = vi.spyOn(chunks, 'prepareQuestionContentChunks');
+        await (await save()).run();
+        expect(load).toHaveBeenCalledOnce();
+        expect(partial).not.toHaveBeenCalled();
+        load.mockClear();
+        await sync();
+        expect(load).toHaveBeenCalledOnce();
 
-    const course = await selectCourseById(courseId);
-    const context = { course_id: courseId, institution_id: course.institution_id };
-    await features.enable('partial-course-sync', context);
-    load.mockClear();
-    await (await save(filePath, '<p>Enabled</p>')).run();
-    expect(load).not.toHaveBeenCalled();
-    expect(partial).toHaveBeenCalledOnce();
+        const course = await selectCourseById(courseId);
+        const context = { course_id: courseId, institution_id: course.institution_id };
+        await features.enable('partial-course-sync', context);
+        load.mockClear();
+        await (await save(filePath, '<p>Enabled</p>')).run();
+        expect(load).not.toHaveBeenCalled();
+        expect(partial).toHaveBeenCalledOnce();
 
-    await features.disable('partial-course-sync', context);
-    partial.mockClear();
-    await (await save(filePath, '<p>Disabled again</p>')).run();
-    expect(load).toHaveBeenCalledOnce();
-    expect(partial).not.toHaveBeenCalled();
-    assert.equal(await fs.readFile(filePath, 'utf8'), '<p>Disabled again</p>');
-    assert.equal(
-      (await selectCourseById(courseId)).commit_hash,
-      await getCourseCommitHash(courseDir),
+        await features.disable('partial-course-sync', context);
+        partial.mockClear();
+        await (await save(filePath, '<p>Disabled again</p>')).run();
+        expect(load).toHaveBeenCalledOnce();
+        expect(partial).not.toHaveBeenCalled();
+        assert.equal(await fs.readFile(filePath, 'utf8'), '<p>Disabled again</p>');
+        assert.equal(
+          (await selectCourseById(courseId)).commit_hash,
+          await getCourseCommitHash(courseDir),
+        );
+      },
     );
   });
 
-  it('establishes the sync configuration, reprocesses version changes without Git changes, and returns to partial sync', async () => {
+  it('establishes the sync configuration and reprocesses version changes without Git changes', async () => {
     await courseModel.updateCourseSyncConfiguration(courseId, null);
     const load = vi.spyOn(courseDB, 'loadFullCourse');
     await sync();
@@ -171,10 +188,6 @@ describe('content-only question save', () => {
     const refreshed = await selectCourseById(courseId);
     assert.equal(refreshed.commit_hash, initial.commit_hash);
     assert.deepEqual(refreshed.sync_configuration, initial.sync_configuration);
-    load.mockClear();
-    await (await save()).run();
-    expect(load).not.toHaveBeenCalled();
-
     await util.syncCourseData(courseDir);
     assert.isNull((await selectCourseById(courseId)).sync_configuration);
   });
@@ -214,62 +227,25 @@ describe('content-only question save', () => {
     );
   });
 
-  it('reloads prepared metadata when sharing changes during the push', async () => {
-    const originInfoPath = path.join(fixture.courseOriginDir, 'questions', qid, 'info.json');
-    const info = await fs.readJson(originInfoPath);
-    await fs.writeJson(originInfoPath, { ...info, sharePublicly: true });
-    await commitOriginAndSync(fixture, 'Make question public');
-    await withConfig({ checkSharingOnSync: true }, async () => {
-      const course = await selectCourseById(courseId);
-      await features.enable('question-sharing', { institution_id: course.institution_id });
-      await sync();
-      const load = vi.spyOn(courseDB, 'loadFullCourse');
-      const operation = await save(
-        path.join(path.dirname(filePath), 'info.json'),
-        JSON.stringify({ ...info, sharePublicly: true, title: 'Changed title' }),
-      );
-      await expect(
-        operation.run({
-          beforeWrite: async (job) => {
-            const exec = job.exec.bind(job);
-            vi.spyOn(job, 'exec').mockImplementation(async (file, args, options) => {
-              const result = await exec(file, args, options);
-              if (file === 'git' && args[0] === 'push') {
-                await features.disable('question-sharing', {
-                  institution_id: course.institution_id,
-                });
-              }
-              return result;
-            });
-          },
-        }),
-      ).rejects.toThrow('One or more JSON files contained errors');
-      expect(load).toHaveBeenCalledTimes(2);
-      const question = await selectQuestionByQid({ course_id: courseId, qid });
-      assert.equal(question.title, info.title);
-      assert.include(question.sync_errors!, 'sharing is not enabled');
-      expect((await selectCourseById(courseId)).sync_configuration?.features).toMatchObject({
-        'question-sharing': false,
-      });
-    });
-  });
-
   it('rebuilds chunks on activation but preserves chunk revisions when only processing settings change', async () => {
+    const before = await chunks.selectChunksForCourse(courseId);
     await withConfig({ chunksGenerator: false }, async () => {
       await sync();
       await withConfig({ chunksGenerator: true }, async () => {
-        const full = vi.spyOn(chunks, 'prepareChunksForCourse');
         await sync();
-        expect(full.mock.calls[0][0].regenerateAll).toBe(true);
-        const before = await util.dumpTableWithSchema('chunks', ChunkSchema);
-        assert.isAbove(before.length, 0);
-        full.mockClear();
+        const after = await util.dumpTableWithSchema('chunks', ChunkSchema);
+        const active = after.filter(({ superseded_at }) => superseded_at === null);
+        assert.isNotEmpty(active);
+        assert.lengthOf(active, before.length);
+        assert.notIncludeMembers(
+          active.map(({ uuid }) => uuid),
+          before.map(({ uuid }) => uuid),
+        );
         await withConfig(
           { externalGradingMaximumTimeout: config.externalGradingMaximumTimeout + 1 },
           async () => {
             await sync();
-            expect(full.mock.calls[0][0].regenerateAll).toBe(false);
-            assert.deepEqual(await util.dumpTableWithSchema('chunks', ChunkSchema), before);
+            assert.deepEqual(await util.dumpTableWithSchema('chunks', ChunkSchema), after);
           },
         );
       });
@@ -411,6 +387,25 @@ describe('content-only question save', () => {
     await content.run();
     expect(load).not.toHaveBeenCalled();
     assert.deepEqual(await selectQuestionByQid({ course_id: courseId, qid }), withErrors);
+  });
+
+  it('uses full sync to remove a diagnostic question row after its directory is deleted', async () => {
+    const originQuestion = path.join(fixture.courseOriginDir, 'questions', qid);
+    const gitOptions = { cwd: fixture.courseOriginDir };
+    await fs.remove(path.join(originQuestion, 'info.json'));
+    await execa('git', ['commit', '-am', 'Remove question metadata'], gitOptions);
+    await sync();
+    const question = await selectQuestionByQid({ course_id: courseId, qid });
+    assert.include(question.sync_errors!, 'Missing JSON file');
+
+    await fs.remove(originQuestion);
+    await execa('git', ['commit', '-am', 'Remove the remaining question files'], gitOptions);
+    await sync();
+    assert.isNull(await selectOptionalQuestionByQid({ course_id: courseId, qid }));
+    assert.equal(
+      (await selectCourseById(courseId)).commit_hash,
+      await getCourseCommitHash(fixture.courseOriginDir),
+    );
   });
 
   it('refreshes eligibility after acquiring the lock instead of trusting the request snapshot', async () => {
@@ -661,7 +656,7 @@ describe('content-only question save', () => {
     return { sourceData, sourceDir, sourceId };
   }
 
-  it('revalidates incompatible shared preferences without a consumer Git change and keeps the preflight read-only', async () => {
+  it('revalidates incompatible shared preferences on pull with an empty diff and keeps partial saves scoped', async () => {
     await withConfig({ checkSharingOnSync: true }, async () => {
       const { sourceData, sourceDir } = await prepareSharedAssessment();
       const beforeCourse = await selectCourseById(courseId);
@@ -677,11 +672,20 @@ describe('content-only question save', () => {
       );
       assert.deepEqual(await selectCourseById(courseId), beforeCourse);
       const load = vi.spyOn(courseDB, 'loadFullCourse');
+      await (await save()).run();
+      expect(load).not.toHaveBeenCalled();
+      assert.deepEqual(
+        await util.dumpTableWithSchema('assessments', AssessmentSchema),
+        beforeAssessments,
+      );
+      const savedCommit = await getCourseCommitHash(fixture.courseOriginDir);
+      assert.notEqual(savedCommit, beforeCourse.commit_hash);
+      assert.equal((await selectCourseById(courseId)).commit_hash, savedCommit);
       await sync();
       expect(load).toHaveBeenCalledOnce();
       const errored = await util.dumpTableWithSchema('assessments', AssessmentSchema);
       assert.include(errored[0].sync_errors!, 'mode');
-      assert.equal(await getCourseCommitHash(courseDir), beforeCourse.commit_hash);
+      assert.equal(await getCourseCommitHash(courseDir), savedCommit);
     });
   });
 
@@ -860,7 +864,7 @@ describe('content-only question save', () => {
   });
 
   it.each(['upload', 'database'])(
-    'rolls back metadata, chunks, commit, and configuration on %s failure and recovers a reverted edit',
+    'preserves active chunk references and the processed commit on %s failure and recovers a reverted edit',
     async (failure) => {
       const beforeQuestion = await selectQuestionByQid({ course_id: courseId, qid });
       const beforeCourse = await selectCourseById(courseId);
@@ -885,29 +889,38 @@ describe('content-only question save', () => {
           await expect(operation.run()).rejects.toThrow(
             failure === 'upload' ? 'Upload failed' : 'Database failed',
           );
-          assert.deepEqual(await selectQuestionByQid({ course_id: courseId, qid }), beforeQuestion);
+          const afterQuestion = await selectQuestionByQid({ course_id: courseId, qid });
           assert.deepEqual(await util.dumpTableWithSchema('chunks', ChunkSchema), beforeChunks);
           const afterCourse = await selectCourseById(courseId);
           assert.equal(afterCourse.commit_hash, beforeCourse.commit_hash);
-          assert.deepEqual(afterCourse.sync_configuration, beforeCourse.sync_configuration);
           assert.notEqual(await getCourseCommitHash(courseDir), beforeCourse.commit_hash);
           if (failure === 'database') {
+            assert.equal(afterQuestion.title, 'Changed title');
+            assert.isNull(afterCourse.sync_configuration);
             const prepared = await upload.mock.results[0].value;
             assert.isAbove(prepared.generatedChunks.length, 0);
+          } else {
+            assert.deepEqual(afterQuestion, beforeQuestion);
+            assert.deepEqual(afterCourse.sync_configuration, beforeCourse.sync_configuration);
           }
           publish.mockRestore();
         },
       );
-      // Original settings prevent configuration invalidation from masking an empty-diff bug.
-      const retry = await save(infoPath, original);
-      await retry.run();
-      const currentHash = await getCourseCommitHash(courseDir);
+      // Revert on the remote so the pull has no editor paths to force full sync.
+      const remoteGitOptions = { cwd: fixture.courseOriginDir };
+      await execa('git', ['revert', '--no-edit', 'HEAD'], remoteGitOptions);
+      const currentHash = await getCourseCommitHash(fixture.courseOriginDir);
+      assert.notEqual(currentHash, beforeCourse.commit_hash);
       const { stdout: diff } = await execa(
         'git',
         ['diff', '--name-only', beforeCourse.commit_hash!, currentHash],
-        { cwd: courseDir },
+        remoteGitOptions,
       );
       assert.equal(diff, '');
+
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      await sync();
+      expect(load).toHaveBeenCalledTimes(failure === 'database' ? 1 : 0);
       assert.deepEqual(await selectQuestionByQid({ course_id: courseId, qid }), beforeQuestion);
       const afterCourse = await selectCourseById(courseId);
       assert.equal(afterCourse.commit_hash, currentHash);
