@@ -57,6 +57,7 @@ import { ChatCodeBlock } from './ChatDiff.js';
 import { ConversationStats } from './ConversationStats.js';
 import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
+import { PlanChecklist, planOf } from './Plan.js';
 import { RequestChangesCard } from './RequestChangesCard.js';
 import { ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
@@ -704,6 +705,8 @@ function Chat({
   // A dropped connection does not stop the turn, so its steps still read as running meanwhile.
   const turnActive = responseActive || lifecycle?.status === 'waiting_for_agent';
   const working = turnActive && !connectionFailed && !connectionError;
+  // Unlike the status line, the plan stays up while the connection drops and reconnects mid-turn.
+  const plan = turnActive ? planOf(messages.at(-1)) : null;
   // The server reports the turn's lifecycle before the SDK marks the response active.
   const startingSandbox =
     !connectionFailed &&
@@ -919,6 +922,7 @@ function Chat({
           )}
         </div>
       </div>
+      {plan && <PlanChecklist plan={plan} />}
       <Composer
         ref={starter.composerRef}
         draft={draft}
