@@ -244,6 +244,11 @@
     }
 
     #bind() {
+      const playbackCount = this.$playbackCount[0];
+      playbackCount.form?.addEventListener('formdata', (event) => {
+        this.#syncPersistedPlays();
+        event.formData.set(playbackCount.name, playbackCount.value);
+      });
       this.$media.on({
         'loadstart.plAudioPlayer': () => this.#setLoading(true),
         'play.plAudioPlayer': () => this.#onPlay(),
