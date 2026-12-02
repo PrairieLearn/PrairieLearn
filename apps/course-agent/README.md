@@ -67,7 +67,7 @@ PrairieLearn sends the course's timezone with the course context. New threads ge
 
 A new sandbox keeps its workspace (`/workspace/session`) on an ext4 filesystem in a sparse image file on the container's disk. The disk is btrfs, where writing a large course's tens of thousands of files took most of startup; ext4 in an image on the same disk takes about half as long. The image covers the whole workspace, not only the course, because checkpoints leave out the contents of mounts inside it. A sandbox restored from a checkpoint writes its workspace to the disk directly, and so does a new one if the image cannot be made, which is reported as an error.
 
-`SANDBOX_INSTANCE_TYPE` selects the Cloudflare instance type for each environment. It defaults to `standard-2` because cloning large courses is CPU-bound.
+`SANDBOX_INSTANCE_TYPE` selects the Cloudflare instance type for each environment: a named type, or a custom size as JSON. It is 4 vCPUs with `standard-2`'s 6 GiB of memory and 12 GB of disk. Cloudflare bills CPU only while it is in use but memory and disk for as long as the sandbox runs, so the extra vCPUs cost little; they make checking out large courses, which is CPU-bound, about 40% faster.
 
 To upgrade Codex, update the release version and the asset's SHA-256 digest (shown on the GitHub release) in the Dockerfile. Then update the feature flags in `container/codex-config.toml` to match the new release.
 

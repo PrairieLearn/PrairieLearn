@@ -56,22 +56,22 @@ while :; do
   sleep 0.1
 done`;
 
+// Check out with one worker per vCPU. On the ext4 workspace, TAM 212's checkout took a median of
+// 5.6 s with one vCPU, 4.1-4.8 s with two, and 3.3 s with four.
+const PARALLEL_CHECKOUT = ['-c', 'checkout.workers=0'];
+
 // The container's disk is btrfs, where writing a large course's tens of thousands of files took
 // most of a new sandbox's startup (about 15 s for 41k files and 600 MB), and neither parallel
 // checkout nor more vCPUs helped. Git writes them about twice as fast to ext4 in an image file on
-// the same disk, where checkout is then limited by the CPU (see PARALLEL_CHECKOUT). The image holds the whole workspace because a checkpoint leaves out the contents
-// of any mount inside it; a sandbox restored from a checkpoint writes its workspace to the disk
-// directly. The image is sparse, so it takes disk space only as the workspace grows (and keeps it
+// the same disk, where checkout is then limited by the CPU (see PARALLEL_CHECKOUT). The image
+// holds the whole workspace because a checkpoint leaves out the contents of any mount inside it; a
+// sandbox restored from a checkpoint writes its workspace to the disk directly. The image is sparse, so it takes disk space only as the workspace grows (and keeps it
 // after files are deleted). It leaves 2 GiB of the disk for everything else, so a full workspace
 // gets ENOSPC from ext4 rather than I/O errors from a disk that cannot back the image. The image
 // skips btrfs copy-on-write and the loop device uses direct I/O, so its writes are not cached
 // twice: with buffered I/O the checkout was slower, left seconds of writeback behind, and some
 // sandboxes hung while starting. If the disk is too small or the image cannot be mounted, the
 // workspace is on the disk directly. Prints which.
-// Check out with one worker per vCPU. On the ext4 workspace, TAM 212's checkout took 5.6 s with
-// one vCPU, 4.1 s with two, and 3.4 s with four.
-const PARALLEL_CHECKOUT = ['-c', 'checkout.workers=0'];
-
 const MOUNT_WORKSPACE_FILESYSTEM = `
 set -e
 workspace=$1
