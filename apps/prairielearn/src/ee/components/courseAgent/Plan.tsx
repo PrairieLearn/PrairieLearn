@@ -98,6 +98,9 @@ export function PlanChecklist({ plan }: { plan: PlanPart }) {
           id={listId}
           className="course-agent-plan-steps list-unstyled mb-0 d-flex flex-column gap-1 overflow-y-auto"
           aria-label="Plan"
+          // A long plan scrolls, and Safari only scrolls a list by keyboard when it can be focused.
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+          tabIndex={0}
         >
           {plan.steps.map((step, index) => (
             <li
