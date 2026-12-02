@@ -46,9 +46,7 @@ Choose exactly one source: `file-name` or `url`. Supported file extensions are `
 
 !!! warning "Audio playback depends on the device a student uses"
 
-    Actual playback depends on the audio codec and the student's browser and operating system.
-    The element checks extensions without inspecting or converting the audio contents.
-    _It can not check compatibility with student systems._
+    Actual playback depends on the audio codec and the student's browser and operating system. The element checks extensions without inspecting or converting the audio contents. _It can not check compatibility with student systems._
 
 Local paths use forward slashes and must stay inside the selected client-files directory. Paths such as `./clip.mp3` and `clips/./prompt.wav` are accepted; redundant `.` components and repeated slashes are normalized. Absolute paths, `..` components, and symlinks that resolve outside the selected directory are rejected. The referenced file must exist.
 
@@ -75,16 +73,8 @@ When `player-name` is omitted, the element derives a stable name from the source
 Players using the same source need distinct explicit names, for example:
 
 ```html title="question.html"
-<pl-audio-player
-  file-name="prompt.wav"
-  label="First listening"
-  player-name="first"
-></pl-audio-player>
-<pl-audio-player
-  file-name="prompt.wav"
-  label="Second listening"
-  player-name="second"
-></pl-audio-player>
+<pl-audio-player file-name="prompt.wav" player-name="first-player"></pl-audio-player>
+<pl-audio-player file-name="prompt.wav" player-name="second-player"></pl-audio-player>
 ```
 
 Keep names stable to preserve playback counts for existing variants. Set an explicit name when a source value may change, such as a URL with a changing query token or a templated file name.
@@ -113,19 +103,17 @@ def generate(data):
 
 ### Playback limits and controls
 
-The player displays a loading placeholder until its controls and playback limits are initialized. Native browser controls stay hidden. JavaScript is required for playback; if initialization fails, the player displays an error asking the student to reload the page.
+The player displays a loading placeholder until its controls and playback limits are initialized. JavaScript is required for playback; if initialization fails, the player displays an error asking the student to reload the page.
 
-A play is counted when the browser reports that audio is actually playing. A loading failure before playback starts does not use a play. Pausing and resuming stays within the same session; playing again after the audio ends starts another session. With seeking enabled, moving within the active session does not use another play.
+A play is counted when the browser reports that audio is actually playing. A loading failure before playback starts does not use a play. Pausing and resuming stays within the same session; playing again after the audio ends starts another session. Likewise, seeking does not use another play when seeking is enabled.
 
 Seeking is allowed by default for unlimited playback and disabled when `max-plays` is set. Set `allow-seeking="true"` or `allow-seeking="false"` to override this behavior.
-
-When seeking is enabled, circular-arrow buttons on either side of Play move backward or forward five seconds, stopping at the recording's beginning or end. These buttons preserve the current playing or paused state and do not use another play within an active session. When seeking is disabled, the buttons are hidden and the progress bar has no draggable handle.
 
 Limited players include a test-sound button that plays three tones at increasing volume without using a play. This lets students check their audio before starting the recording. Limited players always show the number of plays remaining.
 
 !!! note
 
-    Playback limits and restrictions are enforced in the browser. They do not prevent students from accessing the audio URL or changing browser storage or scripts. Do not rely on playback counts as authoritative grading evidence.
+    Playback limits and restrictions are enforced in the browser. They do not prevent sufficiently technical students from accessing the audio URL or changing browser storage or scripts with the browser's developer console.
 
 ### Manual grading
 
