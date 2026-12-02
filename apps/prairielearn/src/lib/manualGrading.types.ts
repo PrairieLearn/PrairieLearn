@@ -124,6 +124,8 @@ export const RubricSettingsBodySchema = z.object({
         depth: z.coerce.number().int().nonnegative().optional(),
         is_group: z.boolean().optional(),
         selection_rule: EnumRubricItemSelectionRuleSchema.nullable().optional(),
+        /** The instructor's key for the item; blank or absent uses the automatic key. */
+        key_binding: z.string().nullable().optional(),
       }),
     )
     .default([]),

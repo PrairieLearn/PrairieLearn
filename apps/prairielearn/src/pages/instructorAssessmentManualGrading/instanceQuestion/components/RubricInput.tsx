@@ -390,7 +390,7 @@ function RubricItemRow({
         )}
         style={{ borderColor: selected ? undefined : 'transparent' }}
       >
-        {/* One line tall, so the checkboxes and key center on the description's first line. */}
+        {/* One line tall, so the controls center on the description's first line. */}
         <span className="rubric-item-controls d-flex align-items-center gap-2 flex-shrink-0 me-2">
           {aiSelectedRubricItemIds && (
             <input
@@ -417,7 +417,7 @@ function RubricItemRow({
           />
           {keyBinding && (
             <kbd aria-hidden="true" className="pl-kbd kbd-semi-transparent rubric-item-key">
-              <span>{keyBinding}</span>
+              <span>{keyBinding.toUpperCase()}</span>
             </kbd>
           )}
         </span>
