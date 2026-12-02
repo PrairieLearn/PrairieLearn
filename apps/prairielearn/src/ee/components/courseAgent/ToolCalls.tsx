@@ -30,9 +30,6 @@ const VERBS = {
   move: ['Moving', 'Moved'],
   view: ['Viewing', 'Viewed'],
   wait: ['Waiting', 'Waited'],
-  start: ['Starting', 'Started'],
-  message: ['Messaging', 'Messaged'],
-  stop: ['Stopping', 'Stopped'],
   call: ['Calling', 'Called'],
   check: ['Checking', 'Checked'],
   'look up': ['Looking up', 'Looked up'],
@@ -185,7 +182,6 @@ function classify(call: ToolCall): Action[] {
       ];
     case 'tool':
       if (call.server === 'web') return [webAction(call)];
-      if (call.server === 'agents') return [agentAction(call)];
       if (call.server === null && call.tool === 'sleep') {
         const words = 'a while';
         return [{ verb: 'wait', subject: [call.arguments.text || words], tally: { words } }];
@@ -237,45 +233,9 @@ function webAction(call: Extract<ToolCall, { kind: 'tool' }>): Action {
   return { verb: 'browse', subject: ['the web'], tally: { words: 'the web' } };
 }
 
-/** A sub-agent step: one starting, named by the Worker, or the agent's own call to manage them. */
-function agentAction(call: Extract<ToolCall, { kind: 'tool' }>): Action {
-  switch (call.tool) {
-    case 'started': {
-      const name = call.arguments.text;
-      return {
-        verb: 'start',
-        subject: ['sub-agent ', { code: name }],
-        tally: { noun: 'sub-agent', id: name },
-      };
-    }
-    case 'spawnAgent':
-    case 'resumeAgent':
-      return { verb: 'start', subject: ['a sub-agent'], tally: { noun: 'sub-agent' } };
-    case 'wait': {
-      const words = 'for sub-agents';
-      return { verb: 'wait', subject: [words], tally: { words } };
-    }
-    case 'sendInput':
-    case 'sendMessage':
-    case 'followupTask':
-      return { verb: 'message', subject: ['a sub-agent'], tally: { noun: 'sub-agent' } };
-    case 'closeAgent':
-    case 'interruptAgent':
-      return { verb: 'stop', subject: ['a sub-agent'], tally: { noun: 'sub-agent' } };
-    case 'listAgents': {
-      const words = 'sub-agents';
-      return { verb: 'check', subject: [words], tally: { words } };
-    }
-    default:
-      return { verb: 'call', subject: [{ code: toolName(call) }], tally: { noun: 'tool' } };
-  }
-}
-
 /** Calls whose line already says all their arguments do. */
 const argumentsInLine = (call: Extract<ToolCall, { kind: 'tool' }>) =>
-  call.server === 'web' ||
-  (call.server === 'agents' && call.tool === 'started') ||
-  (call.server === null && ['sleep', 'view_image'].includes(call.tool));
+  call.server === 'web' || (call.server === null && ['sleep', 'view_image'].includes(call.tool));
 
 /** Whether a step's details would add to its line; a step without any does not open. */
 function hasDetails(call: ToolCall) {

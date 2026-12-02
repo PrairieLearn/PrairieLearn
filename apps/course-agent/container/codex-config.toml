@@ -52,6 +52,11 @@ shell_snapshot = false
 skill_mcp_dependency_install = false
 tool_suggest = false
 
+# Sub-agents. `multi_agent = false` above is only a fallback: a model that declares its own
+# multi-agent runtime gets sub-agent tools unless they are turned off here.
+[agents]
+enabled = false
+
 # Codex's bundled skills (image generation, skill installation, OpenAI docs, ...) don't apply to
 # course work or can't run in the offline sandbox. PrairieLearn's skills are in /etc/codex/skills.
 [skills.bundled]
