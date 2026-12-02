@@ -47,7 +47,10 @@ onDocumentReady(() => {
       let status;
       try {
         status = await client.examGrace.status.query({ token });
-      } catch {
+      } catch (error) {
+        if (!(error instanceof TRPCClientError) || error.data?.code !== 'FORBIDDEN') {
+          throw error;
+        }
         // A proctor may have restored access by extending the exam deadline.
         const context = await client.examGrace.context.query();
         token = context.token;

@@ -1,9 +1,10 @@
 import { type Request, type Response, Router } from 'express';
 import asyncHandler from 'express-async-handler';
+import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
 import { loadSqlEquiv, queryRows } from '@prairielearn/postgres';
-import { IdSchema } from '@prairielearn/zod';
+import { IdSchema, parseRequestParams } from '@prairielearn/zod';
 
 import {
   crossLockpoint,
@@ -15,6 +16,10 @@ import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
 import { getExamGraceOverviewUrl } from '../../lib/client/exam-grace.js';
 import type { File } from '../../lib/db-types.js';
 import { createExamGraceClientConfig } from '../../lib/exam-grace-client.js';
+import {
+  resolveExamGraceDeadline,
+  selectOptionalExamGraceInstance,
+} from '../../lib/exam-grace-context.js';
 import { finishExamGraceIfEnabled } from '../../lib/exam-grace.js';
 import { features } from '../../lib/features/index.js';
 import { deleteFile, uploadFile } from '../../lib/file-store.js';
@@ -41,22 +46,31 @@ import { InstanceQuestionRowSchema } from './studentAssessmentInstance.types.js'
 
 const router = Router({ mergeParams: true });
 const sql = loadSqlEquiv(import.meta.url);
+const ParamsSchema = z.object({ assessment_instance_id: IdSchema });
 
-router.use(selectAndAuthzAssessmentInstance);
 router.get(
   '/',
-  typedAsyncHandler<'assessment-instance'>(async (req, res, next) => {
-    if (
-      res.locals.assessment.type === 'Exam' &&
-      res.locals.assessment_instance.open &&
-      res.locals.authz_result.authorized_edit &&
-      res.locals.assessment_instance_time_limit_expired &&
-      (await features.enabledFromLocals('exam-grace-period', res.locals))
-    ) {
+  typedAsyncHandler<'course-instance'>(async (req, res, next) => {
+    const params = parseRequestParams(req, ParamsSchema);
+    if (!(await features.enabledFromLocals('exam-grace-period', res.locals))) return next();
+    const current = await selectOptionalExamGraceInstance({
+      assessmentInstanceId: params.assessment_instance_id,
+      courseId: res.locals.course.id,
+      courseInstanceId: res.locals.course_instance.id,
+      userId: res.locals.user.id,
+    });
+    if (current?.assessment.type !== 'Exam' || !current.assessment_instance.open) return next();
+    const expiry = await resolveExamGraceDeadline({
+      assessmentId: current.assessment.id,
+      assessmentInstance: current.assessment_instance,
+      userId: res.locals.user.id,
+      examAccessEnd: null,
+    });
+    if (expiry !== null && expiry.deadline <= res.locals.req_date) {
       res.redirect(
         getExamGraceOverviewUrl({
           courseInstanceId: res.locals.course_instance.id,
-          assessmentInstanceId: res.locals.assessment_instance.id,
+          assessmentInstanceId: current.assessment_instance.id,
         }),
       );
       return;
@@ -64,6 +78,7 @@ router.get(
     next();
   }),
 );
+router.use(selectAndAuthzAssessmentInstance);
 router.use(studentAssessmentAccess);
 
 async function ensureUpToDate(locals: ResLocalsForPage<'assessment-instance'>) {
