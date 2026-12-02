@@ -379,7 +379,7 @@ describe('course agent turns', () => {
     ]);
   });
 
-  it('shows the plan as a part replaced in place and marks it ended with the turn', async () => {
+  it("shows Codex's plan as a part replaced in place and marks it ended with the turn", async () => {
     const { sandbox, native, emit } = runner();
     const accepted = Promise.withResolvers<undefined>();
     const turn = new SandboxTurn(
@@ -389,22 +389,16 @@ describe('course agent turns', () => {
     );
     await accepted.promise;
     const ids = { threadId: 'thread', turnId: 'turn' };
-    emit({
-      id: 99,
-      method: 'item/tool/call',
-      params: {
-        ...ids,
-        callId: 'plan',
-        namespace: null,
-        tool: 'show_plan',
-        arguments: {
-          steps: [
-            { step: 'Read the question', status: 'completed' },
-            { step: 'Run the tests', status: 'in_progress' },
-          ],
-        },
-      },
-    });
+    const update = (plan: { step: string; status: string }[]) =>
+      emit({ method: 'turn/plan/updated', params: { ...ids, explanation: null, plan } });
+    update([
+      { step: 'Read the question', status: 'inProgress' },
+      { step: 'Run the tests', status: 'pending' },
+    ]);
+    update([
+      { step: 'Read the question', status: 'completed' },
+      { step: 'Run the tests', status: 'inProgress' },
+    ]);
     emit({
       method: 'turn/completed',
       params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
@@ -421,6 +415,17 @@ describe('course agent turns', () => {
     };
     // The turn's end marks its plan as over, so a later turn in the same message does not show it.
     expect(chunks.filter((chunk) => chunk.type === 'data-plan')).toEqual([
+      {
+        type: 'data-plan',
+        id: 'plan:turn',
+        data: {
+          v: 1,
+          steps: [
+            { text: 'Read the question', status: 'inProgress' },
+            { text: 'Run the tests', status: 'pending' },
+          ],
+        },
+      },
       { type: 'data-plan', id: 'plan:turn', data: plan },
       { type: 'data-plan', id: 'plan:turn', data: { ...plan, ended: true } },
     ]);
@@ -441,7 +446,6 @@ describe('course agent turns', () => {
       dynamicTools: [
         { name: 'list_course_datasets' },
         { name: 'get_course_data' },
-        { name: 'show_plan' },
         { name: 'offer_page' },
         { name: 'offer_reload' },
       ],
@@ -582,8 +586,7 @@ describe('course agent turns', () => {
         dynamicTools: [
           { name: 'list_course_datasets' },
           { name: 'get_course_data' },
-          { name: 'show_plan' },
-          {
+            {
             name: 'offer_page',
             inputSchema: {
               properties: {

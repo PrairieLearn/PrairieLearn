@@ -256,12 +256,9 @@ textarea.course-agent-composer-input {
   --bs-btn-font-size: 0.875rem;
 }
 
-/* A long step wraps to a second line before it is cut off, so most steps show in full. */
-.course-agent-plan-current {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+/* The line has no underline, so it shades on hover to show that it opens. */
+.course-agent-plan-toggle:hover {
+  background-color: var(--bs-tertiary-bg);
 }
 
 .course-agent-plan-steps {

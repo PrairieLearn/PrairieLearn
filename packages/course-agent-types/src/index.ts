@@ -411,9 +411,9 @@ export const InputRequestPartSchema = z.object({
 export type InputRequestPart = z.infer<typeof InputRequestPartSchema>;
 
 /**
- * The plan the agent keeps for a turn with the `show_plan` tool, in a `data-plan` part keyed by
- * the Codex turn ID. The agent sends the whole plan on every change, and the part is replaced each
- * time.
+ * The plan the agent keeps for a turn with Codex's `update_plan` tool, in a `data-plan` part keyed
+ * by the Codex turn ID. The agent sends the whole plan on every change, and the part is replaced
+ * each time.
  */
 export const PlanPartSchema = z.object({
   v: z.literal(1),
@@ -422,12 +422,14 @@ export const PlanPartSchema = z.object({
    * writes anything, nothing else in the message says the plan is no longer being followed.
    */
   ended: z.literal(true).optional(),
-  steps: z.array(
-    z.object({
-      text: z.string(),
-      status: z.enum(['pending', 'inProgress', 'completed']),
-    }),
-  ),
+  steps: z
+    .array(
+      z.object({
+        text: z.string(),
+        status: z.enum(['pending', 'inProgress', 'completed']),
+      }),
+    )
+    .min(1),
 });
 
 export type PlanPart = z.infer<typeof PlanPartSchema>;

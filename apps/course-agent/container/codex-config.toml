@@ -7,6 +7,11 @@ web_search = "live"
 # directory that has no AGENTS.md.
 project_doc_fallback_filenames = ["CLAUDE.md"]
 
+# Codex's own plan tool, which the chat shows above the message box. The course agent's
+# instructions ask it to keep the plan current, since staff watch it.
+[tools.update_plan]
+enabled = true
+
 [model_providers.prairielearn]
 name = "PrairieLearn"
 base_url = "http://model.internal/v1"

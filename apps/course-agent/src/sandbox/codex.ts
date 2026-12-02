@@ -28,8 +28,9 @@ import type { TurnSteerParams } from '../../generated/types/v2/TurnSteerParams.j
 
 import { createCodexConnection } from './codex-connection.js';
 import type { CourseSandbox } from './sandbox.js';
-import { MESSAGE_TOOL_CHARS, clip, toolCallFromItem } from './tool-calls.js';
+import { MESSAGE_TOOL_CHARS, toolCallFromItem } from './tool-calls.js';
 
+/** The most of the agent's plan that history keeps. */
 const MAX_PLAN_STEPS = 30;
 const PLAN_STEP_CHARS = 200;
 
@@ -43,6 +44,14 @@ const TextDelta = z.object({
   turnId: z.string(),
   itemId: z.string(),
   delta: z.string(),
+});
+/** Codex's `update_plan` tool, enabled in its config, reports the whole plan on every change. */
+const PlanUpdated = z.object({
+  threadId: z.string(),
+  turnId: z.string(),
+  plan: z.array(
+    z.object({ step: z.string(), status: z.enum(['pending', 'inProgress', 'completed']) }),
+  ),
 });
 const TurnCompleted = z.object({
   threadId: z.string(),
@@ -59,12 +68,12 @@ const ItemEvent = z.object({
   item: z.looseObject({ id: z.string(), type: z.string() }),
 });
 /**
- * `request_changes` shows as a review card, and an offered page, a reload, and the plan as their
- * own parts; only a failed call needs a tool entry.
+ * `request_changes` shows as a review card, and an offered page or reload as its own part; only a
+ * failed call needs a tool entry.
  */
 const CardToolItem = z.object({
   type: z.literal('dynamicToolCall'),
-  tool: z.enum(['request_changes', 'offer_page', 'offer_reload', 'show_plan']),
+  tool: z.enum(['request_changes', 'offer_page', 'offer_reload']),
   success: z.boolean().nullable(),
 });
 /** A dynamic tool call from Codex; each tool validates its own arguments. */
@@ -77,17 +86,6 @@ const DynamicToolCall = z.object({
   arguments: z.unknown(),
 });
 const RequestChangesArguments = z.strictObject({});
-const ShowPlanArguments = z.strictObject({
-  steps: z
-    .array(
-      z.strictObject({
-        step: z.string().describe('A few plain words that staff would understand.'),
-        status: z.enum(['pending', 'in_progress', 'completed']),
-      }),
-    )
-    .min(1)
-    .max(MAX_PLAN_STEPS),
-});
 const ListCourseDatasetsArguments = z.strictObject({});
 const CourseDataArguments = CourseDataQuerySchema.extend({
   dataset: z.string().describe('Dataset to download, from list_course_datasets.'),
@@ -286,6 +284,7 @@ export class CodexAppServerClient {
         this.emit({ type: type === 'text' ? 'text-end' : 'reasoning-end', id });
       }
     });
+    onNotification('turn/plan/updated', PlanUpdated, (params) => this.updatePlan(params));
     onNotification('turn/completed', TurnCompleted, (params) => {
       if (params.threadId !== this.threadId || (this.turnId && params.turn.id !== this.turnId)) {
         return;
@@ -345,23 +344,6 @@ export class CodexAppServerClient {
           success: true,
           text: 'The instructor sees a "Reload this page" button; do not describe it.',
         };
-      case showPlanTool.name: {
-        const request = ShowPlanArguments.safeParse(call.data.arguments);
-        if (!request.success) return invalidArguments(request.error);
-        // One part per turn, replaced each time the agent sends its plan again.
-        this.plan = {
-          id: `plan:${call.data.turnId}`,
-          data: {
-            v: 1,
-            steps: request.data.steps.map(({ step, status }) => ({
-              text: clip(step, PLAN_STEP_CHARS, PLAN_STEP_CHARS).text,
-              status: status === 'in_progress' ? 'inProgress' : status,
-            })),
-          },
-        };
-        this.emit({ type: 'data-plan', ...this.plan });
-        return { success: true, text: 'Staff see the plan as a checklist while you work.' };
-      }
       default:
         throw new Error(`Unknown tool: ${call.data.tool}`);
     }
@@ -448,7 +430,6 @@ export class CodexAppServerClient {
               ...(this.onReview ? [requestChangesTool] : []),
               listCourseDatasetsTool,
               courseDataTool,
-              showPlanTool,
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
             ],
@@ -586,6 +567,29 @@ export class CodexAppServerClient {
     });
   }
 
+  private updatePlan({ threadId, turnId, plan }: z.infer<typeof PlanUpdated>) {
+    if (threadId !== this.threadId || (this.turnId && turnId !== this.turnId)) return;
+    // One part per turn, replaced each time the agent sends its plan again. An empty plan leaves
+    // nothing to follow, so it ends the one shown.
+    const id = `plan:${turnId}`;
+    if (plan.length === 0) {
+      if (this.plan) this.emit({ type: 'data-plan', id, data: { ...this.plan.data, ended: true } });
+      this.plan = null;
+      return;
+    }
+    this.plan = {
+      id,
+      data: {
+        v: 1,
+        steps: plan.slice(0, MAX_PLAN_STEPS).map(({ step, status }) => ({
+          text: step.length > PLAN_STEP_CHARS ? `${step.slice(0, PLAN_STEP_CHARS - 1)}…` : step,
+          status,
+        })),
+      },
+    };
+    this.emit({ type: 'data-plan', ...this.plan });
+  }
+
   /** A tool call's history part, replaced in place when the call completes. */
   private toolCall(phase: 'started' | 'completed', params: z.infer<typeof ItemEvent>) {
     if (params.threadId !== this.threadId || (this.turnId && params.turnId !== this.turnId)) {
@@ -697,15 +701,6 @@ const courseDataTool = {
   description:
     "Download the selected columns of one dataset of this course's PrairieLearn data as a JSONL file in the sandbox, optionally filtered, sorted, and limited. To narrow results to a course instance, assessment, or question, filter by course_instance_short_name, assessment_tid, or qid, the directory names in the course files; there is no need to look up IDs first. The reply gives the file's path and row count, and says if the file does not hold every matching row.",
   inputSchema: toolInputSchema(CourseDataArguments),
-} satisfies DynamicToolSpec;
-
-// Codex has its own plan tool, but does not offer it to every model.
-const showPlanTool = {
-  type: 'function',
-  name: 'show_plan',
-  description:
-    'Show staff your plan for work that takes more than a few steps, as a checklist they see while you work. Send the whole plan every time it changes: every step with its status, with at most one step in_progress.',
-  inputSchema: toolInputSchema(ShowPlanArguments),
 } satisfies DynamicToolSpec;
 
 const requestChangesTool = {

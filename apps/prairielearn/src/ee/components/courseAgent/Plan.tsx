@@ -1,7 +1,6 @@
 import type { UIMessage } from 'ai';
 import clsx from 'clsx';
 import { useId, useState } from 'react';
-import { Spinner } from 'react-bootstrap';
 
 import { type PlanPart, PlanPartSchema } from '@prairielearn/course-agent-types';
 
@@ -24,23 +23,21 @@ export function planOf(message: UIMessage | undefined): PlanPart | null {
   return null;
 }
 
+/** Icons stay still, so the strip does not compete with the status line that shows it is working. */
 function StepIcon({ status }: { status: PlanStep['status'] }) {
   return (
     <span
       className="course-agent-plan-icon d-flex align-items-center justify-content-center flex-shrink-0"
       aria-hidden="true"
     >
-      {status === 'inProgress' ? (
-        <Spinner
-          animation="border"
-          variant="primary"
-          style={{ width: '0.875rem', height: '0.875rem', borderWidth: '0.125em' }}
-        />
-      ) : status === 'completed' ? (
-        <i className="bi bi-check-circle-fill text-success" />
-      ) : (
-        <i className="bi bi-circle text-body-tertiary" />
-      )}
+      <i
+        className={clsx(
+          'bi',
+          status === 'inProgress' && 'bi-arrow-right-circle-fill text-primary',
+          status === 'completed' && 'bi-check-circle-fill text-success',
+          status === 'pending' && 'bi-circle text-body-tertiary',
+        )}
+      />
     </span>
   );
 }
@@ -56,32 +53,34 @@ export function PlanChecklist({ plan }: { plan: PlanPart }) {
   const pending = plan.steps.findIndex((step) => step.status === 'pending');
   // Between steps, the next one to start is the current one; after the last, the last is.
   const index = inProgress !== -1 ? inProgress : pending !== -1 ? pending : plan.steps.length - 1;
-  const current = plan.steps.at(index);
-  const position = `${index + 1} of ${plan.steps.length}`;
+  const current = plan.steps[index];
+  const position = `Step ${index + 1} of ${plan.steps.length}`;
 
   return (
     <div className="small border-top">
+      {/* Announces each step as the agent reaches it. */}
+      <div className="visually-hidden" role="status">
+        {position}: {current.text}
+      </div>
       <button
         type="button"
-        className="course-agent-plan-toggle btn border-0 rounded-0 w-100 d-flex align-items-start gap-2 text-start"
+        className="course-agent-plan-toggle btn btn-link border-0 rounded-0 w-100 d-flex align-items-start gap-2 text-start text-decoration-none text-body"
         aria-expanded={expanded}
-        aria-controls={listId}
+        aria-controls={expanded ? listId : undefined}
         onClick={() => setExpanded(!expanded)}
       >
-        {expanded || !current ? (
-          <span className="flex-grow-1 text-body-secondary">Step {position}</span>
+        {expanded ? (
+          <span className="flex-grow-1 fw-semibold">Plan</span>
         ) : (
           <>
             <StepIcon status={current.status} />
-            <span className="course-agent-plan-current flex-grow-1 fw-semibold">
+            <span className="flex-grow-1 text-truncate fw-semibold">
+              <span className="visually-hidden">Plan: </span>
               {current.text}
-            </span>
-            <span className="flex-shrink-0 text-body-secondary">
-              <span className="visually-hidden">Step </span>
-              {position}
             </span>
           </>
         )}
+        <span className="flex-shrink-0 text-body-secondary">{position}</span>
         <span
           className="course-agent-plan-icon d-flex align-items-center justify-content-center flex-shrink-0"
           aria-hidden="true"

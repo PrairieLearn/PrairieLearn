@@ -702,7 +702,8 @@ function Chat({
   // A dropped connection does not stop the turn, so its steps still read as running meanwhile.
   const turnActive = responseActive || lifecycle?.status === 'waiting_for_agent';
   const working = turnActive && !connectionFailed && !connectionError;
-  const plan = working ? planOf(messages.at(-1)) : null;
+  // The plan stays through a dropped connection too, rather than flickering out and back.
+  const plan = turnActive ? planOf(messages.at(-1)) : null;
   // The server reports the turn's lifecycle before the SDK marks the response active.
   const startingSandbox =
     !connectionFailed &&
@@ -913,7 +914,7 @@ function Chat({
           )}
         </div>
       </div>
-      {plan && plan.steps.length > 0 && <PlanChecklist plan={plan} />}
+      {plan && <PlanChecklist plan={plan} />}
       <Composer
         ref={starter.composerRef}
         draft={draft}
