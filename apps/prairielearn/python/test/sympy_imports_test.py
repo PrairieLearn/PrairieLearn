@@ -1,53 +1,59 @@
 import ast
 import subprocess
 import sys
+from importlib.util import resolve_name
 from pathlib import Path
 
+import prairielearn.sympy_utils as psu
 import pytest
+from prairielearn.internal.sympy import constants, errors, parser, types
 
 _PYTHON_ROOT = Path(__file__).parent.parent
 _PACKAGE_ROOT = _PYTHON_ROOT / "prairielearn"
-_CORE_MODULES = ("sympy_constants",)
+_SYMPY_ROOT = _PACKAGE_ROOT / "internal" / "sympy"
+_CORE_SOURCES = (
+    *sorted(_SYMPY_ROOT.rglob("*.py")),
+    _PACKAGE_ROOT / "internal" / "unicode_utils.py",
+)
+_CORE_MODULES = tuple(
+    f"prairielearn.internal.sympy.{path.stem}"
+    for path in sorted(_SYMPY_ROOT.glob("*.py"))
+    if path.stem != "__init__"
+)
 
 
-def _module_source(module: str) -> Path:
-    return _PACKAGE_ROOT / "internal" / f"{module}.py"
-
-
-def _imports_public_sympy_utils(node: ast.AST) -> bool:
+def _imports_public_prairielearn_module(node: ast.AST, package: str) -> bool:
     if isinstance(node, ast.Import):
-        return any(alias.name == "prairielearn.sympy_utils" for alias in node.names)
-    return (
-        isinstance(node, ast.ImportFrom) and node.module == "prairielearn.sympy_utils"
+        names = [alias.name for alias in node.names]
+    elif isinstance(node, ast.ImportFrom):
+        names = [resolve_name("." * node.level + (node.module or ""), package)]
+    else:
+        return False
+    return any(
+        name == "prairielearn"
+        or (
+            name.startswith("prairielearn.")
+            and not name.startswith("prairielearn.internal")
+        )
+        for name in names
     )
 
 
 def _imports_internal_sympy_module(node: ast.AST) -> bool:
     if isinstance(node, ast.Import):
         return any(
-            alias.name.startswith("prairielearn.internal.sympy_")
-            for alias in node.names
+            alias.name.startswith("prairielearn.internal.sympy") for alias in node.names
         )
     if not isinstance(node, ast.ImportFrom) or node.module is None:
         return False
-    if node.module.startswith("prairielearn.internal.sympy_"):
-        return True
-    return node.module == "prairielearn.internal" and any(
-        alias.name.startswith("sympy_") for alias in node.names
-    )
+    return node.module.startswith("prairielearn.internal.sympy")
 
 
 @pytest.mark.parametrize(
     "modules",
     [
-        (
-            "prairielearn.sympy_utils",
-            "prairielearn.internal.sympy_constants",
-        ),
-        (
-            "prairielearn.internal.sympy_constants",
-            "prairielearn.sympy_utils",
-        ),
+        ("prairielearn.sympy_utils", *_CORE_MODULES),
+        (*reversed(_CORE_MODULES), "prairielearn.sympy_utils"),
     ],
 )
 def test_sympy_modules_import_in_fresh_process(modules: tuple[str, ...]) -> None:
@@ -62,10 +68,23 @@ def test_sympy_modules_import_in_fresh_process(modules: tuple[str, ...]) -> None
     )
 
 
-@pytest.mark.parametrize("module", _CORE_MODULES)
-def test_core_sympy_modules_do_not_import_public_facade(module: str) -> None:
-    tree = ast.parse(_module_source(module).read_text())
-    assert not any(_imports_public_sympy_utils(node) for node in ast.walk(tree))
+@pytest.mark.parametrize("path", _CORE_SOURCES, ids=lambda path: path.name)
+def test_core_sympy_modules_do_not_import_public_modules(path: Path) -> None:
+    tree = ast.parse(path.read_text())
+    package = "prairielearn." + ".".join(path.parent.relative_to(_PACKAGE_ROOT).parts)
+    assert not any(
+        _imports_public_prairielearn_module(node, package) for node in ast.walk(tree)
+    )
+
+
+def test_public_sympy_types_are_canonical() -> None:
+    assert psu.SympyParseSuccess is types.SympyParseSuccess
+    assert psu.SympyParseFailure is types.SympyParseFailure
+    assert psu.SymbolicSubmissionParseSuccess is types.SymbolicSubmissionParseSuccess
+    assert psu.BaseSympyError is errors.BaseSympyError
+    assert psu.HasInvalidSymbolError is errors.HasInvalidSymbolError
+    assert psu.CheckAST is parser.CheckAST
+    assert psu._Constants is constants
 
 
 def test_public_sympy_facade_has_no_function_local_internal_imports() -> None:

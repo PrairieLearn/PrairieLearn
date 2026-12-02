@@ -7,6 +7,7 @@ import prairielearn as pl
 import prairielearn.sympy_utils as psu
 import pytest
 import sympy
+from prairielearn.internal.sympy import parser
 
 
 def _caret_template(template_expr: str) -> tuple[str, str]:
@@ -93,7 +94,7 @@ def test_evaluate_localizes_recognized_type_error(
     def raise_type_error(*_args: Any, **_kwargs: Any) -> None:
         raise TypeError("unsupported operand type(s) for /: 'Symbol' and 'Integer'")
 
-    monkeypatch.setattr(psu.sympy_parser, "eval_expr", raise_type_error)
+    monkeypatch.setattr(parser.sympy_parser, "eval_expr", raise_type_error)
 
     with pytest.raises(psu.HasParseError) as exc_info:
         psu.convert_string_to_sympy(expression, ["x"])
@@ -113,7 +114,7 @@ def test_evaluate_preserves_unlocated_type_error_as_internal(
     def raise_type_error(*_args: Any, **_kwargs: Any) -> None:
         raise TypeError(error_message)
 
-    monkeypatch.setattr(psu.sympy_parser, "eval_expr", raise_type_error)
+    monkeypatch.setattr(parser.sympy_parser, "eval_expr", raise_type_error)
 
     with pytest.raises(psu.BaseSympyError) as exc_info:
         psu.convert_string_to_sympy(expression, ["x"])

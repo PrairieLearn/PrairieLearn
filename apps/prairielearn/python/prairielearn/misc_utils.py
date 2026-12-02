@@ -14,7 +14,8 @@ import uuid
 from collections.abc import Callable, Generator, Iterable
 
 from pint import UnitRegistry
-from text_unidecode import unidecode
+
+from prairielearn.internal.unicode_utils import full_unidecode as _full_unidecode
 
 
 def iter_keys() -> Generator[str]:
@@ -64,7 +65,7 @@ def full_unidecode(input_str: str) -> str:
     Returns:
         A fully decoded string without unicode characters.
     """
-    return unidecode(input_str.replace("\u2212", "-"))
+    return _full_unidecode(input_str)
 
 
 def escape_unicode_string(string: str) -> str:
