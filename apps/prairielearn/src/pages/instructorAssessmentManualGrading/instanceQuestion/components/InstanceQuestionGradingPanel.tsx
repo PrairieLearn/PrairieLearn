@@ -15,7 +15,7 @@ import {
   roundPoints,
   syncRubricScore,
 } from '../utils/gradingPanelState.js';
-import { toggleRubricItem } from '../utils/rubricTree.js';
+import { hasOverLimitGroup, toggleRubricItem } from '../utils/rubricTree.js';
 
 import { GradingPoints, TotalPoints } from './GradingPoints.js';
 import { InstanceQuestionGradingActions } from './InstanceQuestionGradingActions.js';
@@ -522,6 +522,12 @@ function InstanceQuestionGradingPanelInner({
           context={data.context}
           disabled={data.disabled}
           editShortcuts={editShortcuts}
+          gradeBlockedReason={
+            data.rubricData &&
+            hasOverLimitGroup(data.rubricData.items, formState.selectedRubricItemIds)
+              ? 'A rubric group allows only one item, but more are selected. Clear the extra items to grade.'
+              : null
+          }
           gradeButtonRef={gradeButtonRef}
           graders={data.graders}
           nextButtonRef={nextButtonRef}
