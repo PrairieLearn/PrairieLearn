@@ -48,7 +48,7 @@ router.get(
           )}
         `,
         content: html`
-          <main class="card mx-auto mt-5" style="max-width: 42rem;">
+          <div class="card mx-auto mt-5" style="max-width: 42rem;">
             <div class="card-body p-4 text-center">
               <h1 class="h3" id="exam-grace-heading">Exam time limit expired</h1>
               <p id="exam-grace-message" role="status">Checking your saving period…</p>
@@ -62,7 +62,7 @@ router.get(
                 Try again
               </button>
             </div>
-          </main>
+          </div>
         `,
       }),
     );
