@@ -32,7 +32,7 @@ export function initializeUnsavedSubmissions(
       updateRecoveryDirtyState(dirty);
       return null;
     }
-    if (!dirty) return null;
+    if (!dirty && lastCaptureGeneration === undefined) return null;
     const formData: Record<string, string | string[]> = Object.fromEntries(
       Array.from(new Set(captured.keys()))
         .sort()

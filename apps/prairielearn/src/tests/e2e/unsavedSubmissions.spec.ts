@@ -97,6 +97,7 @@ test('retries failed captures after a prevented save and uploads only changed sn
 }) => {
   await page.clock.install();
   await openQuestion(page, courseInstance);
+  const initialAnswer = await page.locator('input[name="c"]').inputValue();
   const uploads: string[] = [];
   let releaseRetry!: () => void;
   let retryArrived!: () => void;
@@ -152,11 +153,13 @@ test('retries failed captures after a prevented save and uploads only changed sn
   await (await changed).finished();
 
   await page.clock.runFor(90_000);
-  await page.locator('input[name="c"]').fill('third');
+  await page.locator('input[name="c"]').fill(initialAnswer);
   const changedAgain = page.waitForResponse(isCapture);
   await page.clock.fastForward(30_000);
   expect((await changedAgain).status()).toBe(200);
-  expect(uploads).toEqual(['first', 'first', 'second', 'third']);
+  await (await changedAgain).finished();
+  await page.clock.runFor(90_000);
+  expect(uploads).toEqual(['first', 'first', 'second', initialAnswer]);
 });
 
 test('leaves an obsolete capture cleared and captures later edits from the same tab', async ({
