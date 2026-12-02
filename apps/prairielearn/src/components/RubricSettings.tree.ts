@@ -53,9 +53,14 @@ export function hasSubgroup(rows: EditorTreeRow[], i: number): boolean {
     .some((row) => row.depth === rows[i].depth + 1 && row.rubric_item.is_group);
 }
 
+/**
+ * Levels below row `i`. An empty group counts as one, since adding its first
+ * item needs a level below it.
+ */
 function subtreeHeight(rows: EditorTreeRow[], i: number): number {
   const subtree = rows.slice(i, subtreeEnd(rows, i));
-  return Math.max(...subtree.map((row) => row.depth)) - rows[i].depth;
+  const height = Math.max(...subtree.map((row) => row.depth)) - rows[i].depth;
+  return rows[i].rubric_item.is_group ? Math.max(height, 1) : height;
 }
 
 function shiftDepth<T extends EditorTreeRow>(rows: T[], delta: number): T[] {

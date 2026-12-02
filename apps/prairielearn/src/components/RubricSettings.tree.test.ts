@@ -179,6 +179,9 @@ describe('projectDrop', () => {
     // Inside `h`, the item in `i` would be 4 levels deep, so `i` stops in `g`.
     assert.deepEqual(drop(deep, 3, 3, 2), ['g', '  h', '    a', '  i', '    b']);
     assert.equal(drop(deep, 3, 2), 'Rubrics can have at most 3 levels.');
+    // An empty group still needs a level for its first item.
+    const empty = rows('G g', '  G h', '    a', 'G e');
+    assert.deepEqual(drop(empty, 3, 3, 2), ['g', '  h', '    a', '  e']);
     const ruled = rows('G r exactly_one', '  a', 'G g', '  b');
     assert.deepEqual(drop(ruled, 2, 2, 1), ['r', '  a', 'g', '  b']);
     assert.deepEqual(drop(rows('G r exactly_one', '  a', 'b'), 2, 2, 1), ['r', '  a', '  b']);
