@@ -1,0 +1,15 @@
+<pl-question-panel>
+  <p>Play the recording, then save an answer to check that its playback limit is preserved.</p>
+  <pl-audio-player
+    file-name="playback-test.wav"
+    max-plays="1"
+    label="Listening prompt"
+  ></pl-audio-player>
+  <pl-audio-player
+    url="https://audio.example.test/unavailable.wav"
+    max-plays="1"
+    label="Unavailable recording"
+  ></pl-audio-player>
+</pl-question-panel>
+
+<pl-number-input answers-name="answer" aria-label="Answer" correct-answer="1"></pl-number-input>
