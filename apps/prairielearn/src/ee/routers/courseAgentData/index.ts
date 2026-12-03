@@ -9,8 +9,7 @@ import { CoursePageAuthzDataSchema } from '../../../lib/authz-data-lib.js';
 import { typedAsyncHandler } from '../../../lib/res-locals.js';
 import { courseAgentEnabled } from '../../lib/course-agent/access.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
-
-import { courseDataSchema } from './datasets.js';
+import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js';
 
 const router = Router({ mergeParams: true });
 

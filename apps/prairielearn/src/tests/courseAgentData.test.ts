@@ -2,9 +2,12 @@ import { afterAll, assert, beforeAll, describe, it, test } from 'vitest';
 
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
+import {
+  COURSE_DATA_DATASETS,
+  isStudentData,
+} from '../ee/lib/course-agent/course-data/datasets.js';
 import { insertCourseAgentConversation } from '../ee/models/course-agent-conversation.js';
 import { ensureInstitutionAdministrator } from '../ee/models/institution-administrator.js';
-import { COURSE_DATA_DATASETS, isStudentData } from '../ee/routers/courseAgentData/datasets.js';
 import { config } from '../lib/config.js';
 import { selectOptionalCourseInstanceByShortName } from '../models/course-instances.js';
 import {

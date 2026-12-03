@@ -11,12 +11,9 @@ import {
   hasCourseInstanceRole,
   selectCourseInstancesWithStaffAccess,
 } from '../../../models/course-instances.js';
-import {
-  COURSE_DATA_DATASETS,
-  isCourseDataset,
-  isStudentData,
-} from '../../routers/courseAgentData/datasets.js';
-import { selectCourseDatasetRowsQuery } from '../../routers/courseAgentData/query.js';
+
+import { COURSE_DATA_DATASETS, isCourseDataset, isStudentData } from './course-data/datasets.js';
+import { selectCourseDatasetRowsQuery } from './course-data/query.js';
 
 type CoursePageAuthzData = z.infer<typeof CoursePageAuthzDataSchema>;
 

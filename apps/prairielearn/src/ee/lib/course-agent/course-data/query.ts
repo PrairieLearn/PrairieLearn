@@ -14,7 +14,7 @@ const OPERATORS = {
 /**
  * Wraps a dataset's query from datasets.sql to select, filter, sort, and limit its rows. Postgres
  * flattens the wrapped query, so it reads only the selected columns, which matters for large JSON
- * ones. This is the one place the course data router assembles SQL in TypeScript, because Postgres
+ * ones. This is the one place course data reads assemble SQL in TypeScript, because Postgres
  * cannot take a column name as a parameter. `query` must already be validated against the
  * dataset's request schema, so every column is one of the dataset's own; operators and directions
  * come from fixed lists, and every value, `in` list, and the limit are parameters.

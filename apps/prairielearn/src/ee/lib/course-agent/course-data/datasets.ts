@@ -4,13 +4,13 @@ import { CourseDataQuerySchema, courseDataQuerySchema } from '@prairielearn/cour
 import { loadSqlEquiv } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import type { CourseRole, InstructorCourseInstanceRole } from '../../../lib/authz-data-lib.js';
+import type { CourseRole, InstructorCourseInstanceRole } from '../../../../lib/authz-data-lib.js';
 import {
   EnumAssessmentTypeSchema,
   EnumGradingMethodSchema,
   EnumInstanceQuestionStatusSchema,
   EnumModeSchema,
-} from '../../../lib/db-types.js';
+} from '../../../../lib/db-types.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -94,8 +94,8 @@ export function isStudentData(dataset: Pick<CourseDataset, 'access'>) {
 }
 
 /**
- * The course data datasets: the single source of truth for what the course agent can read. The
- * router and the request schemas are derived from this registry, and a test checks that each query
+ * The course data datasets: the single source of truth for what the course agent can read. Reads
+ * and the request schemas are derived from this registry, and a test checks that each query
  * returns exactly its schema's columns. Within v1, only add datasets and columns; a removal,
  * rename, or change in meaning needs a new version, since a running conversation may still use
  * an older Worker.
