@@ -61,6 +61,7 @@ import {
   selectOptionalGradingJobById,
 } from '../models/grading-job.js';
 import * as gradingJob from '../models/grading-job.js';
+import { selectSubmissionById } from '../models/submission.js';
 import {
   selectOptionalUnsavedSubmissionForAssessment,
   selectOptionalUnsavedSubmissionMetadataForAssessment,
@@ -490,6 +491,21 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
   });
 
   test('reports a fatal promotion parse while retaining the draft and diagnostic records', async () => {
+    const initialDraft = await seedDraft();
+    const { submission_id: acceptedSubmissionId } = await grading.saveSubmission(
+      {
+        variant_id: variantId,
+        user_id: student.id,
+        auth_user_id: editor.id,
+        submitted_answer: { c: correctAnswer },
+        credit: 25,
+        mode: 'Public',
+      },
+      initialDraft.variant,
+      initialDraft.question,
+      await selectCourseById(initialDraft.variant.course_id),
+      { draftUserId: student.id },
+    );
     const draft = await seedDraft();
     const questionModule = questionServers.getModule('Freeform');
     const originalParse = questionModule.parse;
@@ -552,6 +568,11 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
         z.object({ grading_job_count: z.number(), question_status: z.string() }),
       ),
     ).toMatchObject({ grading_job_count: 0 });
+    await autoFinishExams();
+    expect(await selectSubmissionById({ submission_id: acceptedSubmissionId })).toMatchObject({
+      score: 1,
+    });
+    expect((await selectAssessmentInstanceById(assessmentInstanceId)).score_perc).toBe(25);
   });
 
   test.each([false, true])(

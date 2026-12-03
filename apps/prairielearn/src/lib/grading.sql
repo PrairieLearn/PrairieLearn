@@ -40,6 +40,12 @@ FROM
   submissions AS s
 WHERE
   s.variant_id = $variant_id
+  -- The grading timestamp distinguishes parse diagnostics from failures during grading.
+  AND NOT (
+    s.recovered_from_user_id IS NOT NULL
+    AND s.broken IS TRUE
+    AND s.graded_at IS NULL
+  )
 ORDER BY
   s.id DESC
 LIMIT
@@ -60,6 +66,11 @@ SELECT
     WHERE
       s.id = $submission_id
       AND newer.id > s.id
+      AND NOT (
+        newer.recovered_from_user_id IS NOT NULL
+        AND newer.broken IS TRUE
+        AND newer.graded_at IS NULL
+      )
   );
 
 -- BLOCK update_variant_true_answer

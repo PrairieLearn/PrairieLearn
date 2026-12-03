@@ -124,6 +124,11 @@ SELECT
     WHERE
       vnew.instance_question_id = iq.id
       AND snew.id > s.id
+      AND NOT (
+        snew.recovered_from_user_id IS NOT NULL
+        AND snew.broken IS TRUE
+        AND snew.graded_at IS NULL
+      )
   ) AS has_newer_submission
 FROM
   submissions AS s

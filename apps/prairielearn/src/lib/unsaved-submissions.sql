@@ -67,6 +67,11 @@ WHERE
     WHERE
       newer_variant.instance_question_id = v.instance_question_id
       AND newer.id > s.id
+      AND NOT (
+        newer.recovered_from_user_id IS NOT NULL
+        AND newer.broken IS TRUE
+        AND newer.graded_at IS NULL
+      )
   )
 ORDER BY
   s.id;
