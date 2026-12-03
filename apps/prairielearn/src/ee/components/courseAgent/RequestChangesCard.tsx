@@ -352,7 +352,7 @@ function ActionReview({
               </span>
             </p>
             {outcome?.status === 'failed' && (
-              <p className="small text-muted text-break mt-1 mb-0">
+              <p className="small text-muted text-break mt-2 mb-0">
                 Nothing was changed. {outcome.message}
               </p>
             )}

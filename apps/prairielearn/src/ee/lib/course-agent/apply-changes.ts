@@ -413,7 +413,7 @@ async function checkActionRequest(conversation: CourseAgentConversation, reviewI
       await selectUserById(conversation.user_id),
       conversation.course_id,
     );
-    selectCourseAction(review.action).check(ctx, review.input);
+    await selectCourseAction(review.action).check(ctx, review.input);
   } catch (error) {
     if (error instanceof CourseActionError) throw new HttpStatusError(400, error.message);
     throw error;
