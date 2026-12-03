@@ -4,6 +4,7 @@ import { toJsonSchema } from '../json-schema.js';
 
 import { type CourseAction, CourseActionError } from './action.js';
 import { attemptActions } from './attempts.js';
+import { extensionActions } from './extensions.js';
 import { issueActions } from './issues.js';
 import { studentActions } from './students.js';
 
@@ -15,6 +16,7 @@ import { studentActions } from './students.js';
 export const COURSE_AGENT_ACTIONS: Record<string, CourseAction> = {
   ...issueActions,
   ...studentActions,
+  ...extensionActions,
   ...attemptActions,
 };
 

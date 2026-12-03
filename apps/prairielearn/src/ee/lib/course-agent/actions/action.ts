@@ -1,3 +1,4 @@
+import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 
 import {
@@ -87,7 +88,10 @@ export function count(n: number, noun: string) {
 }
 
 /** Refuses the action unless the instructor has one of `requiredRole`. */
-function requireRole(ctx: CourseActionContext | CourseInstanceActionContext, requiredRole: Role[]) {
+export function requireRole(
+  ctx: CourseActionContext | CourseInstanceActionContext,
+  requiredRole: Role[],
+) {
   if (hasRole(ctx.authz_data, requiredRole)) return;
   const where =
     requiredRole.some(isCourseInstanceRole) && 'course_instance' in ctx
@@ -152,6 +156,28 @@ export const ASSESSMENT_INPUT = {
       "The assessment's directory within its course instance's assessments/ directory, which is assessment_tid in course data.",
     ),
 };
+
+// Written out rather than reusing DatetimeLocalStringSchema, whose transforms the JSON Schema
+// shown to the course agent cannot express.
+export const LocalDateTimeSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/, 'Use the form YYYY-MM-DDTHH:MM.')
+  .refine((value) => {
+    try {
+      Temporal.PlainDateTime.from(value, { overflow: 'reject' });
+      return true;
+    } catch {
+      return false;
+    }
+  }, 'Use a real date and time.');
+
+/** A `LocalDateTimeSchema` value as the card shows it, such as `May 20, 2025, 11:59 PM`. */
+export function formatLocalDateTime(value: string) {
+  return Temporal.PlainDateTime.from(value).toLocaleString('en-US', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+}
 
 // The input was validated against the action's own schema, which includes these.
 const CourseInstanceInputSchema = z.object(COURSE_INSTANCE_INPUT);
