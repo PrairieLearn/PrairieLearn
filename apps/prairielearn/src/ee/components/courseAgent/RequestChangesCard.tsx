@@ -651,8 +651,9 @@ export function AutoApprovedAction({
       <span className="text-break">
         {run(() => {
           if (outcome?.status === 'succeeded') return `Auto-approved: ${outcome.summary}`;
-          if (outcome?.status === 'failed')
+          if (outcome?.status === 'failed') {
             return `Auto-approved, but it failed: ${outcome.message}`;
+          }
           return 'Auto-approved action';
         })}
       </span>
