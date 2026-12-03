@@ -289,8 +289,17 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     assert.equal(res.status, 200);
     const { actions } = await res.json();
     assert.sameMembers(Object.keys(actions), [
+      'issues_close',
+      'issues_reopen',
       'issues_report',
       'students_invite',
+      'student_labels_add_students',
+      'student_labels_remove_students',
+      'extensions_add',
+      'extensions_edit',
+      'extensions_remove',
+      'assessment_instances_set_time_limit',
+      'assessment_instances_set_score',
       'instance_questions_set_score',
     ]);
     assert.include(actions.students_invite.input.required, 'uids');
