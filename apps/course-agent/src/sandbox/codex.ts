@@ -74,18 +74,12 @@ const ItemEvent = z.object({
   item: z.looseObject({ id: z.string(), type: z.string() }),
 });
 /**
- * `request_changes`, `request_data_access`, and `request_course_action` show as a review, and an
- * offered page or reload as its own part; only a failed call needs a tool entry.
+ * `request_changes` and `request_course_action` show as a review card, and an offered page or reload
+ * as its own part; only a failed call needs a tool entry.
  */
 const CardToolItem = z.object({
   type: z.literal('dynamicToolCall'),
-  tool: z.enum([
-    'request_changes',
-    'request_data_access',
-    'request_course_action',
-    'offer_page',
-    'offer_reload',
-  ]),
+  tool: z.enum(['request_changes', 'request_course_action', 'offer_page', 'offer_reload']),
   success: z.boolean().nullable(),
 });
 /** A dynamic tool call from Codex; each tool validates its own arguments. */
@@ -103,7 +97,6 @@ const CourseDataArguments = CourseDataQuerySchema.extend({
   dataset: z.string().describe('Dataset to download, from list_course_datasets.'),
 });
 export type CourseDataRequest = z.infer<typeof CourseDataArguments>;
-const RequestDataAccessArguments = z.strictObject({});
 
 const ListCourseActionsArguments = z.strictObject({});
 const CourseActionArguments = z.strictObject({
@@ -123,7 +116,6 @@ export interface CourseActionTools {
 /** Serves the course data tools; replies go to the model. */
 export interface CourseDataTools {
   listCourseDatasets(): Promise<ToolReply>;
-  requestDataAccess(): Promise<ToolReply>;
   getCourseData(request: CourseDataRequest): Promise<ToolReply>;
 }
 /**
@@ -359,11 +351,6 @@ export class CodexAppServerClient {
         if (!request.success) return invalidArguments(request.error);
         return await replyWithError(() => this.courseData.listCourseDatasets());
       }
-      case requestDataAccessTool.name: {
-        const request = RequestDataAccessArguments.safeParse(call.data.arguments);
-        if (!request.success) return invalidArguments(request.error);
-        return await replyWithError(() => this.courseData.requestDataAccess());
-      }
       case courseDataTool.name: {
         const request = CourseDataArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
@@ -480,7 +467,6 @@ export class CodexAppServerClient {
             dynamicTools: [
               ...(this.onReview ? [requestChangesTool] : []),
               listCourseDatasetsTool,
-              requestDataAccessTool,
               courseDataTool,
               listCourseActionsTool,
               requestCourseActionTool,
@@ -736,7 +722,7 @@ const listCourseDatasetsTool = {
   type: 'function',
   name: 'list_course_datasets',
   description:
-    "List the datasets of this course's PrairieLearn data that get_course_data can download, with each column's type and meaning, and which hold student data. Listing them needs no access.",
+    "List the datasets of this course's PrairieLearn data that get_course_data can download, with each column's type and meaning, and which hold student data.",
   inputSchema: toolInputSchema(ListCourseDatasetsArguments),
 } satisfies DynamicToolSpec;
 
@@ -744,16 +730,8 @@ const courseDataTool = {
   type: 'function',
   name: 'get_course_data',
   description:
-    "Download the selected columns of one dataset of this course's PrairieLearn data as a JSONL file in the sandbox, optionally filtered, sorted, and limited. To narrow results to a course instance, assessment, or question, filter by course_instance_short_name, assessment_tid, or qid, the directory names in the course files; there is no need to look up IDs first. The reply gives the file's path and row count, and says if the file does not hold every matching row. Student data can be read only after request_data_access approves it in the current turn.",
+    "Download the selected columns of one dataset of this course's PrairieLearn data as a JSONL file in the sandbox, optionally filtered, sorted, and limited. To narrow results to a course instance, assessment, or question, filter by course_instance_short_name, assessment_tid, or qid, the directory names in the course files; there is no need to look up IDs first. The reply gives the file's path and row count, and says if the file does not hold every matching row. Each read of student data, such as attempts and submissions, needs the instructor's approval, so select everything you need in one call. When they are asked, the reply says so; end your turn, and the read's result arrives in a later message.",
   inputSchema: toolInputSchema(CourseDataArguments),
-} satisfies DynamicToolSpec;
-
-const requestDataAccessTool = {
-  type: 'function',
-  name: 'request_data_access',
-  description:
-    "Ask for access to student data, such as students' attempts, scores, and submissions, before reading it with get_course_data. Course content, such as assessments and questions, needs no access. Say in your message what you will do with the data first. The instructor may have to approve: the reply says whether access was approved for the rest of this turn or whether they were asked, in which case end your turn and their decision arrives in a later message.",
-  inputSchema: toolInputSchema(RequestDataAccessArguments),
 } satisfies DynamicToolSpec;
 
 const listCourseActionsTool = {

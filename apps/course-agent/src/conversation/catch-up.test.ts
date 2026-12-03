@@ -243,6 +243,16 @@ describe('describeReviewResult', () => {
       'Do not revise or resubmit on your own.',
     );
   });
+
+  it("gives an approved student data read's outcome, including a read that failed", () => {
+    const approved = { kind: 'data_access', decision: 'approved' } as const;
+    expect(
+      describeReviewResult(approved, 'github', { success: true, text: 'Wrote 3 rows to x.jsonl.' }),
+    ).toContain('Wrote 3 rows to x.jsonl.');
+    expect(
+      describeReviewResult(approved, 'github', { success: false, text: '502: Bad gateway' }),
+    ).toContain('The read failed: 502: Bad gateway');
+  });
 });
 
 describe('denial by message', () => {

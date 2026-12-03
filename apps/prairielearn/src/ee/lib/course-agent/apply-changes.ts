@@ -442,7 +442,7 @@ async function checkActionRequest(conversation: CourseAgentConversation, reviewI
  * request is checked first in either mode, as the conversation's owner, and one that fails is
  * refused with a 400. If the conversation auto-approves, and its owner can still use the course
  * agent in the course, the review is approved as theirs, with the same checks, saving, and running
- * as when they click "Approve once".
+ * as when they click "Approve".
  */
 export async function autoApproveReview(
   agentConversationId: string,

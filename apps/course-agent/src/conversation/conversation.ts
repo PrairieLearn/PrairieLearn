@@ -227,7 +227,12 @@ type ReviewRecord = {
       snapshot: ReviewSnapshot;
       result: RequestChangesResult | null;
     }
-  | { kind: 'data_access'; result: DataAccessResult | null }
+  | {
+      kind: 'data_access';
+      /** The student data read to run once approved. */
+      read: CourseDataRequest;
+      result: DataAccessResult | null;
+    }
   | {
       kind: 'action';
       action: string;
@@ -296,8 +301,6 @@ interface ActiveTurn {
   shutdown: boolean;
   /** The review whose result this turn delivers, if it is a delivery turn. */
   deliveringReviewId: string | null;
-  /** An approved request for access to student data, which lasts until the turn ends. */
-  dataAccessReviewId: string | null;
   /** Set once the turn's provider requests are aborted, so no new one starts. */
   finishing: boolean;
 }
@@ -1072,24 +1075,33 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         entry.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'),
       )
       .join('\n\n');
+    const inputText = (read?: ToolReply) =>
+      reviewResultDelivery && !reviewResultDelivery.withMessage
+        ? describeReviewResult(reviewResultDelivery.result, source.type, read)
+        : formatRequest(
+            denied
+              ? describeDenialMessage(messageText, denied.kind)
+              : reviewResultDelivery
+                ? describeResultWithMessage(
+                    reviewResultDelivery.result,
+                    source.type,
+                    messageText,
+                    read,
+                  )
+                : messageText,
+            attachments,
+            images,
+          );
     const input: TurnInput = {
       ...(reviewResultDelivery && !reviewResultDelivery.withMessage
         ? {
             tag: reviewTag(reviewResultDelivery.review.id),
             once: true,
-            text: describeReviewResult(reviewResultDelivery.result, source.type),
+            text: inputText(),
           }
         : {
             tag: messageTag(message!.id),
-            text: formatRequest(
-              denied
-                ? describeDenialMessage(messageText, denied.kind)
-                : reviewResultDelivery
-                  ? describeResultWithMessage(reviewResultDelivery.result, source.type, messageText)
-                  : messageText,
-              attachments,
-              images,
-            ),
+            text: inputText(),
             images: attachments.filter(({ id }) => images.has(id)).map(attachmentPath),
             ...(location ? { page: describePageLocation(location) } : {}),
           }),
@@ -1123,7 +1135,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       this.sandbox,
       {
         listCourseDatasets: () => listCourseDatasets(this.prairieLearnContext()),
-        requestDataAccess: () => this.requestDataAccess(),
         getCourseData: (request) => this.getCourseData(request),
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
@@ -1155,6 +1166,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         const toWrite = [...attachmentsToWrite(earlier, null, startup), ...attachments];
         if (toWrite.length > 0) await this.sandbox.writeAttachments(this.name, toWrite);
         if (reviewResultDelivery) await this.advanceLocalBaseline(reviewResultDelivery.review);
+        const approvedRead = reviewResultDelivery && approvedReadOf(reviewResultDelivery.review);
+        if (approvedRead) {
+          // The read needs the sandbox, so it runs here and the turn's input describes it.
+          input.text = inputText(await this.readApproved(approvedRead));
+        }
       },
       addCourseFiles:
         startup && !this.record.checkpoint
@@ -1216,11 +1232,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       stop: null,
       shutdown: false,
       deliveringReviewId: reviewResultDelivery?.review.id ?? null,
-      dataAccessReviewId:
-        reviewResultDelivery?.result.kind === 'data_access' &&
-        reviewResultDelivery.result.decision === 'approved'
-          ? reviewResultDelivery.review.id
-          : null,
       finishing: false,
     };
     this.active = active;
@@ -1540,11 +1551,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /**
-   * Serves `request_data_access`. Under auto-approve, PrairieLearn approves within the call and the
-   * running turn holds the approval; otherwise the instructor is asked and the turn should end.
+   * Serves `get_course_data`. A student data read needs an approval of its own, so PrairieLearn's
+   * refusal of one saves it as a review: the read runs at once if PrairieLearn approves it
+   * automatically, and otherwise once the instructor does, at the start of the next turn.
    */
-  private async requestDataAccess(): Promise<ToolReply> {
-    const turn = this.active;
+  private async getCourseData(request: CourseDataRequest): Promise<ToolReply> {
+    const reply = await this.readCourseData(request, null);
+    if (!reply.approvalRequired) return reply;
     // The slot is taken synchronously below, so a parallel call is refused here.
     if (this.record.review) {
       return {
@@ -1552,32 +1565,29 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         text: 'An earlier request is still waiting for the instructor. Their decision arrives in a later message; ask again after that.',
       };
     }
+    const turn = this.active;
     if (!turn || turn.stop || !this.native?.streaming) {
-      return { success: false, text: 'The turn ended before access was requested.' };
+      return { success: false, text: 'The turn ended before the instructor was asked.' };
     }
     const id = crypto.randomUUID();
     this.autoApprovingReviewId = id;
     this.setRecord({
       ...this.record,
-      review: { id, kind: 'data_access', result: null, waitsForResume: false },
+      review: { id, kind: 'data_access', read: request, result: null, waitsForResume: false },
     });
     this.native.emit(reviewPart(id, 'data_access'));
     const answer = await this.requestAutoApproval(id, 'data_access');
     const approved = 'approved' in answer && answer.approved;
     this.finishAutoApproving(id);
-    // A turn stopped meanwhile leaves an approval to be delivered like the instructor's decision.
+    // A turn stopped meanwhile leaves the approval to be delivered like the instructor's decision.
     if (approved && this.active === turn && !turn.stop) {
-      // PrairieLearn also sends the approval as a result; this reply delivers it instead.
+      // PrairieLearn also sends the approval as a result; this read delivers it instead.
       this.settleReview(id);
-      turn.dataAccessReviewId = id;
-      return {
-        success: true,
-        text: 'Access to student data is approved for the rest of this turn. Call get_course_data to read what you need.',
-      };
+      return await this.readApproved({ id, read: request });
     }
     return {
       success: true,
-      text: 'The instructor was asked for access to student data; nothing was read yet. End your turn now and make no further tool calls. Their decision arrives in a later message.',
+      text: "Reading student data needs the instructor's approval, and they were asked. Nothing was read yet. End your turn now; the read's result arrives in a later message.",
     };
   }
 
@@ -1639,14 +1649,23 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     return review?.id === reviewId && review.kind === 'action' ? review.result : null;
   }
 
-  /** Serves `get_course_data`, naming the turn's approved access to student data, if any. */
-  private async getCourseData(request: CourseDataRequest) {
+  private async readCourseData(request: CourseDataRequest, reviewId: string | null) {
     return await getCourseData({
       ...this.prairieLearnContext(),
       sandbox: this.sandbox,
       request,
-      reviewId: this.active?.dataAccessReviewId ?? null,
+      reviewId,
     });
+  }
+
+  /** Runs an approved read, which uses up its approval even if it fails partway. */
+  private async readApproved({ id, read }: { id: string; read: CourseDataRequest }) {
+    try {
+      return await this.readCourseData(read, id);
+    } catch (error) {
+      this.reportError(error);
+      return { success: false, text: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   private reviewFiles(review: ChangesReviewRecord) {
@@ -1883,4 +1902,11 @@ function reviewPart(reviewId: string, kind: ReviewKind) {
     id: reviewId,
     data: { reviewId, kind } satisfies ReviewPart,
   };
+}
+
+/** The read an approved data access review allows, if this review is one. */
+function approvedReadOf(review: ReviewRecord) {
+  return review.kind === 'data_access' && review.result?.decision === 'approved'
+    ? { id: review.id, read: review.read }
+    : null;
 }

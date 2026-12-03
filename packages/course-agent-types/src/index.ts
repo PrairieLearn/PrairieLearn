@@ -185,10 +185,7 @@ export const RequestChangesResultSchema = z
 
 export type RequestChangesResult = z.infer<typeof RequestChangesResultSchema>;
 
-/**
- * The decision on a request for access to student data. An approval lets the agent read it for
- * the rest of one turn.
- */
+/** The decision on a student data read the agent asked for. An approval allows that one read. */
 export const DataAccessResultSchema = z
   .strictObject({
     kind: z.literal('data_access'),
@@ -348,8 +345,9 @@ export const ToolCallSchema = z
       }),
       z.object({
         /**
-         * Any other call: an MCP or dynamic tool, a web search (server `web`), or a Codex item
-         * this version does not know (`tool` is the item type, with no server).
+         * Any other call: an MCP or dynamic tool, a web search (server `web`), one of Codex's own
+         * tools, or a Codex item this version does not know (`tool` is the item type, with no
+         * server).
          */
         kind: z.literal('tool'),
         server: z.string().nullable(),
@@ -564,6 +562,17 @@ export function courseDataQuerySchema<Column extends z.ZodType<string>>(column: 
 export const CourseDataQuerySchema = courseDataQuerySchema(z.string());
 
 export type CourseDataQuery = z.infer<typeof CourseDataQuerySchema>;
+
+/**
+ * A refused course data read. `approvalRequired` marks a student data read that names no
+ * approved review, which the agent service then asks the instructor to approve.
+ */
+export const CourseDataErrorSchema = z.object({
+  message: z.string(),
+  approvalRequired: z.literal(true).optional(),
+});
+
+export type CourseDataError = z.infer<typeof CourseDataErrorSchema>;
 
 /**
  * A page the agent opens for the instructor: a key from the conversation's page catalog and the
