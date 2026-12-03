@@ -642,13 +642,20 @@ export function AutoApprovedAction({
     review.data?.status === 'decided' && review.data.kind === 'action'
       ? review.data.result.outcome
       : undefined;
+  // Unlike a tool row, the line wraps, so a long summary or failure reason is shown in full.
   return (
-    <AutoApproved
-      label={run(() => {
-        if (outcome?.status === 'succeeded') return `Auto-approved: ${outcome.summary}`;
-        if (outcome?.status === 'failed') return `Auto-approved, but it failed: ${outcome.message}`;
-        return 'Auto-approved action';
-      })}
-    />
+    <div className="d-flex align-items-center gap-2 small text-body-secondary">
+      {/* Takes a tool row's chevron space, so the icons line up. */}
+      <i className="bi bi-chevron-right small flex-shrink-0 invisible" aria-hidden="true" />
+      <i className="bi bi-shield-check flex-shrink-0" aria-hidden="true" />
+      <span className="text-break">
+        {run(() => {
+          if (outcome?.status === 'succeeded') return `Auto-approved: ${outcome.summary}`;
+          if (outcome?.status === 'failed')
+            return `Auto-approved, but it failed: ${outcome.message}`;
+          return 'Auto-approved action';
+        })}
+      </span>
+    </div>
   );
 }
