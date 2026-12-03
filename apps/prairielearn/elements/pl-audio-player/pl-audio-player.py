@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from pathlib import Path, PurePosixPath
@@ -26,20 +25,6 @@ AUDIO_EXTENSIONS = frozenset({".aac", ".flac", ".m4a", ".mp3", ".oga", ".ogg", "
 
 PLAYBACK_COUNT_NAME_PREFIX = "_pl_audio_player_plays_"
 SCHEMA_PATH = Path(__file__).parent / "schemas" / "pl-audio-player.json"
-
-
-def _player_name(element: lxml.html.HtmlElement, directory: str) -> str:
-    name = pl.get_string_attrib(element, "player-name", None)
-    if name is not None:
-        return name
-    for attribute in ("file-name", "url"):
-        if pl.has_attrib(element, attribute):
-            identity = [attribute, pl.get_string_attrib(element, attribute)]
-            if attribute != "url":
-                identity.append(directory)
-            digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-            return f"audio-{digest}"
-    raise ValueError("Provide exactly one of file-name or url.")
 
 
 def _playback_count_name(player_name: str) -> str:
@@ -143,7 +128,7 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
     element = lxml.html.fragment_fromstring(element_html)
     pl.validate_element(element, SCHEMA_PATH)
     directory = pl.get_string_attrib(element, "directory", DIRECTORY_DEFAULT)
-    player_name = _player_name(element, directory)
+    player_name = pl.get_string_attrib(element, "player-name")
     _max_plays(element)
     pl.check_answers_names(data, _playback_count_name(player_name))
     _audio_source(element, data, directory)
@@ -151,8 +136,7 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
 
 def parse(element_html: str, data: pl.QuestionData) -> None:
     element = lxml.html.fragment_fromstring(element_html)
-    directory = pl.get_string_attrib(element, "directory", DIRECTORY_DEFAULT)
-    player_name = _player_name(element, directory)
+    player_name = pl.get_string_attrib(element, "player-name")
     # Preserve the count in raw submission metadata without exposing it as a
     # gradable answer.
     data["submitted_answers"].pop(_playback_count_name(player_name), None)
@@ -164,7 +148,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
     element = lxml.html.fragment_fromstring(element_html)
     directory = pl.get_string_attrib(element, "directory", DIRECTORY_DEFAULT)
-    player_name = _player_name(element, directory)
+    player_name = pl.get_string_attrib(element, "player-name")
     source = _audio_source(element, data, directory)
     external_audio = pl.has_attrib(element, "url")
     if external_audio:

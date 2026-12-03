@@ -16,13 +16,18 @@ Play an audio prompt from a local file or a direct URL, with optional playback l
 Place `conversation.mp3` in the question's `clientFilesQuestion` directory:
 
 ```html title="question.html"
-<pl-audio-player file-name="conversation.mp3"></pl-audio-player>
+<pl-audio-player file-name="conversation.mp3" player-name="conversation"></pl-audio-player>
 ```
 
 To allow two playback sessions with pausing and resuming, but no seeking:
 
 ```html title="question.html"
-<pl-audio-player file-name="conversation.mp3" max-plays="2" label="Conversation"></pl-audio-player>
+<pl-audio-player
+  file-name="conversation.mp3"
+  player-name="conversation"
+  max-plays="2"
+  label="Conversation"
+></pl-audio-player>
 ```
 
 ## Customizations
@@ -35,7 +40,7 @@ To allow two playback sessions with pausing and resuming, but no seeking:
 | `file-name`     | string  | —                       | Path to an existing audio file relative to the selected `directory`. Cannot be combined with `url`.                                                                                            |
 | `label`         | string  | —                       | Plain-text label displayed above the player and used as its accessible name. Give players distinct, descriptive labels when a question includes multiple recordings. Empty labels are ignored. |
 | `max-plays`     | integer | Unlimited               | Maximum number of playback sessions. Must be at least 1 when provided.                                                                                                                         |
-| `player-name`   | string  | Derived from source     | Optional name, unique within the question. Must start with a letter and contain only letters, digits, underscores, and hyphens. See [player names](#player-names).                             |
+| `player-name`   | string  | —                       | Required name, unique within the question. Must start with a letter and contain only letters, digits, underscores, and hyphens. See [player names](#player-names).                             |
 | `url`           | string  | —                       | A full `http(s)://...` URL pointing directly to an audio file with a supported extension. Cannot be combined with `file-name`.                                                                 |
 
 ## Details
@@ -53,7 +58,11 @@ Local paths use forward slashes and must stay inside the selected client-files d
 For a file stored in `clientFilesCourse/shared/prompt.wav`:
 
 ```html title="question.html"
-<pl-audio-player directory="clientFilesCourse" file-name="shared/prompt.wav"></pl-audio-player>
+<pl-audio-player
+  directory="clientFilesCourse"
+  file-name="shared/prompt.wav"
+  player-name="shared-prompt"
+></pl-audio-player>
 ```
 
 Use `clientFilesQuestion` for local files in questions intended for [content sharing](../contentSharing.md), so the audio can be copied with the question.
@@ -61,14 +70,14 @@ Use `clientFilesQuestion` for local files in questions intended for [content sha
 For externally hosted audio:
 
 ```html title="question.html"
-<pl-audio-player url="https://example.com/audio/prompt.mp3"></pl-audio-player>
+<pl-audio-player url="https://example.com/audio/prompt.mp3" player-name="prompt"></pl-audio-player>
 ```
 
 The decoded URL path must end with a supported extension. Query strings and fragments do not affect this check, so a URL such as `https://example.com/prompt.mp3?token=example` is accepted. Extensionless endpoints and video files are rejected. The student's browser loads the remote audio directly; the element does not fetch it on the server.
 
 ### Player names
 
-When `player-name` is omitted, the element derives a stable name from the source attribute and its value, including the selected `directory` for local sources. Labels do not affect player names.
+The `player-name` attribute is required and must be unique within a question. It identifies the player's playback count independently of its audio source.
 
 Players using the same source need distinct explicit names, for example:
 
@@ -77,7 +86,7 @@ Players using the same source need distinct explicit names, for example:
 <pl-audio-player file-name="prompt.wav" player-name="second-player"></pl-audio-player>
 ```
 
-Keep names stable to preserve playback counts for existing variants. Set an explicit name when a source value may change, such as a URL with a changing query token or a templated file name.
+Keep the name unchanged when correcting a source path or changing a URL's query token so existing playback counts are preserved.
 
 ### Random selection
 

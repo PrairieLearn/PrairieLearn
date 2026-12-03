@@ -191,7 +191,7 @@ def test_url_requires_an_audio_suffix_on_the_final_path_segment(
 def test_path_traversal_is_rejected(data: dict[str, Any], path: str) -> None:
     with pytest.raises(ValueError, match="stay inside") as exc_info:
         prepare(
-            f'<pl-audio-player file-name="{path}"></pl-audio-player>',
+            f'<pl-audio-player file-name="{path}" player-name="prompt"></pl-audio-player>',
             data,
         )
 
@@ -210,7 +210,7 @@ def test_local_file_rejects_symlink_escape(
 
     with pytest.raises(ValueError, match="resolves outside") as exc_info:
         prepare(
-            '<pl-audio-player file-name="./escape/clip.wav" directory="clientFilesCourse"></pl-audio-player>',
+            '<pl-audio-player file-name="./escape/clip.wav" directory="clientFilesCourse" player-name="prompt"></pl-audio-player>',
             data,
         )
 
@@ -221,17 +221,20 @@ def test_local_file_rejects_symlink_escape(
 @pytest.mark.parametrize(
     ("html", "message"),
     [
-        ("<pl-audio-player></pl-audio-player>", "Provide exactly one"),
         (
-            '<pl-audio-player file-name="clip.wav" url="https://example.test/clip.wav"></pl-audio-player>',
+            '<pl-audio-player player-name="prompt"></pl-audio-player>',
+            "Provide exactly one",
+        ),
+        (
+            '<pl-audio-player file-name="clip.wav" url="https://example.test/clip.wav" player-name="prompt"></pl-audio-player>',
             "cannot be combined",
         ),
         (
-            '<pl-audio-player file-name="clip.wav" max-plays="0"></pl-audio-player>',
+            '<pl-audio-player file-name="clip.wav" max-plays="0" player-name="prompt"></pl-audio-player>',
             "at least 1",
         ),
         (
-            '<pl-audio-player url="ftp://media.example.test/clip.mp3"></pl-audio-player>',
+            '<pl-audio-player url="ftp://media.example.test/clip.mp3" player-name="prompt"></pl-audio-player>',
             "absolute HTTP",
         ),
     ],
@@ -245,11 +248,12 @@ def test_invalid_configurations_are_rejected(
         prepare(html, data)
 
 
-def test_automatic_names_are_stable_and_shared_by_render_and_parse(
+def test_player_name_identifies_metadata_and_must_be_unique(
     data: dict[str, Any],
 ) -> None:
     write_media(data, "clips/clip.wav")
-    html = '<pl-audio-player file-name="clips/clip.wav"></pl-audio-player>'
+    write_media(data, "clips/other.wav")
+    html = '<pl-audio-player file-name="clips/clip.wav" player-name="prompt"></pl-audio-player>'
     prepare(html, data)
     (count_name,) = data["answers_names"]
     data["raw_submitted_answers"] = {count_name: "2"}
@@ -261,32 +265,28 @@ def test_automatic_names_are_stable_and_shared_by_render_and_parse(
     parse(html, data)
     assert data["submitted_answers"] == {"answer": "kept"}
 
-    variant: dict[str, Any] = {
-        **data,
-        "params": {},
-        "answers_names": {},
-        "variant_seed": 54321,
-    }
-    prepare(html.replace("></", ' label="New label"></'), variant)
-    assert list(variant["answers_names"]) == [count_name]
     with pytest.raises(KeyError, match='Duplicate "answers-name"'):
-        prepare(html, data)
+        prepare(html.replace("clips/clip.wav", "clips/other.wav"), data)
 
 
-def test_automatic_names_distinguish_sources_and_local_directories(
+def test_players_with_the_same_source_have_independent_counts(
     data: dict[str, Any],
 ) -> None:
     write_media(data, "clip.wav")
-    write_media(data, "other.wav")
-    write_media(data, "clip.wav", course=True)
-    for source in (
-        'file-name="clip.wav"',
-        'file-name="other.wav"',
-        'file-name="clip.wav" directory="clientFilesCourse"',
-        'url="https://example.test/clip.wav"',
-    ):
-        prepare(f"<pl-audio-player {source}></pl-audio-player>", data)
-    assert len(data["answers_names"]) == 4
+    data["raw_submitted_answers"] = {
+        f"{audio_player.PLAYBACK_COUNT_NAME_PREFIX}first": "1",
+        f"{audio_player.PLAYBACK_COUNT_NAME_PREFIX}second": "2",
+    }
+    for name, count in (("first", "1"), ("second", "2")):
+        html = f'<pl-audio-player file-name="clip.wav" player-name="{name}"></pl-audio-player>'
+        prepare(html, data)
+        document = lxml.html.fragment_fromstring(render(html, data))
+        count_input = document.xpath(".//input[@type='hidden']")[0]
+        assert (
+            count_input.attrib["name"]
+            == f"{audio_player.PLAYBACK_COUNT_NAME_PREFIX}{name}"
+        )
+        assert count_input.attrib["value"] == count
 
 
 @pytest.mark.parametrize(
@@ -329,7 +329,7 @@ def test_label_names_custom_and_native_controls(
     data: dict[str, Any], label: str
 ) -> None:
     write_media(data, "clip.wav")
-    html = f'<pl-audio-player file-name="clip.wav" label="{label}"></pl-audio-player>'
+    html = f'<pl-audio-player file-name="clip.wav" label="{label}" player-name="prompt"></pl-audio-player>'
     prepare(html, data)
     document = lxml.html.fragment_fromstring(render(html, data))
     controls = document.xpath(".//div[@role='group']")[0]
@@ -350,7 +350,9 @@ def test_render_without_variant_id_never_falls_back_to_variant_seed(
     data: dict[str, Any],
 ) -> None:
     write_media(data, "clip.wav")
-    html = '<pl-audio-player file-name="clip.wav"></pl-audio-player>'
+    html = (
+        '<pl-audio-player file-name="clip.wav" player-name="prompt"></pl-audio-player>'
+    )
     prepare(html, data)
     del data["options"]["variant_id"]
 
@@ -399,7 +401,7 @@ def test_player_is_unrestricted_in_manual_grading_view(
 def test_ai_grading_does_not_invent_a_student_playback_count(
     data: dict[str, Any],
 ) -> None:
-    html = '<pl-audio-player url="https://example.test/clip.wav"></pl-audio-player>'
+    html = '<pl-audio-player url="https://example.test/clip.wav" player-name="prompt"></pl-audio-player>'
     prepare(html, data)
     data["manual_grading"] = True
     data["ai_grading"] = True

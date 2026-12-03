@@ -32,5 +32,6 @@
       "type": "string"
     }
   },
+  "required": ["player-name"],
   "additionalProperties": false
 }

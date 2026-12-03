@@ -14,7 +14,7 @@
       buttons on either side of Play move backward or forward five seconds. Use <code>label</code>
       to give each player a descriptive, accessible name.
     </p>
-    <pl-audio-player file-name="arrival.wav" label="Practice recording" player-name="practice"></pl-audio-player>
+    <pl-audio-player file-name="arrival.wav" label="Unlimited playback" player-name="practice"></pl-audio-player>
   </pl-card>
 </pl-question-panel>
 
@@ -27,7 +27,7 @@
     </p>
     <pl-audio-player
       file-name="arrival.wav"
-      label="Limited recording"
+      label="Limited playback"
       max-plays="2"
       player-name="limited"
     ></pl-audio-player>
@@ -78,8 +78,8 @@
       When the answer depends on the recording, choose the file and correct answer together in
       <code>generate()</code> in <code>server.py</code>. Here, the question selects either
       <code>north.wav</code> or <code>south.wav</code> and passes the selected file through
-      <code>params.direction_clip</code>. An explicit <code>player-name</code> keeps the player's
-      identity stable even though the file name varies.
+      <code>params.direction_clip</code>. The <code>player-name</code> stays fixed while the file
+      name varies.
     </p>
   </pl-question-panel>
   <p>Listen to the recording and type the one-word direction you hear.</p>
@@ -100,7 +100,12 @@
 <pl-card header="Listening comprehension">
   <pl-question-panel>
     <p>Listen to the sentence, then select the stated arrival time. You can play it twice.</p>
-    <pl-audio-player file-name="arrival.wav" label="Arrival announcement" max-plays="2"></pl-audio-player>
+    <pl-audio-player
+      file-name="arrival.wav"
+      label="Arrival announcement"
+      max-plays="2"
+      player-name="arrival-announcement"
+    ></pl-audio-player>
   </pl-question-panel>
   <pl-multiple-choice answers-name="arrival_time" allow-blank="true">
     <pl-answer correct="false">2:30</pl-answer>
