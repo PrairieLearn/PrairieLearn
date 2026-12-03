@@ -119,7 +119,8 @@ export function RequestChangesCard({
           disabled={actionsDisabled}
           canApprove={canApprove}
           files={pending?.diff.files ?? null}
-          onViewChanges={() => setShowChanges(true)}
+          // A review that failed to load has nothing to show; the card offers to reload it instead.
+          onViewChanges={!data && review.isError ? null : () => setShowChanges(true)}
           onDecision={decide}
           onApproveAlways={() => setConfirmingAlways(true)}
         >
@@ -205,7 +206,7 @@ function ReviewActions({
   files: ReviewDiffFile[] | null;
   /** Notices about the review, shown above its buttons. */
   children: ReactNode;
-  onViewChanges: () => void;
+  onViewChanges: (() => void) | null;
   onDecision: (decision: 'approved' | 'denied') => void;
   onApproveAlways: () => void;
 }) {
@@ -227,7 +228,8 @@ function ReviewActions({
           variant="link"
           size="sm"
           className="p-0 ms-auto text-nowrap text-decoration-none"
-          onClick={onViewChanges}
+          disabled={!onViewChanges}
+          onClick={onViewChanges ?? undefined}
         >
           View changes
           <i className="bi bi-chevron-right ms-1" aria-hidden="true" />
