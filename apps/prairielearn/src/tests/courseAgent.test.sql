@@ -13,3 +13,14 @@ SET
   created_at = created_at - make_interval(hours => $hours)
 WHERE
   user_id = $user_id;
+
+-- BLOCK delete_usage
+WITH
+  deleted_windows AS (
+    DELETE FROM course_agent_usage_windows
+    WHERE
+      user_id = $user_id
+  )
+DELETE FROM course_agent_usage_reports
+WHERE
+  user_id = $user_id;

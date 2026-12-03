@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { execute, loadSqlEquiv, queryOptionalRow } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryRows } from '@prairielearn/postgres';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -20,18 +20,15 @@ export async function advanceCourseAgentUsageWindows({
   await execute(sql.advance_windows, { user_id, session_seconds, week_seconds });
 }
 
-const CourseAgentUsageWindowCostsSchema = z.object({
-  session_resets_at: z.date(),
-  session_active: z.boolean(),
-  session_cost: z.number(),
-  week_resets_at: z.date(),
-  week_active: z.boolean(),
-  week_cost: z.number(),
+const CourseAgentUsageWindowCostSchema = z.object({
+  window: z.enum(['session', 'week']),
+  /** Null when the window has ended, so the next request starts a new one. */
+  resets_at: z.date().nullable(),
+  cost: z.number(),
 });
-export type CourseAgentUsageWindowCosts = z.infer<typeof CourseAgentUsageWindowCostsSchema>;
 
-/** The user's windows and their spending in each, or null if the user has never used the agent. */
-export async function selectOptionalCourseAgentUsageWindowCosts({
+/** The user's windows and their spending in each; none if the user has never used the agent. */
+export async function selectCourseAgentUsageWindowCosts({
   user_id,
   session_seconds,
   week_seconds,
@@ -40,9 +37,9 @@ export async function selectOptionalCourseAgentUsageWindowCosts({
   session_seconds: number;
   week_seconds: number;
 }) {
-  return await queryOptionalRow(
+  return await queryRows(
     sql.select_window_costs,
     { user_id, session_seconds, week_seconds },
-    CourseAgentUsageWindowCostsSchema,
+    CourseAgentUsageWindowCostSchema,
   );
 }

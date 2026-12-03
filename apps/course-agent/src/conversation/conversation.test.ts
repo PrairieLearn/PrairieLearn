@@ -460,7 +460,8 @@ it('stops at the usage limit, and Resume clears it once PrairieLearn allows it, 
     reason: 'usage_limit',
     retryAt: expiresAt,
   });
-  expect(await restored.resume()).toBe(false);
+  expect(await restored.resume()).toBe(true);
+  expect(restored.state).toMatchObject({ status: 'blocked', reason: 'usage_limit' });
   // PrairieLearn can lift the limit before the saved reset time, such as after a limit increase.
   usage.mockImplementation(async () => decision());
   const turns = vi.mocked(SandboxTurn).mock.calls.length;
@@ -678,7 +679,8 @@ it('adds a message to the running turn only while the agent works', async () => 
 
 it('saves a review result while limited and delivers it once Resume clears the limit', async () => {
   freezeTime();
-  const usage = vi.fn(async () => decision({ status: 'limited', retryAt: expiresAt }));
+  // PrairieLearn is unreachable, so Resume falls back to the saved reset time.
+  const usage = vi.fn(async () => new Response(null, { status: 503 }));
   stubFetch({ usage });
   const { saved } = fixture();
   saved.set('conversation', {
@@ -709,9 +711,9 @@ it('saves a review result while limited and delivers it once Resume clears the l
   await conversation.deliverWaitingResult();
   expect(SandboxTurn).not.toHaveBeenCalled();
   expect(conversation.state).toMatchObject({ status: 'blocked', reviewId: 'review' });
-  expect(await conversation.resume()).toBe(false);
+  expect(await conversation.resume()).toBe(true);
+  expect(metering(saved).limitedUntil).toBe(expiresAt);
   vi.setSystemTime('2026-10-27T04:01:00Z');
-  usage.mockImplementation(async () => decision());
   expect(await conversation.resume()).toBe(true);
   expect(conversation.schedule).toHaveBeenLastCalledWith(
     0,
@@ -723,7 +725,7 @@ it('saves a review result while limited and delivers it once Resume clears the l
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
   const options = vi.mocked(SandboxTurn).mock.calls[0][2];
   expect(options.input.text).toContain('The instructor denied the submitted changes.');
-  expect(metering(saved)).toMatchObject({ pending: null, limitedUntil: null });
+  expect(metering(saved).limitedUntil).toBeNull();
 });
 
 it('runs a review delivery that races a new limit, and stops it at its first model request', async () => {
@@ -825,10 +827,12 @@ it('estimates a cut-off request from the last completed one and what it streamed
   freezeTime();
   const completed = controlledEventStream();
   const dropped = controlledEventStream();
+  const stalled = controlledEventStream();
   const model = vi
     .fn()
     .mockImplementationOnce(async ({ signal }: RequestInit) => completed.response(signal!))
-    .mockImplementationOnce(async ({ signal }: RequestInit) => dropped.response(signal!));
+    .mockImplementationOnce(async ({ signal }: RequestInit) => dropped.response(signal!))
+    .mockImplementationOnce(async ({ signal }: RequestInit) => stalled.response(signal!));
   const { reports } = stubFetch({ usage: async () => decision(), model });
   const state = await runningConversation();
 
@@ -841,8 +845,8 @@ it('estimates a cut-off request from the last completed one and what it streamed
       usage: {
         input_tokens: 500,
         input_tokens_details: { cached_tokens: 400 },
-        output_tokens: 500,
-        output_tokens_details: { reasoning_tokens: 400 },
+        output_tokens: 1_000,
+        output_tokens_details: { reasoning_tokens: 900 },
       },
     },
   });
@@ -857,14 +861,19 @@ it('estimates a cut-off request from the last completed one and what it streamed
   await dropped.close();
   await second.text();
 
+  // A stream that stalls stays open until the turn ends, which charges it up to the cap.
+  await state.startRequest('x'.repeat(2_000));
+  await stalled.send({ type: 'response.output_item.added', item: { type: 'reasoning' } });
+  vi.setSystemTime('2026-10-27T04:10:08Z');
+
   await state.finish();
-  // The first request generated 500 tokens in 5 seconds, so the second's 3 seconds are 300.
+  // The first request generated 1,000 tokens in 5 seconds, so the second's 3 seconds are 600.
   expect(reports().at(-1)?.usage).toEqual({
     ...emptyUsage(),
-    inputTokens: 500 + 1_000,
-    cachedInputTokens: 400 + 800,
-    outputTokens: 500 + 300,
-    reasoningTokens: 400 + 297,
+    inputTokens: 500 + 1_000 + 1_000,
+    cachedInputTokens: 400 + 800 + 800,
+    outputTokens: 1_000 + 600 + 128_000,
+    reasoningTokens: 900 + 597 + 128_000,
   });
 });
 

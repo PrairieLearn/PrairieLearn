@@ -21,36 +21,38 @@ WHERE
   OR w.week_started_at + make_interval(secs => $week_seconds) <= clock_timestamp();
 
 -- BLOCK select_window_costs
--- A week can restart while a session is underway, so either window can start first.
--- Expiry is judged here, with the clock that advanced the windows.
+-- Expiry is judged here, with the clock that advanced the windows. A window that has ended has no
+-- reset time, since the next request starts a new one.
 SELECT
-  w.session_started_at + make_interval(secs => $session_seconds) AS session_resets_at,
-  w.session_started_at + make_interval(secs => $session_seconds) > clock_timestamp() AS session_active,
-  w.week_started_at + make_interval(secs => $week_seconds) AS week_resets_at,
-  w.week_started_at + make_interval(secs => $week_seconds) > clock_timestamp() AS week_active,
-  coalesce(
-    sum(r.cost) FILTER (
-      WHERE
-        r.created_at >= w.session_started_at
-    ),
-    0
-  ) AS session_cost,
-  coalesce(
-    sum(r.cost) FILTER (
-      WHERE
-        r.created_at >= w.week_started_at
-    ),
-    0
-  ) AS week_cost
+  win.name AS
+window
+,
+  CASE
+    WHEN win.started_at + make_interval(secs => win.seconds) > clock_timestamp() THEN win.started_at + make_interval(secs => win.seconds)
+  END AS resets_at,
+  coalesce(sum(r.cost), 0) AS cost
 FROM
   course_agent_usage_windows AS w
+  CROSS JOIN LATERAL (
+    VALUES
+      (
+        'session',
+        w.session_started_at,
+        $session_seconds::double precision
+      ),
+      (
+        'week',
+        w.week_started_at,
+        $week_seconds::double precision
+      )
+  ) AS win (name, started_at, seconds)
   LEFT JOIN course_agent_usage_reports AS r ON (
     r.user_id = w.user_id
-    AND r.created_at >= least(w.session_started_at, w.week_started_at)
+    AND r.created_at >= win.started_at
   )
 WHERE
   w.user_id = $user_id
 GROUP BY
-  w.user_id,
-  w.session_started_at,
-  w.week_started_at;
+  win.name,
+  win.started_at,
+  win.seconds;

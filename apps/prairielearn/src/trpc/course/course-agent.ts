@@ -252,6 +252,7 @@ export const courseAgentRouter = t.router({
 export interface CourseAgentError {
   List: never;
   Usage: never;
+  Limits: never;
   Create: never;
   Resume: never;
   GetReview: never;

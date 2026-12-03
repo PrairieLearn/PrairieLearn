@@ -10,7 +10,7 @@ import { selectOptionalCourseAgentConversationByAgentId } from '../../models/cou
 import { insertCourseAgentUsageReport } from '../../models/course-agent-usage-report.js';
 import {
   advanceCourseAgentUsageWindows,
-  selectOptionalCourseAgentUsageWindowCosts,
+  selectCourseAgentUsageWindowCosts,
 } from '../../models/course-agent-usage-window.js';
 
 const WINDOW_SECONDS = { session_seconds: 5 * 60 * 60, week_seconds: 7 * 24 * 60 * 60 };
@@ -40,48 +40,31 @@ export const CourseAgentUsageLimitSchema = z.object({
   window: z.enum(['session', 'week']),
   /** The share of the limit used, from 0 to 1. It can exceed 1 by about one request. */
   used: z.number(),
-  /** Null when the window has not started, so the next request starts a full one. */
+  /** Null when the window has not started or has ended, so the next request starts a full one. */
   resetsAt: z.date().nullable(),
 });
 export type CourseAgentUsageLimit = z.infer<typeof CourseAgentUsageLimitSchema>;
 
-/** A window that has ended counts as unused: the next request starts a full one. */
-function usageLimit(
-  window: CourseAgentUsageLimit['window'],
-  {
-    active,
-    resetsAt,
-    cost,
-    limit,
-  }: { active: boolean; resetsAt: Date; cost: number; limit: number },
-): CourseAgentUsageLimit {
-  if (!active) return { window, used: 0, resetsAt: null };
-  // A limit of zero blocks the agent entirely.
-  return { window, used: limit > 0 ? cost / limit : 1, resetsAt };
-}
+const WINDOWS = ['session', 'week'] as const;
 
-async function selectUsageLimits(user_id: string): Promise<CourseAgentUsageLimit[]> {
-  const windows = await selectOptionalCourseAgentUsageWindowCosts({ user_id, ...WINDOW_SECONDS });
-  if (!windows) {
-    return [
-      { window: 'session', used: 0, resetsAt: null },
-      { window: 'week', used: 0, resetsAt: null },
-    ];
-  }
-  return [
-    usageLimit('session', {
-      active: windows.session_active,
-      resetsAt: windows.session_resets_at,
-      cost: windows.session_cost,
-      limit: config.courseAgentSessionLimitDollars,
-    }),
-    usageLimit('week', {
-      active: windows.week_active,
-      resetsAt: windows.week_resets_at,
-      cost: windows.week_cost,
-      limit: config.courseAgentWeeklyLimitDollars,
-    }),
-  ];
+/**
+ * The user's current usage of each limit. Reading does not start a window; one that has not
+ * started or has ended counts as unused, since the next request starts a full one.
+ */
+export async function selectCourseAgentUsageLimits(
+  user_id: string,
+): Promise<CourseAgentUsageLimit[]> {
+  const costs = await selectCourseAgentUsageWindowCosts({ user_id, ...WINDOW_SECONDS });
+  return WINDOWS.map((window) => {
+    const row = costs.find((cost) => cost.window === window);
+    if (!row?.resets_at) return { window, used: 0, resetsAt: null };
+    const limit =
+      window === 'session'
+        ? config.courseAgentSessionLimitDollars
+        : config.courseAgentWeeklyLimitDollars;
+    // A limit of zero blocks the agent entirely.
+    return { window, used: limit > 0 ? row.cost / limit : 1, resetsAt: row.resets_at };
+  });
 }
 
 /**
@@ -102,18 +85,12 @@ export async function recordCourseAgentUsageReport(
     await advanceCourseAgentUsageWindows({ user_id: conversation.user_id, ...WINDOW_SECONDS });
     // A report that only asks for a decision is not worth a row.
     if (cost > 0) await insertCourseAgentUsageReport({ conversation, report, cost });
-    return await selectUsageLimits(conversation.user_id);
+    return await selectCourseAgentUsageLimits(conversation.user_id);
   });
-  const reached = limits.filter((limit) => limit.resetsAt && limit.used >= 1);
-  if (reached.length === 0) return { status: 'allowed' };
+  const resets = limits.flatMap(({ used, resetsAt }) =>
+    resetsAt && used >= 1 ? [resetsAt.getTime()] : [],
+  );
+  if (resets.length === 0) return { status: 'allowed' };
   // Both limits can be reached at once; the agent can continue only after the later reset.
-  const retryAt = Math.max(...reached.map((limit) => limit.resetsAt?.getTime() ?? 0));
-  return { status: 'limited', retryAt: new Date(retryAt).toISOString() };
-}
-
-/** The user's current usage of each limit, for display. Reading does not start a window. */
-export async function selectCourseAgentUsageLimits(
-  user_id: string,
-): Promise<CourseAgentUsageLimit[]> {
-  return await selectUsageLimits(user_id);
+  return { status: 'limited', retryAt: new Date(Math.max(...resets)).toISOString() };
 }

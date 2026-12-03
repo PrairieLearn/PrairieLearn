@@ -83,6 +83,7 @@ function DeadlineCountdown({ deadlineAt }: { deadlineAt: string | null }) {
   return <>{Math.max(0, Math.ceil((Date.parse(deadlineAt) - now) / 1000))} seconds</>;
 }
 
+/** Polls the limits only while the menu is open. */
 function UsageLimitsInStats() {
   const usage = useUsageLimits();
   return <UsageLimits usage={usage} className="mb-0" />;

@@ -81,21 +81,29 @@ export interface MeteringState {
   /** The report being sent. A retry resends it unchanged, so PrairieLearn records it once. */
   pending: UsageReport | null;
   /**
-   * Set when the user reached a usage limit. It gates new inference and turns until
-   * Resume clears it after this time; the sandbox lifecycle, including idle expiry, continues.
+   * When the reached usage limit resets, as of PrairieLearn's last decision. It gates new inference
+   * and turns until Resume finds PrairieLearn no longer applies a limit, or, if PrairieLearn is
+   * unreachable, until this time passes. The sandbox lifecycle, including idle expiry, continues.
    */
   limitedUntil: string | null;
 }
 
 // A provider request that ends without final usage, such as one cut off by Stop or a dropped
-// stream, reports none, and the provider keeps no record to look it up later. It is charged an estimate:
-// its input at the last completed request's tokens per character and cached share, and output
-// for as long as it was generating at that request's speed. Reasoning is not streamed, so the
-// time also covers it, while the output that was streamed sets a floor. OpenAI has not billed
-// such requests when we measured, but charging them keeps Stop from yielding output outside the limits.
+// stream, reports none, and the provider keeps no record to look it up later. It is charged an
+// estimate: its input at the last completed request's tokens per character and cached share, and
+// output for as long as it was generating at that request's speed. Reasoning is not streamed, so
+// the time also covers it, while the output that was streamed sets a floor. OpenAI has not billed
+// such requests when we measured, but charging them keeps Stop from yielding output outside the
+// usage limits.
 const ESTIMATED_CHARACTERS_PER_TOKEN = 4;
 // Generation speed for a cut-off request before any request in this object has measured one.
 const ESTIMATED_OUTPUT_TOKENS_PER_SECOND = 100;
+// Events read in a burst make a short request look far faster than the model generates, so only
+// requests that generated for longer than this measure the speed.
+const MIN_CALIBRATION_SECONDS = 1;
+// A stalled stream can stay open until the turn ends, so the time-based estimate is capped near
+// the most a model request can output.
+const MAX_ESTIMATED_OUTPUT_TOKENS = 128_000;
 // Inline images inflate a request's size far beyond its tokens, so the input estimate is capped
 // near the model's context window.
 const MAX_ESTIMATED_INPUT_TOKENS = 400_000;
@@ -207,7 +215,10 @@ function estimateUsage(
           ((Date.now() - streamed.generatingSince) / 1000) *
             (calibration?.outputTokensPerSecond ?? ESTIMATED_OUTPUT_TOKENS_PER_SECOND),
         );
-  const outputTokens = Math.max(visibleTokens, generatedTokens);
+  const outputTokens = Math.max(
+    visibleTokens,
+    Math.min(generatedTokens, MAX_ESTIMATED_OUTPUT_TOKENS),
+  );
   return {
     ...emptyUsage(),
     inputTokens,
@@ -904,7 +915,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       tokensPerCharacter: usage.inputTokens / body.length,
       cachedShare: usage.cachedInputTokens / usage.inputTokens,
       outputTokensPerSecond:
-        seconds > 0 && usage.outputTokens > 0
+        seconds >= MIN_CALIBRATION_SECONDS && usage.outputTokens > 0
           ? usage.outputTokens / seconds
           : (this.modelCalibration?.outputTokensPerSecond ?? null),
     };
@@ -940,10 +951,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     const admission = await this.admit(executionId);
     const streamed: StreamedOutput = { characters: 0, generatingSince: null };
-    const calibration = this.modelCalibration;
     const request =
       admission === 'allowed'
-        ? this.startProviderRequest(() => estimateUsage(body, streamed, calibration))
+        ? this.startProviderRequest(() => estimateUsage(body, streamed, this.modelCalibration))
         : null;
     if (!request) {
       if (admission === 'limited') {
@@ -1411,10 +1421,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /**
-   * Resume repairs a blocked sandbox, clears a usage limit that no longer applies, then delivers a waiting review
-   * result, even one that waits for Resume. It never repeats an interrupted prompt. Automatic
-   * recovery passes explicit: false so it only repairs; a result that does not wait for Resume is
-   * still delivered afterwards.
+   * Resume repairs a blocked sandbox, clears a usage limit that no longer applies, then delivers a
+   * waiting review result, even one that waits for Resume. It never repeats an interrupted prompt.
+   * Automatic recovery passes explicit: false so it only repairs; a result that does not wait for
+   * Resume is still delivered afterwards.
    */
   async resume({ explicit = true }: { explicit?: boolean } = {}): Promise<boolean> {
     // A waiting result is delivered when the current turn ends, or is being delivered now (for
@@ -1448,8 +1458,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const limitedUntil = this.metering.limitedUntil;
     // Automatic recovery leaves the limit for the user to clear.
     if (limitedUntil && explicit) {
-      // A repaired sandbox counts as resumed even though the limit still applies.
-      if (!(await this.clearUsageLimit(limitedUntil))) return lifecycle.status === 'blocked';
+      // A limit that still applies is not an error: the decision refreshed its reset time, which
+      // the browser shows in place of the old one.
+      if (!(await this.clearUsageLimit(limitedUntil))) return true;
       if (this.record.unsentMessageIds?.length) {
         void this.keepAliveWhile(async () => {
           await this.saveMessages((messages) => [...messages]);

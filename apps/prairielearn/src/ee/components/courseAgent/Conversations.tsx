@@ -559,7 +559,13 @@ function Chat({
     throttle: 100,
     getInitialMessages: null,
   });
-  const resume = useMutation(trpc.courseAgent.resume.mutationOptions());
+  const resume = useMutation(
+    trpc.courseAgent.resume.mutationOptions({
+      // Resume asks PrairieLearn about the usage limits, which may have changed since they loaded.
+      onSettled: () =>
+        void queryClient.invalidateQueries({ queryKey: trpc.courseAgent.limits.queryKey() }),
+    }),
+  );
   const resumeError = getAppError<CourseAgentError['Resume']>(resume.error);
   const pendingReview = lifecycle?.reviewId != null;
   const agentIdle = lifecycle?.status === 'offline' || lifecycle?.status === 'waiting_for_user';

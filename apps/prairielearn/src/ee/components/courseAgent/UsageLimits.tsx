@@ -30,8 +30,11 @@ export function useUsageLimits() {
     ...trpc.courseAgent.limits.queryOptions(),
     refetchInterval: 30_000,
   });
-  const reached = query.data?.flatMap(({ used, resetsAt }) =>
-    used >= 1 && resetsAt && resetsAt.getTime() > now ? [resetsAt.getTime()] : [],
+  // Limits cached from before the user was blocked may predate the limit, so only limits fetched
+  // since this mounted decide whether one is reached.
+  const reached = (query.isFetchedAfterMount ? query.data : undefined)?.flatMap(
+    ({ used, resetsAt }) =>
+      used >= 1 && resetsAt && resetsAt.getTime() > now ? [resetsAt.getTime()] : [],
   );
   const reachedUntil = reached && (reached.length > 0 ? Math.max(...reached) : null);
   return { query, now, reachedUntil };

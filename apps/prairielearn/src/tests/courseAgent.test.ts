@@ -225,6 +225,7 @@ describe('Course agent access and conversation privacy', () => {
     await withConfig(
       { courseAgentSessionLimitDollars: 50, courseAgentWeeklyLimitDollars: 100 },
       async () => {
+        await execute(sql.delete_usage, { user_id: owner.id });
         const a = (await createConversation(owner)).agent_conversation_id;
         const b = (await createConversation(owner)).agent_conversation_id;
         // gpt-6-luna output costs $0.50 per million tokens, so 80M tokens is $40.
@@ -254,16 +255,29 @@ describe('Course agent access and conversation privacy', () => {
         const [restarted, week] = await selectCourseAgentUsageLimits(owner.id);
         expect(restarted).toEqual({ window: 'session', used: 0, resetsAt: expect.any(Date) });
         assert(week.resetsAt);
-        expect(week.used).toBeCloseTo(0.5003, 4);
+        expect(week.used).toBeCloseTo(0.5, 6);
         // Reaching both limits waits for the later reset, the end of the week.
         expect(await decision(await report(a, usageReport(100_000_000)))).toEqual({
           status: 'limited',
           retryAt: week.resetsAt.toISOString(),
         });
-        // The session counts only the $50 since it restarted; the week counts all $100.03.
+        // The session counts only the $50 since it restarted; the week counts all $100.
         const [reached, reachedWeek] = await selectCourseAgentUsageLimits(owner.id);
         expect(reached.used).toBeCloseTo(1, 6);
-        expect(reachedWeek.used).toBeCloseTo(1.0003, 4);
+        expect(reachedWeek.used).toBeCloseTo(1, 6);
+
+        // A week later both windows have ended, so the next request starts both in full.
+        await execute(sql.move_usage_back, { user_id: owner.id, hours: 7 * 24 });
+        expect(await selectCourseAgentUsageLimits(owner.id)).toEqual([
+          { window: 'session', used: 0, resetsAt: null },
+          { window: 'week', used: 0, resetsAt: null },
+        ]);
+        expect(await decision(await report(a, usageReport()))).toEqual({ status: 'allowed' });
+        const [newSession, newWeek] = await selectCourseAgentUsageLimits(owner.id);
+        assert(newSession.resetsAt && newWeek.resetsAt);
+        expect(newWeek.resetsAt.getTime() - newSession.resetsAt.getTime()).toBe(
+          (7 * 24 - 5) * 60 * 60 * 1000,
+        );
       },
     );
   });
