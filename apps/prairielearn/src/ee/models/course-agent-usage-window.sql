@@ -1,5 +1,6 @@
 -- BLOCK lock_windows
--- Creates the row on first use, with windows that have already ended, and locks it until the
+-- Creates the row on first use, with windows that have already ended (which stay so if the first
+-- report is a retry of one recorded before this table existed), and locks it until the
 -- transaction ends. RETURNING reads the clock after the lock is taken, so a report that waited for
 -- the lock is dated after any window the other report started.
 INSERT INTO

@@ -643,9 +643,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return;
     }
     if (expected.kind === 'idle') {
-      // Resume is the user returning; the sandbox it is about to send refused messages to stays.
-      if (this.recovering) await this.scheduleDeadline('idle');
-      else await this.backupAndShutdown();
+      await this.backupAndShutdown();
     } else if (expected.kind === 'recovery') {
       const recovered = await this.resume({ explicit: false }).catch((error: unknown) => {
         this.reportError(error);
@@ -743,7 +741,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         model: this.record.config.model,
         usage: this.metering.unreported,
       };
-      this.saveMetering({ ...this.metering, pending: report, unreported: emptyUsage() });
+      // A report without usage only asks for a decision. It is not saved for retry: a retry would
+      // ask after the user stopped, and could start a usage window they have not used.
+      if (!isEmptyUsage(report.usage)) {
+        this.saveMetering({ ...this.metering, pending: report, unreported: emptyUsage() });
+      }
     }
     let response: Response;
     try {
@@ -1466,6 +1468,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     // Automatic recovery leaves the limit for the user to clear.
     if (this.metering.limitedUntil && explicit) {
+      // Resume is the user returning, so the sandbox it sends refused messages to stays idle for a
+      // full period rather than shutting down while PrairieLearn answers.
+      if (this.record.deadline?.kind === 'idle') await this.scheduleDeadline('idle');
       // A limit that still applies is not an error: the decision refreshed its reset time, which
       // the browser shows in place of the old one.
       if (!(await this.clearUsageLimit())) return true;

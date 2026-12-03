@@ -336,12 +336,32 @@ it.each([
     .mockImplementation(async () => decision());
   const { reports } = stubFetch({ usage });
   const state = await runningConversation();
+  expect((await state.request()).status).toBe(200);
   vi.setSystemTime('2026-10-27T03:11:01Z');
   // Codex retries the 503, and the retry resends the pending report unchanged.
   expect((await state.request()).status).toBe(503);
   expect((await state.request()).status).toBe(200);
+  expect(reports()[1].usage).toEqual(reportedUsage);
   expect(reports()[1]).toEqual(reports()[2]);
   expect(metering(state.saved)).toMatchObject({ pending: null, limitedUntil: null });
+  await state.finish();
+});
+
+it('does not save a report that only asked for a decision for retry', async () => {
+  freezeTime();
+  const usage = vi
+    .fn()
+    .mockResolvedValueOnce(decision())
+    .mockImplementationOnce(async () => new Response(null, { status: 503 }))
+    .mockImplementation(async () => decision());
+  const { reports } = stubFetch({ usage });
+  const state = await runningConversation();
+  vi.setSystemTime('2026-10-27T03:11:01Z');
+  expect((await state.request()).status).toBe(503);
+  // Retrying it later could start a usage window the user has not used.
+  expect(metering(state.saved).pending).toBeNull();
+  expect((await state.request()).status).toBe(200);
+  expect(reports()[1].reportId).not.toBe(reports()[2].reportId);
   await state.finish();
 });
 
@@ -476,7 +496,7 @@ it('stops at the usage limit, and Resume clears it once PrairieLearn allows it, 
   expect(vi.mocked(SandboxTurn).mock.calls).toHaveLength(turns + 1);
 });
 
-it('keeps the sandbox for a refused message when its idle time ends while Resume waits', async () => {
+it('restarts the idle time on Resume, so the sandbox stays for the refused message', async () => {
   freezeTime();
   const gate = Promise.withResolvers<Response>();
   const usage = vi
@@ -499,10 +519,10 @@ it('keeps the sandbox for a refused message when its idle time ends while Resume
   await conversation.onChatMessage(undefined, { requestId: 'refused' });
   const turns = vi.mocked(SandboxTurn).mock.calls.length;
 
-  const resumed = conversation.resume();
   const { deadline } = saved.get('conversation') as {
     deadline: Parameters<Conversation['onDeadline']>[0];
   };
+  const resumed = conversation.resume();
   vi.setSystemTime(Date.parse(deadline.at) + 1000);
   await conversation.onDeadline(deadline);
   gate.resolve(decision());

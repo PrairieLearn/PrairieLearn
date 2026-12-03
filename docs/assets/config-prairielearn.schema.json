@@ -1294,11 +1294,13 @@
     },
     "courseAgentSessionLimitDollars": {
       "default": 2,
-      "type": "number"
+      "type": "number",
+      "exclusiveMinimum": 0
     },
     "courseAgentWeeklyLimitDollars": {
       "default": 10,
-      "type": "number"
+      "type": "number",
+      "exclusiveMinimum": 0
     },
     "courseAgentWebSearchCallCostDollars": {
       "default": 0.01,

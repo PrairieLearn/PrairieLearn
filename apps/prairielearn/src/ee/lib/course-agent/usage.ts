@@ -64,8 +64,7 @@ export async function selectCourseAgentUsageLimits(
       window === 'session'
         ? config.courseAgentSessionLimitDollars
         : config.courseAgentWeeklyLimitDollars;
-    // A limit of zero blocks the agent entirely.
-    return { window, used: limit > 0 ? row.cost / limit : 1, resetsAt: row.resets_at };
+    return { window, used: row.cost / limit, resetsAt: row.resets_at };
   });
 }
 

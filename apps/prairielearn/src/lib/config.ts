@@ -663,10 +663,11 @@ export const ConfigSchema = z.object({
   /**
    * The course agent's spending limits in US dollars, applied per user across courses and
    * conversations. The session limit covers five hours and the weekly limit seven days; each
-   * starts with the user's first request after the previous one ended.
+   * starts with the user's first request after the previous one ended. Turn the agent off with
+   * its feature flag rather than a zero limit.
    */
-  courseAgentSessionLimitDollars: z.number().default(2),
-  courseAgentWeeklyLimitDollars: z.number().default(10),
+  courseAgentSessionLimitDollars: z.number().positive().default(2),
+  courseAgentWeeklyLimitDollars: z.number().positive().default(10),
   /** What the course agent is charged for each web search command, in US dollars. */
   courseAgentWebSearchCallCostDollars: z.number().default(0.01),
   /**
