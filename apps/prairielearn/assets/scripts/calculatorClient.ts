@@ -136,6 +136,9 @@ const CALCULATOR_PARSE_OPTIONS = {
   repeatingDecimal: 'vinculum',
 } as const;
 
+// History saved before `0.1(2)` meant multiplication can show a stale output.
+const LEGACY_REPEATING_DECIMAL_PATTERN = /\d\.\d*(?:\(|\\left\()\d+(?:\)|\\right\))/;
+
 const INFINITY_SYMBOLS = new Set(['PositiveInfinity', 'NegativeInfinity', 'ComplexInfinity']);
 
 function containsInfinity(json: MathJsonExpression): boolean {
@@ -279,6 +282,11 @@ export function initCalculator(
     data.history = data.history.filter((item) => addHistoryItem(item));
     setCalculatorData(storageKey, data, storage);
     if (!restrictedMode) restoreCalculatorDefinitions(data.variable);
+    for (const item of Array.from(historyPanel.querySelectorAll<HTMLElement>('.history-item'))) {
+      if (LEGACY_REPEATING_DECIMAL_PATTERN.test(item.dataset.input!)) {
+        reevaluateHistoryItem(item, false);
+      }
+    }
 
     // Set ans to the last history item's result, or \bot if no history
     const items = Array.from(historyPanel.querySelectorAll<HTMLElement>('.history-item'));
@@ -358,6 +366,9 @@ export function initCalculator(
       historyItemEl.querySelector<MathfieldElement>('.history-output .pl-calculator-history-text'),
     );
     outputField.value = result ? `=${result.displayed}` : '';
+    ensureElement(
+      historyItemEl.querySelector<HTMLElement>('.history-output .history-copy-btn'),
+    ).dataset.clipboardText = clipboardOutput(result?.displayed ?? '');
     updateHistoryInsertion(historyItemEl, result?.insertableOutput ?? null);
 
     // Forward propagation: if the next item uses ans, re-evaluate it too
