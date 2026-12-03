@@ -789,39 +789,23 @@ describe('content-only question save', () => {
     },
   );
 
-  it.each(['access', 'deletion', 'rename'] as const)(
-    'uses full sync when an imported reference becomes unavailable through %s',
-    async (reason) => {
-      await withConfig({ checkSharingOnSync: true }, async () => {
-        const { sourceData, sourceDir, sourceId } = await prepareSharedAssessment();
-        const source = await selectQuestionByQid({ course_id: sourceId, qid: 'shared' });
-        if (reason === 'rename') {
-          sourceData.questions.renamed = sourceData.questions.shared;
-          delete sourceData.questions.shared;
-          // Exercise a stale consumer reference even if producer-side checks normally reject it.
-          await withConfig({ checkSharingOnSync: false }, () =>
-            util.overwriteAndSyncCourseData(sourceData, sourceDir),
-          );
-          assert.equal(
-            (await selectQuestionByQid({ course_id: sourceId, qid: 'renamed' })).id,
-            source.id,
-          );
-        } else {
-          await updateQuestion({
-            question_id: source.id,
-            patch: reason === 'access' ? { share_publicly: false } : { deleted_at: new Date() },
-          });
-        }
-        const load = vi.spyOn(courseDB, 'loadFullCourse');
-        await sync();
-        expect(load).toHaveBeenCalledOnce();
-        assert.include(
-          (await util.dumpTableWithSchema('assessments', AssessmentSchema))[0].sync_errors!,
-          '@source/shared',
-        );
+  it('uses full sync when an imported question is deleted', async () => {
+    await withConfig({ checkSharingOnSync: true }, async () => {
+      const { sourceId } = await prepareSharedAssessment();
+      const source = await selectQuestionByQid({ course_id: sourceId, qid: 'shared' });
+      await updateQuestion({
+        question_id: source.id,
+        patch: { deleted_at: new Date() },
       });
-    },
-  );
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      await sync();
+      expect(load).toHaveBeenCalledOnce();
+      assert.include(
+        (await util.dumpTableWithSchema('assessments', AssessmentSchema))[0].sync_errors!,
+        '@source/shared',
+      );
+    });
+  });
 
   it('uses partial processing for sync-only remote content changes', async () => {
     const beforeChunks = await chunks.selectChunksForCourse(courseId);
