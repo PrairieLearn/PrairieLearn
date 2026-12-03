@@ -11,26 +11,8 @@ Set up a new course instance that runs the new term the way the source one ran i
 - Move every date to the same week of instruction, weekday, and time in the new term, using the university's academic calendar for both terms.
 - Keep deadlines off holidays and breaks.
 - Remove access rules and extensions given to individual students in the old term. Don't show their UIDs or names.
-- Before editing dates, send one proposal in the format below, then ask one question with your plan as the recommended answer.
+- Before editing dates, send one proposal: both terms' dates, linking the calendars; a table of the assessments whose dates need a look, with old date, new date, and why; and the decisions that need the instructor.
 - Apply their answer and submit the copy for review.
 - Don't edit the source course instance or any questions.
-
-## Proposal
-
-- Both terms' instruction dates, breaks, and finals, a line each, linking the calendars.
-- Each assessment set's pattern, a line each, such as "Homework: opens Tuesday 08:00, due the next Tuesday 23:59".
-- A table of the assessments that need a look, in date order:
-
-  | Assessment | Was               | Now               | Note                       |
-  | ---------- | ----------------- | ----------------- | -------------------------- |
-  | HW 12      | Tue, Nov 24 23:59 | Tue, Apr 27 23:59 | Fall date was during break |
-
-  Then say how many other assessments moved by their set's pattern.
-
-- The decisions, each with your default, such as removing five per-student overrides.
-
-## Handoff
-
-- **Result:** the new course instance and how many dates moved.
-- **Decisions:** each one applied.
-- **Still to do in PrairieLearn:** what lives outside the course files, such as PrairieTest exams by assessment name, staff, and files too large for review.
+- Finish by listing what's still to set up in PrairieLearn, such as PrairieTest exams and staff.
+- Use the terms PrairieLearn shows instructors, such as course instance, assessment set, and access rule.
