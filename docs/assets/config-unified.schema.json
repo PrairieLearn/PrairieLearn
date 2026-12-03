@@ -1485,8 +1485,12 @@
       "default": 1,
       "type": "number"
     },
-    "courseAgentRateLimitDollars": {
-      "default": 50,
+    "courseAgentSessionLimitDollars": {
+      "default": 2,
+      "type": "number"
+    },
+    "courseAgentWeeklyLimitDollars": {
+      "default": 10,
       "type": "number"
     },
     "courseAgentWebSearchCallCostDollars": {

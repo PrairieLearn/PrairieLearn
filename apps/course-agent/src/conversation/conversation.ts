@@ -81,16 +81,21 @@ export interface MeteringState {
   /** The report being sent. A retry resends it unchanged, so PrairieLearn records it once. */
   pending: UsageReport | null;
   /**
-   * Set when the user reached the hourly usage limit. It gates new inference and turns until
+   * Set when the user reached a usage limit. It gates new inference and turns until
    * Resume clears it after this time; the sandbox lifecycle, including idle expiry, continues.
    */
   limitedUntil: string | null;
 }
 
-// A provider request that ends without final usage, such as a dropped stream or a Stop, is
-// charged its size at about four characters per token plus a generous reply.
+// A provider request that ends without final usage, such as one cut off by Stop or a dropped
+// stream, reports none, and the provider keeps no record to look it up later. It is charged an estimate:
+// its input at the last completed request's tokens per character and cached share, and output
+// for as long as it was generating at that request's speed. Reasoning is not streamed, so the
+// time also covers it, while the output that was streamed sets a floor. OpenAI has not billed
+// such requests when we measured, but charging them keeps Stop from yielding output outside the limits.
 const ESTIMATED_CHARACTERS_PER_TOKEN = 4;
-const ESTIMATED_OUTPUT_TOKENS = 16_000;
+// Generation speed for a cut-off request before any request in this object has measured one.
+const ESTIMATED_OUTPUT_TOKENS_PER_SECOND = 100;
 // Inline images inflate a request's size far beyond its tokens, so the input estimate is capped
 // near the model's context window.
 const MAX_ESTIMATED_INPUT_TOKENS = 400_000;
@@ -115,7 +120,7 @@ type Admission = 'allowed' | 'limited' | 'unavailable' | 'stopped';
 
 // Web request failures end a Codex turn, so a search that is not admitted returns text instead.
 const SEARCH_NOT_ADMITTED: Record<Exclude<Admission, 'allowed'>, string> = {
-  limited: 'Web search is unavailable: the hourly usage limit was reached.',
+  limited: 'Web search is unavailable: a usage limit was reached.',
   unavailable: 'Web search is temporarily unavailable. Try again shortly.',
   stopped: 'Web search is unavailable because this task was stopped.',
 };
@@ -124,6 +129,7 @@ const SEARCH_BUSY = 'Too many requests are running. Wait for them to finish and 
 const Count = z.number().int().nonnegative();
 const ModelEventSchema = z.looseObject({
   type: z.string(),
+  delta: z.unknown().optional(),
   response: z
     .looseObject({
       usage: z
@@ -156,14 +162,58 @@ function requestUsage(event: z.infer<typeof ModelEventSchema>): Usage | null {
   });
 }
 
-function estimateUsage(body: string): Usage {
+/** Measured from this conversation's last completed model requests. */
+interface ModelCalibration {
+  tokensPerCharacter: number;
+  cachedShare: number;
+  outputTokensPerSecond: number | null;
+}
+
+/** What a model request streamed, for estimating it if it is cut off. */
+interface StreamedOutput {
+  characters: number;
+  /** When its first output item, usually reasoning, started. */
+  generatingSince: number | null;
+}
+
+function tallyModelEvent(event: z.infer<typeof ModelEventSchema>, streamed: StreamedOutput) {
+  if (event.type === 'response.output_item.added') streamed.generatingSince ??= Date.now();
+  // Reasoning summaries are written separately from the reasoning and are not output tokens.
+  if (
+    event.type.endsWith('.delta') &&
+    !event.type.includes('reasoning') &&
+    typeof event.delta === 'string'
+  ) {
+    streamed.characters += event.delta.length;
+  }
+}
+
+function estimateUsage(
+  body: string,
+  streamed: StreamedOutput,
+  calibration: ModelCalibration | null,
+): Usage {
+  const inputTokens = Math.min(
+    Math.ceil(
+      body.length * (calibration?.tokensPerCharacter ?? 1 / ESTIMATED_CHARACTERS_PER_TOKEN),
+    ),
+    MAX_ESTIMATED_INPUT_TOKENS,
+  );
+  const visibleTokens = Math.ceil(streamed.characters / ESTIMATED_CHARACTERS_PER_TOKEN);
+  const generatedTokens =
+    streamed.generatingSince === null
+      ? 0
+      : Math.ceil(
+          ((Date.now() - streamed.generatingSince) / 1000) *
+            (calibration?.outputTokensPerSecond ?? ESTIMATED_OUTPUT_TOKENS_PER_SECOND),
+        );
+  const outputTokens = Math.max(visibleTokens, generatedTokens);
   return {
     ...emptyUsage(),
-    inputTokens: Math.min(
-      Math.ceil(body.length / ESTIMATED_CHARACTERS_PER_TOKEN),
-      MAX_ESTIMATED_INPUT_TOKENS,
-    ),
-    outputTokens: ESTIMATED_OUTPUT_TOKENS,
+    inputTokens,
+    cachedInputTokens: Math.floor(inputTokens * (calibration?.cachedShare ?? 0)),
+    outputTokens,
+    reasoningTokens: outputTokens - visibleTokens,
   };
 }
 
@@ -310,6 +360,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * deploys make rare.
    */
   private readonly providerRequests = new Set<AbortController>();
+  /** Estimates a cut-off model request; in memory, so a restarted object starts uncalibrated. */
+  private modelCalibration: ModelCalibration | null = null;
 
   private _record: ConversationRecord | null = null;
   // Process connections and completion promises exist only in this DO instance.
@@ -597,7 +649,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /** Start tracking a provider request, or return null if too many are running. */
-  private startProviderRequest(estimate: Usage) {
+  private startProviderRequest(estimate: () => Usage) {
     if (this.providerRequests.size >= MAX_PROVIDER_REQUESTS) return null;
     const abort = new AbortController();
     this.providerRequests.add(abort);
@@ -605,7 +657,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const finish = (usage: Usage | null) => {
       if (!this.providerRequests.delete(abort)) return;
       if (!usage) logEvent('provider_usage_estimated', { conversationId: this.name });
-      this.recordUsage(usage ?? estimate);
+      this.recordUsage(usage ?? estimate());
     };
     // Nothing reads an aborted request, so its usage will never arrive.
     abort.signal.addEventListener('abort', () => finish(null));
@@ -704,7 +756,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return false;
     }
     // Only Resume clears the limit, so an allowed decision leaves an existing one in place. A
-    // decision answered after its hour ended no longer applies.
+    // decision answered after its reset time no longer applies.
     const { data } = decision;
     this.saveMetering({
       ...this.metering,
@@ -788,6 +840,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private forwardModelResponse(
     response: Response,
     { finish, signal }: { finish: (usage: Usage | null) => void; signal: AbortSignal },
+    { body, streamed }: { body: string; streamed: StreamedOutput },
   ): Response {
     if (!response.ok) {
       // The provider does not bill a request it rejected or failed to serve.
@@ -797,10 +850,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (!response.body) throw new Error('Provider returned no response body');
     // The caller gets the provider's bytes unchanged; a copy is read for the final usage.
     const [forwarded, metered] = response.body.tee();
-    const streamed = response.headers.get('Content-Type')?.includes('text/event-stream');
+    const isStream = response.headers.get('Content-Type')?.includes('text/event-stream');
     void this.keepAliveWhile(async () => {
       try {
-        if (!streamed) {
+        if (!isStream) {
           const event = ModelEventSchema.parse({
             type: 'response.completed',
             response: await new Response(metered).json(),
@@ -815,17 +868,17 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         for (;;) {
           const chunk = await reader.read();
           if (chunk.done) break;
+          if (!chunk.value.success) continue;
+          const event = chunk.value.value;
+          tallyModelEvent(event, streamed);
           if (
-            chunk.value.success &&
-            ['response.completed', 'response.incomplete', 'response.failed'].includes(
-              chunk.value.value.type,
-            )
+            ['response.completed', 'response.incomplete', 'response.failed'].includes(event.type)
           ) {
+            const usage = requestUsage(event);
+            if (usage) this.calibrate(body, usage, streamed);
             // A failed response that reports no usage was not billed.
-            const usage =
-              requestUsage(chunk.value.value) ??
-              (chunk.value.value.type === 'response.failed' ? emptyUsage() : null);
-            if (usage) finish(usage);
+            const charged = usage ?? (event.type === 'response.failed' ? emptyUsage() : null);
+            if (charged) finish(charged);
           }
         }
       } finally {
@@ -841,6 +894,20 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     headers.delete('Content-Length');
     headers.delete('Content-Encoding');
     return new Response(forwarded, { headers, status: response.status });
+  }
+
+  private calibrate(body: string, usage: Usage, streamed: StreamedOutput) {
+    if (usage.inputTokens === 0) return;
+    const seconds =
+      streamed.generatingSince === null ? 0 : (Date.now() - streamed.generatingSince) / 1000;
+    this.modelCalibration = {
+      tokensPerCharacter: usage.inputTokens / body.length,
+      cachedShare: usage.cachedInputTokens / usage.inputTokens,
+      outputTokensPerSecond:
+        seconds > 0 && usage.outputTokens > 0
+          ? usage.outputTokens / seconds
+          : (this.modelCalibration?.outputTokensPerSecond ?? null),
+    };
   }
 
   private interruptForUsageLimit() {
@@ -872,14 +939,19 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return new Response('Forbidden', { status: 403 });
     }
     const admission = await this.admit(executionId);
-    const request = admission === 'allowed' ? this.startProviderRequest(estimateUsage(body)) : null;
+    const streamed: StreamedOutput = { characters: 0, generatingSince: null };
+    const calibration = this.modelCalibration;
+    const request =
+      admission === 'allowed'
+        ? this.startProviderRequest(() => estimateUsage(body, streamed, calibration))
+        : null;
     if (!request) {
       if (admission === 'limited') {
         return Response.json(
           {
             error: {
               code: 'course_agent_usage_limit',
-              message: 'The hourly AI usage limit was reached.',
+              message: 'The AI usage limit was reached.',
             },
           },
           { status: 429 },
@@ -894,7 +966,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     try {
       const response = await this.openai('/v1/responses', body, request.signal);
-      return this.forwardModelResponse(response, request);
+      return this.forwardModelResponse(response, request, { body, streamed });
     } catch (error) {
       // An aborted request was charged its estimate; one that failed to connect was not billed.
       request.finish(emptyUsage());
@@ -917,7 +989,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     const admission = await this.admit(executionId);
     const usage = { ...emptyUsage(), webSearchCalls: operations };
-    const request = admission === 'allowed' ? this.startProviderRequest(usage) : null;
+    const request = admission === 'allowed' ? this.startProviderRequest(() => usage) : null;
     if (!request) {
       return Response.json({
         output: admission === 'allowed' ? SEARCH_BUSY : SEARCH_NOT_ADMITTED[admission],
@@ -1304,7 +1376,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // pay for the rest of its output; it is charged its estimate.
     active.finishing = true;
     for (const abort of this.providerRequests) abort.abort();
-    // Report the turn's remaining usage now, so Stats and the hourly limit include it. This also
+    // Report the turn's remaining usage now, so Stats and the usage limits include it. This also
     // runs when limited: a request can finish after the decision that limited the turn.
     void this.keepAliveWhile(() => this.flushUsage()).catch((error: unknown) =>
       this.reportError(error),
@@ -1339,7 +1411,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /**
-   * Resume repairs a blocked sandbox, clears an expired usage limit, then delivers a waiting review
+   * Resume repairs a blocked sandbox, clears a usage limit that no longer applies, then delivers a waiting review
    * result, even one that waits for Resume. It never repeats an interrupted prompt. Automatic
    * recovery passes explicit: false so it only repairs; a result that does not wait for Resume is
    * still delivered afterwards.
@@ -1377,9 +1449,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // Automatic recovery leaves the limit for the user to clear.
     if (limitedUntil && explicit) {
       // A repaired sandbox counts as resumed even though the limit still applies.
-      if (Date.parse(limitedUntil) > Date.now()) return lifecycle.status === 'blocked';
-      // The next model request asks PrairieLearn again, so a limit that still applies returns.
-      this.saveMetering({ ...this.metering, limitedUntil: null });
+      if (!(await this.clearUsageLimit(limitedUntil))) return lifecycle.status === 'blocked';
       if (this.record.unsentMessageIds?.length) {
         void this.keepAliveWhile(async () => {
           await this.saveMessages((messages) => [...messages]);
@@ -1391,6 +1461,23 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (explicit && review?.result) {
       this.setRecord({ ...this.record, review: { ...review, waitsForResume: false } });
     }
+    return true;
+  }
+
+  /**
+   * Clear a saved usage limit if PrairieLearn no longer applies it. PrairieLearn can lift a limit
+   * before its saved reset time, or answer with a later one when another limit applies. Only if
+   * it cannot be reached does the saved reset time decide.
+   */
+  private async clearUsageLimit(limitedUntil: string) {
+    this.recovering = true;
+    try {
+      const answered = await this.reportUsage();
+      if (answered ? this.allowedAt === null : Date.parse(limitedUntil) > Date.now()) return false;
+    } finally {
+      this.recovering = false;
+    }
+    this.saveMetering({ ...this.metering, limitedUntil: null });
     return true;
   }
 

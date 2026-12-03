@@ -20,7 +20,7 @@ export type ConversationLifecycle =
       status: 'blocked';
       reason: 'startup_failed' | 'runtime_failed' | 'checkpoint_failed' | 'cleanup_failed';
     }
-  // The user reached the hourly usage limit. Resume clears it once retryAt passes; it does not
+  // The user reached a usage limit. Resume clears it once retryAt passes; it does not
   // continue an interrupted task.
   | { status: 'blocked'; reason: 'usage_limit'; retryAt: string };
 
