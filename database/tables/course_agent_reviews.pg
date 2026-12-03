@@ -2,6 +2,7 @@ columns
     agent_review_id: uuid not null
     auto_approved: boolean not null default false
     course_agent_conversation_id: bigint not null
+    course_data_read_at: timestamp with time zone
     created_at: timestamp with time zone not null default now()
     decision: enum_course_agent_review_decision not null
     delivery_expired_at: timestamp with time zone

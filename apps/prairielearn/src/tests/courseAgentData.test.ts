@@ -2,7 +2,10 @@ import { afterAll, assert, beforeAll, describe, it, test } from 'vitest';
 
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
-import { insertCourseAgentConversation } from '../ee/models/course-agent-conversation.js';
+import {
+  insertCourseAgentConversation,
+  selectOptionalCourseAgentConversationByAgentId,
+} from '../ee/models/course-agent-conversation.js';
 import { insertCourseAgentReview } from '../ee/models/course-agent-review.js';
 import { COURSE_DATA_DATASETS, isStudentData } from '../ee/routers/courseAgentData/datasets.js';
 import { isCourseInstanceRole } from '../lib/authz-data-lib.js';
@@ -51,8 +54,9 @@ function post(url: string, headers: Record<string, string>, body: unknown = {}) 
   });
 }
 
+/** Reads rows with a new approval, since each approval allows one student data read. */
 async function getRows(url: string, headers: Record<string, string>, body: unknown) {
-  const res = await post(url, headers, body);
+  const res = await post(url, await approve(headers), body);
   assert.equal(res.status, 200, await res.clone().text());
   assert.equal(res.headers.get('content-type'), 'application/x-ndjson');
   const text = await res.text();
@@ -97,16 +101,19 @@ function serviceHeaders(agentConversationId: string, reviewId?: string) {
   };
 }
 
-/**
- * Headers for the course agent service acting in a new conversation of this user, holding an
- * approved request for access to student data.
- */
+/** Headers for the course agent service acting in a new conversation of this user. */
 async function conversationHeaders(user_id: string) {
   const conversation = await insertConversation(user_id);
-  return serviceHeaders(
-    conversation.agent_conversation_id,
-    await insertDataAccess(conversation.id),
+  return serviceHeaders(conversation.agent_conversation_id);
+}
+
+/** The same headers with a new approved student data read of their conversation. */
+async function approve(headers: Record<string, string>) {
+  const conversation = await selectOptionalCourseAgentConversationByAgentId(
+    headers['X-Course-Agent-Conversation'],
   );
+  assert.isNotNull(conversation);
+  return { ...headers, 'X-Course-Agent-Review': await insertDataAccess(conversation.id) };
 }
 
 async function insertStaff(
@@ -288,7 +295,7 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
       ],
     ] as const;
     for (const [path, body, status, message] of cases) {
-      const res = await post(dataUrl + path, owner, body);
+      const res = await post(dataUrl + path, await approve(owner), body);
       assert.equal(res.status, status, path);
       assert.include((await res.json()).message, message);
     }
@@ -348,36 +355,34 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     assert.include(actions.students_invite.input.required, 'uids');
   });
 
-  test('reads course content without approval, and student data only with a recent approval of this conversation', async function () {
+  test('reads course content without approval, and each approval allows one student data read', async function () {
     const user = await insertStaff('asks-first@example.com', 'Owner', [sp15Id]);
     const conversation = await insertConversation(user.id);
     const other = await insertConversation(user.id);
-    const headers = (reviewId?: string) =>
-      serviceHeaders(conversation.agent_conversation_id, reviewId);
-    const request = { select: ['id'] };
-    const status = async (name: string, reviewId?: string) =>
-      (await post(`${dataUrl}/${name}`, headers(reviewId), request)).status;
+    const read = (name: string, reviewId?: string) =>
+      post(`${dataUrl}/${name}`, serviceHeaders(conversation.agent_conversation_id, reviewId), {
+        select: ['id'],
+      });
 
     for (const [name, dataset] of Object.entries(COURSE_DATA_DATASETS)) {
-      if (!isStudentData(dataset)) assert.equal(await status(name), 200, name);
+      if (!isStudentData(dataset)) assert.equal((await read(name)).status, 200, name);
     }
-    const unapproved = await post(`${dataUrl}/submissions`, headers(), request);
+    const unapproved = await read('submissions');
     assert.equal(unapproved.status, 403);
-    assert.include((await unapproved.json()).message, 'request_data_access');
-    assert.equal(
-      await status('submissions', await insertDataAccess(conversation.id, 'denied')),
-      403,
-    );
-    assert.equal(await status('submissions', await insertDataAccess(other.id)), 403);
+    assert.isTrue((await unapproved.json()).approvalRequired);
+    for (const reviewId of [
+      await insertDataAccess(conversation.id, 'denied'),
+      await insertDataAccess(other.id),
+    ]) {
+      const refused = await read('submissions', reviewId);
+      assert.equal(refused.status, 403);
+      assert.isUndefined((await refused.json()).approvalRequired);
+    }
 
     const approved = await insertDataAccess(conversation.id);
-    for (const name of STUDENT_DATA_DATASETS) {
-      assert.equal(await status(name, approved), 200, name);
-    }
-    await execute(sql.backdate_review, { agent_review_id: approved });
-    const expired = await post(`${dataUrl}/submissions`, headers(approved), request);
-    assert.equal(expired.status, 403);
-    assert.include((await expired.json()).message, 'expired');
+    assert.equal((await read('submissions', approved)).status, 200);
+    assert.equal((await read('submissions', approved)).status, 403);
+    assert.equal((await read('variants', approved)).status, 403);
   });
 
   test('student data comes only from course instances where the user can see it', async function () {
@@ -393,7 +398,7 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
       const sp15Filter = [{ column: 'course_instance_id', op: 'eq', value: sp15Id }];
       assert.isEmpty(await getRows(url, publicOnly, { select, filters: sp15Filter }), name);
 
-      const included = await post(url, publicOnly, { select });
+      const included = await post(url, await approve(publicOnly), { select });
       assert.equal(
         included.headers.get('X-Course-Agent-Course-Instances'),
         encodeURIComponent('public: Public'),

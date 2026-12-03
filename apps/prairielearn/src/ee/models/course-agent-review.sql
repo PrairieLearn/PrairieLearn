@@ -42,6 +42,19 @@ WHERE
 RETURNING
   *;
 
+-- BLOCK update_course_agent_review_course_data_read
+UPDATE course_agent_reviews
+SET
+  course_data_read_at = now()
+WHERE
+  course_agent_conversation_id = $course_agent_conversation_id
+  AND agent_review_id = $agent_review_id
+  AND kind = 'data_access'
+  AND decision = 'approved'
+  AND course_data_read_at IS NULL
+RETURNING
+  *;
+
 -- BLOCK update_course_agent_review_delivered
 UPDATE course_agent_reviews
 SET

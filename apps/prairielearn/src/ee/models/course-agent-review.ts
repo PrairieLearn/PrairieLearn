@@ -81,6 +81,24 @@ export async function updateCourseAgentReviewResult({
   );
 }
 
+/**
+ * Uses up an approved student data read. Returns null unless the review is an approved data
+ * access review of this conversation that has not been used yet.
+ */
+export async function updateCourseAgentReviewCourseDataRead({
+  course_agent_conversation_id,
+  agent_review_id,
+}: {
+  course_agent_conversation_id: string;
+  agent_review_id: string;
+}) {
+  return await queryOptionalRow(
+    sql.update_course_agent_review_course_data_read,
+    { course_agent_conversation_id, agent_review_id },
+    CourseAgentReviewSchema,
+  );
+}
+
 export async function updateCourseAgentReviewDelivered(id: string) {
   await execute(sql.update_course_agent_review_delivered, { id });
 }

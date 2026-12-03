@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 import { Fragment, type ReactNode, useEffect, useId, useState } from 'react';
+import { z } from 'zod';
 
 import type { Clip, ToolCall } from '@prairielearn/course-agent-types';
 
@@ -28,6 +29,8 @@ const VERBS = {
   create: ['Creating', 'Created'],
   delete: ['Deleting', 'Deleted'],
   move: ['Moving', 'Moved'],
+  view: ['Viewing', 'Viewed'],
+  wait: ['Waiting', 'Waited'],
   call: ['Calling', 'Called'],
   check: ['Checking', 'Checked'],
   'look up': ['Looking up', 'Looked up'],
@@ -90,6 +93,8 @@ interface Action {
    * where actions with the same `id` count once; or the same words whatever the count.
    */
   tally: { noun: string; id?: string } | { words: string };
+  /** Whether the line says all a tool call's arguments do, so its details need not repeat them. */
+  showsArguments?: boolean;
 }
 
 /** The narrow chat panel would truncate a full path before its file name. */
@@ -180,6 +185,30 @@ function classify(call: ToolCall): Action[] {
       ];
     case 'tool':
       if (call.server === 'web') return [webAction(call)];
+      if (call.server === null && call.tool === 'sleep') {
+        // Its arguments are the duration in milliseconds, which older history left out.
+        const ms = Number(call.arguments.text);
+        const words = 'a while';
+        return [
+          {
+            verb: 'wait',
+            subject: [call.arguments.text && ms >= 0 ? duration(ms) : words],
+            tally: { words },
+            showsArguments: true,
+          },
+        ];
+      }
+      if (call.server === null && call.tool === 'imageView' && call.arguments.text) {
+        const path = call.arguments.text;
+        return [
+          {
+            verb: 'view',
+            subject: [shortPath(path)],
+            tally: { noun: 'image', id: path },
+            showsArguments: true,
+          },
+        ];
+      }
       if (isCourseData(call)) {
         const words = 'course data';
         return [{ verb: 'look up', subject: [words], tally: { words } }];
@@ -193,32 +222,77 @@ function classify(call: ToolCall): Action[] {
 }
 
 /**
- * Codex's web tool, read from its arguments: the page's address, if any, and then Codex's summary.
- * A search's summary is its query, and a find in a page's is "'pattern' in address". Opening a
- * search result by reference, and a call still starting, have neither.
+ * Codex's web tool, read from its arguments: the page's address, if any, and then the search query
+ * or the pattern found in the page. Opening a search result by reference, and a call still
+ * starting, have neither.
  */
 function webAction(call: Extract<ToolCall, { kind: 'tool' }>): Action {
-  const [first = '', second = ''] = call.arguments.text.split('\n');
-  const url = /^https?:\/\//.test(first) ? first : null;
-  if (call.tool === 'search' && first) {
+  const { url, query } = webArguments(call.tool, call.arguments.text);
+  if (call.tool === 'search' && query) {
     return {
       verb: 'search',
-      subject: ['the web for ', { code: first }],
+      subject: ['the web for ', { code: query, title: query }],
       tally: { words: 'the web' },
+      showsArguments: true,
     };
   }
   if (call.tool === 'openPage' && url) {
-    return { verb: 'read', subject: [webPage(url)], tally: { noun: 'web page', id: url } };
+    return {
+      verb: 'read',
+      subject: [webPage(url)],
+      tally: { noun: 'web page', id: url },
+      showsArguments: true,
+    };
   }
-  if (call.tool === 'findInPage' && url) {
-    const pattern = /^'(.*)' in /.exec(second)?.[1];
+  if (call.tool === 'findInPage' && (url || query)) {
     return {
       verb: 'search',
-      subject: [webPage(url), ...(pattern ? [' for ', { code: pattern }] : [])],
-      tally: { noun: 'web page', id: url },
+      subject: [
+        url ? webPage(url) : 'a page',
+        ...(query ? [' for ', { code: query, title: query }] : []),
+      ],
+      tally: url ? { noun: 'web page', id: url } : { words: 'the web' },
+      showsArguments: true,
     };
   }
   return { verb: 'browse', subject: ['the web'], tally: { words: 'the web' } };
+}
+
+const WebArgumentsSchema = z.object({ url: z.string().optional(), query: z.string().optional() });
+
+/**
+ * A web call's page address and its search query or the pattern it found in the page. Older history
+ * has plain text instead: a search's query, or a page's address on a line of its own, then Codex's
+ * summary, which repeats the address or reads "'pattern' in address".
+ */
+function webArguments(tool: string, text: string): { url?: string; query?: string } {
+  try {
+    const parsed = WebArgumentsSchema.safeParse(JSON.parse(text));
+    if (parsed.success) return parsed.data;
+  } catch {
+    // Older history is not JSON.
+  }
+  if (tool === 'search') return { query: text };
+  const [first = '', ...rest] = text.split('\n');
+  const url = /^https?:\/\//.test(first) ? first : undefined;
+  const summary = url ? rest.join('\n') : text;
+  if (summary === url) return { url };
+  const pattern = tool === 'findInPage' ? /^'(.*)'(?: in .*)?$/s.exec(summary)?.[1] : undefined;
+  return { url, query: pattern ?? summary };
+}
+
+/**
+ * Whether a tool call's arguments add to its line: it doesn't say them all, or history kept only
+ * part of them.
+ */
+const argumentsAddDetail = (call: Extract<ToolCall, { kind: 'tool' }>) =>
+  call.arguments.omitted > 0 ||
+  (call.arguments.text !== '' && !classify(call).every((action) => action.showsArguments));
+
+function duration(ms: number) {
+  const [value, unit] = ms < 60_000 ? [ms / 1000, 'second'] : [ms / 60_000, 'minute'];
+  const rounded = Math.round(value * 10) / 10;
+  return `${rounded} ${unit}${rounded === 1 ? '' : 's'}`;
 }
 
 /** One clause of a line, such as "read 3 files". */
@@ -349,37 +423,49 @@ function Fold({
   meta?: string;
   /** Said after the label, such as "1 failed" or "stopped". */
   notes?: { text: string; danger?: boolean }[];
-  children: ReactNode;
+  /** What the line opens to show; a line without any does not open. */
+  children?: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
+  const line = (
+    <>
+      <span
+        className={clsx(
+          'text-truncate',
+          inProgress && 'course-agent-shimmer',
+          failed && 'text-danger',
+        )}
+      >
+        {label}
+      </span>
+      {/* The spaces separate words in the button's accessible name; flex layout drops them. */}
+      {meta && <span className="flex-shrink-0"> {meta}</span>}
+      {inProgress && <span className="visually-hidden"> (in progress)</span>}
+      {notes.map((note) => (
+        <span key={note.text} className={clsx('flex-shrink-0', note.danger && 'text-danger')}>
+          {' '}
+          · {note.text}
+        </span>
+      ))}
+    </>
+  );
+  const className = 'd-flex align-items-center gap-1 mw-100 text-start text-body-secondary';
+  // Matches the button's font size, so lines that open and lines that don't read alike.
+  if (children === undefined) return <div className={clsx('small', className)}>{line}</div>;
   return (
     <>
       <button
         type="button"
-        className="course-agent-fold btn btn-link p-0 border-0 d-flex align-items-center gap-1 mw-100 text-start text-decoration-none text-body-secondary"
+        className={clsx(
+          'course-agent-fold btn btn-link p-0 border-0 text-decoration-none',
+          className,
+        )}
         aria-expanded={expanded}
         aria-controls={expanded ? detailsId : undefined}
         onClick={() => setExpanded(!expanded)}
       >
-        <span
-          className={clsx(
-            'text-truncate',
-            inProgress && 'course-agent-shimmer',
-            failed && 'text-danger',
-          )}
-        >
-          {label}
-        </span>
-        {/* The spaces separate words in the button's accessible name; flex layout drops them. */}
-        {meta && <span className="flex-shrink-0"> {meta}</span>}
-        {inProgress && <span className="visually-hidden"> (in progress)</span>}
-        {notes.map((note) => (
-          <span key={note.text} className={clsx('flex-shrink-0', note.danger && 'text-danger')}>
-            {' '}
-            · {note.text}
-          </span>
-        ))}
+        {line}
         <i
           className={clsx(
             'bi small flex-shrink-0',
@@ -411,23 +497,22 @@ function failureNote(call: ToolCall) {
   return call.kind === 'tool' && call.error ? null : 'This step failed.';
 }
 
-function StepDetails({ call }: { call: ToolCall }) {
+/** What a step's line opens to show, or nothing when that would only repeat the line. */
+function stepDetails(call: ToolCall) {
   const failure = failureNote(call);
+  const details = toolCallDetails(call);
+  if (!failure && !details) return undefined;
   return (
     <div className="d-flex flex-column gap-1 my-1">
       {failure && <div className="small text-danger">{failure}</div>}
-      <ToolCallDetails call={call} />
+      {details}
     </div>
   );
 }
 
 /** One call in the list of steps, which opens to show its command, output, or changes. */
 function Step({ call, live, ongoing }: { call: ToolCall; live: boolean; ongoing: boolean }) {
-  return (
-    <Fold {...stepLine(call, live, ongoing)}>
-      <StepDetails call={call} />
-    </Fold>
-  );
+  return <Fold {...stepLine(call, live, ongoing)}>{stepDetails(call)}</Fold>;
 }
 
 /**
@@ -482,9 +567,7 @@ export function ToolCalls({
   if (calls.length === 1) {
     return (
       <div>
-        <Fold {...stepLine(calls[0], live, ongoing)}>
-          <StepDetails call={calls[0]} />
-        </Fold>
+        <Fold {...stepLine(calls[0], live, ongoing)}>{stepDetails(calls[0])}</Fold>
       </div>
     );
   }
@@ -526,7 +609,7 @@ export function ToolCalls({
   );
 }
 
-function ToolCallDetails({ call }: { call: ToolCall }) {
+function toolCallDetails(call: ToolCall) {
   switch (call.kind) {
     case 'command':
       return (
@@ -569,12 +652,19 @@ function ToolCallDetails({ call }: { call: ToolCall }) {
           )}
         </>
       );
-    case 'tool':
+    case 'tool': {
+      const args = argumentsAddDetail(call);
+      if (!args && !call.output && !call.error) return null;
       return (
         <>
-          <Output label="Arguments" clip={call.arguments}>
-            {call.arguments.text || <span className="text-body-secondary">(no arguments)</span>}
-          </Output>
+          {args &&
+            (call.arguments.text ? (
+              <Output label="Arguments" clip={call.arguments}>
+                {call.arguments.text}
+              </Output>
+            ) : (
+              <ClipNote clip={call.arguments} />
+            ))}
           {call.output && (
             <Output label="Result" clip={call.output}>
               {call.output.text}
@@ -583,6 +673,7 @@ function ToolCallDetails({ call }: { call: ToolCall }) {
           {call.error && <div className="small text-danger">{call.error}</div>}
         </>
       );
+    }
     case 'compaction':
       return (
         <div className="small text-body-secondary">

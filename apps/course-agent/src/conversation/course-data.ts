@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { COURSE_DATA_MAX_IN_VALUES } from '@prairielearn/course-agent-types';
+import { COURSE_DATA_MAX_IN_VALUES, CourseDataErrorSchema } from '@prairielearn/course-agent-types';
 
 import { logEvent } from '../monitoring.js';
 import type { CourseDataRequest, ToolReply } from '../sandbox/codex.js';
@@ -136,8 +136,9 @@ export async function listCourseDatasets(context: PrairieLearnContext): Promise<
 
 /**
  * Serves `get_course_data` from `POST /pl/course/:course_id/course_agent/data/:dataset`: streams
- * the rows into a file in the sandbox and describes the file. `reviewId` names the turn's approved
- * request for access to student data; PrairieLearn refuses to read student data without one.
+ * the rows into a file in the sandbox and describes the file. `reviewId` names the approved review
+ * of this one read; PrairieLearn reads student data only with one, and marks a refusal for lack
+ * of one with `approvalRequired`.
  */
 export async function getCourseData({
   sandbox,
@@ -148,7 +149,7 @@ export async function getCourseData({
   sandbox: DurableObjectStub<CourseSandbox>;
   request: CourseDataRequest;
   reviewId: string | null;
-}): Promise<ToolReply> {
+}): Promise<ToolReply & { approvalRequired?: true }> {
   if (!context.courseId) return UNAVAILABLE;
   const { dataset, ...query } = request;
   const started = Date.now();
@@ -169,7 +170,12 @@ export async function getCourseData({
     },
   );
   if (!response.ok) {
-    return { success: false, text: `${response.status}: ${await errorMessage(response)}` };
+    const error = CourseDataErrorSchema.safeParse(await response.json().catch(() => null)).data;
+    return {
+      success: false,
+      text: `${response.status}: ${error?.message ?? response.statusText}`,
+      ...(error?.approvalRequired ? { approvalRequired: true } : {}),
+    };
   }
 
   const capped = capRows(MAX_BYTES);

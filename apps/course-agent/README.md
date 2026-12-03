@@ -65,7 +65,9 @@ The sandbox image (`container/Dockerfile`) is Debian slim with Codex's app serve
 
 PrairieLearn sends the course's timezone with the course context. New threads get rules for stating times in it, and before starting each runner the sandbox sets its system timezone (`/etc/localtime` and `/etc/timezone`) to it, or to UTC when the zone is missing or unknown. Codex tells the model the date and zone from that clock, including in threads that started before the zone was known or before it changed, and commands such as `date` print course-local times. A changed zone reaches the clock when the next runner starts.
 
-`SANDBOX_INSTANCE_TYPE` selects the Cloudflare instance type for each environment. It defaults to `standard-2` because cloning large courses is CPU-bound.
+A new sandbox keeps its workspace (`/workspace/session`) on ext4 in a sparse image file, because checking out a large course to the container's btrfs disk takes about twice as long. If the image cannot be made, the workspace is on the disk directly and an error is reported.
+
+`SANDBOX_INSTANCE_TYPE` selects the Cloudflare instance type for each environment: a named type, or a custom size as JSON. It is 4 vCPUs with `standard-2`'s memory and disk, because checking out large courses is CPU-bound and Cloudflare bills CPU only while it is in use.
 
 To upgrade Codex, update the release version and the asset's SHA-256 digest (shown on the GitHub release) in the Dockerfile. Then update the feature flags in `container/codex-config.toml` to match the new release.
 
@@ -93,7 +95,7 @@ The agent can search the web and read pages through Codex's `web.run` tool, for 
 
 The agent reads course data with two tools. `list_course_datasets` lists the datasets and their columns, and `get_course_data` downloads the selected columns of one dataset's rows, optionally filtered, sorted, and limited, as a JSONL file in `/workspace/session/course-data/`. The Worker streams rows into the file and stops at 25 MB, at a row boundary, telling the agent the file is incomplete. Some columns, such as submitted answers, can be large; uploaded files are left out. The agent analyzes the files with Python scripts saved in the same directory. Downloads and scripts are kept in checkpoints, so they survive the sandbox's idle shutdown; checkpoints therefore contain student data.
 
-Course content, such as assessments and questions, is read without asking. Before reading student data, such as attempts and submissions, the agent calls `request_data_access`. Unless the conversation is set to auto-approve, the chat shows a card asking the instructor for access to student data. An approval lets the agent read it with ordinary `get_course_data` calls until its turn ends, for at most an hour; PrairieLearn refuses a student data read without one. See [Data access](CONTRACT.md#data-access).
+Course content, such as assessments and questions, is read without asking. Each read of student data, such as attempts and submissions, needs approval: unless the conversation is set to always approve, the chat shows a card asking the instructor, and the read runs once they approve it. PrairieLearn serves each approval's read only once. See [Data access](CONTRACT.md#data-access).
 
 For changes outside the course files, such as inviting students, the agent lists PrairieLearn's actions with `list_course_actions` and asks for one with `request_course_action`. PrairieLearn runs it, as the instructor, only once the request is approved. See [Actions](CONTRACT.md#actions).
 
