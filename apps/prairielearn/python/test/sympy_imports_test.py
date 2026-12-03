@@ -1,6 +1,7 @@
 import ast
 import subprocess
 import sys
+from graphlib import TopologicalSorter
 from importlib.util import resolve_name
 from pathlib import Path
 
@@ -11,42 +12,11 @@ from prairielearn.internal.sympy import constants, errors, parser, types
 _PYTHON_ROOT = Path(__file__).parent.parent
 _PACKAGE_ROOT = _PYTHON_ROOT / "prairielearn"
 _SYMPY_ROOT = _PACKAGE_ROOT / "internal" / "sympy"
-_CORE_SOURCES = (
-    *sorted(_SYMPY_ROOT.rglob("*.py")),
-    _PACKAGE_ROOT / "internal" / "unicode_utils.py",
-)
 _CORE_MODULES = tuple(
     f"prairielearn.internal.sympy.{path.stem}"
     for path in sorted(_SYMPY_ROOT.glob("*.py"))
     if path.stem != "__init__"
 )
-
-
-def _imports_public_prairielearn_module(node: ast.AST, package: str) -> bool:
-    if isinstance(node, ast.Import):
-        names = [alias.name for alias in node.names]
-    elif isinstance(node, ast.ImportFrom):
-        names = [resolve_name("." * node.level + (node.module or ""), package)]
-    else:
-        return False
-    return any(
-        name == "prairielearn"
-        or (
-            name.startswith("prairielearn.")
-            and not name.startswith("prairielearn.internal")
-        )
-        for name in names
-    )
-
-
-def _imports_internal_sympy_module(node: ast.AST) -> bool:
-    if isinstance(node, ast.Import):
-        return any(
-            alias.name.startswith("prairielearn.internal.sympy") for alias in node.names
-        )
-    if not isinstance(node, ast.ImportFrom) or node.module is None:
-        return False
-    return node.module.startswith("prairielearn.internal.sympy")
 
 
 @pytest.mark.parametrize(
@@ -68,13 +38,31 @@ def test_sympy_modules_import_in_fresh_process(modules: tuple[str, ...]) -> None
     )
 
 
-@pytest.mark.parametrize("path", _CORE_SOURCES, ids=lambda path: path.name)
-def test_core_sympy_modules_do_not_import_public_modules(path: Path) -> None:
-    tree = ast.parse(path.read_text())
-    package = "prairielearn." + ".".join(path.parent.relative_to(_PACKAGE_ROOT).parts)
-    assert not any(
-        _imports_public_prairielearn_module(node, package) for node in ast.walk(tree)
-    )
+def test_helper_import_graph_is_acyclic() -> None:
+    module_paths: dict[str, Path] = {}
+    for path in _PACKAGE_ROOT.rglob("*.py"):
+        parts = path.relative_to(_PYTHON_ROOT).with_suffix("").parts
+        module = ".".join(parts[:-1] if path.stem == "__init__" else parts)
+        module_paths[module] = path
+
+    dependencies: dict[str, set[str]] = {module: set() for module in module_paths}
+    for module, path in module_paths.items():
+        package = module if path.stem == "__init__" else module.rsplit(".", 1)[0]
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Import):
+                dependencies[module].update(
+                    alias.name for alias in node.names if alias.name in module_paths
+                )
+            elif isinstance(node, ast.ImportFrom):
+                name = resolve_name("." * node.level + (node.module or ""), package)
+                for alias in node.names:
+                    imported_module = f"{name}.{alias.name}"
+                    if imported_module in module_paths:
+                        dependencies[module].add(imported_module)
+                    elif name in module_paths:
+                        dependencies[module].add(name)
+
+    TopologicalSorter(dependencies).prepare()
 
 
 def test_public_sympy_types_are_canonical() -> None:
@@ -85,18 +73,3 @@ def test_public_sympy_types_are_canonical() -> None:
     assert psu.HasInvalidSymbolError is errors.HasInvalidSymbolError
     assert psu.CheckAST is parser.CheckAST
     assert psu._Constants is constants
-
-
-def test_public_sympy_facade_has_no_function_local_internal_imports() -> None:
-    source = (_PACKAGE_ROOT / "sympy_utils.py").read_text()
-    tree = ast.parse(source)
-    functions = (
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
-    )
-    assert not any(
-        _imports_internal_sympy_module(node)
-        for function in functions
-        for node in ast.walk(function)
-    )

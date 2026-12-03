@@ -30,10 +30,9 @@ from .errors import (
     HasSetNotationError,
     _format_comma_separated,
     find_symbol_offset,
-    parse_failure_from_exception,
 )
 from .names import _split_mangled_binop, build_locals_for_eval
-from .source import MappedText, _normalize_unicode_source, _validate_and_rewrite_source
+from .source import _MappedText, _normalize_unicode_source, _validate_and_rewrite_source
 from .types import (
     AssumptionsDictT,
     ASTSympyType,
@@ -41,8 +40,6 @@ from .types import (
     LocalsForEval,
     SympyFunctionMapT,
     SympyMapT,
-    SympyParseResult,
-    SympyParseSuccess,
 )
 
 # Safe evaluation of user input to convert from string to sympy expression.
@@ -377,7 +374,7 @@ class CheckAST(ast.NodeVisitor):
                 return None
 
 
-def check_ast(
+def _ast_check_str(
     expr: str,
     locals_for_eval: LocalsForEval,
     *,
@@ -624,24 +621,50 @@ def _is_disallowed_complex(item: sympy.Basic) -> bool:
         return False
 
 
-def evaluate(
-    source: MappedText,
+def _evaluate_with_source(
+    expr: str,
     locals_for_eval: LocalsForEval,
     *,
-    normalized: bool = False,
     allow_complex: bool = False,
     allow_sets: bool = False,
     simplify_expression: bool = True,
     allow_extra_symbols: bool = False,
     resolved_name_overrides: Mapping[str, Any] | None = None,
 ) -> tuple[sympy.Expr, str | CodeType]:
-    """Evaluate mapped source, skipping source rewriting when already normalized."""
-    if not normalized:
-        source = _validate_and_rewrite_source(
-            _normalize_unicode_source(source, allow_sets=allow_sets),
-            allow_complex=allow_complex,
-            allow_sets=allow_sets,
-        )
+    """Evaluate a SymPy expression string with a given set of locals.
+
+    Returns:
+        A tuple of the SymPy expression and the code that was used to generate it.
+
+    """
+    source = _validate_and_rewrite_source(
+        _normalize_unicode_source(
+            _MappedText.from_raw_text(expr), allow_sets=allow_sets
+        ),
+        allow_complex=allow_complex,
+        allow_sets=allow_sets,
+    )
+    return _evaluate_normalized_source(
+        source,
+        locals_for_eval,
+        allow_complex=allow_complex,
+        allow_sets=allow_sets,
+        simplify_expression=simplify_expression,
+        allow_extra_symbols=allow_extra_symbols,
+        resolved_name_overrides=resolved_name_overrides,
+    )
+
+
+def _evaluate_normalized_source(
+    source: _MappedText,
+    locals_for_eval: LocalsForEval,
+    *,
+    allow_complex: bool,
+    allow_sets: bool,
+    simplify_expression: bool,
+    allow_extra_symbols: bool,
+    resolved_name_overrides: Mapping[str, Any] | None = None,
+) -> tuple[sympy.Expr, str | CodeType]:
     normalized_expr = source.text()
 
     local_dict: DICT = {
@@ -710,7 +733,7 @@ def evaluate(
     if resolved_name_overrides is not None:
         resolved_names.update(resolved_name_overrides)
     try:
-        expression_ast, set_operations = check_ast(
+        expression_ast, set_operations = _ast_check_str(
             code,
             parsed_locals_to_eval,
             allow_sets=allow_sets,
@@ -789,11 +812,11 @@ def evaluate(
     return res, evaluation_code
 
 
-def convert_text_to_sympy_with_source(
-    source: MappedText,
+def convert_source_to_sympy_with_source(
+    source: _MappedText | None,
+    expr: str,
     variables: Iterable[str] | None = None,
     *,
-    normalized: bool = False,
     allow_hidden: bool = False,
     allow_complex: bool = False,
     allow_sets: bool = False,
@@ -805,7 +828,7 @@ def convert_text_to_sympy_with_source(
     resolved_name_overrides: Mapping[str, Any] | None = None,
     locals_for_eval: LocalsForEval | None = None,
 ) -> tuple[sympy.Expr, str | CodeType]:
-    """Convert mapped source to a SymPy expression and its evaluation code."""
+    """Convert a raw or normalized source to a SymPy expression and its code."""
     if locals_for_eval is None:
         locals_for_eval = build_locals_for_eval(
             variables,
@@ -817,10 +840,19 @@ def convert_text_to_sympy_with_source(
             assumptions=assumptions,
         )
 
-    return evaluate(
+    if source is None:
+        return _evaluate_with_source(
+            expr,
+            locals_for_eval,
+            allow_complex=allow_complex,
+            allow_sets=allow_sets,
+            simplify_expression=simplify_expression,
+            allow_extra_symbols=allow_extra_symbols,
+            resolved_name_overrides=resolved_name_overrides,
+        )
+    return _evaluate_normalized_source(
         source,
         locals_for_eval,
-        normalized=normalized,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
         simplify_expression=simplify_expression,
@@ -829,49 +861,13 @@ def convert_text_to_sympy_with_source(
     )
 
 
-def try_parse_text_as_sympy(
-    source: MappedText,
-    variables: Iterable[str] | None = None,
-    *,
-    normalized: bool = False,
-    allow_hidden: bool = False,
-    allow_complex: bool = False,
-    allow_sets: bool = False,
-    allow_trig_functions: bool = True,
-    custom_functions: Iterable[str] | None = None,
-    simplify_expression: bool = True,
-    assumptions: AssumptionsDictT | None = None,
-    locals_for_eval: LocalsForEval | None = None,
-) -> SympyParseResult:
-    """Parse mapped source, formatting failures against the original raw input."""
-    try:
-        parsed, _ = convert_text_to_sympy_with_source(
-            source,
-            variables,
-            normalized=normalized,
-            allow_hidden=allow_hidden,
-            allow_complex=allow_complex,
-            allow_sets=allow_sets,
-            allow_trig_functions=allow_trig_functions,
-            custom_functions=custom_functions,
-            simplify_expression=simplify_expression,
-            assumptions=assumptions,
-            locals_for_eval=locals_for_eval,
-        )
-    except Exception as exc:
-        return parse_failure_from_exception(
-            source.raw_text, exc, allow_complex=allow_complex
-        )
-    return SympyParseSuccess(parsed)
-
-
 _EVALUATION_TYPE_ERROR_PATTERN = re.compile(
     r"(unsupported operand type\(s\)|wrong number of arguments) for (?P<operator>[^:]+):"
 )
 
 
 def _resolve_evaluation_type_error_offset(
-    source: MappedText, exc: TypeError
+    source: _MappedText, exc: TypeError
 ) -> int | None:
     match = _EVALUATION_TYPE_ERROR_PATTERN.search(str(exc))
     if match is None:
@@ -887,12 +883,12 @@ def _resolve_evaluation_type_error_offset(
     return raw_offsets.pop() if len(raw_offsets) == 1 else -1
 
 
-def _resolve_error_offset(source: MappedText, *names: str) -> int:
+def _resolve_error_offset(source: _MappedText, *names: str) -> int:
     raw_offsets = _find_error_offsets(source, *names)
     return raw_offsets.pop() if len(raw_offsets) == 1 else -1
 
 
-def _find_error_offsets(source: MappedText, *names: str) -> set[int]:
+def _find_error_offsets(source: _MappedText, *names: str) -> set[int]:
     candidates = set(names)
     aliases = tuple(
         alias
@@ -913,7 +909,7 @@ def _find_error_offsets(source: MappedText, *names: str) -> set[int]:
     return raw_offsets
 
 
-def _resolve_invalid_symbol_offset(source: MappedText, symbol: str) -> int | None:
+def _resolve_invalid_symbol_offset(source: _MappedText, symbol: str) -> int | None:
     raw_offsets = _find_error_offsets(source, symbol)
     if raw_offsets:
         return max(raw_offsets)
@@ -921,7 +917,7 @@ def _resolve_invalid_symbol_offset(source: MappedText, symbol: str) -> int | Non
     return source.chars[offset].raw_offset if offset != -1 else None
 
 
-def _resolve_ast_error_offset(source: MappedText, code: str, offset: int) -> int:
+def _resolve_ast_error_offset(source: _MappedText, code: str, offset: int) -> int:
     # AST columns count UTF-8 bytes within a row. Only unchanged tokens in
     # single-line ASCII code have an unambiguous correspondence to the source.
     if "\n" in code or "\r" in code or not code.isascii():

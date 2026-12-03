@@ -58,7 +58,7 @@ def _normalize_symbolic_input(
     *,
     formula_editor: bool = False,
     allow_sets: bool = False,
-) -> symbolic_source.MappedText:
+) -> symbolic_source._MappedText:
     return symbolic_source._normalize_symbolic_input(
         text,
         ["alpha", "x", "y", "j"],
@@ -72,7 +72,7 @@ def _normalize_symbolic_input(
 
 
 def _format_absolute_values(submission: str, *, allow_sets: bool = False) -> str:
-    source = symbolic_source.MappedText.from_raw_text(submission)
+    source = symbolic_source._MappedText.from_raw_text(submission)
     return symbolic_source._convert_absolute_values_source(
         source, allow_sets=allow_sets
     ).text()
@@ -87,7 +87,7 @@ def _format_formula_editor_submission(
     allow_sets: bool = False,
 ) -> str:
     source = symbolic_source._normalize_unicode_source(
-        symbolic_source.MappedText.from_raw_text(submission), formula_editor=True
+        symbolic_source._MappedText.from_raw_text(submission), formula_editor=True
     )
     return symbolic_source._format_formula_editor_source(
         source,
@@ -278,7 +278,7 @@ def test_format_formula_editor_submission_with_set_names(
 )
 def test_restore_plus_minus(submission: str, latex: str, expected: str | None) -> None:
     source = symbolic_source._restore_plus_minus_source(
-        symbolic_source.MappedText.from_raw_text(submission), latex
+        symbolic_source._MappedText.from_raw_text(submission), latex
     )
     assert (None if source is None else source.text()) == expected
 
@@ -384,7 +384,7 @@ def test_symbolic_input_normalization_preserves_source_offsets(
 def test_mapped_text_tokenize_supplies_offsets(
     text: str, expected_tokens: list[tuple[int, str]]
 ) -> None:
-    source = symbolic_source.MappedText.from_raw_text(text)
+    source = symbolic_source._MappedText.from_raw_text(text)
     assert [
         (offset, token.string)
         for offset, token in source.tokenize()

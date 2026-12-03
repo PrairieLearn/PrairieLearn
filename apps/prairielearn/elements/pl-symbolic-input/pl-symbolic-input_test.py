@@ -600,6 +600,7 @@ def test_interval_correct_answer_renders(
         (('blank-value="2^3"',), None),
         (('allow-blank="true"',), sympy.Integer(0)),
         (('allow-blank="true"', 'blank-value=""'), ""),
+        (('allow-blank="true"', 'blank-value="2^3"'), sympy.Integer(8)),
     ],
 )
 def test_blank_submission_respects_element_attributes(

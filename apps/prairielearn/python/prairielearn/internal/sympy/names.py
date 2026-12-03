@@ -268,49 +268,6 @@ def _validate_and_normalize_names(
     )
 
 
-def validate_names_for_conflicts(
-    element_name: str,
-    variables: list[str],
-    custom_functions: list[str],
-    *,
-    allow_complex: bool = False,
-    allow_hidden_variables: bool = True,
-    allow_trig_functions: bool = True,
-    allow_sets: bool = False,
-) -> None:
-    """Validate that user-specified names don't conflict with built-in constants or functions.
-
-    Parameters:
-        element_name: Name of the element (for error messages).
-        variables: User-specified variable names.
-        custom_functions: User-specified custom function names.
-        allow_complex: Whether complex constants (i, j) are available.
-        allow_hidden_variables: Whether sympy's long-form names for constants are available.
-        allow_sets: Whether set operations are available.
-        allow_trig_functions: Whether trig functions are available.
-
-    Raises:
-        ValueError: If any names conflict with built-ins.
-    """
-    result = _validate_and_normalize_names(
-        variables,
-        custom_functions,
-        allow_complex=allow_complex,
-        allow_hidden=allow_hidden_variables,
-        allow_sets=allow_sets,
-        allow_trig_functions=allow_trig_functions,
-    )
-
-    if isinstance(result, _NameValidationSuccess):
-        return
-
-    conflicts = result.variable_conflicts + result.custom_function_conflicts
-    raise ValueError(
-        f'Element "{element_name}" specifies names that conflict with built-ins: '
-        f"{', '.join(conflicts)}. These are automatically available and should not be listed."
-    )
-
-
 def greek_unicode_transform(input_str: str) -> str:
     """Return input_str where all unicode greek letters are replaced by their spelled-out english names."""
     return input_str.translate(const.greek_alphabet)
