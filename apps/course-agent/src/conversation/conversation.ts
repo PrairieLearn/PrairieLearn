@@ -117,9 +117,6 @@ const MAX_PROVIDER_REQUESTS = 4;
 // Auto-approving a review fetches its snapshot and starts the save before PrairieLearn answers.
 const AUTO_APPROVE_TIMEOUT_MS = 30_000;
 
-const APPROVED_DATA_ACCESS =
-  'Access to student data is approved for the rest of this turn. Call get_course_data to read what you need.';
-
 const OPENAI_API = 'https://api.openai.com';
 
 type Admission = 'allowed' | 'limited' | 'unavailable' | 'stopped';
@@ -1528,9 +1525,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    */
   private async requestDataAccess(): Promise<ToolReply> {
     const turn = this.active;
-    if (turn?.dataAccessReviewId) {
-      return { success: true, text: APPROVED_DATA_ACCESS };
-    }
     // The slot is taken synchronously below, so a parallel call is refused here.
     if (this.record.review) {
       return {
@@ -1555,7 +1549,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       // PrairieLearn also sends the approval as a result; this reply delivers it instead.
       this.settleReview(id);
       turn.dataAccessReviewId = id;
-      return { success: true, text: APPROVED_DATA_ACCESS };
+      return {
+        success: true,
+        text: 'Access to student data is approved for the rest of this turn. Call get_course_data to read what you need.',
+      };
     }
     return {
       success: true,
