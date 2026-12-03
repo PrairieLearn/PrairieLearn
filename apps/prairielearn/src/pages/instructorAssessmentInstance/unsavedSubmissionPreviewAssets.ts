@@ -176,7 +176,7 @@ router.get(
     const file = files.find((file) => file.name === params[0]);
     if (!file) throw new HttpStatusError(404, 'Not Found');
     const contents = Buffer.from(file.contents, 'base64');
-    res.type(await guessMimeType(file.name, contents));
+    res.setHeader('Content-Type', await guessMimeType(file.name, contents));
     res.send(contents);
   }),
 );
@@ -228,7 +228,7 @@ router.get(
       { variant, question: draftData.question, course: res.locals.course },
     );
     res.attachment(params[0]);
-    res.type(await guessMimeType(params[0], data));
+    res.setHeader('Content-Type', await guessMimeType(params[0], data));
     res.send(data);
   }),
 );
