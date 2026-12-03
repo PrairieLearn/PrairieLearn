@@ -134,9 +134,6 @@ const CALCULATOR_PARSE_OPTIONS = {
   repeatingDecimal: 'vinculum',
 } as const;
 
-// History saved before `0.1(2)` meant multiplication can show a stale output.
-const LEGACY_REPEATING_DECIMAL_PATTERN = /\d\.\d*(?:\(|\\left\()\d+(?:\)|\\right\))/;
-
 export function withCalculatorTimeLimit<T>(
   ce: InstanceType<typeof ComputeEngine>,
   callback: () => T extends Promise<unknown> ? never : T,
@@ -261,11 +258,6 @@ export function initCalculator(
     data.history = data.history.filter((item) => addHistoryItem(item));
     setCalculatorData(storageKey, data, storage);
     if (!restrictedMode) restoreCalculatorDefinitions(data.variable);
-    for (const item of Array.from(historyPanel.querySelectorAll<HTMLElement>('.history-item'))) {
-      if (LEGACY_REPEATING_DECIMAL_PATTERN.test(item.dataset.input!)) {
-        reevaluateHistoryItem(item, false);
-      }
-    }
 
     // Set ans to the last history item's result, or \bot if no history
     const items = Array.from(historyPanel.querySelectorAll<HTMLElement>('.history-item'));
