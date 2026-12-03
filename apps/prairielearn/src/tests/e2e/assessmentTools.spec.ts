@@ -135,7 +135,10 @@ async function checkParenthesisMultiplication(page: Page) {
   await page.reload();
   await input.press('5');
   await expectLatex(input, String.raw`2\cdot\left(45+3\right)`);
-  await input.press('Control+z');
+  // The browser profile and the host running Playwright can use different Undo shortcuts.
+  await input.evaluate((element) =>
+    (element as HTMLElement & { executeCommand(command: 'undo'): boolean }).executeCommand('undo'),
+  );
   await expectLatex(input, String.raw`2\cdot\left(4+3\right)`);
   await input.press(')');
   await expectLatex(input, String.raw`2\cdot\left(4\right)+3`);
