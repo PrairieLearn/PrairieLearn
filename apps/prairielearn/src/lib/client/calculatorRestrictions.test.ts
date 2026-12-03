@@ -28,6 +28,14 @@ describe.each(['basic', 'scientific'] as const)('%s calculator restrictions', (m
     }
   });
 
+  it('parses a decimal followed by parentheses as multiplication', () => {
+    expect(parseCalculatorExpression('0.1(2)', mode)).toEqual([
+      'InvisibleOperator',
+      { num: '0.1' },
+      ['Delimiter', 2],
+    ]);
+  });
+
   it('allows unfinished input while editing', () => {
     expect(isSupportedCalculatorInput('1+', mode)).toBe(true);
   });
