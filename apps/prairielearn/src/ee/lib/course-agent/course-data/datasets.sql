@@ -254,7 +254,8 @@ SELECT
   i.open IS TRUE AS open,
   i.manually_reported IS TRUE AS manually_reported,
   i.student_message,
-  i.instructor_message
+  i.instructor_message,
+  i.system_data -> 'courseErrData' ->> 'outputBoth' AS console_output
 FROM
   issues AS i
   -- Left joins on primary keys, so Postgres skips each unless its column is selected or filtered.

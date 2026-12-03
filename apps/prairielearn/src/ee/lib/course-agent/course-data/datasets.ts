@@ -416,7 +416,8 @@ export const COURSE_DATA_DATASETS = {
   issues: dataset({
     description:
       "Problems reported on the course's questions, by students or by PrairieLearn when a question's code fails.",
-    access: { courseRole: 'Previewer' },
+    // Viewer, not Previewer: question pages show the console output only to course Viewers.
+    access: { courseRole: 'Viewer' },
     query: sql.select_issues_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -454,7 +455,14 @@ export const COURSE_DATA_DATASETS = {
         .string()
         .nullable()
         .describe("Detail for staff, such as the error the question's code raised."),
+      console_output: z
+        .string()
+        .nullable()
+        .describe(
+          "What the question's code printed, with its errors, when it failed, as a question page shows it under Console log. Up to 10,000 characters, so select it only for the issues you need. Null when the issue is not from a code failure.",
+        ),
     }),
+    largeColumns: ['console_output'],
   }),
   students: dataset({
     description:

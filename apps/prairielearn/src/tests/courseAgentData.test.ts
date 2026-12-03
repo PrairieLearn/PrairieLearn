@@ -199,12 +199,14 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     const [variant] = await getRows(`${dataUrl}/variants`, owner, { select: ['id', 'user_id'] });
     await insertIssue({
       variantId: z.string().parse(variant.id),
-      studentMessage: 'The answer box does not accept negative numbers.',
-      instructorMessage: 'student-reported issue',
-      manuallyReported: true,
+      studentMessage: 'Error grading submission',
+      instructorMessage: 'ValueError: could not convert string to float',
+      manuallyReported: false,
       courseCaused: true,
       courseData: {},
-      systemData: {},
+      systemData: {
+        courseErrData: { outputBoth: 'Traceback (most recent call last):\nValueError' },
+      },
       userId: z.string().parse(variant.user_id),
       authnUserId: z.string().parse(variant.user_id),
     });
@@ -444,8 +446,12 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
       select: ['user_id', 'variant_id'],
       filters: [{ column: 'course_instance_id', op: 'eq', value: sp15Id }],
     };
-    const [visible] = await getRows(`${dataUrl}/issues`, owner, sp15Issues);
+    const [visible] = await getRows(`${dataUrl}/issues`, owner, {
+      ...sp15Issues,
+      select: ['user_id', 'console_output'],
+    });
     assert.isNotNull(visible.user_id);
+    assert.equal(visible.console_output, 'Traceback (most recent call last):\nValueError');
     assert.deepEqual(await getRows(`${dataUrl}/issues`, publicOnly, sp15Issues), [
       { user_id: null, variant_id: null },
     ]);
