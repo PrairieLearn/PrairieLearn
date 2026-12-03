@@ -4,18 +4,14 @@ import { CourseDataQuerySchema, courseDataQuerySchema } from '@prairielearn/cour
 import { loadSqlEquiv } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import {
-  type CourseRole,
-  type InstructorCourseInstanceRole,
-  isCourseInstanceRole,
-} from '../../../lib/authz-data-lib.js';
+import type { CourseRole, InstructorCourseInstanceRole } from '../../../../lib/authz-data-lib.js';
 import {
   EnumAssessmentTypeSchema,
   EnumEnrollmentStatusSchema,
   EnumGradingMethodSchema,
   EnumInstanceQuestionStatusSchema,
   EnumModeSchema,
-} from '../../../lib/db-types.js';
+} from '../../../../lib/db-types.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -41,19 +37,27 @@ const ModeSchema = EnumModeSchema.exclude(['SEB']);
 // A JSON object from a jsonb column, such as a question's parameters.
 const JsonObjectSchema = z.record(z.string(), z.unknown());
 
+/**
+ * The least role that can read a dataset; higher roles can too. A course instance role limits the
+ * rows to course instances where the user has it.
+ */
+type DatasetAccess =
+  | { courseRole: CourseRole; courseInstanceRole?: never }
+  | { courseInstanceRole: InstructorCourseInstanceRole; courseRole?: never };
+
+// A dataset query can use this parameter, the IDs of the course instances where the user can view
+// student data, to hide student data in rows that are otherwise course content.
+const READABLE_COURSE_INSTANCE_IDS_PARAM = /\$readable_course_instance_ids\b/;
+
 function dataset<Shape extends Record<string, z.ZodType>>({
   description,
-  requiredRole,
+  access,
   query,
   schema,
   largeColumns = [],
 }: {
   description: string;
-  /**
-   * Roles that can read this dataset (any one is enough). A course instance role only returns rows
-   * from course instances where the user has it.
-   */
-  requiredRole: (CourseRole | InstructorCourseInstanceRole)[];
+  access: DatasetAccess;
   query: string;
   schema: z.ZodObject<Shape>;
   /** Columns whose values can be large, so rows that include them are read a few at a time. */
@@ -62,7 +66,7 @@ function dataset<Shape extends Record<string, z.ZodType>>({
   // Rows are filtered by course_instance_id, so it must exist and be non-null.
   const courseInstanceId = schema.shape.course_instance_id as z.ZodType | undefined;
   if (
-    requiredRole.some(isCourseInstanceRole) &&
+    access.courseInstanceRole !== undefined &&
     (!courseInstanceId || courseInstanceId.safeParse(null).success)
   ) {
     throw new Error(
@@ -71,17 +75,28 @@ function dataset<Shape extends Record<string, z.ZodType>>({
   }
   return {
     description,
-    requiredRole,
+    access,
     query,
+    usesReadableCourseInstanceIds: READABLE_COURSE_INSTANCE_IDS_PARAM.test(query),
     schema,
     largeColumns: new Set<string>(largeColumns),
     querySchema: courseDataQuerySchema(z.enum(Object.keys(schema.shape) as [keyof Shape & string])),
   };
 }
 
+type CourseDataset = ReturnType<typeof dataset>;
+
 /**
- * The course data datasets: the single source of truth for what the course agent can read. The
- * router and the request schemas are derived from this registry, and a test checks that each query
+ * Whether a dataset holds student data: its rows come only from course instances where the user
+ * has a student data role.
+ */
+export function isStudentData(dataset: Pick<CourseDataset, 'access'>) {
+  return dataset.access.courseInstanceRole !== undefined;
+}
+
+/**
+ * The course data datasets: the single source of truth for what the course agent can read. Reads
+ * and the request schemas are derived from this registry, and a test checks that each query
  * returns exactly its schema's columns. Within v1, only add datasets and columns; a removal,
  * rename, or change in meaning needs a new version, since a running conversation may still use
  * an older Worker.
@@ -92,7 +107,7 @@ function dataset<Shape extends Record<string, z.ZodType>>({
 export const COURSE_DATA_DATASETS = {
   course_instances: dataset({
     description: 'Offerings of the course, each with its own students and assessments.',
-    requiredRole: ['Previewer'],
+    access: { courseRole: 'Previewer' },
     query: sql.select_course_instances_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -113,7 +128,7 @@ export const COURSE_DATA_DATASETS = {
   }),
   assessments: dataset({
     description: 'Assessments in each course instance.',
-    requiredRole: ['Previewer'],
+    access: { courseRole: 'Previewer' },
     query: sql.select_assessments_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -152,7 +167,7 @@ export const COURSE_DATA_DATASETS = {
   }),
   questions: dataset({
     description: 'Questions in the course question bank.',
-    requiredRole: ['Previewer'],
+    access: { courseRole: 'Previewer' },
     query: sql.select_questions_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -172,7 +187,7 @@ export const COURSE_DATA_DATASETS = {
   assessment_questions: dataset({
     description:
       'Questions as placed on an assessment, with their points and statistics. The statistics cover attempts that count in statistics and are recalculated every few minutes, so the latest activity may be missing.',
-    requiredRole: ['Previewer'],
+    access: { courseRole: 'Previewer' },
     query: sql.select_assessment_questions_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -206,7 +221,7 @@ export const COURSE_DATA_DATASETS = {
   assessment_instances: dataset({
     description:
       'Attempts at assessments by students or teams, with totals. An assessment with multiple_instance can have several attempts per student.',
-    requiredRole: ['Student Data Viewer'],
+    access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_assessment_instances_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -246,7 +261,7 @@ export const COURSE_DATA_DATASETS = {
   }),
   instance_questions: dataset({
     description: "Questions in a student's assessment attempt, with their scores.",
-    requiredRole: ['Student Data Viewer'],
+    access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_instance_questions_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -293,7 +308,7 @@ export const COURSE_DATA_DATASETS = {
   variants: dataset({
     description:
       'Generated versions of a question that students saw. Instructor previews are excluded.',
-    requiredRole: ['Student Data Viewer'],
+    access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_variants_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -332,7 +347,7 @@ export const COURSE_DATA_DATASETS = {
   }),
   submissions: dataset({
     description: 'Student answer submissions. Instructor previews are excluded.',
-    requiredRole: ['Student Data Viewer'],
+    access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_submissions_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -401,7 +416,7 @@ export const COURSE_DATA_DATASETS = {
   issues: dataset({
     description:
       "Problems reported on the course's questions, by students or by PrairieLearn when a question's code fails.",
-    requiredRole: ['Previewer'],
+    access: { courseRole: 'Previewer' },
     query: sql.select_issues_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -415,11 +430,15 @@ export const COURSE_DATA_DATASETS = {
       assessment_tid: AssessmentTidSchema,
       question_id: IdSchema.nullable(),
       qid: QidSchema,
-      instance_question_id: IdSchema.nullable(),
-      variant_id: IdSchema.nullable().describe(
-        'Version of the question the reporter was looking at, as in the variants dataset when a student reported it.',
+      instance_question_id: IdSchema.nullable().describe(
+        'Null when the instructor cannot view student data in the course instance.',
       ),
-      user_id: IdSchema.nullable().describe('User who was working on the question.'),
+      variant_id: IdSchema.nullable().describe(
+        'Version of the question the reporter was looking at, as in the variants dataset when a student reported it. Null when the instructor cannot view student data in the course instance.',
+      ),
+      user_id: IdSchema.nullable().describe(
+        'User who was working on the question. Null when the instructor cannot view student data in the course instance.',
+      ),
       reported_at: TimestampSchema.nullable().describe('When the issue was reported.'),
       open: z.boolean().describe('Whether the issue still waits for staff to resolve it.'),
       manually_reported: z
@@ -440,7 +459,7 @@ export const COURSE_DATA_DATASETS = {
   students: dataset({
     description:
       'People enrolled in or invited to each course instance. Course staff are not listed. Students are identified only by enrollment_id and user_id; their names, UIDs, and emails are not available.',
-    requiredRole: ['Student Data Viewer'],
+    access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_students_by_course_id,
     schema: z.object({
       enrollment_id: IdSchema,
@@ -458,7 +477,7 @@ export const COURSE_DATA_DATASETS = {
   student_label_members: dataset({
     description:
       'Which students are in which student labels. Labels are defined in "studentLabels" in infoCourseInstance.json.',
-    requiredRole: ['Student Data Viewer'],
+    access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_student_label_members_by_course_id,
     schema: z.object({
       course_instance_id: IdSchema,
@@ -473,7 +492,7 @@ export const COURSE_DATA_DATASETS = {
   publishing_extension_students: dataset({
     description:
       'Students with extended access to a course instance after it closes for everyone else, one row per student per extension.',
-    requiredRole: ['Student Data Viewer'],
+    access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_publishing_extension_students_by_course_id,
     schema: z.object({
       extension_id: IdSchema.describe('The extension. A student can be in several.'),

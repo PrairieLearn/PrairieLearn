@@ -88,7 +88,7 @@ export function RequestChangesCard({
       {data?.status === 'decided' && data.autoApproved && (
         <p className="small text-muted mb-1">
           <i className="bi bi-shield-check me-1" aria-hidden="true" />
-          Auto-approved
+          Approved automatically
         </p>
       )}
       {data?.status === 'decided' && data.result ? (
@@ -98,7 +98,7 @@ export function RequestChangesCard({
       ) : autoApproving ? (
         <p className="small text-muted mb-0" role="status">
           <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
-          Auto-approving…
+          Approving automatically…
         </p>
       ) : (
         <ReviewActions
@@ -232,7 +232,7 @@ function ReviewActions({
             disabled={disabled || !canApprove}
             onClick={onApproveAlways}
           >
-            Auto-approve
+            Always approve
           </Button>
           <Button
             variant="outline-secondary"
@@ -316,7 +316,7 @@ function ReviewChangesModal({
           disabled={actionsDisabled || !canApprove}
           onClick={onApproveAlways}
         >
-          Auto-approve
+          Always approve
         </Button>
         <Button disabled={actionsDisabled || !canApprove} onClick={() => onDecision('approved')}>
           Approve

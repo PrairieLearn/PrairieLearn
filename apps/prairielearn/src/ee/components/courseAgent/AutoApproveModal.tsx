@@ -21,7 +21,7 @@ const ACCESS_EXAMPLES = [
   },
 ];
 
-/** Shown before "Auto-approve" turns on, so the instructor sees what they are agreeing to. */
+/** Shown before "Always approve" turns on, so the instructor sees what they are agreeing to. */
 export function AutoApproveModal({
   show,
   onHide,
@@ -34,7 +34,7 @@ export function AutoApproveModal({
   return (
     <Modal show={show} aria-labelledby="course-agent-auto-approve-title" onHide={onHide}>
       <Modal.Header closeButton>
-        <Modal.Title id="course-agent-auto-approve-title">Turn on auto-approve?</Modal.Title>
+        <Modal.Title id="course-agent-auto-approve-title">Turn on always approve?</Modal.Title>
       </Modal.Header>
       <Modal.Body>
         <p className="mb-2">
