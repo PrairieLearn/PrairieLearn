@@ -358,7 +358,7 @@ function ActionReview({
               ) : result.outcome?.status === 'succeeded' ? (
                 <>Completed {name}</>
               ) : (
-                <>{name} failed</>
+                <>Failed to complete {name}</>
               )}
             </span>
           </p>
