@@ -17,6 +17,7 @@ import {
   type UsageReport,
   emptyUsage,
 } from '@prairielearn/course-agent-types';
+import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { withResolvers } from '@prairielearn/utils';
 
@@ -40,6 +41,8 @@ import { createCourseTrpcClient } from '../trpc/course/client.js';
 import * as helperServer from './helperServer.js';
 import { getOrCreateUser, withUser } from './utils/auth.js';
 import { withConfig } from './utils/config.js';
+
+const sql = loadSqlEquiv(import.meta.url);
 
 const siteUrl = `http://localhost:${config.serverPort}`;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -277,6 +280,27 @@ describe('Course agent access and conversation privacy', () => {
       await expect(
         createClient(owner).courseAgent.resume.mutate({ conversationId: conversation.id }),
       ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+    });
+  });
+
+  test('does not count administrator access as course ownership', async () => {
+    const admin = await getOrCreateUser({
+      uid: 'agent-admin@example.com',
+      name: 'Agent Admin',
+      uin: 'agent-admin',
+    });
+    await execute(sql.insert_administrator, { user_id: admin.id });
+    await withUser(admin, async () => {
+      await expect(createClient(admin).courseAgent.list.query()).rejects.toMatchObject({
+        data: { code: 'FORBIDDEN' },
+      });
+      await insertCoursePermissionsByUserUid({
+        course_id: '1',
+        uid: admin.uid,
+        course_role: 'Owner',
+        authn_user_id: '1',
+      });
+      await createClient(admin).courseAgent.list.query();
     });
   });
 

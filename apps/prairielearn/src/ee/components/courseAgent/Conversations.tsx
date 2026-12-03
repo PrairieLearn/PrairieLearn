@@ -1263,13 +1263,11 @@ function Message({
       rendered.push(<ReloadCard key={key} />);
     } else if (part.type === 'data-review') {
       const review = ReviewPartSchema.parse(part.data);
-      if (review.reviewId === hiddenReviewId) continue;
       if (review.kind === 'data_access' || review.kind === 'action') {
-        // The agent goes on with the data or the action's outcome once approved, so the card stays
-        // where it asked.
+        // The card stays where the agent asked, so it never moves and needn't hide while turns run.
         endSteps();
         rendered.push(renderCard({ kind: 'review', review }));
-      } else {
+      } else if (review.reviewId !== hiddenReviewId) {
         cards.push({ kind: 'review', review });
       }
     } else if (part.type === 'data-input-request') {

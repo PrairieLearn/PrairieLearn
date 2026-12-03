@@ -39,8 +39,9 @@ export default asyncHandler(async (req, res, next) => {
   }
 
   // The course agent service reads course data and the action list with its own credentials, so
-  // these requests have no session. The path matches where server.ts mounts those routers.
-  const courseAgentData = /^\/pl\/course\/(\d+)\/course_agent\/(?:data|actions)(?:\/|$)/.exec(
+  // these requests have no session. The path matches where server.ts mounts those routers,
+  // ignoring case as Express does, so a session can't reach them through a variant this skips.
+  const courseAgentData = /^\/pl\/course\/(\d+)\/course_agent\/(?:data|actions)(?:\/|$)/i.exec(
     req.path,
   );
   if (courseAgentData && isEnterprise()) {

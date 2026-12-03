@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { CoursePageAuthzDataSchema, type Role, hasRole } from '../../../../lib/authz-data-lib.js';
 import { constructCourseOrInstanceContext } from '../../../../lib/authz-data.js';
 import type { Course, User } from '../../../../lib/db-types.js';
-import { selectUserIsAdministrator } from '../../../../models/user.js';
 
 /**
  * A request the action cannot carry out as asked. The course agent is shown the message, so it
@@ -87,7 +86,9 @@ export async function buildCourseActionContext(
   user: User,
   course_id: string,
 ): Promise<CourseActionContext> {
-  const is_administrator = await selectUserIsAdministrator(user.id);
+  // Administrator access never applies to the course agent, so an action can do only what the
+  // user's own course roles allow.
+  const is_administrator = false;
   const { authzData, course } = await constructCourseOrInstanceContext({
     user,
     course_id,
