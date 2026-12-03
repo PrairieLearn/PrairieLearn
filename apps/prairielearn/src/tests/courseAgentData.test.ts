@@ -289,7 +289,7 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     const sessionOwner = await insertStaff('session-owner@example.com', 'Owner');
     await withUser(sessionOwner, async () => {
       const res = await fetch(`${locals.baseUrl}/course/1/COURSE_AGENT/data`);
-      assert.equal(res.status, 403);
+      assert.equal(res.status, 401);
     });
   });
 

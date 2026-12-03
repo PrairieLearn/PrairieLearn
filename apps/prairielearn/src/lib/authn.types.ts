@@ -29,6 +29,4 @@ export interface ResLocalsAuthnUser {
   is_administrator: boolean;
   is_institution_administrator: boolean;
   lockdown_browser: boolean;
-  /** Set when the course agent service authenticated a course data request. */
-  course_agent_data_request?: boolean;
 }

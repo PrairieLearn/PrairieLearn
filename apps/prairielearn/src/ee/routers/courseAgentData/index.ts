@@ -17,9 +17,6 @@ const SCHEMA = courseDataSchema();
 
 router.use(
   typedAsyncHandler<'course'>(async (req, res, next) => {
-    if (res.locals.course_agent_data_request !== true) {
-      throw new HttpStatusError(403, 'Only the course agent service can read course data');
-    }
     if (!(await courseAgentEnabled(res.locals))) {
       throw new HttpStatusError(403, 'The course agent is not enabled for this course and user');
     }

@@ -39,8 +39,9 @@ export default asyncHandler(async (req, res, next) => {
   }
 
   // The course agent service reads course data with its own credentials, so these requests have
-  // no session. The path matches where server.ts mounts the course data router.
-  const courseAgentData = /^\/pl\/course\/(\d+)\/course_agent\/data(?:\/|$)/.exec(req.path);
+  // no session. The path matches where server.ts mounts the course data router, ignoring case as
+  // Express does, so a session can't reach the router through a variant this skips.
+  const courseAgentData = /^\/pl\/course\/(\d+)\/course_agent\/data(?:\/|$)/i.exec(req.path);
   if (courseAgentData && isEnterprise()) {
     const { authenticateCourseAgentDataRequest } = await import('../ee/lib/course-agent/authn.js');
     const agent = await authenticateCourseAgentDataRequest({
@@ -55,9 +56,6 @@ export default asyncHandler(async (req, res, next) => {
     res.locals.authn_user = agent.user;
     res.locals.authn_is_administrator = agent.is_administrator;
     res.locals.is_administrator = agent.is_administrator;
-    // The course data router serves only requests authenticated here, not a session that reaches
-    // it through a path this pattern doesn't match, such as one with different letter case.
-    res.locals.course_agent_data_request = true;
     next();
     return;
   }
