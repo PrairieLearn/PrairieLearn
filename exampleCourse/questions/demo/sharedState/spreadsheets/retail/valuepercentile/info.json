@@ -1,0 +1,11 @@
+{
+  "uuid": "5249c0bc-44b8-4ae4-a1c0-01affb4871b3",
+  "title": "Retail Sales: Calculate an inclusive percentile",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

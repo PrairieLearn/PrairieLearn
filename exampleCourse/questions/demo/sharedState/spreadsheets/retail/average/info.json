@@ -1,0 +1,11 @@
+{
+  "uuid": "d3c21e5e-32d3-4e65-ad45-3fd3771082f4",
+  "title": "Retail Sales: Mean sales",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

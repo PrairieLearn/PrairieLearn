@@ -1,0 +1,37 @@
+<pl-question-panel>
+  <p>The dataset is a random sample of apple orchards in Central Illinois.</p>
+  <p>
+    Use the <strong>Orchard Sales</strong> sheet in
+    <pl-file-download
+      file-name="{{params.workbook_filename}}"
+      type="dynamic"
+    ></pl-file-download
+    >. Every question in this zone uses this same workbook. You only need to
+    download it once.
+  </p>
+  <p>
+    Dataset key: <strong>{{params.dataset_key}}</strong>. Show your work in the
+    workbook. No file upload is required.
+  </p>
+  <p>
+    Enter numbers without units or commas. Use the displayed tolerance to choose
+    your precision.
+  </p>
+</pl-question-panel>
+
+<p>
+  One of the orchards wants to make sure that enough customers visit their
+  orchard on a daily basis to be in at least the
+  <b>{{params.random_percentile}}th percentile</b> for
+  <u>Number of Visitors</u>.
+</p>
+<p>
+  What is the value of <u>Number of Visitors</u> at the
+  <b>{{params.random_percentile}}th percentile</b>? Use the inclusive method as
+  we learned in the course.
+</p>
+<pl-number-input aria-label="Orchard Sales: Calculate an inclusive percentile"
+  answers-name="valuepercentile"
+  atol="1"
+  rtol="0"
+></pl-number-input>

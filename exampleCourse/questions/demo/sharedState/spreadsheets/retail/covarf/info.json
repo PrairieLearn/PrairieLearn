@@ -1,0 +1,11 @@
+{
+  "uuid": "f22a8f55-8cba-4aba-be5f-7ee46885d099",
+  "title": "Retail Sales: Covariance with Fahrenheit temperature",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

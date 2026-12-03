@@ -1,0 +1,30 @@
+<pl-question-panel>
+  <p>
+    The dataset is a random sample of retail stores in midwestern states over a
+    series of weeks.
+  </p>
+  <p>
+    Use the <strong>Retail Sales</strong> sheet in
+    <pl-file-download
+      file-name="{{params.workbook_filename}}"
+      type="dynamic"
+    ></pl-file-download
+    >. Every question in this zone uses this same workbook. You only need to
+    download it once.
+  </p>
+  <p>
+    Dataset key: <strong>{{params.dataset_key}}</strong>. Show your work in the
+    workbook. No file upload is required.
+  </p>
+  <p>
+    Enter numbers without units or commas. Use the displayed tolerance to choose
+    your precision.
+  </p>
+</pl-question-panel>
+
+<p>
+  What is the <b>covariance</b> between <u>TempFahrenheit</u> and
+  <u>Weekly Sales</u>?
+</p>
+
+<pl-number-input aria-label="Retail Sales: Covariance with Fahrenheit temperature" answers-name="covarf" atol="1" rtol="0"></pl-number-input>

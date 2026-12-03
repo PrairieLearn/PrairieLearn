@@ -1,0 +1,11 @@
+{
+  "uuid": "f75a8213-2654-4df0-a6c1-6ca7a4f05a35",
+  "title": "Orchard Sales: Mean apples sold",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

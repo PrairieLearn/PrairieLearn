@@ -1,0 +1,11 @@
+{
+  "uuid": "1bf5a0ff-0ab5-41a6-8415-a864a2ec30fa",
+  "title": "Retail Sales: Covariance with Celsius temperature",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

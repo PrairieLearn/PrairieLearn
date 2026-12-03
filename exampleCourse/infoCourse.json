@@ -143,6 +143,17 @@
           "enum": ["sports", "cooking", "travel"]
         }
       }
+    },
+    "assessmentSpreadsheet": {
+      "uuid": "9a7a0939-4944-4879-80e9-d5cbc7f357ee",
+      "scope": "assessmentInstance",
+      "dataVersion": 1,
+      "properties": {
+        "seed": {
+          "type": "number",
+          "default": 0
+        }
+      }
     }
   }
 }

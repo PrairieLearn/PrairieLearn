@@ -1,0 +1,11 @@
+{
+  "uuid": "15ed8565-28bd-4922-8831-c6c85030e57b",
+  "title": "Orchard Sales: Covariance of apples sold and rainfall",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

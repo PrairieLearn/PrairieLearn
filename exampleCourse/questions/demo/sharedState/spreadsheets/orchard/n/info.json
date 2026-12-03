@@ -1,0 +1,11 @@
+{
+  "uuid": "a7dea443-aa6a-46bc-a28a-abd57378fa93",
+  "title": "Orchard Sales: Sample size",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

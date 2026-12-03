@@ -1,0 +1,11 @@
+{
+  "uuid": "7e26a5da-c544-476e-9031-25dc1fb4f1d0",
+  "title": "Retail Sales: Units of variance",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

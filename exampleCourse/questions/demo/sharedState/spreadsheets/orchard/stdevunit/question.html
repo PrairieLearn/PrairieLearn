@@ -1,0 +1,33 @@
+<pl-question-panel>
+  <p>The dataset is a random sample of apple orchards in Central Illinois.</p>
+  <p>
+    Use the <strong>Orchard Sales</strong> sheet in
+    <pl-file-download
+      file-name="{{params.workbook_filename}}"
+      type="dynamic"
+    ></pl-file-download
+    >. Every question in this zone uses this same workbook. You only need to
+    download it once.
+  </p>
+  <p>
+    Dataset key: <strong>{{params.dataset_key}}</strong>. Show your work in the
+    workbook. No file upload is required.
+  </p>
+</pl-question-panel>
+
+<pl-question-panel>
+  What is the <b>unit of measure</b> of the <b>standard deviation</b> for
+  <u>Rainfall Amount</u>?
+</pl-question-panel>
+
+<pl-multiple-choice answers-name="stdevunit" number-answers="4">
+  <pl-answer correct="true"> the same unit as the mean</pl-answer>
+  <pl-answer correct="true"> the same unit as the median</pl-answer>
+  <pl-answer correct="true"> the same unit as the range</pl-answer>
+  <pl-answer> inches squared (inches^2)</pl-answer>
+  <pl-answer> square root of inches (inches^0.5)</pl-answer>
+  <pl-answer> there is no unit of measure on the standard deviation</pl-answer>
+  <pl-answer> apples squared (apples^2)</pl-answer>
+  <pl-answer> log(inches)</pl-answer>
+  <pl-answer> the same unit as the variance</pl-answer>
+</pl-multiple-choice>

@@ -1,0 +1,11 @@
+{
+  "uuid": "c77f05e4-7b7f-4f56-b19b-3c87b21da74d",
+  "title": "Retail Sales: Interpret a change of scale",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

@@ -1,0 +1,38 @@
+<pl-question-panel>
+  <p>The dataset is a random sample of apple orchards in Central Illinois.</p>
+  <p>
+    Use the <strong>Orchard Sales</strong> sheet in
+    <pl-file-download
+      file-name="{{params.workbook_filename}}"
+      type="dynamic"
+    ></pl-file-download
+    >. Every question in this zone uses this same workbook. You only need to
+    download it once.
+  </p>
+  <p>
+    Dataset key: <strong>{{params.dataset_key}}</strong>. Show your work in the
+    workbook. No file upload is required.
+  </p>
+  <p>
+    Enter numbers without units or commas. Use the displayed tolerance to choose
+    your precision.
+  </p>
+</pl-question-panel>
+
+<p>
+  Write an Excel formula to calculate the <b>z-score</b> of
+  <u>Apples Sold</u> for the observation <b>{{params.orchardidcheck}}</b> on
+  <b>{{params.datecheckformat}}</b>.
+</p>
+
+<p>Please do not apply any rounding in the calculation of the z-score.</p>
+
+<p>What is the <b>z-score</b> for this observation?</p>
+
+<pl-number-input aria-label="Orchard Sales: Calculate an apple sales z-score"
+  answers-name="zscorecheck"
+  atol="0.01"
+  rtol="0"
+></pl-number-input>
+
+<p></p>

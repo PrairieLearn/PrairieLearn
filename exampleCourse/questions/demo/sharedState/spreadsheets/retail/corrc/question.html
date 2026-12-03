@@ -1,0 +1,33 @@
+<pl-question-panel>
+  <p>
+    The dataset is a random sample of retail stores in midwestern states over a
+    series of weeks.
+  </p>
+  <p>
+    Use the <strong>Retail Sales</strong> sheet in
+    <pl-file-download
+      file-name="{{params.workbook_filename}}"
+      type="dynamic"
+    ></pl-file-download
+    >. Every question in this zone uses this same workbook. You only need to
+    download it once.
+  </p>
+  <p>
+    Dataset key: <strong>{{params.dataset_key}}</strong>. Show your work in the
+    workbook. No file upload is required.
+  </p>
+  <p>
+    Enter numbers without units or commas. Use the displayed tolerance to choose
+    your precision.
+  </p>
+  <p>
+    Use TempCelcius = (TempFahrenheit - 32) &times; 0.5555, without rounding.
+  </p>
+</pl-question-panel>
+
+<p>
+  What is the <b>correlation coefficient</b> for <u>TempCelcius</u> and
+  <u>Weekly Sales</u>?
+</p>
+
+<pl-number-input aria-label="Retail Sales: Correlation with Celsius temperature" answers-name="corrc" atol="0.002" rtol="0"></pl-number-input>

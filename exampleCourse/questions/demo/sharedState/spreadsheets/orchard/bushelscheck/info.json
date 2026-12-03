@@ -1,0 +1,11 @@
+{
+  "uuid": "b0c685db-81a3-49a9-b661-7ebd93b0ad61",
+  "title": "Orchard Sales: Convert apples to bushels",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

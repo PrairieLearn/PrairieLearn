@@ -1,0 +1,11 @@
+{
+  "uuid": "55b59410-d227-4aca-97cc-77b9c4d17707",
+  "title": "Orchard Sales: Units of standard deviation",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

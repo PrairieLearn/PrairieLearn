@@ -1,0 +1,11 @@
+{
+  "uuid": "544b2cc6-9024-4c29-8435-b77892f10c9b",
+  "title": "Retail Sales: Calculate an interquartile range",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

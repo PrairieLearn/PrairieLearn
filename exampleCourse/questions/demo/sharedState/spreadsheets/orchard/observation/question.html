@@ -1,0 +1,34 @@
+<pl-question-panel>
+  <p>The dataset is a random sample of apple orchards in Central Illinois.</p>
+  <p>
+    Use the <strong>Orchard Sales</strong> sheet in
+    <pl-file-download
+      file-name="{{params.workbook_filename}}"
+      type="dynamic"
+    ></pl-file-download
+    >. Every question in this zone uses this same workbook. You only need to
+    download it once.
+  </p>
+  <p>
+    Dataset key: <strong>{{params.dataset_key}}</strong>. Show your work in the
+    workbook. No file upload is required.
+  </p>
+</pl-question-panel>
+
+<pl-question-panel>
+  What uniquely defines the <b>observation</b> in this dataset?
+</pl-question-panel>
+
+<pl-multiple-choice answers-name="observation" number-answers="4">
+  <pl-answer correct="true"> OrchardID and Date</pl-answer>
+  <pl-answer correct="true"> Date and OrchardID</pl-answer>
+  <pl-answer> ObservationNumber</pl-answer>
+  <pl-answer> OrchardID</pl-answer>
+  <pl-answer> Date</pl-answer>
+  <pl-answer> Apples Sold</pl-answer>
+  <pl-answer> Weekend</pl-answer>
+  <pl-answer> Weekend and Rainfall Amount</pl-answer>
+  <pl-answer> Number of Visitors</pl-answer>
+  <pl-answer> Weekend and Number of Visitors</pl-answer>
+  <pl-answer> Sales</pl-answer>
+</pl-multiple-choice>

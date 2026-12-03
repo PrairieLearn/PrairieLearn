@@ -1,0 +1,41 @@
+<pl-question-panel>
+  <p>
+    The dataset is a random sample of retail stores in midwestern states over a
+    series of weeks.
+  </p>
+  <p>
+    Use the <strong>Retail Sales</strong> sheet in
+    <pl-file-download
+      file-name="{{params.workbook_filename}}"
+      type="dynamic"
+    ></pl-file-download
+    >. Every question in this zone uses this same workbook. You only need to
+    download it once.
+  </p>
+  <p>
+    Dataset key: <strong>{{params.dataset_key}}</strong>. Show your work in the
+    workbook. No file upload is required.
+  </p>
+</pl-question-panel>
+
+<pl-question-panel>
+  Given the z-scores that you calculated for <u>Weekly Sales</u> and the rule of
+  thumb that <b>outliers</b> have z-scores greater than 3 or less than -3, what
+  is true about <b>outliers</b> in this dataset?
+</pl-question-panel>
+
+<pl-multiple-choice answers-name="outlier" number-answers="4">
+  <pl-answer correct="{{params.outliers_none}}"
+    >There are no outliers.</pl-answer
+  >
+  <pl-answer correct="{{params.outliers_high}}"
+    >Outliers are all on the high side of the distribution.</pl-answer
+  >
+  <pl-answer correct="{{params.outliers_low}}"
+    >Outliers are all on the low side of the distribution.</pl-answer
+  >
+  <pl-answer correct="{{params.outliers_both}}"
+    >There are outliers on both the low and high side of the
+    distribution.</pl-answer
+  >
+</pl-multiple-choice>

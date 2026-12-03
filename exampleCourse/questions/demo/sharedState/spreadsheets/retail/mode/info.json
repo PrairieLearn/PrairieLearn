@@ -1,0 +1,11 @@
+{
+  "uuid": "dd780267-a490-42aa-8f81-01ccef6292e0",
+  "title": "Retail Sales: Modes of manager counts",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

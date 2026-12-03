@@ -1,0 +1,11 @@
+{
+  "uuid": "581d79cb-d132-4597-a986-c58e8276241b",
+  "title": "Retail Sales: Classify a variable",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

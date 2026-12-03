@@ -1,0 +1,11 @@
+{
+  "uuid": "25a3e663-2738-4417-92e2-0f0057894a00",
+  "title": "Retail Sales: Correlation with Fahrenheit temperature",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

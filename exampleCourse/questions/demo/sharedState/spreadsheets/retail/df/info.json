@@ -1,0 +1,11 @@
+{
+  "uuid": "fca4da84-dc9c-4ff1-9343-ac87e92e3853",
+  "title": "Retail Sales: Degrees of freedom",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

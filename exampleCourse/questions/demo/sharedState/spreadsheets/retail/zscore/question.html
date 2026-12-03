@@ -1,0 +1,49 @@
+<pl-question-panel>
+  <p>
+    The dataset is a random sample of retail stores in midwestern states over a
+    series of weeks.
+  </p>
+  <p>
+    Use the <strong>Retail Sales</strong> sheet in
+    <pl-file-download
+      file-name="{{params.workbook_filename}}"
+      type="dynamic"
+    ></pl-file-download
+    >. Every question in this zone uses this same workbook. You only need to
+    download it once.
+  </p>
+  <p>
+    Dataset key: <strong>{{params.dataset_key}}</strong>. Show your work in the
+    workbook. No file upload is required.
+  </p>
+  <p>
+    Enter numbers without units or commas. Use the displayed tolerance to choose
+    your precision.
+  </p>
+</pl-question-panel>
+
+<p>
+  In the Excel File, sheet "Retail Sales", column marked
+  <u>z-Score Weekly Sales</u>, write formulas to
+  <b>calculate the z-score</b> representing <u>Weekly Sales</u> for
+  <b>each observation</b>.
+</p>
+
+<p>Please do not apply any rounding while transforming the data.</p>
+
+<p>
+  You should ensure that you calculate <u>z-score Weekly Sales</u> for each
+  observation in the dataset (populate column H completely).
+</p>
+
+<p>
+  What is the <u>z-score Weekly Sales</u> for the observation with
+  <u>StoreID</u> = <b>{{params.checkzscorestoreid}}</b> and <u>Date</u> =
+  <b>{{params.checkzscoredate}}</b>?
+</p>
+
+<p></p>
+
+<pl-number-input aria-label="Retail Sales: Calculate a weekly sales z-score" answers-name="zscore" atol=".1" rtol="0"></pl-number-input>
+
+<p></p>

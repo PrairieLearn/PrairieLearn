@@ -1,0 +1,11 @@
+{
+  "uuid": "b2b94fb0-29fc-4adb-8e37-3ffc9e128faf",
+  "title": "Retail Sales: Convert Fahrenheit to Celsius",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

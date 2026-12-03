@@ -1,0 +1,11 @@
+{
+  "uuid": "7ddecafe-a58b-42cf-9bfe-d1bf2ddc075b",
+  "title": "Retail Sales: Minimum weekly sales",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

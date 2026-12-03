@@ -1,0 +1,11 @@
+{
+  "uuid": "6906c77d-00ef-48b2-a823-9c2704c9229b",
+  "title": "Retail Sales: Maximum weekly sales",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

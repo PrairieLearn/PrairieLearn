@@ -1,0 +1,11 @@
+{
+  "uuid": "35cf7b38-33db-4a26-aa06-8b173601fcff",
+  "title": "Begin the spreadsheet assessment",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

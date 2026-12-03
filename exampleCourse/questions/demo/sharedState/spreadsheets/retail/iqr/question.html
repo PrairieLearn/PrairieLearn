@@ -1,0 +1,31 @@
+<pl-question-panel>
+  <p>
+    The dataset is a random sample of retail stores in midwestern states over a
+    series of weeks.
+  </p>
+  <p>
+    Use the <strong>Retail Sales</strong> sheet in
+    <pl-file-download
+      file-name="{{params.workbook_filename}}"
+      type="dynamic"
+    ></pl-file-download
+    >. Every question in this zone uses this same workbook. You only need to
+    download it once.
+  </p>
+  <p>
+    Dataset key: <strong>{{params.dataset_key}}</strong>. Show your work in the
+    workbook. No file upload is required.
+  </p>
+  <p>
+    Enter numbers without units or commas. Use the displayed tolerance to choose
+    your precision.
+  </p>
+</pl-question-panel>
+
+<p>
+  What is the <b>interquartile range (IQR)</b> if you are told that the 25th
+  percentile has a value of {{params.iqr25}} and the 75th percentile has a value
+  of {{params.iqr75}}?
+</p>
+
+<pl-number-input aria-label="Retail Sales: Calculate an interquartile range" answers-name="iqr" atol="0.1" rtol="0"></pl-number-input>

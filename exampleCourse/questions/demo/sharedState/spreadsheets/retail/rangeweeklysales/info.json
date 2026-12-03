@@ -1,0 +1,11 @@
+{
+  "uuid": "d3fc6585-8a0f-4980-8478-badccebd7a81",
+  "title": "Retail Sales: Range of weekly sales",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

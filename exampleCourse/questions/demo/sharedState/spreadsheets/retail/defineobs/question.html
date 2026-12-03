@@ -1,0 +1,33 @@
+<pl-question-panel>
+  <p>
+    The dataset is a random sample of retail stores in midwestern states over a
+    series of weeks.
+  </p>
+  <p>
+    Use the <strong>Retail Sales</strong> sheet in
+    <pl-file-download
+      file-name="{{params.workbook_filename}}"
+      type="dynamic"
+    ></pl-file-download
+    >. Every question in this zone uses this same workbook. You only need to
+    download it once.
+  </p>
+  <p>
+    Dataset key: <strong>{{params.dataset_key}}</strong>. Show your work in the
+    workbook. No file upload is required.
+  </p>
+</pl-question-panel>
+
+<pl-question-panel>
+  What defines the <b>observation</b> in this dataset from the "Retail Sales"
+  sheet?
+</pl-question-panel>
+
+<pl-multiple-choice answers-name="defineobs" number-answers="4">
+  <pl-answer correct="true">StoreID and Date</pl-answer>
+  <pl-answer>Store</pl-answer>
+  <pl-answer>Date</pl-answer>
+  <pl-answer>Season</pl-answer>
+  <pl-answer>Holiday</pl-answer>
+  <pl-answer>AvgTempFahrenheit</pl-answer>
+</pl-multiple-choice>

@@ -1,0 +1,11 @@
+{
+  "uuid": "14e029a6-2224-4450-baea-292aac99a061",
+  "title": "Retail Sales: Median temperature",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

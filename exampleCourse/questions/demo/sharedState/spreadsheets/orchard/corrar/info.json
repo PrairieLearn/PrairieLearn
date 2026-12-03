@@ -1,0 +1,11 @@
+{
+  "uuid": "d5a341c0-0bbb-4d45-bbcd-f9d4f2da05d4",
+  "title": "Orchard Sales: Correlation of apples sold and rainfall",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

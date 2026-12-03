@@ -1,0 +1,11 @@
+{
+  "uuid": "336f9d48-3204-4f7b-8db4-585b0ac3d2c3",
+  "title": "Retail Sales: Identify an observation",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

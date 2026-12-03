@@ -1,0 +1,11 @@
+{
+  "uuid": "9c30306d-f446-402d-9333-eff0ca221e6b",
+  "title": "Retail Sales: Correlation with Celsius temperature",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

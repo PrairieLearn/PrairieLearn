@@ -1,0 +1,11 @@
+{
+  "uuid": "8fd3aa72-386e-47c4-bc7b-c1ce9ee0c96a",
+  "title": "Orchard Sales: Maximum apples sold",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

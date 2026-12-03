@@ -1,0 +1,27 @@
+<pl-question-panel>
+  <p>
+    The dataset is a random sample of retail stores in midwestern states over a
+    series of weeks.
+  </p>
+  <p>
+    Use the <strong>Retail Sales</strong> sheet in
+    <pl-file-download
+      file-name="{{params.workbook_filename}}"
+      type="dynamic"
+    ></pl-file-download
+    >. Every question in this zone uses this same workbook. You only need to
+    download it once.
+  </p>
+  <p>
+    Dataset key: <strong>{{params.dataset_key}}</strong>. Show your work in the
+    workbook. No file upload is required.
+  </p>
+</pl-question-panel>
+
+<p>What <b>data type</b> is the variable <u>{{params.column_datatype}}</u>?</p>
+
+<pl-dropdown aria-label="Retail Sales: Classify a variable" answers-name="datatype" sort="fixed">
+  {{#params.datatype_dropdown}}
+  <pl-answer correct="{{tag}}">{{ans}}</pl-answer>
+  {{/params.datatype_dropdown}}
+</pl-dropdown>

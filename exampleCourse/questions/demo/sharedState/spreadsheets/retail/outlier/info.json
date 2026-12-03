@@ -1,0 +1,11 @@
+{
+  "uuid": "5df1b2c4-8863-4ea4-b194-3405c87fb676",
+  "title": "Retail Sales: Identify outliers",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

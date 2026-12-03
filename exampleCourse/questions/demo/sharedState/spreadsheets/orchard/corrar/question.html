@@ -1,0 +1,29 @@
+<pl-question-panel>
+  <p>The dataset is a random sample of apple orchards in Central Illinois.</p>
+  <p>
+    Use the <strong>Orchard Sales</strong> sheet in
+    <pl-file-download
+      file-name="{{params.workbook_filename}}"
+      type="dynamic"
+    ></pl-file-download
+    >. Every question in this zone uses this same workbook. You only need to
+    download it once.
+  </p>
+  <p>
+    Dataset key: <strong>{{params.dataset_key}}</strong>. Show your work in the
+    workbook. No file upload is required.
+  </p>
+  <p>
+    Enter numbers without units or commas. Use the displayed tolerance to choose
+    your precision.
+  </p>
+</pl-question-panel>
+
+<p>
+  What is the <b>correlation coefficient</b> for <u>Apples Sold</u> and
+  <u>Rainfall Amount</u>?
+</p>
+
+<p></p>
+
+<pl-number-input aria-label="Orchard Sales: Correlation of apples sold and rainfall" answers-name="corrar" atol="0.002" rtol="0"></pl-number-input>

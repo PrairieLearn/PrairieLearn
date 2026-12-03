@@ -1,0 +1,11 @@
+{
+  "uuid": "8c664e3b-5b59-4dcf-8610-e9d960f0fe51",
+  "title": "Orchard Sales: Range of rainfall",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "uuid": "064fba77-8ede-45ed-8929-4f636b221746",
+  "title": "Orchard Sales: Calculate an apple sales z-score",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

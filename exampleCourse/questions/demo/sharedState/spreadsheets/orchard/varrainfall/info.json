@@ -1,0 +1,11 @@
+{
+  "uuid": "057d0041-253b-4ddd-97f1-01709c62c366",
+  "title": "Orchard Sales: Sample variance of rainfall",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

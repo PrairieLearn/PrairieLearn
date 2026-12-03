@@ -1,0 +1,11 @@
+{
+  "uuid": "b3cd0f2b-10f3-4a0e-8e91-adcd7a5c07b1",
+  "title": "Retail Sales: Calculate a weekly sales z-score",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

@@ -1,0 +1,178 @@
+{
+  "uuid": "e67a00a9-6894-4488-b5d6-61ce514f9c87",
+  "type": "Exam",
+  "title": "Demo: Shared spreadsheet datasets",
+  "set": "Exam",
+  "number": "6",
+  "autoClose": false,
+  "shuffleQuestions": false,
+  "allowRealTimeGrading": true,
+  "zones": [
+    {
+      "title": "Begin",
+      "questions": [
+        {
+          "id": "demo/sharedState/spreadsheets/start",
+          "points": 1,
+          "advanceScorePerc": 100
+        }
+      ]
+    },
+    {
+      "title": "Orchard Sales",
+      "questions": [
+        {
+          "id": "demo/sharedState/spreadsheets/orchard/observation",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/orchard/datatype",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/orchard/n",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/orchard/max",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/orchard/average",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/orchard/rangerainfall",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/orchard/varrainfall",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/orchard/stdevunit",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/orchard/bushelscheck",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/orchard/zscorecheck",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/orchard/covarar",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/orchard/corrar",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/orchard/valuepercentile",
+          "points": 1
+        }
+      ]
+    },
+    {
+      "title": "Retail Sales",
+      "questions": [
+        {
+          "id": "demo/sharedState/spreadsheets/retail/defineobs",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/datatype",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/df",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/maxweeklysales",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/minweeklysales",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/average",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/mediantemp",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/mode",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/rangeweeklysales",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/varunit",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/varweeklysales",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/sdunit",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/stdevweeklysales",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/celcius",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/zscore",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/outlier",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/covarf",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/corrf",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/covarc",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/corrc",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/covar_correl",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/valuepercentile",
+          "points": 1
+        },
+        {
+          "id": "demo/sharedState/spreadsheets/retail/iqr",
+          "points": 1
+        }
+      ]
+    }
+  ],
+  "text": "<p>Start this assessment to generate your spreadsheet dataset key. Then use one workbook per zone to answer the orchard and retail questions in any order. Shared state keeps each workbook consistent across its separately graded questions.</p>",
+  "accessControl": [{}]
+}

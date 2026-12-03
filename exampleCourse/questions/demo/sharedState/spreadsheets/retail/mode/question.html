@@ -1,0 +1,43 @@
+<pl-question-panel>
+  <p>
+    The dataset is a random sample of retail stores in midwestern states over a
+    series of weeks.
+  </p>
+  <p>
+    Use the <strong>Retail Sales</strong> sheet in
+    <pl-file-download
+      file-name="{{params.workbook_filename}}"
+      type="dynamic"
+    ></pl-file-download
+    >. Every question in this zone uses this same workbook. You only need to
+    download it once.
+  </p>
+  <p>
+    Dataset key: <strong>{{params.dataset_key}}</strong>. Show your work in the
+    workbook. No file upload is required.
+  </p>
+</pl-question-panel>
+
+<p>
+  Determine the <b>mode(s)</b> for the <u>NumberOnDutyManagers</u> in this
+  dataset?
+</p>
+
+<p>Check all boxes that are true about the mode(s)</p>
+
+<pl-checkbox
+  answers-name="mode"
+  fixed-order="true"
+  hide-letter-keys="true"
+  partial-credit="false"
+  weight="1"
+>
+  <pl-answer correct="{{params.mode0}}"
+    >There is no mode in this dataset.</pl-answer
+  >
+  <pl-answer correct="{{params.mode1}}">This dataset has a mode = 1.</pl-answer>
+  <pl-answer correct="{{params.mode2}}">This dataset has a mode = 2.</pl-answer>
+  <pl-answer correct="{{params.mode3}}">This dataset has a mode = 3.</pl-answer>
+  <pl-answer correct="{{params.mode4}}">This dataset has a mode = 4.</pl-answer>
+  <pl-answer correct="{{params.mode5}}">This dataset has a mode = 5.</pl-answer>
+</pl-checkbox>

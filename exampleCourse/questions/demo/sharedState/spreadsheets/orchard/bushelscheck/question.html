@@ -1,0 +1,42 @@
+<pl-question-panel>
+  <p>The dataset is a random sample of apple orchards in Central Illinois.</p>
+  <p>
+    Use the <strong>Orchard Sales</strong> sheet in
+    <pl-file-download
+      file-name="{{params.workbook_filename}}"
+      type="dynamic"
+    ></pl-file-download
+    >. Every question in this zone uses this same workbook. You only need to
+    download it once.
+  </p>
+  <p>
+    Dataset key: <strong>{{params.dataset_key}}</strong>. Show your work in the
+    workbook. No file upload is required.
+  </p>
+  <p>
+    Enter numbers without units or commas. Use the displayed tolerance to choose
+    your precision.
+  </p>
+</pl-question-panel>
+
+<p>
+  In the Excel File, sheet Orchard Sales, write formulas to <b>transform</b> the
+  Apples Sold value for <b>each observation</b> into a value for a new column to
+  the right called <u>Bushels Sold</u>.
+</p>
+
+<p>1 bushel of apples = {{params.applesperbushel}} apples</p>
+
+<p>Please do not apply any rounding while transforming the data.</p>
+
+<p>
+  After your tranformation, what is the value in the new
+  <u>Bushels Sold</u> column for <b>{{params.orchardidcheck}}</b> on
+  <b>{{params.datecheckformat}}</b>?
+</p>
+
+<pl-number-input aria-label="Orchard Sales: Convert apples to bushels"
+  answers-name="bushelscheck"
+  atol="0.01"
+  rtol="0"
+></pl-number-input>

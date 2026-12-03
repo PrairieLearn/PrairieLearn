@@ -1,0 +1,11 @@
+{
+  "uuid": "e4f4be19-da97-4207-becc-8e5913039433",
+  "title": "Orchard Sales: Classify a variable",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

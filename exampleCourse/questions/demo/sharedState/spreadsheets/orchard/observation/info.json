@@ -1,0 +1,11 @@
+{
+  "uuid": "be887a84-a11b-4686-a2fa-627b57b295e7",
+  "title": "Orchard Sales: Identify an observation",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

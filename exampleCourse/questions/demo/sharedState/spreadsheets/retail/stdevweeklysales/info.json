@@ -1,0 +1,11 @@
+{
+  "uuid": "0875593c-44fa-47be-bae1-325ea732f496",
+  "title": "Retail Sales: Sample standard deviation of weekly sales",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

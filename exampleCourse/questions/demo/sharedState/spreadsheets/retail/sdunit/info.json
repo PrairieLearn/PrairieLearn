@@ -1,0 +1,11 @@
+{
+  "uuid": "6f39101c-5f9a-4900-b31a-b056071f9286",
+  "title": "Retail Sales: Units of standard deviation",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

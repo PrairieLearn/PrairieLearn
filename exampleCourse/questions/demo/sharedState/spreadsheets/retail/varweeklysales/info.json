@@ -1,0 +1,11 @@
+{
+  "uuid": "469310bf-4c23-4617-a7f2-8cc1f34a3056",
+  "title": "Retail Sales: Sample variance of weekly sales",
+  "topic": "Demo",
+  "type": "v3",
+  "singleVariant": true,
+  "tags": ["v3"],
+  "sharedStateAccess": {
+    "workbook": "assessmentSpreadsheet"
+  }
+}

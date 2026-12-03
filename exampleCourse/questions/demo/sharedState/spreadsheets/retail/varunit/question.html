@@ -1,0 +1,33 @@
+<pl-question-panel>
+  <p>
+    The dataset is a random sample of retail stores in midwestern states over a
+    series of weeks.
+  </p>
+  <p>
+    Use the <strong>Retail Sales</strong> sheet in
+    <pl-file-download
+      file-name="{{params.workbook_filename}}"
+      type="dynamic"
+    ></pl-file-download
+    >. Every question in this zone uses this same workbook. You only need to
+    download it once.
+  </p>
+  <p>
+    Dataset key: <strong>{{params.dataset_key}}</strong>. Show your work in the
+    workbook. No file upload is required.
+  </p>
+</pl-question-panel>
+
+<pl-question-panel>
+  What is the <b>unit of measure</b> of the <b>variance</b> for
+  <u>Weekly Sales</u>?
+</pl-question-panel>
+
+<pl-multiple-choice answers-name="varunit" number-answers="4">
+  <pl-answer correct="true">dollars squared ($^2)</pl-answer>
+  <pl-answer>dollars ($)</pl-answer>
+  <pl-answer>square root of dollars</pl-answer>
+  <pl-answer>there is no unit of measure on the variance</pl-answer>
+  <pl-answer>the same unit of measure as the mean</pl-answer>
+  <pl-answer>degrees Fahrenheit</pl-answer>
+</pl-multiple-choice>
