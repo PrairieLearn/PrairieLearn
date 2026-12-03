@@ -315,7 +315,7 @@ function ActionReview({
   onDecision,
   onApproveAlways,
 }: {
-  decided: { autoApproved: boolean; result: ActionResult } | null;
+  decided: { result: ActionResult } | null;
   pending: { action: string } | null;
   /** Whether the decision arrived while the card was open, so it eases in. */
   entering: boolean;
@@ -327,36 +327,35 @@ function ActionReview({
   onApproveAlways: () => void;
 }) {
   if (decided || autoApproving) {
-    const outcome = decided?.result.outcome;
+    const result = decided?.result;
+    const name = <code>{result?.action}</code>;
     return (
       <CardBody>
-        {decided?.autoApproved && (
-          <p className="small text-muted mb-0">
-            <i className="bi bi-shield-check me-1" aria-hidden="true" />
-            Approved automatically
-          </p>
-        )}
-        {decided ? (
-          <div className={clsx(entering && 'course-agent-fade')} role="status">
-            <p className="d-flex align-items-baseline gap-2 mb-0">
-              {outcome?.status === 'succeeded' && (
-                <i className="bi bi-check-circle-fill text-success" aria-hidden="true" />
-              )}
-              <span className="text-break">
-                {outcome?.status === 'succeeded'
-                  ? 'Completed'
-                  : decided.result.decision === 'denied'
-                    ? 'Denied'
-                    : 'Failed'}{' '}
-                <code>{decided.result.action}</code>
-              </span>
-            </p>
-            {outcome?.status === 'failed' && (
-              <p className="small text-muted text-break mt-2 mb-0">
-                Nothing was changed. {outcome.message}
-              </p>
+        {result ? (
+          // The agent is told why a run failed; the card only says that it did.
+          <p
+            className={clsx(
+              'd-flex align-items-baseline gap-2 mb-0',
+              entering && 'course-agent-fade',
             )}
-          </div>
+            role="status"
+          >
+            {result.outcome?.status === 'succeeded' && (
+              <i className="bi bi-check-circle-fill text-success" aria-hidden="true" />
+            )}
+            {result.outcome?.status === 'failed' && (
+              <i className="bi bi-x-circle-fill text-danger" aria-hidden="true" />
+            )}
+            <span className="text-break">
+              {result.decision === 'denied' ? (
+                <>Denied {name}</>
+              ) : result.outcome?.status === 'succeeded' ? (
+                <>Completed {name}</>
+              ) : (
+                <>{name} failed</>
+              )}
+            </span>
+          </p>
         ) : (
           <p className="mb-0" role="status">
             <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
