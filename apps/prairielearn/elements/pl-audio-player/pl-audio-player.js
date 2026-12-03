@@ -4,7 +4,8 @@
   const PLAYBACK_CONFLICT_MESSAGE = 'Another audio player is playing and cannot be interrupted.';
   const MUTED_PLAYBACK_MESSAGE = 'Unmute or increase the volume to play.';
   const VOLUME_STORAGE_KEY = 'pl-audio-player:volume:v1';
-  const TEST_TONE_LEVELS = [0.08, 0.16, 0.32];
+  // levels are multipliers on the users current volume
+  const TEST_TONE_LEVELS = [0.16, 0.32, 0.64];
   const TEST_TONE_DURATION = 0.2;
   const TEST_TONE_GAP = 0.08;
   const TEST_TONE_PADDING = 0.3;
@@ -143,6 +144,7 @@
       this.$testSoundControl = this.$container.find('.pl-audio-player-test-sound-control').first();
       this.$testSoundButton = this.$container.find('.pl-audio-player-test-sound').first();
       this.$testSoundDots = this.$container.find('.pl-audio-player-test-sound-dot');
+      this.$muteControl = this.$container.find('.pl-audio-player-mute-control').first();
       this.$muteButton = this.$container.find('.pl-audio-player-mute').first();
       this.$volume = this.$container.find('.pl-audio-player-volume').first();
       this.$playbackCount = this.$container.find('.pl-audio-player-playback-count').first();
@@ -159,6 +161,7 @@
       this.internalPause = false;
       this.loading = this.media.readyState < 1;
       this.testSoundPlaying = false;
+      this.testSoundVolume = 0;
       this.testSoundAnimationFrame = null;
 
       const submitted = Number(this.$playbackCount.val());
@@ -371,10 +374,17 @@
       const muted = this.media.muted || this.media.volume === 0;
       const muteLabel = muted ? 'Unmute' : 'Mute';
       this.$muteButton.attr('data-icon', muted ? 'muted' : 'volume').attr('aria-label', muteLabel);
-      this.$volume.attr('data-muted', String(muted));
-      this.$volume.val(String(this.media.volume));
-      this.$volume.css('--pl-audio-player-volume', `${this.media.volume * 100}%`);
+      this.#renderVolume();
       this.#renderProgress();
+    }
+
+    #renderVolume() {
+      const volume = this.testSoundPlaying ? this.testSoundVolume : this.media.volume;
+      const muted = volume === 0 || (!this.testSoundPlaying && this.media.muted);
+      this.$volume.prop('disabled', this.testSoundPlaying);
+      this.$volume.attr('data-muted', String(muted));
+      this.$volume.val(String(volume));
+      this.$volume.css('--pl-audio-player-volume', `${volume * 100}%`);
     }
 
     #renderState() {
@@ -436,6 +446,12 @@
     async #playTestSound() {
       if (this.testSoundPlaying) return;
       this.testSoundPlaying = true;
+      this.testSoundVolume = 0;
+      this.#renderVolume();
+      this.$muteControl.toggleClass(
+        'pl-audio-player-muted-test',
+        this.media.muted || this.media.volume === 0,
+      );
       this.$testSoundButton.prop('disabled', true).addClass('btn-primary');
       this.$seekLock.attr('data-test-sound-playing', 'true');
       let oscillator = null;
@@ -479,18 +495,18 @@
             (TEST_TONE_LEVELS.length - 1) * TEST_TONE_GAP +
             TEST_TONE_PADDING,
         );
-        const renderDots = () => {
+        const renderTestSound = () => {
           const elapsed = testSoundAudioContext.currentTime - startTime;
           this.$testSoundDots.each((index, dot) => {
             const toneStart = index * (TEST_TONE_DURATION + TEST_TONE_GAP);
-            $(dot).toggleClass(
-              'active',
-              elapsed >= toneStart && elapsed < toneStart + TEST_TONE_DURATION,
-            );
+            const active = elapsed >= toneStart && elapsed < toneStart + TEST_TONE_DURATION;
+            $(dot).toggleClass('active', active);
+            if (active) this.testSoundVolume = TEST_TONE_LEVELS[index] * volume;
           });
-          this.testSoundAnimationFrame = requestAnimationFrame(renderDots);
+          this.#renderVolume();
+          this.testSoundAnimationFrame = requestAnimationFrame(renderTestSound);
         };
-        renderDots();
+        renderTestSound();
       } catch (error) {
         oscillator?.disconnect();
         gain?.disconnect();
@@ -502,6 +518,8 @@
       cancelAnimationFrame(this.testSoundAnimationFrame);
       this.testSoundAnimationFrame = null;
       this.testSoundPlaying = false;
+      this.#renderVolume();
+      this.$muteControl.removeClass('pl-audio-player-muted-test');
       this.$testSoundButton.prop('disabled', false).removeClass('btn-primary');
       this.$seekLock.removeAttr('data-test-sound-playing');
       this.$testSoundDots.removeClass('active');

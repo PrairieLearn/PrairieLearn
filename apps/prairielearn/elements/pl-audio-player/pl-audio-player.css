@@ -17,6 +17,12 @@
   transition: background-color 0.15s ease-in-out;
 }
 
+.pl-audio-player-mute-control.pl-audio-player-muted-test {
+  animation: pl-audio-player-muted-test 0.6s ease-in-out 2;
+  outline: 0.2rem solid transparent;
+  outline-offset: 0.125rem;
+}
+
 .pl-audio-player-mute-control:has(> .pl-audio-player-mute:hover),
 .pl-audio-player-mute-control:has(> .pl-audio-player-mute:focus-visible) {
   background-color: var(--bs-secondary-bg, #e9ecef);
@@ -344,6 +350,12 @@
   }
 }
 
+@keyframes pl-audio-player-muted-test {
+  50% {
+    outline-color: var(--bs-warning, #ffc107);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pl-audio-player-mute-control {
     transition: none;
@@ -351,6 +363,11 @@
 
   .pl-audio-player-icon-loading {
     animation-duration: 1.5s;
+  }
+
+  .pl-audio-player-mute-control.pl-audio-player-muted-test {
+    animation: none;
+    outline-color: var(--bs-warning, #ffc107);
   }
 }
 
