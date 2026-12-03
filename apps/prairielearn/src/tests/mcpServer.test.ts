@@ -420,4 +420,32 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       assert.equal((await selectCourseById(courseId)).title, 'Pushed title');
     });
   });
+
+  test("course data is read with the user's own access", async function () {
+    const { tokens } = await connect({ scope: 'course_data:read' });
+    const call = (name: string, args: Record<string, unknown>) =>
+      callTool(tokens.access_token, name, args);
+    const questions = { course_id: '1', dataset: 'questions', select: ['qid'], limit: 2 };
+    assert.include((await call('get_course_data', questions)).text, 'does not have access');
+
+    await insertCoursePermissionsByUserUid({
+      course_id: '1',
+      uid: config.authUid!,
+      course_role: 'Owner',
+      authn_user_id: '1',
+    });
+    assert.include((await call('list_course_datasets', {})).text, '\nquestions: ');
+
+    const rows = await call('get_course_data', questions);
+    assert.isFalse(rows.isError, rows.text);
+    const [summary, ...lines] = rows.text.split('\n');
+    assert.include(summary, 'The limit was 2');
+    assert.lengthOf(lines, 2);
+    assert.property(JSON.parse(lines[0]), 'qid');
+
+    // The agent is told what went wrong, so it can correct the request.
+    const unknownColumn = await call('get_course_data', { ...questions, select: ['name'] });
+    assert.isTrue(unknownColumn.isError);
+    assert.include(unknownColumn.text, 'select');
+  });
 });
