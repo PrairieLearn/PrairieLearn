@@ -296,28 +296,22 @@ body {
 }
 
 html[data-print-document='answer_key'] .printing-answer-key {
-  align-items: center;
   background: #f5f5f5;
   border: 0.8pt solid #777;
   border-radius: 0.06in;
   box-sizing: border-box;
-  break-inside: avoid;
-  display: grid;
-  gap: 0.1in;
-  grid-template-columns: max-content minmax(0, 1fr);
+  /* Grid continuation pages can place the answer in the label's max-content column. */
+  break-inside: auto;
+  display: block;
   padding: 0.05in 0.08in;
 }
 
-html[data-print-document='answer_key'] .printing-answer-key.printing-answer-key-code {
-  gap: 0.03in;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: max-content minmax(0, 1fr);
-}
-
 html[data-print-document='answer_key'] .printing-answer-key-label {
+  break-after: avoid;
   font-size: 8.5pt;
   font-weight: 700;
   line-height: 1.2;
+  margin-bottom: 0.06in;
   text-transform: uppercase;
 }
 
@@ -515,6 +509,10 @@ html[data-print-document='answer_key'] .printing-answer-key-content pre {
   background-size: 100% 24pt;
   background-repeat: repeat-y;
   min-height: var(--printing-response-area-height, 2.15in);
+}
+
+.printing-blank-response .printing-response-lines {
+  background: none;
 }
 
 .printing-file-editor-name,

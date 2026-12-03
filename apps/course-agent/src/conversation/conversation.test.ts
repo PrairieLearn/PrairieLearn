@@ -22,6 +22,8 @@ const sdk = vi.hoisted(() => ({
   continuationCallback: () => Promise.resolve(),
 }));
 
+vi.mock('agents', () => ({ callable: () => (method: unknown) => method }));
+
 vi.mock('@cloudflare/ai-chat', () => ({
   AIChatAgent: class {
     messages: UIMessage[] = [];
@@ -29,6 +31,7 @@ vi.mock('@cloudflare/ai-chat', () => ({
     state: ConversationState = {
       status: 'offline',
       deadlineAt: null,
+      workingSince: null,
       sandboxLost: false,
       reviewId: null,
       reviewAutoApproving: false,
@@ -266,6 +269,33 @@ function freezeTime() {
 }
 
 const reportedUsage = { ...emptyUsage(), inputTokens: 10_000, outputTokens: 2_000 };
+
+it('keeps when a turn started from starting the sandbox until the turn ends', async () => {
+  freezeTime();
+  stubFetch({ usage: async () => decision() });
+  const { conversation } = fixture();
+  await conversation.onStart();
+  await conversation.persistMessages([
+    { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Edit this question' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'initial' });
+  expect(conversation.state).toMatchObject({
+    status: 'starting',
+    workingSince: '2026-10-27T03:10:00.000Z',
+  });
+  vi.setSystemTime('2026-10-27T03:10:20Z');
+  const [, , options] = vi.mocked(SandboxTurn).mock.calls[0];
+  await options.prepare();
+  options.onReady();
+  expect(conversation.state).toMatchObject({
+    status: 'waiting_for_agent',
+    workingSince: '2026-10-27T03:10:00.000Z',
+  });
+  sdk.finishTurn();
+  await sdk.completeResponse('initial');
+  await vi.waitFor(() => expect(conversation.state.status).toBe('waiting_for_user'));
+  expect(conversation.state.workingSince).toBeNull();
+});
 
 it('checks with PrairieLearn once per decision window rather than before every request', async () => {
   freezeTime();
@@ -591,6 +621,59 @@ it("after Stop, sends an automatic approval with the next message but delivers t
   manual.conversation.recordReviewResult(manual.reviewId, approvedResult);
   await manual.conversation.deliverWaitingResult();
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
+});
+
+it("keeps a review delivery's start time when it replaces a lost sandbox", async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  freezeTime();
+  stubFetch({ usage: async () => decision() });
+  const { conversation, sandbox } = await runningConversation();
+  await submitReview();
+  const reviewId = conversation.state.reviewId!;
+  await vi.mocked(SandboxTurn).mock.results.at(-1)!.value.stop();
+  await sdk.completeResponse('initial');
+  await vi.waitFor(() => expect(conversation.state.status).toBe('waiting_for_user'));
+  conversation.recordReviewResult(reviewId, approvedResult);
+  vi.setSystemTime('2026-10-27T03:11:00Z');
+  // The delivery finds the container gone after claiming the conversation.
+  sandbox.isRunning.mockImplementation(async () => {
+    vi.setSystemTime('2026-10-27T03:11:30Z');
+    return false;
+  });
+  await conversation.deliverWaitingResult();
+  await vi.waitFor(() => expect(conversation.state.status).toBe('starting'));
+  expect(conversation.state.workingSince).toBe('2026-10-27T03:11:00.000Z');
+});
+
+it('adds a message to the running turn only while the agent works', async () => {
+  stubFetch({ usage: async () => decision() });
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  const steer = vi.spyOn(CodexAppServerClient.prototype, 'steer').mockResolvedValue();
+  const state = await runningConversation();
+  const { conversation } = state;
+  const message = {
+    id: crypto.randomUUID(),
+    text: 'Use SI units',
+    location: { path: '/pl/course/1/question/2/preview', page: 'question.preview' },
+  };
+  expect(await conversation.steer(message)).toBe(true);
+  expect(steer).toHaveBeenCalledWith(
+    {
+      tag: `steer:${message.id}`,
+      text: 'Use SI units',
+      page: expect.stringContaining('"question.preview"'),
+    },
+    { type: 'data-steer', id: `steer:${message.id}`, data: message },
+  );
+
+  // A review awaiting its result holds new input here as it does between turns.
+  await submitReview();
+  expect(conversation.state.reviewId).not.toBeNull();
+  expect(await conversation.steer({ id: crypto.randomUUID(), text: 'One more' })).toBe(false);
+  await state.finish();
+  expect(await conversation.steer({ id: crypto.randomUUID(), text: 'After' })).toBe(false);
+  expect(steer).toHaveBeenCalledOnce();
 });
 
 it('saves a review result while limited and delivers it once Resume clears the limit', async () => {
