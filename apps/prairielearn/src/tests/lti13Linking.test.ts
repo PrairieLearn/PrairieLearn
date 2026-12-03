@@ -405,6 +405,8 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
         { publishing_end_date: courseInstance.publishing_end_date },
       );
       await execute("UPDATE course_instances SET enrollment_limit = NULL WHERE id = '1'");
+      // Later tests delete the link, which no longer cascades to its enrollments.
+      await execute('DELETE FROM enrollments WHERE lti13_course_instance_id IS NOT NULL');
     });
 
     test('admits an exact link and sub using its publishing extension', async () => {
@@ -417,7 +419,7 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       const sub = 'exact-invitation-admission-sub';
       const invitation = await createEnrollment({
         courseInstance,
-        pendingLti13CourseInstanceId: lti13CourseInstance.id,
+        lti13CourseInstanceId: lti13CourseInstance.id,
         pendingLti13Sub: sub,
         pendingUin: 'exact-invitation-unmatched-uin',
         status: 'invited',
@@ -466,7 +468,7 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       const lti13CourseInstance = await selectLinkedLtiCourseInstance();
       const invitation = await createEnrollment({
         courseInstance,
-        pendingLti13CourseInstanceId: lti13CourseInstance.id,
+        lti13CourseInstanceId: lti13CourseInstance.id,
         pendingLti13Sub: 'expected-invitation-sub',
         pendingUin: 'wrong-sub-unmatched-uin',
         status: 'invited',
@@ -519,7 +521,7 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       const sub = 'upgrade-exact-invitation-sub';
       const invitation = await createEnrollment({
         courseInstance,
-        pendingLti13CourseInstanceId: lti13CourseInstance.id,
+        lti13CourseInstanceId: lti13CourseInstance.id,
         pendingLti13Sub: sub,
         pendingUin: 'upgrade-exact-invitation-unmatched-uin',
         status: 'invited',
@@ -817,6 +819,59 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       const location = adminPageRes.headers.get('location');
       assert.ok(location);
       assert.include(location, 'lti13_instance/');
+    });
+
+    test('deleting a link deletes its pending invitations but keeps joined enrollments', async () => {
+      const contextId = 'delete-link-context';
+      await linkLtiContext({
+        lti13InstanceId: '1',
+        deploymentId: LTI_DEPLOYMENT_ID,
+        contextId,
+        courseInstanceId: '1',
+      });
+      const link = await queryRow(
+        'SELECT * FROM lti13_course_instances WHERE context_id = $context_id',
+        { context_id: contextId },
+        Lti13CourseInstanceSchema,
+      );
+      const invitation = await createEnrollment({
+        courseInstance,
+        lti13CourseInstanceId: link.id,
+        pendingLti13Sub: 'delete-link-pending-sub',
+        pendingUin: 'delete-link-pending-uin',
+      });
+      const student = await selectOrInsertUserByUid('delete-link-student@example.com');
+      const joined = await createEnrollment({
+        courseInstance,
+        userId: student.id,
+        status: 'joined',
+        firstJoinedAt: new Date(),
+        lti13CourseInstanceId: link.id,
+      });
+
+      const pageUrl = `${siteUrl}/pl/course_instance/1/instructor/instance_admin/lti13_instance/${link.id}`;
+      const pageRes = await fetchCheerio(pageUrl);
+      assert.equal(pageRes.status, 200);
+      const postRes = await fetchCheerio(pageUrl, {
+        method: 'POST',
+        body: new URLSearchParams({
+          __csrf_token: pageRes.$('input[name="__csrf_token"]').first().val() as string,
+          __action: 'delete_lti13_course_instance',
+        }),
+        redirect: 'manual',
+      });
+      assert.equal(postRes.status, 302);
+
+      expect(await selectEnrollments([invitation.id, joined.id])).toEqual([
+        { ...joined, lti13_course_instance_id: null },
+      ]);
+      assert.isNull(
+        await queryOptionalRow(
+          'SELECT * FROM lti13_course_instances WHERE id = $id',
+          { id: link.id },
+          Lti13CourseInstanceSchema,
+        ),
+      );
     });
   });
 
