@@ -97,11 +97,24 @@ const CourseDataArguments = CourseDataQuerySchema.extend({
   dataset: z.string().describe('Dataset to download, from list_course_datasets.'),
 });
 export type CourseDataRequest = z.infer<typeof CourseDataArguments>;
+const AccessControlMigrationArguments = z.strictObject({
+  path: z
+    .string()
+    .regex(/(^|\/)infoAssessment\.json$/, 'must be the path of an infoAssessment.json file')
+    .describe('Path of the infoAssessment.json file, relative to the course directory.'),
+  fallback_release_date: z
+    .string()
+    .describe(
+      'Release date, as YYYY-MM-DDTHH:MM:SS in the course timezone, for rules that grant access without a start date. When moving an assessment to a new term, use the start of the new term.',
+    ),
+});
+export type AccessControlMigrationRequest = z.infer<typeof AccessControlMigrationArguments>;
 
 /** Serves the course data tools; replies go to the model. */
 export interface CourseDataTools {
   listCourseDatasets(): Promise<ToolReply>;
   getCourseData(request: CourseDataRequest): Promise<ToolReply>;
+  migrateAccessControl(request: AccessControlMigrationRequest): Promise<ToolReply>;
 }
 /**
  * `request_user_input_async` completes an agent message whose text Codex never streams, so its
@@ -340,6 +353,11 @@ export class CodexAppServerClient {
         if (!request.success) return invalidArguments(request.error);
         return await replyWithError(() => this.courseData.getCourseData(request.data));
       }
+      case migrateAccessControlTool.name: {
+        const request = AccessControlMigrationArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() => this.courseData.migrateAccessControl(request.data));
+      }
       case requestChangesTool.name: {
         // The tool is offered only when reviews are handled, so this call is a protocol error.
         if (!this.onReview) throw new Error('Review handling is not configured');
@@ -442,6 +460,7 @@ export class CodexAppServerClient {
               ...(this.onReview ? [requestChangesTool] : []),
               listCourseDatasetsTool,
               courseDataTool,
+              migrateAccessControlTool,
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
             ],
@@ -704,6 +723,14 @@ const courseDataTool = {
   description:
     "Download the selected columns of one dataset of this course's PrairieLearn data as a JSONL file in the sandbox, optionally filtered, sorted, and limited. To narrow results to a course instance, assessment, or question, filter by course_instance_short_name, assessment_tid, or qid, the directory names in the course files; there is no need to look up IDs first. The reply gives the file's path and row count, and says if the file does not hold every matching row.",
   inputSchema: toolInputSchema(CourseDataArguments),
+} satisfies DynamicToolSpec;
+
+const migrateAccessControlTool = {
+  type: 'function',
+  name: 'migrate_access_control',
+  description:
+    "Convert an assessment's legacy allowAccess rules to accessControl in its infoAssessment.json, with PrairieLearn's own converter (the same as its \"Migrate to modern format\" button). Use it rather than rewriting the rules yourself. The reply lists the converter's notes, such as rules it left out; if the rules cannot be converted, the file is unchanged and the reply gives the reasons.",
+  inputSchema: toolInputSchema(AccessControlMigrationArguments),
 } satisfies DynamicToolSpec;
 
 const requestChangesTool = {

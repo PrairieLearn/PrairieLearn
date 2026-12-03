@@ -18,6 +18,10 @@ function runner({
       success: false,
       text: 'Not used in this test',
     }),
+    migrateAccessControl: async (): Promise<ToolReply> => ({
+      success: false,
+      text: 'Not used in this test',
+    }),
   },
   refuseSteer = false,
 } = {}) {
@@ -476,6 +480,7 @@ describe('course agent turns', () => {
         if (dataset === 'missing') throw new Error('404: Unknown dataset "missing"');
         return { success: true, text: `Wrote rows for ${dataset}` };
       }),
+      migrateAccessControl: vi.fn(async () => ({ success: true, text: 'Migrated' })),
     };
     const { native, commands, emit } = runner({ courseData });
     await native.connect();
@@ -484,6 +489,7 @@ describe('course agent turns', () => {
       dynamicTools: [
         { name: 'list_course_datasets' },
         { name: 'get_course_data' },
+        { name: 'migrate_access_control' },
         { name: 'offer_page' },
         { name: 'offer_reload' },
       ],
@@ -624,6 +630,7 @@ describe('course agent turns', () => {
         dynamicTools: [
           { name: 'list_course_datasets' },
           { name: 'get_course_data' },
+          { name: 'migrate_access_control' },
           {
             name: 'offer_page',
             inputSchema: {

@@ -38,6 +38,7 @@ import { CodexAppServerClient, type TurnInput } from '../sandbox/codex.js';
 import type { CourseSource } from '../sandbox/sandbox.js';
 import { SandboxTurn } from '../sandbox/turn.js';
 
+import { migrateAccessControl } from './access-control-migration.js';
 import {
   type Attachment,
   IMAGE_SIGNATURE_BYTES,
@@ -1091,6 +1092,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         listCourseDatasets: () => listCourseDatasets(this.prairieLearnContext()),
         getCourseData: (request) =>
           getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
+        migrateAccessControl: (request) =>
+          migrateAccessControl({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
     ));
