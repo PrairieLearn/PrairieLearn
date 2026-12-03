@@ -459,7 +459,8 @@
       this.#setLoading(true);
       const started = this.media.play();
       if (started && typeof started.catch === 'function') {
-        started.catch(() => {
+        started.catch((error) => {
+          if (error.name === 'AbortError') return;
           if (this.media.error) {
             this.#onError();
             return;

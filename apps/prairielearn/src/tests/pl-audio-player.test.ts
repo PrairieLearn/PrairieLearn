@@ -72,6 +72,9 @@ function createPlayer({
     state.paused = false;
     state.ended = false;
     dispatch('play');
+    if (media.paused) {
+      throw new dom.window.DOMException('Playback was interrupted by a pause.', 'AbortError');
+    }
   });
   media.play = play;
   media.pause = vi.fn(() => {
@@ -327,7 +330,7 @@ describe('pl-audio-player', () => {
     expect(player.playButton.disabled).toBe(true);
     player.start();
     expect(play).not.toHaveBeenCalled();
-    await player.media.play();
+    await expect(player.media.play()).rejects.toThrow('Playback was interrupted by a pause.');
     expect(player.media.paused).toBe(true);
     expect(player.count.value).toBe('0');
 
@@ -372,7 +375,7 @@ describe('pl-audio-player', () => {
     expect(player.playButton.disabled).toBe(true);
 
     player.finish();
-    await player.media.play();
+    await expect(player.media.play()).rejects.toThrow('Playback was interrupted by a pause.');
     expect(player.media.paused).toBe(true);
     expect(player.count.value).toBe('1');
   });
@@ -402,6 +405,23 @@ describe('pl-audio-player', () => {
 
     expect(player.playButton.getAttribute('aria-busy')).toBe('false');
     expect(player.container.textContent).toContain('Audio failed to load; play not used.');
+    expect(player.count.value).toBe('0');
+  });
+
+  it('reports playback failures that are not caused by an interrupted play request', async () => {
+    const player = createPlayer();
+    await player.initialize();
+    player.play.mockRejectedValueOnce(
+      new player.dom.window.DOMException('Playback is not allowed.', 'NotAllowedError'),
+    );
+
+    player.playButton.click();
+    await Promise.resolve();
+
+    expect(player.container.querySelector('.pl-audio-player-status')!.textContent).toBe(
+      'Could not start playback.',
+    );
+    expect(player.playButton.getAttribute('aria-busy')).toBe('false');
     expect(player.count.value).toBe('0');
   });
 
@@ -436,7 +456,7 @@ describe('pl-audio-player', () => {
       player.container.querySelector<HTMLElement>('.pl-audio-player-play-tooltip')!.hidden,
     ).toBe(true);
     expect(player.playButton.disabled).toBe(true);
-    await player.media.play();
+    await expect(player.media.play()).rejects.toThrow('Playback was interrupted by a pause.');
     player.dispatch('playing');
     expect(player.media.paused).toBe(true);
     expect(player.count.value).toBe('2');
@@ -491,9 +511,14 @@ describe('pl-audio-player', () => {
     first.start();
     first.finish();
     second.start();
+    await Promise.resolve();
     expect(second.media.paused).toBe(true);
     expect(second.count.value).toBe('1');
     expect(second.playButton.disabled).toBe(true);
+    expect(second.container.querySelector('.pl-audio-player-remaining')!.textContent).toBe(
+      'No plays left',
+    );
+    expect(second.container.querySelector('.pl-audio-player-status')!.textContent).toBe('');
   });
 
   it('restores the greater submitted count and works when browser storage is blocked', async () => {
