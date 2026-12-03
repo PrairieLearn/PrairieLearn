@@ -47,6 +47,9 @@ test('keeps long answer-panel explanations and equations within the printed page
     for (const step of steps) {
       await expect(page.getByText(step, { exact: true })).toHaveCount(1);
     }
+    await expect(page.locator('.printing-answer-key-content mjx-container > svg')).toHaveCount(
+      steps.length,
+    );
     const overflow = await page
       .locator('.printing-answer-key-content p, .printing-answer-key-content mjx-container > svg')
       .evaluateAll((elements) =>
