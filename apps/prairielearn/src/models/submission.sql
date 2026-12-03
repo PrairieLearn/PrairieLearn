@@ -25,3 +25,24 @@ FROM
   submissions
 WHERE
   id = $submission_id;
+
+-- BLOCK select_latest_submission_workspace_files
+SELECT
+  COALESCE(
+    (
+      SELECT
+        jsonb_path_query_array(
+          submitted_answer,
+          '$._files[*] ? (@.source == "workspace")'
+        )
+      FROM
+        submissions
+      WHERE
+        variant_id = $variant_id
+      ORDER BY
+        id DESC
+      LIMIT
+        1
+    ),
+    '[]'::jsonb
+  );

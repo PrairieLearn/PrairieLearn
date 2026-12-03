@@ -79,12 +79,7 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
           pageNote,
           navTitle,
           navTitleHref,
-          examGrace: examGrace
-            ? {
-                ...examGrace,
-                variantId,
-              }
-            : null,
+          examGrace,
           showLogs:
             res.locals.authz_data?.has_course_instance_permission_view ||
             res.locals.authz_data?.has_course_permission_preview,

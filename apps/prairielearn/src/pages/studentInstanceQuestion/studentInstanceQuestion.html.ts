@@ -86,9 +86,7 @@ export function StudentInstanceQuestion({
                   showsTimeoutWarning: true,
                   reloadOnFail: true,
                   csrfToken: resLocals.__csrf_token,
-                  ...(examGrace
-                    ? { examGrace, hasWorkspace: resLocals.question.workspace_image !== null }
-                    : {}),
+                  ...(examGrace ? { examGrace } : {}),
                 },
                 'time-limit-data',
               )}

@@ -13,14 +13,6 @@ import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessment
 
 import { getQuestionFormData, isQuestionFormDirty } from './questionForm.js';
 
-export interface ExamGraceExpiryOptions {
-  form?: HTMLFormElement;
-  variantId?: string;
-  forceSave?: boolean;
-  workspaceOnly?: boolean;
-  save?: (saveId: string) => Promise<unknown>;
-}
-
 export function initializeExamGrace(config: ExamGraceClientConfig) {
   const client = createAssessmentInstanceTrpcClient({
     ...config.context,
@@ -55,29 +47,25 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     }
   };
 
-  const expire = (options: ExamGraceExpiryOptions = {}) => {
+  const expire = () => {
     if (expired) return;
     expired = true;
-    const form =
-      options.form ?? document.querySelector<HTMLFormElement>('form.question-form') ?? undefined;
+    const form = document.querySelector<HTMLFormElement>('form.question-form');
     // Capture before making the question inert; element handlers contribute to this snapshot.
     const snapshot = form ? getQuestionFormData(form) : undefined;
     const dirty = !!form && !!snapshot && isQuestionFormDirty(form, snapshot);
     const question = form?.closest<HTMLElement>('.question-container');
     if (question) question.inert = true;
-    if (!dirty && !options.forceSave) {
+    if (!dirty) {
       redirect();
       return;
     }
     const formData: Record<string, string | string[]> = {};
-    if (snapshot) {
-      for (const key of new Set(snapshot.keys())) {
-        const values = snapshot.getAll(key).map((value) => value.toString());
-        formData[key] = values.length === 1 ? values[0] : values;
-      }
+    for (const key of new Set(snapshot.keys())) {
+      const values = snapshot.getAll(key).map((value) => value.toString());
+      formData[key] = values.length === 1 ? values[0] : values;
     }
     const variantId =
-      options.variantId ??
       question?.dataset.variantId ??
       (typeof formData.__variant_id === 'string' ? formData.__variant_id : undefined);
     let clientEnd =
@@ -95,12 +83,10 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
         form: false,
         body: html`
           <p>
-            ${
-              options.workspaceOnly && !dirty
-                ? 'Do you want to save the final version of your workspace files for grading?'
-                : 'You have unsaved answers. Save your work as it was when your time expired, or discard it.'
-            }
+            You have unsaved answers. Save your work as it was when your time expired, or discard
+            it.
           </p>
+          <p role="alert" class="alert alert-danger" data-grace-error hidden></p>
           <p class="mb-0">
             Time to choose:
             <span role="timer" aria-label="Saving time remaining" data-grace-countdown
@@ -122,12 +108,14 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     const saveButton = modalElement.querySelector<HTMLButtonElement>('[data-grace-save]')!;
     const discardButton = modalElement.querySelector<HTMLButtonElement>('[data-grace-discard]')!;
     const countdown = modalElement.querySelector<HTMLElement>('[data-grace-countdown]')!;
+    const error = modalElement.querySelector<HTMLElement>('[data-grace-error]')!;
     const modal = window.bootstrap.Modal.getOrCreateInstance(modalElement, {
       backdrop: 'static',
       keyboard: false,
     });
     modal.show();
     let saving = false;
+    let admission: { id: string; expiresAt: string } | undefined;
     saveButton.disabled = !variantId;
     const tick = () => {
       const remaining = Math.max(0, clientEnd - performance.now());
@@ -148,25 +136,33 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
       saveButton.disabled = true;
       discardButton.disabled = true;
       saveButton.textContent = 'Saving answers…';
+      error.hidden = true;
       try {
-        const admission = await client.examGrace.beginSave.mutate({
-          token: config.context.token,
-          variantId,
-        });
-        if (options.save) {
-          await options.save(admission.id);
-        } else {
-          await client.examGrace.save.mutate({
+        if (
+          !admission ||
+          serverClockOrigin + Date.parse(admission.expiresAt) <= performance.now()
+        ) {
+          admission = await client.examGrace.beginSave.mutate({
             token: config.context.token,
-            saveId: admission.id,
-            formData,
+            variantId,
           });
         }
-      } catch {
-        // Choosing Save completes this tab's workflow even when the request fails.
-      } finally {
+        await client.examGrace.save.mutate({
+          token: config.context.token,
+          saveId: admission.id,
+          formData,
+        });
         window.clearInterval(timer);
         redirect();
+      } catch {
+        saving = false;
+        saveButton.disabled = false;
+        discardButton.disabled = false;
+        saveButton.textContent = 'Try saving again';
+        error.textContent =
+          'Your answers could not be saved. Try again before the saving period ends.';
+        error.hidden = false;
+        tick();
       }
     });
     const requestedAt = performance.now();

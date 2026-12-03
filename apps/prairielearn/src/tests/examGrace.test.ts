@@ -19,6 +19,7 @@ import { config } from '../lib/config.js';
 import { SubmissionSchema, type User, VariantSchema } from '../lib/db-types.js';
 import { saveSubmission } from '../lib/grading.js';
 import * as workspace from '../lib/workspace.js';
+import { selectOptionalAssessmentInstanceGraceSave } from '../models/assessment-instance-grace-save.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { selectCourseById } from '../models/course.js';
@@ -350,13 +351,13 @@ describe('Exam grace server', { concurrent: false }, () => {
   });
 
   test.each([true, false])(
-    'saves fresh workspace files while preserving the latest raw answer (previous submission: %s)',
+    'preserves previously submitted workspace files during grace (previous submission: %s)',
     async (hasPreviousSubmission) => {
       await withExam(
         async (fixture) => {
           await tmp.withDir(
             async ({ path }) => {
-              let contents = 'Previous workspace files';
+              const contents = 'Previous workspace files';
               let zipNumber = 0;
               const getGradedFiles = vi
                 .spyOn(workspace, 'getGradedFiles')
@@ -398,7 +399,8 @@ describe('Exam grace server', { concurrent: false }, () => {
                     course,
                   );
                 }
-                contents = 'Final workspace files';
+                getGradedFiles.mockClear();
+                getGradedFiles.mockRejectedValue(new Error('Live workspace files are unavailable'));
                 const { token } = await client(fixture, start).context.query();
                 const grace = client(fixture, at(1_000));
                 const { id } = await grace.beginSave.mutate({
@@ -406,6 +408,8 @@ describe('Exam grace server', { concurrent: false }, () => {
                   variantId: fixture.variantId,
                 });
                 await grace.saveWorkspace.mutate({ token, saveId: id });
+                expect(await selectOptionalAssessmentInstanceGraceSave(id)).toBeNull();
+                expect(getGradedFiles).not.toHaveBeenCalled();
                 const submission = await latestSubmission(fixture);
                 expect(submission.raw_submitted_answer).toEqual(rawAnswer);
                 expect(submission).toMatchObject({
@@ -413,14 +417,33 @@ describe('Exam grace server', { concurrent: false }, () => {
                   graded_at: null,
                   broken: false,
                 });
-                expect(submission.submitted_answer?._files).toEqual([
+                const workspaceFiles = hasPreviousSubmission
+                  ? [
+                      {
+                        name: 'starter_code.c',
+                        contents: Buffer.from(contents).toString('base64'),
+                        source: 'workspace',
+                      },
+                    ]
+                  : [];
+                expect(submission.submitted_answer?._files ?? []).toEqual([
                   ...(hasPreviousSubmission ? [uploadedFile] : []),
-                  {
-                    name: 'starter_code.c',
-                    contents: Buffer.from(contents).toString('base64'),
-                    source: 'workspace',
-                  },
+                  ...workspaceFiles,
                 ]);
+
+                const { id: formSaveId } = await grace.beginSave.mutate({
+                  token,
+                  variantId: fixture.variantId,
+                });
+                await grace.save.mutate({
+                  token,
+                  saveId: formSaveId,
+                  formData: { __variant_id: fixture.variantId, notes: 'Changed answer' },
+                });
+                const formSubmission = await latestSubmission(fixture);
+                expect(formSubmission.raw_submitted_answer).toEqual({ notes: 'Changed answer' });
+                expect(formSubmission.submitted_answer?._files ?? []).toEqual(workspaceFiles);
+                expect(getGradedFiles).not.toHaveBeenCalled();
               } finally {
                 getGradedFiles.mockRestore();
               }

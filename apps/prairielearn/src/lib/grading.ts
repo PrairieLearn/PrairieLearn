@@ -11,6 +11,7 @@ import { updateCourseInstanceUsagesForSubmission } from '../models/course-instan
 import { insertGradingJob, updateGradingJobAfterGrading } from '../models/grading-job.js';
 import { computeNextAllowedGradingTimeMs } from '../models/instance-question.js';
 import { insertSharedQuestionUsagesForSubmission } from '../models/shared-question-usages.js';
+import { selectLatestSubmissionWorkspaceFiles } from '../models/submission.js';
 import { lockVariant } from '../models/variant.js';
 import * as questionServers from '../question-servers/index.js';
 
@@ -207,8 +208,20 @@ export async function saveSubmission(
     gradable: true,
   };
 
-  // if workspace, get workspace_id
-  if (question.workspace_image != null) {
+  if (submissionData.grace_period && question.workspace_image != null) {
+    // Workspace containers remain writable after expiry. Only previously submitted files
+    // are trusted during grace until workspace storage supports deadline snapshots.
+    const files = await selectLatestSubmissionWorkspaceFiles({ variant_id: variant.id });
+    if (Array.isArray(submission.submitted_answer._files)) {
+      submission.submitted_answer._files = submission.submitted_answer._files.filter(
+        (file) => file.source !== 'workspace',
+      );
+    }
+    if (files.length > 0) {
+      submission.raw_submitted_answer = structuredClone(submission.submitted_answer);
+      (submission.submitted_answer._files ??= []).push(...files);
+    }
+  } else if (question.workspace_image != null) {
     const workspace_id = await sqldb.queryOptionalScalar(
       sql.select_workspace_id,
       { variant_id: submission.variant_id },

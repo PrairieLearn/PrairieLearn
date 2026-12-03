@@ -220,16 +220,15 @@ export async function saveExamGraceWorkspace(options: ExamGraceSaveOptions) {
   return await saveExamGraceAnswer({
     ...options,
     getSubmittedAnswer: async ({ variant, question }) => {
-      if (question.workspace_image === null || variant.workspace_id === null) {
-        throw new HttpStatusError(403, 'This question does not have a workspace');
+      if (
+        question.workspace_image === null ||
+        !question.workspace_graded_files?.length ||
+        variant.workspace_id === null
+      ) {
+        throw new HttpStatusError(403, 'This question does not collect workspace files');
       }
       const latest = await selectOptionalLatestSubmissionRawAnswer({ variant_id: variant.id });
-      const answer = latest?.raw_submitted_answer ?? {};
-      // Older answers may contain workspace files; saveSubmission fetches their current versions.
-      if (Array.isArray(answer._files)) {
-        answer._files = answer._files.filter((file) => file.source !== 'workspace');
-      }
-      return answer;
+      return latest?.raw_submitted_answer ?? {};
     },
   });
 }

@@ -23,7 +23,7 @@ export function Workspace({
   pageNote?: string;
   navTitle: string;
   navTitleHref: string;
-  examGrace: (ExamGraceClientConfig & { variantId: string }) | null;
+  examGrace: ExamGraceClientConfig | null;
   showLogs: boolean;
   heartbeatIntervalSec: number;
   visibilityTimeoutSec: number;
