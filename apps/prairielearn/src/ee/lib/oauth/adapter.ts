@@ -1,0 +1,114 @@
+import * as crypto from 'node:crypto';
+
+import { type Adapter, type AdapterPayload, errors } from 'oidc-provider';
+
+import { IdSchema } from '@prairielearn/zod';
+
+import {
+  consumeOauthRecord,
+  deleteOauthGrant,
+  deleteOauthRecord,
+  deleteOauthRecordsByGrantId,
+  selectOptionalOauthRecord,
+  selectOptionalOauthRecordByUid,
+  upsertOauthRecord,
+} from '../../models/oauth-record.js';
+
+// The library asks for an adapter per kind of record. Any other kind belongs to a feature that is
+// turned off, some of which need guarantees this adapter does not make, so it is refused.
+const MODELS = new Set([
+  'AccessToken',
+  'AuthorizationCode',
+  'Client',
+  'Grant',
+  'Interaction',
+  'RefreshToken',
+  'Session',
+]);
+
+// The ID of one of these is the value its holder presents to get access, so only its hash is
+// stored, and the copy the library puts in the payload (`jti`) is left out. A session's or
+// interaction's ID is also presented, but in a cookie the library signs, so the ID alone is no use.
+const HASHED_ID_MODELS = new Set(['AccessToken', 'AuthorizationCode', 'RefreshToken']);
+
+// A replaced refresh token still works this long, for agents whose sessions refresh at once or
+// that lose a response. Reuse after that is taken as theft, and the library revokes the grant.
+const REFRESH_TOKEN_REUSE_GRACE_SECONDS = 60;
+
+/** Stores the oidc-provider library's records in `oauth_records`. */
+export class OauthRecordAdapter implements Adapter {
+  private readonly hashed: boolean;
+  private readonly reuseGraceSeconds: number;
+
+  constructor(private readonly model: string) {
+    if (!MODELS.has(model)) throw new Error(`OAuth record kind ${model} is not supported`);
+    this.hashed = HASHED_ID_MODELS.has(model);
+    this.reuseGraceSeconds = model === 'RefreshToken' ? REFRESH_TOKEN_REUSE_GRACE_SECONDS : 0;
+  }
+
+  private key(id: string) {
+    return {
+      model: this.model,
+      id: this.hashed ? crypto.createHash('sha256').update(id, 'utf8').digest('hex') : id,
+    };
+  }
+
+  async upsert(id: string, payload: AdapterPayload, expiresIn: number) {
+    const { jti: _jti, ...stored } = payload;
+    await upsertOauthRecord({
+      ...this.key(id),
+      payload: this.hashed ? stored : payload,
+      grant_id: payload.grantId ?? null,
+      uid: payload.uid ?? null,
+      // Accounts are PrairieLearn users, so the account ID is the user's ID.
+      user_id: payload.accountId == null ? null : IdSchema.parse(payload.accountId),
+      expires_at: expiresIn ? new Date(Date.now() + expiresIn * 1000) : null,
+    });
+  }
+
+  async find(id: string): Promise<AdapterPayload | undefined> {
+    const record = await selectOptionalOauthRecord(this.key(id));
+    if (!record) return undefined;
+    // The library treats any `consumed` record as reused, so one within its grace period is
+    // reported as unused.
+    const consumedAt = record.consumed_at?.getTime();
+    const reused =
+      consumedAt !== undefined && Date.now() - consumedAt >= this.reuseGraceSeconds * 1000;
+    return {
+      ...record.payload,
+      jti: id,
+      ...(reused && { consumed: Math.floor(consumedAt / 1000) }),
+    };
+  }
+
+  // Only sessions are looked up this way, and their payloads are stored whole.
+  async findByUid(uid: string): Promise<AdapterPayload | undefined> {
+    const record = await selectOptionalOauthRecordByUid({ model: this.model, uid });
+    return record?.payload;
+  }
+
+  async findByUserCode(): Promise<undefined> {
+    throw new Error('The device flow is not supported');
+  }
+
+  async consume(id: string) {
+    // Two uses at once both pass the library's own check, so outside the grace period the second
+    // is caught here, where it is atomic, and handled as the library handles any reuse.
+    if (
+      await consumeOauthRecord({ ...this.key(id), reuse_grace_seconds: this.reuseGraceSeconds })
+    ) {
+      return;
+    }
+    const record = await selectOptionalOauthRecord(this.key(id));
+    if (record?.grant_id) await deleteOauthGrant(record.grant_id);
+    throw new errors.InvalidGrant(`${this.model} was already used`);
+  }
+
+  async destroy(id: string) {
+    await deleteOauthRecord(this.key(id));
+  }
+
+  async revokeByGrantId(grantId: string) {
+    await deleteOauthRecordsByGrantId(grantId);
+  }
+}

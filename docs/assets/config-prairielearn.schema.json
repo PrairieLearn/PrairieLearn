@@ -1387,6 +1387,10 @@
         }
       ]
     },
+    "mcpOauthRegistrationsPerHour": {
+      "default": 60,
+      "type": "number"
+    },
     "newsFeedUrl": {
       "default": null,
       "type": ["string", "null"]
