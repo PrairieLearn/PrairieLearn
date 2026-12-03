@@ -476,6 +476,42 @@ it('stops at the usage limit, and Resume clears it once PrairieLearn allows it, 
   expect(vi.mocked(SandboxTurn).mock.calls).toHaveLength(turns + 1);
 });
 
+it('keeps the sandbox for a refused message when its idle time ends while Resume waits', async () => {
+  freezeTime();
+  const gate = Promise.withResolvers<Response>();
+  const usage = vi
+    .fn()
+    .mockResolvedValueOnce(decision())
+    .mockResolvedValueOnce(decision({ status: 'limited', retryAt: expiresAt }))
+    .mockReturnValueOnce(gate.promise)
+    .mockImplementation(async () => decision());
+  stubFetch({ usage });
+  const state = await runningConversation();
+  const { conversation, sandbox, saved } = state;
+  expect((await state.request()).status).toBe(200);
+  vi.setSystemTime('2026-10-27T03:11:01Z');
+  expect((await state.request()).status).toBe(429);
+  await state.finish();
+  await conversation.persistMessages([
+    ...conversation.messages,
+    { id: 'refused', role: 'user', parts: [{ type: 'text', text: 'Use SI units' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'refused' });
+  const turns = vi.mocked(SandboxTurn).mock.calls.length;
+
+  const resumed = conversation.resume();
+  const { deadline } = saved.get('conversation') as {
+    deadline: Parameters<Conversation['onDeadline']>[0];
+  };
+  vi.setSystemTime(Date.parse(deadline.at) + 1000);
+  await conversation.onDeadline(deadline);
+  gate.resolve(decision());
+  expect(await resumed).toBe(true);
+  expect(sandbox.checkpoint).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledTimes(turns + 1));
+  expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.text).toBe('Use SI units');
+});
+
 it('decides Resume only after reporting all unsent usage', async () => {
   freezeTime();
   const usage = vi

@@ -1,13 +1,14 @@
 import { z } from 'zod';
 
 import type { UsageReport } from '@prairielearn/course-agent-types';
-import { execute, loadSqlEquiv, queryRow } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryOptionalScalar, queryRow } from '@prairielearn/postgres';
+import { IdSchema } from '@prairielearn/zod';
 
 import type { CourseAgentConversation } from '../../lib/db-types.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
-/** A retried report has the same ID, so it is recorded once. */
+/** A retried report has the same ID, so it is recorded once. Returns whether it was new. */
 export async function insertCourseAgentUsageReport({
   conversation,
   report,
@@ -19,20 +20,25 @@ export async function insertCourseAgentUsageReport({
   cost: number;
   created_at: Date;
 }) {
-  await execute(sql.insert_usage_report, {
-    course_agent_conversation_id: conversation.id,
-    user_id: conversation.user_id,
-    report_id: report.reportId,
-    model: report.model,
-    input_tokens: report.usage.inputTokens,
-    input_tokens_cache_read: report.usage.cachedInputTokens,
-    input_tokens_cache_write: report.usage.cacheWriteInputTokens,
-    output_tokens: report.usage.outputTokens,
-    output_tokens_reasoning: report.usage.reasoningTokens,
-    web_search_calls: report.usage.webSearchCalls,
-    cost,
-    created_at,
-  });
+  const id = await queryOptionalScalar(
+    sql.insert_usage_report,
+    {
+      course_agent_conversation_id: conversation.id,
+      user_id: conversation.user_id,
+      report_id: report.reportId,
+      model: report.model,
+      input_tokens: report.usage.inputTokens,
+      input_tokens_cache_read: report.usage.cachedInputTokens,
+      input_tokens_cache_write: report.usage.cacheWriteInputTokens,
+      output_tokens: report.usage.outputTokens,
+      output_tokens_reasoning: report.usage.reasoningTokens,
+      web_search_calls: report.usage.webSearchCalls,
+      cost,
+      created_at,
+    },
+    IdSchema,
+  );
+  return id !== null;
 }
 
 export const CourseAgentConversationUsageSchema = z.object({

@@ -643,7 +643,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return;
     }
     if (expected.kind === 'idle') {
-      await this.backupAndShutdown();
+      // Resume is the user returning; the sandbox it is about to send refused messages to stays.
+      if (this.recovering) await this.scheduleDeadline('idle');
+      else await this.backupAndShutdown();
     } else if (expected.kind === 'recovery') {
       const recovered = await this.resume({ explicit: false }).catch((error: unknown) => {
         this.reportError(error);

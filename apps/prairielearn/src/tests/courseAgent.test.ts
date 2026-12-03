@@ -257,7 +257,8 @@ describe('Course agent access and conversation privacy', () => {
         assert(week.resetsAt);
         expect(week.used).toBeCloseTo(0.5, 6);
         // Reaching both limits waits for the later reset, the end of the week.
-        expect(await decision(await report(a, usageReport(100_000_000)))).toEqual({
+        const last = usageReport(100_000_000);
+        expect(await decision(await report(a, last))).toEqual({
           status: 'limited',
           retryAt: week.resetsAt.toISOString(),
         });
@@ -266,12 +267,16 @@ describe('Course agent access and conversation privacy', () => {
         expect(reached.used).toBeCloseTo(1, 6);
         expect(reachedWeek.used).toBeCloseTo(1, 6);
 
-        // A week later both windows have ended, so the next request starts both in full.
+        // A week later both windows have ended, so the next request starts both in full. A retry
+        // of a report already recorded is not a request, so it starts neither.
         await execute(sql.move_usage_back, { user_id: owner.id, hours: 7 * 24 });
-        expect(await selectCourseAgentUsageLimits(owner.id)).toEqual([
+        const ended = [
           { window: 'session', used: 0, resetsAt: null },
           { window: 'week', used: 0, resetsAt: null },
-        ]);
+        ];
+        expect(await selectCourseAgentUsageLimits(owner.id)).toEqual(ended);
+        expect(await decision(await report(a, last))).toEqual({ status: 'allowed' });
+        expect(await selectCourseAgentUsageLimits(owner.id)).toEqual(ended);
         expect(await decision(await report(a, usageReport()))).toEqual({ status: 'allowed' });
         const [newSession, newWeek] = await selectCourseAgentUsageLimits(owner.id);
         assert(newSession.resetsAt && newWeek.resetsAt);

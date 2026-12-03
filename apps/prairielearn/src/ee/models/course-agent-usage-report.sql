@@ -29,7 +29,9 @@ VALUES
     $cost,
     $created_at
   )
-ON CONFLICT (course_agent_conversation_id, report_id) DO NOTHING;
+ON CONFLICT (course_agent_conversation_id, report_id) DO NOTHING
+RETURNING
+  id;
 
 -- BLOCK select_conversation_usage
 SELECT

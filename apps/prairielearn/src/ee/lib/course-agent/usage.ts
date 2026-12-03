@@ -10,6 +10,7 @@ import { selectOptionalCourseAgentConversationByAgentId } from '../../models/cou
 import { insertCourseAgentUsageReport } from '../../models/course-agent-usage-report.js';
 import {
   advanceCourseAgentUsageWindows,
+  lockCourseAgentUsageWindows,
   selectCourseAgentUsageWindowCosts,
 } from '../../models/course-agent-usage-window.js';
 
@@ -84,13 +85,20 @@ export async function recordCourseAgentUsageReport(
   const limits = await runInTransactionAsync(async () => {
     // The windows, the report and the decision share one time, so usage that starts a window
     // counts toward it and a window cannot end between recording and deciding.
-    const now = await advanceCourseAgentUsageWindows({
-      user_id: conversation.user_id,
-      ...WINDOW_SECONDS,
-    });
+    const now = await lockCourseAgentUsageWindows(conversation.user_id);
     // A report that only asks for a decision is not worth a row.
-    if (cost > 0)
-      await insertCourseAgentUsageReport({ conversation, report, cost, created_at: now });
+    const recorded =
+      cost > 0 &&
+      (await insertCourseAgentUsageReport({ conversation, report, cost, created_at: now }));
+    // A window starts with new usage or a request for a decision, not with a retry of a report
+    // that was already recorded, which could start a window hours before the user returns.
+    if (recorded || cost === 0) {
+      await advanceCourseAgentUsageWindows({
+        user_id: conversation.user_id,
+        now,
+        ...WINDOW_SECONDS,
+      });
+    }
     return await selectCourseAgentUsageLimits(conversation.user_id, now);
   });
   const resets = limits.flatMap(({ used, resetsAt }) =>
