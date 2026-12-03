@@ -8,9 +8,9 @@ description: Set up a PrairieLearn course instance for a new term from an existi
 Set up a new course instance that runs the new term the way the source one ran its term.
 
 - Copy the source [course instance](https://docs.prairielearn.com/courseInstance/).
-- Move every date to the same week of instruction, weekday, and time in the new term, using both terms' official academic calendars.
+- Move every date to the same week of instruction, weekday, and time in the new term, using the university's academic calendar for both terms.
 - Keep deadlines off holidays and breaks.
-- Remove what belonged to the old term's students, such as per-student access rules and extensions, without showing student identifiers.
+- Remove access rules and extensions given to individual students in the old term. Don't show their UIDs or names.
 - Before editing dates, send one proposal: the old and new dates, and the decisions that need the instructor.
 - Apply their answer and submit the copy for review.
 - Don't edit the source course instance or any questions.

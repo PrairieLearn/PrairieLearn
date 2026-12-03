@@ -9,9 +9,8 @@ Share exactly what the instructor asks for, with the mechanism that fits who sho
 
 - Read the [content sharing docs](https://docs.prairielearn.com/contentSharing/) first.
 - Named courses get a sharing set. Everyone gets public or source sharing.
-- Before editing, tell the instructor which items would be shared.
-- Get a yes for anything that can't be undone, including stopping sharing, or that publishes questions used on exams or quizzes.
 - By default, leave out questions on assessments that are open or haven't run yet.
-- Edit only the sharing settings and submit them for review.
+- Edit only the sharing settings and submit them for review. The instructor's approval of the review is their go-ahead, so don't ask separately.
+- In your summary of the submitted changes, list which items would be shared, and call out anything that can't be undone or that publishes questions used on exams or quizzes.
 - Name any step only a course owner can do, such as adding the other course on the **Sharing** page.
 - To use another course's question, add it by the exact reference the instructor gives.
