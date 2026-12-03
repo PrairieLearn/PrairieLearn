@@ -187,7 +187,7 @@ describe('pl-audio-player', () => {
     await first.initialize();
     expect(second.playButton.getAttribute('aria-busy')).toBe('false');
     expect(second.container.querySelector('.pl-audio-player-status')!.textContent).toBe(
-      'Audio failed to load; play not used.',
+      'Audio failed to load; your play count was not affected.',
     );
     first.start();
     second.play.mockRejectedValueOnce(
@@ -201,7 +201,7 @@ describe('pl-audio-player', () => {
     expect(first.count.value).toBe('1');
     expect(second.count.value).toBe('0');
     expect(second.container.querySelector('.pl-audio-player-status')!.textContent).toBe(
-      'Audio failed to load; play not used.',
+      'Audio failed to load; your play count was not affected.',
     );
   });
 

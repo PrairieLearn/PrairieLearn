@@ -388,6 +388,10 @@
               : 'No plays left'
             : `${remaining} left`;
       if (this.$remaining.text() !== remainingMessage) this.$remaining.text(remainingMessage);
+      this.$remaining.toggleClass(
+        'text-danger',
+        this.budget.sessionActive ? remaining === 0 : remaining === 1,
+      );
       const inactiveAndExhausted = this.budget.exhausted && !this.budget.sessionActive;
       this.#renderControls(inactiveAndExhausted);
       const notice =
@@ -626,7 +630,7 @@
     #onError() {
       this.#setLoading(false);
       if (!this.budget.sessionActive) {
-        this.#setStatus('Audio failed to load; play not used.');
+        this.#setStatus('Audio failed to load; your play count was not affected.');
       } else {
         this.#setStatus('Audio stopped unexpectedly.');
       }
