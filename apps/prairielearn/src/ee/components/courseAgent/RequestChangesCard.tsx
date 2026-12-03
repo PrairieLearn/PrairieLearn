@@ -1,10 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Fragment, type ReactNode, Suspense, lazy, useState } from 'react';
+import { type ReactNode, Suspense, lazy, useState } from 'react';
 import { Alert, Button, Modal, Spinner } from 'react-bootstrap';
 
-import type { RequestChangesResult, ReviewKind } from '@prairielearn/course-agent-types';
-import { run } from '@prairielearn/run';
+import type {
+  ActionResult,
+  DataAccessResult,
+  RequestChangesResult,
+  ReviewKind,
+} from '@prairielearn/course-agent-types';
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert } from '@prairielearn/trpc/react';
 
@@ -13,7 +17,6 @@ import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
 import type { ReviewDiffFile } from '../../lib/course-agent/review-diff.js';
 
 import { AutoApproveModal } from './AutoApproveModal.js';
-import { AutoApproved } from './ToolCalls.js';
 
 // The diff renderer and its syntax highlighter are only needed once the review is opened.
 const LazyReviewDiff = lazy(() =>
@@ -35,24 +38,24 @@ export function RequestChangesCard({
   conversationId,
   reviewId,
   kind,
-  canResume,
-  onApprovedOnce,
+  autoApproving,
   onAlwaysApprove,
 }: {
   conversationId: string;
   reviewId: string;
-  /** From the chat part, when there is one, so the right card shows while the review loads. */
+  /** From the chat part, so the right card shows while the review loads. */
   kind?: ReviewKind;
-  /** The agent is idle but has not received this review's result, for example after Stop. */
-  canResume: boolean;
-  /** The instructor approved this review alone, which is when auto-approve is worth offering. */
-  onApprovedOnce: () => void;
+  /** PrairieLearn is deciding this review under auto-approve. */
+  autoApproving: boolean;
+  /** The instructor approved this review and turned on auto-approve for the conversation. */
   onAlwaysApprove: () => void;
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const [showChanges, setShowChanges] = useState(false);
   const [confirmingAlways, setConfirmingAlways] = useState(false);
+  // A result that arrives while the card is open eases in; one loaded with history is just shown.
+  const [sawUndecided, setSawUndecided] = useState(false);
   const reviewInput = { conversationId, reviewId };
   const review = useQuery({
     ...trpc.courseAgent.getReview.queryOptions(reviewInput),
@@ -70,53 +73,16 @@ export function RequestChangesCard({
     retry: false,
     onSuccess: invalidate,
   });
-  const resume = useMutation({
-    ...trpc.courseAgent.resume.mutationOptions(),
-    retry: false,
-    onSuccess: invalidate,
-  });
   const data = review.data;
   const failure =
     getAppError<CourseAgentError['GetReview']>(review.error) ??
-    getAppError<CourseAgentError['PostReviewDecision']>(decision.error) ??
-    getAppError<CourseAgentError['Resume']>(resume.error);
-  const pending = data?.status === 'pending' && data.kind === 'changes' ? data : null;
-  // A decided review no longer returns its diff, so keep the last one for the card to show while
-  // the changes are saved.
-  const [lastFiles, setLastFiles] = useState<ReviewDiffFile[] | null>(null);
-  if (pending?.diff.files && pending.diff.files !== lastFiles) setLastFiles(pending.diff.files);
-  const files = pending?.diff.files ?? lastFiles;
-  // The agent can continue and hide this card before the decision's request answers.
-  const decide = (value: 'approved' | 'denied') => {
-    void decision.mutateAsync({ conversationId, reviewId, decision: value }).then(
-      () => {
-        if (value === 'approved') onApprovedOnce();
-      },
-      () => {},
-    );
-  };
+    getAppError<CourseAgentError['PostReviewDecision']>(decision.error);
+  const decide = (value: 'approved' | 'denied') =>
+    decision.mutate({ conversationId, reviewId, decision: value });
   const approveAlways = () =>
-    void decision
-      .mutateAsync({ conversationId, reviewId, decision: 'approved' })
-      .then(onAlwaysApprove, () => {});
-  const actionsDisabled = !pending || decision.isPending;
-  const canApprove = !!pending?.diff.files;
-  // The composer delivers a denial by message again when the instructor resends it.
-  const resumeNotice = canResume &&
-    data?.status === 'decided' &&
-    data.result &&
-    !data.result.viaMessage && (
-      <div className="d-flex align-items-center gap-2 mt-2">
-        <span className="small text-muted">The course agent has not received this result.</span>
-        <Button
-          variant="outline-secondary"
-          size="sm"
-          disabled={resume.isPending}
-          onClick={() => resume.mutate({ conversationId })}
-        >
-          Resume
-        </Button>
-      </div>
+    decision.mutate(
+      { conversationId, reviewId, decision: 'approved' },
+      { onSuccess: onAlwaysApprove },
     );
   const autoApproveModal = (
     <AutoApproveModal
@@ -135,129 +101,80 @@ export function RequestChangesCard({
       render={{ UNKNOWN: ({ message }) => message }}
     />
   );
-  if (!data && kind && kind !== 'changes') {
+  // An unavailable review no longer says its kind, so the chat part's kind decides.
+  if ((data && 'kind' in data ? data.kind : kind) === 'data_access') {
     return (
-      <div className="course-agent-review border rounded-3">
-        <div className="d-flex align-items-center gap-2 text-body-secondary">
-          <i
-            className={clsx('bi', kind === 'action' ? 'bi-lightning' : 'bi-table')}
-            aria-hidden="true"
-          />
-          <span role="status">Loading request…</span>
-        </div>
-        {failureAlert}
-      </div>
-    );
-  }
-  if (data?.status === 'decided' && data.kind === 'data_access') {
-    const approved = data.result.decision === 'approved';
-    return (
-      <div>
-        <div className="d-flex align-items-center gap-2 small text-body-secondary">
-          {/* Takes a tool row's chevron space, so the icons line up. */}
-          <i className="bi bi-chevron-right small flex-shrink-0 invisible" aria-hidden="true" />
-          <i className="bi bi-table" aria-hidden="true" />
-          <span className="text-break">Access to {formatDatasets(data.datasets)}</span>
-          <DecisionStatus status={approved ? 'approved' : 'denied'} />
-        </div>
-        {resumeNotice}
-        {failureAlert}
-      </div>
-    );
-  }
-  if (data?.status === 'pending' && data.kind === 'data_access') {
-    return (
-      <div className="course-agent-review border rounded-3">
-        <div className="d-flex align-items-baseline gap-2">
-          <i className="bi bi-table text-body-secondary" aria-hidden="true" />
-          <span className="text-break">
-            The agent would like to access <DatasetNames datasets={data.datasets} />
-          </span>
-        </div>
-        <div className="mt-2">
-          <DecisionButtons
-            disabled={decision.isPending}
-            canApprove
-            onDecision={decide}
-            onApproveAlways={() => setConfirmingAlways(true)}
-          />
-        </div>
+      <>
+        <DataAccessReview
+          decided={data?.status === 'decided' && data.kind === 'data_access' ? data : null}
+          pending={data?.status === 'pending'}
+          unavailable={data?.status === 'unavailable'}
+          autoApproving={autoApproving}
+          disabled={decision.isPending}
+          onDecision={decide}
+          onApproveAlways={() => setConfirmingAlways(true)}
+        />
         {autoApproveModal}
         {failureAlert}
-      </div>
+      </>
     );
   }
-  if (data?.status === 'decided' && data.kind === 'action') {
-    const { decision: decided, outcome } = data.result;
+  if ((data && 'kind' in data ? data.kind : kind) === 'action') {
     return (
-      <div>
-        <div className="d-flex align-items-center gap-2 small text-body-secondary">
-          {/* Takes a tool row's chevron space, so the icons line up. */}
-          <i className="bi bi-chevron-right small flex-shrink-0 invisible" aria-hidden="true" />
-          <i className="bi bi-lightning" aria-hidden="true" />
-          <span className="text-break">
-            {outcome?.status === 'succeeded' ? outcome.summary : data.sentence}
-          </span>
-          <DecisionStatus
-            status={
-              decided === 'denied' ? 'denied' : outcome?.status === 'failed' ? 'failed' : 'approved'
-            }
-          />
-        </div>
-        {outcome?.status === 'failed' && (
-          <p className="small text-body-secondary mt-1 mb-0">{outcome.message}</p>
-        )}
-        {resumeNotice}
-        {failureAlert}
-      </div>
-    );
-  }
-  if (data?.status === 'pending' && data.kind === 'action') {
-    return (
-      <div className="course-agent-review border rounded-3">
-        <div className="d-flex align-items-baseline gap-2">
-          <i className="bi bi-lightning text-body-secondary" aria-hidden="true" />
-          <span className="text-break">
-            The agent would like to: <strong>{data.sentence}</strong>
-          </span>
-        </div>
-        <ActionInputFields input={data.input} />
-        <div className="mt-2">
-          <DecisionButtons
-            disabled={decision.isPending}
-            canApprove
-            onDecision={decide}
-            onApproveAlways={() => setConfirmingAlways(true)}
-          />
-        </div>
+      <>
+        <ActionReview
+          decided={data?.status === 'decided' && data.kind === 'action' ? data : null}
+          pending={data?.status === 'pending' && data.kind === 'action' ? data : null}
+          unavailable={data?.status === 'unavailable'}
+          autoApproving={autoApproving}
+          disabled={decision.isPending}
+          onDecision={decide}
+          onApproveAlways={() => setConfirmingAlways(true)}
+        />
         {autoApproveModal}
         {failureAlert}
-      </div>
+      </>
     );
   }
+  const pending = data?.status === 'pending' && data.kind === 'changes' ? data : null;
+  const decided = data?.status === 'decided' && data.kind === 'changes' ? data : null;
+  const actionsDisabled = !pending || decision.isPending;
+  const canApprove = !!pending?.diff.files;
+  const approving = decision.isPending && decision.variables.decision === 'approved';
+  // Approved changes are being saved, which shows in place of the choices.
+  const saving = (decided && !decided.result) || approving;
+  if ((pending || saving) && !sawUndecided) setSawUndecided(true);
   return (
-    <div className="course-agent-review border rounded-3">
-      {data?.status === 'decided' && data.result ? (
-        <ReviewResult result={data.result} />
+    <div className="border rounded p-2">
+      {decided?.autoApproved && (
+        <p className="small text-muted mb-1">
+          <i className="bi bi-shield-check me-1" aria-hidden="true" />
+          Auto-approved
+        </p>
+      )}
+      {decided?.result ? (
+        <ReviewResult result={decided.result} entering={sawUndecided} />
+      ) : decided?.autoApproved ? (
+        <SavingStatus />
+      ) : autoApproving ? (
+        <p className="small text-muted mb-0" role="status">
+          <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
+          Auto-approving…
+        </p>
       ) : (
         <ReviewActions
           disabled={actionsDisabled}
           canApprove={canApprove}
-          files={files}
+          fileCount={pending?.diff.files?.length ?? null}
+          saving={saving}
           onViewChanges={() => setShowChanges(true)}
           onDecision={decide}
           onApproveAlways={() => setConfirmingAlways(true)}
         />
       )}
-      {data?.status === 'decided' && !data.result && (
-        <p className="small text-muted mt-2 mb-0" role="status">
-          Saving and syncing…
-        </p>
-      )}
       {data?.status === 'unavailable' && (
-        <p className="small text-muted mt-2 mb-0">{UNAVAILABLE}</p>
+        <p className="small text-muted mt-2 mb-0">This review is no longer available.</p>
       )}
-      {resumeNotice}
       {/* A diff can fail transiently, for example while the course is locked by another save. */}
       {(review.isError || pending?.diff.error) && (
         <Button
@@ -278,7 +195,7 @@ export function RequestChangesCard({
         id={reviewId}
         show={showChanges}
         loading={review.isLoading}
-        files={files}
+        files={pending?.diff.files ?? null}
         error={pending?.diff.error ? <Alert variant="danger">{pending.diff.error}</Alert> : null}
         actionsDisabled={actionsDisabled}
         canApprove={canApprove}
@@ -298,6 +215,252 @@ export function RequestChangesCard({
   );
 }
 
+/**
+ * A request for access to student data: a card asking the instructor, then one line saying what
+ * was decided.
+ */
+function DataAccessReview({
+  decided,
+  pending,
+  unavailable,
+  autoApproving,
+  disabled,
+  onDecision,
+  onApproveAlways,
+}: {
+  decided: { autoApproved: boolean; result: DataAccessResult } | null;
+  pending: boolean;
+  unavailable: boolean;
+  autoApproving: boolean;
+  disabled: boolean;
+  onDecision: (decision: 'approved' | 'denied') => void;
+  onApproveAlways: () => void;
+}) {
+  if (decided) {
+    if (decided.autoApproved) {
+      return (
+        <p className="small text-muted mb-0">
+          <i className="bi bi-shield-check me-1" aria-hidden="true" />
+          Auto-approved access to student data
+        </p>
+      );
+    }
+    const approved = decided.result.decision === 'approved';
+    return (
+      <div className="d-flex align-items-center gap-2 small text-muted">
+        <i className="bi bi-table" aria-hidden="true" />
+        <span>Access to student data</span>
+        <span className="ms-auto" role="status">
+          <i className={clsx('bi me-1', approved ? 'bi-check-lg' : 'bi-x-lg')} aria-hidden="true" />
+          {approved ? 'Approved' : 'Denied'}
+        </span>
+      </div>
+    );
+  }
+  if (unavailable) {
+    return <p className="small text-muted mb-0">This request is no longer available.</p>;
+  }
+  return (
+    <div className="border rounded p-2">
+      {autoApproving ? (
+        <p className="small text-muted mb-0" role="status">
+          <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
+          Auto-approving…
+        </p>
+      ) : (
+        <div className="d-flex flex-wrap align-items-center gap-2">
+          <div className="d-flex align-items-center gap-2">
+            <i className="bi bi-table text-body-secondary" aria-hidden="true" />
+            <span>The agent would like to access student data</span>
+          </div>
+          <DecisionButtons
+            disabled={disabled || !pending}
+            canApprove
+            onDecision={onDecision}
+            onApproveAlways={onApproveAlways}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A request to run an action: a card with its sentence and input asking the instructor, then one
+ * line saying what happened.
+ */
+function ActionReview({
+  decided,
+  pending,
+  unavailable,
+  autoApproving,
+  disabled,
+  onDecision,
+  onApproveAlways,
+}: {
+  decided: { autoApproved: boolean; sentence: string; result: ActionResult } | null;
+  pending: { sentence: string; input: Record<string, unknown> } | null;
+  unavailable: boolean;
+  autoApproving: boolean;
+  disabled: boolean;
+  onDecision: (decision: 'approved' | 'denied') => void;
+  onApproveAlways: () => void;
+}) {
+  if (decided) {
+    const { decision, outcome } = decided.result;
+    if (decided.autoApproved) {
+      return (
+        <p className="small text-muted text-break mb-0">
+          <i className="bi bi-shield-check me-1" aria-hidden="true" />
+          {outcome?.status === 'succeeded'
+            ? `Auto-approved: ${outcome.summary}`
+            : `Auto-approved, but it failed: ${outcome?.message}`}
+        </p>
+      );
+    }
+    const status =
+      decision === 'denied'
+        ? { icon: 'bi-x-lg', label: 'Denied' }
+        : outcome?.status === 'failed'
+          ? { icon: 'bi-exclamation-circle', label: 'Failed' }
+          : { icon: 'bi-check-lg', label: 'Approved' };
+    return (
+      <div className="small text-muted">
+        <div className="d-flex align-items-center gap-2">
+          <i className="bi bi-lightning" aria-hidden="true" />
+          <span className="text-break">
+            {outcome?.status === 'succeeded' ? outcome.summary : decided.sentence}
+          </span>
+          <span className="ms-auto flex-shrink-0" role="status">
+            <i className={clsx('bi me-1', status.icon)} aria-hidden="true" />
+            {status.label}
+          </span>
+        </div>
+        {outcome?.status === 'failed' && <p className="text-break mt-1 mb-0">{outcome.message}</p>}
+      </div>
+    );
+  }
+  if (unavailable) {
+    return <p className="small text-muted mb-0">This request is no longer available.</p>;
+  }
+  return (
+    <div className="border rounded p-2">
+      {autoApproving ? (
+        <p className="small text-muted mb-0" role="status">
+          <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
+          Auto-approving…
+        </p>
+      ) : (
+        <>
+          <div className="d-flex align-items-baseline gap-2">
+            <i className="bi bi-lightning text-body-secondary" aria-hidden="true" />
+            <span className="text-break">
+              The agent would like to {pending ? lowerFirst(pending.sentence) : 'run an action'}
+            </span>
+          </div>
+          {pending && <ActionInputFields input={pending.input} />}
+          <div className="d-flex mt-2">
+            <DecisionButtons
+              disabled={disabled || !pending}
+              canApprove
+              onDecision={onDecision}
+              onApproveAlways={onApproveAlways}
+            />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The card's sentence starts with a verb, so it reads on after "The agent would like to". */
+function lowerFirst(sentence: string) {
+  return sentence.charAt(0).toLowerCase() + sentence.slice(1);
+}
+
+/** An action request's input as the agent sent it, one field per line. */
+function ActionInputFields({ input }: { input: Record<string, unknown> }) {
+  return (
+    <ul className="list-unstyled small text-body-secondary mt-1 mb-0">
+      {Object.entries(input).map(([name, value]) => (
+        <li key={name} className="text-break">
+          {name}: {formatInputValue(value)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function formatInputValue(value: unknown) {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value) && value.every((item) => typeof item !== 'object')) {
+    return value.join(', ');
+  }
+  return JSON.stringify(value);
+}
+
+function SavingStatus() {
+  return (
+    <div
+      className="course-agent-review-progress course-agent-fade d-flex align-items-center gap-2 small"
+      role="status"
+    >
+      <Spinner
+        animation="border"
+        variant="primary"
+        style={{ width: '0.875rem', height: '0.875rem', borderWidth: '0.125em' }}
+        aria-hidden="true"
+      />
+      <span>Saving and syncing…</span>
+    </div>
+  );
+}
+
+function ReviewActions({
+  disabled,
+  canApprove,
+  fileCount,
+  saving,
+  onViewChanges,
+  onDecision,
+  onApproveAlways,
+}: {
+  disabled: boolean;
+  canApprove: boolean;
+  fileCount: number | null;
+  /** Approved changes are being saved, which replaces the choices while it happens. */
+  saving: boolean;
+  onViewChanges: () => void;
+  onDecision: (decision: 'approved' | 'denied') => void;
+  onApproveAlways: () => void;
+}) {
+  return (
+    <div className="d-flex flex-wrap align-items-center gap-2">
+      <div className="d-flex align-items-center gap-2">
+        <i className="bi bi-exclamation-triangle text-warning" aria-hidden="true" />
+        <span>Review course changes</span>
+      </div>
+      <Button variant="link" size="sm" className="p-0 text-nowrap" onClick={onViewChanges}>
+        {fileCount === null
+          ? 'View changes'
+          : `View ${fileCount === 1 ? '1 changed file' : `${fileCount} changed files`}`}
+      </Button>
+      {saving ? (
+        <div className="ms-auto">
+          <SavingStatus />
+        </div>
+      ) : (
+        <DecisionButtons
+          disabled={disabled}
+          canApprove={canApprove}
+          onDecision={onDecision}
+          onApproveAlways={onApproveAlways}
+        />
+      )}
+    </div>
+  );
+}
+
 function DecisionButtons({
   disabled,
   canApprove,
@@ -310,92 +473,27 @@ function DecisionButtons({
   onApproveAlways: () => void;
 }) {
   return (
-    <div className="d-flex flex-wrap gap-2">
-      <Button
-        size="sm"
-        className="course-agent-composer-button course-agent-composer-send"
-        disabled={disabled || !canApprove}
-        onClick={() => onDecision('approved')}
-      >
-        Approve once
+    <div className="d-flex align-items-center gap-2 flex-shrink-0 ms-auto">
+      <Button size="sm" disabled={disabled || !canApprove} onClick={() => onDecision('approved')}>
+        Approve
       </Button>
       <Button
-        variant="link"
+        variant="outline-primary"
         size="sm"
-        className="course-agent-composer-button course-agent-review-always"
         disabled={disabled || !canApprove}
         onClick={onApproveAlways}
       >
         Auto-approve
       </Button>
       <Button
-        variant="link"
+        variant="outline-secondary"
         size="sm"
-        className="course-agent-composer-button"
         disabled={disabled}
         onClick={() => onDecision('denied')}
       >
         Deny
       </Button>
     </div>
-  );
-}
-
-function ReviewActions({
-  disabled,
-  canApprove,
-  files,
-  onViewChanges,
-  onDecision,
-  onApproveAlways,
-}: {
-  disabled: boolean;
-  canApprove: boolean;
-  files: ReviewDiffFile[] | null;
-  onViewChanges: () => void;
-  onDecision: (decision: 'approved' | 'denied') => void;
-  onApproveAlways: () => void;
-}) {
-  const additions = files?.reduce((sum, file) => sum + file.additions, 0) ?? 0;
-  const deletions = files?.reduce((sum, file) => sum + file.deletions, 0) ?? 0;
-  return (
-    <>
-      <div className="d-flex align-items-center gap-2">
-        <i className="bi bi-exclamation-triangle text-warning" aria-hidden="true" />
-        <span>Review course changes</span>
-      </div>
-      <Button
-        variant="link"
-        className="course-agent-review-files"
-        title="View changes"
-        onClick={onViewChanges}
-      >
-        <i className="bi bi-file-earmark-diff text-body-secondary" aria-hidden="true" />
-        {files && (
-          <span className="text-truncate">
-            {files.length === 1 ? '1 changed file' : `${files.length} changed files`}
-          </span>
-        )}
-        {files?.some((file) => file.patch !== null) && (
-          <span className="flex-shrink-0">
-            <span className="text-success">+{additions}</span>{' '}
-            <span className="text-danger">−{deletions}</span>
-          </span>
-        )}
-        <span className="course-agent-review-view d-flex align-items-center gap-1 ms-auto flex-shrink-0">
-          <span>
-            View<span className="course-agent-review-view-wide"> changes</span>
-          </span>
-          <i className="bi bi-chevron-right" aria-hidden="true" />
-        </span>
-      </Button>
-      <DecisionButtons
-        disabled={disabled}
-        canApprove={canApprove}
-        onDecision={onDecision}
-        onApproveAlways={onApproveAlways}
-      />
-    </>
   );
 }
 
@@ -455,8 +553,12 @@ function ReviewChangesModal({
         {error}
       </Modal.Body>
       <Modal.Footer>
-        <Button disabled={actionsDisabled || !canApprove} onClick={() => onDecision('approved')}>
-          Approve once
+        <Button
+          variant="outline-danger"
+          disabled={actionsDisabled}
+          onClick={() => onDecision('denied')}
+        >
+          Deny
         </Button>
         <Button
           variant="outline-primary"
@@ -465,19 +567,25 @@ function ReviewChangesModal({
         >
           Auto-approve
         </Button>
-        <Button
-          variant="outline-secondary"
-          disabled={actionsDisabled}
-          onClick={() => onDecision('denied')}
-        >
-          Deny
+        <Button disabled={actionsDisabled || !canApprove} onClick={() => onDecision('approved')}>
+          Approve
         </Button>
       </Modal.Footer>
     </Modal>
   );
 }
 
-function ReviewResult({ result }: { result: RequestChangesResult }) {
+function ReviewResult({
+  result,
+  entering,
+}: {
+  result: RequestChangesResult;
+  /** Whether the result arrived while the card was open, so it eases in. */
+  entering: boolean;
+}) {
+  const saved =
+    result.decision === 'approved' &&
+    (result.publication.status === 'saved_locally' || result.publication.status === 'published');
   let message = 'Changes could not be saved.';
   if (result.decision === 'denied') {
     message = 'Changes denied.';
@@ -498,8 +606,13 @@ function ReviewResult({ result }: { result: RequestChangesResult }) {
         : 'Changes saved, but the course sync failed.';
   }
   return (
-    <div role="status">
-      <p className="mb-0">{message}</p>
+    <div className={clsx(entering && 'course-agent-fade')} role="status">
+      <p className="d-flex align-items-baseline gap-2 mb-0">
+        {saved && result.sync.status === 'succeeded' && (
+          <i className="bi bi-check-circle-fill text-success" aria-hidden="true" />
+        )}
+        <span>{message}</span>
+      </p>
       {result.publication.status === 'conflict' && (
         <ul className="mt-2 mb-0">
           {result.publication.paths.map((path) => (
@@ -518,145 +631,6 @@ function ReviewResult({ result }: { result: RequestChangesResult }) {
           <pre className="small text-wrap mt-2 mb-0">{result.sync.error}</pre>
         </details>
       )}
-    </div>
-  );
-}
-
-const UNAVAILABLE = 'This review is no longer available.';
-
-/** A chat part for a review that can no longer be read, such as one saved before reviews had kinds. */
-export function UnavailableReview() {
-  return (
-    <div className="course-agent-review border rounded-3">
-      <p className="small text-muted mb-0">{UNAVAILABLE}</p>
-    </div>
-  );
-}
-
-/** A data access request PrairieLearn approved for the instructor; it names the datasets. */
-export function AutoApprovedAccess({
-  conversationId,
-  reviewId,
-}: {
-  conversationId: string;
-  reviewId: string;
-}) {
-  const trpc = useTRPC();
-  const review = useQuery({
-    ...trpc.courseAgent.getReview.queryOptions({ conversationId, reviewId }),
-    retry: false,
-  });
-  const datasets =
-    review.data?.status === 'decided' && review.data.kind === 'data_access'
-      ? review.data.datasets
-      : null;
-  return (
-    <AutoApproved
-      label={
-        datasets ? `Auto-approved access to ${formatDatasets(datasets)}` : 'Auto-approved access'
-      }
-    />
-  );
-}
-
-/** A dataset's name as the instructor reads it, such as "Course instances". */
-function datasetLabel(name: string) {
-  const words = name.replaceAll('_', ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-function datasetParts(datasets: string[]) {
-  return new Intl.ListFormat('en', { type: 'conjunction' }).formatToParts(
-    datasets.map(datasetLabel),
-  );
-}
-
-/** Dataset names joined as a sentence would, such as "Questions, Assessments, and Submissions". */
-function formatDatasets(datasets: string[]) {
-  return datasetParts(datasets)
-    .map((part) => part.value)
-    .join('');
-}
-
-function DatasetNames({ datasets }: { datasets: string[] }) {
-  return datasetParts(datasets).map((part, index) => (
-    // The parts are fixed for a given list, so their positions are stable keys.
-    // oxlint-disable-next-line react/no-array-index-key
-    <Fragment key={index}>
-      {part.type === 'element' ? <strong>{part.value}</strong> : part.value}
-    </Fragment>
-  ));
-}
-
-const DECISION_STATUS = {
-  approved: { icon: 'bi-check-lg', label: 'Approved' },
-  denied: { icon: 'bi-x-lg', label: 'Denied' },
-  failed: { icon: 'bi-exclamation-circle', label: 'Failed' },
-};
-
-function DecisionStatus({ status }: { status: keyof typeof DECISION_STATUS }) {
-  const { icon, label } = DECISION_STATUS[status];
-  return (
-    <span className="small text-body-secondary ms-auto flex-shrink-0" role="status">
-      <i className={clsx('bi me-1', icon)} aria-hidden="true" />
-      {label}
-    </span>
-  );
-}
-
-/** An action request's input as the agent sent it, one field per line. */
-function ActionInputFields({ input }: { input: Record<string, unknown> }) {
-  return (
-    <ul className="list-unstyled small text-body-secondary mt-1 mb-0">
-      {Object.entries(input).map(([name, value]) => (
-        <li key={name} className="text-break">
-          {name}: {formatInputValue(value)}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function formatInputValue(value: unknown) {
-  if (typeof value === 'string') return value;
-  if (Array.isArray(value) && value.every((item) => typeof item !== 'object')) {
-    return value.join(', ');
-  }
-  return JSON.stringify(value);
-}
-
-/** An action PrairieLearn ran for the instructor; it says what happened. */
-export function AutoApprovedAction({
-  conversationId,
-  reviewId,
-}: {
-  conversationId: string;
-  reviewId: string;
-}) {
-  const trpc = useTRPC();
-  const review = useQuery({
-    ...trpc.courseAgent.getReview.queryOptions({ conversationId, reviewId }),
-    retry: false,
-  });
-  const outcome =
-    review.data?.status === 'decided' && review.data.kind === 'action'
-      ? review.data.result.outcome
-      : undefined;
-  // Unlike a tool row, the line wraps, so a long summary or failure reason is shown in full.
-  return (
-    <div className="d-flex align-items-center gap-2 small text-body-secondary">
-      {/* Takes a tool row's chevron space, so the icons line up. */}
-      <i className="bi bi-chevron-right small flex-shrink-0 invisible" aria-hidden="true" />
-      <i className="bi bi-shield-check flex-shrink-0" aria-hidden="true" />
-      <span className="text-break">
-        {run(() => {
-          if (outcome?.status === 'succeeded') return `Auto-approved: ${outcome.summary}`;
-          if (outcome?.status === 'failed') {
-            return `Auto-approved, but it failed: ${outcome.message}`;
-          }
-          return 'Auto-approved action';
-        })}
-      </span>
     </div>
   );
 }

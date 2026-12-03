@@ -206,6 +206,12 @@ it('runs an auto-approved action as the owner before answering', async () => {
   expect(vi.mocked(deliverCourseAgentReviewResult).mock.calls[0][2]).toMatchObject({
     decision: 'approved',
     outcome: { status: 'succeeded' },
+    autoApproved: true,
+  });
+  expect(await getReview(await selectCourseById('1'), conversation, review.id)).toMatchObject({
+    kind: 'action',
+    status: 'decided',
+    autoApproved: true,
   });
 });
 
