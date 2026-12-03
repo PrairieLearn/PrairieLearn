@@ -47,7 +47,7 @@ export interface AssessmentActionContext extends CourseInstanceActionContext {
 }
 
 /** What a run did, in one sentence. */
-export interface CourseActionOutcome {
+interface CourseActionOutcome {
   summary: string;
 }
 
