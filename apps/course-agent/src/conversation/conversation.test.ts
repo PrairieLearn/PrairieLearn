@@ -17,6 +17,7 @@ import { Conversation, CourseContextSchema, type MeteringState } from './convers
 
 const sdk = vi.hoisted(() => ({
   finishTurn: () => {},
+  failTurn: (_error: Error) => {},
   completeResponse: (_requestId: string) => Promise.resolve(),
   /** The SDK's own gap before it calls back with a continuation. */
   continuationCallback: () => Promise.resolve(),
@@ -103,6 +104,8 @@ vi.mock('../sandbox/turn.js', () => ({
         readonly options: ConstructorParameters<typeof SandboxTurn>[2],
       ) {
         sdk.finishTurn = () => this.completion.resolve({ phase: 'execution', stopped: false });
+        sdk.failTurn = (error) =>
+          this.completion.resolve({ phase: 'startup', stopped: false, error });
       }
 
       get messageId() {
@@ -697,6 +700,8 @@ it('asks before a student data read, and runs it once approved, as the next turn
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledTimes(2));
   const delivery = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
   await delivery.prepare();
+  expect(sandbox.writeCourseData).toHaveBeenCalledOnce();
+  await delivery.beforeSubmit!();
   expect(sandbox.prepare).toHaveBeenCalledTimes(2);
   expect(sandbox.writeCourseData).toHaveBeenLastCalledWith('submissions', expect.anything());
   expect(sandbox.prepare.mock.invocationCallOrder[1]).toBeLessThan(
@@ -733,6 +738,67 @@ it('runs a student data read in the same call when PrairieLearn approves it auto
   await finish();
   await conversation.deliverWaitingResult();
   expect(SandboxTurn).toHaveBeenCalledOnce();
+});
+
+it('keeps an approved read for the retry when the delivery fails before Codex accepts it', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  vi.spyOn(CodexAppServerClient.prototype, 'close').mockImplementation(() => {});
+  const { conversation, finish, read, submissionReads } = await dataConversation();
+  await read('submissions');
+  const reviewId = conversation.state.reviewId!;
+  await finish();
+  conversation.recordReviewResult(reviewId, { kind: 'data_access', decision: 'approved' });
+  await conversation.deliverWaitingResult();
+  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledTimes(2));
+  const failed = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
+  await failed.prepare();
+  sdk.failTurn(new Error('Thread resume failed'));
+  await sdk.completeResponse('continuation');
+  await vi.waitFor(() => expect(conversation['active']).toBeNull());
+  expect(conversation.state.status).toBe('blocked');
+  expect(submissionReads()).toEqual([null]);
+
+  expect(await conversation.resume()).toBe(true);
+  await conversation.deliverWaitingResult();
+  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledTimes(3));
+  const retry = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
+  await retry.prepare();
+  await retry.beforeSubmit!();
+  expect(submissionReads()).toEqual([null, reviewId]);
+  expect(retry.input.text).toContain('Wrote 1 rows');
+});
+
+it('does not ask in the next turn for a read from a turn stopped while it waited', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  const { conversation, read } = await dataConversation();
+  const original = conversation['active'];
+  const pending = read('submissions');
+  // A later turn replaced the stopped one while PrairieLearn answered the read.
+  conversation['active'] = { ...original! };
+  expect(await pending).toMatchObject({ success: false });
+  expect(conversation.state.reviewId).toBeNull();
+  expect(emit.mock.calls.some(([chunk]) => chunk.type === 'data-review')).toBe(false);
+});
+
+it('tells a parallel student data read to call again while another is approved automatically', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  const { conversation, read } = await dataConversation(async () => {
+    conversation.recordReviewResult(conversation.state.reviewId!, {
+      kind: 'data_access',
+      decision: 'approved',
+      autoApproved: true,
+    });
+    return Response.json({ approved: true });
+  });
+  const [first, second] = await Promise.all([read('submissions'), read('submissions')]);
+  expect(first).toMatchObject({ success: true, text: expect.stringContaining('Wrote 1 rows') });
+  expect(second).toEqual({
+    success: false,
+    text: 'Another request is in progress. Call again once it finishes.',
+  });
 });
 
 it("keeps a review delivery's start time when it replaces a lost sandbox", async () => {

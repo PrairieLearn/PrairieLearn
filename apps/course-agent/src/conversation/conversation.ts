@@ -1076,6 +1076,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
             attachments,
             images,
           );
+    const approvedRead = reviewResultDelivery && approvedReadOf(reviewResultDelivery.review);
     const input: TurnInput = {
       ...(reviewResultDelivery && !reviewResultDelivery.withMessage
         ? {
@@ -1146,11 +1147,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         const toWrite = [...attachmentsToWrite(earlier, null, startup), ...attachments];
         if (toWrite.length > 0) await this.sandbox.writeAttachments(this.name, toWrite);
         if (reviewResultDelivery) await this.advanceLocalBaseline(reviewResultDelivery.review);
-        const approvedRead = reviewResultDelivery && approvedReadOf(reviewResultDelivery.review);
-        if (approvedRead) {
-          // The read needs the sandbox, so it runs here and the turn's input describes it.
-          input.text = inputText(await this.readApproved(approvedRead));
-        }
       },
       addCourseFiles:
         startup && !this.record.checkpoint
@@ -1178,6 +1174,12 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         nativeThreadId = id;
       },
       onReady: () => this.setRecord({ ...this.record, lifecycle: { status: 'waiting_for_agent' } }),
+      // An approval allows one read, so it runs only once nothing but submission can fail first.
+      beforeSubmit: approvedRead
+        ? async () => {
+            input.text = inputText(await this.readApproved(approvedRead));
+          }
+        : undefined,
       onAccepted: (nativeTurnId) => {
         // The agent now has the denial, so a later message must not deliver it again.
         if (denied) native.emit(denialMarker(denied.reviewId, denied.kind));
@@ -1536,18 +1538,23 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * automatically, and otherwise once the instructor does, at the start of the next turn.
    */
   private async getCourseData(request: CourseDataRequest): Promise<ToolReply> {
+    // A call from a stopped turn must not ask in the turn that replaced it.
+    const turn = this.active;
     const reply = await this.readCourseData(request, null);
     if (!reply.approvalRequired) return reply;
+    if (!turn || this.active !== turn || turn.stop || !this.native?.streaming) {
+      return { success: false, text: 'The turn ended before the instructor was asked.' };
+    }
     // The slot is taken synchronously below, so a parallel call is refused here.
-    if (this.record.review) {
+    const held = this.record.review;
+    if (held) {
       return {
         success: false,
-        text: 'An earlier request is still waiting for the instructor. Their decision arrives in a later message; ask again after that.',
+        text:
+          held.id === this.autoApprovingReviewId
+            ? 'Another request is in progress. Call again once it finishes.'
+            : 'An earlier request is still waiting for the instructor. Their decision arrives in a later message; ask again after that.',
       };
-    }
-    const turn = this.active;
-    if (!turn || turn.stop || !this.native?.streaming) {
-      return { success: false, text: 'The turn ended before the instructor was asked.' };
     }
     const id = crypto.randomUUID();
     this.autoApprovingReviewId = id;
