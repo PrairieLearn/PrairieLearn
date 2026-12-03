@@ -61,6 +61,7 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     const form =
       options.form ?? document.querySelector<HTMLFormElement>('form.question-form') ?? undefined;
     // Capture before making the question inert; element handlers contribute to this snapshot.
+    form?.dispatchEvent(new Event('pl-question-prepare-submission'));
     const snapshot = form ? getQuestionFormData(form) : undefined;
     const dirty = !!form && !!snapshot && isQuestionFormDirty(form, snapshot);
     const question = form?.closest<HTMLElement>('.question-container');
@@ -101,6 +102,7 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
                 : 'You have unsaved answers. Save your work as it was when your time expired, or discard it.'
             }
           </p>
+          <div class="alert alert-danger" role="alert" data-grace-error hidden></div>
           <p class="mb-0">
             Time to choose:
             <span role="timer" aria-label="Saving time remaining" data-grace-countdown
@@ -122,19 +124,28 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     const saveButton = modalElement.querySelector<HTMLButtonElement>('[data-grace-save]')!;
     const discardButton = modalElement.querySelector<HTMLButtonElement>('[data-grace-discard]')!;
     const countdown = modalElement.querySelector<HTMLElement>('[data-grace-countdown]')!;
+    const errorMessage = modalElement.querySelector<HTMLElement>('[data-grace-error]')!;
     const modal = window.bootstrap.Modal.getOrCreateInstance(modalElement, {
       backdrop: 'static',
       keyboard: false,
     });
     modal.show();
     let saving = false;
+    let failed = false;
+    let admission: { id: string; end: number } | undefined;
     saveButton.disabled = !variantId;
     const tick = () => {
-      const remaining = Math.max(0, clientEnd - performance.now());
+      const remaining = Math.max(0, (admission?.end ?? clientEnd) - performance.now());
       countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
       if (remaining === 0 && !saving) {
         window.clearInterval(timer);
-        redirect();
+        if (failed) {
+          saveButton.disabled = true;
+          errorMessage.textContent =
+            "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor.";
+        } else {
+          redirect();
+        }
       }
     };
     const timer = window.setInterval(tick, 250);
@@ -143,16 +154,23 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
       redirect();
     });
     saveButton.addEventListener('click', async () => {
-      if (saving || performance.now() >= clientEnd || !variantId) return;
+      if (saving || performance.now() >= (admission?.end ?? clientEnd) || !variantId) return;
       saving = true;
       saveButton.disabled = true;
       discardButton.disabled = true;
       saveButton.textContent = 'Saving answers…';
+      errorMessage.hidden = true;
       try {
-        const admission = await client.examGrace.beginSave.mutate({
-          token: config.context.token,
-          variantId,
-        });
+        if (!admission) {
+          const result = await client.examGrace.beginSave.mutate({
+            token: config.context.token,
+            variantId,
+          });
+          admission = {
+            id: result.id,
+            end: serverClockOrigin + Date.parse(result.expiresAt),
+          };
+        }
         if (options.save) {
           await options.save(admission.id);
         } else {
@@ -162,11 +180,18 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
             formData,
           });
         }
-      } catch {
-        // Choosing Save completes this tab's workflow even when the request fails.
-      } finally {
         window.clearInterval(timer);
         redirect();
+      } catch {
+        saving = false;
+        failed = true;
+        saveButton.disabled = false;
+        discardButton.disabled = false;
+        saveButton.textContent = 'Try again';
+        errorMessage.textContent =
+          "We couldn't confirm that your answers were saved. Your answers are still on this tab. Please try again.";
+        errorMessage.hidden = false;
+        tick();
       }
     });
     const requestedAt = performance.now();
@@ -183,7 +208,7 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
                 (performance.now() - requestedAt),
             ),
         );
-        saveButton.disabled = saving || !variantId || status.phase !== 'grace';
+        saveButton.disabled = saving || !variantId || (!admission && status.phase !== 'grace');
         tick();
       })
       .catch(() => {

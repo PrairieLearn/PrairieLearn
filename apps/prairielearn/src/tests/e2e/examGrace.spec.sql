@@ -14,7 +14,7 @@ FROM
   JOIN questions q ON q.id = aq.question_id
 WHERE
   iq.assessment_instance_id = $assessment_instance_id
-  AND q.qid = 'addNumbers';
+  AND q.qid = $qid;
 
 -- BLOCK select_latest_submission
 SELECT
@@ -28,3 +28,12 @@ ORDER BY
   s.id DESC
 LIMIT
   1;
+
+-- BLOCK count_submissions
+SELECT
+  COUNT(*)::integer
+FROM
+  submissions s
+  JOIN variants v ON v.id = s.variant_id
+WHERE
+  v.instance_question_id = $instance_question_id;

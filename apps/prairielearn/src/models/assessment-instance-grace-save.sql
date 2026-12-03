@@ -37,6 +37,13 @@ DELETE FROM assessment_instance_grace_saves
 WHERE
   id = $id;
 
+-- BLOCK complete_grace_save
+UPDATE assessment_instance_grace_saves
+SET
+  submission_id = $submission_id
+WHERE
+  id = $id;
+
 -- BLOCK has_active_grace_saves
 SELECT
   EXISTS (
@@ -46,6 +53,7 @@ SELECT
       assessment_instance_grace_saves
     WHERE
       assessment_instance_id = $assessment_instance_id
+      AND submission_id IS NULL
       AND expires_at > $now
   );
 
