@@ -106,7 +106,6 @@ export class SandboxTurn {
       if (options.addCourseFiles) options.log('turn_workspace_ready');
       this.abort.signal.throwIfAborted();
       options.onThread(await this.native.thread(options.thread));
-      if (options.startup) options.log('turn_thread_ready');
       this.abort.signal.throwIfAborted();
       options.onReady();
       this.abort.signal.throwIfAborted();

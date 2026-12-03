@@ -12,9 +12,7 @@ FROM debian:bookworm-slim
 ARG CACHEBUST=2026-09-15-14-09-16
 # Python with pandas and numpy lets the agent analyze course data. Agents often run `python`, so
 # python-is-python3 provides it. tzdata provides timezone rules for converting UTC timestamps; the
-# slim base image does not include them. The sandbox makes its workspace's ext4 image with e2fsprogs
-# (see MOUNT_WORKSPACE_FILESYSTEM in src/sandbox/sandbox.ts), so it is listed even though the base
-# image has it.
+# slim base image does not include them. e2fsprogs makes the workspace's ext4 image.
 # Without an identity, Git guesses one from the hostname with a DNS lookup that times out in the
 # offline sandbox, stalling every command that writes a commit or reflog (about 28 s per clone).
 RUN apt-get update \

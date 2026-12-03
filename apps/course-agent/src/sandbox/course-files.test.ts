@@ -20,9 +20,6 @@ vi.mock('@cloudflare/sandbox', () => ({
     restore = archives.restore;
     delete = archives.delete;
   },
-  SandboxBackupError: {
-    is: (error: unknown) => error instanceof Error && error.name === 'SandboxBackupError',
-  },
 }));
 vi.mock('../monitoring.js', () => ({ logEvent: vi.fn(), reportError: vi.fn() }));
 
@@ -73,8 +70,6 @@ async function startConversation(bucket: ReturnType<typeof createBucket>, course
     { CHECKPOINTS: bucket } as unknown as Env,
   );
   await sandbox.addCourseFiles(course, courseId);
-  // Let a snapshot that uploads in the background finish, unless the test is holding it back.
-  await new Promise((resolve) => setTimeout(resolve, 0));
   return commands;
 }
 
@@ -115,26 +110,6 @@ describe('a new conversation on a GitHub course', () => {
     expect(archives.restore).toHaveBeenLastCalledWith({ id: 'new copy' }, expect.anything());
   });
 
-  it('retries a snapshot restore that R2 fails to transfer', async () => {
-    const bucket = createBucket();
-    archives.backup.mockResolvedValueOnce({ id: 'saved copy' });
-    await startConversation(bucket);
-
-    archives.restore.mockRejectedValueOnce(
-      Object.assign(new Error('gateway rejected the range download'), {
-        name: 'SandboxBackupError',
-        code: 'BACKUP_TRANSFER',
-      }),
-    );
-    expect(await startConversation(bucket)).not.toContain(clone);
-    expect(archives.restore).toHaveBeenCalledTimes(2);
-  });
-
-  it('does not wait for the snapshot upload before the course files are ready', async () => {
-    archives.backup.mockReturnValue(new Promise(() => {}));
-    expect(await startConversation(createBucket())).toContain(clone);
-  });
-
   it('does not share a copy with another course that uses the same repository', async () => {
     const bucket = createBucket();
     archives.backup.mockResolvedValue({ id: 'saved copy' });
@@ -172,8 +147,8 @@ describe('a new conversation on a GitHub course', () => {
     saveSecond(undefined);
     await second;
 
-    await vi.waitFor(() => expect(archives.delete).toHaveBeenCalledWith({ id: 'second copy' }));
     expect(archives.delete).toHaveBeenCalledWith({ id: 'damaged copy' });
+    expect(archives.delete).toHaveBeenCalledWith({ id: 'second copy' });
     expect(archives.delete).not.toHaveBeenCalledWith({ id: 'first copy' });
   });
 });

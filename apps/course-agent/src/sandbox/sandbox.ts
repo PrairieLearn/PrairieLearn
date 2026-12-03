@@ -4,7 +4,6 @@ import {
   DirectoryBackup,
   type DirectoryBackupRecord,
   Files,
-  SandboxBackupError,
   SandboxFileError,
 } from '@cloudflare/sandbox';
 // `this.ctx.exports` is a Sentry proxy, and Container methods reject proxied Fetchers, so the
@@ -59,22 +58,12 @@ while :; do
   sleep 0.1
 done`;
 
-// Check out with one worker per vCPU. On the ext4 workspace, TAM 212's checkout took a median of
-// 5.6 s with one vCPU, 4.1-4.8 s with two, and 3.3 s with four.
-const PARALLEL_CHECKOUT = ['-c', 'checkout.workers=0'];
-
-// The container's disk is btrfs, where writing a large course's tens of thousands of files took
-// most of a new sandbox's startup (about 15 s for 41k files and 600 MB), and neither parallel
-// checkout nor more vCPUs helped. Git writes them about twice as fast to ext4 in an image file on
-// the same disk, where checkout is then limited by the CPU (see PARALLEL_CHECKOUT). The image
-// holds the whole workspace because a checkpoint leaves out the contents of any mount inside it; a
-// sandbox restored from a checkpoint writes its workspace to the disk directly. The image is sparse, so it takes disk space only as the workspace grows (and keeps it
-// after files are deleted). It leaves 2 GiB of the disk for everything else, so a full workspace
-// gets ENOSPC from ext4 rather than I/O errors from a disk that cannot back the image. The image
-// skips btrfs copy-on-write and the loop device uses direct I/O, so its writes are not cached
-// twice: with buffered I/O the checkout was slower, left seconds of writeback behind, and some
-// sandboxes hung while starting. If the disk is too small or the image cannot be mounted, the
-// workspace is on the disk directly. Prints which.
+// Git checks out a large course's files about twice as fast to ext4 in an image file as to the
+// container's btrfs disk, and then the checkout is limited by the CPU (see PARALLEL_CHECKOUT). The
+// image holds the whole workspace because a checkpoint leaves out the contents of mounts inside it.
+// It is sparse and leaves 2 GiB of the disk free, so a full workspace gets ENOSPC rather than I/O
+// errors. Without NOCOW and direct I/O, writes are cached twice, which was slower and hung some
+// sandboxes. Prints `ext4`, or `disk` if the workspace is on the disk directly.
 const MOUNT_WORKSPACE_FILESYSTEM = `
 set -e
 workspace=$1
@@ -98,6 +87,9 @@ else
   echo disk
 fi
 chown 1000:1000 "$workspace"`;
+
+// One checkout worker per vCPU. TAM 212's checkout took 5.6 s with one vCPU and 3.3 s with four.
+const PARALLEL_CHECKOUT = ['-c', 'checkout.workers=0'];
 
 /** Changes the agent can fix itself, as opposed to sandbox faults that need reporting. */
 class UnsupportedReviewError extends Error {}
@@ -136,23 +128,17 @@ export type CourseSource =
 /** How a new sandbox got its course files, and how long each step took. */
 type CourseFilesSource =
   | { source: 'local' }
-  // `snapshotMs` is how long copying the clone's Git directory aside for its snapshot took, or
-  // null when no snapshot is saved from this clone. The upload continues after the files are ready.
+  // `snapshotMs` is null when no snapshot was saved from this clone.
   | { source: 'clone'; cloneMs: number; snapshotMs: number | null }
   | { source: 'snapshot'; restoreMs: number; fetchMs: number; checkoutMs: number };
 
-// Restoring took 2-7 s and saving 11-26 s for TAM 212's 276 MB archive on staging. A restore that
-// stalls must not hold up the conversation, which can start by cloning instead.
+// Saving and restoring each took about 4 seconds for a 370 MB repository in local testing. A
+// transfer that stalls must not hold up the conversation, which can start without a snapshot.
 const SNAPSHOT_TRANSFER_TIMEOUT_MS = 2 * 60 * 1000;
 // A snapshot older than this is replaced by a fresh clone. Otherwise each conversation would fetch
 // everything the branch gained since the first save, and the snapshot would keep files the course
 // has since deleted indefinitely. The `repository-snapshots/` lifecycle rule must be longer.
 const SNAPSHOT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
-
-// Where a fresh clone's Git directory is copied while its snapshot uploads: root-owned, so the
-// agent cannot change it, and outside the workspace, so checkpoints leave it out.
-const SNAPSHOT_STAGING = '/var/tmp/repository-snapshot';
-const SNAPSHOT_GIT_DIR = `${SNAPSHOT_STAGING}/git`;
 
 /** A course's snapshot record, as a new sandbox found it before restoring or cloning. */
 interface RepositorySnapshotLookup {
@@ -178,20 +164,19 @@ function repositorySnapshotKey(
   return `repository-snapshots/${courseId}/${repository}@${branch}.json`;
 }
 
-// The named types ctx.container.start() accepts; it rejects `basic`. A custom size is JSON, such as
-// {"vcpu":2,"memoryMib":6144,"diskMb":12000}: CPU is billed only while in use, but memory and disk
-// for as long as the sandbox runs, so vCPUs can be added without paying for more of either.
+// The named types ctx.container.start() accepts (it rejects `basic`), or a custom size as JSON.
 // https://developers.cloudflare.com/containers/configuration/scheduling-policy/#choose-an-instance-size-at-runtime
-const InstanceTypeSchema = z.enum(['lite', 'standard-1', 'standard-2', 'standard-3', 'standard-4']);
-const CustomInstanceSchema = z.strictObject({
-  vcpu: z.number().positive(),
-  memoryMib: z.number().int().positive(),
-  diskMb: z.number().int().positive(),
-});
+const InstanceSchema = z.union([
+  z.enum(['lite', 'standard-1', 'standard-2', 'standard-3', 'standard-4']),
+  z.strictObject({
+    vcpu: z.number().positive(),
+    memoryMib: z.number().int().positive(),
+    diskMb: z.number().int().positive(),
+  }),
+]);
 
 function parseInstance(value: string) {
-  const named = InstanceTypeSchema.safeParse(value);
-  return named.success ? named.data : CustomInstanceSchema.parse(JSON.parse(value));
+  return InstanceSchema.parse(value.startsWith('{') ? JSON.parse(value) : value);
 }
 
 // Cloudflare's maximum time a container can stay disconnected from its Durable Object.
@@ -371,7 +356,6 @@ export class CourseSandbox extends DurableObject<Env> {
   ) {
     if (this.container.running) throw new Error('Refusing to reinitialize a running sandbox');
     const instance = parseInstance(this.env.SANDBOX_INSTANCE_TYPE);
-    const started = Date.now();
     // The default `lite` (256 MiB) is too small for Codex and course tooling, and running out of
     // memory restarts the instance, losing unsaved edits.
     this.container.start({
@@ -380,8 +364,6 @@ export class CourseSandbox extends DurableObject<Env> {
       instance,
     });
     await this.container.setInactivityTimeout(MAX_CONTAINER_INACTIVITY_SECONDS * 1000);
-    const containerStarted = Date.now();
-    let workspaceFilesystem: 'ext4' | 'disk' | null = null;
     if (config.type !== 'local') {
       await this.container.interceptOutboundHttp(
         'repository.internal:80',
@@ -410,11 +392,11 @@ export class CourseSandbox extends DurableObject<Env> {
       await this.lockSession();
     } else {
       const mounted = await this.exec(['sh', '-c', MOUNT_WORKSPACE_FILESYSTEM, 'sh', SESSION]);
-      const decoder = new TextDecoder();
-      workspaceFilesystem = decoder.decode(mounted.stdout).trim() === 'ext4' ? 'ext4' : 'disk';
       // The sandbox still works on the disk, only with a slower start.
-      if (workspaceFilesystem === 'disk') {
-        reportError(new Error(`Workspace image unavailable: ${decoder.decode(mounted.stderr)}`));
+      if (new TextDecoder().decode(mounted.stdout).trim() !== 'ext4') {
+        reportError(
+          new Error(`Workspace image unavailable: ${new TextDecoder().decode(mounted.stderr)}`),
+        );
       }
       // Run as the agent so the workspace directories that -D creates belong to it.
       await this.exec(
@@ -426,12 +408,7 @@ export class CourseSandbox extends DurableObject<Env> {
     this.freshContainer = true;
     // Returned rather than only logged: this Durable Object's logs can arrive late or not at all
     // while its container keeps it busy, so the conversation logs startup instead.
-    return {
-      instance: this.env.SANDBOX_INSTANCE_TYPE,
-      workspaceFilesystem,
-      containerStartMs: containerStarted - started,
-      setupMs: Date.now() - containerStarted,
-    };
+    return { instance };
   }
 
   /** Keep the parent root-owned so the agent cannot rename or replace course/home directories. */
@@ -545,69 +522,43 @@ export class CourseSandbox extends DurableObject<Env> {
       AGENT_USER,
     );
     const cloneMs = Date.now() - started;
-    const snapshotMs = snapshotLookup ? await this.stageRepositorySnapshot(snapshotLookup) : null;
+    const snapshotMs = snapshotLookup ? await this.saveRepositorySnapshot(snapshotLookup) : null;
     return { source: 'clone', cloneMs, snapshotMs };
   }
 
   /**
-   * Copy the clone's Git directory aside and upload it in the background. Uploading took 11-26 s
-   * for TAM 212 on staging, which the first reply no longer waits for, and the copy holds only
-   * what GitHub served even after the agent starts. While the upload runs, any process in the
-   * container could also send parts to it; that can only make the archive fail its checksum on
-   * restore, after which the next conversation clones and replaces it. Returns how long copying
-   * took, or null if it failed.
-   */
-  private async stageRepositorySnapshot(lookup: RepositorySnapshotLookup) {
-    const started = Date.now();
-    try {
-      // The copy keeps the agent's ownership, which the restored directory needs, so it goes inside
-      // a root-only directory: `cp -a` onto the directory itself would hand it to the agent.
-      await this.exec(['install', '-d', '-m', '0700', SNAPSHOT_STAGING]);
-      await this.exec(['cp', '-a', `${SESSION}/course/.git`, SNAPSHOT_GIT_DIR]);
-    } catch (error) {
-      // The clone is already in place, so the conversation can start without a snapshot.
-      reportError(error);
-      await this.exec(['rm', '-rf', SNAPSHOT_STAGING]).catch(reportError);
-      return null;
-    }
-    void this.saveRepositorySnapshot(lookup)
-      .then(
-        (uploadMs) =>
-          logEvent('repository_snapshot_saved', { sandboxId: this.ctx.id.name, uploadMs }),
-        reportError,
-      )
-      .then(() => this.exec(['rm', '-rf', SNAPSHOT_STAGING]))
-      // Fails only when the container is gone, which also ends the copy.
-      .catch(() => {});
-    return Date.now() - started;
-  }
-
-  /**
-   * Archive the copy of the Git directory of the clone just made, for the course's later
-   * sandboxes on this branch to restore. The working tree is left out because it is several times
-   * larger and a sandbox checks it out locally in seconds.
+   * Archive the Git directory of the clone just made, for the course's later sandboxes on this
+   * branch to restore. This must run before the agent does: only then does the directory hold nothing but
+   * what GitHub served. The working tree is left out because it is several times larger and a
+   * sandbox checks it out locally in seconds. Returns how long saving took, or null if it failed.
    */
   private async saveRepositorySnapshot({ key, saved }: RepositorySnapshotLookup) {
     const started = Date.now();
-    const snapshot = await this.repositorySnapshots.backup({
-      dir: SNAPSHOT_GIT_DIR,
-      name: key,
-      signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
-    });
-    // The record is written only if it is still the one this sandbox found before cloning.
-    // When several sandboxes clone to replace the same record, the first one's snapshot stays:
-    // replacing it too would fail the restores already reading it.
-    const published = await this.env.CHECKPOINTS.put(key, JSON.stringify(snapshot), {
-      onlyIf: saved ? { etagMatches: saved.etag } : new Headers({ 'If-None-Match': '*' }),
-    });
-    if (!published) {
-      await this.repositorySnapshots.delete(snapshot);
-    } else if (saved) {
-      // A sandbox restoring the replaced archive fails that restore, clones, and then finds
-      // this record already replaced, so it keeps this snapshot.
-      await this.repositorySnapshots.delete(saved.backup);
+    try {
+      const snapshot = await this.repositorySnapshots.backup({
+        dir: `${SESSION}/course/.git`,
+        name: key,
+        signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
+      });
+      // The record is written only if it is still the one this sandbox found before cloning.
+      // When several sandboxes clone to replace the same record, the first one's snapshot stays:
+      // replacing it too would fail the restores already reading it.
+      const published = await this.env.CHECKPOINTS.put(key, JSON.stringify(snapshot), {
+        onlyIf: saved ? { etagMatches: saved.etag } : new Headers({ 'If-None-Match': '*' }),
+      });
+      if (!published) {
+        await this.repositorySnapshots.delete(snapshot);
+      } else if (saved) {
+        // A sandbox restoring the replaced archive fails that restore, clones, and then finds
+        // this record already replaced, so it keeps this snapshot.
+        await this.repositorySnapshots.delete(saved.backup);
+      }
+      return Date.now() - started;
+    } catch (error) {
+      // The clone is already in place, so the conversation can start without a snapshot.
+      reportError(error);
+      return null;
     }
-    return Date.now() - started;
   }
 
   /**
@@ -616,11 +567,7 @@ export class CourseSandbox extends DurableObject<Env> {
    */
   private async findRepositorySnapshot(key: string): Promise<RepositorySnapshotLookup | null> {
     try {
-      // R2 sometimes fails requests for a few minutes, and a missed snapshot costs a clone.
-      const record = await this.env.CHECKPOINTS.get(key).catch((error: unknown) => {
-        reportError(error);
-        return this.env.CHECKPOINTS.get(key);
-      });
+      const record = await this.env.CHECKPOINTS.get(key);
       return {
         key,
         saved: record && {
@@ -650,20 +597,10 @@ export class CourseSandbox extends DurableObject<Env> {
     try {
       const started = Date.now();
       await this.exec(['mkdir', course], AGENT_USER);
-      const restore = () =>
-        this.repositorySnapshots.restore(snapshot, {
-          dir: `${course}/.git`,
-          signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
-        });
-      // A failed transfer leaves the target untouched, and retrying it once is much cheaper than
-      // cloning when R2 briefly returns errors.
-      try {
-        await restore();
-      } catch (error) {
-        if (!SandboxBackupError.is(error) || error.code !== 'BACKUP_TRANSFER') throw error;
-        reportError(error);
-        await restore();
-      }
+      await this.repositorySnapshots.restore(snapshot, {
+        dir: `${course}/.git`,
+        signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
+      });
       const restored = Date.now();
       // An explicit refspec keeps a branch name that starts with `-` from being read as an option.
       await this.exec(
