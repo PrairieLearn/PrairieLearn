@@ -58,9 +58,6 @@ export const issueActions = {
       'Report an issue on a question version, as the "Report an issue" button does. A version that belongs to a student needs Student Data Viewer access to its course instance.',
     requiredRole: ['Previewer'],
     input: ReportInputSchema,
-    authorize: async ({ ctx, input }) => {
-      await selectReportableVariant(ctx, input.variant_id);
-    },
     run: async ({ ctx, input }) => {
       const variant = await selectReportableVariant(ctx, input.variant_id);
       const question = await selectQuestionById(variant.question_id);

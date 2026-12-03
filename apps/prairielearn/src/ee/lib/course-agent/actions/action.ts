@@ -59,12 +59,11 @@ interface CourseActionDefinition<Schema extends z.ZodObject, Context extends Cou
    * take them. Match the PrairieLearn page that does the same thing.
    */
   requiredRole: Role[];
+  /** Every rule on the input that needs no lookup, so a bad request is refused when the agent asks. */
   input: Schema;
-  /** Checks beyond `requiredRole`, run when the agent asks and again before the action runs. */
-  authorize?: (args: { ctx: Context; input: z.infer<Schema> }) => Promise<void>;
   /**
-   * Carries the action out. Its caller holds a transaction, so throwing `CourseActionError`, or
-   * anything else, leaves the course as it was.
+   * Looks up what the action acts on, then carries it out. Its caller holds a transaction, so
+   * throwing `CourseActionError`, or anything else, leaves the course as it was.
    */
   run: (args: { ctx: Context; input: z.infer<Schema> }) => Promise<CourseActionOutcome>;
 }
@@ -72,7 +71,10 @@ interface CourseActionDefinition<Schema extends z.ZodObject, Context extends Cou
 export interface CourseAction {
   description: string;
   input: z.ZodObject;
-  /** Refuses, with `CourseActionError`, a request the instructor could not carry out. */
+  /**
+   * Refuses, with `CourseActionError`, a request whose input does not parse or whose instructor
+   * lacks the role, before anyone is asked to approve it.
+   */
   check: (ctx: CourseActionContext, input: unknown) => Promise<void>;
   /** Checks the request again, then carries it out; the caller holds a transaction. */
   run: (ctx: CourseActionContext, input: unknown) => Promise<CourseActionOutcome>;
@@ -110,7 +112,6 @@ function build<Schema extends z.ZodObject, Context extends CourseActionContext>(
     const input = parseInput(definition.input, raw);
     const located = await locate(ctx, input);
     requireRole(located, definition.requiredRole);
-    await definition.authorize?.({ ctx: located, input });
     return { ctx: located, input };
   };
   return {

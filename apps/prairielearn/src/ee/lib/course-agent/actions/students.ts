@@ -23,14 +23,12 @@ export const studentActions = {
       "Invite students to the course instance by UID, as the Students page's invite does. Each person joins by accepting the invitation in PrairieLearn; no email is sent. Course staff, and students who are already joined, invited, blocked, or removed, are skipped.",
     requiredRole: ['Student Data Editor'],
     input: InviteInputSchema,
-    authorize: async ({ ctx }) => {
+    run: async ({ ctx, input }) => {
       if (!ctx.course_instance.modern_publishing) {
         throw new CourseActionError(
           'This course instance uses the older access rules, under which students cannot be invited. Tell the instructor.',
         );
       }
-    },
-    run: async ({ ctx, input }) => {
       const counts: InviteCounts = {
         labeledExisting: 0,
         invited: 0,
