@@ -33,6 +33,7 @@ export function ConversationStats({
   return (
     <Dropdown drop="up" show={show} autoClose="outside" onToggle={setShow}>
       <Dropdown.Toggle variant="outline-secondary" size="sm">
+        <i className="bi bi-bar-chart me-1" aria-hidden="true" />
         Stats
       </Dropdown.Toggle>
       {show && (
