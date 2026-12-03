@@ -251,7 +251,7 @@ function ConversationPicker({
           <div className="flex-grow-1 overflow-auto p-3" style={{ minHeight: 0 }}>
             {create.isPending ? (
               <div className="d-flex flex-column gap-3">
-                <UserMessage text={create.variables.text} />
+                <UserMessage text={create.variables.text} entering />
                 <PendingStatus label="Starting sandbox…" />
               </div>
             ) : (
@@ -515,6 +515,12 @@ function Chat({
   const [initialText, setInitialText] = useState(initialMessage?.text);
   // Bridges sending to an offline sandbox and the server reporting that it is starting.
   const [awaitingStart, setAwaitingStart] = useState(initialMessage !== undefined);
+  // Messages from this position on arrived while the chat was open, and ease in. A conversation's
+  // first message rose into view before this chat existed, so only the reply to it eases in.
+  const [enteringFrom, setEnteringFrom] = useState(initialMessage ? 1 : Infinity);
+  // Text that first shows after history has rendered arrived while the chat was open, including
+  // a reply that continues a message loaded with history, such as one to an approved review.
+  const [historyRendered, setHistoryRendered] = useState(false);
   const agent = useAgent<ConversationState>({
     agent: 'Conversation',
     basePath: `pl/course/${courseId}/course_agent/conversations/${conversationId}`,
@@ -542,7 +548,10 @@ function Chat({
     },
     onMessage: (event) => {
       const message = JSON.parse(event.data) as OutgoingMessage;
-      if (message.type === MessageType.CF_AGENT_CHAT_MESSAGES) setHistoryReady(true);
+      if (message.type !== MessageType.CF_AGENT_CHAT_MESSAGES) return;
+      setHistoryReady(true);
+      // After the render that shows history, so its own text is already in place and does not fade.
+      setTimeout(() => setHistoryRendered(true));
     },
   });
   const {
@@ -791,6 +800,7 @@ function Chat({
     if (responseActive) return;
     if (!replyDenies && !canSend) return;
     setSteerFailed(false);
+    setEnteringFrom(messages.length);
     void send(text, drafts.attachments, replyDenies ? lifecycle.reviewId! : undefined).then(
       (sent) => {
         if (sent) setDraft('');
@@ -823,6 +833,8 @@ function Chat({
               key={message.id}
               message={message}
               live={turnActive && index === messages.length - 1}
+              entering={index >= enteringFrom}
+              arriving={historyRendered}
               conversationId={conversationId}
               uploadsUrl={uploadsUrl}
               autoApprovingReviewId={autoApprovingReviewId}
@@ -832,7 +844,10 @@ function Chat({
               answered={index < lastUserIndex}
               canAnswer={canSend}
               onAlwaysApprove={() => changeApprovalMode('always_approve')}
-              onAnswer={(text) => void send(text, [])}
+              onAnswer={(text) => {
+                setEnteringFrom(messages.length);
+                void send(text, []);
+              }}
             />
           ))}
           {showInitialText && <UserMessage text={initialText} />}
@@ -859,7 +874,7 @@ function Chat({
           {/* Messages sent while the agent works wait below what it is doing, as in Codex. */}
           {unreadSteers.map(({ id, text }) => (
             <div key={id} className="d-flex flex-column gap-1 opacity-75">
-              <UserMessage text={text} />
+              <UserMessage text={text} entering />
               <small className="align-self-end text-body-secondary">
                 The agent will read this when it finishes its current step.
               </small>
@@ -1123,6 +1138,8 @@ function toolCallOf(part: UIMessage['parts'][number]) {
 function Message({
   message,
   live,
+  entering,
+  arriving,
   conversationId,
   uploadsUrl,
   autoApprovingReviewId,
@@ -1141,6 +1158,10 @@ function Message({
   onAnswer: (text: string) => void;
   /** Whether this message is still streaming. */
   live: boolean;
+  /** Whether this message arrived while the chat was open, so it eases in. */
+  entering: boolean;
+  /** Text this message adds from now on is arriving, so it fades in even if it comes in one piece. */
+  arriving: boolean;
   conversationId: string;
   uploadsUrl: string;
   /** A review PrairieLearn is deciding whether to approve under auto-approve. */
@@ -1157,7 +1178,7 @@ function Message({
     return (
       <div className="d-flex flex-column align-items-end gap-2">
         <SentAttachments message={message} uploadsUrl={uploadsUrl} />
-        <UserMessage text={text} />
+        <UserMessage text={text} entering={entering} />
       </div>
     );
   }
@@ -1225,7 +1246,9 @@ function Message({
           part={part}
           urlTransform={linkTransform}
           codeBlock={ChatCodeBlock}
+          arriving={live && arriving}
           math
+          animated
         />,
       );
       continue;
@@ -1268,5 +1291,9 @@ function Message({
   rendered.push(...cards.filter((card) => card.kind === 'review' || !turnRunning).map(renderCard));
   // A just-started reply has no visible parts yet and would otherwise add an empty gap.
   if (rendered.length === 0) return null;
-  return <div className="d-flex flex-column gap-2">{rendered}</div>;
+  return (
+    <div className={clsx('d-flex flex-column gap-2', entering && 'course-agent-fade')}>
+      {rendered}
+    </div>
+  );
 }
