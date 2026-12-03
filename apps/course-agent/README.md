@@ -65,7 +65,9 @@ The sandbox image (`container/Dockerfile`) is Debian slim with Codex's app serve
 
 PrairieLearn sends the course's timezone with the course context. New threads get rules for stating times in it, and before starting each runner the sandbox sets its system timezone (`/etc/localtime` and `/etc/timezone`) to it, or to UTC when the zone is missing or unknown. Codex tells the model the date and zone from that clock, including in threads that started before the zone was known or before it changed, and commands such as `date` print course-local times. A changed zone reaches the clock when the next runner starts.
 
-`SANDBOX_INSTANCE_TYPE` selects the Cloudflare instance type for each environment. It defaults to `standard-2` because cloning large courses is CPU-bound.
+A new sandbox keeps its workspace (`/workspace/session`) on ext4 in a sparse image file, because checking out a large course to the container's btrfs disk takes about twice as long. If the image cannot be made, the workspace is on the disk directly and an error is reported.
+
+`SANDBOX_INSTANCE_TYPE` selects the Cloudflare instance type for each environment: a named type, or a custom size as JSON. It is 4 vCPUs with `standard-2`'s memory and disk, because checking out large courses is CPU-bound and Cloudflare bills CPU only while it is in use.
 
 To upgrade Codex, update the release version and the asset's SHA-256 digest (shown on the GitHub release) in the Dockerfile. Then update the feature flags in `container/codex-config.toml` to match the new release.
 

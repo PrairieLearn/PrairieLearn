@@ -303,7 +303,7 @@ export async function postReviewDecision({
 /**
  * Answers the agent service's request to auto-approve a review the agent just submitted. If the
  * conversation auto-approves, and its owner can still use the course agent in the course, the
- * review is approved as theirs, with the same checks and saving as when they click "Approve once".
+ * review is approved as theirs, with the same checks and saving as when they click "Approve".
  */
 export async function autoApproveReview(
   agentConversationId: string,
