@@ -9,7 +9,7 @@ import { InstructorInfoPanel } from '../../../components/InstructorInfoPanel.js'
 import { PageLayout } from '../../../components/PageLayout.js';
 import { PersonalNotesPanel } from '../../../components/PersonalNotesPanel.js';
 import { QuestionContainer } from '../../../components/QuestionContainer.js';
-import { RubricSettings } from '../../../components/RubricSettings.js';
+import { RubricSettings, getRubricExportFileName } from '../../../components/RubricSettings.js';
 import type {
   AiGradingGeneralStats,
   InstanceQuestionAIGradingInfo,
@@ -387,14 +387,16 @@ export function InstanceQuestion({
                   rubricData={rubric_data}
                   csrfToken={__csrf_token}
                   aiGradingStats={aiGradingStats}
-                  context={{
-                    course_short_name: resLocals.course.short_name,
-                    course_instance_short_name: resLocals.course_instance.short_name,
-                    assessment_tid: resLocals.assessment.tid,
-                    question_qid: resLocals.question.qid,
-                    variant_params: resLocals.variant.params,
-                    variant_true_answer: resLocals.variant.true_answer,
-                    submission_submitted_answer: resLocals.submission?.submitted_answer,
+                  exportFileName={getRubricExportFileName({
+                    courseShortName: resLocals.course.short_name,
+                    courseInstanceShortName: resLocals.course_instance.short_name,
+                    assessmentTid: resLocals.assessment.tid,
+                    questionQid: resLocals.question.qid,
+                  })}
+                  templateKeys={{
+                    params: Object.keys(resLocals.variant.params ?? {}),
+                    correct_answers: Object.keys(resLocals.variant.true_answer ?? {}),
+                    submitted_answers: Object.keys(resLocals.submission?.submitted_answer ?? {}),
                   }}
                 />,
               )}
