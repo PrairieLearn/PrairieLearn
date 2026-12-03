@@ -11,8 +11,6 @@ import {
 } from '../../../lib/authz-data-lib.js';
 import {
   EnumAssessmentTypeSchema,
-  EnumCourseInstanceRoleSchema,
-  EnumCourseRoleSchema,
   EnumEnrollmentStatusSchema,
   EnumGradingMethodSchema,
   EnumInstanceQuestionStatusSchema,
@@ -403,6 +401,7 @@ export const COURSE_DATA_DATASETS = {
   issues: dataset({
     description:
       "Problems reported on the course's questions, by students or by PrairieLearn when a question's code fails.",
+    requiredRole: ['Previewer'],
     query: sql.select_issues_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -438,32 +437,10 @@ export const COURSE_DATA_DATASETS = {
         .describe("Detail for staff, such as the error the question's code raised."),
     }),
   }),
-  sharing_sets: dataset({
-    description:
-      "The course's sharing sets, which group questions to share with other courses. They are defined in infoCourse.json, and a question joins one in its info.json.",
-    query: sql.select_sharing_sets_by_course_id,
-    schema: z.object({
-      id: IdSchema,
-      name: z.string().describe('Name of the sharing set, as in infoCourse.json.'),
-      description: z.string().nullable().describe('What the sharing set is for.'),
-    }),
-  }),
-  sharing_set_courses: dataset({
-    description: "Other courses that can use the questions in one of this course's sharing sets.",
-    query: sql.select_sharing_set_courses_by_course_id,
-    schema: z.object({
-      sharing_set_id: IdSchema,
-      sharing_set_name: z.string().describe('Name of the sharing set.'),
-      course_short_name: z
-        .string()
-        .nullable()
-        .describe('Short name of the course that has access, such as CS 101.'),
-      course_title: z.string().nullable().describe('Title of the course that has access.'),
-    }),
-  }),
   students: dataset({
     description:
       'People enrolled in or invited to each course instance. Course staff are not listed. Students are identified only by enrollment_id and user_id; their names, UIDs, and emails are not available.',
+    requiredRole: ['Student Data Viewer'],
     query: sql.select_students_by_course_id,
     schema: z.object({
       enrollment_id: IdSchema,
@@ -481,6 +458,7 @@ export const COURSE_DATA_DATASETS = {
   student_label_members: dataset({
     description:
       'Which students are in which student labels. Labels are defined in "studentLabels" in infoCourseInstance.json.',
+    requiredRole: ['Student Data Viewer'],
     query: sql.select_student_label_members_by_course_id,
     schema: z.object({
       course_instance_id: IdSchema,
@@ -495,6 +473,7 @@ export const COURSE_DATA_DATASETS = {
   publishing_extension_students: dataset({
     description:
       'Students with extended access to a course instance after it closes for everyone else, one row per student per extension.',
+    requiredRole: ['Student Data Viewer'],
     query: sql.select_publishing_extension_students_by_course_id,
     schema: z.object({
       extension_id: IdSchema.describe('The extension. A student can be in several.'),
@@ -505,44 +484,6 @@ export const COURSE_DATA_DATASETS = {
       enrollment_id: IdSchema.describe('The student, as enrollment_id in students.'),
       user_id: IdSchema.nullable().describe(
         'The student, as user_id in other datasets. Null for an invitation not yet accepted.',
-      ),
-    }),
-  }),
-  group_members: dataset({
-    description:
-      'Which students are in which group, for assessments that use group work. One row per student per group.',
-    query: sql.select_group_members_by_course_id,
-    schema: z.object({
-      course_instance_id: IdSchema,
-      course_instance_short_name: CourseInstanceShortNameSchema,
-      assessment_id: IdSchema,
-      assessment_tid: AssessmentTidSchema,
-      team_id: IdSchema.describe('The group, as team_id in assessment_instances.'),
-      group_name: z.string().describe('Name of the group, unique in the assessment.'),
-      user_id: IdSchema.describe('The student, as user_id in other datasets.'),
-    }),
-  }),
-  staff: dataset({
-    description:
-      "People on the course's staff and their course roles. Staff are identified only by user_id; their names, UIDs, and emails are not available.",
-    query: sql.select_staff_by_course_id,
-    schema: z.object({
-      user_id: IdSchema,
-      course_role: EnumCourseRoleSchema.describe(
-        'Previewer, Viewer, Editor, or Owner, each with the access of the one before and more. None means the person only has access to student data in some course instances.',
-      ),
-    }),
-  }),
-  staff_student_data_access: dataset({
-    description:
-      'Staff who can see or edit student data in each course instance. A course role, even Owner, gives no access to student data on its own. Grading, changing scores, and managing students need Student Data Editor.',
-    query: sql.select_staff_student_data_access_by_course_id,
-    schema: z.object({
-      user_id: IdSchema.describe('The staff member, as user_id in staff.'),
-      course_instance_id: IdSchema,
-      course_instance_short_name: CourseInstanceShortNameSchema,
-      access: EnumCourseInstanceRoleSchema.exclude(['None']).describe(
-        'Student Data Viewer: can see students and their work. Student Data Editor: can also change them.',
       ),
     }),
   }),

@@ -256,30 +256,6 @@ WHERE
   -- Issues caused by PrairieLearn itself are not the course's to resolve.
   AND i.course_caused;
 
--- BLOCK select_sharing_sets_by_course_id
-SELECT
-  ss.id,
-  ss.name,
-  ss.description
-FROM
-  sharing_sets AS ss
-WHERE
-  ss.course_id = $course_id;
-
--- BLOCK select_sharing_set_courses_by_course_id
-SELECT
-  ss.id AS sharing_set_id,
-  ss.name AS sharing_set_name,
-  c.short_name AS course_short_name,
-  c.title AS course_title
-FROM
-  sharing_sets AS ss
-  JOIN sharing_set_courses AS ssc ON (ssc.sharing_set_id = ss.id)
-  JOIN courses AS c ON (c.id = ssc.course_id)
-WHERE
-  ss.course_id = $course_id
-  AND c.deleted_at IS NULL;
-
 -- BLOCK select_students_by_course_id
 SELECT
   e.id AS enrollment_id,
@@ -335,49 +311,3 @@ FROM
 WHERE
   ci.course_id = $course_id
   AND ci.deleted_at IS NULL;
-
--- BLOCK select_staff_by_course_id
-SELECT
-  cp.user_id,
-  cp.course_role
-FROM
-  course_permissions AS cp
-WHERE
-  cp.course_id = $course_id;
-
--- BLOCK select_group_members_by_course_id
-SELECT
-  a.course_instance_id,
-  ci.short_name AS course_instance_short_name,
-  a.id AS assessment_id,
-  a.tid AS assessment_tid,
-  g.id AS team_id,
-  g.name AS group_name,
-  gu.user_id
-FROM
-  course_instances AS ci
-  JOIN assessments AS a ON (a.course_instance_id = ci.id)
-  JOIN team_configs AS gc ON (gc.assessment_id = a.id)
-  JOIN teams AS g ON (g.team_config_id = gc.id)
-  JOIN team_users AS gu ON (gu.team_id = g.id)
-WHERE
-  ci.course_id = $course_id
-  AND ci.deleted_at IS NULL
-  AND a.deleted_at IS NULL
-  AND gc.deleted_at IS NULL
-  AND g.deleted_at IS NULL;
-
--- BLOCK select_staff_student_data_access_by_course_id
-SELECT
-  cp.user_id,
-  ci.id AS course_instance_id,
-  ci.short_name AS course_instance_short_name,
-  cip.course_instance_role AS access
-FROM
-  course_permissions AS cp
-  JOIN course_instance_permissions AS cip ON (cip.course_permission_id = cp.id)
-  JOIN course_instances AS ci ON (ci.id = cip.course_instance_id)
-WHERE
-  cp.course_id = $course_id
-  AND ci.deleted_at IS NULL
-  AND cip.course_instance_role != 'None';
