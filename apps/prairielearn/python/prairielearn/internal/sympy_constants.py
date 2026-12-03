@@ -125,6 +125,7 @@ unicode_operators: Final[FrozenDict[str, str]] = FrozenDict({
     "—": "-",  # em dash
     "―": "-",  # horizontal bar
     "∕": "/",  # ruff:ignore[ambiguous-unicode-character-string]
+    "∣": "|",  # ruff:ignore[ambiguous-unicode-character-string]
     "\u2061": "",  # function application
 })
 

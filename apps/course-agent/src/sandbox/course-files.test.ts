@@ -12,6 +12,7 @@ vi.mock('cloudflare:workers', () => ({
     ) {}
   },
   WorkerEntrypoint: vi.fn(),
+  exports: {},
 }));
 vi.mock('@cloudflare/sandbox', () => ({
   DirectoryBackup: class {
@@ -67,7 +68,6 @@ async function startConversation(bucket: ReturnType<typeof createBucket>, course
   const sandbox = new CourseSandbox(
     {
       container,
-      exports: {},
       blockConcurrencyWhile: async (fn: () => Promise<void>) => fn(),
     } as unknown as DurableObjectState,
     { CHECKPOINTS: bucket } as unknown as Env,

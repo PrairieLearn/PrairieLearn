@@ -7,7 +7,10 @@ import {
   SandboxBackupError,
   SandboxFileError,
 } from '@cloudflare/sandbox';
-import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
+// `this.ctx.exports` is a Sentry proxy, and Container methods reject proxied Fetchers, so the
+// loopback bindings handed to the container come from the module's own `exports`.
+// https://github.com/getsentry/sentry-javascript/issues/27091
+import { DurableObject, WorkerEntrypoint, exports as workerExports } from 'cloudflare:workers';
 import { z } from 'zod';
 
 import {
@@ -332,7 +335,7 @@ export class CourseSandbox extends DurableObject<Env> {
   }
 
   private get backups() {
-    return new DirectoryBackup(this.container, this.ctx.exports.DirectoryBackupGateway, {
+    return new DirectoryBackup(this.container, workerExports.DirectoryBackupGateway, {
       binding: 'CHECKPOINTS',
       prefix: 'checkpoints/',
     });
@@ -341,7 +344,7 @@ export class CourseSandbox extends DurableObject<Env> {
   // Kept apart from checkpoints, which belong to one conversation and are deleted with it.
   // A branch's snapshot is shared by every conversation on that branch.
   private get repositorySnapshots() {
-    return new DirectoryBackup(this.container, this.ctx.exports.DirectoryBackupGateway, {
+    return new DirectoryBackup(this.container, workerExports.DirectoryBackupGateway, {
       binding: 'CHECKPOINTS',
       prefix: 'repository-snapshots/',
     });
@@ -382,7 +385,7 @@ export class CourseSandbox extends DurableObject<Env> {
     if (config.type !== 'local') {
       await this.container.interceptOutboundHttp(
         'repository.internal:80',
-        this.ctx.exports.CourseAgentGitHubOutbound({ props: { repository: config.repository } }),
+        workerExports.CourseAgentGitHubOutbound({ props: { repository: config.repository } }),
       );
     }
     if (checkpoint) {
@@ -443,7 +446,7 @@ export class CourseSandbox extends DurableObject<Env> {
   async authorizeModel(config: { model: string; conversationId: string; executionId: string }) {
     await this.container.interceptOutboundHttp(
       'model.internal:80',
-      this.ctx.exports.CourseAgentModelOutbound({
+      workerExports.CourseAgentModelOutbound({
         props: { ...config, sandboxId: this.ctx.id.name },
       }),
     );
