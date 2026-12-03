@@ -48,7 +48,13 @@ function createSandbox() {
     images: { courseAgent: 'course-agent' },
     start: vi.fn(),
     setInactivityTimeout: vi.fn(),
-    exec: async () => ({ output: async () => ({ exitCode: 0, stdout: new Uint8Array() }) }),
+    // The workspace mount script prints the filesystem it mounted.
+    exec: async (args: string[]) => ({
+      output: async () => ({
+        exitCode: 0,
+        stdout: new TextEncoder().encode(args[0] === 'sh' ? 'ext4' : ''),
+      }),
+    }),
     interceptOutboundHttp: async (host: string, fetcher: unknown) => {
       if (!isFetcher(fetcher)) {
         throw new TypeError(

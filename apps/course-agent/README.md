@@ -65,7 +65,9 @@ The sandbox image (`container/Dockerfile`) is Debian slim with Codex's app serve
 
 PrairieLearn sends the course's timezone with the course context. New threads get rules for stating times in it, and before starting each runner the sandbox sets its system timezone (`/etc/localtime` and `/etc/timezone`) to it, or to UTC when the zone is missing or unknown. Codex tells the model the date and zone from that clock, including in threads that started before the zone was known or before it changed, and commands such as `date` print course-local times. A changed zone reaches the clock when the next runner starts.
 
-`SANDBOX_INSTANCE_TYPE` selects the Cloudflare instance type for each environment. It defaults to `standard-2` because cloning large courses is CPU-bound.
+A new sandbox keeps its workspace (`/workspace/session`) on ext4 in a sparse image file, because checking out a large course to the container's btrfs disk takes about twice as long. If the image cannot be made, the workspace is on the disk directly and an error is reported.
+
+`SANDBOX_INSTANCE_TYPE` selects the Cloudflare instance type for each environment: a named type, or a custom size as JSON. It is 4 vCPUs with `standard-2`'s memory and disk, because checking out large courses is CPU-bound and Cloudflare bills CPU only while it is in use.
 
 To upgrade Codex, update the release version and the asset's SHA-256 digest (shown on the GitHub release) in the Dockerfile. Then update the feature flags in `container/codex-config.toml` to match the new release.
 
@@ -93,7 +95,7 @@ The agent can search the web and read pages through Codex's `web.run` tool, for 
 
 The agent reads course data with two tools. `list_course_datasets` lists the datasets and their columns, and `get_course_data` downloads the selected columns of one dataset's rows, optionally filtered, sorted, and limited, as a JSONL file in `/workspace/session/course-data/`. The Worker streams rows into the file and stops at 25 MB, at a row boundary, telling the agent the file is incomplete. Some columns, such as submitted answers, can be large; uploaded files are left out. The agent analyzes the files with Python scripts saved in the same directory. Downloads and scripts are kept in checkpoints, so they survive the sandbox's idle shutdown; checkpoints therefore contain student data.
 
-The Worker serves both tools from PrairieLearn's internal course data route (`/pl/course/:course_id/course_agent/data`), at the origin in `PL_SERVICE_URL`. It authenticates with `PL_SERVICE_TOKEN` and names the conversation, and PrairieLearn applies that conversation's user's permissions: only users who can use the course agent in the course (its owners and administrators) can read its data, and only for the conversation's course. The container itself never calls PrairieLearn.
+The Worker serves both tools from PrairieLearn's internal course data route (`/pl/course/:course_id/course_agent/data`), at the origin in `PL_SERVICE_URL`. It authenticates with `PL_SERVICE_TOKEN` and names the conversation, and PrairieLearn applies that conversation's user's permissions: only users who can use the course agent in the course (its owners, including institution administrators) can read its data, and only for the conversation's course. Administrator access never applies to the agent. Reads of student data, such as attempts and submissions, only return course instances where the user has student data access, and PrairieLearn sends notes about the result, such as the course instances it left out, in an `X-Course-Data-Notes` header that the Worker passes to the agent. Files the agent already downloaded stay in the conversation's checkpoint, so removing access stops new reads but not those files. The container itself never calls PrairieLearn.
 
 ## Requests to PrairieLearn
 

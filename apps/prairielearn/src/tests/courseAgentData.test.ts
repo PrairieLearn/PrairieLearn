@@ -2,16 +2,25 @@ import { afterAll, assert, beforeAll, describe, it, test } from 'vitest';
 
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
+import {
+  COURSE_DATA_DATASETS,
+  isStudentData,
+} from '../ee/lib/course-agent/course-data/datasets.js';
 import { insertCourseAgentConversation } from '../ee/models/course-agent-conversation.js';
-import { COURSE_DATA_DATASETS } from '../ee/routers/courseAgentData/datasets.js';
+import { ensureInstitutionAdministrator } from '../ee/models/institution-administrator.js';
 import { config } from '../lib/config.js';
-import { insertCoursePermissionsByUserUid } from '../models/course-permissions.js';
+import { selectOptionalCourseInstanceByShortName } from '../models/course-instances.js';
+import {
+  deleteCourseInstancePermissions,
+  insertCourseInstancePermissions,
+  insertCoursePermissionsByUserUid,
+} from '../models/course-permissions.js';
 
 import * as helperExam from './helperExam.js';
 import type { TestExamQuestion } from './helperExam.js';
 import * as helperQuestion from './helperQuestion.js';
 import * as helperServer from './helperServer.js';
-import { getOrCreateUser } from './utils/auth.js';
+import { getOrCreateUser, withUser } from './utils/auth.js';
 import { withConfig } from './utils/config.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -70,19 +79,54 @@ async function conversationHeaders(user_id: string) {
   };
 }
 
-async function staffHeaders(uid: string, course_role: 'Owner' | 'Editor') {
+async function insertStaff(
+  uid: string,
+  course_role: 'Owner' | 'Editor',
+  /** Course instances where the user gets Student Data Viewer. */
+  studentDataCourseInstanceIds: string[] = [],
+) {
   const user = await insertCoursePermissionsByUserUid({
     course_id: '1',
     uid,
     course_role,
     authn_user_id: '1',
   });
+  for (const course_instance_id of studentDataCourseInstanceIds) {
+    await insertCourseInstancePermissions({
+      course_id: '1',
+      course_instance_id,
+      user_id: user.id,
+      course_instance_role: 'Student Data Viewer',
+      authn_user_id: '1',
+    });
+  }
+  return user;
+}
+
+async function staffHeaders(...args: Parameters<typeof insertStaff>) {
+  const user = await insertStaff(...args);
   return await conversationHeaders(user.id);
 }
+
+async function courseInstanceId(shortName: string) {
+  const courseInstance = await selectOptionalCourseInstanceByShortName({
+    course: { id: '1' },
+    shortName,
+  });
+  assert.isNotNull(courseInstance);
+  return courseInstance.id;
+}
+
+const STUDENT_DATA_DATASETS = Object.entries(COURSE_DATA_DATASETS)
+  .filter(([, dataset]) => isStudentData(dataset))
+  .map(([name]) => name);
 
 describe('course agent course data', { timeout: 60_000, concurrent: false }, function () {
   let dataUrl: string;
   let owner: Record<string, string>;
+  // The exam attempt below is in Sp15.
+  let sp15Id: string;
+  let publicId: string;
 
   const originalConfig = {
     isEnterprise: config.isEnterprise,
@@ -100,6 +144,8 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
       features: { ...config.features, 'course-agent': true },
     });
     await helperServer.before()();
+    sp15Id = await courseInstanceId('Sp15');
+    publicId = await courseInstanceId('public');
   });
 
   afterAll(helperServer.after);
@@ -131,7 +177,7 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
 
   test('every dataset returns rows that match its schema exactly', async function () {
     dataUrl = `${locals.baseUrl}/course/1/course_agent/data`;
-    owner = await staffHeaders('owner@example.com', 'Owner');
+    owner = await staffHeaders('owner@example.com', 'Owner', [sp15Id]);
     for (const [name, dataset] of Object.entries(COURSE_DATA_DATASETS)) {
       const rows = await getRows(`${dataUrl}/${name}`, owner, {
         select: Object.keys(dataset.schema.shape),
@@ -220,21 +266,11 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
 
   test('the course agent reads only its conversation course data, as the user', async function () {
     const editor = await staffHeaders('editor@example.com', 'Editor');
-    // An administrator can use the agent in a course without holding a role in it.
-    const adminUser = await getOrCreateUser({
-      uid: 'admin@example.com',
-      name: 'Admin',
-      uin: 'admin',
-      email: 'admin@example.com',
-    });
-    await execute(sql.insert_administrator, { user_id: adminUser.id });
-    const admin = await conversationHeaders(adminUser.id);
     const body = { select: ['id'] };
     const status = async (headers: Record<string, string>, url = `${dataUrl}/questions`) =>
       (await post(url, headers, body)).status;
 
     assert.isNotEmpty(await getRows(`${dataUrl}/questions`, owner, body));
-    assert.isNotEmpty(await getRows(`${dataUrl}/questions`, admin, body));
     assert.equal(
       await status(owner, `${locals.baseUrl}/course/2/course_agent/data/questions`),
       403,
@@ -248,5 +284,92 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     await withConfig({ features: { 'course-agent': false } }, async () => {
       assert.equal(await status(owner), 403);
     });
+
+    // A browser session can't reach the route through a path the service check doesn't match.
+    const sessionOwner = await insertStaff('session-owner@example.com', 'Owner');
+    await withUser(sessionOwner, async () => {
+      const res = await fetch(`${locals.baseUrl}/course/1/COURSE_AGENT/data`);
+      assert.equal(res.status, 401);
+    });
+  });
+
+  test('administrator access never applies, but institution administrators are owners', async function () {
+    const body = { select: ['id'] };
+    const adminUser = await getOrCreateUser({
+      uid: 'admin@example.com',
+      name: 'Admin',
+      uin: 'admin',
+      email: 'admin@example.com',
+    });
+    await execute(sql.insert_administrator, { user_id: adminUser.id });
+    const admin = await conversationHeaders(adminUser.id);
+    assert.equal((await post(`${dataUrl}/questions`, admin, body)).status, 403);
+
+    const institutionAdmin = await getOrCreateUser({
+      uid: 'institution-admin@example.com',
+      name: 'Institution Admin',
+      uin: 'institution-admin',
+      email: 'institution-admin@example.com',
+    });
+    await ensureInstitutionAdministrator({
+      user_id: institutionAdmin.id,
+      institution_id: '1',
+      authn_user_id: '1',
+    });
+    const institutionAdminHeaders = await conversationHeaders(institutionAdmin.id);
+    assert.isNotEmpty(await getRows(`${dataUrl}/submissions`, institutionAdminHeaders, body));
+  });
+
+  test('student data comes only from course instances where the user can see it', async function () {
+    const publicOnly = await staffHeaders('public-only@example.com', 'Owner', [publicId]);
+    const noStudentData = await staffHeaders('no-student-data@example.com', 'Owner');
+    const select = ['course_instance_id'];
+
+    // Listed independently of isStudentData, so a dataset whose access changes is still checked.
+    assert.includeMembers(STUDENT_DATA_DATASETS, [
+      'assessment_instances',
+      'instance_questions',
+      'variants',
+      'submissions',
+    ]);
+    for (const name of STUDENT_DATA_DATASETS) {
+      const url = `${dataUrl}/${name}`;
+      assert.isNotEmpty(await getRows(url, owner, { select }), name);
+
+      assert.isEmpty(await getRows(url, publicOnly, { select }), name);
+      const sp15Filter = [{ column: 'course_instance_id', op: 'eq', value: sp15Id }];
+      assert.isEmpty(await getRows(url, publicOnly, { select, filters: sp15Filter }), name);
+
+      const included = await post(url, publicOnly, { select });
+      const notes = JSON.parse(
+        decodeURIComponent(included.headers.get('X-Course-Data-Notes') ?? ''),
+      ) as string[];
+      assert.lengthOf(notes, 1, name);
+      assert.include(notes[0], 'Student Data Viewer access: public. Not included: ', name);
+      assert.include(notes[0], 'Sp15', name);
+
+      const refused = await post(url, noStudentData, { select });
+      assert.equal(refused.status, 403, name);
+      assert.include((await refused.json()).message, 'Student Data Viewer');
+    }
+
+    const questions = await post(`${dataUrl}/questions`, noStudentData, { select: ['id'] });
+    assert.equal(questions.status, 200);
+    assert.isNull(questions.headers.get('X-Course-Data-Notes'));
+  });
+
+  test('a removed student data role applies to the next read', async function () {
+    const user = await insertStaff('removed@example.com', 'Owner', [sp15Id]);
+    const headers = await conversationHeaders(user.id);
+    const body = { select: ['id'] };
+
+    assert.isNotEmpty(await getRows(`${dataUrl}/submissions`, headers, body));
+    await deleteCourseInstancePermissions({
+      course_id: '1',
+      course_instance_id: sp15Id,
+      user_id: user.id,
+      authn_user_id: '1',
+    });
+    assert.equal((await post(`${dataUrl}/submissions`, headers, body)).status, 403);
   });
 });
