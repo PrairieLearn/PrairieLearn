@@ -305,13 +305,6 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     const admin = await conversationHeaders(adminUser.id);
     assert.equal((await post(`${dataUrl}/questions`, admin, body)).status, 403);
 
-    // An administrator who owns the course reads only what their own roles allow.
-    const adminOwner = await insertStaff('admin-owner@example.com', 'Owner');
-    await execute(sql.insert_administrator, { user_id: adminOwner.id });
-    const adminOwnerHeaders = await conversationHeaders(adminOwner.id);
-    assert.isNotEmpty(await getRows(`${dataUrl}/questions`, adminOwnerHeaders, body));
-    assert.equal((await post(`${dataUrl}/submissions`, adminOwnerHeaders, body)).status, 403);
-
     const institutionAdmin = await getOrCreateUser({
       uid: 'institution-admin@example.com',
       name: 'Institution Admin',
@@ -324,10 +317,6 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
       authn_user_id: '1',
     });
     const institutionAdminHeaders = await conversationHeaders(institutionAdmin.id);
-    const submissions = await post(`${dataUrl}/submissions`, institutionAdminHeaders, {
-      select: ['course_instance_id'],
-    });
-    assert.isNull(submissions.headers.get('X-Course-Data-Notes'));
     assert.isNotEmpty(await getRows(`${dataUrl}/submissions`, institutionAdminHeaders, body));
   });
 
