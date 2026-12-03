@@ -1,3 +1,5 @@
+import { run } from '@prairielearn/run';
+
 export interface DocxSource {
   html: string;
   figures: { id: string; width: number; height: number; alt: string }[];
@@ -53,29 +55,28 @@ export function captureDocxSource(source: HTMLElement): DocxSource {
     }
 
     if (element.tagName.toLowerCase() === 'mjx-container') {
+      const isDisplay = element.getAttribute('display') === 'true';
       // Inline containers can be shorter than an equation with scripts or arrow labels.
-      const figure =
-        element.getAttribute('display') === 'true'
-          ? element
-          : (element.querySelector('svg') ?? element);
-      const mathml =
-        element.getAttribute('data-docx-math') ??
-        element.querySelector('mjx-assistive-mml math')?.outerHTML;
-      if (!mathml) return recordFigure(figure, 'Equation');
-      // The converter exposes hidden sizing letters in mhchem's phantom boxes, and Word's
-      // math fonts lack its private-use arrow and bond glyphs.
-      const math = new DOMParser().parseFromString(mathml, 'application/xml');
-      if (
-        math.querySelector('mphantom, mpadded') ||
-        /[\uE000-\uF8FF]/.test(math.documentElement.textContent)
-      ) {
-        return recordFigure(figure, 'Equation');
-      }
-      const container = document.createElement('span');
-      container.setAttribute('data-docx-math', mathml);
-      if (element.getAttribute('display') === 'true') {
-        container.setAttribute('data-docx-display', 'true');
-      }
+      const figure = isDisplay ? element : (element.querySelector('svg') ?? element);
+      const container = run(() => {
+        const mathml =
+          element.getAttribute('data-docx-math') ??
+          element.querySelector('mjx-assistive-mml math')?.outerHTML;
+        if (!mathml) return recordFigure(figure, 'Equation');
+        // The converter exposes hidden sizing letters in mhchem's phantom boxes, and Word's
+        // math fonts lack its private-use arrow and bond glyphs.
+        const math = new DOMParser().parseFromString(mathml, 'application/xml');
+        if (
+          math.querySelector('mphantom, mpadded') ||
+          /[\uE000-\uF8FF]/.test(math.documentElement.textContent)
+        ) {
+          return recordFigure(figure, 'Equation');
+        }
+        const span = document.createElement('span');
+        span.setAttribute('data-docx-math', mathml);
+        return span;
+      });
+      if (isDisplay) container?.setAttribute('data-docx-display', 'true');
       return container;
     }
 

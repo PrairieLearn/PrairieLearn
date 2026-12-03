@@ -35,6 +35,7 @@ test('prints chemical formulas, reactions, and units in PDF and Word', async ({
         <p>Formula: \(\ce{H2O}\)</p>
         <p>Salt: \(\ce{NaCl}\)</p>
         <p>Reaction: \(\ce{2H2 + O2 ->[Pt][heat] 2H2O}\)</p>
+        <div>\[\ce{2H2 + O2 ->[Pt][heat] 2H2O}\]</div>
         <p>Concentration: \(\pu{1 mol/L}\)</p>
       </pl-question-panel>
       <pl-number-input answers-name="c"></pl-number-input>
@@ -55,7 +56,7 @@ test('prints chemical formulas, reactions, and units in PDF and Word', async ({
       await waitForPrintablePage(page);
       await expect(page.getByText('Formula:', { exact: false })).toBeVisible();
       await expect(page.locator('[data-mjx-error]')).toHaveCount(0);
-      await expect(page.locator('mjx-container')).toHaveCount(document === 'assessment' ? 4 : 5);
+      await expect(page.locator('mjx-container')).toHaveCount(document === 'assessment' ? 5 : 6);
       await expect(page.getByText(/failed to load|\\ce\{|\\pu\{/)).toHaveCount(0);
 
       const pdf = await createPdfOutput().produce(page);
@@ -76,13 +77,21 @@ test('prints chemical formulas, reactions, and units in PDF and Word', async ({
       expect(word('m\\:t').text()).toContain('mol');
       expect(word('m\\:t').text()).not.toContain('A');
       expect(word('m\\:t').text()).not.toMatch(/[\uE000-\uF8FF]/);
-      expect(word('a\\:blip')).toHaveLength(document === 'assessment' ? 2 : 3);
+      expect(word('a\\:blip')).toHaveLength(document === 'assessment' ? 3 : 4);
       expect(xml).not.toMatch(/failed to load|\\ce\{|\\pu\{/);
 
-      const reactionImageId = word('w\\:p')
-        .filter((_, element) => word(element).find('w\\:t').text().startsWith('Reaction:'))
-        .find('a\\:blip')
-        .attr('r:embed')!;
+      const displayReaction = word('w\\:p').filter((_, element) => {
+        const paragraph = word(element);
+        return paragraph.find('a\\:blip').length === 1 && paragraph.find('w\\:t').length === 0;
+      });
+      expect(displayReaction).toHaveLength(1);
+      expect(displayReaction.find('w\\:jc').attr('w:val')).toBe('center');
+
+      const reactionParagraph = word('w\\:p').filter((_, element) =>
+        word(element).find('w\\:t').text().startsWith('Reaction:'),
+      );
+      expect(reactionParagraph.find('w\\:jc').attr('w:val')).not.toBe('center');
+      const reactionImageId = reactionParagraph.find('a\\:blip').attr('r:embed')!;
       const relationships = load(
         (
           await archive.files.find((file) => file.path === 'word/_rels/document.xml.rels')!.buffer()
