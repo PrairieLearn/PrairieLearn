@@ -172,7 +172,7 @@ The values typically read or modified by a `grade` function are:
 
 It is recommended that you give additional feedback to the student as they make progress towards the solution, and reward this progress with partial credit.
 
-If this function is not defined, the question will be graded automatically based on the correct answers set in `data["correct_answers"]`. Each answer the student provides will also be given feedback from the element that graded it. If the `grade` function _is_ defined, the data you receive has already been graded by the elements. You should ensure you only award partial credit if the answer isn't correct, otherwise you might give partial credit for a correct answer. In the snippet below, we update `data["score"]` using the [`set_weighted_score_data`][prairielearn.question_utils.set_weighted_score_data] utility.
+If this function is not defined, the question will be graded automatically based on the correct answers set in `data["correct_answers"]`. Each answer the student provides will also be given feedback from the element that graded it. If the `grade` function _is_ defined, the data you receive has already been graded by the elements. You should ensure you only award partial credit if the answer isn't correct, otherwise you might give partial credit for a correct answer. In the snippet below, we update `data["score"]` using the [`set_weighted_score_data`](../python-reference/prairielearn/question_utils.md#prairielearn.question_utils.set_weighted_score_data) utility.
 
 You can set `data["format_errors"][NAME]` to mark the submission as invalid. This will cause the question to not use up one of the student's attempts on assessments. However, you are encouraged to do as many checks for invalid data as possible in `parse` instead of `grade`; the `parse` function is called when the student hits "Save only", in manually or externally graded questions, and in assessments without real-time grading.
 
@@ -221,20 +221,20 @@ Overall question feedback in `data["feedback"][NAME]` needs to be rendered expli
 
 For grading functions involving floating point numbers, **avoid exact comparisons with `==`**. Floating point comparisons with `==` might unexpectedly fail since calculations in Python can introduce floating-point error. Instead, use the [`math.isclose`](https://docs.python.org/3/library/math.html#math.isclose) function, as it performs comparisons within given tolerance. The `prairielearn` Python library also offers several functions to perform more specialized comparisons:
 
-- [`is_correct_scalar_ra`][prairielearn.grading_utils.is_correct_scalar_ra] compares floats using relative and absolute tolerances.
-- [`is_correct_scalar_sf`][prairielearn.grading_utils.is_correct_scalar_sf] compares floats up to a specified number of significant figures.
-- [`is_correct_scalar_dd`][prairielearn.grading_utils.is_correct_scalar_dd] compares floats up to a specified number of digits.
+- [`is_correct_scalar_ra`](../python-reference/prairielearn/grading_utils.md#prairielearn.grading_utils.is_correct_scalar_ra) compares floats using relative and absolute tolerances.
+- [`is_correct_scalar_sf`](../python-reference/prairielearn/grading_utils.md#prairielearn.grading_utils.is_correct_scalar_sf) compares floats up to a specified number of significant figures.
+- [`is_correct_scalar_dd`](../python-reference/prairielearn/grading_utils.md#prairielearn.grading_utils.is_correct_scalar_dd) compares floats up to a specified number of digits.
 
 ### Recalculating scores
 
 Any custom grading function for the whole question should set `data["score"]` as a value between 0.0 and 1.0, which will be the final score for the given question. If a custom grading function is only grading a specific part of a question, the grading function should set the corresponding dictionary entry in `data["partial_scores"]` and then recompute the final `data["score"]` value for the whole question. The `prairielearn` Python library provides the following score recomputation functions:
 
-- [`set_weighted_score_data`][prairielearn.question_utils.set_weighted_score_data] sets `data["score"]` to be the weighted average of entries in `data["partial_scores"]`.
-- [`set_all_or_nothing_score_data`][prairielearn.question_utils.set_all_or_nothing_score_data] sets `data["score"]` to 1.0 if all entries in `data["partial_scores"]` are 1.0, 0.0 otherwise.
+- [`set_weighted_score_data`](../python-reference/prairielearn/question_utils.md#prairielearn.question_utils.set_weighted_score_data) sets `data["score"]` to be the weighted average of entries in `data["partial_scores"]`.
+- [`set_all_or_nothing_score_data`](../python-reference/prairielearn/question_utils.md#prairielearn.question_utils.set_all_or_nothing_score_data) sets `data["score"]` to 1.0 if all entries in `data["partial_scores"]` are 1.0, 0.0 otherwise.
 
 !!! note "Partial credit settings"
 
-    Setting `data["score"]` to a value other than 0 or 1 will assign partial credit to the submission, even if the question is configured to not allow partial credit. If you want to disable partial credit, you should ensure that `data["score"]` is either 0 or 1, or use the [`set_all_or_nothing_score_data`][prairielearn.question_utils.set_all_or_nothing_score_data] utility to compute the score.
+    Setting `data["score"]` to a value other than 0 or 1 will assign partial credit to the submission, even if the question is configured to not allow partial credit. If you want to disable partial credit, you should ensure that `data["score"]` is either 0 or 1, or use the [`set_all_or_nothing_score_data`](../python-reference/prairielearn/question_utils.md#prairielearn.question_utils.set_all_or_nothing_score_data) utility to compute the score.
 
 This can be used like so:
 
@@ -420,7 +420,7 @@ Each field in the `data` dictionary is either stored **per-variant** (shared acr
 
 All persistent data related to a question variant is stored under different entries in the `data` dictionary. This dictionary is stored in JSON format by PrairieLearn, and as a result, **everything in `data` must be JSON serializable**. Some types in Python are natively JSON serializable, such as strings, lists, and dicts, while others are not, such as complex numbers, numpy ndarrays, and pandas DataFrames.
 
-The `prairielearn` Python library provides the utility functions [`to_json`][prairielearn.conversion_utils.to_json] and [`from_json`][prairielearn.conversion_utils.from_json] (part of [`conversion_utils.py`](https://github.com/PrairieLearn/PrairieLearn/blob/master/apps/prairielearn/python/prairielearn/conversion_utils.py)), which can serialize and deserialize various objects for storage as part of question data. Please refer to the documentation for those functions for additional information. Here is a simple example of how to use them to store and retrieve a numpy array:
+The `prairielearn` Python library provides the utility functions [`to_json`](../python-reference/prairielearn/conversion_utils.md#prairielearn.conversion_utils.to_json) and [`from_json`](../python-reference/prairielearn/conversion_utils.md#prairielearn.conversion_utils.from_json) (part of [`conversion_utils.py`](https://github.com/PrairieLearn/PrairieLearn/blob/master/apps/prairielearn/python/prairielearn/conversion_utils.py)), which can serialize and deserialize various objects for storage as part of question data. Please refer to the documentation for those functions for additional information. Here is a simple example of how to use them to store and retrieve a numpy array:
 
 ```python title="server.py"
 import numpy as np
@@ -435,7 +435,7 @@ def grade(data):
     pl.from_json(data["params"]["numpy_array"])
 ```
 
-The [`pl.to_json`][prairielearn.conversion_utils.to_json] function supports keyword-only options for different types of encodings (e.g. `pl.to_json(var, df_encoding_version=2)`). These options have been added to allow for new encoding behavior while still retaining backwards compatibility with existing usage.
+The [`pl.to_json`](../python-reference/prairielearn/conversion_utils.md#prairielearn.conversion_utils.to_json) function supports keyword-only options for different types of encodings (e.g. `pl.to_json(var, df_encoding_version=2)`). These options have been added to allow for new encoding behavior while still retaining backwards compatibility with existing usage.
 
 - `df_encoding_version` controls the encoding of Pandas DataFrames. Encoding a DataFrame `df` by setting `pl.to_json(df, df_encoding_version=2)` allows for missing and date time values whereas `pl.to_json(df, df_encoding_version=1)` (default) does not. However, `df_encoding_version=1` has support for complex numbers, while `df_encoding_version=2` does not.
 

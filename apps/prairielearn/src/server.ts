@@ -523,7 +523,7 @@ export async function initExpress(): Promise<Express> {
   ]);
   if (isEnterprise()) {
     // Service authentication is handled by this router, independently of browser sessions.
-    app.use('/pl/api/course-agent', (await import('./ee/routers/courseAgentUsage.js')).default);
+    app.use('/pl/api/course-agent', (await import('./ee/routers/courseAgentService.js')).default);
     // The MCP server and its OAuth authorization server authenticate with access tokens.
     app.use((await import('./ee/mcp/router.js')).default);
   }
