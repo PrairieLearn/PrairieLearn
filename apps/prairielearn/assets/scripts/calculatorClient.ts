@@ -4,6 +4,8 @@ import {
   type Expression,
   LatexSyntax,
   type MathJsonExpression,
+  compile,
+  isFunction,
   isNumber,
   isTensor,
 } from '@cortex-js/compute-engine';
@@ -125,6 +127,36 @@ const INVERSE_TRIG_FUNCTIONS = new Set([
   'Asech',
   'Acsch',
 ]);
+
+// Compute Engine parses `0.1(2)` as the repeating decimal 0.1222..., but
+// students mean multiplication. `\overline` stays enabled because displayed
+// results use it.
+const CALCULATOR_PARSE_OPTIONS = {
+  parseNumbers: 'rational',
+  repeatingDecimal: 'vinculum',
+} as const;
+
+const INFINITY_SYMBOLS = new Set(['PositiveInfinity', 'NegativeInfinity', 'ComplexInfinity']);
+
+function containsInfinity(json: MathJsonExpression): boolean {
+  if (typeof json === 'string') return INFINITY_SYMBOLS.has(json);
+  return Array.isArray(json) && json.some(containsInfinity);
+}
+
+/**
+ * Exact arithmetic on results with tens of thousands of digits can block the
+ * page for seconds, and Compute Engine's time limit can't interrupt it. Like a
+ * handheld calculator, reject results that overflow a float before computing
+ * them exactly.
+ */
+function overflowsFloat(expr: Expression): boolean {
+  const value = isFunction(expr, 'Assign') ? expr.op2 : expr;
+  if (containsInfinity(value.json)) return false;
+  const compiled = compile(value);
+  if (!compiled.success || !compiled.run) return false;
+  const result = compiled.run({});
+  return result === Infinity || result === -Infinity;
+}
 
 export function withCalculatorTimeLimit<T>(
   ce: InstanceType<typeof ComputeEngine>,
@@ -264,7 +296,9 @@ export function initCalculator(
     }
   }
 
-  function updateAns(result: ReturnType<typeof evaluateExpression>) {
+  type EvaluationResult = Exclude<ReturnType<typeof evaluateExpression>, 'overflow'>;
+
+  function updateAns(result: EvaluationResult) {
     ce.assign('ans', result?.evaluated ?? ce.parse('\\bot'));
     const unavailable = !!restrictedMode && result?.insertableOutput == null;
     drawer.querySelectorAll<HTMLButtonElement>('[name="ans"]').forEach((button) => {
@@ -282,7 +316,7 @@ export function initCalculator(
     items: HTMLElement[],
     domIndex: number,
     displayMode: DisplayMode,
-  ): ReturnType<typeof evaluateExpression> {
+  ): EvaluationResult {
     const item = items[domIndex];
     const input = item.dataset.input!;
     const angleMode = item.dataset.angleMode! as AngleMode;
@@ -298,7 +332,8 @@ export function initCalculator(
         ce.assign('ans', prevResult.evaluated);
       }
 
-      return evaluateExpression(input, angleMode, displayMode);
+      const result = evaluateExpression(input, angleMode, displayMode);
+      return result === 'overflow' ? null : result;
     } catch (e) {
       if (e instanceof CancellationError) return null;
       throw e;
@@ -375,7 +410,7 @@ export function initCalculator(
             ce.assign('ans', savedAns);
           }
 
-          let parsed = ce.parse(input, { parseNumbers: 'rational' });
+          let parsed = ce.parse(input, CALCULATOR_PARSE_OPTIONS);
 
           if (angleMode === 'deg') {
             parsed = ce.expr(radianToDegree(parsed.json));
@@ -385,10 +420,18 @@ export function initCalculator(
           if (Array.isArray(json) && json[0] === 'Assign' && json[1] === 'InvisibleOperator') {
             return null;
           }
+          if (overflowsFloat(parsed)) return 'overflow';
 
           const evaluated = parsed.evaluate();
           const numericValue = displayMode === 'symbolic' ? evaluated : evaluated.N();
-          let displayed = numericValue.toLatex(latexOptions);
+          // Compute Engine searches every digit for a repeating pattern before
+          // truncating, which takes minutes for exact results with tens of
+          // thousands of digits. Only approximate values, whose digits are
+          // bounded by the precision, need the search.
+          let displayed = numericValue.toLatex({
+            ...latexOptions,
+            repeatingDecimal: isNumber(numericValue) && !numericValue.isExact ? 'auto' : 'none',
+          });
           // Compute Engine guesses recurrence from digit patterns, even for finite
           // decimals. Keep an overbar only if it round-trips to the exact result;
           // isSame avoids the tolerance used by numeric equality checks.
@@ -396,7 +439,7 @@ export function initCalculator(
             displayed.includes('\\overline') &&
             (!isNumber(evaluated) ||
               !evaluated.isExact ||
-              !evaluated.isSame(ce.parse(displayed, { parseNumbers: 'rational' })))
+              !evaluated.isSame(ce.parse(displayed, CALCULATOR_PARSE_OPTIONS)))
           ) {
             displayed = numericValue.toLatex({ ...latexOptions, repeatingDecimal: 'none' });
           }
@@ -485,9 +528,9 @@ export function initCalculator(
     }
   }
 
-  function showCalculationError() {
+  function showCalculationError(message?: string) {
     calculatorInputGroup.classList.add('error');
-    calculatorOutput.value = '';
+    calculatorOutput.value = message ? `\\text{${message}}` : '';
     copyButton.dataset.clipboardText = '';
   }
 
@@ -515,6 +558,10 @@ export function initCalculator(
       fractionalDigits: ce.precision,
     });
 
+    if (result === 'overflow') {
+      showCalculationError('Result is too large');
+      return;
+    }
     if (!result) {
       showCalculationError();
       return;

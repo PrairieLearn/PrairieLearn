@@ -244,6 +244,10 @@ math-field.pl-calculator-output {
   color: var(--bs-secondary-color);
 }
 
+.calculator-input-group.error math-field.pl-calculator-output {
+  color: var(--bs-danger);
+}
+
 math-field.pl-calculator-output:focus {
   outline: none;
 }
