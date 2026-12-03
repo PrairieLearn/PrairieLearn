@@ -160,9 +160,9 @@
     "brotli": 1736
   },
   "stylesheets/courseAgent.css": {
-    "raw": 33355,
-    "gzip": 6382,
-    "brotli": 5209
+    "raw": 33115,
+    "gzip": 6353,
+    "brotli": 5197
   },
   "stylesheets/instructorAiGenerateDraftEditor.css": {
     "raw": 2504,
@@ -235,9 +235,9 @@
     "brotli": 147783
   },
   "../src/ee/components/courseAgent/CourseAgentChat.tsx": {
-    "raw": 2606168,
-    "gzip": 751369,
-    "brotli": 644305
+    "raw": 2606818,
+    "gzip": 751543,
+    "brotli": 644564
   },
   "../../../node_modules/.pnpm/@zip.js+zip.js@2.25.0/node_modules/@zip.js/zip.js/lib/core/zip-reader.js": {
     "raw": 67342,
