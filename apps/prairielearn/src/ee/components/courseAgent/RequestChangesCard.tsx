@@ -77,6 +77,12 @@ export function RequestChangesCard({
     );
   const actionsDisabled = !pending || decision.isPending;
   const canApprove = !!pending?.diff.files;
+  const approving = decision.isPending && decision.variables.decision === 'approved';
+  // Approved changes are being saved, which shows in place of the choices.
+  const saving = (data?.status === 'decided' && !data.result) || approving;
+  // A result that arrives while the card is open eases in; one loaded with history is just shown.
+  const [sawUndecided, setSawUndecided] = useState(false);
+  if ((pending || saving) && !sawUndecided) setSawUndecided(true);
   return (
     <div className="border rounded p-2">
       {data?.status === 'decided' && data.autoApproved && (
@@ -86,8 +92,10 @@ export function RequestChangesCard({
         </p>
       )}
       {data?.status === 'decided' && data.result ? (
-        <ReviewResult result={data.result} />
-      ) : data?.status === 'decided' && data.autoApproved ? null : autoApproving ? (
+        <ReviewResult result={data.result} entering={sawUndecided} />
+      ) : data?.status === 'decided' && data.autoApproved ? (
+        <SavingStatus />
+      ) : autoApproving ? (
         <p className="small text-muted mb-0" role="status">
           <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
           Auto-approving…
@@ -97,15 +105,11 @@ export function RequestChangesCard({
           disabled={actionsDisabled}
           canApprove={canApprove}
           fileCount={pending?.diff.files?.length ?? null}
+          saving={saving}
           onViewChanges={() => setShowChanges(true)}
           onDecision={decide}
           onApproveAlways={() => setConfirmingAlways(true)}
         />
-      )}
-      {data?.status === 'decided' && !data.result && (
-        <p className="small text-muted mt-2 mb-0" role="status">
-          Saving and syncing…
-        </p>
       )}
       {data?.status === 'unavailable' && (
         <p className="small text-muted mt-2 mb-0">This review is no longer available.</p>
@@ -163,10 +167,28 @@ export function RequestChangesCard({
   );
 }
 
+function SavingStatus() {
+  return (
+    <div
+      className="course-agent-review-progress course-agent-fade d-flex align-items-center gap-2 small"
+      role="status"
+    >
+      <Spinner
+        animation="border"
+        variant="primary"
+        style={{ width: '0.875rem', height: '0.875rem', borderWidth: '0.125em' }}
+        aria-hidden="true"
+      />
+      <span>Saving and syncing…</span>
+    </div>
+  );
+}
+
 function ReviewActions({
   disabled,
   canApprove,
   fileCount,
+  saving,
   onViewChanges,
   onDecision,
   onApproveAlways,
@@ -174,6 +196,8 @@ function ReviewActions({
   disabled: boolean;
   canApprove: boolean;
   fileCount: number | null;
+  /** Approved changes are being saved, which replaces the choices while it happens. */
+  saving: boolean;
   onViewChanges: () => void;
   onDecision: (decision: 'approved' | 'denied') => void;
   onApproveAlways: () => void;
@@ -189,27 +213,37 @@ function ReviewActions({
           ? 'View changes'
           : `View ${fileCount === 1 ? '1 changed file' : `${fileCount} changed files`}`}
       </Button>
-      <div className="d-flex align-items-center gap-2 flex-shrink-0 ms-auto">
-        <Button size="sm" disabled={disabled || !canApprove} onClick={() => onDecision('approved')}>
-          Approve
-        </Button>
-        <Button
-          variant="outline-primary"
-          size="sm"
-          disabled={disabled || !canApprove}
-          onClick={onApproveAlways}
-        >
-          Auto-approve
-        </Button>
-        <Button
-          variant="outline-secondary"
-          size="sm"
-          disabled={disabled}
-          onClick={() => onDecision('denied')}
-        >
-          Deny
-        </Button>
-      </div>
+      {saving ? (
+        <div className="ms-auto">
+          <SavingStatus />
+        </div>
+      ) : (
+        <div className="d-flex align-items-center gap-2 flex-shrink-0 ms-auto">
+          <Button
+            size="sm"
+            disabled={disabled || !canApprove}
+            onClick={() => onDecision('approved')}
+          >
+            Approve
+          </Button>
+          <Button
+            variant="outline-primary"
+            size="sm"
+            disabled={disabled || !canApprove}
+            onClick={onApproveAlways}
+          >
+            Auto-approve
+          </Button>
+          <Button
+            variant="outline-secondary"
+            size="sm"
+            disabled={disabled}
+            onClick={() => onDecision('denied')}
+          >
+            Deny
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -292,7 +326,17 @@ function ReviewChangesModal({
   );
 }
 
-function ReviewResult({ result }: { result: RequestChangesResult }) {
+function ReviewResult({
+  result,
+  entering,
+}: {
+  result: RequestChangesResult;
+  /** Whether the result arrived while the card was open, so it eases in. */
+  entering: boolean;
+}) {
+  const saved =
+    result.decision === 'approved' &&
+    (result.publication.status === 'saved_locally' || result.publication.status === 'published');
   let message = 'Changes could not be saved.';
   if (result.decision === 'denied') {
     message = 'Changes denied.';
@@ -313,8 +357,13 @@ function ReviewResult({ result }: { result: RequestChangesResult }) {
         : 'Changes saved, but the course sync failed.';
   }
   return (
-    <div role="status">
-      <p className="mb-0">{message}</p>
+    <div className={clsx(entering && 'course-agent-fade')} role="status">
+      <p className="d-flex align-items-baseline gap-2 mb-0">
+        {saved && result.sync.status === 'succeeded' && (
+          <i className="bi bi-check-circle-fill text-success" aria-hidden="true" />
+        )}
+        <span>{message}</span>
+      </p>
       {result.publication.status === 'conflict' && (
         <ul className="mt-2 mb-0">
           {result.publication.paths.map((path) => (
