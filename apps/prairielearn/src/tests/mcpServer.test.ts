@@ -114,13 +114,19 @@ async function mcpStatus(accessToken: string) {
 }
 
 describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
-  const originalConfig = { isEnterprise: config.isEnterprise, features: config.features };
+  const originalConfig = {
+    isEnterprise: config.isEnterprise,
+    features: config.features,
+    mcpOauthRegistrationsPerHour: config.mcpOauthRegistrationsPerHour,
+  };
 
   beforeAll(async () => {
     // Enterprise routes must be mounted before starting the test server.
     Object.assign(config, {
       isEnterprise: true,
       features: { ...config.features, 'mcp-server': true },
+      // Registrations are counted in Redis across test runs.
+      mcpOauthRegistrationsPerHour: Infinity,
     });
     await helperServer.before()();
   });
@@ -151,7 +157,8 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
   });
 
   test('an agent the user approves can read the skills', async function () {
-    const { tokens } = await connect();
+    const { approvalPageText, tokens } = await connect();
+    assert.include(approvalPageText, 'an app on this computer, at 127.0.0.1.');
     // Without a refresh token the user would have to approve again every hour.
     assert.isString(tokens.refresh_token);
 
@@ -260,5 +267,19 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     await adapter.consume(tokens.refresh_token);
     await expect(adapter.consume(tokens.refresh_token)).rejects.toThrow(errors.InvalidGrant);
     assert.equal(await mcpStatus(tokens.access_token), 401);
+  });
+
+  test('registration is refused over the hourly limit', async function () {
+    config.mcpOauthRegistrationsPerHour = 0;
+    try {
+      const res = await fetch(`${siteUrl}/pl/oauth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ redirect_uris: [REDIRECT_URI], token_endpoint_auth_method: 'none' }),
+      });
+      assert.equal(res.status, 429);
+    } finally {
+      config.mcpOauthRegistrationsPerHour = Infinity;
+    }
   });
 });

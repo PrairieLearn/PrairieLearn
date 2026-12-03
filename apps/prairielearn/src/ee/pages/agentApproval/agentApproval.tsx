@@ -12,13 +12,17 @@ import { getOauthProvider } from '../../lib/oauth/provider.js';
 const router = Router();
 
 /**
- * The website that approving sends the user to, or null if it is an app on the user's own
- * computer: a loopback address or an app's own URL scheme, which the library allows only for
- * those. The access goes wherever the user is sent.
+ * Where approving sends the user, which is where the access goes. The library allows anything but
+ * an HTTPS website only for an app on the user's own computer: a loopback address or the app's own
+ * URL scheme.
  */
-function websiteHost(redirectUri: unknown) {
-  const url = typeof redirectUri === 'string' ? URL.parse(redirectUri) : null;
-  return url?.protocol === 'https:' ? url.host : null;
+function redirectTarget(redirectUri: string) {
+  const url = new URL(redirectUri);
+  if (url.protocol === 'https:') return { website: url.host, local: null };
+  return {
+    website: null,
+    local: url.protocol === 'http:' ? url.hostname : `${url.protocol}//${url.host}`,
+  };
 }
 
 function ApprovalForm({
@@ -28,18 +32,25 @@ function ApprovalForm({
   csrfToken,
 }: {
   clientName: string;
-  redirectUri: unknown;
+  redirectUri: string;
   userName: string;
   csrfToken: string;
 }) {
-  const website = websiteHost(redirectUri);
+  const { website, local } = redirectTarget(redirectUri);
   return (
     <div className="card mx-auto" style={{ maxWidth: '36rem' }}>
       <div className="card-body">
         <h1 className="h4">Connect {clientName} to PrairieLearn?</h1>
         <p className="text-muted">
           You are signed in as {userName}. If you allow this, you'll return to{' '}
-          {website ?? 'an app on this computer'}.
+          {website ? (
+            <strong>{website}</strong>
+          ) : (
+            <>
+              an app on this computer, at <strong>{local}</strong>
+            </>
+          )}
+          .
         </p>
         {website && (
           // Any app can register under any name. One on the user's computer is already trusted
@@ -99,7 +110,7 @@ router.get(
         content: (
           <ApprovalForm
             clientName={client.clientName ?? 'An unnamed app'}
-            redirectUri={params.redirect_uri}
+            redirectUri={z.string().parse(params.redirect_uri)}
             userName={authn_user.name ?? authn_user.uid}
             csrfToken={res.locals.__csrf_token}
           />

@@ -6,10 +6,13 @@ import { toNodeHandler } from '@modelcontextprotocol/node';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { Router } from 'express';
 import asyncHandler from 'express-async-handler';
+import { Redis } from 'ioredis';
 
 import { logger } from '@prairielearn/logger';
 import * as Sentry from '@prairielearn/sentry';
 
+import { config } from '../../lib/config.js';
+import { RedisRateLimiter } from '../../lib/redis-rate-limiter.js';
 import {
   MCP_PATH,
   OAUTH_PATH,
@@ -42,6 +45,34 @@ router.get(`${OAUTH_METADATA_PATH}${OAUTH_PATH}`, (req, res, next) => {
   req.url = `${OAUTH_PATH}${OAUTH_METADATA_PATH}`;
   next();
 });
+
+// Anyone can register an agent, and each registration is stored, so each address gets a limited
+// number an hour.
+const registrationLimiter = new RedisRateLimiter({
+  redis: () => {
+    const redis = new Redis<'legacy'>(config.nonVolatileRedisUrl!);
+    redis.on('error', (err) => logger.error('OAuth registration limiter Redis error', err));
+    return redis;
+  },
+  keyPrefix: () => config.cacheKeyPrefix + 'oauth-registration:',
+  intervalSeconds: 3600,
+});
+router.post(
+  `${OAUTH_PATH}/register`,
+  asyncHandler(async (req, res, next) => {
+    if (config.nonVolatileRedisUrl) {
+      const used = await registrationLimiter.addToIntervalUsage(req.ip ?? 'unknown', 1);
+      if (used > config.mcpOauthRegistrationsPerHour) {
+        res.status(429).set('Retry-After', '3600').json({
+          error: 'temporarily_unavailable',
+          error_description: 'Too many registrations from this address. Try again later.',
+        });
+        return;
+      }
+    }
+    next();
+  }),
+);
 
 router.use(OAUTH_PATH, oauth);
 
