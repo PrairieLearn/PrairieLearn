@@ -25,6 +25,7 @@ export async function insertCourseAgentReview({
   agent_review_id,
   kind,
   decision,
+  auto_approved = false,
   job_sequence_id,
   result,
 }: {
@@ -32,12 +33,21 @@ export async function insertCourseAgentReview({
   agent_review_id: string;
   kind: EnumCourseAgentReviewKind;
   decision: EnumCourseAgentReviewDecision;
+  auto_approved?: boolean;
   job_sequence_id: string | null;
   result: ReviewResult | null;
 }) {
   return await queryOptionalRow(
     sql.insert_course_agent_review,
-    { course_agent_conversation_id, agent_review_id, kind, decision, job_sequence_id, result },
+    {
+      course_agent_conversation_id,
+      agent_review_id,
+      kind,
+      decision,
+      auto_approved,
+      job_sequence_id,
+      result,
+    },
     CourseAgentReviewSchema,
   );
 }

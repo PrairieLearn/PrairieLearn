@@ -223,6 +223,7 @@ it.each(modes)('saves an approved $type snapshot and delivers its result', async
     expect(await getReview(course, conversation, review.id)).toEqual({
       kind: 'changes',
       status: 'decided',
+      autoApproved: false,
       result,
     });
   });
@@ -269,6 +270,13 @@ it('approves a submitted review as the owner only on auto-approve, while they ca
   });
   await expect(report()).resolves.toEqual({ approved: true });
   await vi.waitFor(async () => expect((await storedReview())?.result_delivered_at).toBeTruthy());
+  expect(await getReview(course, conversation, review.id)).toMatchObject({ autoApproved: true });
+  // The agent service holds an automatic approval for the next message if the turn was stopped.
+  expect(deliverCourseAgentReviewResult).toHaveBeenLastCalledWith(
+    conversation.agent_conversation_id,
+    review.id,
+    expect.objectContaining({ autoApproved: true }),
+  );
   expect(FileUploadEditor).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
       locals: expect.objectContaining({ user: expect.objectContaining({ id: user.id }) }),
@@ -299,17 +307,15 @@ it('denies an unreadable review without starting a save job', async () => {
   expect(prepareJob).not.toHaveBeenCalled();
 });
 
-it('records a data access decision at once, with its kind and no save job', async () => {
+it('records a decision on access to student data at once, with no save job', async () => {
   const id = crypto.randomUUID();
-  const datasets = ['submissions', 'assessments'];
-  vi.mocked(getCourseAgentReview).mockResolvedValue({ id, kind: 'data_access', datasets });
+  vi.mocked(getCourseAgentReview).mockResolvedValue({ id, kind: 'data_access' });
   expect(await getReview(course, conversation, id)).toEqual({
     kind: 'data_access',
     status: 'pending',
-    datasets,
   });
   await expect(decide('approved', id)).resolves.toEqual({ decision: 'approved' });
-  const result = { kind: 'data_access', datasets, decision: 'approved' };
+  const result = { kind: 'data_access', decision: 'approved' };
   expect(deliverCourseAgentReviewResult).toHaveBeenCalledExactlyOnceWith(
     conversation.agent_conversation_id,
     id,
@@ -327,53 +333,22 @@ it('records a data access decision at once, with its kind and no save job', asyn
   expect(await getReview(course, conversation, id)).toEqual({
     kind: 'data_access',
     status: 'decided',
-    datasets,
+    autoApproved: false,
     result,
   });
   await expect(decide('denied', id)).rejects.toThrow('already has a different decision');
 });
 
-it('refuses a data access request for an unknown dataset in either mode, recording nothing', async () => {
-  const id = crypto.randomUUID();
-  vi.mocked(getCourseAgentReview).mockResolvedValue({
-    id,
-    kind: 'data_access',
-    datasets: ['submissions', 'grades'],
-  });
-  for (const approval_mode of ['approval_required', 'always_approve'] as const) {
-    conversation = await updateCourseAgentConversationApprovalMode({ conversation, approval_mode });
-    await expect(
-      autoApproveReview(conversation.agent_conversation_id, id, 'data_access'),
-    ).rejects.toMatchObject({ status: 400, message: expect.stringContaining('grades') });
-  }
-  expect(
-    await selectOptionalCourseAgentReview({
-      course_agent_conversation_id: conversation.id,
-      agent_review_id: id,
-    }),
-  ).toBeNull();
-
-  conversation = await updateCourseAgentConversationApprovalMode({
-    conversation,
-    approval_mode: 'approval_required',
-  });
-  vi.mocked(getCourseAgentReview).mockResolvedValue({
-    id,
-    kind: 'data_access',
-    datasets: ['submissions'],
-  });
-  await expect(
-    autoApproveReview(conversation.agent_conversation_id, id, 'data_access'),
-  ).resolves.toEqual({ approved: false });
-});
-
-it('shows a review recorded before reviews had kinds as unavailable', async () => {
+it('reads a result recorded before reviews had kinds as a file review', async () => {
   await decide('denied');
   await execute(
     "UPDATE course_agent_reviews SET result = result - 'kind' WHERE agent_review_id = $agent_review_id",
     { agent_review_id: review.id },
   );
-  expect(await getReview(course, conversation, review.id)).toEqual({ status: 'unavailable' });
+  expect(await getReview(course, conversation, review.id)).toMatchObject({
+    kind: 'changes',
+    result: { kind: 'changes', decision: 'denied' },
+  });
 });
 
 it('delivers a denial sent by message before the message is sent', async () => {
@@ -393,6 +368,7 @@ it('delivers a denial sent by message before the message is sent', async () => {
   expect(await getReview(course, conversation, review.id)).toEqual({
     kind: 'changes',
     status: 'decided',
+    autoApproved: false,
     result,
   });
   await expect(decide('denied', review.id, true)).resolves.toEqual({ decision: 'denied' });

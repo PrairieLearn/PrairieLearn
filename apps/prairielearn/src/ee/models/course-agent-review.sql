@@ -5,6 +5,7 @@ INSERT INTO
     agent_review_id,
     kind,
     decision,
+    auto_approved,
     job_sequence_id,
     result
   )
@@ -14,6 +15,7 @@ VALUES
     $agent_review_id,
     $kind,
     $decision,
+    $auto_approved,
     $job_sequence_id,
     $result
   )

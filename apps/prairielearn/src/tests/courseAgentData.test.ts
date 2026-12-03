@@ -4,9 +4,15 @@ import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
 import { insertCourseAgentConversation } from '../ee/models/course-agent-conversation.js';
 import { insertCourseAgentReview } from '../ee/models/course-agent-review.js';
-import { COURSE_DATA_DATASETS } from '../ee/routers/courseAgentData/datasets.js';
+import { COURSE_DATA_DATASETS, isStudentData } from '../ee/routers/courseAgentData/datasets.js';
+import { isCourseInstanceRole } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
-import { insertCoursePermissionsByUserUid } from '../models/course-permissions.js';
+import { selectOptionalCourseInstanceByShortName } from '../models/course-instances.js';
+import {
+  deleteCourseInstancePermissions,
+  insertCourseInstancePermissions,
+  insertCoursePermissionsByUserUid,
+} from '../models/course-permissions.js';
 
 import * as helperExam from './helperExam.js';
 import type { TestExamQuestion } from './helperExam.js';
@@ -66,10 +72,9 @@ function insertConversation(user_id: string) {
   });
 }
 
-/** Records a decided data access request and returns its ID. */
+/** Records a decided request for access to student data and returns its ID. */
 async function insertDataAccess(
   course_agent_conversation_id: string,
-  datasets: string[],
   decision: 'approved' | 'denied' = 'approved',
 ) {
   const agent_review_id = crypto.randomUUID();
@@ -79,7 +84,7 @@ async function insertDataAccess(
     kind: 'data_access',
     decision,
     job_sequence_id: null,
-    result: { kind: 'data_access', datasets, decision },
+    result: { kind: 'data_access', decision },
   });
   return agent_review_id;
 }
@@ -94,29 +99,64 @@ function serviceHeaders(agentConversationId: string, reviewId?: string) {
 
 /**
  * Headers for the course agent service acting in a new conversation of this user, holding an
- * approved request for access to every dataset.
+ * approved request for access to student data.
  */
 async function conversationHeaders(user_id: string) {
   const conversation = await insertConversation(user_id);
   return serviceHeaders(
     conversation.agent_conversation_id,
-    await insertDataAccess(conversation.id, Object.keys(COURSE_DATA_DATASETS)),
+    await insertDataAccess(conversation.id),
   );
 }
 
-async function staffHeaders(uid: string, course_role: 'Owner' | 'Editor') {
+async function insertStaff(
+  uid: string,
+  course_role: 'Owner' | 'Editor',
+  /** Course instances where the user gets Student Data Viewer. */
+  studentDataCourseInstanceIds: string[] = [],
+) {
   const user = await insertCoursePermissionsByUserUid({
     course_id: '1',
     uid,
     course_role,
     authn_user_id: '1',
   });
+  for (const course_instance_id of studentDataCourseInstanceIds) {
+    await insertCourseInstancePermissions({
+      course_id: '1',
+      course_instance_id,
+      user_id: user.id,
+      course_instance_role: 'Student Data Viewer',
+      authn_user_id: '1',
+    });
+  }
+  return user;
+}
+
+async function staffHeaders(...args: Parameters<typeof insertStaff>) {
+  const user = await insertStaff(...args);
   return await conversationHeaders(user.id);
 }
+
+async function courseInstanceId(shortName: string) {
+  const courseInstance = await selectOptionalCourseInstanceByShortName({
+    course: { id: '1' },
+    shortName,
+  });
+  assert.isNotNull(courseInstance);
+  return courseInstance.id;
+}
+
+const STUDENT_DATA_DATASETS = Object.entries(COURSE_DATA_DATASETS)
+  .filter(([, dataset]) => dataset.requiredRole.some(isCourseInstanceRole))
+  .map(([name]) => name);
 
 describe('course agent course data', { timeout: 60_000, concurrent: false }, function () {
   let dataUrl: string;
   let owner: Record<string, string>;
+  // The exam attempt below is in Sp15.
+  let sp15Id: string;
+  let publicId: string;
 
   const originalConfig = {
     isEnterprise: config.isEnterprise,
@@ -134,6 +174,8 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
       features: { ...config.features, 'course-agent': true },
     });
     await helperServer.before()();
+    sp15Id = await courseInstanceId('Sp15');
+    publicId = await courseInstanceId('public');
   });
 
   afterAll(helperServer.after);
@@ -165,7 +207,7 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
 
   test('every dataset returns rows that match its schema exactly', async function () {
     dataUrl = `${locals.baseUrl}/course/1/course_agent/data`;
-    owner = await staffHeaders('owner@example.com', 'Owner');
+    owner = await staffHeaders('owner@example.com', 'Owner', [sp15Id]);
     for (const [name, dataset] of Object.entries(COURSE_DATA_DATASETS)) {
       const rows = await getRows(`${dataUrl}/${name}`, owner, {
         select: Object.keys(dataset.schema.shape),
@@ -269,6 +311,7 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
 
     assert.isNotEmpty(await getRows(`${dataUrl}/questions`, owner, body));
     assert.isNotEmpty(await getRows(`${dataUrl}/questions`, admin, body));
+    assert.isNotEmpty(await getRows(`${dataUrl}/submissions`, admin, body));
     assert.equal(
       await status(owner, `${locals.baseUrl}/course/2/course_agent/data/questions`),
       403,
@@ -305,31 +348,80 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     assert.include(actions.students_invite.input.required, 'uids');
   });
 
-  test('serves rows only for an approved access request of this conversation that lists the dataset', async function () {
-    const user = await insertCoursePermissionsByUserUid({
-      course_id: '1',
-      uid: 'asks-first@example.com',
-      course_role: 'Owner',
-      authn_user_id: '1',
-    });
+  test('reads course content without approval, and student data only with a recent approval of this conversation', async function () {
+    const user = await insertStaff('asks-first@example.com', 'Owner', [sp15Id]);
     const conversation = await insertConversation(user.id);
     const other = await insertConversation(user.id);
     const headers = (reviewId?: string) =>
       serviceHeaders(conversation.agent_conversation_id, reviewId);
-    const url = `${dataUrl}/submissions`;
     const request = { select: ['id'] };
+    const status = async (name: string, reviewId?: string) =>
+      (await post(`${dataUrl}/${name}`, headers(reviewId), request)).status;
 
-    const unapproved = await post(url, headers(), request);
+    for (const [name, dataset] of Object.entries(COURSE_DATA_DATASETS)) {
+      if (!isStudentData(dataset)) assert.equal(await status(name), 200, name);
+    }
+    const unapproved = await post(`${dataUrl}/submissions`, headers(), request);
     assert.equal(unapproved.status, 403);
     assert.include((await unapproved.json()).message, 'request_data_access');
-    const denied = await insertDataAccess(conversation.id, ['submissions'], 'denied');
-    assert.equal((await post(url, headers(denied), request)).status, 403);
-    const elsewhere = await insertDataAccess(other.id, ['submissions']);
-    assert.equal((await post(url, headers(elsewhere), request)).status, 403);
+    assert.equal(
+      await status('submissions', await insertDataAccess(conversation.id, 'denied')),
+      403,
+    );
+    assert.equal(await status('submissions', await insertDataAccess(other.id)), 403);
 
-    const approved = await insertDataAccess(conversation.id, ['submissions', 'assessments']);
-    await getRows(url, headers(approved), request);
-    await getRows(`${dataUrl}/assessments`, headers(approved), request);
-    assert.equal((await post(`${dataUrl}/variants`, headers(approved), request)).status, 403);
+    const approved = await insertDataAccess(conversation.id);
+    for (const name of STUDENT_DATA_DATASETS) {
+      assert.equal(await status(name, approved), 200, name);
+    }
+    await execute(sql.backdate_review, { agent_review_id: approved });
+    const expired = await post(`${dataUrl}/submissions`, headers(approved), request);
+    assert.equal(expired.status, 403);
+    assert.include((await expired.json()).message, 'expired');
+  });
+
+  test('student data comes only from course instances where the user can see it', async function () {
+    const publicOnly = await staffHeaders('public-only@example.com', 'Owner', [publicId]);
+    const noStudentData = await staffHeaders('no-student-data@example.com', 'Owner');
+    const select = ['course_instance_id'];
+
+    for (const name of STUDENT_DATA_DATASETS) {
+      const url = `${dataUrl}/${name}`;
+      assert.isNotEmpty(await getRows(url, owner, { select }), name);
+
+      assert.isEmpty(await getRows(url, publicOnly, { select }), name);
+      const sp15Filter = [{ column: 'course_instance_id', op: 'eq', value: sp15Id }];
+      assert.isEmpty(await getRows(url, publicOnly, { select, filters: sp15Filter }), name);
+
+      const included = await post(url, publicOnly, { select });
+      assert.equal(
+        included.headers.get('X-Course-Agent-Course-Instances'),
+        encodeURIComponent('public: Public'),
+        name,
+      );
+
+      const refused = await post(url, noStudentData, { select });
+      assert.equal(refused.status, 403, name);
+      assert.include((await refused.json()).message, 'Student Data Viewer');
+    }
+
+    const questions = await post(`${dataUrl}/questions`, noStudentData, { select: ['id'] });
+    assert.equal(questions.status, 200);
+    assert.isNull(questions.headers.get('X-Course-Agent-Course-Instances'));
+  });
+
+  test('a removed student data role applies to the next read', async function () {
+    const user = await insertStaff('removed@example.com', 'Owner', [sp15Id]);
+    const headers = await conversationHeaders(user.id);
+    const body = { select: ['id'] };
+
+    assert.isNotEmpty(await getRows(`${dataUrl}/submissions`, headers, body));
+    await deleteCourseInstancePermissions({
+      course_id: '1',
+      course_instance_id: sp15Id,
+      user_id: user.id,
+      authn_user_id: '1',
+    });
+    assert.equal((await post(`${dataUrl}/submissions`, headers, body)).status, 403);
   });
 });

@@ -3,6 +3,7 @@ import { memo } from 'react';
 import { Alert, Button, Form, InputGroup } from 'react-bootstrap';
 import {
   type FieldArrayWithId,
+  type FieldError,
   type UseFieldArrayAppend,
   type UseFieldArrayRemove,
   get,
@@ -200,14 +201,16 @@ function DeadlineArrayInput({
   const addEarlyDisabled = addEarlyDisabledTitle !== undefined;
   const addDisabled = addDisabledTitle !== undefined;
 
-  const { errors } = useFormState();
+  const { errors } = useFormState<AccessControlFormData>();
 
   const getDateError = (index: number): string | undefined => {
-    return get(errors, `${fieldArrayName}.${index}.date`)?.message;
+    return get<typeof errors, FieldError | undefined>(errors, `${fieldArrayName}.${index}.date`)
+      ?.message;
   };
 
   const getCreditError = (index: number): string | undefined => {
-    return get(errors, `${fieldArrayName}.${index}.credit`)?.message;
+    return get<typeof errors, FieldError | undefined>(errors, `${fieldArrayName}.${index}.credit`)
+      ?.message;
   };
 
   const getTimeRangeText = (index: number) => {

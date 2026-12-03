@@ -29,7 +29,7 @@ function runner({
       success: false,
       text: 'Not used in this test',
     }),
-    requestDataAccess: async (_datasets: string[]): Promise<ToolReply> => ({
+    requestDataAccess: async (): Promise<ToolReply> => ({
       success: false,
       text: 'Not used in this test',
     }),
@@ -38,6 +38,7 @@ function runner({
       text: 'Not used in this test',
     }),
   },
+  refuseSteer = false,
 } = {}) {
   const commands: { id: number; method: string; params: unknown; result?: unknown }[] = [];
   const emit = (frame: unknown) =>
@@ -68,6 +69,13 @@ function runner({
       }
       if (frame.method === 'turn/start' && !loseAcceptance) {
         emit({ id: frame.id, result: { turn: { id: 'turn' } } });
+      }
+      if (frame.method === 'turn/steer') {
+        emit(
+          refuseSteer
+            ? { id: frame.id, error: { code: -32600, message: 'no active turn to steer' } }
+            : { id: frame.id, result: { turnId: 'turn' } },
+        );
       }
       if (frame.method === 'turn/interrupt') {
         emit({ id: frame.id, result: {} });
@@ -221,6 +229,65 @@ describe('course agent turns', () => {
     disconnect();
   });
 
+  it('shows a steered message once the agent reads it, not when Codex acknowledges it', async () => {
+    const start = async (refuseSteer: boolean) => {
+      const state = runner({ refuseSteer });
+      const stream = state.native.beginTurn('assistant');
+      await state.native.connect();
+      await state.native.thread({ ...thread, threadId: 'thread' });
+      await state.native.run({ tag: 'message:1', text: 'Edit my question' }, () => {});
+      const delivered = (clientId: string) =>
+        state.emit({
+          method: 'item/completed',
+          params: {
+            threadId: 'thread',
+            turnId: 'turn',
+            item: { id: clientId, type: 'userMessage', clientId },
+          },
+        });
+      const steerParts = async () => {
+        // The connection dispatches notifications on a later task.
+        await new Promise((resolve) => setTimeout(resolve));
+        state.native.closeStream();
+        const chunks: UIMessageChunk[] = [];
+        for await (const chunk of stream) chunks.push(chunk);
+        state.disconnect();
+        return chunks.filter((chunk) => chunk.type === 'data-steer');
+      };
+      return { ...state, delivered, steerParts };
+    };
+    const message = { tag: 'steer:1', text: 'Use SI units', page: 'On "algebra/add".' };
+    const marker: UIMessageChunk = {
+      type: 'data-steer',
+      id: 'steer:1',
+      data: { id: '1', text: 'Use SI units' },
+    };
+
+    const running = await start(false);
+    await running.native.steer(message, marker);
+    expect(running.commands.find((command) => command.method === 'turn/steer')?.params).toEqual({
+      threadId: 'thread',
+      expectedTurnId: 'turn',
+      clientUserMessageId: 'steer:1',
+      input: [{ type: 'text', text: 'Use SI units', text_elements: [] }],
+      additionalContext: { prairielearn_page: { kind: 'untrusted', value: 'On "algebra/add".' } },
+    });
+    // Acknowledged but never read, as when the turn stops first.
+    await running.native.steer(
+      { tag: 'steer:2', text: 'And add a figure' },
+      { ...marker, id: 'steer:2' },
+    );
+    running.delivered('message:1');
+    running.delivered('steer:1');
+    expect(await running.steerParts()).toEqual([marker]);
+
+    // Codex refuses a message once the turn has ended, and chat never shows it.
+    const ended = await start(true);
+    await expect(ended.native.steer(message, marker)).rejects.toThrow('no active turn to steer');
+    ended.delivered('steer:1');
+    expect(await ended.steerParts()).toEqual([]);
+  });
+
   it('reuses the native session for follow-ups and stops processes only on explicit Stop', async () => {
     const { sandbox, native, commands, emit } = runner();
     for (const threadId of [null, 'thread']) {
@@ -338,13 +405,100 @@ describe('course agent turns', () => {
     ]);
   });
 
+  it("shows Codex's plan as a part replaced in place and clears it when the turn ends", async () => {
+    const { sandbox, native, emit } = runner();
+    const accepted = Promise.withResolvers<undefined>();
+    const turn = new SandboxTurn(
+      sandbox,
+      native,
+      options(() => accepted.resolve(undefined)),
+    );
+    await accepted.promise;
+    const ids = { threadId: 'thread', turnId: 'turn' };
+    const update = (plan: { step: string; status: string }[]) =>
+      emit({ method: 'turn/plan/updated', params: { ...ids, explanation: null, plan } });
+    update([
+      { step: 'Read the question', status: 'inProgress' },
+      { step: 'Run the tests', status: 'pending' },
+    ]);
+    update([
+      { step: 'Read the question', status: 'completed' },
+      { step: 'Run the tests', status: 'inProgress' },
+      { step: 'Report back', status: 'blocked' },
+    ]);
+    emit({
+      method: 'turn/completed',
+      params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
+    });
+    await turn.finished;
+    const chunks: UIMessageChunk[] = [];
+    for await (const chunk of turn.stream) chunks.push(chunk);
+    const plan = {
+      v: 1,
+      steps: [
+        { text: 'Read the question', status: 'completed' },
+        { text: 'Run the tests', status: 'inProgress' },
+        { text: 'Report back', status: 'pending' },
+      ],
+    };
+    expect(chunks.filter((chunk) => chunk.type === 'data-plan')).toEqual([
+      {
+        type: 'data-plan',
+        id: 'plan:turn',
+        data: {
+          v: 1,
+          steps: [
+            { text: 'Read the question', status: 'inProgress' },
+            { text: 'Run the tests', status: 'pending' },
+          ],
+        },
+      },
+      { type: 'data-plan', id: 'plan:turn', data: plan },
+      { type: 'data-plan', id: 'plan:turn', data: { v: 1, steps: [] } },
+    ]);
+  });
+
+  it('clears a cancelled turn’s plan when the next turn starts', async () => {
+    const { sandbox, native, emit } = runner();
+    const accepted = Promise.withResolvers<undefined>();
+    const turn = new SandboxTurn(
+      sandbox,
+      native,
+      options(() => accepted.resolve(undefined)),
+    );
+    await accepted.promise;
+    emit({
+      method: 'turn/plan/updated',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn',
+        explanation: null,
+        plan: [{ step: 'Read the question', status: 'inProgress' }],
+      },
+    });
+    await turn.stream.cancel();
+    emit({
+      method: 'turn/plan/updated',
+      params: { threadId: 'thread', turnId: 'turn', explanation: null, plan: [] },
+    });
+    emit({
+      method: 'turn/completed',
+      params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
+    });
+    await turn.finished;
+    const reader = native.beginTurn(crypto.randomUUID()).getReader();
+    await reader.read();
+    expect((await reader.read()).value).toEqual({
+      type: 'data-plan',
+      id: 'plan:turn',
+      data: { v: 1, steps: [] },
+    });
+  });
+
   it('offers the course data tools to new threads and returns their replies to the model', async () => {
     const courseData = {
       listCourseDatasets: vi.fn(async () => ({ success: true, text: 'Course datasets' })),
-      requestDataAccess: vi.fn(async (datasets: string[]) => ({
-        success: true,
-        text: `Asked for ${datasets.join(', ')}`,
-      })),
+      requestDataAccess: vi.fn(async () => ({ success: true, text: 'Asked for access' })),
       getCourseData: vi.fn(async ({ dataset }: CourseDataRequest) => {
         if (dataset === 'missing') throw new Error('404: Unknown dataset "missing"');
         return { success: true, text: `Wrote rows for ${dataset}` };
@@ -385,14 +539,11 @@ describe('course agent turns', () => {
     });
     call(12, 'get_course_data', { dataset: 'missing', select: ['id'] });
     call(13, 'get_course_data', { filters: [] });
-    call(14, 'request_data_access', { datasets: ['submissions', 'variants', 'submissions'] });
-    call(15, 'request_data_access', { datasets: [] });
+    call(14, 'request_data_access', {});
+    call(15, 'request_data_access', { datasets: ['submissions'] });
     const replies = () => commands.filter((command) => 'result' in command);
     await vi.waitFor(() => expect(replies()).toHaveLength(6));
-    expect(courseData.requestDataAccess).toHaveBeenCalledExactlyOnceWith([
-      'submissions',
-      'variants',
-    ]);
+    expect(courseData.requestDataAccess).toHaveBeenCalledExactlyOnceWith();
     expect(courseData.listCourseDatasets).toHaveBeenCalledOnce();
     expect(courseData.getCourseData).toHaveBeenCalledWith({
       dataset: 'submissions',
