@@ -296,11 +296,13 @@ def test_players_with_the_same_source_have_independent_counts(
         ("2", "2", "Student used 2 plays."),
         ("invalid", "0", "Playback count unavailable"),
         ("-1", "0", "Playback count unavailable"),
+        ("1_0", "0", "Playback count unavailable"),
+        (1.5, "0", "Playback count unavailable"),
         pytest.param("9" * 5000, "0", "Playback count unavailable", id="overlong"),
     ],
 )
 def test_render_safely_restores_submitted_playback_count(
-    data: dict[str, Any], count: str, expected: str, grading_count: str
+    data: dict[str, Any], count: str | float, expected: str, grading_count: str
 ) -> None:
     html = (
         '<pl-audio-player url="https://example.test/clip.wav" '

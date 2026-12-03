@@ -273,6 +273,27 @@ describe('pl-audio-player', () => {
     },
   );
 
+  it('keeps another recording playing when playback fails', async () => {
+    const first = createPlayer();
+    const second = createPlayer({ dom: first.dom, config: { playerName: 'second' } });
+    Object.defineProperty(second.media, 'error', { value: { code: 4 } });
+    await first.initialize();
+    first.start();
+    second.play.mockRejectedValueOnce(
+      new second.dom.window.DOMException('Audio failed to load.', 'NotSupportedError'),
+    );
+
+    second.playButton.click();
+    await Promise.resolve();
+
+    expect(first.media.paused).toBe(false);
+    expect(first.count.value).toBe('1');
+    expect(second.count.value).toBe('0');
+    expect(second.container.querySelector('.pl-audio-player-status')!.textContent).toBe(
+      'Audio failed to load; play not used.',
+    );
+  });
+
   it('allows muting and restores zero volume while keeping mute state local', async () => {
     const storage = {
       'pl-audio-player:volume:v1': '{"volume":0,"lastAudibleVolume":0.4}',

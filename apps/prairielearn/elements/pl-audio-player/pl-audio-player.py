@@ -33,11 +33,12 @@ def _submitted_playback_count(data: pl.QuestionData, player_name: str) -> int | 
     value = data.get("raw_submitted_answers", {}).get(
         _playback_count_name(player_name), "0"
     )
-    try:
-        count = int(value)
-    except (TypeError, ValueError):
+    if not isinstance(value, str) or not value.isdecimal():
         return None
-    return count if count >= 0 else None
+    try:
+        return int(value)
+    except ValueError:
+        return None
 
 
 def _validate_audio_extension(extension: str, *, attribute: str, value: str) -> None:
@@ -135,7 +136,8 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     else:
         base_url = str(data["options"][DIRECTORY_URL_OPTIONS[directory]]).rstrip("/")
         src = f"{base_url}/{quote(source)}"
-    max_plays = None if data["manual_grading"] else _max_plays(element)
+    configured_max_plays = _max_plays(element)
+    max_plays = None if data["manual_grading"] else configured_max_plays
     allow_pause = data["manual_grading"] or pl.get_boolean_attrib(
         element, "allow-pause", True
     )
