@@ -12,6 +12,7 @@ import {
 import { CodexAppServerClient } from '../sandbox/codex.js';
 import { SandboxTurn } from '../sandbox/turn.js';
 
+import { summarizeReview } from './catch-up.js';
 import { Conversation, CourseContextSchema, type MeteringState } from './conversation.js';
 
 const sdk = vi.hoisted(() => ({
@@ -21,6 +22,8 @@ const sdk = vi.hoisted(() => ({
   continuationCallback: () => Promise.resolve(),
 }));
 
+vi.mock('agents', () => ({ callable: () => (method: unknown) => method }));
+
 vi.mock('@cloudflare/ai-chat', () => ({
   AIChatAgent: class {
     messages: UIMessage[] = [];
@@ -28,8 +31,11 @@ vi.mock('@cloudflare/ai-chat', () => ({
     state: ConversationState = {
       status: 'offline',
       deadlineAt: null,
+      workingSince: null,
       sandboxLost: false,
       reviewId: null,
+      reviewAutoApproving: false,
+      reviewWaitsForMessage: false,
       title: null,
     };
 
@@ -109,7 +115,6 @@ vi.mock('../sandbox/turn.js', () => ({
 }));
 
 const deniedResult = {
-  kind: 'changes',
   decision: 'denied',
   publication: { status: 'not_attempted' },
   sync: { status: 'not_attempted' },
@@ -145,10 +150,6 @@ function fixture(saved = new Map<string, unknown>()) {
     checkpoint: vi.fn(async () => ({ id: 'checkpoint' })),
     destroy: vi.fn(),
     authorizeModel: vi.fn(async (_config: { executionId: string }) => {}),
-    writeCourseData: vi.fn(async (dataset: string, rows: ReadableStream<Uint8Array>) => {
-      await new Response(rows).text();
-      return `/workspace/session/course-data/${dataset}.jsonl`;
-    }),
     captureReview: vi.fn(async () => ({
       type: 'github',
       repository: 'PrairieLearn/course',
@@ -189,21 +190,14 @@ function modelResponse(inputTokens = 10_000, outputTokens = 2_000) {
   return Response.json({ usage: { input_tokens: inputTokens, output_tokens: outputTokens } });
 }
 
-/**
- * Route PrairieLearn usage reports, auto-approval requests, course data reads, and provider
- * requests, to handlers.
- */
+/** Route PrairieLearn usage reports, auto-approval requests, and provider requests, to handlers. */
 function stubFetch(handlers: {
   usage: () => Promise<Response>;
   review?: () => Promise<Response>;
-  data?: (options: RequestInit) => Promise<Response>;
   model?: (options: RequestInit) => Promise<Response>;
 }) {
   const fetch = vi.fn(async (url: string | URL, options: RequestInit) => {
     if (String(url).endsWith('/usage')) return await handlers.usage();
-    if (handlers.data && String(url).includes('/course_agent/data/')) {
-      return await handlers.data(options);
-    }
     if (String(url).endsWith('/request-auto-approval')) {
       return await (handlers.review ?? (async () => Response.json({ approved: false })))();
     }
@@ -275,6 +269,33 @@ function freezeTime() {
 }
 
 const reportedUsage = { ...emptyUsage(), inputTokens: 10_000, outputTokens: 2_000 };
+
+it('keeps when a turn started from starting the sandbox until the turn ends', async () => {
+  freezeTime();
+  stubFetch({ usage: async () => decision() });
+  const { conversation } = fixture();
+  await conversation.onStart();
+  await conversation.persistMessages([
+    { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Edit this question' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'initial' });
+  expect(conversation.state).toMatchObject({
+    status: 'starting',
+    workingSince: '2026-10-27T03:10:00.000Z',
+  });
+  vi.setSystemTime('2026-10-27T03:10:20Z');
+  const [, , options] = vi.mocked(SandboxTurn).mock.calls[0];
+  await options.prepare();
+  options.onReady();
+  expect(conversation.state).toMatchObject({
+    status: 'waiting_for_agent',
+    workingSince: '2026-10-27T03:10:00.000Z',
+  });
+  sdk.finishTurn();
+  await sdk.completeResponse('initial');
+  await vi.waitFor(() => expect(conversation.state.status).toBe('waiting_for_user'));
+  expect(conversation.state.workingSince).toBeNull();
+});
 
 it('checks with PrairieLearn once per decision window rather than before every request', async () => {
   freezeTime();
@@ -492,189 +513,167 @@ it('refuses messages while limited, and Resume after the reset sends them', asyn
   );
 });
 
-it('reports every review to PrairieLearn and marks it auto-approved only when PrairieLearn says so', async () => {
+/** Submits a review from the running turn, as the agent's `request_changes` call does. */
+function submitReview() {
+  return vi.mocked(SandboxTurn).mock.calls.at(-1)![2].onReview!({
+    threadId: 'native-thread',
+    turnId: 'native-turn',
+    callId: 'call',
+    namespace: null,
+    tool: 'request_changes',
+    arguments: {},
+  });
+}
+
+const approvedResult = {
+  decision: 'approved',
+  publication: { status: 'published' },
+  sync: { status: 'succeeded' },
+} satisfies RequestChangesResult;
+
+it('shows each review in history before asking PrairieLearn to auto-approve it', async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
-  const submitReview = async (review: () => Promise<Response>) => {
+  const submit = async (answer: () => Promise<Response>) => {
     emit.mockClear();
-    const { fetch } = stubFetch({ usage: async () => decision(), review });
-    const { conversation } = await runningConversation();
-    const reply = await vi.mocked(SandboxTurn).mock.calls.at(-1)![2].onReview!({
-      threadId: 'native-thread',
-      turnId: 'native-turn',
-      callId: 'call',
-      namespace: null,
-      tool: 'request_changes',
-      arguments: {},
+    let seenWhileAsking: unknown;
+    const { fetch } = stubFetch({
+      usage: async () => decision(),
+      review: async () => {
+        seenWhileAsking = {
+          parts: emit.mock.calls.filter(([chunk]) => chunk.type === 'data-review').length,
+          autoApproving: conversation.state.reviewAutoApproving,
+        };
+        return await answer();
+      },
     });
+    const { conversation } = await runningConversation();
+    const reply = await submitReview();
     const part = emit.mock.calls.map(([chunk]) => chunk).find((c) => c.type === 'data-review');
     const reports = fetch.mock.calls.filter(([url]) =>
       String(url).endsWith('/request-auto-approval'),
     );
-    return { reply, part, reports, reviewId: conversation.state.reviewId! };
+    return { conversation, reply, part, reports, seenWhileAsking };
   };
 
-  const approved = await submitReview(async () => Response.json({ approved: true }));
+  const approved = await submit(async () => Response.json({ approved: true }));
+  const reviewId = approved.conversation.state.reviewId!;
   expect(approved.reports).toEqual([
     [
       new URL(
-        `https://pl.test/pl/api/course-agent/conversations/test-conversation/reviews/${approved.reviewId}/request-auto-approval`,
+        `https://pl.test/pl/api/course-agent/conversations/test-conversation/reviews/${reviewId}/request-auto-approval`,
       ),
-      expect.objectContaining({ method: 'POST', body: '{"kind":"changes"}' }),
+      expect.objectContaining({ method: 'POST', body: '{}' }),
     ],
   ]);
-  expect(approved.part).toHaveProperty('data', {
-    reviewId: approved.reviewId,
-    kind: 'changes',
-    autoApproved: true,
-  });
+  expect(approved.seenWhileAsking).toEqual({ parts: 1, autoApproving: true });
+  expect(approved.part).toHaveProperty('data', { reviewId });
+  expect(approved.conversation.state.reviewAutoApproving).toBe(false);
 
-  const asked = await submitReview(async () => Response.json({ approved: false }));
-  expect(asked.reports).toHaveLength(1);
-  expect(asked.part).toHaveProperty('data', { reviewId: asked.reviewId, kind: 'changes' });
-  expect(asked.reply).toEqual(approved.reply);
-
-  // A failed request leaves the review waiting for the instructor.
-  const failed = await submitReview(async () => new Response(null, { status: 500 }));
-  expect(failed.part).toHaveProperty('data', { reviewId: failed.reviewId, kind: 'changes' });
-  expect(failed.reply).toEqual(approved.reply);
+  // A refused or failed request leaves the review waiting for the instructor, with the same reply.
+  for (const answer of [
+    async () => Response.json({ approved: false }),
+    async () => new Response(null, { status: 500 }),
+  ]) {
+    const asked = await submit(answer);
+    expect(asked.seenWhileAsking).toEqual({ parts: 1, autoApproving: true });
+    expect(asked.conversation.state.reviewAutoApproving).toBe(false);
+    expect(asked.reply).toEqual(approved.reply);
+  }
 });
 
-/** A conversation whose course data reads PrairieLearn serves only with an approved review. */
-async function dataConversation(review?: () => Promise<Response>) {
-  const { fetch } = stubFetch({
-    usage: async () => decision(),
-    review,
-    data: async ({ headers }) =>
-      new Headers(headers).has('X-Course-Agent-Review')
-        ? new Response('{"id":"1"}\n')
-        : Response.json({ message: 'Ask for access first' }, { status: 403 }),
-  });
-  const { saved } = fixture();
-  saved.set('conversation', {
-    ...(saved.get('conversation') as object),
-    courseContext: { courseId: '1', courseTitle: 'Course', courseShortName: 'C 1' },
-  });
-  const state = await runningConversation(saved);
-  const { conversation } = state;
-  return {
-    ...state,
-    fetch,
-    requestAccess: (datasets: string[]) => conversation['requestDataAccess'](datasets),
-    /** The review header the read sent, or null; the read itself succeeds only with one. */
-    read: async (dataset: string) => {
-      await conversation['getCourseData']({ dataset, select: ['id'] });
-      const reads = fetch.mock.calls.filter(([url]) => String(url).includes('/course_agent/data/'));
-      return new Headers(reads.at(-1)![1].headers).get('X-Course-Agent-Review');
-    },
-    /** Starts the next user turn. */
-    nextTurn: async () => {
-      await conversation.persistMessages([
-        ...conversation.messages,
-        { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text: 'And now?' }] },
-      ]);
-      await conversation.onChatMessage(undefined, { requestId: 'next' });
-    },
+it("after Stop, sends an automatic approval with the next message but delivers the instructor's decision", async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  const stopAfterReview = async () => {
+    stubFetch({ usage: async () => decision() });
+    const { conversation } = await runningConversation();
+    await submitReview();
+    const reviewId = conversation.state.reviewId!;
+    await vi.mocked(SandboxTurn).mock.results.at(-1)!.value.stop();
+    await sdk.completeResponse('initial');
+    await vi.waitFor(() => expect(conversation.state.status).toBe('waiting_for_user'));
+    vi.mocked(SandboxTurn).mockClear();
+    return { conversation, reviewId };
   };
-}
 
-it('asks the instructor for access, then lets the delivery turn read the approved datasets', async () => {
-  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
-  const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
-  const { conversation, fetch, sandbox, finish, requestAccess, read, nextTurn } =
-    await dataConversation();
-
-  const [asked, parallel] = await Promise.all([
-    requestAccess(['submissions', 'assessments']),
-    requestAccess(['variants']),
+  const auto = await stopAfterReview();
+  auto.conversation.recordReviewResult(auto.reviewId, { ...approvedResult, autoApproved: true });
+  await auto.conversation.deliverWaitingResult();
+  // Delivery claims the conversation synchronously, so it would no longer wait for the user.
+  expect(auto.conversation.state).toMatchObject({
+    status: 'waiting_for_user',
+    reviewWaitsForMessage: true,
+  });
+  await auto.conversation.persistMessages([
+    ...auto.conversation.messages,
+    { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Now fix the units too' }] },
   ]);
-  expect(asked).toMatchObject({ success: true, text: expect.stringContaining('End your turn') });
-  expect(parallel).toMatchObject({ success: false });
+  await auto.conversation.onChatMessage(undefined, { requestId: 'next' });
+  const options = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
+  expect(options.input.text).toContain('Now fix the units too');
+  expect(options.input.text).toContain(summarizeReview(approvedResult));
+  await options.prepare();
+  options.onAccepted('next-turn');
+  expect(auto.conversation.state.reviewId).toBeNull();
+
+  const manual = await stopAfterReview();
+  manual.conversation.recordReviewResult(manual.reviewId, approvedResult);
+  await manual.conversation.deliverWaitingResult();
+  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
+});
+
+it("keeps a review delivery's start time when it replaces a lost sandbox", async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  freezeTime();
+  stubFetch({ usage: async () => decision() });
+  const { conversation, sandbox } = await runningConversation();
+  await submitReview();
   const reviewId = conversation.state.reviewId!;
-  expect(
-    fetch.mock.calls.find(([url]) => String(url).endsWith('/request-auto-approval'))![1].body,
-  ).toBe('{"kind":"data_access"}');
-  expect(emit.mock.calls.map(([chunk]) => chunk).filter((c) => c.type === 'data-review')).toEqual([
-    { type: 'data-review', id: reviewId, data: { reviewId, kind: 'data_access' } },
-  ]);
-  expect(conversation.getReview(reviewId)).toEqual({
-    id: reviewId,
-    kind: 'data_access',
-    datasets: ['submissions', 'assessments'],
-  });
-  // Nothing is read before the instructor decides, and a file review's result cannot answer it.
-  expect(await read('submissions')).toBeNull();
-  expect(sandbox.writeCourseData).not.toHaveBeenCalled();
-  expect(conversation.recordReviewResult(reviewId, deniedResult)).toBe(false);
-
-  await finish();
-  expect(
-    conversation.recordReviewResult(reviewId, {
-      kind: 'data_access',
-      datasets: ['submissions', 'assessments'],
-      decision: 'approved',
-    }),
-  ).toBe(true);
-  await conversation.deliverWaitingResult();
-  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledTimes(2));
-  const delivery = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
-  expect(delivery.input.text).toContain('approved access to submissions and assessments');
-  delivery.onAccepted('native-turn-2');
-  expect(conversation.state.reviewId).toBeNull();
-  expect(await read('assessments')).toBe(reviewId);
-  expect(await read('variants')).toBeNull();
-
-  sdk.finishTurn();
-  await sdk.completeResponse('continuation');
+  await vi.mocked(SandboxTurn).mock.results.at(-1)!.value.stop();
+  await sdk.completeResponse('initial');
   await vi.waitFor(() => expect(conversation.state.status).toBe('waiting_for_user'));
-  await nextTurn();
-  expect(await read('assessments')).toBeNull();
-});
-
-it('settles an auto-approved access request within the call, for the rest of the turn only', async () => {
-  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
-  const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
-  const datasets = ['submissions'];
-  // PrairieLearn records the approval and posts its outcome before answering the request.
-  const { conversation, finish, requestAccess, read, nextTurn } = await dataConversation(
-    async () => {
-      const reviewId = conversation.state.reviewId!;
-      conversation.recordReviewResult(reviewId, {
-        kind: 'data_access',
-        datasets,
-        decision: 'approved',
-      });
-      await conversation.deliverWaitingResult();
-      return Response.json({ approved: true });
-    },
-  );
-
-  const reply = await requestAccess(datasets);
-  expect(reply).toMatchObject({ success: true, text: expect.stringContaining('approved') });
-  expect(conversation.state.reviewId).toBeNull();
-  const part = emit.mock.calls.map(([chunk]) => chunk).find((c) => c.type === 'data-review');
-  expect(part).toMatchObject({ data: { kind: 'data_access', autoApproved: true } });
-  expect(await read('submissions')).toBe(part && 'id' in part ? part.id : undefined);
-
-  await finish();
-  await conversation.deliverWaitingResult();
-  expect(SandboxTurn).toHaveBeenCalledOnce();
-  await nextTurn();
-  expect(await read('submissions')).toBeNull();
-});
-
-it('returns a refused access request to the agent without a card', async () => {
-  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
-  const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
-  const { conversation, requestAccess } = await dataConversation(async () =>
-    Response.json({ message: 'Unknown dataset "grades".' }, { status: 400 }),
-  );
-  expect(await requestAccess(['grades'])).toEqual({
-    success: false,
-    text: 'Unknown dataset "grades".',
+  conversation.recordReviewResult(reviewId, approvedResult);
+  vi.setSystemTime('2026-10-27T03:11:00Z');
+  // The delivery finds the container gone after claiming the conversation.
+  sandbox.isRunning.mockImplementation(async () => {
+    vi.setSystemTime('2026-10-27T03:11:30Z');
+    return false;
   });
-  expect(conversation.state.reviewId).toBeNull();
-  expect(emit.mock.calls.some(([chunk]) => chunk.type === 'data-review')).toBe(false);
+  await conversation.deliverWaitingResult();
+  await vi.waitFor(() => expect(conversation.state.status).toBe('starting'));
+  expect(conversation.state.workingSince).toBe('2026-10-27T03:11:00.000Z');
+});
+
+it('adds a message to the running turn only while the agent works', async () => {
+  stubFetch({ usage: async () => decision() });
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  const steer = vi.spyOn(CodexAppServerClient.prototype, 'steer').mockResolvedValue();
+  const state = await runningConversation();
+  const { conversation } = state;
+  const message = {
+    id: crypto.randomUUID(),
+    text: 'Use SI units',
+    location: { path: '/pl/course/1/question/2/preview', page: 'question.preview' },
+  };
+  expect(await conversation.steer(message)).toBe(true);
+  expect(steer).toHaveBeenCalledWith(
+    {
+      tag: `steer:${message.id}`,
+      text: 'Use SI units',
+      page: expect.stringContaining('"question.preview"'),
+    },
+    { type: 'data-steer', id: `steer:${message.id}`, data: message },
+  );
+
+  // A review awaiting its result holds new input here as it does between turns.
+  await submitReview();
+  expect(conversation.state.reviewId).not.toBeNull();
+  expect(await conversation.steer({ id: crypto.randomUUID(), text: 'One more' })).toBe(false);
+  await state.finish();
+  expect(await conversation.steer({ id: crypto.randomUUID(), text: 'After' })).toBe(false);
+  expect(steer).toHaveBeenCalledOnce();
 });
 
 it('saves a review result while limited and delivers it once Resume clears the limit', async () => {
@@ -685,7 +684,6 @@ it('saves a review result while limited and delivers it once Resume clears the l
     ...(saved.get('conversation') as object),
     review: {
       id: 'review',
-      kind: 'changes',
       snapshot: {
         type: 'github',
         repository: 'PrairieLearn/course',
@@ -734,7 +732,6 @@ it('runs a review delivery that races a new limit, and stops it at its first mod
     ...(saved.get('conversation') as object),
     review: {
       id: 'review',
-      kind: 'changes',
       snapshot: {
         type: 'github',
         repository: 'PrairieLearn/course',

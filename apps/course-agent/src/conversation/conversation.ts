@@ -5,7 +5,7 @@ import {
 } from '@cloudflare/ai-chat';
 import { MessageType } from '@cloudflare/ai-chat/types';
 import type { DirectoryBackupRecord } from '@cloudflare/sandbox';
-import type { Connection, ConnectionContext } from 'agents';
+import { type Connection, type ConnectionContext, callable } from 'agents';
 import { type UIMessage, createUIMessageStreamResponse, parseJsonEventStream } from 'ai';
 import { z } from 'zod';
 
@@ -14,15 +14,13 @@ import {
   type BlockedReason,
   type ConversationLifecycle,
   type ConversationState,
-  type DataAccessResult,
   type PageCatalog,
   type RequestChangesResult,
+  RequestChangesResultSchema,
   type Review,
-  type ReviewKind,
   type ReviewPart,
-  type ReviewResult,
-  ReviewResultSchema,
   type ReviewSnapshot,
+  SteerInputSchema,
   type Usage,
   UsageDecisionSchema,
   type UsageReport,
@@ -32,15 +30,11 @@ import {
   emptyUsage,
   isEmptyUsage,
   reviewTag,
+  steerTag,
 } from '@prairielearn/course-agent-types';
 
 import { logEvent, reportError } from '../monitoring.js';
-import {
-  CodexAppServerClient,
-  type CourseDataRequest,
-  type ToolReply,
-  type TurnInput,
-} from '../sandbox/codex.js';
+import { CodexAppServerClient, type TurnInput } from '../sandbox/codex.js';
 import type { CourseSource } from '../sandbox/sandbox.js';
 import { SandboxTurn } from '../sandbox/turn.js';
 
@@ -60,22 +54,21 @@ import {
 import {
   buildCatchUp,
   denialMarker,
-  describeDataAccessResult,
   describeDenialMessage,
+  describeResultWithMessage,
   describeReviewResult,
   historyBefore,
-  listDatasets,
   messageTag,
   missedTurns,
   nextUserMessage,
-  summarizeDataAccess,
+  reviewResultMarker,
+  steerMarker,
   summarizeReview,
   turnMarker,
 } from './catch-up.js';
 import { getCourseData, listCourseDatasets } from './course-data.js';
 import { buildInstructions, describePageLocation } from './instructions.js';
 import { resolveNavigation } from './navigation.js';
-import { errorMessage } from './prairielearn.js';
 import { generateTitle } from './title.js';
 
 // PrairieLearn proxies chat sockets through a load balancer that closes connections after 60 s
@@ -201,31 +194,22 @@ interface Deadline {
 
 /**
  * A review the agent has not yet received the outcome of. PrairieLearn owns the decision and
- * outcome; this record holds what was asked and the outcome until a turn delivers it.
+ * outcome; this record holds the snapshot and the outcome until a turn delivers it.
  */
-type ReviewRecord = {
+interface ReviewRecord {
   id: string;
+  /** Contents are placeholders; per-file KV entries keep durable values small. */
+  snapshot: ReviewSnapshot;
+  result: RequestChangesResult | null;
   /**
-   * Set when a delivery turn ends without the agent receiving the result (stopped or failed),
-   * so only Resume retries it, even across wakes, rather than repeating a failing delivery.
+   * Keeps the result from being delivered in a turn of its own; it goes to the agent with the
+   * instructor's next message instead. Set when a turn ends by Stop or the usage limit while this
+   * review is open, so an automatic approval doesn't continue a turn that was stopped, and when a
+   * delivery turn ends before the agent receives the result, so a failing delivery isn't
+   * repeated. The instructor's own decision and an explicit Resume clear it, and the result is
+   * then delivered in a turn of its own. Named for Resume, once the only way to clear it.
    */
   waitsForResume: boolean;
-} & (
-  | {
-      kind: 'changes';
-      /** Contents are placeholders; per-file KV entries keep durable values small. */
-      snapshot: ReviewSnapshot;
-      result: RequestChangesResult | null;
-    }
-  | { kind: 'data_access'; datasets: string[]; result: DataAccessResult | null }
-);
-
-type ChangesReviewRecord = Extract<ReviewRecord, { kind: 'changes' }>;
-
-/** An approved data access request: the turn holding it may read these datasets. */
-interface DataAccess {
-  reviewId: string;
-  datasets: string[];
 }
 
 interface RecordData {
@@ -246,7 +230,7 @@ interface RecordData {
    * A review the instructor denied by sending a message. The next user message's turn delivers
    * the denial with that message, which the browser sends once PrairieLearn records the denial.
    */
-  deniedByMessage?: { reviewId: string; kind: ReviewKind } | null;
+  deniedByMessage?: string | null;
   /** The last user message submitted to Codex; absent in records saved before it was added. */
   submittedMessageId?: string | null;
   /** User messages refused by the usage limit, sent to Codex with the next admitted message. */
@@ -255,7 +239,12 @@ interface RecordData {
   title?: string | null;
   /** Pages the agent can open; absent in records saved before PrairieLearn sent a catalog. */
   pages?: PageCatalog;
+  /** When the current turn started; set by `setRecord`, absent in records saved before it. */
+  workingSince?: string | null;
 }
+
+/** The states of a turn under way, from starting the sandbox to the turn having stopped. */
+const WORKING_STATUSES = new Set(['starting', 'waiting_for_agent', 'stopping']);
 
 // Destruction is a private phase because the replacement checkpoint is committed
 // before container removal can be attempted.
@@ -281,8 +270,6 @@ interface ActiveTurn {
   shutdown: boolean;
   /** The review whose result this turn delivers, if it is a delivery turn. */
   deliveringReviewId: string | null;
-  /** Approved data access requests; they end with the turn. */
-  dataAccess: DataAccess[];
   /** Set once the turn's provider requests are aborted, so no new one starts. */
   finishing: boolean;
 }
@@ -298,8 +285,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   override initialState: ConversationState = {
     status: 'offline',
     deadlineAt: null,
+    workingSince: null,
     sandboxLost: false,
     reviewId: null,
+    reviewAutoApproving: false,
+    reviewWaitsForMessage: false,
     title: null,
   };
 
@@ -326,13 +316,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private active: ActiveTurn | null = null;
   private native: CodexAppServerClient | null = null;
   private recovering = false;
-  /**
-   * A data access review whose auto-approval request is open. An approval is settled when that
-   * request answers, so its result must not start a delivery turn first.
-   */
-  private autoApproving: string | null = null;
   /** Shared by every shutdown caller; delivery waits for it to finish. */
   private sandboxShutdown: Promise<void> | null = null;
+  /** In memory because a restart ends the request, and the review then waits for the instructor. */
+  private autoApprovingReviewId: string | null = null;
   private readonly uploadQuota = new UploadQuota(async () => {
     // The delimiter leaves out thumbnails, which are one level down and don't count.
     const { objects } = await this.env.CHECKPOINTS.list({
@@ -381,7 +368,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const common = {
       sandboxLost: this.record.sandboxLost,
       reviewId: this.record.review?.id ?? null,
+      reviewAutoApproving:
+        !!this.record.review && this.record.review.id === this.autoApprovingReviewId,
+      reviewWaitsForMessage: !!this.record.review?.result && this.record.review.waitsForResume,
       title: this.record.title ?? null,
+      workingSince: this.record.workingSince ?? null,
     };
     // The usage limit is shown once the sandbox is at rest; in-flight states still show progress.
     const retryAt = this.metering.limitedUntil;
@@ -399,7 +390,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * Save a complete private record before publishing its public projection. Saving a record that
    * is idle with a result to deliver schedules the delivery, so no release point has to.
    */
-  private setRecord(next: ConversationRecord) {
+  private setRecord(record: ConversationRecord) {
+    // A turn keeps the time it started through each of its states; the next turn gets its own.
+    const working = WORKING_STATUSES.has(record.lifecycle.status);
+    const next = {
+      ...record,
+      workingSince: working
+        ? (this._record?.workingSince ?? record.workingSince ?? new Date().toISOString())
+        : null,
+    };
     this.ctx.storage.kv.put('conversation', next);
     this._record = next;
     this.setState(this.publicState);
@@ -417,11 +416,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // A new object has no saved conversation yet. Leave the private record null until initialize()
     // creates the record; this hook does not provision a sandbox.
     if (!this._record) return;
-    // A review saved before reviews had kinds is not supported; dropping it lets new messages in.
-    if (this._record.review && this._record.review.kind === undefined) {
-      this._record = { ...this._record, review: null };
-      this.ctx.storage.kv.put('conversation', this._record);
-    }
     if (this.metering.pending || !isEmptyUsage(this.metering.unreported)) this.scheduleFlush(0);
     this.setState(this.publicState);
     // offline, blocked, and waiting_for_user are stable across wakes: none requires
@@ -746,28 +740,26 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   /**
    * Asks PrairieLearn to auto-approve a new review, which it does if the instructor chose
    * auto-approve, and returns whether it did. Otherwise the review waits for the instructor.
-   * PrairieLearn refuses a request it would never allow, with a message for the agent.
    */
-  private async requestAutoApproval({
-    id,
-    kind,
-  }: Pick<ReviewRecord, 'id' | 'kind'>): Promise<{ approved: boolean } | { refused: string }> {
+  private async requestAutoApproval(reviewId: string) {
     try {
       const response = await this.postPlWebserver(
-        `conversations/${this.name}/reviews/${id}/request-auto-approval`,
-        { kind },
+        `conversations/${this.name}/reviews/${reviewId}/request-auto-approval`,
+        {},
         AUTO_APPROVE_TIMEOUT_MS,
       );
-      if (response.status === 400) return { refused: await errorMessage(response) };
       if (!response.ok) throw new Error(`PrairieLearn answered ${response.status}`);
-      return AutoApproveResponseSchema.parse(await response.json());
+      return AutoApproveResponseSchema.parse(await response.json()).approved;
     } catch (error) {
+      // PrairieLearn answers a review it doesn't approve with approved: false, so any failure is
+      // unexpected, such as a timeout or a Worker deployed ahead of PrairieLearn.
+      this.reportError(error);
       logEvent('auto_approve_request_failed', {
         conversationId: this.name,
-        reviewId: id,
+        reviewId,
         error: String(error),
       });
-      return { approved: false };
+      return false;
     }
   }
 
@@ -991,11 +983,18 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const review = this.record.review;
     const status = this.record.lifecycle.status;
     // Read with `review`: a denial recorded during the await settles the review it admits by.
-    const denied = continuation ? null : (this.record.deniedByMessage ?? null);
+    const deniedReviewId = continuation ? null : (this.record.deniedByMessage ?? null);
+    // The review result this turn gives the agent: in a continuation of its own, or, when it waits
+    // for the instructor, before their message.
+    const reviewResultDelivery =
+      review?.result && (continuation || review.waitsForResume)
+        ? { review, result: review.result, withMessage: !continuation }
+        : null;
     // deliverWaitingResult() claims the conversation before the SDK calls back for a continuation.
     const admitted = continuation
-      ? review?.result && status === 'waiting_for_agent'
-      : !review && (status === 'offline' || status === 'waiting_for_user');
+      ? reviewResultDelivery && status === 'waiting_for_agent'
+      : (!review || reviewResultDelivery) &&
+        (status === 'offline' || status === 'waiting_for_user');
     const refuse = (reason: string) => {
       // The SDK has already saved the message. Count it as handled, or the next submit would
       // send this refused prompt in place of the user's next one.
@@ -1023,13 +1022,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     if (!continuation && !message) throw new Error('Expected a new user message');
     const abandoned = lost && this.record.sandboxId === checkedSandboxId;
+    // A delivery has already claimed the conversation, so its turn started before the loss.
+    const workingSince = this.record.workingSince ?? null;
     if (abandoned) this.abandonLostSandbox();
     if (message && earlier.length === 0 && !this.record.title) {
       this.startTitle(sent[0]);
     }
     const startup = this.record.sandboxId === null;
     const source = this.record.config;
-    const delivered = continuation && review?.result ? review : null;
     const location =
       message && UserMessageMetadataSchema.safeParse(message.metadata ?? {}).data?.location;
     // File parts are left out rather than joined as blank lines.
@@ -1039,19 +1039,20 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       )
       .join('\n\n');
     const input: TurnInput = {
-      ...(delivered?.result
+      ...(reviewResultDelivery && !reviewResultDelivery.withMessage
         ? {
-            tag: reviewTag(delivered.id),
+            tag: reviewTag(reviewResultDelivery.review.id),
             once: true,
-            text:
-              delivered.kind === 'data_access'
-                ? describeDataAccessResult(delivered.result)
-                : describeReviewResult(delivered.result, source.type),
+            text: describeReviewResult(reviewResultDelivery.result, source.type),
           }
         : {
             tag: messageTag(message!.id),
             text: formatRequest(
-              denied ? describeDenialMessage(messageText, denied.kind) : messageText,
+              deniedReviewId
+                ? describeDenialMessage(messageText)
+                : reviewResultDelivery
+                  ? describeResultWithMessage(reviewResultDelivery.result, source.type, messageText)
+                  : messageText,
               attachments,
               images,
             ),
@@ -1077,6 +1078,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       sandboxLost: abandoned || (continuation && this.record.sandboxLost),
       sandboxId: startup ? crypto.randomUUID() : this.record.sandboxId,
       lifecycle: { status: startup ? 'starting' : 'waiting_for_agent' },
+      workingSince,
       threadMayBeBehind: startup || this.record.threadMayBeBehind,
       // Prompts are never resubmitted, even if this turn fails before Codex accepts it.
       submittedMessageId: message?.id ?? this.record.submittedMessageId ?? null,
@@ -1087,8 +1089,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       this.sandbox,
       {
         listCourseDatasets: () => listCourseDatasets(this.prairieLearnContext()),
-        requestDataAccess: (datasets) => this.requestDataAccess(datasets),
-        getCourseData: (request) => this.getCourseData(request),
+        getCourseData: (request) =>
+          getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
     ));
@@ -1114,7 +1116,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         });
         const toWrite = [...attachmentsToWrite(earlier, null, startup), ...attachments];
         if (toWrite.length > 0) await this.sandbox.writeAttachments(this.name, toWrite);
-        if (delivered?.kind === 'changes') await this.advanceLocalBaseline(delivered);
+        if (reviewResultDelivery) await this.advanceLocalBaseline(reviewResultDelivery.review);
       },
       addCourseFiles:
         startup && !this.record.checkpoint
@@ -1144,26 +1146,24 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       onReady: () => this.setRecord({ ...this.record, lifecycle: { status: 'waiting_for_agent' } }),
       onAccepted: (nativeTurnId) => {
         // The agent now has the denial, so a later message must not deliver it again.
-        if (denied) native.emit(denialMarker(denied.reviewId, denied.kind));
+        if (deniedReviewId) native.emit(denialMarker(deniedReviewId));
         this.setRecord({
           ...this.record,
           nativeThreadId,
           threadMayBeBehind: false,
-          deniedByMessage: denied ? null : this.record.deniedByMessage,
+          deniedByMessage: deniedReviewId ? null : this.record.deniedByMessage,
         });
         if (nativeTurnId) this.stash({ nativeTurnId });
-        if (delivered?.result) {
-          // The agent now has the result: mark the delivery in chat history, so an attempt that
-          // fails first leaves no marker, and drop the snapshot so new messages are admitted.
+        if (reviewResultDelivery) {
+          // The agent now has the result: mark it in chat history, so an attempt that fails first
+          // leaves no marker, and drop the snapshot so new messages are admitted.
+          const summary = summarizeReview(reviewResultDelivery.result);
           native.emit(
-            turnMarker(
-              input.tag,
-              delivered.kind === 'data_access'
-                ? summarizeDataAccess(delivered.result)
-                : summarizeReview(delivered.result),
-            ),
+            reviewResultDelivery.withMessage
+              ? reviewResultMarker(reviewResultDelivery.review.id, summary)
+              : turnMarker(input.tag, summary),
           );
-          this.settleReview(delivered.id);
+          this.settleReview(reviewResultDelivery.review.id);
         }
       },
       log,
@@ -1177,11 +1177,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       released: Promise.withResolvers<undefined>(),
       stop: null,
       shutdown: false,
-      deliveringReviewId: delivered?.id ?? null,
-      dataAccess:
-        delivered?.kind === 'data_access' && delivered.result?.decision === 'approved'
-          ? [{ reviewId: delivered.id, datasets: delivered.datasets }]
-          : [],
+      deliveringReviewId: reviewResultDelivery?.review.id ?? null,
       finishing: false,
     };
     this.active = active;
@@ -1206,6 +1202,38 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       })
       .finally(() => options.abortSignal?.removeEventListener('abort', abort));
     return createUIMessageStreamResponse({ stream: execution.stream });
+  }
+
+  /**
+   * RPC from the chat socket: add a message to the turn that is running, so staff do not wait
+   * for it to end. Returns false if no turn can take it, and the browser keeps the text then.
+   */
+  @callable()
+  async steer(body: unknown) {
+    const steer = SteerInputSchema.parse(body);
+    const native = this.native;
+    // A review awaiting its result refuses input here as it does between turns.
+    if (
+      !this.active ||
+      !native?.streaming ||
+      this.record.lifecycle.status !== 'waiting_for_agent' ||
+      this.record.review
+    ) {
+      return false;
+    }
+    const input = {
+      tag: steerTag(steer.id),
+      text: steer.text,
+      ...(steer.location ? { page: describePageLocation(steer.location) } : {}),
+    };
+    try {
+      await native.steer(input, steerMarker(steer));
+    } catch (error) {
+      // Codex refuses a message once the turn has ended; a failed connection ends the turn too.
+      logEvent('steer_refused', { conversationId: this.name, reason: String(error) });
+      return false;
+    }
+    return true;
   }
 
   /** Runs alongside sandbox startup, so the title adds no latency to the first turn. */
@@ -1260,9 +1288,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       elapsedMs: Date.now() - active.startedAt,
     });
     if (result.stopped || result.error) this.native = null;
-    // A delivery turn that ended before the agent received its result waits for Resume.
+    // A delivery turn that ended before the agent received its result waits for the next message.
+    // So does a review whose turn was stopped, so that an automatic approval cannot continue it.
     const review = this.record.review;
-    if (review && review.id === active.deliveringReviewId) {
+    const stoppedByUser = result.stopped && !active.shutdown;
+    if (review && (review.id === active.deliveringReviewId || stoppedByUser)) {
       this.setRecord({ ...this.record, review: { ...review, waitsForResume: true } });
     }
     if (result.error) {
@@ -1438,6 +1468,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return { success: false, text: 'There are no course changes to review.' };
     }
     const id = crypto.randomUUID();
+    this.autoApprovingReviewId = id;
     snapshot.additions.forEach((file, index) =>
       this.ctx.storage.kv.put(reviewFileKey(id, index), file.contents),
     );
@@ -1445,7 +1476,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       ...this.record,
       review: {
         id,
-        kind: 'changes',
         snapshot: {
           ...snapshot,
           additions: snapshot.additions.map(({ path }) => ({ path, contents: '' })),
@@ -1454,94 +1484,43 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         waitsForResume: false,
       },
     });
-    const answer = await this.requestAutoApproval({ id, kind: 'changes' });
-    // Chat history shows the review by ID; its contents and outcome stay out of history. If the
-    // turn ended meanwhile, the browser shows the conversation's pending review without this part.
-    this.native?.emit(reviewPart(id, 'changes', 'approved' in answer && answer.approved));
+    // Chat history shows the review by ID; its contents and outcome stay out of history. It is
+    // emitted with no await since the checks above, so the stream is still open to record it.
+    this.native.emit({ type: 'data-review', id, data: { reviewId: id } satisfies ReviewPart });
+    await this.requestAutoApproval(id);
+    this.finishAutoApproving(id);
     return {
       success: true,
       text: 'Submitted the changes for instructor review; edits after this point are not part of it. The decision arrives in a later message. End your turn now with a brief summary of the submitted changes for staff, unless you already gave one, and make no further edits or tool calls.',
     };
   }
 
-  /**
-   * Serves `request_data_access`. Under auto-approve the access is settled within the call and
-   * held by the running turn; otherwise the instructor is asked and the turn should end.
-   */
-  private async requestDataAccess(datasets: string[]): Promise<ToolReply> {
-    const turn = this.active;
-    // The slot is taken synchronously below, so a parallel call is refused here.
-    if (this.record.review) {
-      return {
-        success: false,
-        text: 'Another request is already waiting for the instructor. Ask for every dataset you need in one request_data_access call.',
-      };
-    }
-    if (!turn || turn.stop || !this.native?.streaming) {
-      return { success: false, text: 'The turn ended before access was requested.' };
-    }
-    const id = crypto.randomUUID();
-    this.setRecord({
-      ...this.record,
-      review: { id, kind: 'data_access', datasets, result: null, waitsForResume: false },
-    });
-    this.autoApproving = id;
-    const answer = await this.requestAutoApproval({ id, kind: 'data_access' });
-    this.autoApproving = null;
-    const names = listDatasets(datasets);
-    if ('refused' in answer || answer.approved) this.settleReview(id);
-    if ('refused' in answer) return { success: false, text: answer.refused };
-    if (answer.approved) {
-      if (this.active === turn) turn.dataAccess.push({ reviewId: id, datasets });
-      this.native?.emit(reviewPart(id, 'data_access', true));
-      return {
-        success: true,
-        text: `Access to ${names} was approved for the rest of this turn. Call get_course_data to read what you need.`,
-      };
-    }
-    // A result that arrived while PrairieLearn was asked waits for the turn to end.
-    void this.scheduleDelivery().catch((error: unknown) => this.reportError(error));
-    this.native?.emit(reviewPart(id, 'data_access', false));
-    return {
-      success: true,
-      text: `The instructor was asked for access to ${names}; nothing was read yet. End your turn now, saying in a sentence what you will do with the data, and make no further tool calls. Their decision arrives in a later message.`,
-    };
-  }
-
-  /** Serves `get_course_data`, naming the turn's approved access request for the dataset. */
-  private async getCourseData(request: CourseDataRequest): Promise<ToolReply> {
-    const access = this.active?.dataAccess.find(({ datasets }) =>
-      datasets.includes(request.dataset),
-    );
-    return await getCourseData({
-      ...this.prairieLearnContext(),
-      sandbox: this.sandbox,
-      request,
-      reviewId: access?.reviewId,
-    });
-  }
-
-  private reviewFiles(review: ChangesReviewRecord) {
+  private reviewFiles(review: ReviewRecord) {
     return review.snapshot.additions.map((file, index) => ({
       path: file.path,
       contents: this.ctx.storage.kv.get<string>(reviewFileKey(review.id, index))!,
     }));
   }
 
+  /** PrairieLearn answered, or the request failed; a review it did not approve waits as usual. */
+  private finishAutoApproving(reviewId: string) {
+    if (this.autoApprovingReviewId !== reviewId) return;
+    this.autoApprovingReviewId = null;
+    this.setState(this.publicState);
+  }
+
   /** The agent has received the result: drop the snapshot so new messages are admitted. */
   private settleReview(reviewId: string) {
     const review = this.record.review;
     if (review?.id !== reviewId) return;
-    if (review.kind === 'changes') {
-      review.snapshot.additions.forEach((_, index) =>
-        this.ctx.storage.kv.delete(reviewFileKey(review.id, index)),
-      );
-    }
+    review.snapshot.additions.forEach((_, index) =>
+      this.ctx.storage.kv.delete(reviewFileKey(review.id, index)),
+    );
     this.setRecord({ ...this.record, review: null });
   }
 
   /** Before the agent continues, make saved local files the next review's baseline. */
-  private async advanceLocalBaseline(review: ChangesReviewRecord) {
+  private async advanceLocalBaseline(review: ReviewRecord) {
     if (review.result?.publication.status !== 'saved_locally') return;
     await this.sandbox.advanceLocalBaseline([
       ...this.reviewFiles(review),
@@ -1553,45 +1532,32 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   getReview(reviewId: string): Review | null {
     const review = this.record.review;
     if (review?.id !== reviewId) return null;
-    if (review.kind === 'data_access') {
-      return { id: review.id, kind: review.kind, datasets: review.datasets };
-    }
-    return {
-      id: review.id,
-      kind: review.kind,
-      snapshot: { ...review.snapshot, additions: this.reviewFiles(review) },
-    };
+    return { id: review.id, snapshot: { ...review.snapshot, additions: this.reviewFiles(review) } };
   }
 
   /**
    * Save PrairieLearn's result and deliver it when the sandbox is free. A result for a review the
    * agent already received is acknowledged again; a different result for this review is refused.
    */
-  recordReviewResult(reviewId: string, result: ReviewResult): boolean {
+  recordReviewResult(reviewId: string, result: RequestChangesResult): boolean {
     const review = this.record.review;
     if (review?.id !== reviewId) return true;
     if (review.result) {
       // Parsing orders keys by schema, so equal results serialize equally.
       return (
-        JSON.stringify(ReviewResultSchema.parse(review.result)) ===
-        JSON.stringify(ReviewResultSchema.parse(result))
+        JSON.stringify(RequestChangesResultSchema.parse(review.result)) ===
+        JSON.stringify(RequestChangesResultSchema.parse(result))
       );
     }
-    // A result of another kind would tell the agent something the instructor did not decide.
-    const held: ReviewRecord | null =
-      review.kind === 'changes' && result.kind === 'changes'
-        ? { ...review, result }
-        : review.kind === 'data_access' && result.kind === 'data_access'
-          ? { ...review, result }
-          : null;
-    if (!held) return false;
     if (result.viaMessage) {
       // The browser sends the message next; its turn delivers the denial instead of a turn here.
       this.settleReview(reviewId);
-      this.setRecord({ ...this.record, deniedByMessage: { reviewId, kind: review.kind } });
+      this.setRecord({ ...this.record, deniedByMessage: reviewId });
       return true;
     }
-    this.setRecord({ ...this.record, review: held });
+    // The instructor's own decision continues a turn they stopped; an automatic approval does not.
+    const waitsForResume = review.waitsForResume && result.autoApproved === true;
+    this.setRecord({ ...this.record, review: { ...review, result, waitsForResume } });
     return true;
   }
 
@@ -1604,7 +1570,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const status = this.record.lifecycle.status;
     if (!review?.result || this.active || this.recovering || this.sandboxShutdown) return;
     if (status !== 'offline' && status !== 'waiting_for_user') return;
-    if (review.id === this.autoApproving) return;
     // Resume delivers the result once it clears the usage limit.
     if (this.metering.limitedUntil) return;
     if (review.waitsForResume) return;
@@ -1722,10 +1687,4 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       throw error;
     }
   }
-}
-
-/** Chat history shows a review by ID and kind; its contents and outcome stay out of history. */
-function reviewPart(reviewId: string, kind: ReviewKind, autoApproved: boolean) {
-  const data: ReviewPart = { reviewId, kind, ...(autoApproved ? { autoApproved } : {}) };
-  return { type: 'data-review' as const, id: reviewId, data };
 }

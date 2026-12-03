@@ -1,14 +1,14 @@
 import type { UIMessage, UIMessageChunk } from 'ai';
 
 import {
-  type DataAccessResult,
   InputRequestPartSchema,
   NavigationPartSchema,
   type RequestChangesResult,
-  type ReviewKind,
-  ReviewPartSchema,
+  type SteerPart,
+  SteerPartSchema,
   ToolCallSchema,
   UserMessageMetadataSchema,
+  steerTag,
 } from '@prairielearn/course-agent-types';
 
 import { attachmentOf, attachmentPath } from './attachments.js';
@@ -67,57 +67,34 @@ export function summarizeReview(result: RequestChangesResult) {
   }
 }
 
-/** Dataset names as the agent reads them in a sentence, such as `submissions and assessments`. */
-export function listDatasets(datasets: string[]) {
-  return new Intl.ListFormat('en', { type: 'conjunction' }).format(datasets);
-}
-
-/** An account of a decision on a data access request, used like `summarizeReview`. */
-export function summarizeDataAccess(result: DataAccessResult) {
-  return `The instructor ${result.decision} access to ${listDatasets(result.datasets)}.`;
-}
-
-const NOTHING_READ = 'Nothing was read.';
-
-/** The delivery turn's input for a data access request, from its result alone. */
-export function describeDataAccessResult(result: DataAccessResult) {
-  if (result.decision === 'denied') {
-    return [
-      summarizeDataAccess(result),
-      NOTHING_READ,
-      'Do not ask for it again on your own. Continue without that data if you can, or ask the instructor what they would like instead.',
-    ].join('\n\n');
-  }
-  return [
-    `${summarizeDataAccess(result)} You may read these datasets for the rest of this turn.`,
-    'Call get_course_data now to read what you need, then continue with their request.',
-  ].join('\n\n');
-}
-
 const DENIAL_NOT_SAVED = 'Nothing was saved; your edits remain private to this conversation.';
-const DENIED_BY_MESSAGE: Record<ReviewKind, string> = {
-  changes: 'The instructor denied the submitted changes by sending this message.',
-  data_access:
-    'The instructor denied your request for access to course data by sending this message.',
-};
+const DENIED_BY_MESSAGE = 'The instructor denied the submitted changes by sending this message.';
 
 /**
  * The input of a turn whose message denied a pending review: the denial and what the agent
  * should do next, then the message as written.
  */
-export function describeDenialMessage(text: string, kind: ReviewKind) {
-  if (kind === 'data_access') {
-    return [
-      DENIED_BY_MESSAGE.data_access,
-      NOTHING_READ,
-      'Respond to their message. Ask for the data again only if their message asks for it.',
-      `Their message:\n\n${text}`,
-    ].join('\n\n');
-  }
+export function describeDenialMessage(text: string) {
   return [
-    DENIED_BY_MESSAGE.changes,
+    DENIED_BY_MESSAGE,
     DENIAL_NOT_SAVED,
     'Respond to their message. If it asks for changes, make them and submit the revised changes for review. If it only asks a question, answer it, then submit the same changes for review again. If it says to drop the changes, do not resubmit.',
+    `Their message:\n\n${text}`,
+  ].join('\n\n');
+}
+
+/**
+ * A result the agent has not received, sent with the instructor's next message: they stopped the
+ * agent, or its delivery failed, so the result waited for them instead of starting a turn.
+ */
+export function describeResultWithMessage(
+  result: RequestChangesResult,
+  source: 'github' | 'local',
+  text: string,
+) {
+  return [
+    describeReviewResult(result, source),
+    'The instructor has since sent a message, which comes first if it changes what to do next.',
     `Their message:\n\n${text}`,
   ].join('\n\n');
 }
@@ -173,9 +150,26 @@ export function turnMarker(tag: string, summary: string): UIMessageChunk {
   return { type: 'data-turn', id: tag, data: { tag, summary } };
 }
 
+/** Marks, in chat history, that the turn's user message carried a review's result. */
+export function reviewResultMarker(reviewId: string, summary: string): UIMessageChunk {
+  return {
+    type: 'data-review-result',
+    id: `review-result:${reviewId}`,
+    data: { reviewId, summary },
+  };
+}
+
 /** Marks, in chat history, that the turn's user message denied a pending review. */
-export function denialMarker(reviewId: string, kind: ReviewKind): UIMessageChunk {
-  return { type: 'data-denial', id: `denial:${reviewId}`, data: { reviewId, kind } };
+export function denialMarker(reviewId: string): UIMessageChunk {
+  return { type: 'data-denial', id: `denial:${reviewId}`, data: { reviewId } };
+}
+
+/**
+ * Marks, in chat history, a message staff sent while the agent was working. It sits in the
+ * agent's reply where it arrived, since the turn that receives it is already running.
+ */
+export function steerMarker(steer: SteerPart): UIMessageChunk {
+  return { type: 'data-steer', id: steerTag(steer.id), data: steer };
 }
 
 interface Turn {
@@ -232,15 +226,8 @@ function describePart(part: UIMessage['parts'][number]) {
   switch (part.type) {
     case 'text':
       return part.text.trim();
-    case 'data-review': {
-      const review = ReviewPartSchema.safeParse(part.data).data;
-      if (review?.kind === 'changes') return '[Submitted changes for instructor review.]';
-      // Access lasts one turn, so an auto-approved request tells a restored thread nothing.
-      if (review?.kind === 'data_access' && !review.autoApproved) {
-        return '[Asked the instructor for access to course data.]';
-      }
-      return '';
-    }
+    case 'data-review':
+      return '[Submitted changes for instructor review.]';
     case 'data-input-request':
       return describeInputRequest(part.data);
     case 'data-tool':
@@ -273,11 +260,27 @@ function splitTurns(history: UIMessage[]) {
         turns.push({ tag, entries: [`PrairieLearn: ${summary}`] });
         continue;
       }
+      if (part.type === 'data-steer') {
+        // Codex saves the message under its own tag, so the thread's position can be found from
+        // it. Anything the agent wrote after it is missed along with it.
+        const steer = SteerPartSchema.safeParse(part.data).data;
+        if (steer) {
+          turns.push({
+            tag: steerTag(steer.id),
+            entries: [`${staffSpeaker({ location: steer.location })}: ${steer.text.trim()}`],
+          });
+        }
+        continue;
+      }
+      if (part.type === 'data-review-result') {
+        // Like a denial marker, it describes the user message before it.
+        const { summary } = part.data as { summary: string };
+        turns.at(-1)?.entries.unshift(`PrairieLearn: ${summary}`);
+        continue;
+      }
       if (part.type === 'data-denial') {
         // The marker follows the user message it describes, so it precedes it in catch-up.
-        const denial = ReviewPartSchema.safeParse(part.data).data;
-        if (denial)
-          {turns.at(-1)?.entries.unshift(`PrairieLearn: ${DENIED_BY_MESSAGE[denial.kind]}`);}
+        turns.at(-1)?.entries.unshift(`PrairieLearn: ${DENIED_BY_MESSAGE}`);
         continue;
       }
       const text = describePart(part);

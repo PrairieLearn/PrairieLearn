@@ -62,6 +62,7 @@ export { extractLeafColumnIds } from './components/tanstack-table-utils.js';
 
 export { useModalState } from './hooks/use-modal-state.js';
 export { useResizeHandle } from './hooks/use-resize-handle.js';
+export { useStickToBottom } from './hooks/use-stick-to-bottom.js';
 export {
   ComboBox,
   TagPicker,

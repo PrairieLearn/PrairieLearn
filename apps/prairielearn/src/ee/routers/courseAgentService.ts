@@ -1,14 +1,14 @@
 import { timingSafeEqual } from 'node:crypto';
 
-import { type ErrorRequestHandler, Router } from 'express';
+import { Router } from 'express';
+import asyncHandler from 'express-async-handler';
 import { z } from 'zod';
 
-import { AutoApproveRequestSchema, UsageReportSchema } from '@prairielearn/course-agent-types';
+import { UsageReportSchema } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
-import { parseRequest } from '@prairielearn/zod';
+import { parseRequest, parseRequestParams } from '@prairielearn/zod';
 
 import { config } from '../../lib/config.js';
-import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { autoApproveReview } from '../lib/course-agent/apply-changes.js';
 import { recordCourseAgentUsageReport } from '../lib/course-agent/usage.js';
 
@@ -28,40 +28,26 @@ router.use((req, _res, next) => {
 
 const UsageRequestSchemas = {
   params: z.strictObject({ agentId: z.uuid() }),
-  query: z.strictObject({}),
   body: UsageReportSchema,
 };
 
 router.post(
   '/conversations/:agentId/usage',
-  typedAsyncHandler<'plain'>(async (req, res) => {
+  asyncHandler(async (req, res) => {
     const { params, body } = parseRequest(req, UsageRequestSchemas);
     // Denials are decisions, not errors: the Worker reads them from a 200 response.
     res.json(await recordCourseAgentUsageReport(params.agentId, body));
   }),
 );
 
-const AutoApproveRequestSchemas = {
-  params: z.strictObject({ agentId: z.uuid(), reviewId: z.uuid() }),
-  query: z.strictObject({}),
-  body: AutoApproveRequestSchema,
-};
+const AutoApproveParamsSchema = z.strictObject({ agentId: z.uuid(), reviewId: z.uuid() });
 
 router.post(
   '/conversations/:agentId/reviews/:reviewId/request-auto-approval',
-  typedAsyncHandler<'plain'>(async (req, res) => {
-    const { params, body } = parseRequest(req, AutoApproveRequestSchemas);
-    res.json(await autoApproveReview(params.agentId, params.reviewId, body.kind));
+  asyncHandler(async (req, res) => {
+    const params = parseRequestParams(req, AutoApproveParamsSchema);
+    res.json(await autoApproveReview(params.agentId, params.reviewId));
   }),
 );
-
-// The service shows a refusal's message to the agent, so client errors are sent as JSON.
-router.use(((err, req, res, next) => {
-  if (err instanceof HttpStatusError && err.status < 500 && !res.headersSent) {
-    res.status(err.status).send({ message: err.message });
-    return;
-  }
-  next(err);
-}) satisfies ErrorRequestHandler);
 
 export default router;

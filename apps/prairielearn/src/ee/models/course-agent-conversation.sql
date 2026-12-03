@@ -56,15 +56,6 @@ WHERE
 RETURNING
   *;
 
--- BLOCK update_course_agent_conversation_auto_approve_offered
-UPDATE course_agent_conversations
-SET
-  auto_approve_offered_at = COALESCE(auto_approve_offered_at, now())
-WHERE
-  id = $id
-RETURNING
-  *;
-
 -- BLOCK update_course_agent_conversation_approval_mode
 UPDATE course_agent_conversations
 SET

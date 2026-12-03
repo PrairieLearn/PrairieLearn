@@ -1,10 +1,7 @@
 /**
  * PrairieLearn owns each review's decision, editor job, and result in `course_agent_reviews`; the
- * agent service owns what was asked and delivering the result to the agent. A result is recorded
+ * agent service owns the snapshot and delivering the result to the agent. A result is recorded
  * before it is sent, so a failed send is retried by the sweeper or by Resume, never lost.
- *
- * A review asks to save file changes (`changes`) or for access to course datasets (`data_access`).
- * A data access decision has no job: an approval only lets the agent read those datasets.
  *
  * Local editing writes the approved files and syncs from disk. Git editing writes,
  * commits, and pushes the approved files, then syncs from disk. Both use the editor's job.
@@ -15,10 +12,8 @@ import { stripVTControlCharacters } from 'node:util';
 import {
   type AutoApproveResponse,
   type RequestChangesResult,
+  RequestChangesResultSchema,
   type Review,
-  type ReviewKind,
-  type ReviewResult,
-  ReviewResultSchema,
   type ReviewSnapshot,
 } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
@@ -49,7 +44,6 @@ import {
   updateCourseAgentReviewResult,
   updateCourseAgentReviewStuckReported,
 } from '../../models/course-agent-review.js';
-import { COURSE_DATA_DATASETS, isCourseDataset } from '../../routers/courseAgentData/datasets.js';
 
 import { courseAgentEnabled } from './access.js';
 import {
@@ -68,7 +62,6 @@ const jobDescriptions = {
 const MAX_DIAGNOSTICS_LENGTH = 16_000;
 
 const DENIED: RequestChangesResult = {
-  kind: 'changes',
   decision: 'denied',
   publication: { status: 'not_attempted' },
   sync: { status: 'not_attempted' },
@@ -76,7 +69,6 @@ const DENIED: RequestChangesResult = {
 
 /** An approval whose save was lost before it recorded how far it got. */
 const UNKNOWN: RequestChangesResult = {
-  kind: 'changes',
   decision: 'approved',
   publication: { status: 'unknown' },
   sync: { status: 'unknown' },
@@ -114,9 +106,8 @@ function verifyReviewBinding(
 }
 
 /**
- * A pending file review shows its diff, generated from immutable local Git objects and saved
- * bytes, and a decided one its result. A data access review names its datasets. A row recorded
- * before reviews had kinds is unavailable.
+ * A pending review shows its diff, generated from immutable local Git objects and saved bytes.
+ * A decided review shows its job and, once finished, its result.
  */
 export async function getReview(
   course: Pick<Course, 'path' | 'repository' | 'branch'>,
@@ -128,26 +119,14 @@ export async function getReview(
     agent_review_id: reviewId,
   });
   if (decided) {
-    const result = ReviewResultSchema.nullable().safeParse(decided.result).data;
-    if (decided.kind === 'data_access' && result?.kind === 'data_access') {
-      return {
-        kind: 'data_access' as const,
-        status: 'decided' as const,
-        datasets: result.datasets,
-        result,
-      };
-    }
-    // A file review's result is recorded once its save job finishes.
-    if (decided.kind === 'changes' && (result === null || result?.kind === 'changes')) {
-      return { kind: 'changes' as const, status: 'decided' as const, result };
-    }
-    return { status: 'unavailable' as const };
+    return {
+      status: 'decided' as const,
+      autoApproved: decided.auto_approved,
+      result: decided.result === null ? null : RequestChangesResultSchema.parse(decided.result),
+    };
   }
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) return { status: 'unavailable' as const };
-  if (review.kind === 'data_access') {
-    return { kind: review.kind, status: 'pending' as const, datasets: review.datasets };
-  }
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
     verifyReviewBinding(course, review.snapshot);
@@ -163,7 +142,7 @@ export async function getReview(
       error: error instanceof Error ? error.message : 'Could not load the reviewed changes.',
     };
   }
-  return { kind: review.kind, status: 'pending' as const, diff };
+  return { status: 'pending' as const, diff };
 }
 
 /** Repeated decisions must agree with the first; the unique review row makes the first win. */
@@ -174,10 +153,12 @@ function matchDecision(
 ) {
   // The browser sends the message only after this succeeds, and only a denial via message
   // leaves the agent waiting for it; after any other decision the agent is busy continuing.
-  if (viaMessage && !ReviewResultSchema.nullable().safeParse(review.result).data?.viaMessage) {
+  if (viaMessage && !RequestChangesResultSchema.nullable().parse(review.result)?.viaMessage) {
     throw new HttpStatusError(
       409,
-      `This request was already ${review.decision}, so your message was not sent. Send it again once the course agent continues.`,
+      review.decision === 'approved'
+        ? 'These changes were already approved, so your message was not sent. Send it again once the course agent continues.'
+        : 'These changes were already denied, so your message was not sent. Send it again once the course agent continues.',
     );
   }
   if (review.decision !== decision) {
@@ -195,10 +176,10 @@ async function deliverDenialByMessage(
   row: CourseAgentReview,
 ) {
   if (row.result_delivered_at !== null) return;
-  if (!(await deliverResult(conversation, row, ReviewResultSchema.parse(row.result)))) {
+  if (!(await deliverResult(conversation, row, RequestChangesResultSchema.parse(row.result)))) {
     throw new HttpStatusError(
       503,
-      'The request was denied, but the course agent could not be reached, so your message was not sent. Try again.',
+      'The changes were denied, but the course agent could not be reached, so your message was not sent. Try again.',
     );
   }
 }
@@ -211,6 +192,7 @@ export async function postReviewDecision({
   reviewId,
   decision,
   viaMessage = false,
+  autoApproved = false,
 }: {
   course: Pick<Course, 'id'>;
   conversation: CourseAgentConversation;
@@ -220,6 +202,8 @@ export async function postReviewDecision({
   decision: 'approved' | 'denied';
   /** The browser sends a chat message once this denial is recorded, which delivers it. */
   viaMessage?: boolean;
+  /** PrairieLearn is approving for the owner because the conversation auto-approves. */
+  autoApproved?: boolean;
 }) {
   const key = { course_agent_conversation_id: conversation.id, agent_review_id: reviewId };
   const existing = await selectOptionalCourseAgentReview(key);
@@ -230,17 +214,10 @@ export async function postReviewDecision({
   }
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) throw new HttpStatusError(409, 'This review is no longer pending.');
-  // A denial, and either decision on data access, has its result at once: there is nothing to save.
-  if (review.kind === 'data_access' || decision === 'denied') {
-    const result: ReviewResult = {
-      ...(review.kind === 'data_access'
-        ? { kind: review.kind, datasets: review.datasets, decision }
-        : DENIED),
-      ...(viaMessage ? { viaMessage: true as const } : {}),
-    };
+  if (decision === 'denied') {
+    const result = viaMessage ? { ...DENIED, viaMessage: true as const } : DENIED;
     const row = await insertCourseAgentReview({
       ...key,
-      kind: review.kind,
       decision,
       job_sequence_id: null,
       result,
@@ -281,8 +258,8 @@ export async function postReviewDecision({
   const serverJob = await editor.prepareServerJob();
   const row = await insertCourseAgentReview({
     ...key,
-    kind: review.kind,
     decision,
+    auto_approved: autoApproved,
     job_sequence_id: serverJob.jobSequenceId,
     result: null,
   });
@@ -297,37 +274,17 @@ export async function postReviewDecision({
   return { decision };
 }
 
-/** Refuses a data access request that could never be approved, before anyone is asked. */
-function checkDataAccessRequest(review: Extract<Review, { kind: 'data_access' }>) {
-  const unknown = review.datasets.filter((name) => !isCourseDataset(name));
-  if (unknown.length > 0) {
-    throw new HttpStatusError(
-      400,
-      `Unknown datasets: ${unknown.join(', ')}. Datasets: ${Object.keys(COURSE_DATA_DATASETS).join(', ')}.`,
-    );
-  }
-}
-
 /**
- * Answers the agent service's request to auto-approve a review the agent just submitted. A data
- * access request is checked first in either mode, and one that fails is refused with a 400. If the
+ * Answers the agent service's request to auto-approve a review the agent just submitted. If the
  * conversation auto-approves, and its owner can still use the course agent in the course, the
  * review is approved as theirs, with the same checks and saving as when they click "Approve once".
  */
 export async function autoApproveReview(
   agentConversationId: string,
   reviewId: string,
-  kind: ReviewKind,
 ): Promise<AutoApproveResponse> {
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentConversationId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
-  if (kind === 'data_access') {
-    const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
-    if (review?.kind !== 'data_access') {
-      throw new HttpStatusError(409, 'This review is no longer pending.');
-    }
-    checkDataAccessRequest(review);
-  }
   if (conversation.approval_mode !== 'always_approve') return { approved: false };
   const user = await selectUserById(conversation.user_id);
   const { authzData, course, institution } = await constructCourseOrInstanceContext({
@@ -364,6 +321,7 @@ export async function autoApproveReview(
     },
     reviewId,
     decision: 'approved',
+    autoApproved: true,
   });
   return { approved: true };
 }
@@ -374,7 +332,7 @@ async function applyChanges(
   course: Course,
   conversation: CourseAgentConversation,
   row: CourseAgentReview,
-  review: Extract<Review, { kind: 'changes' }>,
+  review: Review,
 ) {
   const snapshot = review.snapshot;
   try {
@@ -410,7 +368,7 @@ async function reportStuckDelivery(row: CourseAgentReview, error: unknown) {
 async function recordAndDeliverResult(
   conversation: CourseAgentConversation,
   row: CourseAgentReview,
-  result: ReviewResult,
+  result: RequestChangesResult,
 ) {
   const recorded = await updateCourseAgentReviewResult({ id: row.id, result });
   return recorded ? await deliverResult(conversation, recorded, result) : true;
@@ -423,13 +381,13 @@ async function recordAndDeliverResult(
 async function deliverResult(
   conversation: CourseAgentConversation,
   row: CourseAgentReview,
-  result: ReviewResult,
+  result: RequestChangesResult,
 ) {
   try {
     await deliverCourseAgentReviewResult(
       conversation.agent_conversation_id,
       row.agent_review_id,
-      result,
+      row.auto_approved ? { ...result, autoApproved: true } : result,
     );
     await updateCourseAgentReviewDelivered(row.id);
     return true;
@@ -466,7 +424,6 @@ export function getReviewJobResult(
   if (data.courseAgentConflict) {
     const { paths } = ReviewConflictSchema.parse(data.courseAgentConflict);
     return {
-      kind: 'changes',
       decision: 'approved',
       publication: { status: 'conflict', paths },
       sync: { status: 'not_attempted' },
@@ -474,14 +431,12 @@ export function getReviewJobResult(
   }
   if (!data.saveSucceeded) {
     return {
-      kind: 'changes',
       decision: 'approved',
       publication: { status: 'failed', error: diagnostics },
       sync: { status: 'not_attempted' },
     };
   }
   return {
-    kind: 'changes',
     decision: 'approved',
     publication: { status: mode === 'github' ? 'published' : 'saved_locally' },
     sync: data.syncSucceeded ? { status: 'succeeded' } : { status: 'failed', error: diagnostics },
@@ -517,7 +472,7 @@ async function deliverUndeliveredReviewResult(
 ) {
   try {
     if (row.result !== null) {
-      return await deliverResult(conversation, row, ReviewResultSchema.parse(row.result));
+      return await deliverResult(conversation, row, RequestChangesResultSchema.parse(row.result));
     }
     // Only approvals wait for a result. Each creates a job, so a missing one was deleted before
     // its result was recorded.
@@ -537,7 +492,7 @@ async function deliverUndeliveredReviewResult(
       await reportStuckDelivery(row, error);
       return false;
     }
-    if (review?.kind !== 'changes') return true;
+    if (!review) return true;
     return await recordAndDeliverResult(
       conversation,
       row,
