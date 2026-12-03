@@ -43,6 +43,6 @@ Find what should change in an assessment before it runs again, and why.
 _Data: <the offering, number of students, and any limits on the conclusions.>_
 ```
 
-- List every question with points, numbered as on the assessment's **Questions** page.
+- Keep these four columns. List every question worth points, numbered as on the assessment's **Questions** page: each entry in a zone from 1, continuing across zones, with alternatives as 4.1 and 4.2. The `number` column in course data counts every alternative separately, so don't report it.
 - Expand a question into one row per alternative only when it has a problem. **Difference** is the row's mean minus its question's mean.
 - Mark with ⚠️ and bold only the rows the fixes are about. Give at most four fixes, ordered by effect on students.
