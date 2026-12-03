@@ -1,5 +1,7 @@
 /* For math in replies, which `ChatMarkdown` typesets with KaTeX. */
 @import url('katex/dist/katex.min.css');
+/* For text that fades in as a reply streams, which `ChatMarkdown` does when `animated`. */
+@import url('streamdown/styles.css');
 
 .course-agent-launcher {
   --bs-btn-color: var(--bs-navbar-color);
@@ -140,8 +142,211 @@ textarea.course-agent-composer-input {
   overflow-wrap: anywhere;
 }
 
+/*
+ * Keep words whole in cells, so a column is never narrower than its longest
+ * word. A table that doesn't fit scrolls sideways.
+ */
+.course-agent-panel .markdown-body :is(th, td) {
+  overflow-wrap: break-word;
+}
+
+/* A thin, faint scrollbar shows that a wide table scrolls. */
+.course-agent-panel .markdown-body .table-responsive {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--bs-emphasis-color-rgb), 0.35) transparent;
+}
+
+/* Scrollbars are often hidden until scrolling, so fade the edge that has more table past it. */
+@property --course-agent-table-fade-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --course-agent-table-fade-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes course-agent-table-fade-start {
+  to {
+    --course-agent-table-fade-start: 28px;
+  }
+}
+
+@keyframes course-agent-table-fade-end {
+  from {
+    --course-agent-table-fade-end: 28px;
+  }
+}
+
+@supports (animation-timeline: scroll()) {
+  .course-agent-panel .markdown-body .table-responsive {
+    animation:
+      course-agent-table-fade-start linear both,
+      course-agent-table-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    /* Ramp each fade over the first or last 28px of scrolling, not the whole scroll range. */
+    animation-range:
+      0 28px,
+      calc(100% - 28px) 100%;
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 var(--course-agent-table-fade-start),
+      #000 calc(100% - var(--course-agent-table-fade-end)),
+      transparent
+    );
+  }
+
+  /* The mask clips anything outside the box, so draw the focus ring inside it. */
+  .course-agent-panel .markdown-body .table-responsive:focus-visible {
+    outline-offset: -2px;
+  }
+}
+
 .course-agent-panel .markdown-body p:last-child {
   margin-bottom: 0;
+}
+
+.course-agent-starters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.course-agent-starter {
+  --bs-btn-font-size: 0.875rem;
+  --bs-btn-line-height: 1.4;
+
+  transition:
+    background-color 150ms,
+    border-color 150ms;
+}
+
+.course-agent-starter:hover,
+.course-agent-starter:focus-visible {
+  background-color: var(--bs-tertiary-bg);
+  border-color: var(--bs-primary) !important;
+}
+
+.course-agent-starter-icon {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+/* A line that opens to show more is set smaller than the replies around it. */
+.course-agent-fold {
+  --bs-btn-font-size: 0.875rem;
+}
+
+/* The line has no underline, so it darkens on hover to show that it opens. */
+.course-agent-fold:hover {
+  color: var(--bs-emphasis-color) !important;
+}
+
+/* The agent's steps sit in one bordered list, each divided from the next. */
+.course-agent-step + .course-agent-step {
+  border-top: 1px solid var(--bs-border-color);
+}
+
+/* A message that was just sent rises into the chat, and what the agent shows in reply fades in. */
+.course-agent-rise {
+  animation: course-agent-rise 300ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes course-agent-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem);
+  }
+}
+
+.course-agent-fade {
+  animation: course-agent-fade 300ms ease-out;
+}
+
+@keyframes course-agent-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/*
+ * Streamdown sets a word's fade to 0ms once it has rendered the word, so rendering its paragraph
+ * again, as each new chunk of a reply does, would show the words still fading all at once. This
+ * keeps their fade at `STREAM_ANIMATION.duration` in `ChatMarkdown`.
+ */
+[data-sd-animate] {
+  animation-duration: 400ms;
+}
+
+/* As tall as the choices it replaces, so the card keeps its size while the changes are saved. */
+.course-agent-review-progress {
+  min-height: 2rem;
+}
+
+/* The plan's one line, inset like the conversation over it and the message box under it. */
+.course-agent-plan-toggle {
+  --bs-btn-padding-x: 1rem;
+  --bs-btn-padding-y: 0.5rem;
+  --bs-btn-font-size: 0.875rem;
+}
+
+/* The line has no underline, so it shades on hover to show that it opens. */
+.course-agent-plan-toggle:hover {
+  background-color: var(--bs-tertiary-bg);
+}
+
+.course-agent-plan-steps {
+  max-height: 11rem;
+  padding: 0 1rem 0.75rem;
+}
+
+/* One column for the plan's icons, each centred on its step's first line. */
+.course-agent-plan-icon {
+  width: 1rem;
+  height: 1.5em;
+}
+
+/*
+ * A highlight sweeps across the label of whatever the agent is doing now. Its size is fixed, not
+ * relative to the label, so it keeps one pace and does not jump as labels of different lengths
+ * replace each other.
+ */
+.course-agent-shimmer {
+  --course-agent-shimmer-width: 20rem;
+
+  color: transparent;
+  background: linear-gradient(
+      90deg,
+      var(--bs-secondary-color) 35%,
+      var(--bs-emphasis-color) 50%,
+      var(--bs-secondary-color) 65%
+    )
+    0 0 / var(--course-agent-shimmer-width) 100% repeat-x;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: course-agent-shimmer 2s linear infinite;
+}
+
+/* The gradient shows only through transparent text, and a chip's own background would cover it. */
+.course-agent-shimmer code {
+  color: transparent !important;
+  background-color: transparent !important;
+}
+
+/* Digits of one width keep the elapsed time from shifting as it counts. */
+.course-agent-status-time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* One repeat of the gradient, so the loop has no seam. */
+@keyframes course-agent-shimmer {
+  to {
+    background-position-x: var(--course-agent-shimmer-width);
+  }
 }
 
 /* Wide display math scrolls instead of widening the panel. */
@@ -265,6 +470,28 @@ body:has(.course-agent-panel-animate) .app-main {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /*
+   * The highlight can sweep for minutes. Without it, what is in progress still says so: steps read
+   * in the present tense, and the status line keeps its ticking time.
+   */
+  .course-agent-shimmer {
+    color: inherit;
+    background: none;
+    animation: none;
+  }
+
+  .course-agent-shimmer code {
+    color: var(--bs-body-color) !important;
+    background-color: var(--bs-tertiary-bg) !important;
+  }
+
+  .course-agent-rise,
+  .course-agent-fade,
+  [data-sd-animate],
+  [data-sd-animate-marker]::marker {
+    animation: none;
+  }
+
   .course-agent-panel-animate,
   body:has(.course-agent-panel-animate) .app-main {
     transition: none;
