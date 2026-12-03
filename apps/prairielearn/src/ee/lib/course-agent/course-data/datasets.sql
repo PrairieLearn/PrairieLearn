@@ -130,7 +130,6 @@ SELECT
   iq.assessment_question_id,
   aq.question_id,
   q.qid,
-  iq.number,
   iq.status,
   iq.points,
   iq.auto_points,
@@ -303,7 +302,7 @@ WHERE
   ci.course_id = $course_id
   AND ci.deleted_at IS NULL;
 
--- BLOCK select_publishing_extension_students_by_course_id
+-- BLOCK select_publishing_extension_members_by_course_id
 SELECT
   pe.id AS extension_id,
   ci.id AS course_instance_id,

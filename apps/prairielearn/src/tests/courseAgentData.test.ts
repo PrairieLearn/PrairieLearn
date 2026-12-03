@@ -414,7 +414,7 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
       'submissions',
       'students',
       'student_label_members',
-      'publishing_extension_students',
+      'publishing_extension_members',
     ]);
     for (const name of STUDENT_DATA_DATASETS) {
       const url = `${dataUrl}/${name}`;
