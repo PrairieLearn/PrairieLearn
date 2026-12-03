@@ -354,11 +354,11 @@ function ActionReview({
             )}
             <span className="text-break">
               {result.decision === 'denied' ? (
-                <>Denied {name}</>
+                <>Denied action {name}</>
               ) : result.outcome?.status === 'succeeded' ? (
-                <>Completed {name}</>
+                <>Completed action {name}</>
               ) : (
-                <>Failed to complete {name}</>
+                <>Failed to complete action {name}</>
               )}
             </span>
           </p>
