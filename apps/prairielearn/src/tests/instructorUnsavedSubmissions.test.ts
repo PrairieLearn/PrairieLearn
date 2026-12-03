@@ -571,7 +571,7 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
         { submission_id: submission.id },
         z.object({ grading_job_count: z.number(), question_status: z.string() }),
       ),
-    ).toMatchObject({ grading_job_count: 0 });
+    ).toMatchObject({ grading_job_count: 0, question_status: 'grading' });
     expect(await selectOptionalGradingJobById(acceptedJob.id)).toMatchObject({
       grading_request_canceled_at: null,
     });

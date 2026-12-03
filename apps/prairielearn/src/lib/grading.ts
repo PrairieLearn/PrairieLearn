@@ -190,7 +190,7 @@ async function insertSubmission({
       assessment_instance_id: variant.assessment_instance_id,
     });
 
-    if (variant.instance_question_id != null) {
+    if (variant.instance_question_id != null && !(instructorRecovery && broken)) {
       if (clearUnsavedSubmissions) {
         await deleteUnsavedSubmissions({
           instance_question_id: variant.instance_question_id,
