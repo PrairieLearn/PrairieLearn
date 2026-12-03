@@ -1,0 +1,31 @@
+{
+  "name": "@prairielearn/audio-player",
+  "version": "1.0.0",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PrairieLearn/PrairieLearn.git",
+    "directory": "packages/audio-player"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc --emitDeclarationOnly && esbuild src/index.ts src/styles.css --bundle --format=esm --target=es2022 --outdir=dist",
+    "dev": "tsc --emitDeclarationOnly --watch --preserveWatchOutput & esbuild src/index.ts src/styles.css --bundle --format=esm --target=es2022 --outdir=dist --watch",
+    "test": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@prairielearn/html": "workspace:^"
+  },
+  "devDependencies": {
+    "@prairielearn/tsconfig": "workspace:^",
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^24.19.4",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "@vitest/coverage-v8": "^5.1.2",
+    "esbuild": "^0.28.2",
+    "jsdom": "^30.1.1",
+    "vitest": "^5.1.2"
+  }
+}

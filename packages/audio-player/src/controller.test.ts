@@ -1,17 +1,13 @@
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { runInContext } from 'node:vm';
-
 import { JSDOM } from 'jsdom';
-import Mustache from 'mustache';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const require = createRequire(import.meta.url);
-const jquerySource = readFileSync(require.resolve('jquery'), 'utf8');
-const elementUrl = new URL('../../elements/pl-audio-player/', import.meta.url);
-const controllerSource = readFileSync(new URL('pl-audio-player.js', elementUrl), 'utf8');
-const template = readFileSync(new URL('pl-audio-player.mustache', elementUrl), 'utf8');
+import { AudioPlayerController } from './controller.js';
+import { playerMarkup } from './template.js';
+
+import { getAudioMimeType, mountAudioPlayer } from './index.js';
+
 const windows: JSDOM[] = [];
+const controllers = new WeakMap<HTMLElement, AudioPlayerController>();
 
 const defaultConfig = {
   allowPause: true,
@@ -27,6 +23,7 @@ function createPlayer({
   playsUsed = 0,
   storage = {},
   storageUnavailable = false,
+  trackPlayback = true,
   dom: existingDom,
 }: {
   config?: Partial<typeof defaultConfig>;
@@ -34,17 +31,15 @@ function createPlayer({
   playsUsed?: number;
   storage?: Record<string, string>;
   storageUnavailable?: boolean;
+  trackPlayback?: boolean;
   dom?: JSDOM;
 } = {}) {
   const resolvedConfig = { ...defaultConfig, ...config };
-  const markup = Mustache.render(template, {
-    config_json: JSON.stringify(resolvedConfig),
-    dom_id: resolvedConfig.playerName,
-    limited_playback: resolvedConfig.maxPlays !== null,
-    playback_count_name: `_pl_audio_player_plays_${resolvedConfig.playerName}`,
-    plays_used: playsUsed,
-    src: '/clip.wav',
-  });
+  const markup = playerMarkup({
+    id: resolvedConfig.playerName,
+    label: 'Recording',
+    limited: resolvedConfig.maxPlays !== null,
+  }).toString();
   const dom =
     existingDom ??
     new JSDOM('', {
@@ -53,11 +48,19 @@ function createPlayer({
     });
   if (!existingDom) windows.push(dom);
   const { document } = dom.window;
-  document.body.insertAdjacentHTML('beforeend', markup);
-  const container = document.body.lastElementChild!;
+  const container = document.createElement('div');
+  container.innerHTML = markup;
+  container.dataset.testPlayerConfig = JSON.stringify(resolvedConfig);
+  container.dataset.testTrackPlayback = String(trackPlayback);
+  document.body.append(container);
+  const count = document.createElement('input');
+  count.type = 'hidden';
+  count.name = `_pl_audio_player_plays_${resolvedConfig.playerName}`;
+  count.value = String(playsUsed);
+  count.dataset.skipUnloadCheck = 'true';
+  if (trackPlayback) container.append(count);
   const media = container.querySelector('audio')!;
   const playButton = container.querySelector<HTMLButtonElement>('.pl-audio-player-play')!;
-  const count = container.querySelector<HTMLInputElement>('.pl-audio-player-playback-count')!;
   const state = { paused: true, ended: false };
   Object.defineProperties(media, {
     paused: { get: () => state.paused },
@@ -73,6 +76,7 @@ function createPlayer({
       throw new dom.window.DOMException('Playback was interrupted by a pause.', 'AbortError');
     }
   });
+  media.load = vi.fn();
   media.play = play;
   media.pause = vi.fn(() => {
     state.paused = true;
@@ -104,20 +108,32 @@ function createPlayer({
     count,
     dispatch,
     async initialize() {
-      const context = dom.getInternalVMContext();
-      runInContext(jquerySource, context);
-      runInContext(controllerSource, context);
-      await new Promise<void>((resolve) => {
-        document.addEventListener('audio-player-ready', () => resolve(), { once: true });
-        runInContext(
-          "jQuery(() => document.dispatchEvent(new Event('audio-player-ready')));",
-          context,
+      for (const root of document.querySelectorAll<HTMLElement>('[data-test-player-config]')) {
+        if (root.dataset.initialized) continue;
+        root.dataset.initialized = 'true';
+        const config: typeof defaultConfig = JSON.parse(root.dataset.testPlayerConfig!);
+        controllers.set(
+          root,
+          new AudioPlayerController(root, {
+            source: '/clip.wav',
+            ...config,
+            tracking:
+              root.dataset.testTrackPlayback === 'true'
+                ? {
+                    input: root.querySelector<HTMLInputElement>('input[type="hidden"]')!,
+                    storageKey: `pl-audio-player:v3:${config.variantId}:${config.playerName}`,
+                  }
+                : undefined,
+          }),
         );
-      });
+      }
     },
     start() {
       playButton.click();
       if (!state.paused) dispatch('playing');
+    },
+    destroy() {
+      controllers.get(container)!.destroy();
     },
     finish() {
       state.paused = true;
@@ -132,7 +148,107 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('pl-audio-player', () => {
+describe('audio player', () => {
+  it('coordinates untracked previews with prompts and unregisters destroyed prompts', async () => {
+    const storage: Record<string, string> = {};
+    const prompt = createPlayer({ storage, config: { allowPause: false } });
+    const preview = createPlayer({
+      dom: prompt.dom,
+      config: { playerName: 'upload', maxPlays: null, allowSeeking: true },
+      trackPlayback: false,
+    });
+    await prompt.initialize();
+    prompt.start();
+    preview.start();
+    await Promise.resolve();
+    expect(prompt.media.paused).toBe(false);
+    expect(preview.media.paused).toBe(true);
+    prompt.destroy();
+    preview.start();
+    expect(preview.media.paused).toBe(false);
+    preview.finish();
+    preview.start();
+    expect(preview.media.paused).toBe(false);
+    expect(preview.container.querySelector('input[type="hidden"]')).toBeNull();
+    expect(Object.keys(storage)).toEqual(['pl-audio-player:v3:99:prompt']);
+    preview.media.volume = 0.4;
+    preview.dispatch('volumechange');
+    expect(prompt.media.volume).toBe(1);
+  });
+
+  it.each([
+    ['recording.AAC', 'audio/aac'],
+    ['recording.flac', 'audio/flac'],
+    ['recording.m4a', 'audio/mp4'],
+    ['recording.MP3', 'audio/mpeg'],
+    ['recording.oga', 'audio/ogg'],
+    ['recording.ogg', 'audio/ogg'],
+    ['recording.wav', 'audio/wav'],
+    ['recording.mp4', undefined],
+    ['recording', undefined],
+  ])('recognizes %s for upload previews', (filename, mimeType) => {
+    expect(getAudioMimeType(filename)).toBe(mimeType);
+  });
+
+  it('mounts untracked previews with escaped labels and unique accessible IDs', () => {
+    const dom = new JSDOM('', { url: 'https://prairielearn.test' });
+    windows.push(dom);
+    const { document } = dom.window;
+    vi.spyOn(dom.window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    vi.spyOn(dom.window.HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+    const roots = [document.createElement('div'), document.createElement('div')];
+    for (const root of roots) {
+      document.body.append(root);
+      mountAudioPlayer(root, { source: '/clip.wav', label: '<img src=x onerror=alert(1)>.wav' });
+      expect(root.querySelector('img')).toBeNull();
+      expect(root.querySelector('p')!.textContent).toBe('<img src=x onerror=alert(1)>.wav');
+      expect(root.querySelector('input[type="hidden"]')).toBeNull();
+      expect(root.querySelector<HTMLInputElement>('[aria-label="Seek"]')!.disabled).toBe(false);
+      const media = root.querySelector('audio')!;
+      expect(
+        document.getElementById(media.getAttribute('aria-labelledby')!)!.textContent,
+      ).toContain('.wav');
+      media.dispatchEvent(new dom.window.Event('error'));
+      expect(root.textContent).toContain(
+        'Audio preview unavailable. Download the file to open it.',
+      );
+    }
+    const ids = [...document.querySelectorAll('[id]')].map((node) => node.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(dom.window.localStorage.length).toBe(0);
+  });
+
+  it('releases Blob URLs and stops detached players without disposing moved players', async () => {
+    const dom = new JSDOM('', { url: 'https://prairielearn.test' });
+    windows.push(dom);
+    const { document } = dom.window;
+    const pause = vi
+      .spyOn(dom.window.HTMLMediaElement.prototype, 'pause')
+      .mockImplementation(() => {});
+    vi.spyOn(dom.window.HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+    const revoke = vi.fn();
+    Object.defineProperties(dom.window.URL, {
+      createObjectURL: { value: vi.fn(() => 'blob:test-audio') },
+      revokeObjectURL: { value: revoke },
+    });
+    const root = document.createElement('div');
+    document.body.append(root);
+    const handle = mountAudioPlayer(root, { source: new dom.window.Blob(['audio']) });
+    const destination = document.createElement('div');
+    document.body.append(destination);
+    destination.append(root);
+    await Promise.resolve();
+    expect(revoke).not.toHaveBeenCalled();
+    handle.pause();
+    expect(pause).toHaveBeenCalledOnce();
+    root.remove();
+    await Promise.resolve();
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:test-audio');
+    expect(root.querySelector('audio')!.hasAttribute('src')).toBe(false);
+    handle.destroy();
+    expect(revoke).toHaveBeenCalledOnce();
+  });
+
   it('jumps five seconds and clamps to the recording boundaries without starting playback', async () => {
     const player = createPlayer({ config: { allowSeeking: true }, duration: Number.NaN });
     await player.initialize();

@@ -44,6 +44,7 @@
     "@octokit/rest": "^22.0.1",
     "@panzoom/panzoom": "^4.6.2",
     "@pierre/diffs": "1.7.2",
+    "@prairielearn/audio-player": "workspace:^",
     "@prairielearn/aws": "workspace:^",
     "@prairielearn/aws-imds": "workspace:^",
     "@prairielearn/bind-mount": "workspace:^",
