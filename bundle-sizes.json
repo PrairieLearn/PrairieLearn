@@ -30,14 +30,14 @@
     "brotli": 9028
   },
   "scripts/calculatorClient.ts": {
-    "raw": 3058450,
-    "gzip": 852357,
-    "brotli": 677141
+    "raw": 3058649,
+    "gzip": 852424,
+    "brotli": 677328
   },
   "scripts/calculatorPreviewClient.ts": {
-    "raw": 3591516,
-    "gzip": 964370,
-    "brotli": 768473
+    "raw": 3591716,
+    "gzip": 964455,
+    "brotli": 768443
   },
   "scripts/examTimeLimitCountdown.ts": {
     "raw": 6694,
