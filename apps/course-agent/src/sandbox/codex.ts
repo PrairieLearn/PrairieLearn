@@ -97,7 +97,7 @@ const CourseDataArguments = CourseDataQuerySchema.extend({
   dataset: z.string().describe('Dataset to download, from list_course_datasets.'),
 });
 export type CourseDataRequest = z.infer<typeof CourseDataArguments>;
-const AccessControlMigrationArguments = z.strictObject({
+const AllowAccessMigrationArguments = z.strictObject({
   path: z
     .string()
     .regex(/(^|\/)infoAssessment\.json$/, 'must be the path of an infoAssessment.json file')
@@ -108,13 +108,13 @@ const AccessControlMigrationArguments = z.strictObject({
       'Release date, as YYYY-MM-DDTHH:MM:SS in the course timezone, for rules that grant access without a start date. When moving an assessment to a new term, use the start of the new term.',
     ),
 });
-export type AccessControlMigrationRequest = z.infer<typeof AccessControlMigrationArguments>;
+export type AllowAccessMigrationRequest = z.infer<typeof AllowAccessMigrationArguments>;
 
 /** Serves the course data tools; replies go to the model. */
 export interface CourseDataTools {
   listCourseDatasets(): Promise<ToolReply>;
   getCourseData(request: CourseDataRequest): Promise<ToolReply>;
-  migrateAccessControl(request: AccessControlMigrationRequest): Promise<ToolReply>;
+  migrateAssessmentAllowAccess(request: AllowAccessMigrationRequest): Promise<ToolReply>;
 }
 /**
  * `request_user_input_async` completes an agent message whose text Codex never streams, so its
@@ -353,10 +353,12 @@ export class CodexAppServerClient {
         if (!request.success) return invalidArguments(request.error);
         return await replyWithError(() => this.courseData.getCourseData(request.data));
       }
-      case migrateAccessControlTool.name: {
-        const request = AccessControlMigrationArguments.safeParse(call.data.arguments);
+      case migrateAssessmentAllowAccessTool.name: {
+        const request = AllowAccessMigrationArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
-        return await replyWithError(() => this.courseData.migrateAccessControl(request.data));
+        return await replyWithError(() =>
+          this.courseData.migrateAssessmentAllowAccess(request.data),
+        );
       }
       case requestChangesTool.name: {
         // The tool is offered only when reviews are handled, so this call is a protocol error.
@@ -460,7 +462,7 @@ export class CodexAppServerClient {
               ...(this.onReview ? [requestChangesTool] : []),
               listCourseDatasetsTool,
               courseDataTool,
-              migrateAccessControlTool,
+              migrateAssessmentAllowAccessTool,
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
             ],
@@ -725,12 +727,12 @@ const courseDataTool = {
   inputSchema: toolInputSchema(CourseDataArguments),
 } satisfies DynamicToolSpec;
 
-const migrateAccessControlTool = {
+const migrateAssessmentAllowAccessTool = {
   type: 'function',
-  name: 'migrate_access_control',
+  name: 'migrate_assessment_allow_access',
   description:
     "Convert an assessment's legacy allowAccess rules to accessControl in its infoAssessment.json, with PrairieLearn's own converter (the same as its \"Migrate to modern format\" button). Use it rather than rewriting the rules yourself. The reply lists the converter's notes, such as rules it left out; if the rules cannot be converted, the file is unchanged and the reply gives the reasons.",
-  inputSchema: toolInputSchema(AccessControlMigrationArguments),
+  inputSchema: toolInputSchema(AllowAccessMigrationArguments),
 } satisfies DynamicToolSpec;
 
 const requestChangesTool = {

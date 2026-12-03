@@ -25,7 +25,7 @@ const AssessmentSchema = z.looseObject({ allowAccess: z.array(z.unknown()) });
  * can't be converted automatically, and `infoAssessment` is null. Problems with the request are
  * an `HttpStatusError` whose message is written for the agent.
  */
-export async function migrateAssessmentAccessControl(request: unknown) {
+export async function migrateAssessmentAllowAccess(request: unknown) {
   const parsed = RequestSchema.safeParse(request);
   if (!parsed.success) throw new HttpStatusError(400, z.prettifyError(parsed.error));
   const { infoAssessment, fallbackReleaseDate } = parsed.data;

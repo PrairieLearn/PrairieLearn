@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import type { AccessControlMigrationRequest, ToolReply } from '../sandbox/codex.js';
+import type { AllowAccessMigrationRequest, ToolReply } from '../sandbox/codex.js';
 import type { CourseSandbox } from '../sandbox/sandbox.js';
 
 import { type PrairieLearnContext, authHeaders, errorMessage } from './prairielearn.js';
@@ -18,17 +18,17 @@ function list(label: string, items: string[]) {
 }
 
 /**
- * Serves `migrate_access_control` from `POST /pl/course/:course_id/course_agent/data/access_control_migration`:
+ * Serves `migrate_assessment_allow_access` from `POST /pl/course/:course_id/course_agent/data/assessment_allow_access_migration`:
  * PrairieLearn converts the assessment's legacy `allowAccess` rules, as its "Migrate to modern
  * format" button does, and the converted file replaces the one in the sandbox.
  */
-export async function migrateAccessControl({
+export async function migrateAssessmentAllowAccess({
   sandbox,
   request,
   ...context
 }: PrairieLearnContext & {
   sandbox: DurableObjectStub<CourseSandbox>;
-  request: AccessControlMigrationRequest;
+  request: AllowAccessMigrationRequest;
 }): Promise<ToolReply> {
   if (!context.courseId) {
     return { success: false, text: 'PrairieLearn is unavailable. Reload the PrairieLearn page.' };
@@ -37,7 +37,7 @@ export async function migrateAccessControl({
   const infoAssessment = await sandbox.readCourseFile(path);
   const response = await fetch(
     new URL(
-      `/pl/course/${context.courseId}/course_agent/data/access_control_migration`,
+      `/pl/course/${context.courseId}/course_agent/data/assessment_allow_access_migration`,
       context.plUrl,
     ),
     {

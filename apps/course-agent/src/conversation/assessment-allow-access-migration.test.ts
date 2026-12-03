@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { CourseSandbox } from '../sandbox/sandbox.js';
 
-import { migrateAccessControl } from './access-control-migration.js';
+import { migrateAssessmentAllowAccess } from './assessment-allow-access-migration.js';
 
 const context = {
   plUrl: 'http://pl.test',
@@ -30,7 +30,7 @@ function fakeSandbox() {
   return { stub: stub as unknown as DurableObjectStub<CourseSandbox>, files };
 }
 
-describe('migrate_access_control', () => {
+describe('migrate_assessment_allow_access', () => {
   it('converts the file with PrairieLearn and passes on its notes', async () => {
     const converted = '{\n  "type": "Homework",\n  "accessControl": []\n}\n';
     const fetch = vi.fn(async () =>
@@ -43,10 +43,14 @@ describe('migrate_access_control', () => {
     vi.stubGlobal('fetch', fetch);
     const sandbox = fakeSandbox();
 
-    const reply = await migrateAccessControl({ ...context, sandbox: sandbox.stub, request });
+    const reply = await migrateAssessmentAllowAccess({
+      ...context,
+      sandbox: sandbox.stub,
+      request,
+    });
 
     expect(fetch).toHaveBeenCalledWith(
-      new URL('http://pl.test/pl/course/12/course_agent/data/access_control_migration'),
+      new URL('http://pl.test/pl/course/12/course_agent/data/assessment_allow_access_migration'),
       expect.objectContaining({
         method: 'POST',
         headers: {
@@ -80,7 +84,11 @@ describe('migrate_access_control', () => {
     );
     const sandbox = fakeSandbox();
 
-    const reply = await migrateAccessControl({ ...context, sandbox: sandbox.stub, request });
+    const reply = await migrateAssessmentAllowAccess({
+      ...context,
+      sandbox: sandbox.stub,
+      request,
+    });
 
     expect(sandbox.files.get(PATH)).toBe(LEGACY);
     expect(reply).toEqual({
@@ -101,7 +109,11 @@ describe('migrate_access_control', () => {
     );
     const sandbox = fakeSandbox();
 
-    const reply = await migrateAccessControl({ ...context, sandbox: sandbox.stub, request });
+    const reply = await migrateAssessmentAllowAccess({
+      ...context,
+      sandbox: sandbox.stub,
+      request,
+    });
 
     expect(sandbox.stub.writeCourseFile).not.toHaveBeenCalled();
     expect(reply).toEqual({

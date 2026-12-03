@@ -7,8 +7,8 @@ import { HttpStatusError } from '@prairielearn/error';
 
 import { CoursePageAuthzDataSchema } from '../../../lib/authz-data-lib.js';
 import { typedAsyncHandler } from '../../../lib/res-locals.js';
-import { migrateAssessmentAccessControl } from '../../lib/course-agent/access-control-migration.js';
 import { courseAgentEnabled } from '../../lib/course-agent/access.js';
+import { migrateAssessmentAllowAccess } from '../../lib/course-agent/assessment-allow-access-migration.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
 import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js';
 
@@ -32,9 +32,9 @@ router.get('/', (req, res) => {
 // Converts the assessment JSON in the request; course files are unchanged. Registered before
 // `/:dataset`, which would otherwise match it.
 router.post(
-  '/access_control_migration',
+  '/assessment_allow_access_migration',
   typedAsyncHandler<'course'>(async (req, res) => {
-    res.send(await migrateAssessmentAccessControl(req.body));
+    res.send(await migrateAssessmentAllowAccess(req.body));
   }),
 );
 

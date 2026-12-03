@@ -265,7 +265,7 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
   });
 
   test('migrates legacy allowAccess rules with the converter', async function () {
-    const url = `${dataUrl}/access_control_migration`;
+    const url = `${dataUrl}/assessment_allow_access_migration`;
     const migrate = async (allowAccess: unknown, fallbackReleaseDate = '2027-01-11T00:00') => {
       const infoAssessment = JSON.stringify({ uuid: 'x', type: 'Homework', allowAccess });
       const res = await post(url, owner, { infoAssessment, fallbackReleaseDate });
