@@ -109,6 +109,8 @@ export function RequestChangesCard({
           decided={data?.status === 'decided' && data.kind === 'data_access' ? data : null}
           entering={sawUndecided}
           autoApproving={autoApproving}
+          // As for file changes, the choices show only until the review is decided or gone.
+          showChoices={!data || data.status === 'pending'}
           disabled={data?.status !== 'pending' || decision.isPending}
           onDecision={decide}
           onApproveAlways={() => setConfirmingAlways(true)}
@@ -216,6 +218,7 @@ function DataAccessReview({
   decided,
   entering,
   autoApproving,
+  showChoices,
   disabled,
   children,
   onDecision,
@@ -225,13 +228,14 @@ function DataAccessReview({
   /** Whether the decision arrived while the card was open, so it eases in. */
   entering: boolean;
   autoApproving: boolean;
+  showChoices: boolean;
   disabled: boolean;
   /** Notices about the review. */
   children: ReactNode;
   onDecision: (decision: 'approved' | 'denied') => void;
   onApproveAlways: () => void;
 }) {
-  if (decided || autoApproving) {
+  if (!showChoices || autoApproving) {
     const approved = decided?.result.decision === 'approved';
     return (
       <CardBody>
@@ -255,10 +259,12 @@ function DataAccessReview({
             </span>
           </p>
         ) : (
-          <p className="mb-0" role="status">
-            <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
-            Approving automatically…
-          </p>
+          autoApproving && (
+            <p className="mb-0" role="status">
+              <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
+              Approving automatically…
+            </p>
+          )
         )}
         {children}
       </CardBody>
