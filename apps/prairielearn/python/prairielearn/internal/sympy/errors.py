@@ -19,7 +19,7 @@ class BaseSympyError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
-class _SymbolicInputNormalizationError(BaseSympyError):
+class SymbolicInputNormalizationError(BaseSympyError):
     message: str
 
 
@@ -107,7 +107,7 @@ class HasArgumentTypeError(BaseSympyError):
     def format_allowable_types(self) -> str:
         if len(self.allowable_types) == 1:
             return f"a {self.allowable_types[0]}"
-        return f"either {_format_comma_separated(list(dict.fromkeys(self.allowable_types)))}"
+        return f"either {format_comma_separated(list(dict.fromkeys(self.allowable_types)))}"
 
 
 @dataclass
@@ -118,7 +118,7 @@ class HasFunctionArityError(BaseSympyError):
     offset: int = -1
 
 
-def _format_comma_separated(items: Iterable[Any], last_conjunction: str = "or") -> str:
+def format_comma_separated(items: Iterable[Any], last_conjunction: str = "or") -> str:
     comma_sep = ", ".join(map(str, items))
     return f" {last_conjunction} ".join(comma_sep.rsplit(", ", maxsplit=1))
 

@@ -21,7 +21,7 @@ from .errors import (
     HasInvalidSymbolError,
     HasParseError,
     HasSetNotationError,
-    _SymbolicInputNormalizationError,
+    SymbolicInputNormalizationError,
     parse_failure_from_exception,
 )
 from .names import (
@@ -39,7 +39,7 @@ _ABSOLUTE_VALUE_PATTERN = re.compile(
 
 
 @dataclass(frozen=True, slots=True)
-class _MappedChar:
+class MappedChar:
     """One transformed character and its offset in the raw source."""
 
     value: str
@@ -50,26 +50,26 @@ class _MappedChar:
         if len(self.value) != 1:
             raise ValueError(f"{type(self)} must contain exactly one character")
 
-    def replace_with(self, text: Sequence[str]) -> "tuple[_MappedChar, ...]":
+    def replace_with(self, text: Sequence[str]) -> "tuple[MappedChar, ...]":
         """Map each character in text to this character's raw source offset."""
-        return tuple(_MappedChar(char, self.raw_offset) for char in text)
+        return tuple(MappedChar(char, self.raw_offset) for char in text)
 
 
 @dataclass(frozen=True, slots=True)
-class _MappedEdit:
+class MappedEdit:
     """Replace a half-open span of the current mapped text."""
 
     start: int
     end: int
-    replacement: tuple[_MappedChar, ...]
+    replacement: tuple[MappedChar, ...]
 
 
 @dataclass(frozen=True, slots=True)
-class _MappedText:
+class MappedText:
     """Transformed characters mapped to offsets in the immutable raw source."""
 
     raw_text: str
-    chars: tuple[_MappedChar, ...]
+    chars: tuple[MappedChar, ...]
 
     def __post_init__(self) -> None:
         """Validate that token provenance refers to the raw source in order."""
@@ -106,21 +106,21 @@ class _MappedText:
             raise HasParseError(offset) from exc
 
     @classmethod
-    def from_raw_text(cls, text: str) -> "_MappedText":
-        """Make a new _MappedText with the default source offsets"""
+    def from_raw_text(cls, text: str) -> "MappedText":
+        """Make a new MappedText with the default source offsets"""
         return cls(
             text,
-            tuple(_MappedChar(char, offset) for offset, char in enumerate(text)),
+            tuple(MappedChar(char, offset) for offset, char in enumerate(text)),
         )
 
-    def with_chars(self, chars: Iterable[_MappedChar]) -> "_MappedText":
+    def with_chars(self, chars: Iterable[MappedChar]) -> "MappedText":
         """Build transformed source from characters mapped to the same raw source."""
-        return _MappedText(self.raw_text, tuple(chars))
+        return MappedText(self.raw_text, tuple(chars))
 
     def map_chars(
         self,
         transformation: Callable[[int, str], str],
-    ) -> "_MappedText":
+    ) -> "MappedText":
         """Replace each character, preserving its raw offset for every replacement.
 
         Callback indices refer to the current characters, before any replacements.
@@ -136,7 +136,7 @@ class _MappedText:
 
     def edit(
         self, start: int, end: int, text: str, *, anchor: int | None = None
-    ) -> _MappedEdit:
+    ) -> MappedEdit:
         """Construct an edit mapping replacement text to one source character.
 
         The anchor is a current character index, defaulting to start. Nonempty
@@ -148,9 +148,9 @@ class _MappedText:
         """
         anchor_index = start if anchor is None else anchor
         replacement = self.chars[anchor_index].replace_with(text) if text else ()
-        return _MappedEdit(start, end, replacement)
+        return MappedEdit(start, end, replacement)
 
-    def apply_edits(self, edits: Iterable[_MappedEdit]) -> "_MappedText":
+    def apply_edits(self, edits: Iterable[MappedEdit]) -> "MappedText":
         """Apply ordered, non-overlapping edits using current character indices.
 
         Zero-width spans insert text, retaining the supplied order for insertions
@@ -162,7 +162,7 @@ class _MappedText:
         Raises:
             ValueError: If spans are unordered, overlapping, or outside the source.
         """
-        chars: list[_MappedChar] = []
+        chars: list[MappedChar] = []
         position = 0
         for edit in edits:
             if not position <= edit.start <= edit.end <= len(self.chars):
@@ -176,12 +176,12 @@ class _MappedText:
         return self.with_chars(chars)
 
 
-def _normalize_unicode_source(
-    source: _MappedText,
+def normalize_unicode_source(
+    source: MappedText,
     *,
     formula_editor: bool = False,
     allow_sets: bool = False,
-) -> _MappedText:
+) -> MappedText:
     """Normalize Unicode while retaining the raw offset of every output character."""
 
     def normalize_char(index: int, char: str) -> str:
@@ -214,7 +214,7 @@ def _normalize_unicode_source(
     return source.map_chars(normalize_char)
 
 
-def _validate_multiplication(source: _MappedText) -> None:
+def _validate_multiplication(source: MappedText) -> None:
     """Reject multiplication signs that normalization would turn into exponentiation."""
     for left_index, left in enumerate(source.chars):
         if left.value != "*":
@@ -239,7 +239,7 @@ def _validate_multiplication(source: _MappedText) -> None:
             raise HasInvalidExpressionError(left_offset)
 
 
-def _validate_adjacent_numbers(source: _MappedText) -> None:
+def _validate_adjacent_numbers(source: MappedText) -> None:
     """Reject numeric tokens that implicit multiplication would silently combine."""
     previous_number_end: tuple[int, int] | None = None
     try:
@@ -257,12 +257,12 @@ def _validate_adjacent_numbers(source: _MappedText) -> None:
         return
 
 
-def _validate_and_rewrite_source(
-    source: _MappedText,
+def validate_and_rewrite_source(
+    source: MappedText,
     *,
     allow_complex: bool,
     allow_sets: bool,
-) -> _MappedText:
+) -> MappedText:
     _validate_multiplication(source)
 
     escape = next((char for char in source.chars if char.value == "\\"), None)
@@ -317,13 +317,13 @@ def _validate_and_rewrite_source(
     return source
 
 
-type _SymbolicInputNormalizationResult = _MappedText | SympyParseFailure
+type SymbolicInputNormalizationResult = MappedText | SympyParseFailure
 
 
 _PLUS_MINUS_LATEX_PATTERN = re.compile(r"\\pm(?![a-zA-Z])|\+[{}]*-")
 
 
-def _restore_plus_minus_source(source: _MappedText, latex: str) -> _MappedText | None:
+def _restore_plus_minus_source(source: MappedText, latex: str) -> MappedText | None:
     r"""Restore formula-editor ``+-`` sequences that came from ``\pm``."""
     from_plus_minus = [
         match.group(0).startswith("\\")
@@ -342,7 +342,7 @@ def _restore_plus_minus_source(source: _MappedText, latex: str) -> _MappedText |
     )
 
 
-def _delete_literal(source: _MappedText, literal: str) -> _MappedText:
+def _delete_literal(source: MappedText, literal: str) -> MappedText:
     return source.apply_edits(
         source.edit(match.start(), match.end(), "")
         for match in re.finditer(re.escape(literal), source.text())
@@ -350,10 +350,10 @@ def _delete_literal(source: _MappedText, literal: str) -> _MappedText:
 
 
 def _replace_editor_operators(
-    source: _MappedText,
-) -> _MappedText:
+    source: MappedText,
+) -> MappedText:
     text = source.text()
-    edits: list[_MappedEdit] = []
+    edits: list[MappedEdit] = []
     index = 0
     while index < len(text):
         if text.startswith("-:", index):
@@ -400,17 +400,17 @@ def _build_formula_editor_tokens(
     return [token for token in tokens if len(token) > 1 and token != "**"]
 
 
-def _merge_spaced_source(source: _MappedText, tokens: Sequence[str]) -> _MappedText:
+def _merge_spaced_source(source: MappedText, tokens: Sequence[str]) -> MappedText:
     spaced = sorted((" ".join(token) for token in tokens), key=len, reverse=True)
 
-    edits: list[_MappedEdit] = []
+    edits: list[MappedEdit] = []
     text = source.text()
     index = 0
     while index < len(text):
         for spaced_token in spaced:
             if text.startswith(spaced_token, index):
                 end = index + len(spaced_token)
-                edits.append(_MappedEdit(index, end, source.chars[index:end:2]))
+                edits.append(MappedEdit(index, end, source.chars[index:end:2]))
                 index = end
                 break
         else:
@@ -419,8 +419,8 @@ def _merge_spaced_source(source: _MappedText, tokens: Sequence[str]) -> _MappedT
 
 
 def _add_multiplication_spaces_source(
-    source: _MappedText, protected_tokens: Sequence[str]
-) -> _MappedText:
+    source: MappedText, protected_tokens: Sequence[str]
+) -> MappedText:
     text = source.text()
     protected_positions: set[int] = set()
     for token in protected_tokens:
@@ -491,15 +491,15 @@ def _bare_function_token_pattern(function_names: frozenset[str]) -> re.Pattern[s
 
 
 def _wrap_bare_function_arguments_source(
-    source: _MappedText, function_names: frozenset[str]
-) -> _MappedText:
+    source: MappedText, function_names: frozenset[str]
+) -> MappedText:
     if not function_names:
         return source
     text = source.text()
     pattern = _bare_function_token_pattern(function_names)
     # Each "(" sorts before a ")" at the same index, which only happens for an
     # empty argument.
-    insertions: list[_MappedEdit] = []
+    insertions: list[MappedEdit] = []
     # Only the first bare function at a given nesting depth can claim the next
     # implicit multiplication boundary; any later one is inside its argument.
     pending_arguments: dict[int, int] = {}
@@ -574,13 +574,13 @@ def _wrap_bare_function_arguments_source(
 
 
 def _format_formula_editor_source(
-    source: _MappedText,
+    source: MappedText,
     variables: Sequence[str],
     custom_functions: Sequence[str],
     *,
     allow_trig_functions: bool,
     allow_sets: bool,
-) -> _MappedText:
+) -> MappedText:
     source = _delete_literal(_delete_literal(source, "{:"), ":}")
     source = _replace_editor_operators(source)
     known_tokens = _build_formula_editor_tokens(
@@ -605,10 +605,10 @@ def _format_formula_editor_source(
 
 
 def _convert_absolute_values_source(
-    source: _MappedText, *, allow_sets: bool
-) -> _MappedText:
+    source: MappedText, *, allow_sets: bool
+) -> MappedText:
     text = source.text()
-    edits: list[_MappedEdit] = []
+    edits: list[MappedEdit] = []
     bar_pattern = re.compile(r"\|")
     search_from = 0
     preceding_bars: list[int] = []
@@ -632,7 +632,7 @@ def _convert_absolute_values_source(
         search_from = preceding_bars.pop() if preceding_bars else match.start()
 
     if not allow_sets and "|" in text:
-        raise _SymbolicInputNormalizationError(
+        raise SymbolicInputNormalizationError(
             f"The absolute value bars in your answer are mismatched or ambiguous: <code>{html.escape(source.raw_text)}</code>."
         )
     return source.apply_edits(sorted(edits, key=lambda edit: edit.start))
@@ -648,15 +648,15 @@ def _normalize_symbolic_input(
     allow_trig_functions: bool,
     allow_complex: bool,
     allow_sets: bool,
-) -> _MappedText:
+) -> MappedText:
     """Normalize a symbolic-input submission in its required transformation order."""
-    source = _MappedText.from_raw_text(text)
+    source = MappedText.from_raw_text(text)
     if formula_editor and latex is not None:
         restored = _restore_plus_minus_source(source, latex)
         if restored is None:
-            raise _SymbolicInputNormalizationError(SYMPY_PARSE_ERROR_WITHOUT_LOCATION)
+            raise SymbolicInputNormalizationError(SYMPY_PARSE_ERROR_WITHOUT_LOCATION)
         source = restored
-    source = _normalize_unicode_source(
+    source = normalize_unicode_source(
         source, formula_editor=formula_editor, allow_sets=allow_sets
     )
     if formula_editor:
@@ -668,7 +668,7 @@ def _normalize_symbolic_input(
             allow_sets=allow_sets,
         )
     source = _convert_absolute_values_source(source, allow_sets=allow_sets)
-    return _validate_and_rewrite_source(
+    return validate_and_rewrite_source(
         source,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
@@ -685,7 +685,7 @@ def try_normalize_symbolic_input(
     allow_trig_functions: bool,
     allow_complex: bool,
     allow_sets: bool,
-) -> _SymbolicInputNormalizationResult:
+) -> SymbolicInputNormalizationResult:
     """Normalize a submission, returning existing user-facing parse failures."""
     try:
         return _normalize_symbolic_input(
@@ -698,7 +698,7 @@ def try_normalize_symbolic_input(
             allow_complex=allow_complex,
             allow_sets=allow_sets,
         )
-    except _SymbolicInputNormalizationError as exc:
+    except SymbolicInputNormalizationError as exc:
         return SympyParseFailure(exc.message)
     except Exception as exc:
         return parse_failure_from_exception(text, exc, allow_complex=allow_complex)

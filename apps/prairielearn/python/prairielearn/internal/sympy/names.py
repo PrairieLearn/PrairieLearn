@@ -16,7 +16,7 @@ from .errors import (
 from .types import AssumptionsDictT, LocalsForEval
 
 
-def _allows_legacy_custom_function_override(name: str) -> bool:
+def allows_legacy_custom_function_override(name: str) -> bool:
     return name in const.legacy_custom_function_overrides
 
 
@@ -51,7 +51,7 @@ def build_locals_for_eval(
             )
 
     # Check user-defined names are valid
-    name_validation = _validate_and_normalize_names(
+    name_validation = validate_and_normalize_names(
         variables if variables is not None else [],
         custom_functions if custom_functions is not None else [],
         allow_complex=allow_complex,
@@ -60,7 +60,7 @@ def build_locals_for_eval(
         allow_trig_functions=allow_trig_functions,
     )
 
-    if isinstance(name_validation, _NameValidationFailure):
+    if isinstance(name_validation, NameValidationFailure):
         if name_validation.variable_conflicts:
             raise HasConflictingVariableError(
                 f"Conflicting variable name(s): {', '.join(name_validation.variable_conflicts)}"
@@ -100,7 +100,7 @@ def build_locals_for_eval(
     return locals_for_eval
 
 
-def _split_mangled_binop(binops: Sequence[str], text: str) -> tuple[str, str] | None:
+def split_mangled_binop(binops: Sequence[str], text: str) -> tuple[str, str] | None:
     r"""Returns (op, num_text) if text is <op>\d+"""
     if text not in binops:
         stripped = text.rstrip(string.digits)
@@ -179,21 +179,21 @@ def get_builtin_functions(
 
 
 @dataclass(frozen=True, slots=True)
-class _NameValidationSuccess:
+class NameValidationSuccess:
     normalized_variables: FrozenDict[str, str]
     normalized_custom_functions: FrozenDict[str, str]
 
 
 @dataclass(frozen=True, slots=True)
-class _NameValidationFailure:
+class NameValidationFailure:
     variable_conflicts: tuple[str, ...]
     custom_function_conflicts: tuple[str, ...]
 
 
-type _NameValidationResult = _NameValidationSuccess | _NameValidationFailure
+type NameValidationResult = NameValidationSuccess | NameValidationFailure
 
 
-def _validate_and_normalize_names(
+def validate_and_normalize_names(
     variables: Iterable[str],
     custom_functions: Iterable[str],
     *,
@@ -201,7 +201,7 @@ def _validate_and_normalize_names(
     allow_hidden: bool,
     allow_trig_functions: bool,
     allow_sets: bool,
-) -> _NameValidationResult:
+) -> NameValidationResult:
     """Validate that user-specified names don't conflict with built-in constants or functions.
 
     Parameters:
@@ -228,7 +228,7 @@ def _validate_and_normalize_names(
     def _conflicts(name: str) -> bool:
         if name in builtins:
             return True
-        return allow_sets and _split_mangled_binop(set_ops, name) is not None
+        return allow_sets and split_mangled_binop(set_ops, name) is not None
 
     valid_vars: dict[str, str] = {}
     conflict_vars: list[str] = []
@@ -249,7 +249,7 @@ def _validate_and_normalize_names(
             or sanitized in valid_fns
             or (
                 _conflicts(sanitized)
-                and not _allows_legacy_custom_function_override(sanitized)
+                and not allows_legacy_custom_function_override(sanitized)
             )
         ):
             conflict_fns.append(raw)
@@ -257,12 +257,12 @@ def _validate_and_normalize_names(
             valid_fns[sanitized] = raw
 
     if conflict_vars or conflict_fns:
-        return _NameValidationFailure(
+        return NameValidationFailure(
             variable_conflicts=tuple(conflict_vars),
             custom_function_conflicts=tuple(conflict_fns),
         )
 
-    return _NameValidationSuccess(
+    return NameValidationSuccess(
         normalized_variables=FrozenDict(valid_vars),
         normalized_custom_functions=FrozenDict(valid_fns),
     )

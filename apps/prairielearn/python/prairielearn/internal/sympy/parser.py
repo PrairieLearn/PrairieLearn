@@ -28,11 +28,11 @@ from .errors import (
     HasInvalidSymbolError,
     HasParseError,
     HasSetNotationError,
-    _format_comma_separated,
     find_symbol_offset,
+    format_comma_separated,
 )
-from .names import _split_mangled_binop, build_locals_for_eval
-from .source import _MappedText, _normalize_unicode_source, _validate_and_rewrite_source
+from .names import build_locals_for_eval, split_mangled_binop
+from .source import MappedText, normalize_unicode_source, validate_and_rewrite_source
 from .types import (
     AssumptionsDictT,
     ASTSympyType,
@@ -301,7 +301,7 @@ class CheckAST(ast.NodeVisitor):
     ) -> tuple[ASTSympyType | None, ...]:
         arity_matches = [s for s in overloads if len(s) == len(args)]
         if not arity_matches:
-            msg = _format_comma_separated(sorted(set(map(len, overloads))))
+            msg = format_comma_separated(sorted(set(map(len, overloads))))
             raise HasFunctionArityError(fn_name, len(args), msg)
 
         arg_types = tuple(map(self._get_type, args))
@@ -374,7 +374,7 @@ class CheckAST(ast.NodeVisitor):
                 return None
 
 
-def _ast_check_str(
+def ast_check_str(
     expr: str,
     locals_for_eval: LocalsForEval,
     *,
@@ -621,7 +621,7 @@ def _is_disallowed_complex(item: sympy.Basic) -> bool:
         return False
 
 
-def _evaluate_with_source(
+def evaluate_with_source(
     expr: str,
     locals_for_eval: LocalsForEval,
     *,
@@ -637,10 +637,8 @@ def _evaluate_with_source(
         A tuple of the SymPy expression and the code that was used to generate it.
 
     """
-    source = _validate_and_rewrite_source(
-        _normalize_unicode_source(
-            _MappedText.from_raw_text(expr), allow_sets=allow_sets
-        ),
+    source = validate_and_rewrite_source(
+        normalize_unicode_source(MappedText.from_raw_text(expr), allow_sets=allow_sets),
         allow_complex=allow_complex,
         allow_sets=allow_sets,
     )
@@ -656,7 +654,7 @@ def _evaluate_with_source(
 
 
 def _evaluate_normalized_source(
-    source: _MappedText,
+    source: MappedText,
     locals_for_eval: LocalsForEval,
     *,
     allow_complex: bool,
@@ -733,7 +731,7 @@ def _evaluate_normalized_source(
     if resolved_name_overrides is not None:
         resolved_names.update(resolved_name_overrides)
     try:
-        expression_ast, set_operations = _ast_check_str(
+        expression_ast, set_operations = ast_check_str(
             code,
             parsed_locals_to_eval,
             allow_sets=allow_sets,
@@ -813,7 +811,7 @@ def _evaluate_normalized_source(
 
 
 def convert_source_to_sympy_with_source(
-    source: _MappedText | None,
+    source: MappedText | None,
     expr: str,
     variables: Iterable[str] | None = None,
     *,
@@ -841,7 +839,7 @@ def convert_source_to_sympy_with_source(
         )
 
     if source is None:
-        return _evaluate_with_source(
+        return evaluate_with_source(
             expr,
             locals_for_eval,
             allow_complex=allow_complex,
@@ -867,7 +865,7 @@ _EVALUATION_TYPE_ERROR_PATTERN = re.compile(
 
 
 def _resolve_evaluation_type_error_offset(
-    source: _MappedText, exc: TypeError
+    source: MappedText, exc: TypeError
 ) -> int | None:
     match = _EVALUATION_TYPE_ERROR_PATTERN.search(str(exc))
     if match is None:
@@ -883,12 +881,12 @@ def _resolve_evaluation_type_error_offset(
     return raw_offsets.pop() if len(raw_offsets) == 1 else -1
 
 
-def _resolve_error_offset(source: _MappedText, *names: str) -> int:
+def _resolve_error_offset(source: MappedText, *names: str) -> int:
     raw_offsets = _find_error_offsets(source, *names)
     return raw_offsets.pop() if len(raw_offsets) == 1 else -1
 
 
-def _find_error_offsets(source: _MappedText, *names: str) -> set[int]:
+def _find_error_offsets(source: MappedText, *names: str) -> set[int]:
     candidates = set(names)
     aliases = tuple(
         alias
@@ -901,7 +899,7 @@ def _find_error_offsets(source: _MappedText, *names: str) -> set[int]:
         for token_offset, token in source.tokenize():
             if token.string in candidates or (
                 token.type == NAME
-                and _split_mangled_binop(aliases, token.string) is not None
+                and split_mangled_binop(aliases, token.string) is not None
             ):
                 raw_offsets.add(source.chars[token_offset].raw_offset)
     except TokenError:
@@ -909,7 +907,7 @@ def _find_error_offsets(source: _MappedText, *names: str) -> set[int]:
     return raw_offsets
 
 
-def _resolve_invalid_symbol_offset(source: _MappedText, symbol: str) -> int | None:
+def _resolve_invalid_symbol_offset(source: MappedText, symbol: str) -> int | None:
     raw_offsets = _find_error_offsets(source, symbol)
     if raw_offsets:
         return max(raw_offsets)
@@ -917,7 +915,7 @@ def _resolve_invalid_symbol_offset(source: _MappedText, symbol: str) -> int | No
     return source.chars[offset].raw_offset if offset != -1 else None
 
 
-def _resolve_ast_error_offset(source: _MappedText, code: str, offset: int) -> int:
+def _resolve_ast_error_offset(source: MappedText, code: str, offset: int) -> int:
     # AST columns count UTF-8 bytes within a row. Only unchanged tokens in
     # single-line ASCII code have an unambiguous correspondence to the source.
     if "\n" in code or "\r" in code or not code.isascii():
@@ -1090,7 +1088,7 @@ def _unmangle_infix_binops_transformation(binop_literals: Iterable[str]) -> TRAN
         out = []
         for typ, text in tokens:
             if typ == NAME:
-                split = _split_mangled_binop(bin_lit_set, text)
+                split = split_mangled_binop(bin_lit_set, text)
                 if split is not None:
                     op, num = split
                     out.extend(((OP, op), (NUMBER, num)))
