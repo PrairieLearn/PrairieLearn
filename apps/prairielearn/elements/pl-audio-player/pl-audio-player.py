@@ -110,9 +110,10 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
     pl.validate_element(element, SCHEMA_PATH)
     directory = pl.get_string_attrib(element, "directory", DIRECTORY_DEFAULT)
     player_name = pl.get_string_attrib(element, "player-name")
-    _ = _max_plays(element)  # validate the attr
     pl.check_answers_names(data, _playback_count_name(player_name))
-    _audio_source(element, data, directory)
+    # validate the attributes needed to render
+    _ = _max_plays(element)
+    _ = _audio_source(element, data, directory)
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:
