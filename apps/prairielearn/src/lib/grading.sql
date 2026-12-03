@@ -175,6 +175,10 @@ WITH
       AND gj.graded_at IS NULL
       AND gj.grading_requested_at IS NOT NULL
       AND gj.grading_request_canceled_at IS NULL
+      AND NOT (
+        $recovered_from_user_id::bigint IS NOT NULL
+        AND $broken IS TRUE
+      )
     RETURNING
       gj.*
   ),

@@ -506,6 +506,10 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
       await selectCourseById(initialDraft.variant.course_id),
       { draftUserId: student.id },
     );
+    const acceptedJob = await insertGradingJob({
+      submission_id: acceptedSubmissionId,
+      authn_user_id: editor.id,
+    });
     const draft = await seedDraft();
     const questionModule = questionServers.getModule('Freeform');
     const originalParse = questionModule.parse;
@@ -568,7 +572,16 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
         z.object({ grading_job_count: z.number(), question_status: z.string() }),
       ),
     ).toMatchObject({ grading_job_count: 0 });
+    expect(await selectOptionalGradingJobById(acceptedJob.id)).toMatchObject({
+      grading_request_canceled_at: null,
+    });
+    expect(await selectSubmissionById({ submission_id: acceptedSubmissionId })).toMatchObject({
+      grading_requested_at: acceptedJob.grading_requested_at,
+    });
     await autoFinishExams();
+    expect((await selectLatestGradingJobForSubmission(acceptedSubmissionId)).id).toBe(
+      acceptedJob.id,
+    );
     expect(await selectSubmissionById({ submission_id: acceptedSubmissionId })).toMatchObject({
       score: 1,
     });
