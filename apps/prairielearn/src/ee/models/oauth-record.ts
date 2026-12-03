@@ -36,9 +36,20 @@ export async function selectOptionalOauthRecordByUid({
   return await queryOptionalRow(sql.select_oauth_record_by_uid, { model, uid }, OauthRecordSchema);
 }
 
-/** Marks a record used. Returns false if it was already used, or is gone. */
-export async function consumeOauthRecord({ model, id }: { model: string; id: string }) {
-  return (await execute(sql.consume_oauth_record, { model, id })) === 1;
+/**
+ * Marks a record used. Returns false if it is gone, or was used more than `reuse_grace_seconds`
+ * ago. A second use within that time leaves the first use's time in place.
+ */
+export async function consumeOauthRecord({
+  model,
+  id,
+  reuse_grace_seconds,
+}: {
+  model: string;
+  id: string;
+  reuse_grace_seconds: number;
+}) {
+  return (await execute(sql.consume_oauth_record, { model, id, reuse_grace_seconds })) === 1;
 }
 
 export async function deleteOauthRecord({ model, id }: { model: string; id: string }) {

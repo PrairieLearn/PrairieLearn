@@ -56,11 +56,14 @@ WHERE
 -- BLOCK consume_oauth_record
 UPDATE oauth_records
 SET
-  consumed_at = now()
+  consumed_at = coalesce(consumed_at, now())
 WHERE
   model = $model
   AND id = $id
-  AND consumed_at IS NULL;
+  AND (
+    consumed_at IS NULL
+    OR consumed_at > now() - make_interval(secs => $reuse_grace_seconds)
+  );
 
 -- BLOCK delete_oauth_record
 DELETE FROM oauth_records

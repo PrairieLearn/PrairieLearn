@@ -7,12 +7,27 @@ import fetchCookie from 'fetch-cookie';
 import { errors } from 'oidc-provider';
 import { afterAll, assert, beforeAll, describe, expect, test } from 'vitest';
 
+import { execute, loadSqlEquiv } from '@prairielearn/postgres';
+
 import { OauthRecordAdapter } from '../ee/lib/oauth/adapter.js';
 import { selectOptionalOauthRecord } from '../ee/models/oauth-record.js';
 import { config } from '../lib/config.js';
 
 import * as helperServer from './helperServer.js';
 import { getOrCreateUser, withUser } from './utils/auth.js';
+
+const sql = loadSqlEquiv(import.meta.url);
+
+function hash(value: string) {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+async function refresh(client_id: string, refresh_token: string) {
+  return await fetch(`${siteUrl}/pl/oauth/token`, {
+    method: 'POST',
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token, client_id }),
+  });
+}
 
 // Nothing listens here: the tests read the redirect instead of following it.
 const REDIRECT_URI = 'http://127.0.0.1:9/callback';
@@ -86,6 +101,7 @@ async function connect(browser = fetchCookie(fetch)) {
   });
   assert.equal(tokens.status, 200);
   return {
+    client_id,
     approvalPageText: $('h1').parent().text(),
     tokens: (await tokens.json()) as { access_token: string; refresh_token: string },
   };
@@ -260,12 +276,41 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     }
   });
 
-  test('a refresh token used twice at once is refused and ends the connection', async function () {
+  test('a refresh token replaced moments ago still works', async function () {
+    const { client_id, tokens } = await connect();
+    assert.equal((await refresh(client_id, tokens.refresh_token)).status, 200);
+    // As when two of an agent's sessions refresh at once.
+    const again = await refresh(client_id, tokens.refresh_token);
+    assert.equal(again.status, 200);
+    assert.notEqual(await mcpStatus((await again.json()).access_token), 401);
+  });
+
+  test('a refresh token reused after the grace period ends the connection', async function () {
+    const { client_id, tokens } = await connect();
+    const renewed = await refresh(client_id, tokens.refresh_token);
+    const { access_token } = await renewed.json();
+    await execute(sql.age_consumed_record, {
+      model: 'RefreshToken',
+      id: hash(tokens.refresh_token),
+    });
+
+    const reused = await refresh(client_id, tokens.refresh_token);
+    assert.equal(reused.status, 400);
+    assert.equal((await reused.json()).error, 'invalid_grant');
+    assert.equal(await mcpStatus(access_token), 401);
+  });
+
+  test('an authorization code used twice at once ends the connection', async function () {
     const { tokens } = await connect();
-    // Two requests at once both pass the library's own check, so the second reaches the adapter.
-    const adapter = new OauthRecordAdapter('RefreshToken');
-    await adapter.consume(tokens.refresh_token);
-    await expect(adapter.consume(tokens.refresh_token)).rejects.toThrow(errors.InvalidGrant);
+    const record = await selectOptionalOauthRecord({
+      model: 'AccessToken',
+      id: hash(tokens.access_token),
+    });
+    // Two exchanges at once both pass the library's own check, so the second reaches the adapter.
+    const adapter = new OauthRecordAdapter('AuthorizationCode');
+    await adapter.upsert('code', { grantId: record!.grant_id! }, 60);
+    await adapter.consume('code');
+    await expect(adapter.consume('code')).rejects.toThrow(errors.InvalidGrant);
     assert.equal(await mcpStatus(tokens.access_token), 401);
   });
 

@@ -52,14 +52,20 @@ function ApprovalForm({
           )}
           .
         </p>
-        {website && (
-          // Any app can register under any name. One on the user's computer is already trusted
-          // with it, but a website could pose as a known agent to receive the access.
+        {/* Any app can register under any name. A website could pose as a known agent to receive
+            the access, so it gets a warning; an app on this computer gets a quieter note, since a
+            warning on every sign-in would teach users to ignore it. */}
+        {website ? (
           <div className="alert alert-warning" role="alert">
             <i className="bi bi-exclamation-triangle me-2" aria-hidden="true" />
             This agent's access will go to <strong>{website}</strong>. PrairieLearn can't verify the
             name it gave, so only continue if you started this from an agent on that site.
           </div>
+        ) : (
+          <p className="small text-muted">
+            PrairieLearn can't verify the name this app gave. Only continue if you just started
+            connecting it on this computer.
+          </p>
         )}
         <h2 className="h6">This agent will be able to</h2>
         <ul>
