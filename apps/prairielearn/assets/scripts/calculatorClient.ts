@@ -156,6 +156,9 @@ export function initCalculator(
   initColumnNavigation(drawer);
   const disposeDrawer = initDrawerUI(drawer, fab, fabClose, storageKey, storage);
   const ce = new ComputeEngine();
+  // Register before opening the user scope, which history restore evaluates in
+  // and "Clear all" replaces.
+  registerCustomFunctions(ce);
   ce.pushScope();
   const calculatorInputElement = ensureElement(
     drawer.querySelector<MathfieldElement>('#calculator-input'),
@@ -608,8 +611,6 @@ export function initCalculator(
     calculatorOutput.value = '';
     calculatorInputGroup.classList.remove('error');
   });
-
-  registerCustomFunctions(ce);
 
   // Buttons for number and letter inputs
   drawer.querySelectorAll<HTMLButtonElement>('.btn-key').forEach((button) => {
