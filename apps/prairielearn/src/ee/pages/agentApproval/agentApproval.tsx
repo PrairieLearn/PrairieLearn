@@ -6,7 +6,12 @@ import { HttpStatusError } from '@prairielearn/error';
 import { PageLayout } from '../../../components/PageLayout.js';
 import { features } from '../../../lib/features/index.js';
 import { typedAsyncHandler } from '../../../lib/res-locals.js';
-import { OAUTH_SCOPES, OAUTH_SCOPE_NAMES, getMcpResource } from '../../lib/oauth/config.js';
+import {
+  OAUTH_SCOPES,
+  OAUTH_SCOPE_NAMES,
+  type OauthScope,
+  getMcpResource,
+} from '../../lib/oauth/config.js';
 import { getOauthProvider } from '../../lib/oauth/provider.js';
 
 const router = Router();
@@ -25,14 +30,25 @@ function redirectTarget(redirectUri: string) {
   };
 }
 
+/**
+ * The scopes the agent asked for, which are the ones the user is asked to allow. The library has
+ * already refused a request for any scope it doesn't know.
+ */
+function requestedScopes(scope: unknown): OauthScope[] {
+  const requested = new Set(typeof scope === 'string' ? scope.split(' ') : []);
+  return OAUTH_SCOPE_NAMES.filter((name) => requested.has(name));
+}
+
 function ApprovalForm({
   clientName,
   redirectUri,
+  scopes,
   userName,
   csrfToken,
 }: {
   clientName: string;
   redirectUri: string;
+  scopes: OauthScope[];
   userName: string;
   csrfToken: string;
 }) {
@@ -69,7 +85,7 @@ function ApprovalForm({
         )}
         <h2 className="h6">This agent will be able to</h2>
         <ul>
-          {OAUTH_SCOPE_NAMES.map((scope) => (
+          {scopes.map((scope) => (
             <li key={scope}>{OAUTH_SCOPES[scope]}</li>
           ))}
         </ul>
@@ -117,6 +133,7 @@ router.get(
           <ApprovalForm
             clientName={client.clientName ?? 'An unnamed app'}
             redirectUri={z.string().parse(params.redirect_uri)}
+            scopes={requestedScopes(params.scope)}
             userName={authn_user.name ?? authn_user.uid}
             csrfToken={res.locals.__csrf_token}
           />
@@ -145,8 +162,9 @@ router.post(
     // The scopes are the MCP server's, and its tokens are the only ones issued. The library also
     // has to know them as its own, because agents name them when they register, and then expects
     // them granted as its own too.
-    grant.addOIDCScope(OAUTH_SCOPE_NAMES.join(' '));
-    grant.addResourceScope(getMcpResource(), OAUTH_SCOPE_NAMES.join(' '));
+    const scopes = requestedScopes(params.scope).join(' ');
+    grant.addOIDCScope(scopes);
+    grant.addResourceScope(getMcpResource(), scopes);
     const grantId = await grant.save();
     await provider.interactionFinished(req, res, {
       // PrairieLearn's session says who the user is. The library keeps a session of its own, which
