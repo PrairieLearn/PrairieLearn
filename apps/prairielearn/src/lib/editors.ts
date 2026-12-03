@@ -87,15 +87,19 @@ interface PreparedCourseData {
   revision: string;
 }
 
-async function syncCourseFromDisk(
-  course: Course,
-  startGitHash: string,
-  job: ServerJob,
-  {
-    expectedRevision,
-    preparedCourseData,
-  }: { expectedRevision?: string; preparedCourseData?: PreparedCourseData } = {},
-) {
+async function syncCourseFromDisk({
+  course,
+  startGitHash,
+  job,
+  expectedRevision,
+  preparedCourseData,
+}: {
+  course: Course;
+  startGitHash: string;
+  job: ServerJob;
+  expectedRevision?: string;
+  preparedCourseData?: PreparedCourseData;
+}) {
   const endGitHash = await getCourseCommitHash(course.path);
   if (expectedRevision !== undefined && endGitHash !== expectedRevision) {
     throw new Error('The course checkout does not match the confirmed Git revision.');
@@ -294,7 +298,7 @@ export abstract class Editor {
 
           job.info('Sync changes from disk');
           job.data.syncAttempted = true;
-          await syncCourseFromDisk(this.course, startGitHash, job);
+          await syncCourseFromDisk({ course: this.course, startGitHash, job });
           job.data.syncSucceeded = true;
 
           return;
@@ -419,7 +423,10 @@ export abstract class Editor {
         const syncConfirmedRevision = async (revision: string) => {
           job.info('Sync changes from disk');
           job.data.syncAttempted = true;
-          await syncCourseFromDisk(this.course, startGitHash, job, {
+          await syncCourseFromDisk({
+            course: this.course,
+            startGitHash,
+            job,
             expectedRevision: revision,
             preparedCourseData,
           });
