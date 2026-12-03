@@ -295,8 +295,11 @@ function describePart(part: UIMessage['parts'][number]) {
   switch (part.type) {
     case 'text':
       return part.text.trim();
-    case 'data-review':
-      return REVIEW_IN_CATCH_UP[ReviewPartSchema.parse(part.data).kind];
+    case 'data-review': {
+      const review = ReviewPartSchema.parse(part.data);
+      // An action settled within its tool call has no delivery turn, so its part says what happened.
+      return review.summary ? `[${review.summary}]` : REVIEW_IN_CATCH_UP[review.kind];
+    }
     case 'data-input-request':
       return describeInputRequest(part.data);
     case 'data-tool':

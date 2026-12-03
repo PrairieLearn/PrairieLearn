@@ -136,7 +136,7 @@ Invariants:
 
 - A result is recorded on the review row once, from the finished job (save and sync flags, conflict paths, and the last 16,000 characters of the log) or from the denial, before it is sent. A stopped job maps from the flags it recorded, like a failed one. A job that the abandoned-job sweeper ended never persisted its flags, so its result is `unknown`: the files may or may not have been saved, and the agent is told to check.
 - PrairieLearn sends the result as the POST body of the review's `outcome` endpoint and marks it delivered when the DO acknowledges it. Sending is retried by a cron sweep every minute and by Resume; if PrairieLearn stopped before recording an approval's result, the sweep rebuilds it from the finished job. The sweep stops at the first unreachable response, reports a result that has stayed undelivered for an hour to Sentry once, and after a week retires the result from the sweep with a log entry; Resume still sends a retired result. The Worker never asks PrairieLearn for a result.
-- The DO accepts a result keyed by review ID. A repeated identical result is acknowledged again, as is one for a review ID the DO does not hold: either the agent already received it or the ID was never valid, and PrairieLearn only sends IDs it read from the DO. A different result for the review the DO holds is refused with 409, which PrairieLearn treats as final.
+- The DO accepts a result keyed by review ID. A repeated result equal by value (key order aside) is acknowledged again, as is one for a review ID the DO does not hold: either the agent already received it or the ID was never valid, and PrairieLearn only sends IDs it read from the DO. A different result for the review the DO holds is refused with 409, which PrairieLearn treats as final.
 
 ### Delivery to the agent
 
@@ -165,7 +165,8 @@ An action is a change outside the course files, such as inviting students, that 
 
 - **Checked twice, as the user it runs as:** in `request-auto-approval`, in either mode, PrairieLearn checks the request as the conversation's owner: the action exists, the input parses, and the owner has the roles, with student data roles looked up per course instance. A failed check is `400 { message }`, returned to the agent as a failed tool call. Unlike data access, the DO emits the `data-review` part only once PrairieLearn answers, so a refused request shows no card. On approval it checks again, because roles can change while a card waits, and runs as the instructor who approved, or under Always approve as the owner.
 - **One transaction:** the run and the decision row commit together, so an action runs at most once. A run that throws changes nothing and is recorded as `outcome: { status: "failed", message }`.
-- **Result:** `{ kind: "action", action, input, decision, outcome? }`, delivered like any other. Under Always approve PrairieLearn sends it before answering, so the DO settles the review within the tool call and replies with the outcome; if the outcome has not arrived, the review waits and is delivered in a later turn.
+- **Result:** `{ kind: "action", action, input, decision, outcome? }`, delivered like any other. Under Always approve PrairieLearn sends it before answering, so the DO settles the review within the tool call, replies with the outcome, and adds the result's summary to the `data-review` part, which catch-up shows because no delivery turn follows. If the outcome has not arrived, the review waits and is delivered in a later turn.
+- **No answer:** an auto-approval request that fails or times out may still have run the action, so the agent is told the outcome arrives later, not that nothing changed.
 
 ### Subsequent edits
 

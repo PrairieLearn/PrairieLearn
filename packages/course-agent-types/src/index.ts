@@ -459,6 +459,8 @@ export const ReviewPartSchema = z.object({
   reviewId: z.string(),
   // Parts saved before reviews had kinds are all file reviews.
   kind: ReviewKindSchema.default('changes'),
+  /** What happened, for an action settled within its tool call. */
+  summary: z.string().optional(),
 });
 
 export type ReviewPart = z.infer<typeof ReviewPartSchema>;
