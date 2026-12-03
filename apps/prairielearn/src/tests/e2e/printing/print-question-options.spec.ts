@@ -64,7 +64,7 @@ test('persists question header choices in previews and Word exports', async ({
       () => chooseDownload(page, 'Download Form A1 Word (.docx)'),
       'docx',
     );
-    const hiddenZip = await JSZip.loadAsync(await fs.readFile((await hiddenDownload.path())));
+    const hiddenZip = await JSZip.loadAsync(await fs.readFile(await hiddenDownload.path()));
     const hiddenWord = load(await hiddenZip.file('word/document.xml')!.async('string'), {
       xml: true,
     });
@@ -88,7 +88,7 @@ test('persists question header choices in previews and Word exports', async ({
       () => chooseDownload(page, 'Download Form A1 answer key Word (.docx)'),
       'docx',
     );
-    const shownZip = await JSZip.loadAsync(await fs.readFile((await shownDownload.path())));
+    const shownZip = await JSZip.loadAsync(await fs.readFile(await shownDownload.path()));
     const shownWord = load(await shownZip.file('word/document.xml')!.async('string'), {
       xml: true,
     });
