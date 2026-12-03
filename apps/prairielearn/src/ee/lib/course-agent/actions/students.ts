@@ -105,8 +105,9 @@ export async function selectNamedEnrollments(
   }
   const pending = enrollments.filter((enrollment) => enrollment.user_id === null);
   if (joinedOnly && pending.length > 0) {
+    // Students are named as the request named them, so the agent sees no UID it was not given.
     throw new CourseActionError(
-      `${count(pending.length, 'student')} in the request ${pending.length === 1 ? 'has' : 'have'} not accepted their invitation yet, so this cannot include them: ${list(pending.map((enrollment) => enrollment.pending_uid ?? enrollment.id))}. Leave them out of the request.`,
+      `${count(pending.length, 'student')} in the request ${pending.length === 1 ? 'has' : 'have'} not accepted their invitation yet, so this cannot include them: ${list(pending.map((enrollment) => (input.uids ? (enrollment.pending_uid ?? enrollment.id) : enrollment.id)))}. Leave them out of the request.`,
     );
   }
   return enrollments;
@@ -130,7 +131,7 @@ async function selectLabel(ctx: CourseInstanceActionContext, name: string) {
     throw new CourseActionError(
       labels.length > 0
         ? `The course instance "${ctx.course_instance.short_name}" has no student label named "${name}". Its labels are: ${labels.map((l) => `"${l.name}"`).join(', ')}.`
-        : `The course instance "${ctx.course_instance.short_name}" has no student labels. A label is added to "studentLabels" in its infoCourseInstance.json first.`,
+        : `The course instance "${ctx.course_instance.short_name}" has no student labels. Add one to "studentLabels" in its infoCourseInstance.json first.`,
     );
   }
   return label;
