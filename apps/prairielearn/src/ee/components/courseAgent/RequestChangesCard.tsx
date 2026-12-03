@@ -170,12 +170,7 @@ export function RequestChangesCard({
         </ReviewActions>
       ) : (
         <CardBody>
-          {decided?.autoApproved && (
-            <p className="small text-muted mb-0">
-              <i className="bi bi-shield-check me-1" aria-hidden="true" />
-              Approved automatically
-            </p>
-          )}
+          {decided?.autoApproved && <p className="small text-muted mb-0">Approved automatically</p>}
           {decided?.result ? (
             <ReviewResult result={decided.result} entering={sawUndecided} />
           ) : saving ? (
@@ -239,12 +234,7 @@ function DataAccessReview({
     const approved = decided?.result.decision === 'approved';
     return (
       <CardBody>
-        {decided?.autoApproved && (
-          <p className="small text-muted mb-0">
-            <i className="bi bi-shield-check me-1" aria-hidden="true" />
-            Approved automatically
-          </p>
-        )}
+        {decided?.autoApproved && <p className="small text-muted mb-0">Approved automatically</p>}
         {decided ? (
           <p
             className={clsx(
