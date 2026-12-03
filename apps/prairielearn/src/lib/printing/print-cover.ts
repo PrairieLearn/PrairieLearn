@@ -13,6 +13,7 @@ import {
   type PrintableCover,
   type PrintableCoverField,
   type PrintableTextBlock,
+  type PrintableTextRun,
   htmlToTextBlocks,
 } from './printable-cover.js';
 
@@ -57,6 +58,22 @@ export const DEFAULT_ASSESSMENT_INSTRUCTIONS: readonly string[] = [
   'If you need more room, identify the question number on any additional page.',
 ];
 
+function instructionRunsMarkdown(runs: PrintableTextRun[]): string {
+  return runs
+    .map(({ text, code }) => {
+      if (code) {
+        const longestBackticks = (text.match(/`+/g) ?? []).reduce(
+          (length, match) => Math.max(length, match.length),
+          0,
+        );
+        const delimiter = '`'.repeat(longestBackticks + 1);
+        return `${delimiter} ${text} ${delimiter}`;
+      }
+      return text.replaceAll(/[\\`*_{}[\]()#+\-.!<>|~&]/g, '\\$&');
+    })
+    .join('');
+}
+
 /** The editable starting text includes both the standard and assessment instructions. */
 export function getDefaultPrintInstructions(assessmentTextHtml: string | null): string {
   return [
@@ -66,10 +83,10 @@ export function getDefaultPrintInstructions(assessmentTextHtml: string | null): 
         ? block.items
             .map(
               (runs, index) =>
-                `${block.ordered ? `${index + 1}.` : '-'} ${runs.map((run) => run.text).join('')}`,
+                `${block.ordered ? `${index + 1}.` : '-'} ${instructionRunsMarkdown(runs)}`,
             )
             .join('\n')
-        : block.runs.map((run) => run.text).join(''),
+        : instructionRunsMarkdown(block.runs),
     ),
   ].join('\n\n');
 }
