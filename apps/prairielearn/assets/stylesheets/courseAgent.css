@@ -1,5 +1,7 @@
 /* For math in replies, which `ChatMarkdown` typesets with KaTeX. */
 @import url('katex/dist/katex.min.css');
+/* For text that fades in as a reply streams, which `ChatMarkdown` does when `animated`. */
+@import url('streamdown/styles.css');
 
 .course-agent-launcher {
   --bs-btn-color: var(--bs-navbar-color);
@@ -249,6 +251,65 @@ textarea.course-agent-composer-input {
   border-top: 1px solid var(--bs-border-color);
 }
 
+/* A message that was just sent rises into the chat, and what the agent shows in reply fades in. */
+.course-agent-rise {
+  animation: course-agent-rise 300ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes course-agent-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem);
+  }
+}
+
+.course-agent-fade {
+  animation: course-agent-fade 300ms ease-out;
+}
+
+@keyframes course-agent-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/*
+ * Streamdown sets a word's fade to 0ms once it has rendered the word, so rendering its paragraph
+ * again, as each new chunk of a reply does, would show the words still fading all at once. This
+ * keeps their fade at `STREAM_ANIMATION.duration` in `ChatMarkdown`.
+ */
+[data-sd-animate] {
+  animation-duration: 400ms;
+}
+
+/* As tall as the choices it replaces, so the card keeps its size while the changes are saved. */
+.course-agent-review-progress {
+  min-height: 2rem;
+}
+
+/* The plan's one line, inset like the conversation over it and the message box under it. */
+.course-agent-plan-toggle {
+  --bs-btn-padding-x: 1rem;
+  --bs-btn-padding-y: 0.5rem;
+  --bs-btn-font-size: 0.875rem;
+}
+
+/* The line has no underline, so it shades on hover to show that it opens. */
+.course-agent-plan-toggle:hover {
+  background-color: var(--bs-tertiary-bg);
+}
+
+.course-agent-plan-steps {
+  max-height: 11rem;
+  padding: 0 1rem 0.75rem;
+}
+
+/* One column for the plan's icons, each centred on its step's first line. */
+.course-agent-plan-icon {
+  width: 1rem;
+  height: 1.5em;
+}
+
 /*
  * A highlight sweeps across the label of whatever the agent is doing now. Its size is fixed, not
  * relative to the label, so it keeps one pace and does not jump as labels of different lengths
@@ -422,6 +483,13 @@ body:has(.course-agent-panel-animate) .app-main {
   .course-agent-shimmer code {
     color: var(--bs-body-color) !important;
     background-color: var(--bs-tertiary-bg) !important;
+  }
+
+  .course-agent-rise,
+  .course-agent-fade,
+  [data-sd-animate],
+  [data-sd-animate-marker]::marker {
+    animation: none;
   }
 
   .course-agent-panel-animate,

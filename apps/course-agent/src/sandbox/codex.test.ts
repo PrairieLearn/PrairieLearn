@@ -379,6 +379,96 @@ describe('course agent turns', () => {
     ]);
   });
 
+  it("shows Codex's plan as a part replaced in place and clears it when the turn ends", async () => {
+    const { sandbox, native, emit } = runner();
+    const accepted = Promise.withResolvers<undefined>();
+    const turn = new SandboxTurn(
+      sandbox,
+      native,
+      options(() => accepted.resolve(undefined)),
+    );
+    await accepted.promise;
+    const ids = { threadId: 'thread', turnId: 'turn' };
+    const update = (plan: { step: string; status: string }[]) =>
+      emit({ method: 'turn/plan/updated', params: { ...ids, explanation: null, plan } });
+    update([
+      { step: 'Read the question', status: 'inProgress' },
+      { step: 'Run the tests', status: 'pending' },
+    ]);
+    update([
+      { step: 'Read the question', status: 'completed' },
+      { step: 'Run the tests', status: 'inProgress' },
+      { step: 'Report back', status: 'blocked' },
+    ]);
+    emit({
+      method: 'turn/completed',
+      params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
+    });
+    await turn.finished;
+    const chunks: UIMessageChunk[] = [];
+    for await (const chunk of turn.stream) chunks.push(chunk);
+    const plan = {
+      v: 1,
+      steps: [
+        { text: 'Read the question', status: 'completed' },
+        { text: 'Run the tests', status: 'inProgress' },
+        { text: 'Report back', status: 'pending' },
+      ],
+    };
+    expect(chunks.filter((chunk) => chunk.type === 'data-plan')).toEqual([
+      {
+        type: 'data-plan',
+        id: 'plan:turn',
+        data: {
+          v: 1,
+          steps: [
+            { text: 'Read the question', status: 'inProgress' },
+            { text: 'Run the tests', status: 'pending' },
+          ],
+        },
+      },
+      { type: 'data-plan', id: 'plan:turn', data: plan },
+      { type: 'data-plan', id: 'plan:turn', data: { v: 1, steps: [] } },
+    ]);
+  });
+
+  it('clears a cancelled turn’s plan when the next turn starts', async () => {
+    const { sandbox, native, emit } = runner();
+    const accepted = Promise.withResolvers<undefined>();
+    const turn = new SandboxTurn(
+      sandbox,
+      native,
+      options(() => accepted.resolve(undefined)),
+    );
+    await accepted.promise;
+    emit({
+      method: 'turn/plan/updated',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn',
+        explanation: null,
+        plan: [{ step: 'Read the question', status: 'inProgress' }],
+      },
+    });
+    await turn.stream.cancel();
+    emit({
+      method: 'turn/plan/updated',
+      params: { threadId: 'thread', turnId: 'turn', explanation: null, plan: [] },
+    });
+    emit({
+      method: 'turn/completed',
+      params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
+    });
+    await turn.finished;
+    const reader = native.beginTurn(crypto.randomUUID()).getReader();
+    await reader.read();
+    expect((await reader.read()).value).toEqual({
+      type: 'data-plan',
+      id: 'plan:turn',
+      data: { v: 1, steps: [] },
+    });
+  });
+
   it('offers the course data tools to new threads and returns their replies to the model', async () => {
     const courseData = {
       listCourseDatasets: vi.fn(async () => ({ success: true, text: 'Course datasets' })),
