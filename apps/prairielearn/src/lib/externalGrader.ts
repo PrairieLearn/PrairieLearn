@@ -115,12 +115,18 @@ export async function beginGradingJob(
     course,
   );
   await new Promise<void>((resolve, reject) => {
+    let errorReceived = false;
     gradeRequest.on('submit', () => {
-      updateJobSubmissionTime(grading_job.id).then(resolve, (err) => {
-        logger.error('Error updating job submission time', err);
-        Sentry.captureException(err);
-        if (waitForSubmission) reject(err);
-      });
+      updateJobSubmissionTime(grading_job.id).then(
+        () => {
+          if (!errorReceived) resolve();
+        },
+        (err) => {
+          logger.error('Error updating job submission time', err);
+          Sentry.captureException(err);
+          if (waitForSubmission && !errorReceived) reject(err);
+        },
+      );
     });
     gradeRequest.on('received', (receivedTime: string) => {
       // This event is only fired when running locally; this production, this
@@ -139,6 +145,7 @@ export async function beginGradingJob(
       );
     });
     gradeRequest.on('error', (err: Error, context?: GradingRequestErrorContext) => {
+      errorReceived = true;
       if (waitForSubmission && config.externalGradingUseAws && context?.retryable !== false) {
         // Retry transient preparation failures and sends that may have reached the queue.
         logger.error(`Error submitting external grading job ${grading_job.id}`, err);
@@ -147,12 +154,8 @@ export async function beginGradingJob(
       } else {
         const processed = handleGraderError(grading_job.id, err);
         if (waitForSubmission) {
-          if (config.externalGradingUseAws) {
-            // Finish permanent preparation failures before another retry can acquire the lock.
-            processed.then(() => reject(err), reject);
-          } else {
-            reject(err);
-          }
+          // Keep the dispatch lock until the error result is written, even if submit fires later.
+          processed.then(() => reject(err), reject);
         }
       }
     });

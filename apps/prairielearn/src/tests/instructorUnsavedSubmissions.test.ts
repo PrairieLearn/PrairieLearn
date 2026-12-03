@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import * as path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 
 import { GetObjectCommand, PutObjectCommand, S3 } from '@aws-sdk/client-s3';
 import { SQSClient } from '@aws-sdk/client-sqs';
@@ -39,6 +41,8 @@ import {
 } from '../lib/db-types.js';
 import * as externalGrader from '../lib/externalGrader.js';
 import * as externalGraderCommon from '../lib/externalGraderCommon.js';
+import { ExternalGraderLocal } from '../lib/externalGraderLocal.js';
+import * as externalGradingSocket from '../lib/externalGradingSocket.js';
 import * as grading from '../lib/grading.js';
 import { ensureVariant } from '../lib/question-variant.js';
 import * as sqs from '../lib/sqs.js';
@@ -56,6 +60,7 @@ import {
   selectLatestGradingJobForSubmission,
   selectOptionalGradingJobById,
 } from '../models/grading-job.js';
+import * as gradingJob from '../models/grading-job.js';
 import {
   selectOptionalUnsavedSubmissionForAssessment,
   selectOptionalUnsavedSubmissionMetadataForAssessment,
@@ -758,6 +763,75 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
       ).toEqual({ grading_job_count: 1, auth_user_id: editor.id, number_attempts: 1 });
     },
   );
+
+  test('waits for a local error result before rejecting after a late submit', async () => {
+    const draft = await seedDraft();
+    await withExternalGrading(draft, async () => {
+      const { submission_id } = await grading.saveSubmission(
+        {
+          variant_id: variantId,
+          user_id: student.id,
+          auth_user_id: editor.id,
+          submitted_answer: { c: correctAnswer },
+          credit: 25,
+          mode: 'Public',
+        },
+        draft.variant,
+        draft.question,
+        await selectCourseById(draft.variant.course_id),
+        { draftUserId: student.id },
+      );
+      const job = await insertGradingJob({ submission_id, authn_user_id: editor.id });
+      await withConfig({ externalGradingUseAws: false }, async () => {
+        externalGrader.init();
+        const request = new EventEmitter();
+        const dispatched = withResolvers<undefined>();
+        vi.spyOn(ExternalGraderLocal.prototype, 'handleGradingRequest').mockImplementation(() => {
+          dispatched.resolve(undefined);
+          return request;
+        });
+        const writingResult = withResolvers<undefined>();
+        const releaseResult = withResolvers<undefined>();
+        const statusUpdated = vi.spyOn(externalGradingSocket, 'gradingJobStatusUpdated');
+        const updateGradingJobAfterGrading = gradingJob.updateGradingJobAfterGrading;
+        vi.spyOn(gradingJob, 'updateGradingJobAfterGrading').mockImplementationOnce(
+          async (args) => {
+            writingResult.resolve(undefined);
+            await releaseResult.promise;
+            return await updateGradingJobAfterGrading(args);
+          },
+        );
+
+        let settled = false;
+        const dispatch = externalGrader
+          .beginGradingJob(job.id, { waitForSubmission: true })
+          .finally(() => {
+            settled = true;
+          });
+        const error = new Error('Local grading failed before submission');
+        const failure = dispatch.catch((err: unknown) => err);
+        try {
+          await dispatched.promise;
+          request.emit('error', error);
+          await writingResult.promise;
+          request.emit('submit');
+          await expect.poll(() => statusUpdated.mock.calls.length).toBeGreaterThan(0);
+          await statusUpdated.mock.results[0].value;
+          await setImmediate();
+          expect(settled).toBe(false);
+        } finally {
+          releaseResult.resolve(undefined);
+          await expect
+            .poll(() => selectOptionalGradingJobById(job.id))
+            .toMatchObject({
+              gradable: false,
+              graded_at: expect.any(Date),
+            });
+          expect(await failure).toBe(error);
+        }
+      });
+    });
+  });
 
   test('finishes a recovered grading job when a configured file is missing', async () => {
     const draft = await seedDraft();
