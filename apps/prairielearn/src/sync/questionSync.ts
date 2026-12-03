@@ -22,6 +22,7 @@ import * as questions from './fromDisk/questions.js';
 import { syncQuestionTags } from './fromDisk/tags.js';
 import { syncTopics } from './fromDisk/topics.js';
 import { type InfoFile } from './infofile.js';
+import { readQuestionContentChanges } from './questionContentChanges.js';
 import {
   type QuestionRenameScope,
   getQuestionRenameScope,
@@ -52,65 +53,6 @@ export type QuestionSyncChange =
       metadata: { title: string; tags: string[]; topic: string };
       catalogs: QuestionCatalogSync;
     };
-
-/** Shared Git checks for sharing validation and partial sync. */
-export async function readQuestionContentChanges(
-  coursePath: string,
-  oldHash: string,
-  newHash: string,
-  {
-    editedFiles = [],
-    requireUnchangedMetadataMode = false,
-  }: { editedFiles?: string[]; requireUnchangedMetadataMode?: boolean } = {},
-): Promise<Map<string, 'A' | 'D' | 'M'> | null> {
-  const gitOptions = { cwd: coursePath, reject: false } as const;
-  const diff = await execa(
-    'git',
-    [
-      'diff',
-      '--relative',
-      '--no-renames',
-      '--ignore-submodules=none',
-      '--raw',
-      '-z',
-      oldHash,
-      newHash,
-      '--',
-      '.',
-    ],
-    gitOptions,
-  );
-  if (diff.exitCode !== 0) return null;
-
-  const changes = new Map<string, 'A' | 'D' | 'M'>();
-  const entries = diff.stdout.split('\0');
-  const regularOrAbsent = /^(100644|100755|000000)$/;
-  for (let index = 0; index < entries.length - 1; index += 2) {
-    const [modeBefore, modeAfter] = entries[index].slice(1).split(' ');
-    if (!regularOrAbsent.test(modeBefore) || !regularOrAbsent.test(modeAfter)) return null;
-    const file = entries[index + 1];
-    if (
-      requireUnchangedMetadataMode &&
-      path.posix.basename(file) === 'info.json' &&
-      (modeBefore !== modeAfter || modeBefore === '000000')
-    ) {
-      return null;
-    }
-    const status = modeBefore === '000000' ? 'A' : modeAfter === '000000' ? 'D' : 'M';
-    changes.set(file, status);
-  }
-  if (changes.size === 0 && editedFiles.length === 0) return changes;
-
-  // Symlinks (120000) and gitlinks (160000) can reach files outside the verified diff.
-  const tracked = await execa('git', ['ls-files', '--stage', '-z', '--', '.'], gitOptions);
-  if (
-    tracked.exitCode !== 0 ||
-    tracked.stdout.split('\0').some((entry) => /^(120000|160000) /.test(entry))
-  ) {
-    return null;
-  }
-  return changes;
-}
 
 async function readQuestionMetadataAtRevision(coursePath: string, revision: string, file: string) {
   const blob = await execa('git', ['show', `${revision}:./${file}`], {
