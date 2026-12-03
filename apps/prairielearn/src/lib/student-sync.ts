@@ -113,7 +113,7 @@ export async function parseStudentSyncCsv(
   return rows;
 }
 
-export async function applyStudentSyncLabels({
+async function applyStudentSyncLabels({
   update,
   courseInstance,
   labelsById,
