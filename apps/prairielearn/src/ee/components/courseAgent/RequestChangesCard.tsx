@@ -119,8 +119,8 @@ export function RequestChangesCard({
           disabled={actionsDisabled}
           canApprove={canApprove}
           files={pending?.diff.files ?? null}
-          // A review that failed to load has nothing to show; the card offers to reload it instead.
-          onViewChanges={!data && review.isError ? null : () => setShowChanges(true)}
+          // Nothing to show until the review loads; a failed load offers to reload it instead.
+          onViewChanges={data ? () => setShowChanges(true) : null}
           onDecision={decide}
           onApproveAlways={() => setConfirmingAlways(true)}
         >
@@ -152,7 +152,6 @@ export function RequestChangesCard({
       <ReviewChangesModal
         id={reviewId}
         show={showChanges}
-        loading={review.isLoading}
         files={pending?.diff.files ?? null}
         error={pending?.diff.error ? <Alert variant="danger">{pending.diff.error}</Alert> : null}
         actionsDisabled={actionsDisabled}
@@ -274,7 +273,6 @@ function ReviewChangesModal({
   id,
   show,
   onHide,
-  loading,
   files,
   error,
   actionsDisabled,
@@ -285,7 +283,6 @@ function ReviewChangesModal({
   id: string;
   show: boolean;
   onHide: () => void;
-  loading: boolean;
   files: ReviewDiffFile[] | null;
   error: ReactNode;
   actionsDisabled: boolean;
@@ -313,16 +310,13 @@ function ReviewChangesModal({
         <Modal.Title id={`review-title-${id}`}>Review course changes</Modal.Title>
       </Modal.Header>
       <Modal.Body className={clsx(files && files.length > 0 && 'p-0 d-flex flex-column')}>
-        {loading && loadingSpinner}
         {files && files.length > 0 && (
           <Suspense fallback={loadingSpinner}>
             <LazyReviewDiff files={files} />
           </Suspense>
         )}
         {files?.length === 0 && <p className="m-3">No files were changed.</p>}
-        {files === null && !loading && !error && (
-          <p className="mb-0">This review is no longer pending.</p>
-        )}
+        {files === null && !error && <p className="mb-0">This review is no longer pending.</p>}
         {error}
       </Modal.Body>
       <Modal.Footer>
