@@ -53,6 +53,19 @@ WHERE
   AND course_instance_id = $course_instance_id
   AND deleted_at IS NULL;
 
+-- BLOCK select_assessment_by_path
+SELECT
+  a.id
+FROM
+  assessments AS a
+  JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
+WHERE
+  ci.course_id = $course_id
+  AND ci.short_name = $short_name
+  AND ci.deleted_at IS NULL
+  AND a.tid = $tid
+  AND a.deleted_at IS NULL;
+
 -- BLOCK select_assessment_by_uuid
 SELECT
   *
