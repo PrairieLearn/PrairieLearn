@@ -131,7 +131,8 @@ export const reviewTag = (reviewId: string) => `review:${reviewId}`;
  */
 export const RequestChangesResultSchema = z
   .strictObject({
-    kind: z.literal('changes'),
+    // Results recorded before reviews had kinds are all file reviews.
+    kind: z.literal('changes').default('changes'),
     decision: z.enum(['approved', 'denied']),
     publication: z.discriminatedUnion('status', [
       z.strictObject({ status: z.literal('not_attempted') }),
@@ -184,6 +185,31 @@ export const RequestChangesResultSchema = z
 
 export type RequestChangesResult = z.infer<typeof RequestChangesResultSchema>;
 
+/**
+ * The decision on a request for access to student data. An approval lets the agent read it for
+ * the rest of one turn.
+ */
+export const DataAccessResultSchema = z
+  .strictObject({
+    kind: z.literal('data_access'),
+    decision: z.enum(['approved', 'denied']),
+    /** As for a file review: the instructor denied by sending a chat message. */
+    viaMessage: z.literal(true).optional(),
+    /** As for a file review: PrairieLearn approved for the instructor under auto-approve. */
+    autoApproved: z.literal(true).optional(),
+  })
+  .refine((result) => result.decision === 'denied' || !result.viaMessage);
+
+export type DataAccessResult = z.infer<typeof DataAccessResultSchema>;
+
+/** What the agent is told about a decided review. */
+export const ReviewResultSchema = z.discriminatedUnion('kind', [
+  RequestChangesResultSchema,
+  DataAccessResultSchema,
+]);
+
+export type ReviewResult = z.infer<typeof ReviewResultSchema>;
+
 const ReviewFilesShape = {
   additions: z
     .array(z.strictObject({ path: ReviewPathSchema, contents: ReviewContentsSchema }))
@@ -213,6 +239,22 @@ export const ReviewSnapshotSchema = z
   });
 
 export type ReviewSnapshot = z.infer<typeof ReviewSnapshotSchema>;
+
+/**
+ * A review the agent requested and whose outcome it has not yet received. PrairieLearn owns the
+ * decision and outcome; the agent service owns what was asked and delivery to the agent.
+ */
+export const ReviewSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    id: z.uuid(),
+    // An agent service deployed before reviews had kinds sends only file reviews.
+    kind: z.literal('changes').default('changes'),
+    snapshot: ReviewSnapshotSchema,
+  }),
+  z.strictObject({ id: z.uuid(), kind: z.literal('data_access') }),
+]);
+
+export type Review = z.infer<typeof ReviewSchema>;
 
 /** Text clipped to a size limit; `omitted` counts the characters not kept. */
 const ClipSchema = z.object({ text: z.string(), omitted: z.number().int().nonnegative() });
@@ -374,10 +416,14 @@ export const SteerPartSchema = z.object({
 export type SteerPart = z.infer<typeof SteerPartSchema>;
 
 /**
- * A `data-review` part, which shows a review in chat history by ID. The card loads the review's
- * state, including whether PrairieLearn approved it automatically, from PrairieLearn.
+ * A `data-review` part, which shows a review in chat history by ID and kind. The card loads the
+ * review's state, including whether PrairieLearn approved it automatically, from PrairieLearn.
  */
-export const ReviewPartSchema = z.object({ reviewId: z.string() });
+export const ReviewPartSchema = z.object({
+  reviewId: z.string(),
+  // Parts saved before reviews had kinds are all file reviews.
+  kind: ReviewKindSchema.default('changes'),
+});
 
 export type ReviewPart = z.infer<typeof ReviewPartSchema>;
 
@@ -474,55 +520,6 @@ export function courseDataQuerySchema<Column extends z.ZodType<string>>(column: 
 export const CourseDataQuerySchema = courseDataQuerySchema(z.string());
 
 export type CourseDataQuery = z.infer<typeof CourseDataQuerySchema>;
-
-/** Dataset names a data access request lists. */
-export const DataAccessDatasetsSchema = z.array(z.string().min(1).max(100)).min(1).max(50);
-
-/**
- * A review the agent requested and whose outcome it has not yet received. PrairieLearn owns the
- * decision and outcome; the agent service owns what was asked and delivery to the agent.
- */
-export const ReviewSchema = z.discriminatedUnion('kind', [
-  z.strictObject({
-    id: z.uuid(),
-    kind: z.literal('changes'),
-    snapshot: ReviewSnapshotSchema,
-  }),
-  z.strictObject({
-    id: z.uuid(),
-    kind: z.literal('data_access'),
-    datasets: DataAccessDatasetsSchema,
-  }),
-]);
-
-export type Review = z.infer<typeof ReviewSchema>;
-
-/**
- * The instructor's decision on a request for access to course datasets. An approval lets the agent
- * read them for the rest of one turn; the rows never pass through it.
- */
-export const DataAccessResultSchema = z
-  .strictObject({
-    kind: z.literal('data_access'),
-    datasets: DataAccessDatasetsSchema,
-    decision: z.enum(['approved', 'denied']),
-    /** As for a file review: the instructor denied by sending a chat message. */
-    viaMessage: z.literal(true).optional(),
-  })
-  .refine((result) => result.decision === 'denied' || !result.viaMessage);
-
-export type DataAccessResult = z.infer<typeof DataAccessResultSchema>;
-
-/** What the agent is told about a decided review. */
-export const ReviewResultSchema = z.discriminatedUnion('kind', [
-  RequestChangesResultSchema,
-  DataAccessResultSchema,
-]);
-
-export type ReviewResult = z.infer<typeof ReviewResultSchema>;
-
-/** The body of the agent service's request that PrairieLearn auto-approve a review. */
-export const AutoApproveRequestSchema = z.strictObject({ kind: ReviewKindSchema });
 
 /**
  * A page the agent opens for the instructor: a key from the conversation's page catalog and the

@@ -3,7 +3,11 @@ import clsx from 'clsx';
 import { type ReactNode, Suspense, lazy, useState } from 'react';
 import { Alert, Button, Modal, Spinner } from 'react-bootstrap';
 
-import type { RequestChangesResult } from '@prairielearn/course-agent-types';
+import type {
+  DataAccessResult,
+  RequestChangesResult,
+  ReviewKind,
+} from '@prairielearn/course-agent-types';
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert } from '@prairielearn/trpc/react';
 
@@ -32,11 +36,14 @@ function ReviewDiffLoadError() {
 export function RequestChangesCard({
   conversationId,
   reviewId,
+  kind,
   autoApproving,
   onAlwaysApprove,
 }: {
   conversationId: string;
   reviewId: string;
+  /** From the chat part, so the right card shows while the review loads. */
+  kind?: ReviewKind;
   /** PrairieLearn is deciding this review under auto-approve. */
   autoApproving: boolean;
   /** The instructor approved this review and turned on auto-approve for the conversation. */
@@ -46,6 +53,8 @@ export function RequestChangesCard({
   const queryClient = useQueryClient();
   const [showChanges, setShowChanges] = useState(false);
   const [confirmingAlways, setConfirmingAlways] = useState(false);
+  // A result that arrives while the card is open eases in; one loaded with history is just shown.
+  const [sawUndecided, setSawUndecided] = useState(false);
   const reviewInput = { conversationId, reviewId };
   const review = useQuery({
     ...trpc.courseAgent.getReview.queryOptions(reviewInput),
@@ -67,7 +76,6 @@ export function RequestChangesCard({
   const failure =
     getAppError<CourseAgentError['GetReview']>(review.error) ??
     getAppError<CourseAgentError['PostReviewDecision']>(decision.error);
-  const pending = data?.status === 'pending' ? data : null;
   const decide = (value: 'approved' | 'denied') =>
     decision.mutate({ conversationId, reviewId, decision: value });
   const approveAlways = () =>
@@ -75,25 +83,60 @@ export function RequestChangesCard({
       { conversationId, reviewId, decision: 'approved' },
       { onSuccess: onAlwaysApprove },
     );
+  const autoApproveModal = (
+    <AutoApproveModal
+      show={confirmingAlways}
+      onHide={() => setConfirmingAlways(false)}
+      onConfirm={() => {
+        setConfirmingAlways(false);
+        approveAlways();
+      }}
+    />
+  );
+  const failureAlert = failure && (
+    <AppErrorAlert
+      className="mt-2"
+      error={failure}
+      render={{ UNKNOWN: ({ message }) => message }}
+    />
+  );
+  // An unavailable review no longer says its kind, so the chat part's kind decides.
+  if ((data && 'kind' in data ? data.kind : kind) === 'data_access') {
+    return (
+      <>
+        <DataAccessReview
+          decided={data?.status === 'decided' && data.kind === 'data_access' ? data : null}
+          pending={data?.status === 'pending'}
+          unavailable={data?.status === 'unavailable'}
+          autoApproving={autoApproving}
+          disabled={decision.isPending}
+          onDecision={decide}
+          onApproveAlways={() => setConfirmingAlways(true)}
+        />
+        {autoApproveModal}
+        {failureAlert}
+      </>
+    );
+  }
+  const pending = data?.status === 'pending' && data.kind === 'changes' ? data : null;
+  const decided = data?.status === 'decided' && data.kind === 'changes' ? data : null;
   const actionsDisabled = !pending || decision.isPending;
   const canApprove = !!pending?.diff.files;
   const approving = decision.isPending && decision.variables.decision === 'approved';
   // Approved changes are being saved, which shows in place of the choices.
-  const saving = (data?.status === 'decided' && !data.result) || approving;
-  // A result that arrives while the card is open eases in; one loaded with history is just shown.
-  const [sawUndecided, setSawUndecided] = useState(false);
+  const saving = (decided && !decided.result) || approving;
   if ((pending || saving) && !sawUndecided) setSawUndecided(true);
   return (
     <div className="border rounded p-2">
-      {data?.status === 'decided' && data.autoApproved && (
+      {decided?.autoApproved && (
         <p className="small text-muted mb-1">
           <i className="bi bi-shield-check me-1" aria-hidden="true" />
           Auto-approved
         </p>
       )}
-      {data?.status === 'decided' && data.result ? (
-        <ReviewResult result={data.result} entering={sawUndecided} />
-      ) : data?.status === 'decided' && data.autoApproved ? (
+      {decided?.result ? (
+        <ReviewResult result={decided.result} entering={sawUndecided} />
+      ) : decided?.autoApproved ? (
         <SavingStatus />
       ) : autoApproving ? (
         <p className="small text-muted mb-0" role="status">
@@ -148,20 +191,77 @@ export function RequestChangesCard({
           setConfirmingAlways(true);
         }}
       />
-      <AutoApproveModal
-        show={confirmingAlways}
-        onHide={() => setConfirmingAlways(false)}
-        onConfirm={() => {
-          setConfirmingAlways(false);
-          approveAlways();
-        }}
-      />
-      {failure && (
-        <AppErrorAlert
-          className="mt-2"
-          error={failure}
-          render={{ UNKNOWN: ({ message }) => message }}
-        />
+      {autoApproveModal}
+      {failureAlert}
+    </div>
+  );
+}
+
+/**
+ * A request for access to student data: a card asking the instructor, then one line saying what
+ * was decided.
+ */
+function DataAccessReview({
+  decided,
+  pending,
+  unavailable,
+  autoApproving,
+  disabled,
+  onDecision,
+  onApproveAlways,
+}: {
+  decided: { autoApproved: boolean; result: DataAccessResult } | null;
+  pending: boolean;
+  unavailable: boolean;
+  autoApproving: boolean;
+  disabled: boolean;
+  onDecision: (decision: 'approved' | 'denied') => void;
+  onApproveAlways: () => void;
+}) {
+  if (decided) {
+    if (decided.autoApproved) {
+      return (
+        <p className="small text-muted mb-0">
+          <i className="bi bi-shield-check me-1" aria-hidden="true" />
+          Auto-approved access to student data
+        </p>
+      );
+    }
+    const approved = decided.result.decision === 'approved';
+    return (
+      <div className="d-flex align-items-center gap-2 small text-muted">
+        <i className="bi bi-table" aria-hidden="true" />
+        <span>Access to student data</span>
+        <span className="ms-auto" role="status">
+          <i className={clsx('bi me-1', approved ? 'bi-check-lg' : 'bi-x-lg')} aria-hidden="true" />
+          {approved ? 'Approved' : 'Denied'}
+        </span>
+      </div>
+    );
+  }
+  if (unavailable) {
+    return <p className="small text-muted mb-0">This request is no longer available.</p>;
+  }
+  return (
+    <div className="border rounded p-2">
+      {autoApproving ? (
+        <p className="small text-muted mb-0" role="status">
+          <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
+          Auto-approving…
+        </p>
+      ) : (
+        <div className="d-flex flex-wrap align-items-center gap-2">
+          <div className="d-flex align-items-center gap-2">
+            <i className="bi bi-table text-body-secondary" aria-hidden="true" />
+            <span>The agent would like to access student data</span>
+          </div>
+          <DecisionButtons
+            disabled={disabled || !pending}
+            canApprove
+            onDecision={onDecision}
+            onApproveAlways={onApproveAlways}
+          />
+        </div>
       )}
     </div>
   );
@@ -218,32 +318,49 @@ function ReviewActions({
           <SavingStatus />
         </div>
       ) : (
-        <div className="d-flex align-items-center gap-2 flex-shrink-0 ms-auto">
-          <Button
-            size="sm"
-            disabled={disabled || !canApprove}
-            onClick={() => onDecision('approved')}
-          >
-            Approve
-          </Button>
-          <Button
-            variant="outline-primary"
-            size="sm"
-            disabled={disabled || !canApprove}
-            onClick={onApproveAlways}
-          >
-            Auto-approve
-          </Button>
-          <Button
-            variant="outline-secondary"
-            size="sm"
-            disabled={disabled}
-            onClick={() => onDecision('denied')}
-          >
-            Deny
-          </Button>
-        </div>
+        <DecisionButtons
+          disabled={disabled}
+          canApprove={canApprove}
+          onDecision={onDecision}
+          onApproveAlways={onApproveAlways}
+        />
       )}
+    </div>
+  );
+}
+
+function DecisionButtons({
+  disabled,
+  canApprove,
+  onDecision,
+  onApproveAlways,
+}: {
+  disabled: boolean;
+  canApprove: boolean;
+  onDecision: (decision: 'approved' | 'denied') => void;
+  onApproveAlways: () => void;
+}) {
+  return (
+    <div className="d-flex align-items-center gap-2 flex-shrink-0 ms-auto">
+      <Button size="sm" disabled={disabled || !canApprove} onClick={() => onDecision('approved')}>
+        Approve
+      </Button>
+      <Button
+        variant="outline-primary"
+        size="sm"
+        disabled={disabled || !canApprove}
+        onClick={onApproveAlways}
+      >
+        Auto-approve
+      </Button>
+      <Button
+        variant="outline-secondary"
+        size="sm"
+        disabled={disabled}
+        onClick={() => onDecision('denied')}
+      >
+        Deny
+      </Button>
     </div>
   );
 }

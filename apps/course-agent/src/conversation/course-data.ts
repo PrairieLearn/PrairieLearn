@@ -26,6 +26,8 @@ const SchemaResponse = z.object({
     z.string(),
     z.object({
       description: z.string(),
+      // Absent from a PrairieLearn deployed before student data needed approval.
+      student_data: z.boolean().optional(),
       schema: z.object({ properties: z.record(z.string(), ColumnSchema) }),
     }),
   ),
@@ -54,7 +56,7 @@ function describeSchema(schema: z.infer<typeof SchemaResponse>) {
     `Course datasets (API version ${schema.version}). IDs are strings; timestamps are ISO 8601 in UTC, so convert them to the course instance's display_timezone before grouping by day. Results carry course_instance_short_name, assessment_tid, and qid, the directory names in the course files, so filter by those rather than looking up IDs. Select the columns you need; any column can be filtered (eq, lt, lte, gt, gte, or in with a list of up to ${COURSE_DATA_MAX_IN_VALUES} values) or sorted on.`,
     ...Object.entries(schema.datasets).flatMap(([name, dataset]) => [
       '',
-      `${name}: ${dataset.description}`,
+      `${name}${dataset.student_data ? ' (student data)' : ''}: ${dataset.description}`,
       ...Object.entries(dataset.schema.properties).map(([column, property]) =>
         describeColumn(column, property),
       ),
@@ -134,8 +136,8 @@ export async function listCourseDatasets(context: PrairieLearnContext): Promise<
 
 /**
  * Serves `get_course_data` from `POST /pl/course/:course_id/course_agent/data/:dataset`: streams
- * the rows into a file in the sandbox and describes the file. `reviewId` names the approved access
- * request the turn holds for the dataset; PrairieLearn refuses a read without one.
+ * the rows into a file in the sandbox and describes the file. `reviewId` names the turn's approved
+ * request for access to student data; PrairieLearn refuses to read student data without one.
  */
 export async function getCourseData({
   sandbox,
@@ -145,7 +147,7 @@ export async function getCourseData({
 }: PrairieLearnContext & {
   sandbox: DurableObjectStub<CourseSandbox>;
   request: CourseDataRequest;
-  reviewId?: string;
+  reviewId: string | null;
 }): Promise<ToolReply> {
   if (!context.courseId) return UNAVAILABLE;
   const { dataset, ...query } = request;

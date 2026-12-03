@@ -5,7 +5,6 @@ import { z } from 'zod';
 import {
   COURSE_DIR,
   CourseDataQuerySchema,
-  DataAccessDatasetsSchema,
   type InputRequestPart,
   type NavigationPart,
   type NavigationTarget,
@@ -98,16 +97,12 @@ const CourseDataArguments = CourseDataQuerySchema.extend({
   dataset: z.string().describe('Dataset to download, from list_course_datasets.'),
 });
 export type CourseDataRequest = z.infer<typeof CourseDataArguments>;
-const RequestDataAccessArguments = z.strictObject({
-  datasets: DataAccessDatasetsSchema.describe(
-    'Every dataset the request needs, from list_course_datasets.',
-  ),
-});
+const RequestDataAccessArguments = z.strictObject({});
 
 /** Serves the course data tools; replies go to the model. */
 export interface CourseDataTools {
   listCourseDatasets(): Promise<ToolReply>;
-  requestDataAccess(datasets: string[]): Promise<ToolReply>;
+  requestDataAccess(): Promise<ToolReply>;
   getCourseData(request: CourseDataRequest): Promise<ToolReply>;
 }
 /**
@@ -345,9 +340,7 @@ export class CodexAppServerClient {
       case requestDataAccessTool.name: {
         const request = RequestDataAccessArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
-        return await replyWithError(() =>
-          this.courseData.requestDataAccess([...new Set(request.data.datasets)]),
-        );
+        return await replyWithError(() => this.courseData.requestDataAccess());
       }
       case courseDataTool.name: {
         const request = CourseDataArguments.safeParse(call.data.arguments);
@@ -709,7 +702,7 @@ const listCourseDatasetsTool = {
   type: 'function',
   name: 'list_course_datasets',
   description:
-    "List the datasets of this course's PrairieLearn data that get_course_data can download, with each column's type and meaning. Listing them needs no access.",
+    "List the datasets of this course's PrairieLearn data that get_course_data can download, with each column's type and meaning, and which hold student data. Listing them needs no access.",
   inputSchema: toolInputSchema(ListCourseDatasetsArguments),
 } satisfies DynamicToolSpec;
 
@@ -717,7 +710,7 @@ const courseDataTool = {
   type: 'function',
   name: 'get_course_data',
   description:
-    "Download the selected columns of one dataset of this course's PrairieLearn data as a JSONL file in the sandbox, optionally filtered, sorted, and limited. To narrow results to a course instance, assessment, or question, filter by course_instance_short_name, assessment_tid, or qid, the directory names in the course files; there is no need to look up IDs first. The reply gives the file's path and row count, and says if the file does not hold every matching row. A dataset can be read only after request_data_access approves it in the current turn.",
+    "Download the selected columns of one dataset of this course's PrairieLearn data as a JSONL file in the sandbox, optionally filtered, sorted, and limited. To narrow results to a course instance, assessment, or question, filter by course_instance_short_name, assessment_tid, or qid, the directory names in the course files; there is no need to look up IDs first. The reply gives the file's path and row count, and says if the file does not hold every matching row. Student data can be read only after request_data_access approves it in the current turn.",
   inputSchema: toolInputSchema(CourseDataArguments),
 } satisfies DynamicToolSpec;
 
@@ -725,7 +718,7 @@ const requestDataAccessTool = {
   type: 'function',
   name: 'request_data_access',
   description:
-    'Ask for access to course datasets before reading them with get_course_data. Call it once with every dataset the request needs, after saying in your message what you will do with the data. The instructor may have to approve it: the reply says whether access was approved for the rest of this turn or whether they were asked, in which case end your turn and their decision arrives in a later message.',
+    "Ask for access to student data, such as students' attempts, scores, and submissions, before reading it with get_course_data. Course content, such as assessments and questions, needs no access. Say in your message what you will do with the data first. The instructor may have to approve: the reply says whether access was approved for the rest of this turn or whether they were asked, in which case end your turn and their decision arrives in a later message.",
   inputSchema: toolInputSchema(RequestDataAccessArguments),
 } satisfies DynamicToolSpec;
 

@@ -4,7 +4,7 @@ import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
 import { insertCourseAgentConversation } from '../ee/models/course-agent-conversation.js';
 import { insertCourseAgentReview } from '../ee/models/course-agent-review.js';
-import { COURSE_DATA_DATASETS } from '../ee/routers/courseAgentData/datasets.js';
+import { COURSE_DATA_DATASETS, isStudentData } from '../ee/routers/courseAgentData/datasets.js';
 import { isCourseInstanceRole } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
 import { selectOptionalCourseInstanceByShortName } from '../models/course-instances.js';
@@ -72,10 +72,9 @@ function insertConversation(user_id: string) {
   });
 }
 
-/** Records a decided data access request and returns its ID. */
+/** Records a decided request for access to student data and returns its ID. */
 async function insertDataAccess(
   course_agent_conversation_id: string,
-  datasets: string[],
   decision: 'approved' | 'denied' = 'approved',
 ) {
   const agent_review_id = crypto.randomUUID();
@@ -85,7 +84,7 @@ async function insertDataAccess(
     kind: 'data_access',
     decision,
     job_sequence_id: null,
-    result: { kind: 'data_access', datasets, decision },
+    result: { kind: 'data_access', decision },
   });
   return agent_review_id;
 }
@@ -100,13 +99,13 @@ function serviceHeaders(agentConversationId: string, reviewId?: string) {
 
 /**
  * Headers for the course agent service acting in a new conversation of this user, holding an
- * approved request for access to every dataset.
+ * approved request for access to student data.
  */
 async function conversationHeaders(user_id: string) {
   const conversation = await insertConversation(user_id);
   return serviceHeaders(
     conversation.agent_conversation_id,
-    await insertDataAccess(conversation.id, Object.keys(COURSE_DATA_DATASETS)),
+    await insertDataAccess(conversation.id),
   );
 }
 
@@ -328,32 +327,37 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     });
   });
 
-  test('serves rows only for an approved access request of this conversation that lists the dataset', async function () {
-    const user = await insertCoursePermissionsByUserUid({
-      course_id: '1',
-      uid: 'asks-first@example.com',
-      course_role: 'Owner',
-      authn_user_id: '1',
-    });
+  test('reads course content without approval, and student data only with a recent approval of this conversation', async function () {
+    const user = await insertStaff('asks-first@example.com', 'Owner', [sp15Id]);
     const conversation = await insertConversation(user.id);
     const other = await insertConversation(user.id);
     const headers = (reviewId?: string) =>
       serviceHeaders(conversation.agent_conversation_id, reviewId);
-    const url = `${dataUrl}/submissions`;
     const request = { select: ['id'] };
+    const status = async (name: string, reviewId?: string) =>
+      (await post(`${dataUrl}/${name}`, headers(reviewId), request)).status;
 
-    const unapproved = await post(url, headers(), request);
+    for (const [name, dataset] of Object.entries(COURSE_DATA_DATASETS)) {
+      if (!isStudentData(dataset)) assert.equal(await status(name), 200, name);
+    }
+    const unapproved = await post(`${dataUrl}/submissions`, headers(), request);
     assert.equal(unapproved.status, 403);
     assert.include((await unapproved.json()).message, 'request_data_access');
-    const denied = await insertDataAccess(conversation.id, ['submissions'], 'denied');
-    assert.equal((await post(url, headers(denied), request)).status, 403);
-    const elsewhere = await insertDataAccess(other.id, ['submissions']);
-    assert.equal((await post(url, headers(elsewhere), request)).status, 403);
+    assert.equal(
+      await status('submissions', await insertDataAccess(conversation.id, 'denied')),
+      403,
+    );
+    assert.equal(await status('submissions', await insertDataAccess(other.id)), 403);
 
-    const approved = await insertDataAccess(conversation.id, ['submissions', 'assessments']);
-    await getRows(url, headers(approved), request);
-    await getRows(`${dataUrl}/assessments`, headers(approved), request);
-    assert.equal((await post(`${dataUrl}/variants`, headers(approved), request)).status, 403);
+    const approved = await insertDataAccess(conversation.id);
+    for (const name of STUDENT_DATA_DATASETS) {
+      assert.equal(await status(name, approved), 200, name);
+    }
+    await execute(sql.backdate_review, { agent_review_id: approved });
+    const expired = await post(`${dataUrl}/submissions`, headers(approved), request);
+    assert.equal(expired.status, 403);
+    assert.include((await expired.json()).message, 'expired');
+  });
 
   test('student data comes only from course instances where the user can see it', async function () {
     const publicOnly = await staffHeaders('public-only@example.com', 'Owner', [publicId]);

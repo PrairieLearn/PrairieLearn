@@ -14,7 +14,7 @@ function runner({
       success: false,
       text: 'Not used in this test',
     }),
-    requestDataAccess: async (_datasets: string[]): Promise<ToolReply> => ({
+    requestDataAccess: async (): Promise<ToolReply> => ({
       success: false,
       text: 'Not used in this test',
     }),
@@ -476,10 +476,7 @@ describe('course agent turns', () => {
   it('offers the course data tools to new threads and returns their replies to the model', async () => {
     const courseData = {
       listCourseDatasets: vi.fn(async () => ({ success: true, text: 'Course datasets' })),
-      requestDataAccess: vi.fn(async (datasets: string[]) => ({
-        success: true,
-        text: `Asked for ${datasets.join(', ')}`,
-      })),
+      requestDataAccess: vi.fn(async () => ({ success: true, text: 'Asked for access' })),
       getCourseData: vi.fn(async ({ dataset }: CourseDataRequest) => {
         if (dataset === 'missing') throw new Error('404: Unknown dataset "missing"');
         return { success: true, text: `Wrote rows for ${dataset}` };
@@ -518,14 +515,11 @@ describe('course agent turns', () => {
     });
     call(12, 'get_course_data', { dataset: 'missing', select: ['id'] });
     call(13, 'get_course_data', { filters: [] });
-    call(14, 'request_data_access', { datasets: ['submissions', 'variants', 'submissions'] });
-    call(15, 'request_data_access', { datasets: [] });
+    call(14, 'request_data_access', {});
+    call(15, 'request_data_access', { datasets: ['submissions'] });
     const replies = () => commands.filter((command) => 'result' in command);
     await vi.waitFor(() => expect(replies()).toHaveLength(6));
-    expect(courseData.requestDataAccess).toHaveBeenCalledExactlyOnceWith([
-      'submissions',
-      'variants',
-    ]);
+    expect(courseData.requestDataAccess).toHaveBeenCalledExactlyOnceWith();
     expect(courseData.listCourseDatasets).toHaveBeenCalledOnce();
     expect(courseData.getCourseData).toHaveBeenCalledWith({
       dataset: 'submissions',

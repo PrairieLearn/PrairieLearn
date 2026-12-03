@@ -1186,16 +1186,17 @@ function Message({
   // before the marker of the turn that continues this message (a review result's delivery), or at
   // the end of the message.
   type Card =
-    | ({ kind: 'review' } & ReviewPart)
+    | { kind: 'review'; review: ReviewPart }
     | { kind: 'input'; key: string; request: InputRequestPart; answered?: boolean };
   const renderCard = (card: Card) =>
     card.kind === 'review' ? (
       // One key per review, so the card keeps its state when the marker arrives.
       <RequestChangesCard
-        key={`review-${card.reviewId}`}
+        key={`review-${card.review.reviewId}`}
         conversationId={conversationId}
-        reviewId={card.reviewId}
-        autoApproving={autoApprovingReviewId === card.reviewId}
+        reviewId={card.review.reviewId}
+        kind={card.review.kind}
+        autoApproving={autoApprovingReviewId === card.review.reviewId}
         onAlwaysApprove={onAlwaysApprove}
       />
     ) : (
@@ -1261,8 +1262,15 @@ function Message({
       endSteps();
       rendered.push(<ReloadCard key={key} />);
     } else if (part.type === 'data-review') {
-      const { reviewId } = ReviewPartSchema.parse(part.data);
-      if (reviewId !== hiddenReviewId) cards.push({ kind: 'review', reviewId });
+      const review = ReviewPartSchema.parse(part.data);
+      if (review.reviewId === hiddenReviewId) continue;
+      if (review.kind === 'data_access') {
+        // The agent goes on to read the data once access is given, so the card stays where it asked.
+        endSteps();
+        rendered.push(renderCard({ kind: 'review', review }));
+      } else {
+        cards.push({ kind: 'review', review });
+      }
     } else if (part.type === 'data-input-request') {
       const request = InputRequestPartSchema.safeParse(part.data).data;
       if (request) cards.push({ kind: 'input', key, request });

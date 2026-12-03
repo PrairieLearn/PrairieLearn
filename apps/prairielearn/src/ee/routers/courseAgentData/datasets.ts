@@ -397,9 +397,15 @@ export const COURSE_DATA_DATASETS = {
 };
 
 type CourseDatasetName = keyof typeof COURSE_DATA_DATASETS;
+type CourseDataset = (typeof COURSE_DATA_DATASETS)[CourseDatasetName];
 
 export function isCourseDataset(name: string): name is CourseDatasetName {
   return Object.hasOwn(COURSE_DATA_DATASETS, name);
+}
+
+/** Student data needs the instructor's approval in each turn; course content does not. */
+export function isStudentData(dataset: Pick<CourseDataset, 'requiredRole'>) {
+  return dataset.requiredRole.includes('Student Data Viewer');
 }
 
 const COURSE_DATA_VERSION = 1;
@@ -424,7 +430,11 @@ export function courseDataSchema() {
     datasets: Object.fromEntries(
       Object.entries(COURSE_DATA_DATASETS).map(([name, dataset]) => [
         name,
-        { description: dataset.description, schema: toJsonSchema(dataset.schema) },
+        {
+          description: dataset.description,
+          student_data: isStudentData(dataset),
+          schema: toJsonSchema(dataset.schema),
+        },
       ]),
     ),
   };

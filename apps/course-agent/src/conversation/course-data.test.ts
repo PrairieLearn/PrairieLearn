@@ -85,6 +85,7 @@ describe('course data tools', () => {
     const reply = await getCourseData({
       ...context,
       sandbox: sandbox.stub,
+      reviewId: null,
       request: {
         dataset: 'submissions',
         filters: [
@@ -140,6 +141,7 @@ describe('course data tools', () => {
     const reply = await getCourseData({
       ...context,
       sandbox: sandbox.stub,
+      reviewId: null,
       request: { dataset: 'submissions', select: ['id', 'feedback'] },
     });
 
