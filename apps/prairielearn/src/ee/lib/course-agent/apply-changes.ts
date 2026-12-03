@@ -144,7 +144,11 @@ export async function getReview(
       };
     }
     if (decided.kind === 'action') {
-      return { ...common, kind: 'action' as const, result: ActionResultSchema.parse(decided.result) };
+      return {
+        ...common,
+        kind: 'action' as const,
+        result: ActionResultSchema.parse(decided.result),
+      };
     }
     return {
       ...common,
@@ -409,7 +413,7 @@ async function checkActionRequest(conversation: CourseAgentConversation, reviewI
       await selectUserById(conversation.user_id),
       conversation.course_id,
     );
-    await selectCourseAction(review.action).check(ctx, review.input);
+    selectCourseAction(review.action).check(ctx, review.input);
   } catch (error) {
     if (error instanceof CourseActionError) throw new HttpStatusError(400, error.message);
     throw error;

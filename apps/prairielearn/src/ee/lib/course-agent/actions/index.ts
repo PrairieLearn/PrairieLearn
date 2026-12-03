@@ -3,20 +3,14 @@ import type { CourseActionCatalog } from '@prairielearn/course-agent-types';
 import { toJsonSchema } from '../json-schema.js';
 
 import { type CourseAction, CourseActionError } from './action.js';
-import { attemptActions } from './attempts.js';
 import { issueActions } from './issues.js';
-import { studentActions } from './students.js';
 
 /**
  * The actions the course agent can ask for: the single source of truth for what it can change
  * outside course files. Only an instructor's decision on a request runs one. Within v1, only add
  * actions and optional inputs; a removal, rename, or change in meaning needs a new version.
  */
-export const COURSE_AGENT_ACTIONS: Record<string, CourseAction> = {
-  ...issueActions,
-  ...studentActions,
-  ...attemptActions,
-};
+export const COURSE_AGENT_ACTIONS: Record<string, CourseAction> = { ...issueActions };
 
 const COURSE_ACTIONS_VERSION = 1;
 

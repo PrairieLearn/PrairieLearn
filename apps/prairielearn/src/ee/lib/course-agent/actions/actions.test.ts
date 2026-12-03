@@ -2,26 +2,17 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import type { Review } from '@prairielearn/course-agent-types';
-import {
-  loadSqlEquiv,
-  queryOptionalScalar,
-  queryRow,
-  queryScalar,
-  queryScalars,
-  runInTransactionAsync,
-} from '@prairielearn/postgres';
+import { loadSqlEquiv, queryRows, queryScalar } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
 import { makeAssessmentInstance } from '../../../../lib/assessment.js';
 import type { CourseAgentConversation, User } from '../../../../lib/db-types.js';
+import { insertReportedIssue } from '../../../../lib/issues.js';
 import { selectAssessmentByTid } from '../../../../models/assessment.js';
-import {
-  insertCourseInstancePermissions,
-  insertCoursePermissionsByUserUid,
-  updateCourseInstancePermissionsRole,
-} from '../../../../models/course-permissions.js';
+import { insertCoursePermissionsByUserUid } from '../../../../models/course-permissions.js';
 import { selectCourseById } from '../../../../models/course.js';
 import { generateAndEnrollUsers } from '../../../../models/enrollment.js';
+import { selectOptionalVariantById } from '../../../../models/variant.js';
 import * as helperCourse from '../../../../tests/helperCourse.js';
 import * as helperDb from '../../../../tests/helperDb.js';
 import { withConfig } from '../../../../tests/utils/config.js';
@@ -33,7 +24,7 @@ import { selectOptionalCourseAgentReview } from '../../../models/course-agent-re
 import { autoApproveReview, getReview, postReviewDecision } from '../apply-changes.js';
 import { deliverCourseAgentReviewResult, getCourseAgentReview } from '../client.js';
 
-import { buildCourseActionContext } from './action.js';
+import { CourseActionError, action } from './action.js';
 
 import { COURSE_AGENT_ACTIONS } from './index.js';
 
@@ -48,42 +39,34 @@ vi.mock('../client.js', () => ({
 
 const sql = loadSqlEquiv(import.meta.url);
 
-const ASSESSMENT = { course_instance_short_name: 'Sp15', assessment_tid: 'hw1-automaticTestSuite' };
-
 let owner: User;
+// A course owner with no access to student data.
 let limited: User;
 let student: User;
 let conversation: CourseAgentConversation;
 let limitedConversation: CourseAgentConversation;
-let questionIds: string[];
+// Its owner has no role in the course.
+let studentConversation: CourseAgentConversation;
+let studentVariantId: string;
 let review: Extract<Review, { kind: 'action' }>;
 
-const points = (instance_question_id: string) =>
-  queryScalar(sql.select_instance_question_points, { instance_question_id }, z.number().nullable());
+const issues = (variant_id: string) =>
+  queryRows(
+    sql.select_issues,
+    { variant_id },
+    z.object({ student_message: z.string(), manually_reported: z.boolean(), user_id: IdSchema }),
+  );
 
 beforeAll(async () => {
   await helperDb.before();
   await helperCourse.syncCourse();
-  owner = await insertCoursePermissionsByUserUid({
-    course_id: '1',
-    uid: 'owner@example.com',
-    course_role: 'Owner',
-    authn_user_id: '1',
-  });
-  await insertCourseInstancePermissions({
-    course_id: '1',
-    course_instance_id: '1',
-    user_id: owner.id,
-    course_instance_role: 'Student Data Editor',
-    authn_user_id: '1',
-  });
-  // A course owner with no access to student data in the course instance.
-  limited = await insertCoursePermissionsByUserUid({
-    course_id: '1',
-    uid: 'limited@example.com',
-    course_role: 'Owner',
-    authn_user_id: '1',
-  });
+  const insertOwner = (uid: string) =>
+    insertCoursePermissionsByUserUid({
+      course_id: '1',
+      uid,
+      course_role: 'Owner',
+      authn_user_id: '1',
+    });
   const insertConversation = (user_id: string) =>
     insertCourseAgentConversation({
       course_id: '1',
@@ -92,13 +75,16 @@ beforeAll(async () => {
       title: 'Test',
       approval_mode: 'approval_required',
     });
+  owner = await insertOwner('owner@example.com');
   conversation = await insertConversation(owner.id);
+  limited = await insertOwner('limited@example.com');
   limitedConversation = await insertConversation(limited.id);
   [student] = await generateAndEnrollUsers({ count: 1, course_instance_id: '1' });
+  studentConversation = await insertConversation(student.id);
   const assessment_instance_id = await makeAssessmentInstance({
     assessment: await selectAssessmentByTid({
       course_instance_id: '1',
-      tid: ASSESSMENT.assessment_tid,
+      tid: 'hw1-automaticTestSuite',
     }),
     user_id: student.id,
     authn_user_id: student.id,
@@ -107,21 +93,31 @@ beforeAll(async () => {
     date: new Date(),
     client_fingerprint_id: null,
   });
-  questionIds = await queryScalars(
-    sql.select_instance_question_ids,
-    { assessment_instance_id },
+  studentVariantId = await queryScalar(
+    sql.insert_student_variant,
+    {
+      user_id: student.id,
+      instance_question_id: await queryScalar(
+        sql.select_instance_question_id,
+        { assessment_instance_id },
+        IdSchema,
+      ),
+    },
     IdSchema,
   );
 });
 afterAll(helperDb.after);
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.resetAllMocks();
   review = {
     id: crypto.randomUUID(),
     kind: 'action',
-    action: 'instance_questions_set_score',
-    input: { ...ASSESSMENT, instance_question_id: questionIds[0], points: 3 },
+    action: 'issues_report',
+    input: {
+      variant_id: await queryScalar(sql.insert_preview_variant, { user_id: owner.id }, IdSchema),
+      description: 'The figure does not load.',
+    },
   };
   vi.mocked(getCourseAgentReview).mockImplementation(async (_, id) =>
     id === review.id ? review : null,
@@ -159,21 +155,28 @@ function requestAutoApproval(of = conversation) {
 }
 
 it('runs an approved action as the instructor, records its outcome, and runs it only once', async () => {
-  review.input.points = 2;
+  const variantId = z.string().parse(review.input.variant_id);
   expect(await getReview(await selectCourseById('1'), conversation, review.id)).toEqual({
     kind: 'action',
     status: 'pending',
-    action: 'instance_questions_set_score',
+    action: 'issues_report',
   });
   await expect(requestAutoApproval()).resolves.toEqual({ approved: false });
+  expect(await issues(variantId)).toEqual([]);
   await expect(decide('approved')).resolves.toEqual({ decision: 'approved' });
-  expect(await points(questionIds[0])).toBe(2);
+  const reported = [
+    { student_message: 'The figure does not load.', manually_reported: true, user_id: owner.id },
+  ];
+  expect(await issues(variantId)).toEqual(reported);
   const result = {
     kind: 'action',
     action: review.action,
     input: review.input,
     decision: 'approved',
-    outcome: { status: 'succeeded', summary: expect.stringContaining('score to 2 of') },
+    outcome: {
+      status: 'succeeded',
+      summary: expect.stringMatching(/^Reported issue #\d+ on addNumbers\.$/),
+    },
   };
   expect(await storedResult()).toEqual({ kind: 'action', result });
   expect(deliverCourseAgentReviewResult).toHaveBeenCalledExactlyOnceWith(
@@ -182,10 +185,9 @@ it('runs an approved action as the instructor, records its outcome, and runs it 
     result,
   );
 
-  review.input.points = 1;
   await expect(decide('approved')).resolves.toEqual({ decision: 'approved' });
   await expect(decide('denied')).rejects.toThrow('already has a different decision');
-  expect(await points(questionIds[0])).toBe(2);
+  expect(await issues(variantId)).toEqual(reported);
 });
 
 it('runs an auto-approved action as the owner before answering', async () => {
@@ -201,7 +203,7 @@ it('runs an auto-approved action as the owner before answering', async () => {
       approval_mode: 'approval_required',
     });
   }
-  expect(await points(questionIds[0])).toBe(3);
+  expect(await issues(z.string().parse(review.input.variant_id))).toHaveLength(1);
   expect(vi.mocked(deliverCourseAgentReviewResult).mock.calls[0][2]).toMatchObject({
     decision: 'approved',
     outcome: { status: 'succeeded' },
@@ -214,87 +216,62 @@ it('runs an auto-approved action as the owner before answering', async () => {
   });
 });
 
-it('refuses an action the instructor lacks the role for, when asked and when it runs', async () => {
-  review.input.points = 4;
-  await expect(requestAutoApproval(limitedConversation)).rejects.toMatchObject({
+it('refuses a request when asked if its input does not parse or its owner lacks the role', async () => {
+  await expect(requestAutoApproval(studentConversation)).rejects.toMatchObject({
     status: 400,
-    message: expect.stringContaining('Student Data Editor access in the course instance "Sp15"'),
+    message: expect.stringContaining('access'),
   });
-  expect(await storedResult(limitedConversation)).toBeNull();
+  expect(await storedResult(studentConversation)).toBeNull();
 
-  // The role was there when the agent asked, but was removed before the instructor approved.
-  await expect(requestAutoApproval()).resolves.toEqual({ approved: false });
-  const setRole = (course_instance_role: 'None' | 'Student Data Editor') =>
-    updateCourseInstancePermissionsRole({
-      course_id: '1',
-      course_instance_id: '1',
-      user_id: owner.id,
-      course_instance_role,
-      authn_user_id: '1',
-    });
-  await setRole('None');
+  review.input = { variant_id: review.input.variant_id };
+  await expect(requestAutoApproval()).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining('description'),
+  });
+  expect(await storedResult()).toBeNull();
+});
+
+it('records a run the instructor may not carry out as failed, and changes nothing', async () => {
+  // Whose version it is, and so which role it needs, is only known once the run looks it up.
+  review.input.variant_id = studentVariantId;
+  await expect(requestAutoApproval(limitedConversation)).resolves.toEqual({ approved: false });
+  await expect(decide('approved', limited, limitedConversation)).resolves.toEqual({
+    decision: 'approved',
+  });
+  expect(await storedResult(limitedConversation)).toMatchObject({
+    result: {
+      outcome: { status: 'failed', message: expect.stringContaining('Student Data Viewer') },
+    },
+  });
+  expect(await issues(studentVariantId)).toEqual([]);
+});
+
+it('undoes what a run wrote before it failed', async () => {
+  const variantId = z.string().parse(review.input.variant_id);
+  COURSE_AGENT_ACTIONS.fails_after_writing = action({
+    description: 'Reports an issue, then fails.',
+    requiredRole: ['Previewer'],
+    input: z.strictObject({}),
+    run: async ({ ctx }) => {
+      await insertReportedIssue({
+        variant: (await selectOptionalVariantById(variantId))!,
+        description: 'Written before the failure.',
+        reportedBy: 'instructor',
+        courseData: {},
+        userId: ctx.user.id,
+        authnUserId: ctx.user.id,
+      });
+      throw new CourseActionError('It failed after writing.');
+    },
+  });
+  review = { ...review, action: 'fails_after_writing', input: {} };
   try {
     await expect(decide('approved')).resolves.toEqual({ decision: 'approved' });
   } finally {
-    await setRole('Student Data Editor');
+    delete COURSE_AGENT_ACTIONS.fails_after_writing;
   }
   expect(await storedResult()).toMatchObject({
-    result: {
-      outcome: { status: 'failed', message: expect.stringContaining('Student Data Editor') },
-    },
+    result: { outcome: { status: 'failed', message: 'It failed after writing.' } },
   });
-  expect(await points(questionIds[0])).toBe(3);
-});
-
-it('records a run that fails partway as failed, and changes nothing', async () => {
-  // The score is written before the missing submission for the feedback is found.
-  review.input = { ...review.input, points: 5, feedback: 'Good work.' };
-  await expect(decide('approved')).resolves.toEqual({ decision: 'approved' });
-  expect(await storedResult()).toMatchObject({
-    result: { outcome: { status: 'failed', message: expect.stringContaining('no submission') } },
-  });
-  expect(await points(questionIds[0])).toBe(3);
-});
-
-async function runAction(name: string, input: Record<string, unknown>) {
-  const ctx = await buildCourseActionContext(owner, '1');
-  return await runInTransactionAsync(() => COURSE_AGENT_ACTIONS[name].run(ctx, input));
-}
-
-it('reports an issue on a question version, as the "Report an issue" button does', async () => {
-  const variant_id = await queryScalar(sql.insert_preview_variant, { user_id: owner.id }, IdSchema);
-  const { summary } = await runAction('issues_report', {
-    variant_id,
-    description: 'The figure does not load.',
-  });
-  const issue_id = /^Reported issue #(\d+) on addNumbers\.$/.exec(summary)![1];
-  expect(
-    await queryRow(
-      sql.select_issue,
-      { issue_id },
-      z.object({
-        variant_id: IdSchema,
-        student_message: z.string(),
-        manually_reported: z.boolean(),
-        user_id: IdSchema,
-      }),
-    ),
-  ).toEqual({
-    variant_id,
-    student_message: 'The figure does not load.',
-    manually_reported: true,
-    user_id: owner.id,
-  });
-});
-
-it("invites students, as the Students page's invite does", async () => {
-  const newcomer = 'newcomer@example.com';
-  const { summary } = await runAction('students_invite', {
-    course_instance_short_name: 'Sp15',
-    uids: [newcomer, student.uid, newcomer],
-  });
-  expect(summary).toBe('Invited 1 student, and skipped 1 already enrolled.');
-  expect(
-    await queryOptionalScalar(sql.select_enrollment_status, { uid: newcomer }, z.string()),
-  ).toBe('invited');
+  expect(await issues(variantId)).toEqual([]);
 });

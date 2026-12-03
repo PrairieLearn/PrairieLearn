@@ -24,7 +24,7 @@ const InputSchema = z.looseObject({
   required: z.array(z.string()).default([]),
 });
 
-/** One line per input, such as `uids (list of 1 to 1000 string, required): UIDs of the students.` */
+/** One line per input, such as `description (string, required): What is wrong.` */
 function describeInput(
   name: string,
   property: z.infer<typeof JsonSchemaProperty>,

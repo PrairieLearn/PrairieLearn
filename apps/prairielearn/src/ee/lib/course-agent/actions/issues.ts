@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { HttpStatusError } from '@prairielearn/error';
+import { AugmentedError } from '@prairielearn/error';
 import { IdSchema } from '@prairielearn/zod';
 
 import { idsEqual } from '../../../../lib/id.js';
@@ -42,7 +42,7 @@ async function selectReportableVariant(ctx: CourseActionContext, variantId: stri
       is_administrator: ctx.authz_data.is_administrator,
     });
   } catch (error) {
-    if (error instanceof HttpStatusError && error.status === 403) {
+    if (error instanceof AugmentedError && error.status === 403) {
       throw new CourseActionError(
         "The instructor needs Student Data Viewer access in this version's course instance to report an issue on it. Tell them, and do not retry.",
       );

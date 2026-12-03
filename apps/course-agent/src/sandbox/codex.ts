@@ -738,7 +738,7 @@ const listCourseActionsTool = {
   type: 'function',
   name: 'list_course_actions',
   description:
-    'List the actions request_course_action can ask for, which change things in PrairieLearn that course files do not hold, such as inviting students or changing a score. Each entry says what the action does and what input it takes. Listing them needs no approval.',
+    'List the actions request_course_action can ask for, which change things in PrairieLearn that course files do not hold, such as reporting an issue on a question. Each entry says what the action does and what input it takes. Listing them needs no approval.',
   inputSchema: toolInputSchema(ListCourseActionsArguments),
 } satisfies DynamicToolSpec;
 

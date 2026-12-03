@@ -338,12 +338,8 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     const res = await fetch(`${locals.baseUrl}/course/1/course_agent/actions`, { headers: owner });
     assert.equal(res.status, 200);
     const { actions } = await res.json();
-    assert.sameMembers(Object.keys(actions), [
-      'issues_report',
-      'students_invite',
-      'instance_questions_set_score',
-    ]);
-    assert.include(actions.students_invite.input.required, 'uids');
+    assert.sameMembers(Object.keys(actions), ['issues_report']);
+    assert.include(actions.issues_report.input.required, 'variant_id');
   });
 
   test('reads course content without approval, and each approval allows one student data read', async function () {
