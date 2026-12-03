@@ -745,6 +745,7 @@ export const CourseAgentReviewSchema = z.object({
   agent_review_id: z.string(),
   auto_approved: z.boolean(),
   course_agent_conversation_id: IdSchema,
+  course_data_read_at: DateFromISOString.nullable(),
   created_at: DateFromISOString,
   decision: EnumCourseAgentReviewDecisionSchema,
   delivery_expired_at: DateFromISOString.nullable(),

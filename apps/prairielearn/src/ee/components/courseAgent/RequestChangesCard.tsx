@@ -102,20 +102,23 @@ export function RequestChangesCard({
   );
   // An unavailable review no longer says its kind, so the chat part's kind decides.
   if ((data && 'kind' in data ? data.kind : kind) === 'data_access') {
+    if (data?.status === 'pending' && !sawUndecided) setSawUndecided(true);
     return (
-      <>
+      <div className="border rounded p-2">
         <DataAccessReview
           decided={data?.status === 'decided' && data.kind === 'data_access' ? data : null}
-          pending={data?.status === 'pending'}
-          unavailable={data?.status === 'unavailable'}
+          entering={sawUndecided}
           autoApproving={autoApproving}
-          disabled={decision.isPending}
+          disabled={data?.status !== 'pending' || decision.isPending}
           onDecision={decide}
           onApproveAlways={() => setConfirmingAlways(true)}
         />
+        {data?.status === 'unavailable' && (
+          <p className="small text-muted mt-2 mb-0">This review is no longer available.</p>
+        )}
         {autoApproveModal}
         {failureAlert}
-      </>
+      </div>
     );
   }
   const pending = data?.status === 'pending' && data.kind === 'changes' ? data : null;
@@ -197,72 +200,64 @@ export function RequestChangesCard({
   );
 }
 
-/**
- * A request for access to student data: a card asking the instructor, then one line saying what
- * was decided.
- */
+/** The inside of a student data read's card, in the file review card's style. */
 function DataAccessReview({
   decided,
-  pending,
-  unavailable,
+  entering,
   autoApproving,
   disabled,
   onDecision,
   onApproveAlways,
 }: {
   decided: { autoApproved: boolean; result: DataAccessResult } | null;
-  pending: boolean;
-  unavailable: boolean;
+  /** Whether the decision arrived while the card was open, so it eases in. */
+  entering: boolean;
   autoApproving: boolean;
   disabled: boolean;
   onDecision: (decision: 'approved' | 'denied') => void;
   onApproveAlways: () => void;
 }) {
   if (decided) {
-    if (decided.autoApproved) {
-      return (
-        <p className="small text-muted mb-0">
-          <i className="bi bi-shield-check me-1" aria-hidden="true" />
-          Auto-approved access to student data
-        </p>
-      );
-    }
     const approved = decided.result.decision === 'approved';
     return (
-      <div className="d-flex align-items-center gap-2 small text-muted">
-        <i className="bi bi-table" aria-hidden="true" />
-        <span>Access to student data</span>
-        <span className="ms-auto" role="status">
-          <i className={clsx('bi me-1', approved ? 'bi-check-lg' : 'bi-x-lg')} aria-hidden="true" />
-          {approved ? 'Approved' : 'Denied'}
-        </span>
-      </div>
+      <>
+        {decided.autoApproved && (
+          <p className="small text-muted mb-1">
+            <i className="bi bi-shield-check me-1" aria-hidden="true" />
+            Approved automatically
+          </p>
+        )}
+        <div className={clsx(entering && 'course-agent-fade')} role="status">
+          <p className="d-flex align-items-baseline gap-2 mb-0">
+            {approved && <i className="bi bi-check-circle-fill text-success" aria-hidden="true" />}
+            <span>
+              {approved ? 'Access to student data approved.' : 'Access to student data denied.'}
+            </span>
+          </p>
+        </div>
+      </>
     );
   }
-  if (unavailable) {
-    return <p className="small text-muted mb-0">This request is no longer available.</p>;
+  if (autoApproving) {
+    return (
+      <p className="small text-muted mb-0" role="status">
+        <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
+        Approving automatically…
+      </p>
+    );
   }
   return (
-    <div className="border rounded p-2">
-      {autoApproving ? (
-        <p className="small text-muted mb-0" role="status">
-          <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
-          Auto-approving…
-        </p>
-      ) : (
-        <div className="d-flex flex-wrap align-items-center gap-2">
-          <div className="d-flex align-items-center gap-2">
-            <i className="bi bi-table text-body-secondary" aria-hidden="true" />
-            <span>The agent would like to access student data</span>
-          </div>
-          <DecisionButtons
-            disabled={disabled || !pending}
-            canApprove
-            onDecision={onDecision}
-            onApproveAlways={onApproveAlways}
-          />
-        </div>
-      )}
+    <div className="d-flex flex-wrap align-items-center gap-2">
+      <div className="d-flex align-items-center gap-2">
+        <i className="bi bi-exclamation-triangle text-warning" aria-hidden="true" />
+        <span>The agent would like to access student data</span>
+      </div>
+      <DecisionButtons
+        disabled={disabled}
+        canApprove
+        onDecision={onDecision}
+        onApproveAlways={onApproveAlways}
+      />
     </div>
   );
 }

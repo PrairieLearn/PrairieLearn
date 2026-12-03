@@ -13,6 +13,8 @@ import {
   steerTag,
 } from '@prairielearn/course-agent-types';
 
+import type { ToolReply } from '../sandbox/codex.js';
+
 import { attachmentOf, attachmentPath } from './attachments.js';
 
 /** Keep the newest turns within a bound that leaves room for the current request. */
@@ -45,7 +47,7 @@ export function historyBefore(history: UIMessage[], message: UIMessage | null) {
 /** An account of a review result, used in chat history markers and catch-up text. */
 export function summarizeReview(result: ReviewResult) {
   if (result.kind === 'data_access') {
-    return `The instructor ${result.decision} access to student data.`;
+    return `The instructor ${result.decision} your student data read.`;
   }
   if (result.decision === 'denied') return 'The instructor denied the submitted changes.';
   const approved = 'The instructor approved the submitted changes';
@@ -73,11 +75,10 @@ export function summarizeReview(result: ReviewResult) {
 }
 
 const DENIAL_NOT_SAVED = 'Nothing was saved; your edits remain private to this conversation.';
-const NOTHING_READ = 'No student data was read.';
+const NOTHING_READ = 'Nothing was read.';
 const DENIED_BY_MESSAGE: Record<ReviewKind, string> = {
   changes: 'The instructor denied the submitted changes by sending this message.',
-  data_access:
-    'The instructor denied your request for access to student data by sending this message.',
+  data_access: 'The instructor denied your student data read by sending this message.',
 };
 
 /**
@@ -90,7 +91,7 @@ export function describeDenialMessage(text: string, kind: ReviewKind) {
     ...(kind === 'data_access'
       ? [
           NOTHING_READ,
-          'Respond to their message. Ask for access again only if their message asks for it.',
+          'Respond to their message. Read student data again only if their message asks for it.',
         ]
       : [
           DENIAL_NOT_SAVED,
@@ -108,9 +109,10 @@ export function describeResultWithMessage(
   result: ReviewResult,
   source: 'github' | 'local',
   text: string,
+  read?: ToolReply,
 ) {
   return [
-    describeReviewResult(result, source),
+    describeReviewResult(result, source, read),
     'The instructor has since sent a message, which comes first if it changes what to do next.',
     `Their message:\n\n${text}`,
   ].join('\n\n');
@@ -118,21 +120,26 @@ export function describeResultWithMessage(
 
 /**
  * The delivery turn's input: the summary, what the agent should do next, and any save or sync
- * output. The agent never sees the result's structure, only this text.
+ * output, or an approved student data read's reply. The agent never sees the result's structure,
+ * only this text.
  */
-export function describeReviewResult(result: ReviewResult, source: 'github' | 'local') {
+export function describeReviewResult(
+  result: ReviewResult,
+  source: 'github' | 'local',
+  read?: ToolReply,
+) {
   const output = (title: string, text: string) => `${title}:\n${text.trim() || '(no output)'}`;
   const parts = [summarizeReview(result)];
   if (result.kind === 'data_access') {
     parts.push(
-      ...(result.decision === 'approved'
+      ...(result.decision === 'denied'
         ? [
-            'You may read student data with get_course_data for the rest of this turn. Read what you need now, then continue with their request.',
-          ]
-        : [
             NOTHING_READ,
-            'Do not ask for it again on your own. Continue without student data if you can, or ask the instructor what they would like instead.',
-          ]),
+            'Do not ask for it again on your own. Continue without that data if you can, or ask the instructor what they would like instead.',
+          ]
+        : read?.success
+          ? [read.text, 'Continue with their request.']
+          : [`The read failed: ${read?.text ?? 'unknown error'}`]),
     );
     return parts.join('\n\n');
   }
@@ -258,7 +265,7 @@ function describePart(part: UIMessage['parts'][number]) {
       return part.text.trim();
     case 'data-review':
       return ReviewPartSchema.parse(part.data).kind === 'data_access'
-        ? '[Requested access to student data.]'
+        ? '[Asked to read student data.]'
         : '[Submitted changes for instructor review.]';
     case 'data-input-request':
       return describeInputRequest(part.data);

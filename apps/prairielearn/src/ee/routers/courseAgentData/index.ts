@@ -5,6 +5,7 @@ import { type ErrorRequestHandler, type Request, Router } from 'express';
 import pg from 'pg';
 import { z } from 'zod';
 
+import type { CourseDataError } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
 
@@ -21,7 +22,7 @@ import {
 } from '../../../models/course-instances.js';
 import { courseAgentEnabled } from '../../lib/course-agent/access.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
-import { selectOptionalCourseAgentReview } from '../../models/course-agent-review.js';
+import { updateCourseAgentReviewCourseDataRead } from '../../models/course-agent-review.js';
 
 import {
   COURSE_DATA_DATASETS,
@@ -46,10 +47,6 @@ const QUERY_TIMEOUT_MS = 60_000;
 // can be megabytes.
 const BATCH_SIZE = 1000;
 const LARGE_BATCH_SIZE = 10;
-
-// The course agent holds an approval until its turn ends, which PrairieLearn can't see, so this
-// bounds how long an approval can be used.
-const STUDENT_DATA_APPROVAL_MS = 60 * 60 * 1000;
 
 router.use(
   typedAsyncHandler<'course'>(async (req, res, next) => {
@@ -85,34 +82,31 @@ function missingRoleMessage(requiredRole: Role[]) {
 }
 
 /**
- * Refuses a student data read unless it names an approved, recent request for access from this
- * conversation. The course agent names the request only during the turn it was approved for.
+ * Uses up the approval a student data read names, or returns why it is refused. Each approval
+ * allows one read, so a second read with the same review ID is refused.
  */
-async function checkStudentDataAccess(req: Request) {
+async function spendStudentDataApproval(req: Request): Promise<CourseDataError | null> {
+  const reviewId = z.uuid().safeParse(req.get('X-Course-Agent-Review')).data;
+  if (reviewId === undefined) {
+    return {
+      message: "Reading student data needs the instructor's approval.",
+      approvalRequired: true,
+    };
+  }
   const conversation = await selectOptionalCourseAgentConversationByAgentId(
     req.get('X-Course-Agent-Conversation') ?? '',
   );
-  if (!conversation) throw new HttpStatusError(403, 'Invalid course agent conversation');
-  const reviewId = z.uuid().safeParse(req.get('X-Course-Agent-Review')).data;
-  const review =
-    reviewId === undefined
-      ? null
-      : await selectOptionalCourseAgentReview({
-          course_agent_conversation_id: conversation.id,
-          agent_review_id: reviewId,
-        });
-  if (review?.kind !== 'data_access' || review.decision !== 'approved') {
-    throw new HttpStatusError(
-      403,
-      'Reading student data needs approval in this turn. Call request_data_access first.',
-    );
-  }
-  if (Date.now() - review.created_at.getTime() > STUDENT_DATA_APPROVAL_MS) {
-    throw new HttpStatusError(
-      403,
-      'The approval to read student data has expired. Call request_data_access again.',
-    );
-  }
+  if (!conversation) return { message: 'Invalid course agent conversation' };
+  const review = await updateCourseAgentReviewCourseDataRead({
+    course_agent_conversation_id: conversation.id,
+    agent_review_id: reviewId,
+  });
+  return review
+    ? null
+    : {
+        message:
+          'This approval is not valid or was already used. Each student data read needs its own approval.',
+      };
 }
 
 router.get('/', (req, res) => {
@@ -155,7 +149,13 @@ router.post(
       throw new HttpStatusError(403, missingRoleMessage(dataset.requiredRole));
     }
 
-    if (isStudentData(dataset)) await checkStudentDataAccess(req);
+    if (isStudentData(dataset)) {
+      const refusal = await spendStudentDataApproval(req);
+      if (refusal) {
+        res.status(403).send(refusal);
+        return;
+      }
+    }
 
     const { rawSqlQuery, params } = selectCourseDatasetRowsQuery(dataset.query, body.data, {
       courseInstanceIds: readableCourseInstances?.map((ci) => ci.id) ?? null,
