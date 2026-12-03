@@ -242,7 +242,14 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     // in course data only by ID.
     const identities = z
       .array(z.string())
-      .parse([config.authUid, config.authName, student.uid, student.name, student.email, invitedUid]);
+      .parse([
+        config.authUid,
+        config.authName,
+        student.uid,
+        student.name,
+        student.email,
+        invitedUid,
+      ]);
     for (const identity of identities) assert.notInclude(returned.join('\n'), identity);
   });
 
