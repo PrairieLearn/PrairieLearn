@@ -397,7 +397,7 @@ it('adds, edits, and removes an extension, as the Publishing page does', async (
 
   expect(await runAction('extensions_add', add)).toEqual({
     summary: expect.stringMatching(
-      /^Added the extension "Makeup week", giving 2 students access until .*2400/,
+      /^Added the extension "Makeup week" \(ID \d+\), giving 2 students access until .*2400/,
     ),
   });
   const [added] = await extensions();

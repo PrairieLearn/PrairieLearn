@@ -174,7 +174,7 @@ export const extensionActions = {
         enrollments,
       });
       return {
-        summary: `Added ${named(extension)}, giving ${count(enrollments.length, 'student')} access until ${formatEndDate(ctx, extension.end_date)}.`,
+        summary: `Added ${named(extension)} (ID ${extension.id}), giving ${count(enrollments.length, 'student')} access until ${formatEndDate(ctx, extension.end_date)}.`,
       };
     },
   }),
