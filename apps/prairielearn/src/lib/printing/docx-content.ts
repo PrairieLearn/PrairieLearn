@@ -136,17 +136,21 @@ export function buildDocxContent(
   const children = questions.flatMap((question, index) => {
     // Preserve small questions as a unit; long questions remain free to span Word pages.
     state.keepFollowing = number(question, 'data-docx-height', Infinity) < contentHeightPx * 0.7;
-    const questionTitle =
-      $(question).find('.question-block > .card-header h1').first().text().trim() ||
-      `Question ${attribute(question, 'data-question-number')}`;
+    const questionHeading = $(question).find('.question-block > .card-header h1').first();
+    questionHeading.html(questionHeading.html()?.trim() ?? '');
     const questionBody = $(question).find('.question-body').first().contents().toArray();
     const blocks = [
-      paragraph([text(questionTitle, { bold: true })], {
-        pageBreakBefore: startOnNewPage && index === 0,
-        keepNext: true,
-        spacing: { before: 240, after: 120 },
-        border: { bottom: GRID },
-      }),
+      paragraph(
+        questionHeading.length > 0
+          ? inline(questionHeading.contents().toArray(), { bold: true }, contentWidthPx)
+          : [text(`Question ${attribute(question, 'data-question-number')}`, { bold: true })],
+        {
+          pageBreakBefore: startOnNewPage && index === 0,
+          keepNext: true,
+          spacing: { before: 240, after: 120 },
+          border: { bottom: GRID },
+        },
+      ),
       ...walk(
         questionBody.length > 0
           ? questionBody
