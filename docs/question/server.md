@@ -464,12 +464,12 @@ def generate(data):
         data["params"]["group_member_uids"] = [m["uid"] for m in group["members"]]
 ```
 
-The `user` dict has the keys `uid` (always present), `uin`, and `name` (the latter two may be `None`). It is normally `None` on group assessments. When an instructor previews or recovers an unsaved submission, it identifies the student who created that draft, including on group assessments.
+The `user` dict has the keys `uid` (always present), `uin`, and `name` (the latter two may be `None`). It is normally `None` on group assessments. For instructor previews and recovered submissions, it identifies the student who created the draft, including on group assessments.
 The `group` dict has `name` and `members` (a list with the same shape as `user`). It is `None` if the assessment is individual work.
 
 ??? info "Whose identity is provided"
 
-    When a staff member opens a student variant (e.g., in manual grading or opening student view), the `user` corresponds to the student that owns the variant, not the staff member or current viewer. Group assessments normally receive `None` because the shared variant has no single owner. Instructor previews and recovery of unsaved submissions use the original draft author instead of the instructor, while preserving the group information.
+    When a staff member opens a student variant (e.g., in manual grading or opening student view), the `user` corresponds to the student that owns the variant, not the staff member or current viewer. Group assessments normally receive `None` because the shared variant has no single owner. Instructor previews and recovered submissions use the original draft author while preserving the group information. Recovered submissions retain this author identity for subsequent rendering, grading, generated files, and AI grading, regardless of who views them.
 
     A group's members can change over time: the members when a question was generated may be different than when a question is graded. Similarly, a user's name, UID, and UIN may also change over time. The value of `options["user"]` and `options["group"]` will always reflect the latest information.
 

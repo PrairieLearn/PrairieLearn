@@ -10,7 +10,7 @@ import sharp from 'sharp';
 import * as tmp from 'tmp-promise';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
-import { loadSqlEquiv, queryRow, queryScalar, queryScalars } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryScalar, queryScalars } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
 
@@ -19,7 +19,6 @@ import { aiGrade } from '../ee/lib/ai-grading/ai-grading.js';
 import { gradeAssessmentInstance, makeAssessmentInstance } from '../lib/assessment.js';
 import { getAssessmentTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
-import { SubmissionSchema } from '../lib/db-types.js';
 import { TEST_COURSE_PATH } from '../lib/paths.js';
 import * as progress from '../lib/serverJobProgressSocket.js';
 import { selectAssessmentQuestionByQuestionId } from '../models/assessment-question.js';
@@ -28,6 +27,7 @@ import { selectCourseInstanceById } from '../models/course-instances.js';
 import { selectCourseByShortName, updateCourseQuestionsReceiveUserData } from '../models/course.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
 import { selectQuestionByInstanceQuestionId } from '../models/question.js';
+import { selectSubmissionById } from '../models/submission.js';
 import {
   selectOptionalUnsavedSubmissionForAssessment,
   selectUnsavedSubmissionGeneration,
@@ -197,11 +197,7 @@ def file(data):
             revision: draft.revision,
           });
           recoveredSubmissions.set(submission_id, draftAuthor.uid);
-          const submission = await queryRow(
-            sql.select_submission,
-            { submission_id },
-            SubmissionSchema,
-          );
+          const submission = await selectSubmissionById({ submission_id });
           expect(submission).toMatchObject({
             auth_user_id: instructor.id,
             recovered_from_user_id: draftAuthor.id,

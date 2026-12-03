@@ -510,7 +510,7 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
       submission_id: acceptedSubmissionId,
       authn_user_id: editor.id,
     });
-    const draft = await seedDraft();
+    const draft = await seedDraft(student, '-1');
     const questionModule = questionServers.getModule('Freeform');
     const originalParse = questionModule.parse;
     const issue = Object.assign(new Error('Fatal instructor recovery parsing issue'), {
@@ -578,6 +578,11 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
     expect(await selectSubmissionById({ submission_id: acceptedSubmissionId })).toMatchObject({
       grading_requested_at: acceptedJob.grading_requested_at,
     });
+    const page = await helperClient.fetchCheerio(instanceQuestionUrl);
+    expect(page.$('input[name="c"]').val()).toBe(correctAnswer);
+    expect(page.$(`#submission-${submission.id} .js-submission-body`).text()).toContain(
+      'Broken submission due to error in question code',
+    );
     await autoFinishExams();
     expect((await selectLatestGradingJobForSubmission(acceptedSubmissionId)).id).toBe(
       acceptedJob.id,

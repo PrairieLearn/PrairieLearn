@@ -18,14 +18,6 @@ WHERE
   instance_question_id = $instance_question_id
   AND user_id = $user_id;
 
--- BLOCK select_submission
-SELECT
-  *
-FROM
-  submissions
-WHERE
-  id = $submission_id;
-
 -- BLOCK select_submission_activity_users
 SELECT
   user_id
