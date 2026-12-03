@@ -9,11 +9,17 @@ import { z } from 'zod';
 import * as error from '@prairielearn/error';
 import { markdownToHtml } from '@prairielearn/markdown';
 import { run } from '@prairielearn/run';
+import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
 
 import { getRuntimeDirectoryForCourse } from '../../lib/chunks.js';
+import { extractPageContext } from '../../lib/client/page-context.js';
+import { PublicCourseInstanceSchema } from '../../lib/client/safe-db-types.js';
+import { getCourseTrpcUrl } from '../../lib/client/url.js';
+import { config } from '../../lib/config.js';
 import { getQuestionCopyTargets } from '../../lib/copy-content.js';
 import { features } from '../../lib/features/index.js';
+import { idsEqual } from '../../lib/id.js';
 import { reportIssueFromForm } from '../../lib/issues.js';
 import { getAndRenderVariant, renderPanelsForSubmission } from '../../lib/question-render.js';
 import type { ResLocalsQuestionRender } from '../../lib/question-render.types.js';
@@ -22,6 +28,7 @@ import { getQuestionCourse } from '../../lib/question-variant.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { getSearchParams } from '../../lib/url.js';
 import { logPageView } from '../../middlewares/logPageView.js';
+import { selectCourseInstancesWithStaffAccess } from '../../models/course-instances.js';
 import { selectAndAuthzVariant } from '../../models/variant.js';
 
 import { InstructorQuestionPreview } from './instructorQuestionPreview.html.js';
@@ -118,15 +125,15 @@ router.get(
 
     // We must use the question's course, which is not necessarily the same as
     // the current course in the case of shared questions.
-    const question_course = await getQuestionCourse(res.locals.question, res.locals.course);
+    const { course, question } = res.locals;
+    const question_course = await getQuestionCourse(question, course);
 
     // We must read the README from the course's runtime directory to handle
     // the case where this process is a chunk consumer.
     const coursePath = getRuntimeDirectoryForCourse(question_course);
-    assert(res.locals.question.qid !== null, 'question.qid is null');
-    const questionReadmePath = path.join(
-      path.join(coursePath, 'questions', res.locals.question.qid, 'README.md'),
-    );
+    const { qid } = question;
+    assert(qid !== null, 'question.qid is null');
+    const questionReadmePath = path.join(coursePath, 'questions', qid, 'README.md');
 
     // We do not need an explicit `ensureChunks()` call here as the `getAndRenderVariant()` call
     // above will have already done that.
@@ -136,6 +143,41 @@ router.get(
       const readme = await fs.readFile(questionReadmePath, 'utf8');
       readmeHtml = markdownToHtml(readme, { allowHtml: false });
     }
+
+    const addQuestionToAssessmentProps = await run(async () => {
+      if (
+        !res.locals.authz_data.has_course_permission_edit ||
+        course.example_course ||
+        !idsEqual(question.course_id, course.id) ||
+        question.draft ||
+        !(await fs.pathExists(course.path))
+      ) {
+        return;
+      }
+
+      const { authz_data: authzData, urlPrefix } = extractPageContext(res.locals, {
+        pageType: 'course',
+        accessType: 'instructor',
+      });
+      const courseInstances = await selectCourseInstancesWithStaffAccess({ course, authzData });
+      if (courseInstances.length === 0) return;
+
+      const courseInstanceId = res.locals.course_instance?.id;
+      return {
+        question: { id: question.id, qid, title: question.title ?? '' },
+        courseInstances: z.array(PublicCourseInstanceSchema).parse(courseInstances),
+        courseId: course.id,
+        courseInstanceId,
+        urlPrefix,
+        trpcCsrfToken: generatePrefixCsrfToken(
+          {
+            url: getCourseTrpcUrl(course.id, courseInstanceId),
+            authn_user_id: res.locals.authn_user.id,
+          },
+          config.secretKey,
+        ),
+      };
+    });
 
     res.send(
       InstructorQuestionPreview({
@@ -151,6 +193,7 @@ router.get(
         readmeHtml,
         resLocals: res.locals,
         questionCopyTargets,
+        addQuestionToAssessmentProps,
       }),
     );
   }),
