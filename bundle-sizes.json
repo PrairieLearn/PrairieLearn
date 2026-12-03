@@ -160,9 +160,9 @@
     "brotli": 1736
   },
   "stylesheets/courseAgent.css": {
-    "raw": 32358,
-    "gzip": 6110,
-    "brotli": 4990
+    "raw": 33355,
+    "gzip": 6382,
+    "brotli": 5209
   },
   "stylesheets/instructorAiGenerateDraftEditor.css": {
     "raw": 2504,
@@ -235,9 +235,9 @@
     "brotli": 147783
   },
   "../src/ee/components/courseAgent/CourseAgentChat.tsx": {
-    "raw": 2603380,
-    "gzip": 750355,
-    "brotli": 643552
+    "raw": 2605046,
+    "gzip": 750957,
+    "brotli": 644024
   },
   "../../../node_modules/.pnpm/@zip.js+zip.js@2.25.0/node_modules/@zip.js/zip.js/lib/core/zip-reader.js": {
     "raw": 67342,
@@ -2481,8 +2481,8 @@
   },
   "scripts/esm-bundles/hydrated-components/CourseAgentPanel.ts": {
     "raw": 397460,
-    "gzip": 132710,
-    "brotli": 116164
+    "gzip": 132709,
+    "brotli": 116161
   },
   "scripts/esm-bundles/hydrated-components/AddQuestionToAssessment.ts": {
     "raw": 1130512,
@@ -2515,9 +2515,9 @@
     "brotli": 418826
   },
   "scripts/esm-bundles/hydrated-components/AiQuestionGenerationEditor.ts": {
-    "raw": 3405524,
-    "gzip": 993977,
-    "brotli": 846107
+    "raw": 3406092,
+    "gzip": 994233,
+    "brotli": 846329
   },
   "scripts/esm-bundles/hydrated-components/AssessmentAccessControl.ts": {
     "raw": 1788751,
