@@ -56,7 +56,6 @@ export const issueActions = {
   issues_report: action({
     description:
       'Report an issue on a question version, as the "Report an issue" button does. A version that belongs to a student needs Student Data Viewer access to its course instance.',
-    describe: (input) => `Report an issue on question version ${input.variant_id}`,
     requiredRole: ['Previewer'],
     input: ReportInputSchema,
     authorize: async ({ ctx, input }) => {

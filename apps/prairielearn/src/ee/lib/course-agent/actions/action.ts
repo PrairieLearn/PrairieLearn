@@ -54,8 +54,6 @@ interface CourseActionOutcome {
 interface CourseActionDefinition<Schema extends z.ZodObject, Context extends CourseActionContext> {
   /** What the action does, in a sentence or two, for the course agent. */
   description: string;
-  /** The instructor's card: one plain sentence built from the input alone, with no lookups. */
-  describe: (input: z.infer<Schema>) => string;
   /**
    * The roles that allow the action, any one of which is enough, as PrairieLearn's model functions
    * take them. Match the PrairieLearn page that does the same thing.
@@ -74,7 +72,6 @@ interface CourseActionDefinition<Schema extends z.ZodObject, Context extends Cou
 export interface CourseAction {
   description: string;
   input: z.ZodObject;
-  describe: (input: unknown) => string;
   /** Refuses, with `CourseActionError`, a request the instructor could not carry out. */
   check: (ctx: CourseActionContext, input: unknown) => Promise<void>;
   /** Checks the request again, then carries it out; the caller holds a transaction. */
@@ -119,7 +116,6 @@ function build<Schema extends z.ZodObject, Context extends CourseActionContext>(
   return {
     description: definition.description,
     input: definition.input,
-    describe: (raw) => definition.describe(parseInput(definition.input, raw)),
     check: async (ctx, raw) => {
       await prepare(ctx, raw);
     },

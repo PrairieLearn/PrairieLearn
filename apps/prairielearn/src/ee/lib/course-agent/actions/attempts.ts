@@ -80,25 +80,10 @@ function checkOneScore(input: SetQuestionScoreInput) {
   }
 }
 
-/** The new score as the card states it, such as `3 points` or `80% manual`. */
-function describeScore(input: SetQuestionScoreInput) {
-  const parts = [
-    input.points !== undefined && `${input.points} points`,
-    input.score_perc !== undefined && `${input.score_perc}%`,
-    input.manual_points !== undefined && `${input.manual_points} manual points`,
-    input.manual_score_perc !== undefined && `${input.manual_score_perc}% manual`,
-    input.auto_points !== undefined && `${input.auto_points} automatic points`,
-    input.auto_score_perc !== undefined && `${input.auto_score_perc}% automatic`,
-  ].filter(Boolean);
-  return parts.join(' and ');
-}
-
 export const attemptActions = {
   instance_questions_set_score: assessmentAction({
     description:
       "Set the score of one question in one student's attempt, as editing its points on the attempt's page or grading it on the manual grading page does, optionally with feedback for the student. The attempt's total is recalculated and the question leaves the manual grading queue. Setting the manual points replaces any rubric grading of the question.",
-    describe: (input) =>
-      `Set the score of question ${input.instance_question_id} in ${input.assessment_tid} to ${describeScore(input)}`,
     requiredRole: ['Student Data Editor'],
     input: SetQuestionScoreInputSchema,
     authorize: async ({ ctx, input }) => {

@@ -163,8 +163,7 @@ it('runs an approved action as the instructor, records its outcome, and runs it 
   expect(await getReview(await selectCourseById('1'), conversation, review.id)).toEqual({
     kind: 'action',
     status: 'pending',
-    sentence: `Set the score of question ${questionIds[0]} in hw1-automaticTestSuite to 2 points`,
-    input: review.input,
+    action: 'instance_questions_set_score',
   });
   await expect(requestAutoApproval()).resolves.toEqual({ approved: false });
   await expect(decide('approved')).resolves.toEqual({ decision: 'approved' });

@@ -144,14 +144,7 @@ export async function getReview(
       };
     }
     if (decided.kind === 'action') {
-      const result = ActionResultSchema.parse(decided.result);
-      return {
-        ...common,
-        kind: 'action' as const,
-        sentence: describeAction(result),
-        input: result.input,
-        result,
-      };
+      return { ...common, kind: 'action' as const, result: ActionResultSchema.parse(decided.result) };
     }
     return {
       ...common,
@@ -165,12 +158,7 @@ export async function getReview(
     return { kind: 'data_access' as const, status: 'pending' as const };
   }
   if (review.kind === 'action') {
-    return {
-      kind: 'action' as const,
-      status: 'pending' as const,
-      sentence: describeAction(review),
-      input: review.input,
-    };
+    return { kind: 'action' as const, status: 'pending' as const, action: review.action };
   }
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
@@ -188,15 +176,6 @@ export async function getReview(
     };
   }
   return { kind: 'changes' as const, status: 'pending' as const, diff };
-}
-
-/** The card's sentence for an action request, or its name if the request no longer reads. */
-function describeAction({ action, input }: Pick<ActionResult, 'action' | 'input'>) {
-  try {
-    return selectCourseAction(action).describe(input);
-  } catch {
-    return action;
-  }
 }
 
 /** Repeated decisions must agree with the first; the unique review row makes the first win. */

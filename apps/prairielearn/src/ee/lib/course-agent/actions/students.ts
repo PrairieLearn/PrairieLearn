@@ -21,8 +21,6 @@ export const studentActions = {
   students_invite: courseInstanceAction({
     description:
       "Invite students to the course instance by UID, as the Students page's invite does. Each person joins by accepting the invitation in PrairieLearn; no email is sent. Course staff, and students who are already joined, invited, blocked, or removed, are skipped.",
-    describe: (input) =>
-      `Invite ${count(new Set(input.uids).size, 'student')} to ${input.course_instance_short_name}`,
     requiredRole: ['Student Data Editor'],
     input: InviteInputSchema,
     authorize: async ({ ctx }) => {

@@ -294,8 +294,8 @@ function ActionReview({
   onDecision,
   onApproveAlways,
 }: {
-  decided: { autoApproved: boolean; sentence: string; result: ActionResult } | null;
-  pending: { sentence: string; input: Record<string, unknown> } | null;
+  decided: { autoApproved: boolean; result: ActionResult } | null;
+  pending: { action: string } | null;
   /** Whether the decision arrived while the card was open, so it eases in. */
   entering: boolean;
   autoApproving: boolean;
@@ -304,7 +304,7 @@ function ActionReview({
   onApproveAlways: () => void;
 }) {
   if (decided) {
-    const { decision, outcome } = decided.result;
+    const { action, decision, outcome } = decided.result;
     return (
       <>
         {decided.autoApproved && (
@@ -320,8 +320,11 @@ function ActionReview({
             )}
             <span className="text-break">
               {outcome?.status === 'succeeded'
-                ? outcome.summary
-                : `${decision === 'denied' ? 'Denied' : 'Failed'}: ${lowerFirst(decided.sentence)}.`}
+                ? 'Performed'
+                : decision === 'denied'
+                  ? 'Denied'
+                  : 'Failed'}{' '}
+              <code>{action}</code>
             </span>
           </p>
           {outcome?.status === 'failed' && (
@@ -346,10 +349,9 @@ function ActionReview({
       <div className="d-flex align-items-baseline gap-2">
         <i className="bi bi-exclamation-triangle text-warning" aria-hidden="true" />
         <span className="text-break">
-          The agent would like to {pending ? lowerFirst(pending.sentence) : 'run an action'}
+          The agent would like to perform {pending ? <code>{pending.action}</code> : 'an action'}
         </span>
       </div>
-      {pending && <ActionInputFields input={pending.input} />}
       <div className="d-flex mt-2">
         <DecisionButtons
           disabled={disabled || !pending}
@@ -360,32 +362,6 @@ function ActionReview({
       </div>
     </>
   );
-}
-
-/** The card's sentence starts with a verb, so it reads on after "The agent would like to". */
-function lowerFirst(sentence: string) {
-  return sentence.charAt(0).toLowerCase() + sentence.slice(1);
-}
-
-/** An action request's input as the agent sent it, one field per line. */
-function ActionInputFields({ input }: { input: Record<string, unknown> }) {
-  return (
-    <ul className="list-unstyled small text-body-secondary mt-1 mb-0">
-      {Object.entries(input).map(([name, value]) => (
-        <li key={name} className="text-break">
-          {name}: {formatInputValue(value)}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function formatInputValue(value: unknown) {
-  if (typeof value === 'string') return value;
-  if (Array.isArray(value) && value.every((item) => typeof item !== 'object')) {
-    return value.join(', ');
-  }
-  return JSON.stringify(value);
 }
 
 function SavingStatus() {
