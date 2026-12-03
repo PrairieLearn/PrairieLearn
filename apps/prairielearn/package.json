@@ -273,7 +273,6 @@
     "unified": "^11.0.5",
     "unzipper": "^0.12.5",
     "uri-js": "^4.4.1",
-    "use-stick-to-bottom": "^1.1.6",
     "web-tree-sitter": "^0.27.2",
     "winston": "^3.19.0",
     "xml-formatter": "^3.7.1",

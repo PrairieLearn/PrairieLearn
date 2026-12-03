@@ -78,16 +78,16 @@ export function RequestChangesCard({
   const actionsDisabled = !pending || decision.isPending;
   const canApprove = !!pending?.diff.files;
   const decided = data?.status === 'decided' ? data : null;
+  const approving = decision.isPending && decision.variables.decision === 'approved';
+  // Approved changes are being saved, which shows in place of the choices.
+  const saving = (!!decided && !decided.result) || approving;
+  // A result that arrives while the card is open eases in; one loaded with history is just shown.
+  const [sawUndecided, setSawUndecided] = useState(false);
+  if ((pending || saving) && !sawUndecided) setSawUndecided(true);
   // Once decided, the review no longer has a diff or choices, so the card shows only its progress.
-  const showActions = (!data || !!pending) && !autoApproving;
+  const showActions = (!data || !!pending) && !autoApproving && !saving;
   const notices = (
     <>
-      {decided && !decided.result && (
-        <p className="mb-0" role="status">
-          <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
-          Saving and syncing…
-        </p>
-      )}
       {data?.status === 'unavailable' && (
         <p className="mb-0">This review is no longer available.</p>
       )}
@@ -134,10 +134,11 @@ export function RequestChangesCard({
             </p>
           )}
           {decided?.result ? (
-            <ReviewResult result={decided.result} />
+            <ReviewResult result={decided.result} entering={sawUndecided} />
+          ) : saving ? (
+            <SavingStatus />
           ) : (
-            autoApproving &&
-            !decided && (
+            autoApproving && (
               <p className="mb-0" role="status">
                 <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
                 Auto-approving…
@@ -179,6 +180,15 @@ export function RequestChangesCard({
 
 function CardBody({ children }: { children: ReactNode }) {
   return <div className="card-body d-flex flex-column align-items-start gap-2 p-2">{children}</div>;
+}
+
+function SavingStatus() {
+  return (
+    <p className="course-agent-fade mb-0" role="status">
+      <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
+      Saving and syncing…
+    </p>
+  );
 }
 
 function ReviewActions({
@@ -336,7 +346,17 @@ function ReviewChangesModal({
   );
 }
 
-function ReviewResult({ result }: { result: RequestChangesResult }) {
+function ReviewResult({
+  result,
+  entering,
+}: {
+  result: RequestChangesResult;
+  /** Whether the result arrived while the card was open, so it eases in. */
+  entering: boolean;
+}) {
+  const saved =
+    result.decision === 'approved' &&
+    (result.publication.status === 'saved_locally' || result.publication.status === 'published');
   let message = 'Changes could not be saved.';
   if (result.decision === 'denied') {
     message = 'Changes denied.';
@@ -357,8 +377,13 @@ function ReviewResult({ result }: { result: RequestChangesResult }) {
         : 'Changes saved, but the course sync failed.';
   }
   return (
-    <div role="status">
-      <p className="mb-0">{message}</p>
+    <div className={clsx(entering && 'course-agent-fade')} role="status">
+      <p className="d-flex align-items-baseline gap-2 mb-0">
+        {saved && result.sync.status === 'succeeded' && (
+          <i className="bi bi-check-circle-fill text-success" aria-hidden="true" />
+        )}
+        <span>{message}</span>
+      </p>
       {result.publication.status === 'conflict' && (
         <ul className="mt-2 mb-0">
           {result.publication.paths.map((path) => (
