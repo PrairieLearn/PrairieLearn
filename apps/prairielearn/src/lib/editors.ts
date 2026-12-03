@@ -81,14 +81,17 @@ interface PreparedCourseData {
   revision: string;
 }
 
-async function syncCourseFromDisk(
-  course: Course,
-  job: ServerJob,
-  {
-    expectedRevision,
-    preparedCourseData,
-  }: { expectedRevision?: string; preparedCourseData?: PreparedCourseData } = {},
-) {
+async function syncCourseFromDisk({
+  course,
+  job,
+  expectedRevision,
+  preparedCourseData,
+}: {
+  course: Course;
+  job: ServerJob;
+  expectedRevision?: string;
+  preparedCourseData?: PreparedCourseData;
+}) {
   if (
     expectedRevision !== undefined &&
     (await getCourseCommitHash(course.path)) !== expectedRevision
@@ -274,7 +277,7 @@ export abstract class Editor {
 
           job.info('Sync changes from disk');
           job.data.syncAttempted = true;
-          await syncCourseFromDisk(this.course, job);
+          await syncCourseFromDisk({ course: this.course, job });
           job.data.syncSucceeded = true;
 
           return;
@@ -399,7 +402,9 @@ export abstract class Editor {
         const syncConfirmedRevision = async (revision: string) => {
           job.info('Sync changes from disk');
           job.data.syncAttempted = true;
-          await syncCourseFromDisk(this.course, job, {
+          await syncCourseFromDisk({
+            course: this.course,
+            job,
             expectedRevision: revision,
             preparedCourseData,
           });
