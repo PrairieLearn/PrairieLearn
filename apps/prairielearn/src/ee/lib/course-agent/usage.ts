@@ -48,15 +48,17 @@ export type CourseAgentUsageLimit = z.infer<typeof CourseAgentUsageLimitSchema>;
 const WINDOWS = ['session', 'week'] as const;
 
 /**
- * The user's current usage of each limit. Reading does not start a window; one that has not
- * started or has ended counts as unused, since the next request starts a full one.
+ * The user's usage of each limit, as of `now` or else the current time. Reading does not start a
+ * window; one that has not started or has ended counts as unused, since the next request starts a
+ * full one.
  */
 export async function selectCourseAgentUsageLimits(
   user_id: string,
+  now: Date | null = null,
 ): Promise<CourseAgentUsageLimit[]> {
-  const costs = await selectCourseAgentUsageWindowCosts({ user_id, ...WINDOW_SECONDS });
+  const costs = await selectCourseAgentUsageWindowCosts({ user_id, now, ...WINDOW_SECONDS });
   return WINDOWS.map((window) => {
-    const row = costs.find((cost) => cost.window === window);
+    const row = costs.find((cost) => cost.name === window);
     if (!row?.resets_at) return { window, used: 0, resetsAt: null };
     const limit =
       window === 'session'
@@ -81,11 +83,16 @@ export async function recordCourseAgentUsageReport(
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
   const cost = priceUsage(report);
   const limits = await runInTransactionAsync(async () => {
-    // Advance the windows before recording, so usage that starts a window counts toward it.
-    await advanceCourseAgentUsageWindows({ user_id: conversation.user_id, ...WINDOW_SECONDS });
+    // The windows, the report and the decision share one time, so usage that starts a window
+    // counts toward it and a window cannot end between recording and deciding.
+    const now = await advanceCourseAgentUsageWindows({
+      user_id: conversation.user_id,
+      ...WINDOW_SECONDS,
+    });
     // A report that only asks for a decision is not worth a row.
-    if (cost > 0) await insertCourseAgentUsageReport({ conversation, report, cost });
-    return await selectCourseAgentUsageLimits(conversation.user_id);
+    if (cost > 0)
+      await insertCourseAgentUsageReport({ conversation, report, cost, created_at: now });
+    return await selectCourseAgentUsageLimits(conversation.user_id, now);
   });
   const resets = limits.flatMap(({ used, resetsAt }) =>
     resetsAt && used >= 1 ? [resetsAt.getTime()] : [],

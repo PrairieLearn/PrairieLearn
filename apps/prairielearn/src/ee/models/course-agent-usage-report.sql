@@ -27,8 +27,7 @@ VALUES
     $output_tokens_reasoning,
     $web_search_calls,
     $cost,
-    -- Dated after the window this transaction may have started; see advance_windows.
-    clock_timestamp()
+    $created_at
   )
 ON CONFLICT (course_agent_conversation_id, report_id) DO NOTHING;
 

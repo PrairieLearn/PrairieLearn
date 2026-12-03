@@ -177,42 +177,41 @@ interface ModelCalibration {
   outputTokensPerSecond: number | null;
 }
 
-/** What a model request streamed, for estimating it if it is cut off. */
-interface StreamedOutput {
+/** A model request's size and what it streamed, for estimating it if it is cut off. */
+interface ModelRequestTally {
+  /** The request body's length, without keeping the body itself while the response streams. */
+  bodyLength: number;
+  /** Visible output characters streamed. */
   characters: number;
   /** When its first output item, usually reasoning, started. */
   generatingSince: number | null;
 }
 
-function tallyModelEvent(event: z.infer<typeof ModelEventSchema>, streamed: StreamedOutput) {
-  if (event.type === 'response.output_item.added') streamed.generatingSince ??= Date.now();
+function tallyModelEvent(event: z.infer<typeof ModelEventSchema>, tally: ModelRequestTally) {
+  if (event.type === 'response.output_item.added') tally.generatingSince ??= Date.now();
   // Reasoning summaries are written separately from the reasoning and are not output tokens.
   if (
     event.type.endsWith('.delta') &&
     !event.type.includes('reasoning') &&
     typeof event.delta === 'string'
   ) {
-    streamed.characters += event.delta.length;
+    tally.characters += event.delta.length;
   }
 }
 
-function estimateUsage(
-  body: string,
-  streamed: StreamedOutput,
-  calibration: ModelCalibration | null,
-): Usage {
+function estimateUsage(tally: ModelRequestTally, calibration: ModelCalibration | null): Usage {
   const inputTokens = Math.min(
     Math.ceil(
-      body.length * (calibration?.tokensPerCharacter ?? 1 / ESTIMATED_CHARACTERS_PER_TOKEN),
+      tally.bodyLength * (calibration?.tokensPerCharacter ?? 1 / ESTIMATED_CHARACTERS_PER_TOKEN),
     ),
     MAX_ESTIMATED_INPUT_TOKENS,
   );
-  const visibleTokens = Math.ceil(streamed.characters / ESTIMATED_CHARACTERS_PER_TOKEN);
+  const visibleTokens = Math.ceil(tally.characters / ESTIMATED_CHARACTERS_PER_TOKEN);
   const generatedTokens =
-    streamed.generatingSince === null
+    tally.generatingSince === null
       ? 0
       : Math.ceil(
-          ((Date.now() - streamed.generatingSince) / 1000) *
+          ((Date.now() - tally.generatingSince) / 1000) *
             (calibration?.outputTokensPerSecond ?? ESTIMATED_OUTPUT_TOKENS_PER_SECOND),
         );
   const outputTokens = Math.max(
@@ -851,7 +850,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private forwardModelResponse(
     response: Response,
     { finish, signal }: { finish: (usage: Usage | null) => void; signal: AbortSignal },
-    { body, streamed }: { body: string; streamed: StreamedOutput },
+    tally: ModelRequestTally,
   ): Response {
     if (!response.ok) {
       // The provider does not bill a request it rejected or failed to serve.
@@ -869,7 +868,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
             type: 'response.completed',
             response: await new Response(metered).json(),
           });
-          finish(requestUsage(event));
+          const usage = requestUsage(event);
+          if (usage) this.calibrate(usage, tally);
+          finish(usage);
           return;
         }
         const reader = parseJsonEventStream({
@@ -881,12 +882,12 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           if (chunk.done) break;
           if (!chunk.value.success) continue;
           const event = chunk.value.value;
-          tallyModelEvent(event, streamed);
+          tallyModelEvent(event, tally);
           if (
             ['response.completed', 'response.incomplete', 'response.failed'].includes(event.type)
           ) {
             const usage = requestUsage(event);
-            if (usage) this.calibrate(body, usage, streamed);
+            if (usage) this.calibrate(usage, tally);
             // A failed response that reports no usage was not billed.
             const charged = usage ?? (event.type === 'response.failed' ? emptyUsage() : null);
             if (charged) finish(charged);
@@ -907,12 +908,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     return new Response(forwarded, { headers, status: response.status });
   }
 
-  private calibrate(body: string, usage: Usage, streamed: StreamedOutput) {
+  /** A response that was not streamed has no generating time, so it keeps the measured speed. */
+  private calibrate(usage: Usage, tally: ModelRequestTally) {
     if (usage.inputTokens === 0) return;
     const seconds =
-      streamed.generatingSince === null ? 0 : (Date.now() - streamed.generatingSince) / 1000;
+      tally.generatingSince === null ? 0 : (Date.now() - tally.generatingSince) / 1000;
     this.modelCalibration = {
-      tokensPerCharacter: usage.inputTokens / body.length,
+      tokensPerCharacter: usage.inputTokens / tally.bodyLength,
       cachedShare: usage.cachedInputTokens / usage.inputTokens,
       outputTokensPerSecond:
         seconds >= MIN_CALIBRATION_SECONDS && usage.outputTokens > 0
@@ -950,10 +952,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return new Response('Forbidden', { status: 403 });
     }
     const admission = await this.admit(executionId);
-    const streamed: StreamedOutput = { characters: 0, generatingSince: null };
+    const tally: ModelRequestTally = {
+      bodyLength: body.length,
+      characters: 0,
+      generatingSince: null,
+    };
     const request =
       admission === 'allowed'
-        ? this.startProviderRequest(() => estimateUsage(body, streamed, this.modelCalibration))
+        ? this.startProviderRequest(() => estimateUsage(tally, this.modelCalibration))
         : null;
     if (!request) {
       if (admission === 'limited') {
@@ -976,7 +982,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     try {
       const response = await this.openai('/v1/responses', body, request.signal);
-      return this.forwardModelResponse(response, request, { body, streamed });
+      return this.forwardModelResponse(response, request, tally);
     } catch (error) {
       // An aborted request was charged its estimate; one that failed to connect was not billed.
       request.finish(emptyUsage());
@@ -1455,12 +1461,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     } else if (!this.record.review?.result && !this.metering.limitedUntil) {
       return false;
     }
-    const limitedUntil = this.metering.limitedUntil;
     // Automatic recovery leaves the limit for the user to clear.
-    if (limitedUntil && explicit) {
+    if (this.metering.limitedUntil && explicit) {
       // A limit that still applies is not an error: the decision refreshed its reset time, which
       // the browser shows in place of the old one.
-      if (!(await this.clearUsageLimit(limitedUntil))) return true;
+      if (!(await this.clearUsageLimit())) return true;
       if (this.record.unsentMessageIds?.length) {
         void this.keepAliveWhile(async () => {
           await this.saveMessages((messages) => [...messages]);
@@ -1477,14 +1482,17 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
 
   /**
    * Clear a saved usage limit if PrairieLearn no longer applies it. PrairieLearn can lift a limit
-   * before its saved reset time, or answer with a later one when another limit applies. Only if
-   * it cannot be reached does the saved reset time decide.
+   * before its saved reset time, or answer with a later one when another limit applies. The limit
+   * stays until PrairieLearn answers, since clearing it sends any refused messages, which a turn
+   * that cannot be admitted would lose.
    */
-  private async clearUsageLimit(limitedUntil: string) {
+  private async clearUsageLimit() {
     this.recovering = true;
     try {
-      const answered = await this.reportUsage();
-      if (answered ? this.allowedAt === null : Date.parse(limitedUntil) > Date.now()) return false;
+      if (!(await this.reportUsage())) {
+        throw new Error('PrairieLearn did not answer whether the usage limit still applies');
+      }
+      if (this.allowedAt === null) return false;
     } finally {
       this.recovering = false;
     }

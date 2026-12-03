@@ -12,10 +12,12 @@ export async function insertCourseAgentUsageReport({
   conversation,
   report,
   cost,
+  created_at,
 }: {
   conversation: CourseAgentConversation;
   report: UsageReport;
   cost: number;
+  created_at: Date;
 }) {
   await execute(sql.insert_usage_report, {
     course_agent_conversation_id: conversation.id,
@@ -29,6 +31,7 @@ export async function insertCourseAgentUsageReport({
     output_tokens_reasoning: report.usage.reasoningTokens,
     web_search_calls: report.usage.webSearchCalls,
     cost,
+    created_at,
   });
 }
 

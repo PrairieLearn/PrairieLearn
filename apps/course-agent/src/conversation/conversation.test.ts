@@ -679,7 +679,6 @@ it('adds a message to the running turn only while the agent works', async () => 
 
 it('saves a review result while limited and delivers it once Resume clears the limit', async () => {
   freezeTime();
-  // PrairieLearn is unreachable, so Resume falls back to the saved reset time.
   const usage = vi.fn(async () => new Response(null, { status: 503 }));
   stubFetch({ usage });
   const { saved } = fixture();
@@ -711,9 +710,11 @@ it('saves a review result while limited and delivers it once Resume clears the l
   await conversation.deliverWaitingResult();
   expect(SandboxTurn).not.toHaveBeenCalled();
   expect(conversation.state).toMatchObject({ status: 'blocked', reviewId: 'review' });
-  expect(await conversation.resume()).toBe(true);
-  expect(metering(saved).limitedUntil).toBe(expiresAt);
+  // Even after the saved reset time, the limit stays until PrairieLearn can answer.
   vi.setSystemTime('2026-10-27T04:01:00Z');
+  await expect(conversation.resume()).rejects.toThrow('did not answer');
+  expect(metering(saved).limitedUntil).toBe(expiresAt);
+  usage.mockImplementation(async () => decision());
   expect(await conversation.resume()).toBe(true);
   expect(conversation.schedule).toHaveBeenLastCalledWith(
     0,
@@ -725,7 +726,7 @@ it('saves a review result while limited and delivers it once Resume clears the l
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
   const options = vi.mocked(SandboxTurn).mock.calls[0][2];
   expect(options.input.text).toContain('The instructor denied the submitted changes.');
-  expect(metering(saved).limitedUntil).toBeNull();
+  expect(metering(saved)).toMatchObject({ pending: null, limitedUntil: null });
 });
 
 it('runs a review delivery that races a new limit, and stops it at its first model request', async () => {

@@ -1,37 +1,50 @@
--- BLOCK advance_windows
--- clock_timestamp() is read after the row lock is taken, so a concurrent report that waited for
+-- BLOCK lock_windows
+-- Creates the row on first use, with windows that have already ended, and locks it until the
+-- transaction ends. RETURNING reads the clock after the lock is taken, so a report that waited for
 -- the lock is dated after any window the other report started.
 INSERT INTO
   course_agent_usage_windows AS w (user_id, session_started_at, week_started_at)
 VALUES
-  ($user_id, clock_timestamp(), clock_timestamp())
+  ($user_id, '-infinity', '-infinity')
 ON CONFLICT (user_id) DO UPDATE
 SET
+  user_id = excluded.user_id
+RETURNING
+  clock_timestamp() AS now;
+
+-- BLOCK advance_windows
+UPDATE course_agent_usage_windows
+SET
   session_started_at = CASE
-    WHEN w.session_started_at + make_interval(secs => $session_seconds) <= clock_timestamp() THEN clock_timestamp()
-    ELSE w.session_started_at
+    WHEN session_started_at + make_interval(secs => $session_seconds) <= $now THEN $now
+    ELSE session_started_at
   END,
   week_started_at = CASE
-    WHEN w.week_started_at + make_interval(secs => $week_seconds) <= clock_timestamp() THEN clock_timestamp()
-    ELSE w.week_started_at
+    WHEN week_started_at + make_interval(secs => $week_seconds) <= $now THEN $now
+    ELSE week_started_at
   END
-  -- Skip rewriting the row when neither window ended; the row is still locked.
 WHERE
-  w.session_started_at + make_interval(secs => $session_seconds) <= clock_timestamp()
-  OR w.week_started_at + make_interval(secs => $week_seconds) <= clock_timestamp();
+  user_id = $user_id
+  AND (
+    session_started_at + make_interval(secs => $session_seconds) <= $now
+    OR week_started_at + make_interval(secs => $week_seconds) <= $now
+  );
 
 -- BLOCK select_window_costs
--- Expiry is judged here, with the clock that advanced the windows. A window that has ended has no
--- reset time, since the next request starts a new one.
+-- A window that has ended has no reset time, since the next request starts a new one.
+WITH
+  clock AS (
+    SELECT
+      coalesce($now::timestamptz, clock_timestamp()) AS now
+  )
 SELECT
-  win.name AS
-window
-,
+  win.name,
   CASE
-    WHEN win.started_at + make_interval(secs => win.seconds) > clock_timestamp() THEN win.started_at + make_interval(secs => win.seconds)
+    WHEN win.started_at + make_interval(secs => win.seconds) > clock.now THEN win.started_at + make_interval(secs => win.seconds)
   END AS resets_at,
   coalesce(sum(r.cost), 0) AS cost
 FROM
+  clock,
   course_agent_usage_windows AS w
   CROSS JOIN LATERAL (
     VALUES
@@ -53,6 +66,7 @@ FROM
 WHERE
   w.user_id = $user_id
 GROUP BY
+  clock.now,
   win.name,
   win.started_at,
   win.seconds;
