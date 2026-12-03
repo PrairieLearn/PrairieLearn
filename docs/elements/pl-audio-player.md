@@ -89,13 +89,6 @@ The decoded URL path must end with a supported extension. Query strings and frag
 
 The `player-name` attribute is required and must be unique within a question. It identifies the player's playback count independently of its audio source.
 
-Players using the same source need distinct explicit names, for example:
-
-```html title="question.html"
-<pl-audio-player file-name="prompt.wav" player-name="first-player"></pl-audio-player>
-<pl-audio-player file-name="prompt.wav" player-name="second-player"></pl-audio-player>
-```
-
 Keep the name unchanged when correcting a source path or changing a URL's query token so existing playback counts are preserved.
 
 ### Random selection
