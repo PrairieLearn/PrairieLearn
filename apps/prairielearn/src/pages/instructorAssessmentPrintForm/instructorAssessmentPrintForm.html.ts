@@ -78,7 +78,6 @@ export function InstructorAssessmentPrintForm({
       data-print-form-id="${resLocals.print_form.id}"
       data-print-document="${document}"
       data-print-form-label="${formLabel}"
-      data-print-paper-size="${paperSize}"
       data-print-include-cover="${includeCoverPage}"
       data-print-status="loading"
       data-print-question-count="${questionHtmls.length}"
@@ -91,8 +90,9 @@ export function InstructorAssessmentPrintForm({
           resLocals,
           pageTitle: isAnswerKey
             ? `${resLocals.assessment_label} answer key`
-            : `${resLocals.assessment_label} printable assessment`,
+            : `${resLocals.assessment_label} student copy`,
         })}
+        <meta name="referrer" content="no-referrer" />
         <script>
           document.urlPrefix = '${resLocals.urlPrefix}';
           window.PagedConfig = { auto: false };
@@ -124,7 +124,7 @@ export function InstructorAssessmentPrintForm({
         <style data-pagedjs-ignore>
           @media print {
             @page {
-              size: ${paperSize};
+              size: ${paperWidth} ${paperHeight};
               margin: 0;
             }
           }
@@ -155,12 +155,16 @@ export function InstructorAssessmentPrintForm({
             }
           }
         </style>
-        <script defer src="${nodeModulesAssetPath('mathjax/tex-svg.js')}"></script>
         <meta
           name="mathjax-fonts-path"
           content="${nodeModulesAssetPath('@mathjax/mathjax-newcm-font')}"
         />
+        <meta
+          name="mathjax-mhchem-font-extension-path"
+          content="${nodeModulesAssetPath('@mathjax/mathjax-mhchem-font-extension')}"
+        />
         ${compiledScriptTag('question.ts')}
+        <script defer src="${nodeModulesAssetPath('mathjax/tex-svg.js')}"></script>
       </head>
       <body>
         <div id="assessment-print-status" role="status">

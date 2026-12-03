@@ -200,7 +200,7 @@ const config: KnipConfig = {
     },
     'apps/course-agent': {
       // Worker runtime imports and the pinned CLI invoked by protocol generation.
-      ignoreDependencies: ['cloudflare', '@openai/codex'],
+      ignoreDependencies: ['@openai/codex'],
       project: ['**/*.{ts,cts,mts,tsx}'],
     },
     'apps/workspace-host': {
