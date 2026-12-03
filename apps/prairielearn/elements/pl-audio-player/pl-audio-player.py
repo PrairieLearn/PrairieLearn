@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path, PurePosixPath
-from sys import get_int_max_str_digits
 from urllib.parse import quote, unquote, urlsplit
 
 import chevron
@@ -32,16 +30,14 @@ def _playback_count_name(player_name: str) -> str:
 
 
 def _submitted_playback_count(data: pl.QuestionData, player_name: str) -> int | None:
-    raw_submitted_answers = data.get("raw_submitted_answers", {})
-    if not isinstance(raw_submitted_answers, dict):
+    value = data.get("raw_submitted_answers", {}).get(
+        _playback_count_name(player_name), "0"
+    )
+    try:
+        count = int(value)
+    except (TypeError, ValueError):
         return None
-    value = raw_submitted_answers.get(_playback_count_name(player_name), "0")
-    if not isinstance(value, str) or re.fullmatch(r"\d+", value) is None:
-        return None
-    max_digits = get_int_max_str_digits()
-    if max_digits and len(value) > max_digits:
-        return None
-    return int(value)
+    return count if count >= 0 else None
 
 
 def _validate_audio_extension(extension: str, *, attribute: str, value: str) -> None:
@@ -77,14 +73,8 @@ def _audio_source(
         )
 
     if url is not None:
-        if not url or any(character.isspace() for character in url) or "\0" in url:
-            raise ValueError("url must be a nonempty, properly escaped HTTP(S) URL.")
-        try:
-            parsed = urlsplit(url)
-            hostname = parsed.hostname
-        except ValueError as exc:
-            raise ValueError("url must be a valid absolute HTTP(S) URL.") from exc
-        if parsed.scheme not in {"http", "https"} or hostname is None:
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"http", "https"} or parsed.hostname is None:
             raise ValueError("url must be a valid absolute HTTP(S) URL.")
         url_file_name = unquote(parsed.path).rsplit("/", 1)[-1]
         _validate_audio_extension(
@@ -93,30 +83,20 @@ def _audio_source(
         return url
 
     assert file_name is not None
-    if not file_name or "\\" in file_name or "\0" in file_name:
-        raise ValueError("file-name must be a nonempty POSIX relative path.")
-    relative = PurePosixPath(file_name)
-    if relative.is_absolute() or ".." in relative.parts:
-        raise ValueError(
-            f'file-name "{file_name}" must stay inside directory "{directory}". '
-            'Absolute paths and ".." components are not allowed.'
-        )
-    if not relative.parts:
-        raise ValueError("file-name must name a file.")
     _validate_audio_extension(
-        relative.suffix.lower(), attribute="file-name", value=file_name
+        PurePosixPath(file_name).suffix.lower(), attribute="file-name", value=file_name
     )
     root = Path(data["options"][DIRECTORY_PATH_OPTIONS[directory]]).resolve()
-    path = (root / relative).resolve()
+    path = (root / file_name).resolve()
     if not path.is_relative_to(root):
         raise ValueError(
-            f'file-name "{relative.as_posix()}" resolves outside directory "{directory}".'
+            f'file-name "{file_name}" must stay inside directory "{directory}".'
         )
     if not path.is_file():
         raise FileNotFoundError(
             f'File "{file_name}" not found in directory "{directory}".'
         )
-    return relative.as_posix()
+    return path.relative_to(root).as_posix()
 
 
 def _plays(p: int) -> str:
@@ -129,7 +109,7 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
     pl.validate_element(element, SCHEMA_PATH)
     directory = pl.get_string_attrib(element, "directory", DIRECTORY_DEFAULT)
     player_name = pl.get_string_attrib(element, "player-name")
-    _max_plays(element)
+    _ = _max_plays(element)  # validate the attr
     pl.check_answers_names(data, _playback_count_name(player_name))
     _audio_source(element, data, directory)
 
@@ -150,39 +130,37 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     directory = pl.get_string_attrib(element, "directory", DIRECTORY_DEFAULT)
     player_name = pl.get_string_attrib(element, "player-name")
     source = _audio_source(element, data, directory)
-    external_audio = pl.has_attrib(element, "url")
-    if external_audio:
+    if pl.has_attrib(element, "url"):
         src = source
     else:
         base_url = str(data["options"][DIRECTORY_URL_OPTIONS[directory]]).rstrip("/")
         src = f"{base_url}/{quote(source)}"
-    max_plays = _max_plays(element)
+    max_plays = None if data["manual_grading"] else _max_plays(element)
+    allow_pause = data["manual_grading"] or pl.get_boolean_attrib(
+        element, "allow-pause", True
+    )
+    allow_seeking = data["manual_grading"] or pl.get_boolean_attrib(
+        element, "allow-seeking", max_plays is None
+    )
     dom_id = pl.get_uuid()
     variant_id = data["options"].get("variant_id")
     client_config: dict[str, bool | int | str | None] = {
-        "allowPause": pl.get_boolean_attrib(element, "allow-pause", True),
-        "allowSeeking": pl.get_boolean_attrib(
-            element, "allow-seeking", max_plays is None
-        ),
+        "allowPause": allow_pause,
+        "allowSeeking": allow_seeking,
         "maxPlays": max_plays,
         "playerName": player_name,
         "variantId": str(variant_id) if variant_id is not None else None,
-        "externalAudio": external_audio,
     }
-    if data["manual_grading"]:
-        client_config.update({
-            "allowPause": True,
-            "allowSeeking": True,
-            "maxPlays": None,
-        })
 
     plays_used = _submitted_playback_count(data, player_name)
     grading_play_count = None
     if data["manual_grading"] and not data["ai_grading"]:
         if plays_used is None:
             grading_play_count = "Playback count unavailable"
-        elif max_plays is not None:
-            grading_play_count = f"Student used {plays_used} of {_plays(max_plays)}."
+        elif configured_max_plays is not None:
+            grading_play_count = (
+                f"Student used {plays_used} of {_plays(configured_max_plays)}."
+            )
         else:
             grading_play_count = f"Student used {_plays(plays_used)}."
     params = {
@@ -190,7 +168,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "dom_id": dom_id,
         "label": pl.get_string_attrib(element, "label", "").strip(),
         "grading_play_count": grading_play_count,
-        "limited_playback": client_config["maxPlays"] is not None,
+        "limited_playback": max_plays is not None,
         "playback_count_name": _playback_count_name(player_name),
         "plays_used": plays_used if plays_used is not None else 0,
         "src": src,

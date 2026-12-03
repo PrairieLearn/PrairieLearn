@@ -16,7 +16,6 @@ const windows: JSDOM[] = [];
 const defaultConfig = {
   allowPause: true,
   allowSeeking: false,
-  externalAudio: false,
   maxPlays: 2 as number | null,
   playerName: 'prompt',
   variantId: '99',
@@ -57,8 +56,6 @@ function createPlayer({
   document.body.insertAdjacentHTML('beforeend', markup);
   const container = document.body.lastElementChild!;
   const media = container.querySelector('audio')!;
-  const controls = container.querySelector<HTMLElement>('.pl-audio-player-controls')!;
-  const placeholder = container.querySelector<HTMLElement>('.pl-audio-player-placeholder')!;
   const playButton = container.querySelector<HTMLButtonElement>('.pl-audio-player-play')!;
   const count = container.querySelector<HTMLInputElement>('.pl-audio-player-playback-count')!;
   const state = { paused: true, ended: false };
@@ -102,8 +99,6 @@ function createPlayer({
     dom,
     container,
     media,
-    controls,
-    placeholder,
     playButton,
     play,
     count,
@@ -265,6 +260,7 @@ describe('pl-audio-player', () => {
       await first.initialize();
       first.start();
       second.start();
+      await Promise.resolve();
       expect(first.media.paused).toBe(allowPause);
       expect(second.media.paused).toBe(!allowPause);
       expect(second.count.value).toBe(allowPause ? '1' : '0');
@@ -342,6 +338,24 @@ describe('pl-audio-player', () => {
     expect(player.count.value).toBe('1');
   });
 
+  it('synchronizes volume without storage while preserving local mute state', async () => {
+    const first = createPlayer({ storageUnavailable: true });
+    const second = createPlayer({ dom: first.dom, config: { playerName: 'second' } });
+    second.media.muted = true;
+    await first.initialize();
+    const volume = first.container.querySelector<HTMLInputElement>('.pl-audio-player-volume')!;
+
+    volume.value = '0.35';
+    volume.dispatchEvent(new first.dom.window.Event('input'));
+    first.dispatch('volumechange');
+    second.dispatch('volumechange');
+
+    expect(first.media.volume).toBe(0.35);
+    expect(second.media.volume).toBe(0.35);
+    expect(first.media.muted).toBe(false);
+    expect(second.media.muted).toBe(true);
+  });
+
   it('allows pausing while muted and requires audible volume to resume the final session', async () => {
     const player = createPlayer({ config: { maxPlays: 1 } });
     await player.initialize();
@@ -380,25 +394,32 @@ describe('pl-audio-player', () => {
     expect(player.count.value).toBe('1');
   });
 
-  it('keeps native controls hidden when initialization fails', async () => {
+  it('shows loading while local audio loads and buffers', async () => {
     const player = createPlayer();
-    vi.spyOn(player.dom.window.console, 'error').mockImplementation(() => {});
-    vi.spyOn(player.media, 'addEventListener').mockImplementation(() => {
-      throw new Error('Setup failed');
-    });
-
     await player.initialize();
 
-    expect(player.media.controls).toBe(false);
-    expect(player.media.hidden).toBe(true);
-    expect(player.controls.hidden).toBe(true);
-    expect(player.placeholder.textContent).toBe(
-      'Audio player failed to load. Reload the page to try again.',
+    expect(player.playButton.getAttribute('aria-busy')).toBe('true');
+    player.dispatch('loadedmetadata');
+    expect(player.container.querySelector('.pl-audio-player-time')!.textContent).toBe(
+      '0:00 / 0:10',
     );
+    expect(player.playButton.getAttribute('aria-busy')).toBe('true');
+    player.dispatch('canplay');
+    expect(player.playButton.getAttribute('aria-busy')).toBe('false');
+    player.playButton.click();
+    expect(player.playButton.getAttribute('aria-busy')).toBe('true');
+    player.dispatch('playing');
+    expect(player.playButton.getAttribute('aria-busy')).toBe('false');
+    player.dispatch('waiting');
+    expect(player.playButton.getAttribute('data-icon')).toBe('loading');
+    expect(player.playButton.getAttribute('aria-busy')).toBe('true');
+    player.dispatch('playing');
+    expect(player.playButton.getAttribute('aria-busy')).toBe('false');
+    expect(player.count.value).toBe('1');
   });
 
   it('reports audio that failed before the controls initialized', async () => {
-    const player = createPlayer({ config: { externalAudio: true } });
+    const player = createPlayer();
     Object.defineProperty(player.media, 'error', { value: { code: 4 } });
 
     await player.initialize();
@@ -456,6 +477,16 @@ describe('pl-audio-player', () => {
       player.container.querySelector<HTMLElement>('.pl-audio-player-play-tooltip')!.hidden,
     ).toBe(true);
     expect(player.playButton.disabled).toBe(true);
+    const lock = player.container.querySelector<HTMLElement>('.pl-audio-player-play-lock')!;
+    player.container.querySelector('.pl-audio-player-remaining')!.textContent =
+      'No plays remaining';
+    lock.click();
+    expect(player.container.querySelector('.pl-audio-player-status')!.textContent).toBe('');
+    const seekLock = player.container.querySelector<HTMLElement>('.pl-audio-player-seek-lock')!;
+    seekLock.click();
+    expect(player.container.querySelector('.pl-audio-player-status')!.textContent).toBe(
+      'Seeking disabled.',
+    );
     await expect(player.media.play()).rejects.toThrow('Playback was interrupted by a pause.');
     player.dispatch('playing');
     expect(player.media.paused).toBe(true);
@@ -544,12 +575,16 @@ describe('pl-audio-player', () => {
     player.media.currentTime = 0;
     player.dispatch('seeking');
     expect(player.media.currentTime).toBe(5);
+    expect(
+      player.container.querySelector<HTMLInputElement>('.pl-audio-player-seek')!.disabled,
+    ).toBe(true);
     for (const button of player.container.querySelectorAll<HTMLButtonElement>(
       '.pl-audio-player-skip',
     )) {
-      button.dispatchEvent(new player.dom.window.Event('click'));
-      expect(player.media.currentTime).toBe(5);
+      expect(button.hidden).toBe(true);
     }
+    player.dispatch('seeking');
+    expect(player.media.currentTime).toBe(5);
     player.finish();
     player.media.currentTime = 0;
     player.dispatch('seeking');

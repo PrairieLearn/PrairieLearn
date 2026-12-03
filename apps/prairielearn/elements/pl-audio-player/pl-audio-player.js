@@ -8,8 +8,13 @@
   const TEST_TONE_DURATION = 0.2;
   const TEST_TONE_GAP = 0.08;
   const TEST_TONE_PADDING = 0.3;
-  const volumePreferenceManagers = new WeakMap();
-  let transientVolumePreferenceManager = null;
+  const storage = (() => {
+    try {
+      return localStorage;
+    } catch {
+      return null;
+    }
+  })();
   let testSoundAudioContext = null;
 
   function isVolume(value) {
@@ -21,16 +26,15 @@
   }
 
   class VolumePreferenceManager {
-    constructor(storage) {
-      this.storage = storage;
-      this.$events = $({});
+    constructor() {
+      this.controllers = new Set();
       this.preference = this.#read();
     }
 
     #read() {
-      if (!this.storage) return null;
+      if (!storage) return null;
       try {
-        const value = JSON.parse(this.storage.getItem(VOLUME_STORAGE_KEY));
+        const value = JSON.parse(storage.getItem(VOLUME_STORAGE_KEY));
         if (!isVolume(value?.volume)) return null;
         const lastAudibleVolume = isAudibleVolume(value?.lastAudibleVolume)
           ? value.lastAudibleVolume
@@ -44,19 +48,17 @@
     }
 
     #persist() {
-      if (!this.storage || !this.preference) return;
+      if (!storage) return;
       try {
-        this.storage.setItem(VOLUME_STORAGE_KEY, JSON.stringify(this.preference));
+        storage.setItem(VOLUME_STORAGE_KEY, JSON.stringify(this.preference));
       } catch {
         // Storage can be disabled, full, or blocked by browser privacy settings.
       }
     }
 
     register(controller) {
-      this.$events.on('preferencechange', (_event, preference) => {
-        controller.applyVolumePreference(preference, false);
-      });
-      if (this.preference) controller.applyVolumePreference(this.preference, true);
+      this.controllers.add(controller);
+      if (this.preference) controller.applyVolumePreference(this.preference);
     }
 
     update(volume) {
@@ -66,24 +68,11 @@
         : (this.preference?.lastAudibleVolume ?? 1);
       this.preference = { volume, lastAudibleVolume };
       this.#persist();
-      this.$events.trigger('preferencechange', [this.preference]);
+      for (const controller of this.controllers) controller.applyVolumePreference(this.preference);
     }
   }
 
-  function volumePreferenceManager(storage) {
-    if (storage && (typeof storage === 'object' || typeof storage === 'function')) {
-      let manager = volumePreferenceManagers.get(storage);
-      if (!manager) {
-        manager = new VolumePreferenceManager(storage);
-        volumePreferenceManagers.set(storage, manager);
-      }
-      return manager;
-    }
-
-    // Keep browser instances synchronized even when persistent storage is unavailable.
-    transientVolumePreferenceManager ??= new VolumePreferenceManager(null);
-    return transientVolumePreferenceManager;
-  }
+  const volumePreferenceManager = new VolumePreferenceManager();
 
   class PlaybackCoordinator {
     constructor() {
@@ -108,8 +97,8 @@
 
   class PlaybackBudget {
     constructor(maxPlays, playsUsed = 0) {
-      this.maxPlays = Number.isInteger(maxPlays) ? maxPlays : null;
-      this.playsUsed = Number.isInteger(playsUsed) && playsUsed >= 0 ? playsUsed : 0;
+      this.maxPlays = maxPlays;
+      this.playsUsed = playsUsed;
       this.sessionActive = false;
     }
 
@@ -160,18 +149,15 @@
       this.$playbackNotice = this.$container.find('.pl-audio-player-playback-notice').first();
       this.$remaining = this.$container.find('.pl-audio-player-remaining').first();
       this.$status = this.$container.find('.pl-audio-player-status').first();
-      this.storage = this.#browserStorage();
       this.playbackStorageKey = config.variantId
         ? `pl-audio-player:v3:${config.variantId}:${config.playerName}`
         : null;
-      this.volumePreferenceManager = volumePreferenceManager(this.storage);
       this.lastAllowedTime = 0;
-      this.lastAudibleVolume = 1;
-      this.lastAppliedVolume = null;
-      this.lastAppliedMuted = null;
+      this.lastAudibleVolume = isAudibleVolume(this.media.volume) ? this.media.volume : 1;
+      this.lastAppliedVolume = this.media.volume;
+      this.lastAppliedMuted = this.media.muted;
       this.internalPause = false;
-      this.internalSeek = false;
-      this.loading = Boolean(config.externalAudio && this.media?.readyState < 1);
+      this.loading = this.media.readyState < 1;
       this.testSoundPlaying = false;
       this.testSoundAnimationFrame = null;
 
@@ -184,13 +170,7 @@
       // previously unavailable. Keep both recovery paths at the highest observed count.
       if (submittedPlays > persistedPlays) this.#persist();
 
-      if (!this.media) return;
-      this.lastAudibleVolume = isAudibleVolume(this.media.volume) ? this.media.volume : 1;
-      this.volumePreferenceManager.register(this);
-      if (this.lastAppliedVolume === null) {
-        this.lastAppliedVolume = this.media.volume;
-        this.lastAppliedMuted = this.media.muted;
-      }
+      volumePreferenceManager.register(this);
       this.#bind();
       this.#renderState();
       // Metadata can fail to load before the document-ready handler runs.
@@ -200,18 +180,10 @@
       this.$controls.prop('hidden', false);
     }
 
-    #browserStorage() {
-      try {
-        return localStorage;
-      } catch {
-        return null;
-      }
-    }
-
     #readPersistedPlays() {
-      if (!this.storage || !this.playbackStorageKey) return 0;
+      if (!storage || !this.playbackStorageKey) return 0;
       try {
-        const value = JSON.parse(this.storage.getItem(this.playbackStorageKey));
+        const value = JSON.parse(storage.getItem(this.playbackStorageKey));
         return Number.isInteger(value?.playsUsed) && value.playsUsed >= 0 ? value.playsUsed : 0;
       } catch {
         return 0;
@@ -225,9 +197,9 @@
 
     #persist() {
       this.$playbackCount.val(String(this.budget.playsUsed));
-      if (!this.storage || !this.playbackStorageKey) return;
+      if (!storage || !this.playbackStorageKey) return;
       try {
-        this.storage.setItem(
+        storage.setItem(
           this.playbackStorageKey,
           JSON.stringify({ playsUsed: this.budget.playsUsed }),
         );
@@ -255,7 +227,7 @@
         'playing.plAudioPlayer': () => this.#onPlaying(),
         'pause.plAudioPlayer': () => this.#onPause(),
         'ended.plAudioPlayer': () => this.#onEnded(),
-        'loadedmetadata.plAudioPlayer': () => this.#setLoading(false),
+        'loadedmetadata.plAudioPlayer': () => this.#renderProgress(),
         'canplay.plAudioPlayer': () => this.#setLoading(false),
         'waiting.plAudioPlayer': () => this.#setLoading(true),
         'durationchange.plAudioPlayer': () => this.#renderProgress(),
@@ -275,14 +247,10 @@
       this.#bindLockout(this.$seekLock);
     }
 
-    applyVolumePreference(preference, initialize) {
-      if (!this.media) return;
+    applyVolumePreference(preference) {
       this.lastAudibleVolume = preference.lastAudibleVolume;
       const volume = preference.volume;
       if (this.media.volume !== volume) this.media.volume = volume;
-      if (initialize && this.media.muted) {
-        this.media.muted = false;
-      }
       this.lastAppliedVolume = volume;
       this.lastAppliedMuted = this.media.muted;
       this.#renderState();
@@ -297,10 +265,7 @@
     }
 
     #setLoading(loading) {
-      if (!this.config.externalAudio || this.loading === loading) {
-        if (!loading) this.#renderProgress();
-        return;
-      }
+      if (this.loading === loading) return;
       this.loading = loading;
       this.#renderState();
     }
@@ -322,7 +287,9 @@
     #showLockout($lock) {
       const message = $lock.attr('data-lockout-message');
       if (!message) return;
-      this.#setStatus(message === this.$remaining.text() ? '' : message);
+      const playsExhausted =
+        $lock.is(this.$playLock) && this.budget.exhausted && !this.budget.sessionActive;
+      this.#setStatus(playsExhausted ? '' : message);
       $lock.attr('data-show-tooltip', 'true');
     }
 
@@ -438,45 +405,24 @@
     }
 
     #togglePlayback() {
-      if (!this.media.paused && !this.media.ended) {
-        if (!this.config.allowPause) {
-          this.#showLockout(this.$playLock);
-          return;
-        }
+      if (!this.media.paused) {
         this.media.pause();
         return;
       }
 
-      if ((this.budget.exhausted && !this.budget.sessionActive) || this.#playbackBlockedByMute()) {
-        this.#showLockout(this.$playLock);
-        return;
-      }
-      if (!playbackCoordinator.requestPlayback(this)) {
-        this.#setStatus(PLAYBACK_CONFLICT_MESSAGE);
+      this.media.play().catch((error) => {
+        if (error.name === 'AbortError') return;
+        if (this.media.error) {
+          this.#onError();
+          return;
+        }
+        this.#setLoading(false);
+        this.#setStatus('Could not start playback.');
         this.#renderState();
-        return;
-      }
-      this.#setLoading(true);
-      const started = this.media.play();
-      if (started && typeof started.catch === 'function') {
-        started.catch((error) => {
-          if (error.name === 'AbortError') return;
-          if (this.media.error) {
-            this.#onError();
-            return;
-          }
-          this.#setLoading(false);
-          this.#setStatus('Could not start playback.');
-          this.#renderState();
-        });
-      }
+      });
     }
 
     #seekTo(nextTime) {
-      if (!this.config.allowSeeking) {
-        this.#showLockout(this.$seekLock);
-        return;
-      }
       const duration = this.media.duration;
       if (!Number.isFinite(nextTime) || !Number.isFinite(duration) || duration <= 0) return;
       this.media.currentTime = Math.max(0, Math.min(nextTime, duration));
@@ -485,12 +431,6 @@
 
     async #playTestSound() {
       if (this.testSoundPlaying) return;
-      const AudioContextClass = globalThis.AudioContext ?? globalThis.webkitAudioContext;
-      if (!AudioContextClass) {
-        this.#hideTestSound('pl-audio-player test sound is not supported in this browser.');
-        return;
-      }
-
       this.testSoundPlaying = true;
       this.$testSoundButton.prop('disabled', true).addClass('btn-primary');
       this.$seekLock.attr('data-test-sound-playing', 'true');
@@ -498,7 +438,7 @@
       let gain = null;
       try {
         if (!testSoundAudioContext || testSoundAudioContext.state === 'closed') {
-          testSoundAudioContext = new AudioContextClass();
+          testSoundAudioContext = new AudioContext();
         }
         if (testSoundAudioContext.state === 'suspended') {
           await testSoundAudioContext.resume();
@@ -566,8 +506,7 @@
     #hideTestSound(message, error) {
       this.#resetTestSound();
       this.$testSoundControl.prop('hidden', true);
-      if (error) console.error(message, error);
-      else console.error(message);
+      console.error(message, error);
     }
 
     #toggleMuted() {
@@ -637,8 +576,7 @@
         return;
       }
       this.#setStatus('Pausing disabled.');
-      const resumed = this.media.play();
-      if (resumed && typeof resumed.catch === 'function') resumed.catch(() => {});
+      this.media.play().catch(() => {});
       this.#renderState();
     }
 
@@ -657,11 +595,9 @@
     }
 
     #onSeeking() {
-      if (this.config.allowSeeking || this.internalSeek) return;
+      if (this.config.allowSeeking) return;
       if (Math.abs(this.media.currentTime - this.lastAllowedTime) < 0.25) return;
-      this.internalSeek = true;
       this.media.currentTime = this.lastAllowedTime;
-      this.internalSeek = false;
       this.#setStatus('Seeking disabled.');
       this.#renderProgress();
     }
@@ -683,7 +619,7 @@
 
       this.lastAppliedVolume = this.media.volume;
       this.lastAppliedMuted = this.media.muted;
-      this.volumePreferenceManager.update(this.media.volume);
+      volumePreferenceManager.update(this.media.volume);
       this.#renderState();
     }
 
@@ -701,21 +637,8 @@
   // initialize on load
   $(() => {
     $('[data-pl-audio-player-config]').each((_index, container) => {
-      const $container = $(container);
-      if ($container.data('pl-audio-player-initialized')) return;
-      try {
-        const config = JSON.parse($container.attr('data-pl-audio-player-config'));
-        new AudioPlayerController(container, config);
-        $container.data('pl-audio-player-initialized', true);
-      } catch (error) {
-        $container.find('audio').off('.plAudioPlayer');
-        $container.find('.pl-audio-player-controls').prop('hidden', true);
-        $container
-          .find('.pl-audio-player-placeholder')
-          .prop('hidden', false)
-          .text('Audio player failed to load. Reload the page to try again.');
-        console.error('pl-audio-player initialization failed', error);
-      }
+      const config = JSON.parse($(container).attr('data-pl-audio-player-config'));
+      new AudioPlayerController(container, config);
     });
   });
 })(jQuery);

@@ -63,7 +63,7 @@ Choose exactly one source: `file-name` or `url`. Supported file extensions are `
 
     Actual playback depends on the audio codec and the student's browser and operating system. The element checks extensions without inspecting or converting the audio contents. _It can not check compatibility with student systems._
 
-Local paths use forward slashes and must stay inside the selected client-files directory. Paths such as `./clip.mp3` and `clips/./prompt.wav` are accepted; redundant `.` components and repeated slashes are normalized. Absolute paths, `..` components, and symlinks that resolve outside the selected directory are rejected. The referenced file must exist.
+Local paths use forward slashes and must resolve to an existing file inside the selected client-files directory. Redundant path components such as `.`, `..`, and repeated slashes are normalized before generating the audio URL. Absolute paths and symlinks are accepted only when they resolve inside the selected directory.
 
 For a file stored in `clientFilesCourse/shared/prompt.wav`:
 
@@ -115,7 +115,7 @@ def generate(data):
 
 ### Playback limits and controls
 
-The player displays a loading placeholder until its controls and playback limits are initialized. JavaScript is required for playback; if initialization fails, the player displays an error asking the student to reload the page.
+The player displays a loading placeholder until its controls and playback limits are initialized. JavaScript is required for playback. The play button displays a loading indicator while the recording loads or buffers.
 
 A play is counted when the browser reports that audio is actually playing. A loading failure before playback starts does not use a play. Pausing and resuming stays within the same session; playing again after the audio ends starts another session. Likewise, seeking does not use another play when seeking is enabled.
 

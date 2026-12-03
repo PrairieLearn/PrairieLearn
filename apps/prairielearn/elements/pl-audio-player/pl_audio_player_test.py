@@ -57,7 +57,7 @@ def parse(html: str, data: dict[str, Any]) -> None:
 def test_explicit_question_file_is_resolved_and_rendered(data: dict[str, Any]) -> None:
     write_media(data, "clips/hello world.wav")
     html = (
-        '<pl-audio-player file-name="./clips//./hello world.wav" '
+        '<pl-audio-player file-name="./clips//../clips/./hello world.wav" '
         'player-name="hello"></pl-audio-player>'
     )
 
@@ -208,13 +208,13 @@ def test_local_file_rejects_symlink_escape(
     root = Path(data["options"]["client_files_course_path"])
     (root / "escape").symlink_to(outside, target_is_directory=True)
 
-    with pytest.raises(ValueError, match="resolves outside") as exc_info:
+    with pytest.raises(ValueError, match="stay inside") as exc_info:
         prepare(
             '<pl-audio-player file-name="./escape/clip.wav" directory="clientFilesCourse" player-name="prompt"></pl-audio-player>',
             data,
         )
 
-    assert 'file-name "escape/clip.wav"' in str(exc_info.value)
+    assert 'file-name "./escape/clip.wav"' in str(exc_info.value)
     assert 'directory "clientFilesCourse"' in str(exc_info.value)
 
 
@@ -295,6 +295,7 @@ def test_players_with_the_same_source_have_independent_counts(
         ("0", "0", "Student used 0 plays."),
         ("2", "2", "Student used 2 plays."),
         ("invalid", "0", "Playback count unavailable"),
+        ("-1", "0", "Playback count unavailable"),
         pytest.param("9" * 5000, "0", "Playback count unavailable", id="overlong"),
     ],
 )
@@ -392,6 +393,9 @@ def test_player_is_unrestricted_in_manual_grading_view(
     assert config["allowPause"] is True
     assert config["allowSeeking"] is True
     assert config["maxPlays"] is None
+    assert not document.xpath(
+        ".//span[contains(@class, 'pl-audio-player-playback-limit')]"
+    )
     grading_count = document.xpath(
         ".//span[contains(@class, 'pl-audio-player-grading-play-count')]"
     )[0]

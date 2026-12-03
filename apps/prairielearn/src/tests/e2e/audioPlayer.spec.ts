@@ -46,6 +46,13 @@ test('reports load failures and preserves cross-tab usage through submission and
   await page.getByRole('group', { name: 'Play. No plays left', exact: true }).hover();
   await expect(page.getByRole('tooltip', { name: 'No plays left', exact: true })).toBeHidden();
 
+  await otherPlay.click();
+  await expect(otherPlay).toBeDisabled();
+  await expect(
+    otherTab.getByRole('status').getByText('No plays left', { exact: true }),
+  ).toBeVisible();
+  await expect(otherTab.getByText('Could not start playback.', { exact: true })).toBeHidden();
+
   await otherTab.getByRole('textbox', { name: 'Answer' }).fill('-1');
   await otherTab.getByRole('button', { name: 'Save only', exact: true }).click();
   await expect(otherTab.getByRole('heading', { name: 'Submitted answer' })).toBeVisible();
