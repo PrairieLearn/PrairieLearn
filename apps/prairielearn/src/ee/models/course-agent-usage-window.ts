@@ -30,10 +30,7 @@ const CourseAgentUsageWindowCostSchema = z.object({
   cost: z.number(),
 });
 
-/**
- * The user's windows and their spending in each, as of `now` or else the current time; none if
- * the user has never used the agent.
- */
+/** The user's windows and their spending in each as of `now`; none if the user never used the agent. */
 export async function selectCourseAgentUsageWindowCosts({
   user_id,
   now,
@@ -41,7 +38,7 @@ export async function selectCourseAgentUsageWindowCosts({
   week_seconds,
 }: {
   user_id: string;
-  now: Date | null;
+  now: Date;
   session_seconds: number;
   week_seconds: number;
 }) {

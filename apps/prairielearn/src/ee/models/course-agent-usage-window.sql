@@ -8,6 +8,7 @@ VALUES
   ($user_id, '-infinity', '-infinity')
 ON CONFLICT (user_id) DO UPDATE
 SET
+  -- A no-op update that locks an existing row; DO NOTHING would neither lock nor return it.
   user_id = excluded.user_id
 RETURNING
   clock_timestamp() AS now;
@@ -32,19 +33,13 @@ WHERE
 
 -- BLOCK select_window_costs
 -- A window that has ended has no reset time, since the next request starts a new one.
-WITH
-  clock AS (
-    SELECT
-      coalesce($now::timestamptz, clock_timestamp()) AS now
-  )
 SELECT
   win.name,
   CASE
-    WHEN win.started_at + make_interval(secs => win.seconds) > clock.now THEN win.started_at + make_interval(secs => win.seconds)
+    WHEN win.started_at + make_interval(secs => win.seconds) > $now THEN win.started_at + make_interval(secs => win.seconds)
   END AS resets_at,
   coalesce(sum(r.cost), 0) AS cost
 FROM
-  clock,
   course_agent_usage_windows AS w
   CROSS JOIN LATERAL (
     VALUES
@@ -66,7 +61,6 @@ FROM
 WHERE
   w.user_id = $user_id
 GROUP BY
-  clock.now,
   win.name,
   win.started_at,
   win.seconds;

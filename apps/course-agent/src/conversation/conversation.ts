@@ -82,8 +82,8 @@ export interface MeteringState {
   pending: UsageReport | null;
   /**
    * When the reached usage limit resets, as of PrairieLearn's last decision. It gates new inference
-   * and turns until Resume finds PrairieLearn no longer applies a limit, or, if PrairieLearn is
-   * unreachable, until this time passes. The sandbox lifecycle, including idle expiry, continues.
+   * and turns until Resume finds PrairieLearn no longer applies a limit. The sandbox lifecycle,
+   * including idle expiry, continues.
    */
   limitedUntil: string | null;
 }
@@ -1430,7 +1430,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * Resume repairs a blocked sandbox, clears a usage limit that no longer applies, then delivers a
    * waiting review result, even one that waits for Resume. It never repeats an interrupted prompt.
    * Automatic recovery passes explicit: false so it only repairs; a result that does not wait for
-   * Resume is still delivered afterwards.
+   * Resume is still delivered afterwards. Returns false if there was nothing to resume or another
+   * Resume is underway.
    */
   async resume({ explicit = true }: { explicit?: boolean } = {}): Promise<boolean> {
     // A waiting result is delivered when the current turn ends, or is being delivered now (for
