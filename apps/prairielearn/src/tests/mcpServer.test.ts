@@ -1,9 +1,12 @@
 import * as crypto from 'node:crypto';
+import * as path from 'node:path';
 
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import * as cheerio from 'cheerio';
+import { execa } from 'execa';
 import fetchCookie from 'fetch-cookie';
+import fs from 'fs-extra';
 import { errors } from 'oidc-provider';
 import { afterAll, assert, beforeAll, describe, expect, test } from 'vitest';
 
@@ -12,8 +15,19 @@ import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 import { OauthRecordAdapter } from '../ee/lib/oauth/adapter.js';
 import { selectOptionalOauthRecord } from '../ee/models/oauth-record.js';
 import { config } from '../lib/config.js';
+import {
+  insertCoursePermissionsByUserUid,
+  updateCoursePermissionsRole,
+} from '../models/course-permissions.js';
+import { selectCourseById } from '../models/course.js';
 
+import {
+  type CourseRepoFixture,
+  createCourseRepoFixture,
+  updateCourseRepository,
+} from './helperCourse.js';
 import * as helperServer from './helperServer.js';
+import * as syncUtil from './sync/util.js';
 import { getOrCreateUser, withUser } from './utils/auth.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -34,11 +48,19 @@ const REDIRECT_URI = 'http://127.0.0.1:9/callback';
 
 const siteUrl = `http://localhost:${config.serverPort}`;
 
+function newBrowser(jar?: InstanceType<typeof fetchCookie.toughCookie.CookieJar>) {
+  return fetchCookie(fetch, jar);
+}
+type Browser = ReturnType<typeof newBrowser>;
+
 /**
  * Connects an agent the way a real one does: it registers, the signed-in user approves it in a
  * browser (`browser` keeps that browser's cookies), and it exchanges the code for tokens.
  */
-async function connect(browser = fetchCookie(fetch)) {
+async function connect({
+  browser = newBrowser(),
+  scope = 'skills:read',
+}: { browser?: Browser; scope?: string } = {}) {
   const registration = await fetch(`${siteUrl}/pl/oauth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -47,7 +69,7 @@ async function connect(browser = fetchCookie(fetch)) {
       redirect_uris: [REDIRECT_URI],
       token_endpoint_auth_method: 'none',
       // Claude Code names the scope it will ask for, which the library only accepts if it knows it.
-      scope: 'skills:read',
+      scope,
     }),
   });
   assert.equal(registration.status, 201);
@@ -61,7 +83,7 @@ async function connect(browser = fetchCookie(fetch)) {
       redirect_uri: REDIRECT_URI,
       code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
       code_challenge_method: 'S256',
-      scope: 'skills:read',
+      scope,
       resource: `${siteUrl}/pl/mcp`,
     })}`,
   );
@@ -119,6 +141,16 @@ async function withMcpClient<T>(accessToken: string, run: (client: Client) => Pr
   } finally {
     await client.close();
   }
+}
+
+async function callTool(accessToken: string, name: string, args: Record<string, unknown>) {
+  return await withMcpClient(accessToken, async (client) => {
+    const result = await client.callTool({ name, arguments: args });
+    return {
+      isError: result.isError === true,
+      text: (result.content as { text: string }[]).map((part) => part.text).join('\n'),
+    };
+  });
 }
 
 async function mcpStatus(accessToken: string) {
@@ -224,15 +256,18 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     // an agent: it still holds the authorization server's own session cookies, which must not
     // carry the first user over.
     const firstJar = new fetchCookie.toughCookie.CookieJar();
-    await connect(fetchCookie(fetch, firstJar));
+    await connect({ browser: newBrowser(firstJar) });
     const secondJar = new fetchCookie.toughCookie.CookieJar();
     for (const cookie of await firstJar.getCookies(`${siteUrl}/pl/oauth/authorize`)) {
       if (cookie.key.startsWith('_session')) await secondJar.setCookie(cookie, siteUrl);
     }
-    const browser = fetchCookie(fetch, secondJar);
+    const browser = newBrowser(secondJar);
     const other = { uid: 'other@example.com', name: 'Other User', uin: '000000002' };
     const otherUser = await getOrCreateUser(other);
-    const { approvalPageText, tokens } = await withUser(other, async () => await connect(browser));
+    const { approvalPageText, tokens } = await withUser(
+      other,
+      async () => await connect({ browser }),
+    );
     assert.include(approvalPageText, 'Other User');
 
     const record = await selectOptionalOauthRecord({
@@ -326,5 +361,63 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     } finally {
       config.mcpOauthRegistrationsPerHour = Infinity;
     }
+  });
+
+  test('an agent is offered only the tools the user allowed', async function () {
+    const { approvalPageText, tokens } = await connect({ scope: 'course:sync' });
+    assert.include(approvalPageText, 'Sync courses you can edit');
+    assert.notInclude(approvalPageText, "Read PrairieLearn's instructions");
+    const tools = await withMcpClient(
+      tokens.access_token,
+      async (client) => (await client.listTools()).tools,
+    );
+    assert.sameMembers(
+      tools.map((tool) => tool.name),
+      ['sync_course'],
+    );
+  });
+
+  describe('sync_course', function () {
+    let fixture: CourseRepoFixture;
+    let courseId: string;
+
+    beforeAll(async () => {
+      fixture = await createCourseRepoFixture({
+        populateOrigin: (dir) => syncUtil.writeCourseToDirectory(syncUtil.getCourseData(), dir),
+      });
+      courseId = (await syncUtil.syncCourseData(fixture.courseLiveDir)).courseId;
+      await updateCourseRepository({ courseId, repository: fixture.courseOriginDir });
+    });
+
+    test("pulls and syncs what was pushed, with the user's own access", async function () {
+      const { tokens } = await connect({ scope: 'course:sync' });
+      const sync = () => callTool(tokens.access_token, 'sync_course', { course_id: courseId });
+      // The development user is an administrator, which must not count for an agent.
+      assert.include((await sync()).text, 'does not have access');
+
+      const user = await insertCoursePermissionsByUserUid({
+        course_id: courseId,
+        uid: config.authUid!,
+        course_role: 'Viewer',
+        authn_user_id: '1',
+      });
+      assert.include((await sync()).text, 'needs Editor');
+
+      await updateCoursePermissionsRole({
+        course_id: courseId,
+        user_id: user.id,
+        course_role: 'Editor',
+        authn_user_id: '1',
+      });
+      const infoCourse = path.join(fixture.courseDevDir, 'infoCourse.json');
+      await fs.writeJson(infoCourse, { ...(await fs.readJson(infoCourse)), title: 'Pushed title' });
+      await execa('git', ['commit', '-am', 'Change the title'], { cwd: fixture.courseDevDir });
+      await execa('git', ['push'], { cwd: fixture.courseDevDir });
+
+      const synced = await sync();
+      assert.include(synced.text, 'The sync succeeded.');
+      assert.isFalse(synced.isError);
+      assert.equal((await selectCourseById(courseId)).title, 'Pushed title');
+    });
   });
 });

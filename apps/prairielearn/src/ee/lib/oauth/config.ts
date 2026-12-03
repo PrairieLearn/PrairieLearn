@@ -10,6 +10,8 @@ export const MCP_PATH = '/pl/mcp';
  */
 export const OAUTH_SCOPES = {
   'skills:read': "Read PrairieLearn's instructions for writing course content",
+  'course:sync':
+    'Sync courses you can edit, so that changes pushed to their repositories take effect',
 } as const;
 
 export type OauthScope = keyof typeof OAUTH_SCOPES;

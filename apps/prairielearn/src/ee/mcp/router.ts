@@ -112,6 +112,8 @@ router.all(
     expectedResource: resource,
   }),
   asyncHandler(async (req, res) => {
+    // The server is built from the token's details alone, so the caller's address rides along.
+    if (req.auth) req.auth.extra = { ...req.auth.extra, ip: req.ip ?? null };
     await mcpHandler(req, res, req.body);
   }),
 );
