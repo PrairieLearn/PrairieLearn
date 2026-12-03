@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 
 import type { Review } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
-import { execute } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 import * as Sentry from '@prairielearn/sentry';
 
 import type { Course, CourseAgentConversation, User } from '../../../lib/db-types.js';
@@ -44,6 +44,8 @@ import {
   resumeCourseAgentConversation,
 } from './client.js';
 import { createReviewDiff } from './review-diff.js';
+
+const sql = loadSqlEquiv(import.meta.url);
 
 // Other suites can load the real dependencies because Vitest disables module isolation.
 vi.hoisted(() => vi.resetModules());
@@ -252,6 +254,10 @@ it('approves a submitted review as the owner only on auto-approve, while they ca
     authn_user_id: '1',
   });
   await expect(report()).resolves.toEqual({ approved: false });
+  // Administrator access never counts for the course agent.
+  await execute(sql.insert_administrator, { user_id: user.id });
+  await expect(report()).resolves.toEqual({ approved: false });
+  await execute(sql.delete_administrator, { user_id: user.id });
   expect(await storedReview()).toBeNull();
 
   await updateCoursePermissionsRole({

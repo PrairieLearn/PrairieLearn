@@ -55,6 +55,9 @@ export default asyncHandler(async (req, res, next) => {
     res.locals.authn_user = agent.user;
     res.locals.authn_is_administrator = agent.is_administrator;
     res.locals.is_administrator = agent.is_administrator;
+    // The course data router serves only requests authenticated here, not a session that reaches
+    // it through a path this pattern doesn't match, such as one with different letter case.
+    res.locals.course_agent_data_request = true;
     next();
     return;
   }
