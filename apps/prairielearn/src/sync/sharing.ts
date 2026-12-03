@@ -12,7 +12,7 @@ import { selectQuestionsUsedInOtherCourses } from '../models/question.js';
 import { QuestionJsonSchema } from '../schemas/infoQuestion.js';
 
 import { type CourseData } from './course-db.js';
-import { readQuestionContentChanges } from './questionSync.js';
+import { readQuestionContentChanges } from './questionContentChanges.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
