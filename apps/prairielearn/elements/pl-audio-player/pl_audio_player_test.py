@@ -61,7 +61,13 @@ def test_explicit_question_file_is_resolved_and_rendered(data: dict[str, Any]) -
         'player-name="hello"></pl-audio-player>'
     )
 
+    render_options = data["options"]
+    data["options"] = {
+        "client_files_question_path": render_options["client_files_question_path"],
+        "client_files_course_path": render_options["client_files_course_path"],
+    }
     prepare(html, data)
+    data["options"] = render_options
     document = lxml.html.fragment_fromstring(render(html, data))
 
     assert document.xpath(".//audio")[0].attrib["src"] == (
