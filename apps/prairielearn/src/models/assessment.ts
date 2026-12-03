@@ -86,6 +86,22 @@ export function selectDependentAssessmentsForSync(
   );
 }
 
+export async function selectOptionalAssessmentByPath(
+  courseId: string,
+  courseInstanceShortName: string,
+  assessmentShortName: string,
+) {
+  return await queryOptionalRow(
+    sql.select_assessment_by_path,
+    {
+      course_id: courseId,
+      course_instance_short_name: courseInstanceShortName,
+      assessment_short_name: assessmentShortName,
+    },
+    z.object({ id: IdSchema }),
+  );
+}
+
 export async function selectAssessmentByShortName({
   course_instance_id,
   short_name,
