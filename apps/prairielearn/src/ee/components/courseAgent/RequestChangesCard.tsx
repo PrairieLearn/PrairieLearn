@@ -320,7 +320,7 @@ function ActionReview({
             )}
             <span className="text-break">
               {outcome?.status === 'succeeded'
-                ? 'Performed'
+                ? 'Completed'
                 : decision === 'denied'
                   ? 'Denied'
                   : 'Failed'}{' '}
@@ -349,7 +349,14 @@ function ActionReview({
       <div className="d-flex align-items-baseline gap-2">
         <i className="bi bi-exclamation-triangle text-warning" aria-hidden="true" />
         <span className="text-break">
-          The agent would like to perform {pending ? <code>{pending.action}</code> : 'an action'}
+          The agent would like to perform{' '}
+          {pending ? (
+            <>
+              action <code>{pending.action}</code>
+            </>
+          ) : (
+            'an action'
+          )}
         </span>
       </div>
       <div className="d-flex mt-2">
