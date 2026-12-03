@@ -4,8 +4,6 @@ import {
   type Expression,
   LatexSyntax,
   type MathJsonExpression,
-  compile,
-  isFunction,
   isNumber,
   isTensor,
 } from '@cortex-js/compute-engine';
@@ -138,28 +136,6 @@ const CALCULATOR_PARSE_OPTIONS = {
 
 // History saved before `0.1(2)` meant multiplication can show a stale output.
 const LEGACY_REPEATING_DECIMAL_PATTERN = /\d\.\d*(?:\(|\\left\()\d+(?:\)|\\right\))/;
-
-const INFINITY_SYMBOLS = new Set(['PositiveInfinity', 'NegativeInfinity', 'ComplexInfinity']);
-
-function containsInfinity(json: MathJsonExpression): boolean {
-  if (typeof json === 'string') return INFINITY_SYMBOLS.has(json);
-  return Array.isArray(json) && json.some(containsInfinity);
-}
-
-/**
- * Exact arithmetic on results with tens of thousands of digits can block the
- * page for seconds, and Compute Engine's time limit can't interrupt it. Like a
- * handheld calculator, reject results that overflow a float before computing
- * them exactly.
- */
-function overflowsFloat(expr: Expression): boolean {
-  const value = isFunction(expr, 'Assign') ? expr.op2 : expr;
-  if (containsInfinity(value.json)) return false;
-  const compiled = compile(value);
-  if (!compiled.success || !compiled.run) return false;
-  const result = compiled.run({});
-  return result === Infinity || result === -Infinity;
-}
 
 export function withCalculatorTimeLimit<T>(
   ce: InstanceType<typeof ComputeEngine>,
@@ -304,9 +280,7 @@ export function initCalculator(
     }
   }
 
-  type EvaluationResult = Exclude<ReturnType<typeof evaluateExpression>, 'overflow'>;
-
-  function updateAns(result: EvaluationResult) {
+  function updateAns(result: ReturnType<typeof evaluateExpression>) {
     ce.assign('ans', result?.evaluated ?? ce.parse('\\bot'));
     const unavailable = !!restrictedMode && result?.insertableOutput == null;
     drawer.querySelectorAll<HTMLButtonElement>('[name="ans"]').forEach((button) => {
@@ -324,7 +298,7 @@ export function initCalculator(
     items: HTMLElement[],
     domIndex: number,
     displayMode: DisplayMode,
-  ): EvaluationResult {
+  ): ReturnType<typeof evaluateExpression> {
     const item = items[domIndex];
     const input = item.dataset.input!;
     const angleMode = item.dataset.angleMode! as AngleMode;
@@ -340,8 +314,7 @@ export function initCalculator(
         ce.assign('ans', prevResult.evaluated);
       }
 
-      const result = evaluateExpression(input, angleMode, displayMode);
-      return result === 'overflow' ? null : result;
+      return evaluateExpression(input, angleMode, displayMode);
     } catch (e) {
       if (e instanceof CancellationError) return null;
       throw e;
@@ -431,7 +404,6 @@ export function initCalculator(
           if (Array.isArray(json) && json[0] === 'Assign' && json[1] === 'InvisibleOperator') {
             return null;
           }
-          if (overflowsFloat(parsed)) return 'overflow';
 
           const evaluated = parsed.evaluate();
           const numericValue = displayMode === 'symbolic' ? evaluated : evaluated.N();
@@ -539,9 +511,9 @@ export function initCalculator(
     }
   }
 
-  function showCalculationError(message?: string) {
+  function showCalculationError() {
     calculatorInputGroup.classList.add('error');
-    calculatorOutput.value = message ? `\\text{${message}}` : '';
+    calculatorOutput.value = '';
     copyButton.dataset.clipboardText = '';
   }
 
@@ -569,10 +541,6 @@ export function initCalculator(
       fractionalDigits: ce.precision,
     });
 
-    if (result === 'overflow') {
-      showCalculationError('Result is too large');
-      return;
-    }
     if (!result) {
       showCalculationError();
       return;
