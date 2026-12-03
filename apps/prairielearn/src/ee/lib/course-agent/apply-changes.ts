@@ -33,7 +33,7 @@ import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { type ServerJobExecutor, getJobSequence } from '../../../lib/server-jobs.js';
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
 import { selectCourseById } from '../../../models/course.js';
-import { selectUserById, selectUserIsAdministrator } from '../../../models/user.js';
+import { selectUserById } from '../../../models/user.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
 import {
   expireUndeliveredCourseAgentReviews,
@@ -293,7 +293,8 @@ export async function autoApproveReview(
     course_instance_id: null,
     ip: null,
     req_date: new Date(),
-    is_administrator: await selectUserIsAdministrator(user.id),
+    // Administrator access never applies to the course agent.
+    is_administrator: false,
     // There is no request, so no IP address to derive exam mode from.
     overrides: { mode: 'Public' },
   });
@@ -303,9 +304,11 @@ export async function autoApproveReview(
       course,
       institution,
       authn_user: user,
+      authn_is_administrator: false,
       authz_data: {
         has_course_permission_own: authzData.has_course_permission_own,
         authn_has_course_permission_own: authzData.has_course_permission_own,
+        is_institution_administrator: authzData.is_institution_administrator,
       },
     }))
   ) {
