@@ -50,6 +50,11 @@ export async function deleteOauthRecordsByGrantId(grant_id: string) {
   await execute(sql.delete_oauth_records_by_grant_id, { grant_id });
 }
 
+/** Deletes a grant and everything issued for it. */
+export async function deleteOauthGrant(grant_id: string) {
+  await execute(sql.delete_oauth_grant, { grant_id });
+}
+
 const OauthGrantWithClientSchema = z.object({
   oauth_grant: OauthRecordSchema,
   oauth_client: OauthRecordSchema,

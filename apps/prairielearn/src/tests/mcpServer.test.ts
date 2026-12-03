@@ -4,8 +4,10 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import * as cheerio from 'cheerio';
 import fetchCookie from 'fetch-cookie';
-import { afterAll, assert, beforeAll, describe, test } from 'vitest';
+import { errors } from 'oidc-provider';
+import { afterAll, assert, beforeAll, describe, expect, test } from 'vitest';
 
+import { OauthRecordAdapter } from '../ee/lib/oauth/adapter.js';
 import { selectOptionalOauthRecord } from '../ee/models/oauth-record.js';
 import { config } from '../lib/config.js';
 
@@ -249,5 +251,14 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     } finally {
       config.features = features;
     }
+  });
+
+  test('a refresh token used twice at once is refused and ends the connection', async function () {
+    const { tokens } = await connect();
+    // Two requests at once both pass the library's own check, so the second reaches the adapter.
+    const adapter = new OauthRecordAdapter('RefreshToken');
+    await adapter.consume(tokens.refresh_token);
+    await expect(adapter.consume(tokens.refresh_token)).rejects.toThrow(errors.InvalidGrant);
+    assert.equal(await mcpStatus(tokens.access_token), 401);
   });
 });

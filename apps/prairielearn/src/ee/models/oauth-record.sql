@@ -73,6 +73,15 @@ DELETE FROM oauth_records
 WHERE
   grant_id = $grant_id;
 
+-- BLOCK delete_oauth_grant
+DELETE FROM oauth_records
+WHERE
+  (
+    model = 'Grant'
+    AND id = $grant_id
+  )
+  OR grant_id = $grant_id;
+
 -- BLOCK select_oauth_grants_for_user
 SELECT
   to_jsonb(g.*) AS oauth_grant,

@@ -1,11 +1,12 @@
 import * as crypto from 'node:crypto';
 
-import type { Adapter, AdapterPayload } from 'oidc-provider';
+import { type Adapter, type AdapterPayload, errors } from 'oidc-provider';
 
 import { IdSchema } from '@prairielearn/zod';
 
 import {
   consumeOauthRecord,
+  deleteOauthGrant,
   deleteOauthRecord,
   deleteOauthRecordsByGrantId,
   selectOptionalOauthRecord,
@@ -80,11 +81,12 @@ export class OauthRecordAdapter implements Adapter {
   }
 
   async consume(id: string) {
-    // A second use must fail here, where it is atomic, and not only where the library reads
-    // `consumed` beforehand.
-    if (!(await consumeOauthRecord(this.key(id)))) {
-      throw new Error(`${this.model} was already used`);
-    }
+    // Two uses at once both pass the library's own check, so the second is caught here, where it
+    // is atomic, and handled as the library handles any reuse: the connection is revoked.
+    if (await consumeOauthRecord(this.key(id))) return;
+    const record = await selectOptionalOauthRecord(this.key(id));
+    if (record?.grant_id) await deleteOauthGrant(record.grant_id);
+    throw new errors.InvalidGrant(`${this.model} was already used`);
   }
 
   async destroy(id: string) {
