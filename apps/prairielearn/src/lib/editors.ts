@@ -24,6 +24,7 @@ import {
 } from '../models/course.js';
 import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
+import { planAssessmentClientFilesSync } from '../sync/assessmentClientFiles.js';
 import { type AssessmentEdit, assessmentEditPreservesSharing } from '../sync/assessmentEdit.js';
 import {
   type AssessmentLifecycle,
@@ -406,6 +407,14 @@ export abstract class Editor {
                   oldHash: startGitHash,
                   newHash: revision,
                   infoPath: questionAssessmentEdit,
+                }))) ||
+              (!assessmentEdit &&
+                !assessmentLifecycle &&
+                (await planAssessmentClientFilesSync({
+                  course: this.course,
+                  oldHash: startGitHash,
+                  newHash: revision,
+                  editedPaths,
                 }))))
           ) {
             return;
