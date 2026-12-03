@@ -315,7 +315,7 @@ function ActionReview({
   onDecision,
   onApproveAlways,
 }: {
-  decided: { result: ActionResult } | null;
+  decided: { autoApproved: boolean; result: ActionResult } | null;
   pending: { action: string } | null;
   /** Whether the decision arrived while the card was open, so it eases in. */
   entering: boolean;
@@ -331,6 +331,12 @@ function ActionReview({
     const name = <code>{result?.action}</code>;
     return (
       <CardBody>
+        {decided?.autoApproved && (
+          <p className="small text-muted mb-0">
+            <i className="bi bi-shield-check me-1" aria-hidden="true" />
+            Approved automatically
+          </p>
+        )}
         {result ? (
           // The agent is told why a run failed; the card only says that it did.
           <p
