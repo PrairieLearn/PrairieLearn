@@ -19,6 +19,7 @@ import {
 } from '../models/course.js';
 import { softDeleteQuestions, syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
+import { planAssessmentClientFilesSync } from '../sync/assessmentClientFiles.js';
 import { type AssessmentEdit, planAssessmentEditSync } from '../sync/assessmentEdit.js';
 import { type AssessmentLifecycle, planAssessmentLifecycle } from '../sync/assessmentLifecycle.js';
 import {
@@ -147,8 +148,41 @@ export async function syncCourseFromDisk({
     !fromWorkingTree &&
     fingerprint &&
     !forceFull &&
+    !!startGitHash &&
     !previousState?.incomplete &&
     changedKeys.length === 0;
+  const assessmentClientFiles =
+    canPlanPartialSync &&
+    startGitHash &&
+    expectedRevision &&
+    !assessmentEdit &&
+    !assessmentLifecycle
+      ? await withSyncFeatures(() =>
+          planAssessmentClientFilesSync({
+            course,
+            oldHash: startGitHash,
+            newHash: endGitHash,
+            editedPaths,
+          }),
+        )
+      : null;
+  if (assessmentClientFiles && endGitHash !== null) {
+    job.info(`Syncing assessment client files: ${assessmentClientFiles.assessmentName}`);
+    const preparedChunks = config.chunksGenerator
+      ? await chunks.prepareAssessmentClientFilesChunk({
+          coursePath: course.path,
+          courseId: course.id,
+          commitHash: endGitHash,
+          ...assessmentClientFiles,
+        })
+      : null;
+    await sqldb.runInTransactionAsync(async () => {
+      if (preparedChunks) await chunks.applyPreparedChunks(course.id, preparedChunks);
+      await publishCourseSyncState(course.id, endGitHash, fingerprint);
+    });
+    if (preparedChunks) chunks.logChunkChangesToJob(preparedChunks.changes, job);
+    return { status: 'complete', hadJsonErrors: false };
+  }
   if (canPlanPartialSync && startGitHash && expectedRevision && assessmentEdit) {
     const oldHash = startGitHash;
     const change = await withSyncFeatures(() =>
