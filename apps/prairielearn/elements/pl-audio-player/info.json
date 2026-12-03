@@ -2,6 +2,11 @@
   "controller": "pl-audio-player.py",
   "dependencies": {
     "elementScripts": ["pl-audio-player.js"],
-    "elementStyles": ["pl-audio-player.css"]
+    "nodeModulesStyles": ["@prairielearn/audio-player/dist/styles.css"]
+  },
+  "dynamicDependencies": {
+    "nodeModulesScripts": {
+      "@prairielearn/audio-player": "@prairielearn/audio-player/dist/index.js"
+    }
   }
 }

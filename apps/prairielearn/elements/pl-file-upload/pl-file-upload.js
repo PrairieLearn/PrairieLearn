@@ -23,6 +23,9 @@
     constructor(uuid, options) {
       this.uuid = uuid;
       this.files = [];
+      this.audioPreviews = new Map();
+      this.nextPreviewId = 0;
+      this.audioPlayer = null;
       this.requiredFiles = options.requiredFiles || [];
       this.requiredFilesLowerCase = this.requiredFiles.map((f) => f.toLowerCase());
       this.requiredFilesRegex = options.requiredFilesRegex || [];
@@ -85,6 +88,18 @@
       // We need to render after we start loading the existing files so that we
       // can pick up the right values from `pendingFileDownloads`.
       this.initializeTemplate();
+      import('@prairielearn/audio-player').then(
+        (module) => {
+          this.audioPlayer = module;
+          this.renderFileList();
+        },
+        (error) => {
+          console.error(error);
+          this.addWarningMessage(
+            'Audio previews could not be loaded. Download audio files to open them.',
+          );
+        },
+      );
     }
 
     async downloadExistingFiles(fileNames) {
@@ -274,6 +289,7 @@
      * @param {string} contents The file's base64-encoded contents
      */
     saveSubmittedFile(name, size, date, contents) {
+      this.destroyAudioPreview(name);
       const idx = this.files.findIndex((file) => file.name.toLowerCase() === name.toLowerCase());
       if (idx === -1) {
         this.files.push({
@@ -303,6 +319,7 @@
     }
 
     deleteUploadedFile(name) {
+      this.destroyAudioPreview(name);
       this.pendingFileDownloads.delete(name);
       this.failedFileDownloads.delete(name);
       const idx = this.files.findIndex((file) => file.name === name);
@@ -313,6 +330,12 @@
       this.refreshRequiredRegex();
       this.syncFilesToHiddenInput();
       this.renderFileList();
+    }
+
+    destroyAudioPreview(name) {
+      const key = name.toLowerCase();
+      this.audioPreviews.get(key)?.player.destroy();
+      this.audioPreviews.delete(key);
     }
 
     /**
@@ -350,13 +373,17 @@
         }
       });
 
-      $fileList.html('');
-
       const uuid = this.uuid;
-      let index = 0;
+      const rows = [];
 
       // This is called repeatedly with different parameters for required/optional/regex entries
       const renderFileListEntry = (fileName, isOptional = false, isWildcard = false) => {
+        const existingAudio = this.audioPreviews.get(fileName.toLowerCase());
+        if (existingAudio && !isWildcard) {
+          rows.push(existingAudio.row);
+          return;
+        }
+        const index = this.nextPreviewId++;
         const isExpanded = expandedFiles.includes(fileName);
         const fileData = this.getSubmittedFileContents(fileName);
 
@@ -430,7 +457,7 @@
         }
         if (fileData) {
           const $download = $(
-            `<a download="${fileName}" class="btn btn-outline-secondary btn-sm me-1" href="data:application/octet-stream;base64,${fileData}">Download</a>`,
+            `<a download="${escapeFileName(fileName)}" class="btn btn-outline-secondary btn-sm me-1" href="data:application/octet-stream;base64,${fileData}">Download</a>`,
           );
 
           const $preview = $(
@@ -470,41 +497,55 @@
             // unicode text if needed.
             const binaryData = Uint8Array.from(atob(fileData), (c) => c.charCodeAt(0));
             const isPdf = this.isPdf(binaryData);
-            const url = URL.createObjectURL(
-              new Blob([binaryData], isPdf ? { type: 'application/pdf' } : undefined),
-            );
+            const audioType = !isPdf && this.audioPlayer?.getAudioMimeType(fileName);
 
-            if (isPdf) {
-              const $objectPreview = $(
-                `<div class="mt-2 ratio ratio-4x3">
+            if (audioType) {
+              const root = document.createElement('div');
+              root.className = 'mt-2';
+              $preview.append(root);
+              const player = this.audioPlayer.mountAudioPlayer(root, {
+                source: new Blob([binaryData], { type: audioType }),
+                label: fileName,
+              });
+              this.audioPreviews.set(fileName.toLowerCase(), { row: $file[0], player });
+              $preview.on('hide.bs.collapse', () => player.pause());
+              this.expandPreviewForFile($file, $preview);
+            } else {
+              const url = URL.createObjectURL(
+                new Blob([binaryData], isPdf ? { type: 'application/pdf' } : undefined),
+              );
+              if (isPdf) {
+                const $objectPreview = $(
+                  `<div class="mt-2 ratio ratio-4x3">
                    <object class="js-file-preview-pdf" type="application/pdf" data="${url}" aria-label="PDF file preview">
                      This PDF cannot be displayed. Use the Download button to open it.
                    </object>
                  </div>`,
-              );
-              $preview.append($objectPreview);
-              this.expandPreviewForFile($file, $preview);
-            } else {
-              // First try to display the file as an image. If that fails,
-              // try to display it as text.
-              $imgPreview
-                .on('load', () => {
-                  $imgPreview.removeClass('d-none');
-                  this.expandPreviewForFile($file, $preview);
-                  URL.revokeObjectURL(url);
-                })
-                .on('error', () => {
-                  URL.revokeObjectURL(url);
-                  if (!this.isBinary(binaryData)) {
-                    // To support unicode strings, we use a TextDecoder.
-                    $codePreview.find('code').text(new TextDecoder().decode(binaryData));
-                  } else {
-                    $codePreview.find('code').text('Binary file not previewed.');
-                  }
-                  $codePreview.removeClass('d-none');
-                  this.expandPreviewForFile($file, $preview);
-                })
-                .attr('src', url);
+                );
+                $preview.append($objectPreview);
+                this.expandPreviewForFile($file, $preview);
+              } else {
+                // First try to display the file as an image. If that fails,
+                // try to display it as text.
+                $imgPreview
+                  .on('load', () => {
+                    $imgPreview.removeClass('d-none');
+                    this.expandPreviewForFile($file, $preview);
+                    URL.revokeObjectURL(url);
+                  })
+                  .on('error', () => {
+                    URL.revokeObjectURL(url);
+                    if (!this.isBinary(binaryData)) {
+                      // To support unicode strings, we use a TextDecoder.
+                      $codePreview.find('code').text(new TextDecoder().decode(binaryData));
+                    } else {
+                      $codePreview.find('code').text('Binary file not previewed.');
+                    }
+                    $codePreview.removeClass('d-none');
+                    this.expandPreviewForFile($file, $preview);
+                  })
+                  .attr('src', url);
+              }
             }
           } catch (err) {
             // This is a defensive catch in case the file is not a valid base64
@@ -520,8 +561,7 @@
           $file.append($preview);
         }
 
-        $fileList.append($file);
-        index++;
+        rows.push($file[0]);
       };
 
       // First list required files...
@@ -561,6 +601,18 @@
         .forEach((n) => renderFileListEntry(n, true));
       // ...and finally all wildcard patterns (which might accept an arbitrary number of uploads)
       this.optionalFilesRegex.map((n) => n[1]).forEach((n) => renderFileListEntry(n, true, true));
+
+      // Remove obsolete rows first so inserting their replacements does not move
+      // an unchanged audio element and interrupt its playback.
+      const retained = new Set(rows);
+      $fileList.children().each((_, row) => {
+        if (!retained.has(row)) $(row).remove();
+      });
+      let next = $fileList[0].firstChild;
+      for (const row of rows) {
+        if (row !== next) $fileList[0].insertBefore(row, next);
+        next = row.nextSibling;
+      }
     }
 
     addWarningMessage(message) {
@@ -574,7 +626,7 @@
 
     expandPreviewForFile(container, preview) {
       preview.addClass('show');
-      container.find('.file-preview-button').removeClass('collapsed');
+      container.find('.file-preview-button').removeClass('collapsed').attr('aria-expanded', 'true');
     }
 
     /**

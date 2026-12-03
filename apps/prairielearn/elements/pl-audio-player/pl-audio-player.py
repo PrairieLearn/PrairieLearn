@@ -148,6 +148,8 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     dom_id = pl.get_uuid()
     variant_id = data["options"].get("variant_id")
     client_config: dict[str, bool | int | str | None] = {
+        "source": src,
+        "label": pl.get_string_attrib(element, "label", "").strip(),
         "allowPause": allow_pause,
         "allowSeeking": allow_seeking,
         "maxPlays": max_plays,
@@ -169,12 +171,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     params = {
         "config_json": json.dumps(client_config, separators=(",", ":")),
         "dom_id": dom_id,
-        "label": pl.get_string_attrib(element, "label", "").strip(),
         "grading_play_count": grading_play_count,
-        "limited_playback": max_plays is not None,
         "playback_count_name": _playback_count_name(player_name),
         "plays_used": plays_used if plays_used is not None else 0,
-        "src": src,
     }
     template = (
         Path(__file__).with_name("pl-audio-player.mustache").read_text(encoding="utf-8")

@@ -6,6 +6,10 @@
 
 Play an audio prompt from a local file or a direct URL, with optional playback limits and controls for pausing and seeking. The player appears only in the question panel.
 
+[`pl-file-upload`](pl-file-upload.md) also uses these controls to preview supported
+audio uploads. Those previews allow unlimited playback, pausing, and seeking,
+without recording playback counts in the student's answer.
+
 ??? tip "Want students to submit or download an audio file?"
 
     - Use [`pl-file-upload`](./pl-file-upload.md) to allow students to submit an audio file.

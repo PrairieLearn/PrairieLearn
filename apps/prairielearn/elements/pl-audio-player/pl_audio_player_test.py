@@ -70,7 +70,7 @@ def test_explicit_question_file_is_resolved_and_rendered(data: dict[str, Any]) -
     data["options"] = render_options
     document = lxml.html.fragment_fromstring(render(html, data))
 
-    assert document.xpath(".//audio")[0].attrib["src"] == (
+    assert json.loads(document.attrib["data-pl-audio-player-config"])["source"] == (
         "/q/7/clientFilesQuestion/clips/hello%20world.wav"
     )
 
@@ -106,7 +106,10 @@ def test_source_corrections_apply_to_existing_variants(
         )
     )
 
-    assert document.xpath(".//audio")[0].attrib["src"] == expected_url
+    assert (
+        json.loads(document.attrib["data-pl-audio-player-config"])["source"]
+        == expected_url
+    )
     assert document.xpath(".//input[@type='hidden']")[0].attrib["value"] == "1"
 
 
@@ -122,7 +125,7 @@ def test_external_url_extension_is_decoded_without_changing_source(
     prepare(html, data)
     document = lxml.html.fragment_fromstring(render(html, data))
 
-    assert document.xpath(".//audio")[0].attrib["src"] == url
+    assert json.loads(document.attrib["data-pl-audio-player-config"])["source"] == url
 
 
 @pytest.mark.parametrize(
@@ -254,33 +257,21 @@ def test_render_safely_restores_submitted_playback_count(
     document = lxml.html.fragment_fromstring(render(html, data))
 
     assert (
-        document.xpath(
-            ".//span[contains(@class, 'pl-audio-player-grading-play-count')]"
-        )[0].text_content()
+        document.xpath(".//p[contains(@class, 'pl-audio-player-grading-play-count')]")[
+            0
+        ].text_content()
         == grading_count
     )
 
 
 @pytest.mark.parametrize("label", ["   ", "Recording &lt;one&gt; &amp; two"])
-def test_label_names_custom_and_native_controls(
-    data: dict[str, Any], label: str
-) -> None:
+def test_label_is_passed_to_browser_player(data: dict[str, Any], label: str) -> None:
     write_media(data, "clip.wav")
     html = f'<pl-audio-player file-name="clip.wav" label="{label}" player-name="prompt"></pl-audio-player>'
     prepare(html, data)
     document = lxml.html.fragment_fromstring(render(html, data))
-    controls = document.xpath(".//div[@role='group']")[0]
-    audio = document.xpath(".//audio")[0]
-    if label.strip():
-        label_id = controls.attrib["aria-labelledby"]
-        assert audio.attrib["aria-labelledby"] == label_id
-        visible_label = document.xpath(f".//p[@id='{label_id}']")[0]
-        assert visible_label.text == "Recording <one> & two"
-        assert len(visible_label) == 0
-    else:
-        assert controls.attrib["aria-label"] == "Audio playback controls"
-        assert audio.attrib["aria-label"] == "Audio playback controls"
-        assert "aria-labelledby" not in controls.attrib
+    config = json.loads(document.attrib["data-pl-audio-player-config"])
+    assert config["label"] == ("Recording <one> & two" if label.strip() else "")
 
 
 def test_render_without_variant_id_never_falls_back_to_variant_seed(
@@ -322,7 +313,7 @@ def test_player_is_unrestricted_in_manual_grading_view(
         ".//span[contains(@class, 'pl-audio-player-playback-limit')]"
     )
     grading_count = document.xpath(
-        ".//span[contains(@class, 'pl-audio-player-grading-play-count')]"
+        ".//p[contains(@class, 'pl-audio-player-grading-play-count')]"
     )[0]
     assert grading_count.text_content() == "Student used 1 of 3 plays."
 
@@ -339,5 +330,5 @@ def test_ai_grading_does_not_invent_a_student_playback_count(
     document = lxml.html.fragment_fromstring(render(html, data))
 
     assert not document.xpath(
-        ".//span[contains(@class, 'pl-audio-player-grading-play-count')]"
+        ".//p[contains(@class, 'pl-audio-player-grading-play-count')]"
     )
