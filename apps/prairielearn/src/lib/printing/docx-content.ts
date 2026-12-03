@@ -139,23 +139,21 @@ export function buildDocxContent(
     const questionBody = $(question).find('.question-body').first().contents().toArray();
     const zoneTitle = attribute(question, 'data-print-zone-title');
     const zoneBreak = attribute(question, 'data-print-break-before') === 'true';
-    const zoneBlocks =
-      zoneTitle || zoneBreak
-        ? [
-            paragraph(zoneTitle ? [text(zoneTitle, { bold: true })] : [], {
-              pageBreakBefore: zoneBreak || (startOnNewPage && index === 0),
-              keepNext: true,
-              spacing: { before: 0, after: zoneTitle ? 120 : 0 },
-            }),
-          ]
-        : [];
+    const zoneBlocks = zoneTitle
+      ? [
+          paragraph([text(zoneTitle, { bold: true })], {
+            pageBreakBefore: zoneBreak || (startOnNewPage && index === 0),
+            keepNext: true,
+            spacing: { before: 0, after: 120 },
+          }),
+        ]
+      : [];
     const blocks = [
       paragraph([text(`Question ${attribute(question, 'data-question-number')}`, { bold: true })], {
-        pageBreakBefore: startOnNewPage && index === 0,
+        pageBreakBefore: !zoneTitle && (zoneBreak || (startOnNewPage && index === 0)),
         keepNext: true,
         spacing: { before: 240, after: 120 },
         border: { bottom: GRID },
-        ...(zoneBlocks.length > 0 ? { pageBreakBefore: false } : {}),
       }),
       ...walk(
         questionBody.length > 0
