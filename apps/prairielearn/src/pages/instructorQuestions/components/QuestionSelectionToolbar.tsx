@@ -108,7 +108,6 @@ export function QuestionSelectionToolbar({
           mode="add"
           show={addAssessmentModal.show}
           selectedQuestions={addAssessmentModal.data}
-          questionIds={addAssessmentModal.data.map((q) => q.id)}
           courseInstances={courseInstances}
           currentCourseInstanceId={currentCourseInstanceId}
           urlPrefix={urlPrefix}
@@ -122,7 +121,6 @@ export function QuestionSelectionToolbar({
           mode="remove"
           show={removeAssessmentModal.show}
           selectedQuestions={removeAssessmentModal.data}
-          questionIds={removeAssessmentModal.data.map((q) => q.id)}
           courseInstances={courseInstances}
           currentCourseInstanceId={currentCourseInstanceId}
           urlPrefix={urlPrefix}

@@ -19,7 +19,6 @@ import {
   type AiImageGradingResponses,
   calculateResponseCost,
   logResponseUsage,
-  logResponsesUsage,
 } from '../../../lib/ai-util.js';
 import { config } from '../../../lib/config.js';
 import {
@@ -54,6 +53,7 @@ import {
 } from './ai-grading-selection.shared.js';
 import { selectGradingResults } from './ai-grading-stats.js';
 import {
+  AI_GRADING_INFERENCE_TIMEOUT_MS,
   type AiGradingPrompt,
   addAiGradingCostToIntervalUsage,
   correctImagesOrientation,
@@ -63,6 +63,8 @@ import {
   insertAiGradingJob,
   insertAiGradingJobWithRotationCorrection,
   parseAiRubricItems,
+  prepareQuestionPrompt,
+  requireAiGradingOutput,
   selectInstanceQuestionsForAssessmentQuestion,
   selectLastVariantAndSubmission,
   setAiGradingLastSelectedModel,
@@ -427,7 +429,6 @@ export async function aiGrade({
   const instance_questions = all_instance_questions.filter((instance_question) => {
     switch (mode) {
       case 'human_graded':
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         return instanceQuestionGradingResults[instance_question.id]?.some(
           (result) => result.latest_update.grading_job.grading_method === 'Manual',
         );
@@ -581,7 +582,6 @@ export async function aiGrade({
         return false;
       }
 
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
       const shouldUpdateScore = !instanceQuestionGradingResults[instance_question.id]?.some(
         (result) => result.latest_update.grading_job.grading_method === 'Manual',
       );
@@ -619,6 +619,21 @@ export async function aiGrade({
       }
       const questionPrompt = render_question_results.data.questionHtml;
       const questionAnswer = render_question_results.data.answerHtml;
+      const imageContext = {
+        urls: locals,
+        question,
+        questionCourse: question_course,
+        variantCourse: course,
+        variant,
+        userId: user_id,
+        authnUserId: authn_user_id,
+      };
+      const questionPromptParts = await prepareQuestionPrompt(
+        questionPrompt,
+        imageContext,
+        'question',
+      );
+      const answerPromptParts = await prepareQuestionPrompt(questionAnswer, imageContext, 'answer');
 
       const render_submission_results = await questionModule.render({
         renderSelection: { question: false, submissions: true, answer: false },
@@ -684,8 +699,8 @@ export async function aiGrade({
       }
 
       let gradingPrompt = await generatePrompt({
-        questionPrompt,
-        questionAnswer,
+        questionPrompt: questionPromptParts,
+        questionAnswer: answerPromptParts,
         submission_text,
         submitted_answer: submission.submitted_answer,
         rubric_items,
@@ -720,6 +735,35 @@ export async function aiGrade({
         },
         promptCacheKey: `assessment_question_${assessment_question.id}`,
         safetyIdentifier: `course_${course.id}`,
+      };
+
+      // Log and count each response toward the hourly usage cap as soon as it
+      // completes, before anything can reject it. Providers bill for rejected
+      // responses too (e.g. a blocked prompt's input tokens), and a later failed
+      // call shouldn't leave earlier calls in the same grading attempt unrecorded.
+      const recordUsage = async (response: GenerateTextResult<any, any, any>) => {
+        logResponseUsage({ response, logger });
+        if (!trackRateLimitAndCost) return;
+        await addAiGradingCostToIntervalUsage({
+          courseInstance: course_instance,
+          model: z.enum(AI_GRADING_MODEL_IDS).parse(model_id),
+          usage: response.usage,
+        });
+      };
+
+      const generateGradingResponse = async <OBJECT>(
+        schema: z.ZodType<OBJECT>,
+        prompt: AiGradingPrompt,
+      ) => {
+        const response = await generateText({
+          model,
+          abortSignal: AbortSignal.timeout(AI_GRADING_INFERENCE_TIMEOUT_MS),
+          output: Output.object({ schema }),
+          ...prompt,
+          providerOptions: { openai: openaiProviderOptions },
+        });
+        await recordUsage(response);
+        return requireAiGradingOutput(response);
       };
 
       if (rubric_items.length > 0) {
@@ -770,26 +814,18 @@ export async function aiGrade({
             provider !== 'google'
           ) {
             return {
-              finalGradingResponse: await generateText({
-                model,
-                output: Output.object({ schema: RubricGradingResultSchema }),
-                ...gradingPrompt,
-                providerOptions: {
-                  openai: openaiProviderOptions,
-                },
-              }),
+              finalGradingResponse: await generateGradingResponse(
+                RubricGradingResultSchema,
+                gradingPrompt,
+              ),
               rotationCorrectionApplied: false,
             };
           }
 
-          const initialResponse = await generateText({
-            model,
-            output: Output.object({ schema: RubricImageGradingResultSchema }),
-            ...gradingPrompt,
-            providerOptions: {
-              openai: openaiProviderOptions,
-            },
-          });
+          const initialResponse = await generateGradingResponse(
+            RubricImageGradingResultSchema,
+            gradingPrompt,
+          );
 
           if (
             initialResponse.output.handwriting_orientations.every(
@@ -809,6 +845,7 @@ export async function aiGrade({
             submittedAnswer: submission.submitted_answer,
             submittedImages,
             model,
+            onResponse: recordUsage,
           });
 
           const rotationCorrected = Object.values(rotationCorrections).some(
@@ -818,8 +855,8 @@ export async function aiGrade({
 
           // Regenerate the prompt with the rotation-corrected images.
           gradingPrompt = await generatePrompt({
-            questionPrompt,
-            questionAnswer,
+            questionPrompt: questionPromptParts,
+            questionAnswer: answerPromptParts,
             rotationCorrected,
             submission_text,
             submitted_answer: rotatedSubmittedAnswer,
@@ -830,14 +867,10 @@ export async function aiGrade({
           });
 
           // Perform grading with the rotation-corrected images.
-          const finalResponse = await generateText({
-            model,
-            output: Output.object({ schema: RubricImageGradingResultSchema }),
-            ...gradingPrompt,
-            providerOptions: {
-              openai: openaiProviderOptions,
-            },
-          });
+          const finalResponse = await generateGradingResponse(
+            RubricImageGradingResultSchema,
+            gradingPrompt,
+          );
 
           return {
             rotationCorrectionApplied: true,
@@ -846,39 +879,6 @@ export async function aiGrade({
             finalGradingResponse: finalResponse,
           };
         })) satisfies AiImageGradingResponses;
-
-        if (rotationCorrectionApplied) {
-          logResponsesUsage({
-            responses: [
-              ...Object.values(rotationCorrections).map((r) => r.response),
-              gradingResponseWithRotationIssue,
-              finalGradingResponse,
-            ],
-            logger,
-          });
-          if (trackRateLimitAndCost) {
-            for (const response of [
-              ...Object.values(rotationCorrections).map((r) => r.response),
-              gradingResponseWithRotationIssue,
-              finalGradingResponse,
-            ]) {
-              await addAiGradingCostToIntervalUsage({
-                courseInstance: course_instance,
-                model: z.enum(AI_GRADING_MODEL_IDS).parse(model_id),
-                usage: response.usage,
-              });
-            }
-          }
-        } else {
-          logResponseUsage({ response: finalGradingResponse, logger });
-          if (trackRateLimitAndCost) {
-            await addAiGradingCostToIntervalUsage({
-              courseInstance: course_instance,
-              model: z.enum(AI_GRADING_MODEL_IDS).parse(model_id),
-              usage: finalGradingResponse.usage,
-            });
-          }
-        }
 
         logger.info(`Parsed response: ${JSON.stringify(finalGradingResponse.output, null, 2)}`);
         const { appliedRubricItems, appliedRubricDescription, unrecognizedKeys } =
@@ -1011,26 +1011,18 @@ export async function aiGrade({
             provider !== 'google'
           ) {
             return {
-              finalGradingResponse: await generateText({
-                model,
-                output: Output.object({ schema: GradingResultSchema }),
-                ...gradingPrompt,
-                providerOptions: {
-                  openai: openaiProviderOptions,
-                },
-              }),
+              finalGradingResponse: await generateGradingResponse(
+                GradingResultSchema,
+                gradingPrompt,
+              ),
               rotationCorrectionApplied: false,
             };
           }
 
-          const initialResponse = await generateText({
-            model,
-            output: Output.object({ schema: ImageGradingResultSchema }),
-            ...gradingPrompt,
-            providerOptions: {
-              openai: openaiProviderOptions,
-            },
-          });
+          const initialResponse = await generateGradingResponse(
+            ImageGradingResultSchema,
+            gradingPrompt,
+          );
 
           if (
             initialResponse.output.handwriting_orientations.every(
@@ -1045,12 +1037,13 @@ export async function aiGrade({
             submittedAnswer: submission.submitted_answer,
             submittedImages,
             model,
+            onResponse: recordUsage,
           });
 
           // Regenerate the prompt with the rotation-corrected images.
           gradingPrompt = await generatePrompt({
-            questionPrompt,
-            questionAnswer,
+            questionPrompt: questionPromptParts,
+            questionAnswer: answerPromptParts,
             submission_text,
             submitted_answer: rotatedSubmittedAnswer,
             rubric_items,
@@ -1060,14 +1053,10 @@ export async function aiGrade({
           });
 
           // Perform grading with the rotation-corrected images.
-          const finalResponse = await generateText({
-            model,
-            output: Output.object({ schema: ImageGradingResultSchema }),
-            ...gradingPrompt,
-            providerOptions: {
-              openai: openaiProviderOptions,
-            },
-          });
+          const finalResponse = await generateGradingResponse(
+            ImageGradingResultSchema,
+            gradingPrompt,
+          );
 
           return {
             rotationCorrectionApplied: true,
@@ -1076,39 +1065,6 @@ export async function aiGrade({
             finalGradingResponse: finalResponse,
           };
         })) satisfies AiImageGradingResponses;
-
-        if (rotationCorrectionApplied) {
-          logResponsesUsage({
-            responses: [
-              ...Object.values(rotationCorrections).map((correction) => correction.response),
-              gradingResponseWithRotationIssue,
-              finalGradingResponse,
-            ],
-            logger,
-          });
-          if (trackRateLimitAndCost) {
-            for (const response of [
-              ...Object.values(rotationCorrections).map((r) => r.response),
-              gradingResponseWithRotationIssue,
-              finalGradingResponse,
-            ]) {
-              await addAiGradingCostToIntervalUsage({
-                courseInstance: course_instance,
-                model: z.enum(AI_GRADING_MODEL_IDS).parse(model_id),
-                usage: response.usage,
-              });
-            }
-          }
-        } else {
-          logResponseUsage({ response: finalGradingResponse, logger });
-          if (trackRateLimitAndCost) {
-            await addAiGradingCostToIntervalUsage({
-              courseInstance: course_instance,
-              model: z.enum(AI_GRADING_MODEL_IDS).parse(model_id),
-              usage: finalGradingResponse.usage,
-            });
-          }
-        }
 
         logger.info(`Parsed response: ${JSON.stringify(finalGradingResponse.output, null, 2)}`);
         const score = finalGradingResponse.output.score;
@@ -1283,7 +1239,7 @@ export async function aiGrade({
             item_statuses,
             job_failure_message: getJobFailureMessage(),
             job_failure_detail: firstFailureMessage,
-            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+            // oxlint-disable-next-line typescript/no-unnecessary-condition
             stop_state: stopRequested ? 'stopping' : undefined,
             ...(trackRateLimitAndCost ? { total_cost_milli_dollars, num_items_incurred_cost } : {}),
           });

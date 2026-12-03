@@ -15,7 +15,7 @@ import type {
   StaffUser,
 } from '../../../lib/client/safe-db-types.js';
 import type { EnumAiGradingProvider } from '../../../lib/db-types.js';
-import type { RubricData } from '../../../lib/manualGrading.types.js';
+import type { RubricData, RubricTemplateKeys } from '../../../lib/manualGrading.types.js';
 import { createAssessmentQuestionTrpcClient } from '../../../trpc/assessmentQuestion/client.js';
 import { TRPCProvider, useTRPC } from '../../../trpc/assessmentQuestion/context.js';
 import type { ManualGradingError } from '../../../trpc/assessmentQuestion/manual-grading.js';
@@ -28,7 +28,6 @@ import {
   GradingConflictModal,
 } from './components/GradingConflictModal.js';
 import { GroupInfoModal, type GroupInfoModalState } from './components/GroupInfoModal.js';
-import type { RubricSettingsContextKeys } from './queries.js';
 import { useManualGradingActions } from './utils/useManualGradingActions.js';
 
 interface AssessmentQuestionManualGradingProps {
@@ -58,7 +57,7 @@ interface AssessmentQuestionManualGradingProps {
   questionNumber: number;
   availableAiGradingProviders: EnumAiGradingProvider[];
   aiGradingRelativeCosts: Record<string, string>;
-  rubricSettingsContextKeys: RubricSettingsContextKeys;
+  rubricTemplateKeys: RubricTemplateKeys;
 }
 
 type AssessmentQuestionManualGradingInnerProps = Omit<
@@ -91,7 +90,7 @@ function AssessmentQuestionManualGradingInner({
   questionNumber,
   availableAiGradingProviders,
   aiGradingRelativeCosts,
-  rubricSettingsContextKeys,
+  rubricTemplateKeys,
 }: AssessmentQuestionManualGradingInnerProps) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -145,6 +144,8 @@ function AssessmentQuestionManualGradingInner({
               <input
                 className="form-check-input"
                 type="checkbox"
+                // False positive: https://github.com/oxc-project/oxc/issues/24838
+                // oxlint-disable-next-line jsx-a11y/role-has-required-aria-props
                 role="switch"
                 id="switchCheckDefault"
                 checked={aiGradingMode}
@@ -193,7 +194,7 @@ function AssessmentQuestionManualGradingInner({
         initialOngoingJobSequenceTokens={initialOngoingJobSequenceTokens}
         availableAiGradingProviders={availableAiGradingProviders}
         aiGradingRelativeCosts={aiGradingRelativeCosts}
-        rubricSettingsContextKeys={rubricSettingsContextKeys}
+        rubricTemplateKeys={rubricTemplateKeys}
         onSetGroupInfoModalState={setGroupInfoModalState}
         onSetConflictModalState={setConflictModalState}
         onRubricSettingsSaved={({ rubric_data, aiGradingStats: newAiGradingStats }) => {

@@ -68,7 +68,18 @@ export async function selectEnrollmentsForUsersInCourse({
 }
 
 type CourseInstanceContext =
-  CourseInstance | PageContext<'courseInstance', 'student' | 'instructor'>['course_instance'];
+  | CourseInstance
+  | PageContext<'courseInstance', 'student' | 'instructor'>['course_instance'];
+
+export async function countJoinedStudentsInCourseInstance(
+  courseInstance: CourseInstanceContext,
+): Promise<number> {
+  return await queryScalar(
+    sql.count_joined_students_in_course_instance,
+    { course_instance_id: courseInstance.id },
+    z.number(),
+  );
+}
 
 function assertEnrollmentStatus(
   enrollment: Enrollment,
