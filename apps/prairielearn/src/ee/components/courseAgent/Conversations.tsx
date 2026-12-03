@@ -612,16 +612,17 @@ function Chat({
     setAutoApprovingReviewId(lifecycle.reviewId);
   }
   const answeredReviewId = lifecycle?.reviewAutoApproving ? null : autoApprovingReviewId;
-  // PrairieLearn records the decision before the agent service stops asking, so refetch then.
+  // PrairieLearn records the decision before the agent service stops asking, so refetch then. A
+  // first fetch still in flight started before the decision, and invalidating alone would reuse it.
   useEffect(() => {
     if (!answeredReviewId) return;
+    const queryKey = trpc.courseAgent.getReview.queryKey({
+      conversationId,
+      reviewId: answeredReviewId,
+    });
     void queryClient
-      .invalidateQueries({
-        queryKey: trpc.courseAgent.getReview.queryKey({
-          conversationId,
-          reviewId: answeredReviewId,
-        }),
-      })
+      .cancelQueries({ queryKey })
+      .then(() => queryClient.invalidateQueries({ queryKey }))
       .finally(() => setAutoApprovingReviewId(null));
   }, [answeredReviewId, conversationId, queryClient, trpc]);
   const canStop = lifecycle?.status === 'starting' || lifecycle?.status === 'waiting_for_agent';
@@ -1037,7 +1038,7 @@ function Composer({
         <Form.Control
           as="textarea"
           rows={2}
-          className="course-agent-composer-input border-0 shadow-none bg-transparent mb-1"
+          className="course-agent-composer-input border-0 shadow-none bg-transparent p-0"
           value={draft}
           placeholder={placeholder}
           aria-label="Message"
@@ -1059,11 +1060,11 @@ function Composer({
           }}
         />
         {notice && (
-          <div className="small text-body-secondary px-2 pb-2" role="status">
+          <div className="small text-body-secondary mt-2" role="status">
             {notice}
           </div>
         )}
-        <div className="d-flex align-items-center gap-2 px-2 pb-2">
+        <div className="d-flex align-items-center gap-2 mt-2">
           <input
             ref={fileInputRef}
             type="file"
@@ -1075,7 +1076,7 @@ function Composer({
             }}
           />
           <Button
-            variant="link"
+            variant="outline-secondary"
             size="sm"
             className="course-agent-icon-button"
             aria-label="Attach files"
@@ -1102,6 +1103,7 @@ function Composer({
               <Button
                 type="submit"
                 size="sm"
+                className="course-agent-icon-button"
                 aria-label={sendLabel}
                 disabled={!draft.trim() || disabled || pending || invalidAttachment}
               >
