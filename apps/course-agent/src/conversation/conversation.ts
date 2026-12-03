@@ -1485,14 +1485,17 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * Clear a saved usage limit if PrairieLearn no longer applies it. PrairieLearn can lift a limit
    * before its saved reset time, or answer with a later one when another limit applies. The limit
    * stays until PrairieLearn answers, since clearing it sends any refused messages, which a turn
-   * that cannot be admitted would lose.
+   * that cannot be admitted would lose. The decision must follow all unsent usage: a retried
+   * report is answered before the usage recorded after it is counted.
    */
   private async clearUsageLimit() {
     this.recovering = true;
     try {
-      if (!(await this.reportUsage())) {
-        throw new Error('PrairieLearn did not answer whether the usage limit still applies');
-      }
+      do {
+        if (!(await this.reportUsage())) {
+          throw new Error('PrairieLearn did not answer whether the usage limit still applies');
+        }
+      } while (this.metering.pending || !isEmptyUsage(this.metering.unreported));
       if (this.allowedAt === null) return false;
     } finally {
       this.recovering = false;

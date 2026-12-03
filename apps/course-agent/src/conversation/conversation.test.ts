@@ -476,6 +476,32 @@ it('stops at the usage limit, and Resume clears it once PrairieLearn allows it, 
   expect(vi.mocked(SandboxTurn).mock.calls).toHaveLength(turns + 1);
 });
 
+it('decides Resume only after reporting all unsent usage', async () => {
+  freezeTime();
+  const usage = vi
+    .fn()
+    .mockResolvedValueOnce(decision())
+    .mockImplementation(async () => decision({ status: 'limited', retryAt: expiresAt }));
+  const { reports } = stubFetch({ usage });
+  const { saved } = fixture();
+  const pending: UsageReport = { reportId: 'retried', model: 'test', usage: reportedUsage };
+  saved.set('metering', {
+    unreported: { ...emptyUsage(), webSearchCalls: 3 },
+    pending,
+    limitedUntil: expiresAt,
+  } satisfies MeteringState);
+  const { conversation } = fixture(saved);
+  await conversation.onStart();
+  // The retried report is allowed, but the searches recorded after it reach the limit.
+  expect(await conversation.resume()).toBe(true);
+  expect(reports().map((report) => report.usage)).toEqual([
+    reportedUsage,
+    { ...emptyUsage(), webSearchCalls: 3 },
+  ]);
+  expect(metering(saved).limitedUntil).toBe(expiresAt);
+  expect(conversation.state).toMatchObject({ status: 'blocked', reason: 'usage_limit' });
+});
+
 it('refuses messages while limited, and Resume after the reset sends them', async () => {
   freezeTime();
   const usage = vi
