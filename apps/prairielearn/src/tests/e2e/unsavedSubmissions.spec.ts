@@ -1,8 +1,15 @@
+import { randomUUID } from 'node:crypto';
+
 import type { Page, Response } from '@playwright/test';
 
 import type { CourseInstance } from '../../lib/db-types.js';
 import { selectAssessmentByTid } from '../../models/assessment.js';
-import { hasUnsavedSubmission } from '../../models/unsaved-submission.js';
+import {
+  hasUnsavedSubmission,
+  selectOptionalUnsavedSubmission,
+  selectUnsavedSubmissionGeneration,
+  upsertUnsavedSubmission,
+} from '../../models/unsaved-submission.js';
 import { parseInstanceQuestionId } from '../helperClient.js';
 import { getConfiguredUser } from '../utils/auth.js';
 
@@ -10,16 +17,39 @@ import { createTest, expect } from './fixtures.js';
 
 const test = createTest({ features: { 'unsaved-submissions-collection': true } });
 
-async function openQuestion(page: Page, courseInstance: CourseInstance) {
+const recoveryTest = createTest({
+  features: { 'unsaved-submissions-collection': true, 'unsaved-submissions-ui': true },
+});
+
+async function openQuestion(
+  page: Page,
+  courseInstance: CourseInstance,
+  questionType: 'Freeform' | 'Calculation' = 'Freeform',
+) {
   const assessment = await selectAssessmentByTid({
     course_instance_id: courseInstance.id,
     tid: 'hw1-automaticTestSuite',
   });
   const overviewUrl = `/pl/course_instance/${courseInstance.id}/assessment/${assessment.id}/`;
   await page.goto(overviewUrl);
-  await page.locator('a[href*="/instance_question/"]').first().click();
-  await expect(page.locator('input[name="c"]')).toBeVisible();
-  await expect(page.locator('form.question-form')).toHaveAttribute('data-original-form-data', /c=/);
+  await page
+    .getByRole('table', { name: 'Questions' })
+    .getByRole('link', {
+      name:
+        questionType === 'Calculation'
+          ? /Addition of vectors in Cartesian coordinates$/
+          : /Add two numbers$/,
+    })
+    .click();
+  await expect(
+    page.locator(
+      questionType === 'Calculation' ? '[data-instavalue="submittedAnswer.wx"]' : 'input[name="c"]',
+    ),
+  ).toBeVisible();
+  await expect(page.locator('form.question-form')).toHaveAttribute(
+    'data-original-form-data',
+    questionType === 'Calculation' ? /postData=/ : /c=/,
+  );
   return overviewUrl;
 }
 
@@ -37,7 +67,31 @@ async function captureWork(page: Page) {
   };
 }
 
-test('retries failed captures and uploads only changes since the last successful snapshot', async ({
+async function openRecoverableDraft(
+  page: Page,
+  courseInstance: CourseInstance,
+  questionType: 'Freeform' | 'Calculation' = 'Freeform',
+) {
+  await openQuestion(page, courseInstance, questionType);
+  const user = await getConfiguredUser();
+  const draftKey = {
+    instance_question_id: String(parseInstanceQuestionId(page.url())),
+    user_id: user.id,
+    variant_id: (await page.locator('.question-container').getAttribute('data-variant-id'))!,
+  };
+  await upsertUnsavedSubmission({
+    ...draftKey,
+    generation: await selectUnsavedSubmissionGeneration(draftKey),
+    credit: 100,
+    raw_submitted_answer: questionType === 'Calculation' ? { wx: '17', wy: '19' } : { c: '17' },
+    uuid: randomUUID(),
+  });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'You have unsaved work' })).toBeVisible();
+  return () => selectOptionalUnsavedSubmission(draftKey);
+}
+
+test('retries failed captures after a prevented save and uploads only changed snapshots', async ({
   page,
   courseInstance,
 }) => {
@@ -69,8 +123,19 @@ test('retries failed captures and uploads only changes since the last successful
   const isCapture = (response: Response) =>
     response.url().includes('/trpc/unsavedSubmissions.upsert');
   await page.locator('input[name="c"]').fill('first');
+  await page.locator('form.question-form').evaluate((form) => {
+    form.addEventListener('submit', (event) => event.preventDefault(), { once: true });
+  });
+  await page.getByRole('button', { name: 'Save only', exact: true }).click();
+  expect(
+    await page.evaluate(() => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    }),
+  ).toBe(true);
   const failed = page.waitForResponse(isCapture);
-  await page.clock.fastForward(30_000);
+  await page.clock.runFor(30_000);
   expect((await failed).status()).toBe(503);
   await (await failed).finished();
 
@@ -227,3 +292,109 @@ test('retains captured work when a real submission fails', async ({ page, course
     }),
   ).toBe(true);
 });
+
+recoveryTest(
+  'preserves a recoverable draft while editing and restores its saved answers',
+  async ({ page, courseInstance }) => {
+    await page.clock.install();
+    const selectDraft = await openRecoverableDraft(page, courseInstance);
+    await page.locator('input[name="c"]').fill('29');
+    await page.clock.fastForward(30_000);
+    expect((await selectDraft())!.raw_submitted_answer).toEqual({ c: '17' });
+
+    await page.getByRole('button', { name: 'Restore answers' }).click();
+    await expect(page.getByRole('heading', { name: 'You have unsaved work' })).toHaveCount(0);
+    await expect(page.locator('input[name="c"]')).toHaveValue('17');
+    expect(await selectDraft()).toBeNull();
+  },
+);
+
+recoveryTest(
+  'discards a recoverable draft and resumes collection of current answers',
+  async ({ page, courseInstance }) => {
+    await page.clock.install();
+    const selectDraft = await openRecoverableDraft(page, courseInstance);
+    await page.locator('input[name="c"]').fill('19');
+    await page.getByRole('button', { name: 'Discard draft' }).click();
+    await expect(page.getByRole('heading', { name: 'You have unsaved work' })).toHaveCount(0);
+
+    await page.clock.fastForward(30_000);
+    await expect.poll(async () => (await selectDraft())?.raw_submitted_answer).toEqual({ c: '19' });
+  },
+);
+
+recoveryTest(
+  'restarts the recovery grace period when Calculation answers become clean and dirty again',
+  async ({ page, courseInstance }) => {
+    await page.clock.install();
+    await openQuestion(page, courseInstance, 'Calculation');
+    const answer = page.locator('[data-instavalue="submittedAnswer.wx"]');
+    // Use saved values so reverting an edit restores the original serialized answers.
+    await answer.fill('5');
+    await page.locator('[data-instavalue="submittedAnswer.wy"]').fill('7');
+    await page.getByRole('button', { name: 'Save only', exact: true }).click();
+    await expect(page.getByRole('heading', { name: /^Submitted answer/ }).first()).toBeVisible();
+
+    const selectDraft = await openRecoverableDraft(page, courseInstance, 'Calculation');
+    await expect(page.locator('form.question-form')).toHaveAttribute(
+      'data-original-form-data',
+      /postData=/,
+    );
+    const originalAnswer = await answer.inputValue();
+    const heading = page.getByRole('heading', { name: 'You have unsaved work' });
+    await answer.fill('29');
+    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(80_000);
+    await answer.fill(originalAnswer);
+    await page.clock.fastForward(1_000);
+    await answer.fill('31');
+
+    await page.clock.fastForward(9_000);
+    await expect(heading).toBeVisible();
+    await page.clock.fastForward(110_000);
+    await expect(heading).toBeVisible();
+    expect((await selectDraft())!.raw_submitted_answer).toEqual({ wx: '17', wy: '19' });
+
+    await page.clock.fastForward(1_001);
+    await expect(heading).toHaveCount(0);
+    await expect
+      .poll(async () => (await selectDraft())?.raw_submitted_answer)
+      .toMatchObject({
+        wx: '31',
+      });
+  },
+);
+
+recoveryTest(
+  'replaces a recoverable draft only after two dirty minutes, restarting after a prevented save',
+  async ({ page, courseInstance }) => {
+    await page.clock.install();
+    const selectDraft = await openRecoverableDraft(page, courseInstance);
+    const heading = page.getByRole('heading', { name: 'You have unsaved work' });
+    await page.clock.fastForward(120_000);
+    await expect(heading).toBeVisible();
+    expect((await selectDraft())!.raw_submitted_answer).toEqual({ c: '17' });
+
+    await page.locator('input[name="c"]').fill('29');
+    await page.clock.fastForward(119_000);
+    await expect(heading).toBeVisible();
+    expect((await selectDraft())!.raw_submitted_answer).toEqual({ c: '17' });
+
+    await page.locator('form.question-form').evaluate((form) => {
+      form.addEventListener('submit', (event) => event.preventDefault(), { once: true });
+    });
+    await page.getByRole('button', { name: 'Save only', exact: true }).click();
+    await page.locator('input[name="c"]').fill('31');
+    await page.clock.fastForward(1_001);
+    await expect(heading).toBeVisible();
+    expect((await selectDraft())!.raw_submitted_answer).toEqual({ c: '17' });
+
+    await page.clock.fastForward(118_000);
+    await expect(heading).toBeVisible();
+    expect((await selectDraft())!.raw_submitted_answer).toEqual({ c: '17' });
+
+    await page.clock.fastForward(1_001);
+    await expect(heading).toHaveCount(0);
+    await expect.poll(async () => (await selectDraft())?.raw_submitted_answer).toEqual({ c: '31' });
+  },
+);
