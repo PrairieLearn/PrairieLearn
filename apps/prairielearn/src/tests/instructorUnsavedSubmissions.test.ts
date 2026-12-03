@@ -363,13 +363,21 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
           });
         },
       );
-      await withConfig({ features: { 'unsaved-submissions-ui': false } }, async () => {
-        await expect(
-          createClient(editor).unsavedSubmissions.promote.mutate(input),
-        ).rejects.toMatchObject({
-          data: { code: 'FORBIDDEN' },
-        });
-      });
+      await withConfig(
+        {
+          features: {
+            'unsaved-submissions-ui': false,
+            'unsaved-submissions-instructor-promotion': true,
+          },
+        },
+        async () => {
+          await expect(
+            createClient(editor).unsavedSubmissions.promote.mutate(freshInput),
+          ).rejects.toMatchObject({
+            data: { code: 'FORBIDDEN' },
+          });
+        },
+      );
     });
   });
 
