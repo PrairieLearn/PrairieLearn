@@ -12,6 +12,7 @@ Set up a new course instance that runs the new term the way the source one ran i
 - Keep deadlines off holidays and breaks.
 - Remove access rules and extensions given to individual students in the old term. Don't show their UIDs or names.
 - Before editing dates, send one proposal: both terms' dates, linking the calendars; a table of the assessments whose dates need a look, with old date, new date, and why; and the decisions that need the instructor.
+- Show dates as PrairieLearn does, in the course instance's timezone with 12-hour times, such as "Tue, Sep 1, 11:59pm (CDT)". A time of 11:59:59pm is "end of day".
 - Apply their answer and submit the copy for review.
 - Don't edit the source course instance or any questions.
 - Finish by listing what's still to set up in PrairieLearn, such as PrairieTest exams and staff.
