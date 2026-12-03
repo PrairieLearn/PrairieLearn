@@ -1468,9 +1468,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     // Automatic recovery leaves the limit for the user to clear.
     if (this.metering.limitedUntil && explicit) {
-      // Resume is the user returning, so the sandbox it sends refused messages to stays idle for a
-      // full period rather than shutting down while PrairieLearn answers.
-      if (this.record.deadline?.kind === 'idle') await this.scheduleDeadline('idle');
       // A limit that still applies is not an error: the decision refreshed its reset time, which
       // the browser shows in place of the old one.
       if (!(await this.clearUsageLimit())) return true;
@@ -1498,6 +1495,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private async clearUsageLimit() {
     this.recovering = true;
     try {
+      // Resume is the user returning, so the sandbox it sends refused messages to stays idle for a
+      // full period rather than shutting down while PrairieLearn answers.
+      if (this.record.deadline?.kind === 'idle') await this.scheduleDeadline('idle');
       do {
         if (!(await this.reportUsage())) {
           throw new Error('PrairieLearn did not answer whether the usage limit still applies');
