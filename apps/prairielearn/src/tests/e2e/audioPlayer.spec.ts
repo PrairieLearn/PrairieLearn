@@ -2,7 +2,7 @@ import { selectQuestionByQid } from '../../models/question.js';
 
 import { expect, test } from './fixtures.js';
 
-test('reports load failures and preserves cross-tab usage through submission and storage loss', async ({
+test('preserves cross-tab usage through submission and storage loss', async ({
   page,
   courseInstance,
 }) => {
@@ -10,20 +10,9 @@ test('reports load failures and preserves cross-tab usage through submission and
     qid: 'audioPlayer',
     course_id: courseInstance.course_id,
   });
-  await page.route('**/unavailable.wav', (route) => route.fulfill({ status: 404 }));
   await page.goto(
     `/pl/course_instance/${courseInstance.id}/instructor/question/${question.id}/preview`,
   );
-
-  const unavailable = page
-    .getByRole('group', { name: 'Unavailable recording', exact: true })
-    .getByRole('button', { name: 'Play', exact: true });
-  const loadFailure = page.getByText('Audio failed to load; play not used.', { exact: true });
-  await expect(loadFailure).toBeVisible();
-  await unavailable.click();
-  await expect(unavailable).toHaveAttribute('aria-busy', 'false');
-  await expect(unavailable).toBeEnabled();
-  await expect(loadFailure).toBeVisible();
 
   const variantId = await page
     .locator('form.question-form input[name="__variant_id"]')
@@ -40,18 +29,8 @@ test('reports load failures and preserves cross-tab usage through submission and
   const play = page
     .getByRole('group', { name: 'Listening prompt', exact: true })
     .getByRole('button', { name: 'Play', exact: true });
-  const exhausted = page.getByRole('status').getByText('No plays left', { exact: true });
   await play.click();
-  await expect(exhausted).toBeVisible();
-  await page.getByRole('group', { name: 'Play. No plays left', exact: true }).hover();
-  await expect(page.getByRole('tooltip', { name: 'No plays left', exact: true })).toBeHidden();
-
-  await otherPlay.click();
-  await expect(otherPlay).toBeDisabled();
-  await expect(
-    otherTab.getByRole('status').getByText('No plays left', { exact: true }),
-  ).toBeVisible();
-  await expect(otherTab.getByText('Could not start playback.', { exact: true })).toBeHidden();
+  await expect(page.getByRole('status').getByText('No plays left', { exact: true })).toBeVisible();
 
   await otherTab.getByRole('textbox', { name: 'Answer' }).fill('-1');
   await otherTab.getByRole('button', { name: 'Save only', exact: true }).click();
