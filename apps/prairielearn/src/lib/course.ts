@@ -20,6 +20,7 @@ import {
 } from '../models/course.js';
 import { softDeleteQuestions, syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
+import { planAssessmentClientFilesSync } from '../sync/assessmentClientFiles.js';
 import {
   externalAssessmentImportsMatch,
   planExternalAssessmentSync,
@@ -142,22 +143,54 @@ export async function syncCourseFromDisk({
       });
       if (revision.exitCode !== 0) startGitHash = null;
     }
-    const previousConfiguration = (await selectCourseById(course.id)).sync_configuration;
+    const { sync_configuration: previousConfiguration, institution_id: institutionId } =
+      await selectCourseById(course.id);
     const configurationChanged = !isDeepStrictEqual(previousConfiguration, configuration);
     if (configurationChanged) {
       job.info('Sync configuration changed; reprocessing all course metadata');
     }
-    const canPlanPartialSync = config.fileEditorUseGit && !forceFull && !configurationChanged;
-    if (
+    const canPlanPartialSync =
+      config.fileEditorUseGit &&
+      !forceFull &&
+      !configurationChanged &&
+      !!startGitHash &&
+      (await features.enabled('partial-course-sync', {
+        course_id: course.id,
+        institution_id: institutionId,
+      }));
+    const assessmentClientFiles =
       canPlanPartialSync &&
       startGitHash &&
       expectedRevision &&
-      assessmentEdit &&
-      (await features.enabled('partial-course-sync', {
-        course_id: course.id,
-        institution_id: course.institution_id,
-      }))
-    ) {
+      !fromPull &&
+      !assessmentEdit &&
+      !assessmentLifecycle
+        ? await planAssessmentClientFilesSync({
+            course,
+            oldHash: startGitHash,
+            newHash: endGitHash,
+            editedPaths,
+          })
+        : null;
+    if (assessmentClientFiles) {
+      job.info(`Syncing assessment client files: ${assessmentClientFiles.assessmentName}`);
+      const preparedChunks = config.chunksGenerator
+        ? await chunks.prepareAssessmentClientFilesChunk({
+            coursePath: course.path,
+            courseId: course.id,
+            commitHash: endGitHash,
+            ...assessmentClientFiles,
+          })
+        : null;
+      await sqldb.runInTransactionAsync(async () => {
+        if (preparedChunks) await chunks.applyPreparedChunks(course.id, preparedChunks);
+        await updateCourseCommitHash(course);
+        await updateCourseSyncConfiguration(course.id, configuration);
+      });
+      if (preparedChunks) chunks.logChunkChangesToJob(preparedChunks.changes, job);
+      return { status: 'complete', hadJsonErrors: false };
+    }
+    if (canPlanPartialSync && startGitHash && expectedRevision && assessmentEdit) {
       const change = await planAssessmentEditSync({
         course,
         oldHash: startGitHash,
@@ -191,16 +224,7 @@ export async function syncCourseFromDisk({
         return { status: 'complete', hadJsonErrors: false };
       }
     }
-    if (
-      canPlanPartialSync &&
-      startGitHash &&
-      expectedRevision &&
-      assessmentLifecycle &&
-      (await features.enabled('partial-course-sync', {
-        course_id: course.id,
-        institution_id: course.institution_id,
-      }))
-    ) {
+    if (canPlanPartialSync && startGitHash && expectedRevision && assessmentLifecycle) {
       const change = await planAssessmentLifecycle({
         course,
         oldHash: startGitHash,
@@ -243,15 +267,8 @@ export async function syncCourseFromDisk({
       }
     }
     const sharingEnabled = configuration.features['question-sharing'];
-    const partialEnabled =
-      canPlanPartialSync &&
-      (fromPull || questionDeletion !== undefined) &&
-      (await features.enabled('partial-course-sync', {
-        course_id: course.id,
-        institution_id: course.institution_id,
-      }));
     const remote =
-      fromPull && partialEnabled && startGitHash
+      fromPull && canPlanPartialSync && startGitHash
         ? await readCoursePullChanges(course, startGitHash, endGitHash)
         : null;
     const remoteDeletion =
@@ -260,7 +277,7 @@ export async function syncCourseFromDisk({
         : null;
     const deleteIntent = questionDeletion ?? remoteDeletion;
     const deletion =
-      partialEnabled && startGitHash && expectedRevision && deleteIntent
+      canPlanPartialSync && startGitHash && expectedRevision && deleteIntent
         ? await planQuestionDeletion({
             course,
             oldHash: startGitHash,

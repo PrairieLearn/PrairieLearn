@@ -17,8 +17,6 @@ import {
 } from '@prairielearn/postgres';
 
 import { type Course, QuestionSchema } from '../lib/db-types.js';
-import { features } from '../lib/features/index.js';
-import { selectInstitutionForCourse } from '../models/institution.js';
 import { selectQuestionByQid, syncQuestionTitle, syncQuestionTopic } from '../models/question.js';
 import { selectSharingSetsForQuestion } from '../models/sharing-set.js';
 import { selectTagNamesForOtherQuestions, selectTagsByQuestionId } from '../models/tags.js';
@@ -147,15 +145,6 @@ export async function getQuestionSyncPlan({
   allowAssessmentRecovery?: boolean;
 }): Promise<QuestionSyncChange[] | null> {
   if (!oldHash) return null;
-  const institution = await selectInstitutionForCourse({ course_id: course.id });
-  if (
-    !(await features.enabled('partial-course-sync', {
-      course_id: course.id,
-      institution_id: institution.id,
-    }))
-  ) {
-    return null;
-  }
   const diff = await execa(
     'git',
     ['diff', '--relative', '--no-renames', '--name-status', '-z', oldHash, newHash, '--', '.'],

@@ -25,6 +25,7 @@ import {
 } from '../models/course.js';
 import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
+import { planAssessmentClientFilesSync } from '../sync/assessmentClientFiles.js';
 import { type AssessmentEdit, assessmentEditPreservesSharing } from '../sync/assessmentEdit.js';
 import {
   type AssessmentLifecycle,
@@ -384,6 +385,10 @@ export abstract class Editor {
           if (
             startGitHash &&
             isDeepStrictEqual(this.course.sync_configuration, configuration) &&
+            (await features.enabled('partial-course-sync', {
+              course_id: this.course.id,
+              institution_id: this.course.institution_id,
+            })) &&
             ((await changesOnlyQuestionContentOrTitles(this.course.path, startGitHash, revision)) ||
               (assessmentLifecycle &&
                 (await readPrivateAssessmentLifecycleChange({
@@ -405,6 +410,14 @@ export abstract class Editor {
                   oldHash: startGitHash,
                   newHash: revision,
                   infoPath: questionAssessmentEdit,
+                }))) ||
+              (!assessmentEdit &&
+                !assessmentLifecycle &&
+                (await planAssessmentClientFilesSync({
+                  course: this.course,
+                  oldHash: startGitHash,
+                  newHash: revision,
+                  editedPaths,
                 }))))
           ) {
             return;
