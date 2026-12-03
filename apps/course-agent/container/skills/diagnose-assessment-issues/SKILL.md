@@ -11,7 +11,7 @@ Find what should change in an assessment before it runs again, and why.
 - Call out each question whose alternatives score differently from each other.
 - Read the question source to explain each difference.
 - Rule out other explanations first.
-- Reply with a report an instructor can read in two minutes. Start with a table of each question: its number as on the **Questions** page, with alternatives numbered within their question, its name, students, and mean score. Then give each fix with the numbers that show it and the concrete edit.
+- Reply with a report an instructor can read in two minutes. Start with a table of each question: its number as on the **Questions** page, with alternatives numbered within their question (the `number` column in course data counts alternatives separately, so don't use it), its name, students, and mean score. Then give each fix with the numbers that show it and the concrete edit.
 - Use the terms PrairieLearn shows instructors.
 - Show dates as PrairieLearn does, in the course instance's timezone with 12-hour times.
 - Say so when the cause wasn't found.
