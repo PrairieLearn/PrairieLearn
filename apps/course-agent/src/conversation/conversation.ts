@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import {
   AIChatAgent,
   type ChatResponseResult,
@@ -769,12 +771,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * Asks PrairieLearn to auto-approve a new review, which it does if the instructor chose
    * auto-approve, and returns whether it did. Otherwise the review waits for the instructor.
    * PrairieLearn checks an action request first and refuses one that cannot run, with a reason for
-   * the agent.
+   * the agent. Without an answer, PrairieLearn may still approve the review, and its result then
+   * arrives later.
    */
   private async requestAutoApproval(
     reviewId: string,
     kind: ReviewKind,
-  ): Promise<{ approved: boolean } | { refused: string }> {
+  ): Promise<{ approved: boolean } | { refused: string } | { unconfirmed: true }> {
     try {
       const response = await this.postPlWebserver(
         `conversations/${this.name}/reviews/${reviewId}/request-auto-approval`,
@@ -793,7 +796,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         reviewId,
         error: String(error),
       });
-      return { approved: false };
+      return { unconfirmed: true };
     }
   }
 
@@ -1610,24 +1613,33 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       this.settleReview(id);
       return { success: false, text: answer.refused };
     }
-    // Shown only once PrairieLearn has checked the request, so a refused one leaves no card.
-    this.native?.emit(reviewPart(id, 'action'));
+    const approved = 'approved' in answer && answer.approved;
     const result = this.actionResult(id);
     // A turn stopped meanwhile leaves the outcome to be delivered like the instructor's decision.
-    if (answer.approved && result && this.active === turn && !turn.stop) {
+    const settled = approved && result && this.active === turn && !turn.stop ? result : null;
+    // Shown only once PrairieLearn has checked the request, so a refused one leaves no card. No
+    // delivery turn follows a settled action, so its part tells a restored thread what happened.
+    this.native?.emit(reviewPart(id, 'action', settled ? summarizeReview(settled) : undefined));
+    if (settled) {
       // PrairieLearn also sent the outcome as a result; this reply delivers it instead.
       this.settleReview(id);
-      if (result.outcome?.status === 'succeeded') {
-        return { success: true, text: `The action ran: ${result.outcome.summary}` };
+      if (settled.outcome?.status === 'succeeded') {
+        return { success: true, text: `The action ran: ${settled.outcome.summary}` };
       }
       return {
         success: false,
-        text: `The action was approved but failed, so nothing was changed: ${result.outcome?.message}`,
+        text: `The action was approved but failed, so nothing was changed: ${settled.outcome?.message}`,
+      };
+    }
+    if ('unconfirmed' in answer) {
+      return {
+        success: true,
+        text: 'PrairieLearn did not confirm whether this action was approved, so it may already have run. End your turn now without saying whether it happened, and make no further tool calls. Its outcome arrives in a later message.',
       };
     }
     return {
       success: true,
-      text: answer.approved
+      text: approved
         ? 'The action was approved, but its outcome has not arrived yet; it arrives in a later message. End your turn now without saying whether it happened.'
         : 'The instructor was asked to approve this action; nothing was changed yet. End your turn now, saying in a sentence what the action would change, and make no further tool calls. Their decision arrives in a later message.',
     };
@@ -1713,10 +1725,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const review = this.record.review;
     if (review?.id !== reviewId) return true;
     if (review.result) {
-      // Parsing orders keys by schema, so equal results serialize equally.
-      return (
-        JSON.stringify(ReviewResultSchema.parse(review.result)) ===
-        JSON.stringify(ReviewResultSchema.parse(result))
+      // Compared by value: a re-sent result comes from jsonb, which reorders an action input's keys.
+      return isDeepStrictEqual(
+        ReviewResultSchema.parse(review.result),
+        ReviewResultSchema.parse(result),
       );
     }
     // A result of another kind would tell the agent something the instructor did not decide.
@@ -1876,11 +1888,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 }
 
-/** Chat history shows a review by ID and kind; its contents and outcome stay out of history. */
-function reviewPart(reviewId: string, kind: ReviewKind) {
+/**
+ * Chat history shows a review by ID and kind; its contents and outcome stay out of history, except
+ * the summary of an action settled within its tool call, which no delivery turn records.
+ */
+function reviewPart(reviewId: string, kind: ReviewKind, summary?: string) {
   return {
     type: 'data-review' as const,
     id: reviewId,
-    data: { reviewId, kind } satisfies ReviewPart,
+    data: { reviewId, kind, ...(summary ? { summary } : {}) } satisfies ReviewPart,
   };
 }
