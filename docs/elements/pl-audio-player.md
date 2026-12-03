@@ -15,18 +15,28 @@ Play an audio prompt from a local file or a direct URL, with optional playback l
 
 Place `conversation.mp3` in the question's `clientFilesQuestion` directory:
 
-```html title="question.html"
-<pl-audio-player file-name="conversation.mp3" player-name="conversation"></pl-audio-player>
-```
-
-To allow two playback sessions with pausing and resuming, but no seeking:
+![Screenshot of the pl-audio-player element with unlimited playback](pl-audio-player-unlimited.png)
 
 ```html title="question.html"
 <pl-audio-player
   file-name="conversation.mp3"
   player-name="conversation"
+  label="Unlimited playback"
+></pl-audio-player>
+```
+
+---
+
+To allow two playback sessions with pausing and resuming, but no seeking:
+
+![Screenshot of the pl-audio-player element with limited playback](pl-audio-player-limited.png)
+
+```html title="question.html"
+<pl-audio-player
+  file-name="conversation.mp3"
+  player-name="conversation"
+  label="Limited playback"
   max-plays="2"
-  label="Conversation"
 ></pl-audio-player>
 ```
 
