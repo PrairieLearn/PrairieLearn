@@ -113,6 +113,12 @@ function describeFilter(filter: NonNullable<CourseDataRequest['filters']>[number
   return `${filter.column} in [${shown.join(',')},…] (${filter.value.length} values)`;
 }
 
+const NotesSchema = z.array(z.string());
+
+function readNotes(header: string | null) {
+  return header === null ? [] : NotesSchema.parse(JSON.parse(decodeURIComponent(header)));
+}
+
 // Longer than PrairieLearn's 60-second query timeout, so a slow query fails with its reason.
 const REQUEST_TIMEOUT_MS = 120_000;
 
@@ -178,6 +184,11 @@ export async function getCourseData({
     };
   }
 
+  // Notes PrairieLearn writes about the rows, such as course instances it left out. The rows go to
+  // a file, so the notes are passed on in the reply. Read before saving, so rows are never saved
+  // without them.
+  const notes = readNotes(response.headers.get('X-Course-Data-Notes'));
+
   const capped = capRows(MAX_BYTES);
   const path = await sandbox.writeCourseData(dataset, response.body!.pipeThrough(capped.stream));
   const { rows, bytes, truncated } = capped.result;
@@ -196,8 +207,6 @@ export async function getCourseData({
     elapsedMs: Date.now() - started,
   });
   const filters = (query.filters ?? []).map(describeFilter);
-  // Set for student data: the included course instances, as `short_name: long_name`.
-  const courseInstances = response.headers.get('X-Course-Agent-Course-Instances');
   return {
     success: true,
     text: [
@@ -205,8 +214,7 @@ export async function getCourseData({
       filters.length > 0
         ? `Filters: ${filters.join(' AND ')}. The file holds only matching rows.`
         : 'No filters.',
-      courseInstances !== null &&
-        `Only includes these course instances, where the instructor has student data access: ${decodeURIComponent(courseInstances) || 'none'}.`,
+      ...notes,
       query.limit !== undefined &&
         `Limit: ${query.limit} rows${rows === query.limit ? ', so more rows may match' : ''}.`,
       truncated &&

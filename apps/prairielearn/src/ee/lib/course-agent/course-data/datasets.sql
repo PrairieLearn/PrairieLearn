@@ -1,8 +1,10 @@
 -- Each block returns exactly the columns of its dataset's schema in datasets.ts, limited to the course
--- in $course_id. The router wraps a block as a subquery to select, filter, sort, and limit its rows,
+-- in $course_id. query.ts wraps a block as a subquery to select, filter, sort, and limit its rows,
 -- so joins should follow indexed paths down from course_instances. Keep each block a plain join,
 -- without DISTINCT, GROUP BY, window functions, or LIMIT, so that Postgres flattens the wrapper and
--- reads only the selected columns.
+-- reads only the selected columns. A block whose rows are course content but carry some student
+-- data, such as who reported an issue, can use $readable_course_instance_ids (the IDs of the course
+-- instances where the user can view student data; cast it with ::bigint[]) to hide that data elsewhere.
 -- BLOCK select_course_instances_by_course_id
 SELECT
   ci.id,
