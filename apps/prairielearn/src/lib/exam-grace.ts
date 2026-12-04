@@ -18,6 +18,7 @@ import {
   insertAssessmentInstanceGraceSave,
   selectOptionalAssessmentInstanceGraceSave,
 } from '../models/assessment-instance-grace-save.js';
+import { selectOptionalLatestSubmissionRawAnswer } from '../models/submission.js';
 
 import { closeAssessmentInstance, gradeAssessmentInstance } from './assessment.js';
 import {
@@ -138,20 +139,25 @@ export async function beginExamGraceSave({
   });
 }
 
-export async function saveExamGraceSubmission({
-  context,
-  saveId,
-  formData,
-  now,
-  clientFingerprintId,
-  course,
-}: {
+interface ExamGraceSaveOptions {
   context: VerifiedExamGraceContext;
   saveId: string;
-  formData: Record<string, string | string[]>;
   now: Date;
   clientFingerprintId: string;
   course: Parameters<typeof saveSubmission>[3];
+}
+
+async function saveExamGraceAnswer({
+  context,
+  saveId,
+  now,
+  clientFingerprintId,
+  course,
+  getSubmittedAnswer,
+}: ExamGraceSaveOptions & {
+  getSubmittedAnswer: (
+    row: z.infer<typeof GraceVariantSchema>,
+  ) => Promise<Parameters<typeof saveSubmission>[0]['submitted_answer']>;
 }) {
   if (!context.canSave) {
     throw new HttpStatusError(403, 'This exam save is no longer available');
@@ -175,17 +181,15 @@ export async function saveExamGraceSubmission({
     if (!instance.open) {
       throw new HttpStatusError(403, 'This exam save is no longer available');
     }
-    const { variant, question } = await selectGraceVariant(context, admission.variant_id);
-    const parsed = parseSubmissionBody(formData, question.type);
-    if (!parsed.variant_id || !idsEqual(parsed.variant_id, variant.id)) {
-      throw new HttpStatusError(400, 'The submitted variant does not match the admitted save');
-    }
+    const row = await selectGraceVariant(context, admission.variant_id);
+    const { variant, question } = row;
+    const submittedAnswer = await getSubmittedAnswer(row);
     const result = await saveSubmission(
       {
         variant_id: variant.id,
         user_id: context.userId,
         auth_user_id: context.authnUserId,
-        submitted_answer: parsed.submitted_answer,
+        submitted_answer: submittedAnswer,
         credit: admission.credit,
         mode: admission.mode,
         client_fingerprint_id: clientFingerprintId,
@@ -194,12 +198,46 @@ export async function saveExamGraceSubmission({
       variant,
       question,
       course,
+      { workspaceFileDeadline: admission.deadline },
     );
     await completeAssessmentInstanceGraceSave({
       id: admission.id,
       submission_id: result.submission_id,
     });
     return { submissionId: result.submission_id };
+  });
+}
+
+export async function saveExamGraceSubmission({
+  formData,
+  ...options
+}: ExamGraceSaveOptions & { formData: Record<string, string | string[]> }) {
+  return await saveExamGraceAnswer({
+    ...options,
+    getSubmittedAnswer: async ({ variant, question }) => {
+      const parsed = parseSubmissionBody(formData, question.type);
+      if (!parsed.variant_id || !idsEqual(parsed.variant_id, variant.id)) {
+        throw new HttpStatusError(400, 'The submitted variant does not match the admitted save');
+      }
+      return parsed.submitted_answer;
+    },
+  });
+}
+
+export async function saveExamGraceWorkspace(options: ExamGraceSaveOptions) {
+  return await saveExamGraceAnswer({
+    ...options,
+    getSubmittedAnswer: async ({ variant, question }) => {
+      if (
+        question.workspace_image === null ||
+        !question.workspace_graded_files?.length ||
+        variant.workspace_id === null
+      ) {
+        throw new HttpStatusError(403, 'This question does not collect workspace files');
+      }
+      const latest = await selectOptionalLatestSubmissionRawAnswer({ variant_id: variant.id });
+      return latest?.raw_submitted_answer ?? {};
+    },
   });
 }
 

@@ -39,6 +39,7 @@
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
+    "@prairielearn/utils": "workspace:^",
     "@types/async": "^3.2.26",
     "@types/body-parser": "^1.19.6 <2",
     "@types/debug": "^4.1.13",

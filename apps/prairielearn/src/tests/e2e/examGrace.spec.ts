@@ -127,13 +127,17 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
       await setDate(page, baseURL, start, 'Exam');
       await page.goto(exam.questionUrl);
       const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
+      const questionLabel = await page
+        .getByRole('heading', { name: /^Question /, level: 1 })
+        .innerText();
       await answer.fill('17');
 
       await setDate(page, baseURL, afterDeadline(1_000), 'Public');
       expect((await page.request.get(`${exam.overviewUrl}/time_remaining`)).status()).toBe(403);
       await page.clock.fastForward(61_000);
-      const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+      const modal = page.getByRole('dialog');
       await expect(modal).toBeVisible();
+      await expect(modal.getByText(questionLabel, { exact: true })).toBeVisible();
       await page.screenshot({
         path: testInfo.outputPath('expired-answer-modal.png'),
         animations: 'disabled',
@@ -146,22 +150,24 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
         input.dispatchEvent(new Event('input', { bubbles: true }));
       });
       await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-      await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
-      await expect(
-        page.getByRole('heading', { name: 'Save your work on other tabs' }),
-      ).toBeVisible();
+      await expect(page).toHaveURL(exam.questionUrl);
+      await expect(modal).toHaveAccessibleName('Answers saved');
+      await expect(modal.getByText('Save the unsaved work in these open tabs:')).not.toBeVisible();
+      await page.screenshot({
+        path: testInfo.outputPath('saved-answer-confirmation.png'),
+        animations: 'disabled',
+      });
+      await page.goto(`${exam.overviewUrl}/grace`);
+      await expect(page.getByRole('heading', { name: 'Time limit expired' })).toBeVisible();
+      await expect(page.getByRole('navigation', { name: 'Global navigation' })).toBeVisible();
       await page.route('**/trpc/examGrace.status?*', (route) => route.abort(), { times: 1 });
       await page.reload();
       await expect(page.getByRole('heading', { name: 'Unable to check your exam' })).toBeVisible();
       await page.getByRole('button', { name: 'Try again', exact: true }).click();
-      await expect(
-        page.getByRole('heading', { name: 'Save your work on other tabs' }),
-      ).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Time limit expired' })).toBeVisible();
       await page.goto(exam.overviewUrl);
       await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
-      await expect(
-        page.getByRole('heading', { name: 'Save your work on other tabs' }),
-      ).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Time limit expired' })).toBeVisible();
       await page.screenshot({
         path: testInfo.outputPath('prairietest-saving-overview.png'),
         animations: 'disabled',
@@ -214,28 +220,28 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
 
   await setDate(page, baseURL, afterDeadline(1_000), 'Public');
   await page.clock.fastForward(61_000);
-  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  const modal = page.getByRole('dialog');
   await expect(modal).toBeVisible();
-  await expect(cleanTab).toHaveURL(`${exam.overviewUrl}/grace`);
-  await expect(
-    cleanTab.getByRole('heading', { name: 'Save your work on other tabs' }),
-  ).toBeVisible();
-  await expect(cleanTab.getByRole('dialog', { name: 'Time limit expired' })).not.toBeVisible();
+  await expect(cleanTab).toHaveURL(exam.overviewUrl);
+  const cleanModal = cleanTab.getByRole('dialog', { name: 'Time limit expired' });
+  await expect(cleanModal).toBeVisible();
+  await expect(cleanModal.getByRole('listitem')).toHaveText('Question 1');
+  await expect(modal.getByText('Save the unsaved work in these open tabs:')).not.toBeVisible();
   await cleanTab.evaluate(
     (assessmentInstanceId) => sessionStorage.removeItem(`exam-grace-token:${assessmentInstanceId}`),
     exam.assessmentInstanceId,
   );
   await cleanTab.goto(exam.overviewUrl);
   await expect(cleanTab).toHaveURL(`${exam.overviewUrl}/grace`);
-  await expect(
-    cleanTab.getByRole('heading', { name: 'Save your work on other tabs' }),
-  ).toBeVisible();
+  await expect(cleanTab.getByRole('heading', { name: 'Time limit expired' })).toBeVisible();
   await cleanTab.screenshot({
     path: testInfo.outputPath('native-saving-overview.png'),
     animations: 'disabled',
   });
   await modal.getByRole('button', { name: 'Discard answers', exact: true }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page).toHaveURL(exam.questionUrl);
+  await expect(modal).toHaveAccessibleName('Answers discarded');
+  await expect(cleanTab.getByText('Save the unsaved work in these open tabs:')).not.toBeVisible();
   expect(
     await queryOptionalRow(
       sql.select_latest_submission,
@@ -247,17 +253,87 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
   await setDate(page, baseURL, afterDeadline(31_000), 'Public');
   await page.clock.fastForward(30_000);
   await expect(cleanTab.getByRole('heading', { name: 'Finishing your exam' })).toBeVisible();
-  expect((await selectAssessmentInstanceById(exam.assessmentInstanceId)).open).toBe(true);
   await cleanTab.screenshot({
     path: testInfo.outputPath('native-finishing-overview.png'),
     animations: 'disabled',
   });
 
-  await setDate(page, baseURL, afterDeadline(61_000), 'Public');
-  await page.clock.fastForward(30_000);
+  await setDate(page, baseURL, afterDeadline(34_000), 'Public');
+  await page.clock.fastForward(3_000);
+  expect((await selectAssessmentInstanceById(exam.assessmentInstanceId)).open).toBe(true);
+
+  await setDate(page, baseURL, afterDeadline(36_000), 'Public');
+  await page.clock.fastForward(2_000);
   await expect
     .poll(async () => (await selectAssessmentInstanceById(exam.assessmentInstanceId)).open)
     .toBe(false);
+});
+
+test('lists only the other question tabs that still have unsaved answers', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}, testInfo) => {
+  const exam = await setupExam(student, courseInstance.id, {
+    assessmentTid: 'exam25-printingAutomated',
+  });
+  const secondQuestionId = await queryScalar(
+    sql.select_instance_question,
+    { assessment_instance_id: exam.assessmentInstanceId, qid: 'displayBlockTest' },
+    IdSchema,
+  );
+  const secondQuestionUrl = `/pl/course_instance/${courseInstance.id}/instance_question/${secondQuestionId}`;
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  await page.getByPlaceholder('number (3 sig figs)', { exact: true }).fill('17');
+  const secondTab = await page.context().newPage();
+  await secondTab.goto(secondQuestionUrl);
+  await secondTab.getByLabel('String (block):', { exact: true }).fill('second answer');
+  const overviewTab = await page.context().newPage();
+  await overviewTab.goto(exam.overviewUrl);
+
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  await page.clock.fastForward(61_000);
+  const firstModal = page.getByRole('dialog');
+  const secondModal = secondTab.getByRole('dialog');
+  const overviewModal = overviewTab.getByRole('dialog');
+  await expect(firstModal.getByText('Question 1', { exact: true })).toBeVisible();
+  await expect(secondModal.getByText('Question 2', { exact: true })).toBeVisible();
+  await expect(firstModal.getByRole('listitem')).toHaveText('Question 2');
+  await expect(secondModal.getByRole('listitem')).toHaveText('Question 1');
+  await expect(overviewModal.getByRole('listitem')).toHaveText(['Question 1', 'Question 2']);
+  await overviewTab.screenshot({
+    path: testInfo.outputPath('pending-question-tabs.png'),
+    animations: 'disabled',
+  });
+
+  await secondModal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(secondTab).toHaveURL(secondQuestionUrl);
+  await expect(secondModal).toHaveAccessibleName('Answers saved');
+  await expect(firstModal.getByText('Save the unsaved work in these open tabs:')).not.toBeVisible();
+  await expect(overviewModal.getByRole('listitem')).toHaveText('Question 1');
+  const submission = await queryRow(
+    sql.select_latest_submission,
+    { instance_question_id: secondQuestionId },
+    SubmissionSchema,
+  );
+  expect(submission).toMatchObject({
+    raw_submitted_answer: { string_block: 'second answer' },
+    grace_period: true,
+  });
+
+  page.on('dialog', (dialog) => dialog.accept());
+  const closed = page.waitForEvent('close');
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  await expect(
+    overviewModal.getByText('Save the unsaved work in these open tabs:'),
+  ).not.toBeVisible();
+  await expect(
+    secondModal.getByText('Save the unsaved work in these open tabs:'),
+  ).not.toBeVisible();
 });
 
 test('offers to save when only a sketch has changed', async ({
@@ -296,11 +372,15 @@ test('offers to save when only a sketch has changed', async ({
 
   await setDate(page, baseURL, afterDeadline(1_000), 'Public');
   await page.clock.fastForward(61_000);
-  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  const modal = page.getByRole('dialog');
   await expect(modal).toBeVisible();
-  await expect(cleanTab).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(cleanTab).toHaveURL(exam.questionUrl);
+  await expect(
+    cleanTab.getByRole('dialog').getByText('There are no unsaved answers on this tab.'),
+  ).toBeVisible();
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page).toHaveURL(exam.questionUrl);
+  await expect(modal).toHaveAccessibleName('Answers saved');
   const submission = await queryRow(
     sql.select_latest_submission,
     { instance_question_id: exam.instanceQuestionId },
@@ -332,7 +412,7 @@ test('keeps the frozen answer available after admission fails', async ({
   await answer.fill('17');
   await setDate(page, baseURL, afterDeadline(1_000), 'Public');
   await page.clock.fastForward(61_000);
-  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  const modal = page.getByRole('dialog');
   await expect(modal).toBeVisible();
   await page.route('**/trpc/examGrace.beginSave', (route) => route.abort(), { times: 1 });
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
@@ -342,7 +422,8 @@ test('keeps the frozen answer available after admission fails', async ({
     input.value = '99';
   });
   await modal.getByRole('button', { name: 'Try again', exact: true }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page).toHaveURL(exam.questionUrl);
+  await expect(modal).toHaveAccessibleName('Answers saved');
   const submission = await queryRow(
     sql.select_latest_submission,
     { instance_question_id: exam.instanceQuestionId },
@@ -364,7 +445,7 @@ test('retries the same admitted save after its successful response is lost', asy
   await page.getByPlaceholder('number (3 sig figs)', { exact: true }).fill('17');
   await setDate(page, baseURL, afterDeadline(1_000), 'Public');
   await page.clock.fastForward(61_000);
-  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  const modal = page.getByRole('dialog');
   await expect(modal).toBeVisible();
   await page.route(
     '**/trpc/examGrace.save',
@@ -391,7 +472,8 @@ test('retries the same admitted save after its successful response is lost', asy
   await modal.getByRole('button', { name: 'Try again', exact: true }).click();
   const retriedSave = (await retriedSaveRequest).postDataJSON() as { json: { saveId: string } };
   expect(retriedSave.json.saveId).toBe(firstSave.json.saveId);
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page).toHaveURL(exam.questionUrl);
+  await expect(modal).toHaveAccessibleName('Finishing your exam');
   const submission = await queryRow(
     sql.select_latest_submission,
     { instance_question_id: exam.instanceQuestionId },
@@ -440,14 +522,287 @@ test('keeps the current question editable when the deadline is extended before e
 
   await setDate(page, baseURL, afterDeadline(61_000), 'Public');
   await page.clock.fastForward(60_000);
-  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  const modal = page.getByRole('dialog');
   await expect(modal).toBeVisible();
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page).toHaveURL(exam.questionUrl);
+  await expect(modal).toHaveAccessibleName('Answers saved');
   const submission = await queryRow(
     sql.select_latest_submission,
     { instance_question_id: exam.instanceQuestionId },
     SubmissionSchema,
   );
   expect(submission).toMatchObject({ raw_submitted_answer: { c: '23' }, grace_period: true });
+});
+
+test('resumes the current question when a proctor extends time after the expiry prompt', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id);
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
+  await answer.fill('17');
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  const initialStatus = page.waitForResponse('**/trpc/examGrace.status?*');
+  await page.clock.fastForward(61_000);
+  const modal = page.getByRole('dialog');
+  await expect(modal).toBeVisible();
+  expect((await initialStatus).ok()).toBe(true);
+
+  const assessmentInstance = await selectAssessmentInstanceById(exam.assessmentInstanceId);
+  await updateAssessmentInstancesTimeLimit({
+    assessment_id: assessmentInstance.assessment_id,
+    assessment_instance_ids: [exam.assessmentInstanceId],
+    base_time: 'exact_date',
+    time_add: 0,
+    exact_date: afterDeadline(60_000),
+    reopen_closed: false,
+    authn_user_id: student.id,
+  });
+  const rejectedSave = page.waitForResponse('**/trpc/examGrace.beginSave');
+  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  expect((await rejectedSave).status()).toBe(403);
+  await expect(modal).not.toBeVisible();
+  await expect(page).toHaveURL(exam.questionUrl);
+  await expect(answer).toHaveValue('17');
+  await answer.fill('23');
+  await expect(page.locator('#countdownDisplay')).toHaveText(/^[1-9]\d* sec$/);
+
+  await setDate(page, baseURL, afterDeadline(61_000), 'Public');
+  await page.clock.fastForward(60_000);
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(page).toHaveURL(exam.questionUrl);
+  await expect(modal).toHaveAccessibleName('Answers saved');
+  const submission = await queryRow(
+    sql.select_latest_submission,
+    { instance_question_id: exam.instanceQuestionId },
+    SubmissionSchema,
+  );
+  expect(submission).toMatchObject({ raw_submitted_answer: { c: '23' }, grace_period: true });
+});
+
+test('offers to save when the only edit removes a previously submitted file', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id, {
+    assessmentTid: 'exam25-printingAutomated',
+    qid: 'manualGrade/codeUpload',
+  });
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const chooseFile = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: /Drop files here or click to upload/ }).click();
+  await (
+    await chooseFile
+  ).setFiles({
+    name: 'fib.py',
+    mimeType: 'text/x-python',
+    buffer: Buffer.from('def fib(n): return 1\n'),
+  });
+  await expect(page.getByText(/^uploaded at /)).toBeVisible();
+  await page.getByRole('button', { name: /^Save(?: only)?$/ }).click();
+  await expect(page.getByText('uploaded and submitted', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('uploaded and submitted', { exact: true })).toBeVisible();
+  const fileFieldName = await page
+    .locator('form.question-form .pl-file-upload-container input[type="hidden"]')
+    .getAttribute('name');
+  const cleanTab = await page.context().newPage();
+  await cleanTab.goto(exam.questionUrl);
+  await expect(cleanTab.getByText('uploaded and submitted', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText('not uploaded', { exact: true })).toBeVisible();
+
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  await page.clock.fastForward(61_000);
+  const modal = page.getByRole('dialog');
+  await expect(modal).toBeVisible();
+  await expect(cleanTab).toHaveURL(exam.questionUrl);
+  await expect(
+    cleanTab.getByRole('dialog').getByText('There are no unsaved answers on this tab.'),
+  ).toBeVisible();
+  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(page).toHaveURL(exam.questionUrl);
+  await expect(modal).toHaveAccessibleName('Answers saved');
+  const submission = await queryRow(
+    sql.select_latest_submission,
+    { instance_question_id: exam.instanceQuestionId },
+    SubmissionSchema,
+  );
+  expect(submission.raw_submitted_answer).toEqual({ [fileFieldName!]: '[]' });
+  expect(submission.submitted_answer?._files ?? []).toEqual([]);
+  expect(submission.grace_period).toBe(true);
+});
+
+test('freezes an expired workspace and offers deadline files from clean tabs', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}, testInfo) => {
+  const exam = await setupExam(student, courseInstance.id, {
+    assessmentTid: 'exam23-printing',
+    qid: 'workspace',
+  });
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const workspaceId = await queryScalar(
+    sql.select_workspace_id,
+    { instance_question_id: exam.instanceQuestionId },
+    IdSchema,
+  );
+  await execute(sql.mark_workspace_running, { workspace_id: workspaceId });
+  const workspaceTab = await page.context().newPage();
+  await workspaceTab.route(`**/workspace/${workspaceId}/container/**`, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<textarea aria-label="Workspace editor"></textarea>',
+    }),
+  );
+  await workspaceTab.goto(`/pl/workspace/${workspaceId}`);
+  await workspaceTab
+    .frameLocator('iframe[title="Workspace"]')
+    .getByRole('textbox', { name: 'Workspace editor' })
+    .fill('Final workspace files');
+
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  await page.clock.fastForward(61_000);
+  const questionModal = page.getByRole('dialog');
+  const workspaceModal = workspaceTab.getByRole('dialog');
+  const prompt =
+    'Do you want to submit the workspace files saved when your exam time expired for grading?';
+  await expect(questionModal.getByText(prompt)).toBeVisible();
+  await expect(workspaceModal.getByText(prompt)).toBeVisible();
+  await expect(workspaceTab.getByTitle('Workspace', { exact: true })).toBeHidden();
+  await expect(workspaceTab.getByTitle('Workspace', { exact: true })).toHaveJSProperty(
+    'inert',
+    true,
+  );
+  await workspaceTab.screenshot({
+    path: testInfo.outputPath('expired-workspace-modal.png'),
+    animations: 'disabled',
+  });
+  await execute(sql.fail_workspace_snapshot, { workspace_id: workspaceId, deadline });
+  await workspaceModal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(workspaceModal.getByRole('alert')).toHaveText(
+    'The workspace files could not be captured at the exam deadline. Your earlier submissions have not been changed.',
+  );
+  await expect(
+    workspaceModal.getByRole('button', { name: 'Saving unavailable', exact: true }),
+  ).toBeDisabled();
+  await workspaceTab.screenshot({
+    path: testInfo.outputPath('workspace-capture-failed.png'),
+    animations: 'disabled',
+  });
+  await workspaceModal.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(workspaceTab).toHaveURL(`/pl/workspace/${workspaceId}`);
+  await expect(workspaceModal).toHaveAccessibleName('Answers discarded');
+  await workspaceTab.goto(`/pl/workspace/${workspaceId}`);
+  await expect(workspaceTab).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(workspaceTab.getByTitle('Workspace', { exact: true })).toHaveCount(0);
+
+  const workspaceSaveIds: string[] = [];
+  await page.route('**/trpc/examGrace.saveWorkspace', async (route) => {
+    const input = route.request().postDataJSON() as { json: { saveId: string } };
+    workspaceSaveIds.push(input.json.saveId);
+    if (workspaceSaveIds.length === 1) {
+      await route.abort();
+    } else {
+      await route.fulfill({ json: { result: { data: { json: { submissionId: '1' } } } } });
+    }
+  });
+  await questionModal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(questionModal.getByRole('alert')).toHaveText(
+    "We couldn't confirm that your workspace files were submitted. Please try again.",
+  );
+  await expect(page).toHaveURL(exam.questionUrl);
+  await questionModal.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(page).toHaveURL(exam.questionUrl);
+  await expect(questionModal).toHaveAccessibleName('Answers saved');
+  expect(workspaceSaveIds).toHaveLength(2);
+  expect(workspaceSaveIds[1]).toBe(workspaceSaveIds[0]);
+});
+
+test('resumes an unsaved workspace editor after a proctor extends the expired exam', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}, testInfo) => {
+  const exam = await setupExam(student, courseInstance.id, {
+    assessmentTid: 'exam23-printing',
+    qid: 'workspace',
+  });
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const workspaceId = await queryScalar(
+    sql.select_workspace_id,
+    { instance_question_id: exam.instanceQuestionId },
+    IdSchema,
+  );
+  await execute(sql.mark_workspace_running, { workspace_id: workspaceId });
+  await page.route(`**/workspace/${workspaceId}/container/**`, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<textarea aria-label="Workspace editor"></textarea>',
+    }),
+  );
+  await page.goto(`/pl/workspace/${workspaceId}`);
+  const workspaceFrame = page.getByTitle('Workspace', { exact: true });
+  const editor = page
+    .frameLocator('iframe[title="Workspace"]')
+    .getByRole('textbox', { name: 'Workspace editor' });
+  await editor.fill('Unsaved workspace draft');
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  const initialStatus = page.waitForResponse('**/trpc/examGrace.status?*');
+  await page.clock.fastForward(61_000);
+  const modal = page.getByRole('dialog');
+  await expect(modal).toBeVisible();
+  expect((await initialStatus).ok()).toBe(true);
+  await expect(workspaceFrame).toBeHidden();
+  await expect(workspaceFrame).toHaveJSProperty('inert', true);
+
+  const assessmentInstance = await selectAssessmentInstanceById(exam.assessmentInstanceId);
+  await updateAssessmentInstancesTimeLimit({
+    assessment_id: assessmentInstance.assessment_id,
+    assessment_instance_ids: [exam.assessmentInstanceId],
+    base_time: 'exact_date',
+    time_add: 0,
+    exact_date: afterDeadline(60_000),
+    reopen_closed: false,
+    authn_user_id: student.id,
+  });
+  const rejectedSave = page.waitForResponse('**/trpc/examGrace.beginSave');
+  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  expect((await rejectedSave).status()).toBe(403);
+  await expect(modal).not.toBeVisible();
+  await expect(page).toHaveURL(`/pl/workspace/${workspaceId}`);
+  await expect(workspaceFrame).toBeVisible();
+  await expect(workspaceFrame).toHaveJSProperty('inert', false);
+  await expect(editor).toHaveValue('Unsaved workspace draft');
+  await editor.fill('Continued workspace draft');
+  await expect(editor).toHaveValue('Continued workspace draft');
+  await expect(page.locator('#countdownDisplay')).toHaveText(/^[1-9]\d* sec$/);
+  await page.screenshot({
+    path: testInfo.outputPath('workspace-resumed-after-extension.png'),
+    animations: 'disabled',
+  });
+
+  await setDate(page, baseURL, afterDeadline(61_000), 'Public');
+  await page.clock.fastForward(60_000);
+  await expect(modal).toBeVisible();
+  await expect(workspaceFrame).toBeHidden();
+  await expect(workspaceFrame).toHaveJSProperty('inert', true);
 });

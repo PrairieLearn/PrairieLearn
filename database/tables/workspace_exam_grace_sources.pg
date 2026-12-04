@@ -1,0 +1,15 @@
+columns
+    assessment_instance_id: bigint not null
+    reservation_id: bigint
+    user_id: bigint not null
+    workspace_id: bigint not null
+    workspace_version: bigint not null
+
+indexes
+    workspace_exam_grace_sources_pkey: PRIMARY KEY (workspace_id, workspace_version, user_id) USING btree (workspace_id, workspace_version, user_id)
+
+foreign-key constraints
+    workspace_exam_grace_sources_assessment_instance_id_fkey: FOREIGN KEY (assessment_instance_id) REFERENCES assessment_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
+    workspace_exam_grace_sources_reservation_id_fkey: FOREIGN KEY (reservation_id) REFERENCES pt_reservations(id) ON UPDATE CASCADE ON DELETE CASCADE
+    workspace_exam_grace_sources_user_id_fkey: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
+    workspace_exam_grace_sources_workspace_id_fkey: FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON UPDATE CASCADE ON DELETE CASCADE

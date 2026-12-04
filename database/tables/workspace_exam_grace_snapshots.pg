@@ -1,0 +1,18 @@
+columns
+    capture_error: text
+    captured_at: timestamp with time zone
+    deadline: timestamp with time zone not null
+    id: bigint not null default nextval('workspace_exam_grace_snapshots_id_seq'::regclass)
+    workspace_id: bigint not null
+    workspace_version: bigint not null
+
+indexes
+    workspace_exam_grace_snapshots_pkey: PRIMARY KEY (id) USING btree (id)
+    workspace_exam_grace_snapshot_workspace_id_workspace_versio_key: UNIQUE (workspace_id, workspace_version, deadline) USING btree (workspace_id, workspace_version, deadline)
+    workspace_exam_grace_snapshots_pending_idx: USING btree (deadline) WHERE captured_at IS NULL AND capture_error IS NULL
+
+check constraints
+    workspace_exam_grace_snapshots_check: CHECK (captured_at IS NULL OR captured_at <= deadline)
+
+foreign-key constraints
+    workspace_exam_grace_snapshots_workspace_id_fkey: FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON UPDATE CASCADE ON DELETE CASCADE

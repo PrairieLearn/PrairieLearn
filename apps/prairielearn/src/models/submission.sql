@@ -6,6 +6,18 @@ FROM
 WHERE
   id = $submission_id;
 
+-- BLOCK select_latest_submission_raw_answer
+SELECT
+  raw_submitted_answer
+FROM
+  submissions
+WHERE
+  variant_id = $variant_id
+ORDER BY
+  id DESC
+LIMIT
+  1;
+
 -- BLOCK select_submission
 SELECT
   *

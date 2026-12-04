@@ -29,6 +29,34 @@ ORDER BY
 LIMIT
   1;
 
+-- BLOCK select_workspace_id
+SELECT
+  workspace_id
+FROM
+  variants
+WHERE
+  instance_question_id = $instance_question_id
+ORDER BY
+  id DESC
+LIMIT
+  1;
+
+-- BLOCK mark_workspace_running
+UPDATE workspaces
+SET
+  state = 'running'
+WHERE
+  id = $workspace_id;
+
+-- BLOCK fail_workspace_snapshot
+UPDATE workspace_exam_grace_snapshots
+SET
+  captured_at = NULL,
+  capture_error = 'The workspace capture missed the exam deadline.'
+WHERE
+  workspace_id = $workspace_id
+  AND deadline = $deadline;
+
 -- BLOCK count_submissions
 SELECT
   COUNT(*)::integer

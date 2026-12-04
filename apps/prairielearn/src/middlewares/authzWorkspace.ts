@@ -5,6 +5,7 @@ import { HttpStatusError } from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
+import { getExamGraceOverviewUrl } from '../lib/client/exam-grace.js';
 import { type Course, type Question, UserSchema } from '../lib/db-types.js';
 import { getModeForRequest } from '../lib/exam-mode.js';
 import { features } from '../lib/features/index.js';
@@ -134,6 +135,28 @@ export default function authzWorkspace(
       if (result.instance_question_id) {
         req.params.instance_question_id = result.instance_question_id;
         await selectAndAuthzInstanceQuestion(req, res);
+        if (
+          req.method === 'GET' &&
+          req.path === '/' &&
+          req.baseUrl === `/pl/workspace/${res.locals.workspace_id}` &&
+          res.locals.assessment.type === 'Exam' &&
+          res.locals.authz_result.authorized_edit &&
+          res.locals.assessment_instance_time_limit_expired &&
+          (await features.enabled('exam-grace-period', {
+            institution_id: res.locals.course.institution_id,
+            course_id: res.locals.course.id,
+            course_instance_id: res.locals.course_instance.id,
+            user_id: res.locals.authn_user.id,
+          }))
+        ) {
+          res.redirect(
+            getExamGraceOverviewUrl({
+              courseInstanceId: res.locals.course_instance.id,
+              assessmentInstanceId: res.locals.assessment_instance.id,
+            }),
+          );
+          return;
+        }
         if (!checkStudentAssessmentAccess(req, res)) {
           // We've already sent a response, just bail.
           return;

@@ -189,7 +189,21 @@ FROM
   workspace_hosts AS wh
 WHERE
   w.id = $workspace_id
+  AND w.workspace_host_id = wh.id
   AND wh.instance_id = $instance_id;
+
+-- BLOCK select_and_lock_inactive_workspace
+SELECT
+  w.*
+FROM
+  workspaces AS w
+  JOIN workspace_hosts AS wh ON (wh.id = w.workspace_host_id)
+WHERE
+  w.id = $workspace_id
+  AND w.state IN ('stopped', 'uninitialized')
+  AND wh.instance_id = $instance_id
+FOR NO KEY UPDATE OF
+  w;
 
 -- BLOCK mark_host_unhealthy
 WITH

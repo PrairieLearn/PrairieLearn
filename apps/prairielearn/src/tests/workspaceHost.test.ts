@@ -1,11 +1,17 @@
-import { afterAll, assert, beforeAll, beforeEach, describe, it } from 'vitest';
+import { EC2 } from '@aws-sdk/client-ec2';
+import { afterAll, assert, beforeAll, beforeEach, describe, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import * as sqldb from '@prairielearn/postgres';
+import * as workspaceUtils from '@prairielearn/workspace-utils';
 
+import { run as transitionWorkspaceHosts } from '../cron/workspaceHostTransitions.js';
 import * as workspaceHostUtils from '../lib/workspaceHost.js';
 
 import * as helperDb from './helperDb.js';
+import { withConfig } from './utils/config.js';
+
+const sql = sqldb.loadSqlEquiv(import.meta.url);
 
 const WorkspaceHostSchema = z.object({
   id: z.string(),
@@ -25,6 +31,8 @@ const WorkspaceSchema = z.object({
   id: z.string(),
   state: z.string(),
   workspace_host_id: z.string().nullable(),
+  launch_uuid: z.string().nullable(),
+  launch_port: z.coerce.number().nullable(),
 });
 
 const WorkspaceLogsSchema = z.object({
@@ -49,13 +57,16 @@ async function insertWorkspaceHost(id: string | number, state = 'launching') {
 async function insertWorkspace(
   id: string | number,
   hostId: string | number | null | undefined = null,
+  state = 'launching',
 ) {
   return sqldb.queryRow(
-    'INSERT INTO workspaces (id, state, workspace_host_id) VALUES ($id, $state, $workspace_host_id) RETURNING *;',
+    sql.insert_workspace,
     {
       id,
-      state: 'launching',
+      state,
       workspace_host_id: hostId,
+      launch_uuid: crypto.randomUUID(),
+      launch_port: 8080,
     },
     WorkspaceSchema,
   );
@@ -384,11 +395,13 @@ describe('workspaceHost utilities', function () {
       const host1 = await insertWorkspaceHost(1, 'launching');
       const host2 = await insertWorkspaceHost(2, 'ready');
       const host3 = await insertWorkspaceHost(3, 'unhealthy');
+      await insertWorkspaceHost(4, 'ready');
 
       // Place a workspace on each host.
       const workspace1 = await insertWorkspace(1, 1);
-      const workspace2 = await insertWorkspace(2, 2);
-      const workspace3 = await insertWorkspace(3, 3);
+      const workspace2 = await insertWorkspace(2, 2, 'running');
+      const workspace3 = await insertWorkspace(3, 3, 'stopped');
+      const workspace4 = await insertWorkspace(4, 4, 'running');
 
       const workspaces = await workspaceHostUtils.terminateWorkspaceHostsIfNotLaunching([
         host1.instance_id,
@@ -396,8 +409,7 @@ describe('workspaceHost utilities', function () {
         host3.instance_id,
       ]);
 
-      // Only the workspaces on hosts 2 and 3 should have been stopped;
-      // host 1 is still launching.
+      // Host 1 is still launching, and host 4 is still running in EC2.
       assert.lengthOf(workspaces, 2);
       assert.isUndefined(workspaces.find((w) => w.workspace_id === workspace1.id));
       assert.isDefined(
@@ -406,6 +418,18 @@ describe('workspaceHost utilities', function () {
       assert.isDefined(
         workspaces.find((w) => w.workspace_id === workspace3.id && w.state === 'stopped'),
       );
+      for (const workspace of [workspace2, workspace3]) {
+        assert.deepEqual(await selectWorkspace(workspace.id), {
+          ...workspace,
+          state: 'stopped',
+          workspace_host_id: null,
+          launch_uuid: null,
+          launch_port: null,
+        });
+      }
+      assert.deepEqual(await selectWorkspace(workspace1.id), workspace1);
+      assert.deepEqual(await selectWorkspace(workspace4.id), workspace4);
+      assert.equal((await selectWorkspaceHost(4)).state, 'ready');
 
       const hostLogs1 = await getWorkspaceHostLogs(1);
       assert.lengthOf(hostLogs1, 0);
@@ -429,5 +453,70 @@ describe('workspaceHost utilities', function () {
       assert.lengthOf(workspaceLogs3, 1);
       assert.equal(workspaceLogs3[0].message, 'Host instance was not found');
     });
+  });
+
+  it('keeps workspace assignments across EC2 pages until instances stop writing', async () => {
+    const hosts = await Promise.all(
+      [1, 2, 3, 4, 5].map((id) => insertWorkspaceHost(id, 'unhealthy')),
+    );
+    const workspaces = await Promise.all(
+      hosts.map((host) => insertWorkspace(host.id, host.id, 'running')),
+    );
+    await sqldb.execute(sql.prepare_workspace_host_inventory);
+    vi.spyOn(workspaceUtils, 'emitMessageForWorkspace').mockImplementation(() => {});
+    vi.spyOn(EC2.prototype, 'describeInstances')
+      .mockImplementationOnce(async () => ({
+        $metadata: {},
+        NextToken: 'next-page',
+        Reservations: [
+          {
+            Instances: [
+              { InstanceId: 'orphan-running', State: { Name: 'running' } },
+              { InstanceId: 'orphan-stopping', State: { Name: 'stopping' } },
+              { InstanceId: 'orphan-terminated', State: { Name: 'terminated' } },
+            ],
+          },
+        ],
+      }))
+      .mockImplementationOnce(async (input) => {
+        assert.equal(input.NextToken, 'next-page');
+        return {
+          $metadata: {},
+          Reservations: [
+            {
+              Instances: [
+                { InstanceId: hosts[0].instance_id, State: { Name: 'running' } },
+                { InstanceId: hosts[1].instance_id, State: { Name: 'stopping' } },
+                { InstanceId: hosts[2].instance_id, State: { Name: 'shutting-down' } },
+                { InstanceId: hosts[3].instance_id, State: { Name: 'terminated' } },
+              ],
+            },
+          ],
+        };
+      });
+    const terminateInstances = vi
+      .spyOn(EC2.prototype, 'terminateInstances')
+      .mockImplementation(async () => ({ $metadata: {} }));
+    try {
+      await withConfig({ runningInEc2: true }, transitionWorkspaceHosts);
+      for (const workspace of workspaces.slice(0, 3)) {
+        assert.deepEqual(await selectWorkspace(workspace.id), workspace);
+      }
+      for (const workspace of workspaces.slice(3)) {
+        assert.deepEqual(await selectWorkspace(workspace.id), {
+          ...workspace,
+          state: 'stopped',
+          workspace_host_id: null,
+          launch_uuid: null,
+          launch_port: null,
+        });
+      }
+      assert.deepEqual(
+        new Set(terminateInstances.mock.calls.flatMap(([input]) => input.InstanceIds)),
+        new Set(['orphan-running']),
+      );
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

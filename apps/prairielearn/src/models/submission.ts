@@ -29,3 +29,15 @@ export async function selectSubmissionById({ submission_id }: { submission_id: s
 export async function selectOptionalSubmissionById({ submission_id }: { submission_id: string }) {
   return await queryOptionalRow(sql.select_submission, { submission_id }, SubmissionSchema);
 }
+
+export async function selectOptionalLatestSubmissionRawAnswer({
+  variant_id,
+}: {
+  variant_id: string;
+}) {
+  return await queryOptionalRow(
+    sql.select_latest_submission_raw_answer,
+    { variant_id },
+    SubmissionSchema.pick({ raw_submitted_answer: true }),
+  );
+}

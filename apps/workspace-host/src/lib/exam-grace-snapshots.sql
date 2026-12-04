@@ -1,0 +1,67 @@
+-- BLOCK select_pending_snapshots
+SELECT
+  s.id,
+  s.workspace_id,
+  s.workspace_version,
+  s.deadline,
+  w.version AS current_version,
+  w.launch_uuid,
+  w.state
+FROM
+  workspace_exam_grace_snapshots AS s
+  JOIN workspaces AS w ON (w.id = s.workspace_id)
+  JOIN workspace_hosts AS wh ON (wh.id = w.workspace_host_id)
+WHERE
+  wh.instance_id = $instance_id
+  AND s.captured_at IS NULL
+  AND s.capture_error IS NULL
+  AND s.deadline <= now() + interval '1 day';
+
+-- BLOCK lock_workspace
+SELECT
+  id
+FROM
+  workspaces
+WHERE
+  id = $workspace_id
+FOR NO KEY UPDATE;
+
+-- BLOCK select_and_lock_snapshot
+SELECT
+  s.id,
+  s.workspace_id,
+  s.workspace_version,
+  s.deadline,
+  w.version AS current_version,
+  w.launch_uuid,
+  w.state,
+  COALESCE(q.workspace_graded_files, '{}') AS workspace_graded_files
+FROM
+  workspace_exam_grace_snapshots AS s
+  JOIN workspaces AS w ON (w.id = s.workspace_id)
+  JOIN workspace_hosts AS wh ON (wh.id = w.workspace_host_id)
+  JOIN variants AS v ON (v.workspace_id = w.id)
+  JOIN questions AS q ON (q.id = v.question_id)
+WHERE
+  s.id = $snapshot_id
+  AND wh.instance_id = $instance_id
+  AND s.captured_at IS NULL
+  AND s.capture_error IS NULL
+FOR NO KEY UPDATE OF
+  s;
+
+-- BLOCK complete_snapshot
+UPDATE workspace_exam_grace_snapshots
+SET
+  captured_at = $captured_at,
+  capture_error = NULL
+WHERE
+  id = $snapshot_id;
+
+-- BLOCK fail_snapshot
+UPDATE workspace_exam_grace_snapshots
+SET
+  capture_error = $capture_error
+WHERE
+  id = $snapshot_id
+  AND captured_at IS NULL;
