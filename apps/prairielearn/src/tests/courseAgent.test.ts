@@ -390,6 +390,7 @@ describe('Course agent access and conversation privacy', () => {
         status: 'pending',
         kind: 'action',
         action: 'issues_report',
+        sentence: 'Report an issue on question version 1',
         description: COURSE_AGENT_ACTIONS.issues_report.description,
         input: { variant_id: '1', description: 'The figure does not load.' },
       });

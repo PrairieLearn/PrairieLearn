@@ -21,6 +21,43 @@ import {
   listSome,
 } from './action.js';
 
+/** The inputs that name students: enrollment IDs from course data, or UIDs from the instructor. */
+export const STUDENTS_INPUT = {
+  // The Students page takes up to 1000 students at a time.
+  enrollment_ids: z
+    .array(IdSchema)
+    .min(1)
+    .max(1000)
+    .optional()
+    .describe(
+      'The students, as enrollment_id in the students dataset of course data. Give either this or uids.',
+    ),
+  uids: z
+    .array(z.string().trim().min(1))
+    .min(1)
+    .max(1000)
+    .optional()
+    .describe(
+      'UIDs of the students, as the instructor gave them, such as student@example.edu. Course data does not include UIDs. Give either this or enrollment_ids.',
+    ),
+};
+
+interface StudentsInput {
+  enrollment_ids?: string[];
+  uids?: string[];
+}
+
+/** For a schema with `STUDENTS_INPUT` that needs students, named exactly one way. */
+export const STUDENTS_NAMED_ONE_WAY = [
+  (input: StudentsInput) => !!input.enrollment_ids !== !!input.uids,
+  'Give the students as either enrollment_ids or uids, not both.',
+] as const;
+
+/** How many students the input names, for the card, such as `3 students`. */
+export function countStudents(input: StudentsInput) {
+  return count(new Set(input.enrollment_ids ?? input.uids).size, 'student');
+}
+
 const LabelInputSchema = z
   .strictObject({
     ...COURSE_INSTANCE_INPUT,
@@ -30,28 +67,9 @@ const LabelInputSchema = z
       .describe(
         'Name of an existing student label in the course instance, from "studentLabels" in its infoCourseInstance.json.',
       ),
-    // The Students page takes up to 1000 students at a time.
-    enrollment_ids: z
-      .array(IdSchema)
-      .min(1)
-      .max(1000)
-      .optional()
-      .describe(
-        'The students, as enrollment_id in the students dataset of course data. Give either this or uids.',
-      ),
-    uids: z
-      .array(z.string().trim().min(1))
-      .min(1)
-      .max(1000)
-      .optional()
-      .describe(
-        'UIDs of the students, as the instructor gave them, such as student@example.edu. Course data does not include UIDs. Give either this or enrollment_ids.',
-      ),
+    ...STUDENTS_INPUT,
   })
-  .refine(
-    (input) => !!input.enrollment_ids !== !!input.uids,
-    'Give the students as either enrollment_ids or uids, not both.',
-  );
+  .refine(...STUDENTS_NAMED_ONE_WAY);
 
 async function selectLabel(ctx: CourseInstanceActionContext, name: string) {
   const labels = await selectStudentLabelsInCourseInstance(ctx.course_instance);
@@ -66,11 +84,27 @@ async function selectLabel(ctx: CourseInstanceActionContext, name: string) {
   return label;
 }
 
-/** The course instance's enrollments for these students; refused if one is not there. */
-async function selectStudents(
+/**
+ * The course instance's enrollments for the students the input names; refused if one is not
+ * there, or, with `joinedOnly`, if one has not accepted their invitation.
+ */
+export async function selectStudents(
   ctx: CourseInstanceActionContext,
-  input: { enrollment_ids?: string[]; uids?: string[] },
+  input: StudentsInput,
+  { joinedOnly = false } = {},
 ) {
+  const enrollments = await selectNamedEnrollments(ctx, input);
+  const pending = enrollments.filter((enrollment) => enrollment.user_id === null);
+  if (joinedOnly && pending.length > 0) {
+    // Students are named as the request named them, so the agent sees no UID it was not given.
+    throw new CourseActionError(
+      `${count(pending.length, 'student')} in the request ${pending.length === 1 ? 'has' : 'have'} not accepted their invitation yet, so this cannot include them: ${listSome(pending.map((enrollment) => (input.uids ? (enrollment.pending_uid ?? enrollment.id) : enrollment.id)))}. Leave them out of the request.`,
+    );
+  }
+  return enrollments;
+}
+
+async function selectNamedEnrollments(ctx: CourseInstanceActionContext, input: StudentsInput) {
   if (input.enrollment_ids) {
     const ids = [...new Set(input.enrollment_ids)];
     const enrollments = await selectEnrollmentsByIdsInCourseInstance({
@@ -122,6 +156,8 @@ export const studentActions = {
   student_labels_add_students: courseInstanceAction({
     description:
       'Add students to an existing student label, as the Students page does. Labels themselves are defined in the course files.',
+    describe: (input) =>
+      `Add ${countStudents(input)} to the label "${input.label_name}" in ${input.course_instance_short_name}`,
     courseInstanceRole: 'Student Data Editor',
     input: LabelInputSchema,
     resolve: selectLabelAndStudents,
@@ -139,6 +175,8 @@ export const studentActions = {
   }),
   student_labels_remove_students: courseInstanceAction({
     description: 'Remove students from a student label, as the Students page does.',
+    describe: (input) =>
+      `Remove ${countStudents(input)} from the label "${input.label_name}" in ${input.course_instance_short_name}`,
     courseInstanceRole: 'Student Data Editor',
     input: LabelInputSchema,
     resolve: selectLabelAndStudents,
