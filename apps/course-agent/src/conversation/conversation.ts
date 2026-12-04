@@ -1115,11 +1115,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         getCourseData: (request) =>
           getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
         migrateAssessmentAllowAccess: (request) =>
-          migrateAssessmentAllowAccess({
-            ...this.prairieLearnContext(),
-            sandbox: this.sandbox,
-            request,
-          }),
+          migrateAssessmentAllowAccess({ ...this.prairieLearnContext(), request }),
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
       (report) => this.reportFeedback(feedback, report),

@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { CourseSandbox } from '../sandbox/sandbox.js';
-
 import { migrateAssessmentAllowAccess } from './assessment-allow-access-migration.js';
 
 const context = {
@@ -11,43 +9,27 @@ const context = {
   courseId: '12',
 };
 
-const PATH = 'courseInstances/Sp27/assessments/hw1/infoAssessment.json';
-const LEGACY = '{"type":"Homework","allowAccess":[{"credit":100}]}';
-const request = { path: PATH, fallbackReleaseDate: '2027-01-11T00:00:00' };
+const request = {
+  allowAccess: [{ credit: 100 }],
+  fallbackReleaseDate: '2027-01-11T00:00:00',
+};
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function fakeSandbox() {
-  const files = new Map([[PATH, LEGACY]]);
-  const stub = {
-    readCourseFile: vi.fn(async (path: string) => files.get(path)!),
-    writeCourseFile: vi.fn(async (path: string, contents: string) => {
-      files.set(path, contents);
-    }),
-  };
-  return { stub: stub as unknown as DurableObjectStub<CourseSandbox>, files };
-}
-
 describe('migrate_assessment_allow_access', () => {
-  it('converts the file with PrairieLearn and passes on its notes', async () => {
-    const converted = '{\n  "type": "Homework",\n  "accessControl": []\n}\n';
+  it('sends the rules to PrairieLearn and gives the model the converted accessControl', async () => {
     const fetch = vi.fn(async () =>
       Response.json({
-        infoAssessment: converted,
+        accessControl: [{ dateControl: { release: { date: '2027-01-11T00:00:00' } } }],
         errors: [],
         notes: ['UID-based rules excluded.'],
       }),
     );
     vi.stubGlobal('fetch', fetch);
-    const sandbox = fakeSandbox();
 
-    const reply = await migrateAssessmentAllowAccess({
-      ...context,
-      sandbox: sandbox.stub,
-      request,
-    });
+    const reply = await migrateAssessmentAllowAccess({ ...context, request });
 
     expect(fetch).toHaveBeenCalledWith(
       new URL('http://pl.test/pl/course/12/course_agent/data/assessment_allow_access_migration'),
@@ -58,42 +40,31 @@ describe('migrate_assessment_allow_access', () => {
           'X-Course-Agent-Conversation': 'conversation',
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          infoAssessment: LEGACY,
-          fallbackReleaseDate: '2027-01-11T00:00:00',
-        }),
+        body: JSON.stringify(request),
       }),
     );
-    expect(sandbox.files.get(PATH)).toBe(converted);
-    expect(reply).toEqual({
-      success: true,
-      text: `Replaced allowAccess with accessControl in ${PATH}.\nNotes:\n- UID-based rules excluded.`,
-    });
+    expect(reply.success).toBe(true);
+    expect(reply.text).toContain('"date": "2027-01-11T00:00:00"');
+    expect(reply.text).toContain('- UID-based rules excluded.');
   });
 
-  it('leaves the file unchanged and gives the reasons when the rules cannot be converted', async () => {
+  it('gives the reasons when the rules cannot be converted', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
         Response.json({
-          infoAssessment: null,
+          accessControl: null,
           errors: ['Credit must be non-increasing over time.'],
           notes: [],
         }),
       ),
     );
-    const sandbox = fakeSandbox();
 
-    const reply = await migrateAssessmentAllowAccess({
-      ...context,
-      sandbox: sandbox.stub,
-      request,
-    });
+    const reply = await migrateAssessmentAllowAccess({ ...context, request });
 
-    expect(sandbox.files.get(PATH)).toBe(LEGACY);
     expect(reply).toEqual({
       success: false,
-      text: `${PATH} was not changed: PrairieLearn cannot convert its allowAccess rules automatically.\nErrors:\n- Credit must be non-increasing over time.`,
+      text: 'PrairieLearn cannot convert these allowAccess rules automatically.\nErrors:\n- Credit must be non-increasing over time.',
     });
   });
 });

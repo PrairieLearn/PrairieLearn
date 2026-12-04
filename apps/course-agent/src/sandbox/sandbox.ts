@@ -38,8 +38,6 @@ const CODEX_CONFIG = '/etc/course-agent/codex-config.toml';
 const AGENT_USER = 'agent';
 const AGENT_UID_GID = '1000:1000';
 const NATIVE_PORT = 4500;
-// Bounds the course files the agent's tools read, such as an infoAssessment.json to migrate.
-const MAX_COURSE_FILE_BYTES = 1024 * 1024;
 // Local reviews diff against this ref, which tracks the contents PrairieLearn has saved.
 const LOCAL_SAVED_REF = 'refs/prairielearn/saved';
 // SIGKILL takes effect asynchronously, and a killed process stays listed as a zombie until its
@@ -980,26 +978,6 @@ export class CourseSandbox extends DurableObject<Env> {
     const path = `${COURSE_DATA}/${dataset}-${crypto.randomUUID().slice(0, 8)}.jsonl`;
     await new Files(this.container).writeFile(path, contents, { user: AGENT_UID_GID });
     return path;
-  }
-
-  /**
-   * Read and write course files for the agent's tools, as the agent's user. A relative path is
-   * relative to the course directory.
-   */
-  async readCourseFile(path: string) {
-    const files = new Files(this.container);
-    const options = { cwd: `${SESSION}/course`, user: AGENT_UID_GID };
-    const info = await files.lstat(path, options);
-    if (info.type !== 'file') throw new Error(`Not a regular file: ${path}`);
-    if (info.size > BigInt(MAX_COURSE_FILE_BYTES)) throw new Error(`File is too large: ${path}`);
-    return await (await files.readFile(path, options)).text();
-  }
-
-  async writeCourseFile(path: string, contents: string) {
-    await new Files(this.container).writeFile(path, contents, {
-      cwd: `${SESSION}/course`,
-      user: AGENT_UID_GID,
-    });
   }
 
   async deleteCheckpoint(checkpoint: DirectoryBackupRecord) {

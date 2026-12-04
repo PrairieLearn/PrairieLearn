@@ -98,10 +98,9 @@ const CourseDataArguments = CourseDataQuerySchema.extend({
 });
 export type CourseDataRequest = z.infer<typeof CourseDataArguments>;
 const AllowAccessMigrationArguments = z.strictObject({
-  path: z
-    .string()
-    .regex(/(^|\/)infoAssessment\.json$/, 'must be the path of an infoAssessment.json file')
-    .describe('Path of the infoAssessment.json file, relative to the course directory.'),
+  allowAccess: z
+    .array(z.record(z.string(), z.unknown()))
+    .describe("The assessment's allowAccess rules, exactly as in its infoAssessment.json."),
   fallbackReleaseDate: z
     .string()
     .describe(
@@ -802,7 +801,7 @@ const migrateAssessmentAllowAccessTool = {
   type: 'function',
   name: 'migrate_assessment_allow_access',
   description:
-    "Convert an assessment's legacy allowAccess rules to accessControl in its infoAssessment.json, with PrairieLearn's own converter (the same as its \"Migrate to modern format\" button). Use it rather than rewriting the rules yourself. The reply lists the converter's notes, such as rules it left out; if the rules cannot be converted, the file is unchanged and the reply gives the reasons.",
+    "Convert an assessment's legacy allowAccess rules to accessControl with PrairieLearn's own converter (the same as its \"Migrate to modern format\" button). Use it rather than rewriting the rules yourself. The reply gives the accessControl array to put in infoAssessment.json in place of allowAccess, with the converter's notes, such as rules it left out; if the rules cannot be converted, it gives the reasons.",
   inputSchema: toolInputSchema(AllowAccessMigrationArguments),
 } satisfies DynamicToolSpec;
 

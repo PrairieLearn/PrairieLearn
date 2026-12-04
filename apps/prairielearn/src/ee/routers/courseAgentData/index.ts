@@ -2,11 +2,15 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import { type ErrorRequestHandler, Router } from 'express';
+import { z } from 'zod';
 
+import type { AllowAccessMigrationResult } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
+import { DatetimeLocalStringSchema } from '@prairielearn/zod';
 
 import { CoursePageAuthzDataSchema } from '../../../lib/authz-data-lib.js';
 import { typedAsyncHandler } from '../../../lib/res-locals.js';
+import { AssessmentAccessRuleJsonSchema } from '../../../schemas/infoAssessment.js';
 import { courseAgentEnabled } from '../../lib/course-agent/access.js';
 import { migrateAssessmentAllowAccess } from '../../lib/course-agent/assessment-allow-access-migration.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
@@ -15,6 +19,11 @@ import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js
 const router = Router({ mergeParams: true });
 
 const SCHEMA = courseDataSchema();
+
+const MigrationPostBodySchema = z.strictObject({
+  allowAccess: z.array(AssessmentAccessRuleJsonSchema),
+  fallbackReleaseDate: DatetimeLocalStringSchema,
+});
 
 router.use(
   typedAsyncHandler<'course'>(async (req, res, next) => {
@@ -26,15 +35,19 @@ router.use(
 );
 
 router.get('/', (req, res) => {
-  res.send(SCHEMA);
+  res.json(SCHEMA);
 });
 
-// Converts the assessment JSON in the request; course files are unchanged. Registered before
+// Converts the rules in the request; course files are unchanged. Registered before
 // `/:dataset`, which would otherwise match it.
 router.post(
   '/assessment_allow_access_migration',
   typedAsyncHandler<'course'>(async (req, res) => {
-    res.send(await migrateAssessmentAllowAccess(req.body));
+    // Unlike parseRequestBody's generic message, Zod's says which rule or field is wrong, so the
+    // agent can correct its request.
+    const body = MigrationPostBodySchema.safeParse(req.body);
+    if (!body.success) throw new HttpStatusError(400, z.prettifyError(body.error));
+    res.json(migrateAssessmentAllowAccess(body.data) satisfies AllowAccessMigrationResult);
   }),
 );
 
@@ -83,7 +96,7 @@ router.use(((err, req, res, next) => {
     return;
   }
   if (err instanceof HttpStatusError && err.status < 500) {
-    res.status(err.status).send({ message: err.message });
+    res.status(err.status).json({ message: err.message });
     return;
   }
   next(err);
