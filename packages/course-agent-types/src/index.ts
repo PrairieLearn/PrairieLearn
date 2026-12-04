@@ -104,8 +104,6 @@ export const MAX_REVIEW_FILES = 50_000;
 // and they travel with the contents in RPCs limited to 32 MiB. MathJax's paths take 2.9 MB.
 export const MAX_REVIEW_PATH_BYTES = 4 * 1024 * 1024;
 const utf8 = new TextEncoder();
-// The agent receives conflicting paths as text, so a long list is cut off.
-export const MAX_REVIEW_CONFLICT_PATHS = 100;
 
 const ReviewPathSchema = z
   .string()
@@ -141,7 +139,7 @@ export const RequestChangesResultSchema = z
       z.strictObject({ status: z.literal('saved_locally') }),
       z.strictObject({
         status: z.literal('conflict'),
-        paths: z.array(ReviewPathSchema).min(1).max(MAX_REVIEW_CONFLICT_PATHS),
+        paths: z.array(ReviewPathSchema).min(1).max(100),
       }),
       z.strictObject({ status: z.literal('published') }),
       z.strictObject({ status: z.literal('failed'), error: z.string() }),

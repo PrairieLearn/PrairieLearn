@@ -72,18 +72,14 @@ describe('GitHub reviews', () => {
   const git = async (args: string[], input?: string) =>
     (await execa('git', args, { cwd: directory, input })).stdout;
 
-  /** Commit files with Git plumbing, which is much faster than writing thousands of files. */
+  /** Commit files with Git plumbing, which can also commit a symlink with any target. */
   async function commit(
     files: Record<string, { contents: string; mode?: string }>,
     parent?: string,
   ) {
     const lines: string[] = [];
-    const shas = new Map<string, string>();
     for (const [file, { contents, mode = '100644' }] of Object.entries(files)) {
-      if (!shas.has(contents)) {
-        shas.set(contents, await git(['hash-object', '-w', '--stdin'], contents));
-      }
-      lines.push(`${mode} ${shas.get(contents)}\t${file}\0`);
+      lines.push(`${mode} ${await git(['hash-object', '-w', '--stdin'], contents)}\t${file}\0`);
     }
     await execa('git', ['read-tree', '--empty'], { cwd: directory });
     await git(['update-index', '-z', '--index-info'], lines.join(''));
@@ -102,15 +98,9 @@ describe('GitHub reviews', () => {
     await rm(directory, { recursive: true, force: true });
   });
 
-  it('reads more paths than fit in arguments, and shows large deletions without contents', async () => {
-    // About 2.4 MB of paths, more than Linux and macOS allow in a command's arguments.
-    const deep = Array.from({ length: 4 }, (_, index) => `${index}`.repeat(200)).join('/');
-    const vendored = Object.fromEntries(
-      Array.from({ length: 3000 }, (_, index) => [`${deep}/${index}.js`, { contents: '' }]),
-    );
+  it('diffs executable files, and shows large deletions without contents', async () => {
     const large = 'x'.repeat(MAX_REVIEW_DISPLAYED_DELETION_BYTES + 1);
     const baseCommit = await commit({
-      ...vendored,
       'large.js': { contents: large },
       'run.sh': { contents: 'echo old\n', mode: '100755' },
     });
@@ -121,14 +111,14 @@ describe('GitHub reviews', () => {
       branch: 'main',
       baseCommit,
       additions: [{ path: 'run.sh', contents: base64('echo new\n') }],
-      deletions: [...Object.keys(vendored), 'large.js'].map((file) => ({ path: file })),
+      deletions: [{ path: 'large.js' }],
     };
     const files = await createReviewDiff(course, snapshot);
-    expect(files).toHaveLength(3002);
+    expect(files).toHaveLength(2);
     expect(files[0]).toMatchObject({ path: 'run.sh', change: 'modified', hidden: false });
     expect(files[0].patch).toContain('-echo old\n+echo new');
     // The deletions total more than the display budget, so none of their contents are read.
-    expect(files.at(-1)).toMatchObject({
+    expect(files[1]).toMatchObject({
       path: 'large.js',
       change: 'deleted',
       bytes: large.length,

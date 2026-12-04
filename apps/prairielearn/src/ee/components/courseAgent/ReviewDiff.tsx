@@ -60,7 +60,6 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
   const themeType = bootstrapThemeType();
   const additions = parsed.reduce((sum, file) => sum + file.additions, 0);
   const deletions = parsed.reduce((sum, file) => sum + file.deletions, 0);
-  const hidden = files.filter((file) => file.hidden).length;
   // Pierre shows added and deleted files in one column, so the toggle needs a modified file.
   const canSplit = parsed.some(
     ({ file, diff }) => file.change === 'modified' && diff && diff.hunks.length > 0,
@@ -106,13 +105,6 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
         </span>
         {parsed.some(({ diff }) => diff) && (
           <LineCounts additions={additions} deletions={deletions} />
-        )}
-        {hidden > 0 && (
-          <span className="text-muted small">
-            {hidden === files.length
-              ? 'Deleted contents are not shown because there are too many.'
-              : `Contents of ${hidden.toLocaleString()} deleted files are not shown because there are too many.`}
-          </span>
         )}
         {!wide && files.length > 1 && (
           <Form.Select

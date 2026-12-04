@@ -1,7 +1,7 @@
 import { execa } from 'execa';
 import { z } from 'zod';
 
-import { MAX_REVIEW_CONFLICT_PATHS, type ReviewSnapshot } from '@prairielearn/course-agent-types';
+import type { ReviewSnapshot } from '@prairielearn/course-agent-types';
 
 import { config } from '../../../lib/config.js';
 import type { Course } from '../../../lib/db-types.js';
@@ -57,12 +57,13 @@ export async function checkReviewConflicts(
   });
   if (symlinks.length > 0) {
     throw new Error(
-      `Course files became symlinks or submodules since this proposal, and reviews can't write to them: ${symlinks.slice(0, MAX_REVIEW_CONFLICT_PATHS).join(', ')}. No proposed changes were saved.`,
+      `Course files became symlinks or submodules since this proposal, and reviews can't write to them: ${symlinks.slice(0, 100).join(', ')}. No proposed changes were saved.`,
     );
   }
   const paths = reviewed.filter((path) => originals.get(path)?.sha !== current.get(path)?.sha);
   if (paths.length === 0) return;
-  const shown = paths.slice(0, MAX_REVIEW_CONFLICT_PATHS);
+  // The agent's result schema allows at most 100 paths.
+  const shown = paths.slice(0, 100);
   job.data.courseAgentConflict = ReviewConflictSchema.parse({ paths: shown });
   const more = paths.length - shown.length;
   throw new Error(

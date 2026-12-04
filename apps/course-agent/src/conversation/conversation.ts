@@ -199,12 +199,12 @@ interface Deadline {
 interface ReviewRecord {
   id: string;
   /**
-   * Contents are placeholders; per-file KV entries keep durable values small. When
-   * `additionCount` is set, the file lists are empty too, and the paths are in their own KV entry.
+   * File lists are empty; the paths and each addition's contents are in their own KV entries, which
+   * keeps the record small.
    */
   snapshot: ReviewSnapshot;
-  /** How many of the stored paths, which come first, are additions; absent in older records. */
-  additionCount?: number;
+  /** How many of the stored paths, which come first, are additions. */
+  additionCount: number;
   result: RequestChangesResult | null;
   /**
    * Keeps the result from being delivered in a turn of its own; it goes to the agent with the
@@ -1504,28 +1504,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     };
   }
 
-  private reviewPaths(review: ReviewRecord) {
-    if (review.additionCount === undefined) {
-      return {
-        additions: review.snapshot.additions.map((file) => file.path),
-        deletions: review.snapshot.deletions.map((file) => file.path),
-      };
-    }
+  private reviewFiles(review: ReviewRecord) {
     const paths = this.ctx.storage.kv.get<string[]>(reviewPathsKey(review.id))!;
     return {
-      additions: paths.slice(0, review.additionCount),
-      deletions: paths.slice(review.additionCount),
-    };
-  }
-
-  private reviewFiles(review: ReviewRecord) {
-    const { additions, deletions } = this.reviewPaths(review);
-    return {
-      additions: additions.map((path, index) => ({
+      additions: paths.slice(0, review.additionCount).map((path, index) => ({
         path,
         contents: this.ctx.storage.kv.get<string>(reviewFileKey(review.id, index))!,
       })),
-      deletions: deletions.map((path) => ({ path })),
+      deletions: paths.slice(review.additionCount).map((path) => ({ path })),
     };
   }
 
@@ -1540,8 +1526,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private settleReview(reviewId: string) {
     const review = this.record.review;
     if (review?.id !== reviewId) return;
-    const additionCount = review.additionCount ?? review.snapshot.additions.length;
-    for (let index = 0; index < additionCount; index++) {
+    for (let index = 0; index < review.additionCount; index++) {
       this.ctx.storage.kv.delete(reviewFileKey(review.id, index));
     }
     this.ctx.storage.kv.delete(reviewPathsKey(review.id));

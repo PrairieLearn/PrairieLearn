@@ -583,7 +583,7 @@ it('shows each review in history before asking PrairieLearn to auto-approve it',
   }
 });
 
-it('stores review paths outside the conversation record, and reads reviews saved before', async () => {
+it('stores review paths outside the conversation record', async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
   stubFetch({
@@ -605,19 +605,6 @@ it('stores review paths outside the conversation record, and reads reviews saved
   // The record is rewritten on every change, so it must not grow with the review.
   expect(JSON.stringify(saved.get('conversation'))).not.toContain('vendor/');
   expect(conversation.getReview(reviewId)).toEqual({ id: reviewId, snapshot });
-
-  const legacy = new Map(saved);
-  const record = structuredClone(saved.get('conversation')) as Record<string, unknown>;
-  record.review = {
-    id: reviewId,
-    snapshot: { ...snapshot, additions: [{ path: 'question.html', contents: '' }] },
-    result: null,
-    waitsForResume: false,
-  };
-  legacy.set('conversation', record);
-  const restored = fixture(legacy).conversation;
-  await restored.onStart();
-  expect(restored.getReview(reviewId)).toEqual({ id: reviewId, snapshot });
 });
 
 it("after Stop, sends an automatic approval with the next message but delivers the instructor's decision", async () => {

@@ -851,7 +851,6 @@ export class CourseSandbox extends DurableObject<Env> {
       source.type === 'local'
         ? (await git('rev-parse', '--verify', `${LOCAL_SAVED_REF}^{commit}`)).trim()
         : await githubReviewBase(git, source.branch);
-    const started = Date.now();
     // Concurrent captures must not read each other's bundles.
     const bundlePath = `/tmp/course-agent-review-${crypto.randomUUID()}`;
     let bundle: Buffer;
@@ -907,11 +906,6 @@ export class CourseSandbox extends DurableObject<Env> {
         });
       }
     }
-    logEvent('review_captured', {
-      files: manifest.files.length,
-      bundleBytes: bundle.length,
-      elapsedMs: Date.now() - started,
-    });
     // The other limits are checked above; what remains is the agent's choice of file names.
     const snapshot = ReviewSnapshotSchema.safeParse(
       source.type === 'github'
