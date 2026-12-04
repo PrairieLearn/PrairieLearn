@@ -237,7 +237,7 @@ describe('question QID sync with real Git and a course subdirectory', () => {
       const fail =
         failure === 'upload'
           ? vi
-              .spyOn(chunks, 'prepareQuestionContentChunks')
+              .spyOn(chunks, 'preparePartialCourseChunks')
               .mockRejectedValueOnce(new Error('Upload failed'))
           : vi
               .spyOn(courseModel, 'updateCourseCommitHash')

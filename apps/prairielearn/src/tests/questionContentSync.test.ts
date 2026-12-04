@@ -167,7 +167,7 @@ describe('content-only question save', () => {
   it('uses full sync by default for saves and pulls and allows partial sync only while enabled', async () => {
     await features.delete('partial-course-sync');
     const load = vi.spyOn(courseDB, 'loadFullCourse');
-    const partial = vi.spyOn(chunks, 'prepareQuestionContentChunks');
+    const partial = vi.spyOn(chunks, 'preparePartialCourseChunks');
     await (await save()).run();
     expect(load).toHaveBeenCalledOnce();
     expect(partial).not.toHaveBeenCalled();
@@ -329,7 +329,7 @@ describe('content-only question save', () => {
     config.chunksConsumerDirectory = path.join(fixture.baseDir, 'runtime');
     const before = await chunks.selectChunksForCourse(courseId);
     const question = await selectQuestionByQid({ course_id: courseId, qid });
-    const targeted = vi.spyOn(chunks, 'prepareQuestionContentChunks');
+    const targeted = vi.spyOn(chunks, 'preparePartialCourseChunks');
     const full = vi.spyOn(chunks, 'prepareChunksForCourse');
     const load = vi.spyOn(courseDB, 'loadFullCourse');
     const plan = vi.spyOn(questionSync, 'getQuestionSyncPlan');
@@ -445,7 +445,7 @@ describe('content-only question save', () => {
       const sharingConfig = { checkSharingOnSync: true, features: { 'question-sharing': true } };
       await withConfig(sharingConfig, sync);
       const load = vi.spyOn(courseDB, 'loadFullCourse');
-      const targeted = vi.spyOn(chunks, 'prepareQuestionContentChunks');
+      const targeted = vi.spyOn(chunks, 'preparePartialCourseChunks');
       const before = await util.dumpTableWithSchema('questions', QuestionSchema);
       const infoPath = path.join(path.dirname(filePath), 'info.json');
       const info = await fs.readJson(infoPath);
@@ -1317,7 +1317,7 @@ describe('content-only question save', () => {
     config.chunksGenerator = true;
     const previousCommit = (await selectCourseById(courseId)).commit_hash;
     const upload = vi
-      .spyOn(chunks, 'prepareQuestionContentChunks')
+      .spyOn(chunks, 'preparePartialCourseChunks')
       .mockRejectedValueOnce(new Error('Upload failed'));
     const operation = await save();
     await expect(operation.run()).rejects.toThrow('Upload failed');
@@ -1362,7 +1362,7 @@ describe('content-only question save', () => {
     await execa('git', ['commit', '-m', 'Remote content edit'], { cwd: fixture.courseDevDir });
     await execa('git', ['push'], { cwd: fixture.courseDevDir });
     const load = vi.spyOn(courseDB, 'loadFullCourse');
-    const upload = vi.spyOn(chunks, 'prepareQuestionContentChunks');
+    const upload = vi.spyOn(chunks, 'preparePartialCourseChunks');
     const operation = await save();
     await operation.run();
     expect(load).not.toHaveBeenCalled();

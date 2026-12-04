@@ -289,7 +289,7 @@ it.each(['upload', 'database'] as const)(
     const fault =
       failure === 'upload'
         ? vi
-            .spyOn(chunks, 'prepareQuestionContentChunks')
+            .spyOn(chunks, 'preparePartialCourseChunks')
             .mockRejectedValueOnce(new Error('Upload failed'))
         : vi
             .spyOn(courseModel, 'updateCourseCommitHash')
