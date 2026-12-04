@@ -380,6 +380,13 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
         ],
         'endDate',
       ],
+      [
+        [
+          { credit: 100, endDate: '2027-02-01T24:00:00' },
+          { active: false, endDate: '2027-03-01T23:59:59' },
+        ],
+        'endDate',
+      ],
     ] as const) {
       const res = await migrate(rules);
       assert.equal(res.status, 400);

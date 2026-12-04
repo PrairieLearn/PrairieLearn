@@ -11,6 +11,7 @@ import { DatetimeLocalStringSchema } from '@prairielearn/zod';
 import { migrateAllowAccessList } from '../../../lib/assessment-access-control/migration.js';
 import { CoursePageAuthzDataSchema } from '../../../lib/authz-data-lib.js';
 import { typedAsyncHandler } from '../../../lib/res-locals.js';
+import { parseLocalDateTime } from '../../../lib/timezones.js';
 import {
   type AssessmentAccessRuleJson,
   AssessmentAccessRuleJsonSchema,
@@ -24,13 +25,24 @@ const router = Router({ mergeParams: true });
 
 const SCHEMA = courseDataSchema();
 
+/** Whether sync accepts an `allowAccess` rule date. The converter throws on some it rejects. */
+function isValidRuleDate(date: string) {
+  if (!parseJsonDate(date)) return false;
+  try {
+    // Sync parses in the course timezone; any zone rejects the same strings, such as hour 24.
+    parseLocalDateTime(date, 'UTC');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const MigrationPostBodySchema = z.strictObject({
-  // Checks dates as sync does; the converter throws on some dates it can't parse.
   allowAccess: z.array(
     AssessmentAccessRuleJsonSchema.superRefine((rule, ctx) => {
       for (const key of ['startDate', 'endDate'] as const) {
         const date = rule[key];
-        if (date && !parseJsonDate(date)) {
+        if (date && !isValidRuleDate(date)) {
           ctx.addIssue({
             code: 'custom',
             path: [key],
