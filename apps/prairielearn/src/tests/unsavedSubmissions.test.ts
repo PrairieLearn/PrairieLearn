@@ -37,6 +37,7 @@ import { selectAssessmentByTid } from '../models/assessment.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
 import {
   deleteUnsavedSubmissions,
+  selectOptionalUnsavedSubmission,
   selectOptionalUnsavedSubmissionMetadata,
   selectUnsavedSubmissionGeneration,
   upsertUnsavedSubmission,
@@ -449,9 +450,9 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
     });
   });
 
-  test.each([false, true])(
-    'clears group drafts and invalidates delayed captures on Save (teammate draft: %s)',
-    async (hasTeammateDraft) => {
+  test.each(['save', 'restore'] as const)(
+    "clears only the acting group member's draft on %s",
+    async (action) => {
       await deleteAllAssessmentInstancesForAssessment(groupAssessment.id, user.id);
       const assessmentInstanceId = await makeAssessmentInstance({
         assessment: groupAssessment,
@@ -475,50 +476,47 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
         user_id: otherUser.id,
         variant_id: groupVariantId,
       };
+      const ownDraftKey = { ...draftKey, user_id: user.id };
       const oldGeneration = await selectUnsavedSubmissionGeneration(draftKey);
-      if (hasTeammateDraft) {
-        await upsertUnsavedSubmission({
-          ...draftKey,
-          credit: 100,
-          raw_submitted_answer: { c: '17' },
-          uuid: randomUUID(),
-          generation: oldGeneration,
-        });
+      for (const key of [ownDraftKey, draftKey]) {
+        expect(
+          await upsertUnsavedSubmission({
+            ...key,
+            credit: 100,
+            raw_submitted_answer: { c: key.user_id === user.id ? '23' : '17' },
+            uuid: randomUUID(),
+            generation: await selectUnsavedSubmissionGeneration(key),
+          }),
+        ).toBe(true);
       }
+      const teammateDraft = await selectOptionalUnsavedSubmission(draftKey);
       await withConfig(
         { features: { 'unsaved-submissions-collection': true, 'unsaved-submissions-ui': true } },
         async () => {
+          if (action === 'save') {
+            await helperClient.saveOrGrade(groupQuestionUrl, { c: '23' }, 'save');
+          } else {
+            const draft = (await selectOptionalUnsavedSubmissionMetadata(ownDraftKey))!;
+            await createClient(user.id, groupInstanceQuestionId).unsavedSubmissions.restore.mutate({
+              variant_id: groupVariantId,
+              revision: draft.revision,
+            });
+          }
+          expect(await selectOptionalUnsavedSubmission(ownDraftKey)).toBeNull();
+          expect(await selectOptionalUnsavedSubmission(draftKey)).toEqual(teammateDraft);
           expect(
-            (await helperClient.saveOrGrade(groupQuestionUrl, { c: '23' }, 'save')).status,
-          ).toBe(200);
+            await queryRow(
+              sql.select_latest_submission,
+              { variant_id: groupVariantId },
+              SubmissionSchema,
+            ),
+          ).toMatchObject({ raw_submitted_answer: { c: '23' } });
           await withUser(otherUser, async () => {
             const client = createClient(otherUser.id, groupInstanceQuestionId);
-            const page = await helperClient.fetchCheerio(groupQuestionUrl);
-            expect(page.$('#unsaved-submission-recovery')).toHaveLength(0);
-            await expect(
-              client.unsavedSubmissions.restore.mutate({
-                variant_id: groupVariantId,
-                revision: 'unavailable',
-              }),
-            ).rejects.toMatchObject({ data: { code: 'NOT_FOUND' } });
-            const input = {
-              uuid: randomUUID(),
-              generation: oldGeneration,
-              formData: { __variant_id: groupVariantId, c: 'stale work' },
-            };
-            expect(await client.unsavedSubmissions.upsert.mutate(input)).toEqual({ saved: false });
-            expect(
-              await queryRow(
-                sql.select_latest_submission,
-                { variant_id: groupVariantId },
-                SubmissionSchema,
-              ),
-            ).toMatchObject({ raw_submitted_answer: { c: '23' } });
             expect(
               await client.unsavedSubmissions.upsert.mutate({
-                ...input,
                 uuid: randomUUID(),
-                generation: await client.unsavedSubmissions.generation.query(),
+                generation: oldGeneration,
                 formData: { __variant_id: groupVariantId, c: 'new work' },
               }),
             ).toEqual({ saved: true });
