@@ -1,5 +1,6 @@
 import assert from 'node:assert';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import * as path from 'path';
 
 import { Temporal } from '@js-temporal/polyfill';
@@ -20,20 +21,21 @@ import { selectAssessments, selectAssessmentsReferencingQuestions } from '../mod
 import {
   getCourseCommitHash,
   getLockNameForCoursePath,
-  getOrUpdateCourseCommitHash,
-  updateCourseCommitHash,
+  selectCourseById,
 } from '../models/course.js';
 import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
 import * as courseDB from '../sync/course-db.js';
+import { changesOnlyQuestionContent } from '../sync/sharing.js';
+import { getSyncConfiguration } from '../sync/syncConfiguration.js';
 import * as syncFromDisk from '../sync/syncFromDisk.js';
 
 import { applyMigrationToAssessmentFile } from './assessment-access-control/migration.js';
 import type { AuthzData } from './authz-data-lib.js';
 import { b64DecodeUnicode, b64EncodeUnicode } from './base64-util.js';
-import { logChunkChangesToJob, updateChunksForCourse } from './chunks.js';
 import type { StaffCourse } from './client/safe-db-types.js';
 import { config } from './config.js';
+import { type PreparedCourseData, syncCourseFromDisk } from './course.js';
 import {
   type Assessment,
   AssessmentSchema,
@@ -50,6 +52,7 @@ import {
   getDetailsForFile,
 } from './editorUtil.js';
 import { FileType, getNamesForCopy, getUniqueNames } from './editorUtil.shared.js';
+import { features } from './features/index.js';
 import { idsEqual } from './id.js';
 import { removeQidsFromAssessment, renameQidInAssessment } from './infoAssessment-edits.js';
 import { computeStableHash } from './json.js';
@@ -82,57 +85,11 @@ function removeStudentSpecificAccessControlRulesForCopy(infoJson: AssessmentJson
   });
 }
 
-interface PreparedCourseData {
-  data: courseDB.CourseData;
-  revision: string;
-}
-
-async function syncCourseFromDisk({
-  course,
-  startGitHash,
-  job,
-  expectedRevision,
-  preparedCourseData,
-}: {
-  course: Course;
-  startGitHash: string;
-  job: ServerJob;
-  expectedRevision?: string;
-  preparedCourseData?: PreparedCourseData;
-}) {
-  const endGitHash = await getCourseCommitHash(course.path);
-  if (expectedRevision !== undefined && endGitHash !== expectedRevision) {
-    throw new Error('The course checkout does not match the confirmed Git revision.');
-  }
-
-  const syncResult = await syncFromDisk.syncDiskToSqlWithLock(
-    course,
-    job,
-    preparedCourseData?.revision === endGitHash ? preparedCourseData.data : undefined,
-  );
-
-  if (syncResult.status === 'sharing_error') {
+function checkSyncResult(result: Awaited<ReturnType<typeof syncCourseFromDisk>>, job: ServerJob) {
+  if (result.status === 'sharing_error') {
     throw new Error('Sync completely failed due to invalid question sharing edit.');
   }
-
-  if (config.chunksGenerator) {
-    const chunkChanges = await updateChunksForCourse({
-      coursePath: course.path,
-      courseId: course.id,
-      courseData: syncResult.courseData,
-      oldHash: startGitHash,
-      newHash: endGitHash,
-    });
-    logChunkChangesToJob(chunkChanges, job);
-  }
-
-  await updateCourseCommitHash(course);
-
-  // JSON errors mean individual entities failed to sync (e.g., a question has
-  // invalid JSON), but the sync as a whole completed. We set `hadJsonErrors`
-  // on `job.data` before throwing so the file editor can distinguish this
-  // from a hard failure.
-  if (syncResult.hadJsonErrors) {
+  if (result.hadJsonErrors) {
     job.data.hadJsonErrors = true;
     throw new Error('One or more JSON files contained errors and were unable to be synced.');
   }
@@ -143,7 +100,7 @@ async function syncCourseFromDisk({
  * {@link Editor.executeWithServerJob} records on `job.data`.
  *
  * A save-and-sync writes the file to disk (and pushes to git in production),
- * then syncs the entire course from disk to the database:
+ * then syncs the affected content or the entire course:
  *
  * - `save_failed`: the edit failed to write or publish.
  * - `sync_failed`: the save succeeded but the sync hard-failed.
@@ -280,7 +237,13 @@ export abstract class Editor {
 
       const lockName = getLockNameForCoursePath(this.course.path);
       await namedLocks.doWithLock(lockName, { timeout: 5000 }, async () => {
-        const startGitHash = await getOrUpdateCourseCommitHash(this.course);
+        const latestCourse = await selectCourseById(this.course.id);
+        // File paths and the acquired lock belong to the directory from the request.
+        if (latestCourse.path !== this.course.path) {
+          throw new Error('The course directory changed. Reload the page before saving.');
+        }
+        this.course = latestCourse;
+        const startGitHash = this.course.commit_hash;
 
         if (!config.fileEditorUseGit) {
           // If we are not using git (e.g., if we are running locally), then we:
@@ -298,7 +261,10 @@ export abstract class Editor {
 
           job.info('Sync changes from disk');
           job.data.syncAttempted = true;
-          await syncCourseFromDisk({ course: this.course, startGitHash, job });
+          checkSyncResult(
+            await syncCourseFromDisk({ course: this.course, startGitHash, job }),
+            job,
+          );
           job.data.syncSucceeded = true;
 
           return;
@@ -329,6 +295,7 @@ export abstract class Editor {
         const remoteBranch = `refs/heads/${this.course.branch}`;
         await cleanAndCheckOutRemoteBranch(this.course, gitEnv, job);
         const initialRevision = await getCourseCommitHash(this.course.path);
+        const editedPaths = new Set<string>();
 
         const writeAndCommitChanges = async () => {
           job.data.saveAttempted = true;
@@ -344,6 +311,7 @@ export abstract class Editor {
             return;
           }
 
+          writeResult.pathsToAdd.forEach((file) => editedPaths.add(file));
           job.info('Commit changes');
           await job.exec('git', ['add', ...writeResult.pathsToAdd], {
             cwd: this.course.path,
@@ -371,12 +339,29 @@ export abstract class Editor {
           revision: string,
         ): Promise<PreparedCourseData | undefined> => {
           if (!config.checkSharingOnSync) return;
+          const configuration = await getSyncConfiguration(this.course);
+          if (!configuration.features['question-sharing']) return;
 
-          const data = await courseDB.loadFullCourse(this.course.id, this.course.path);
-          if (!(await syncFromDisk.checkSharingConfigurationValid(this.course, data, job))) {
-            throw new Error('Invalid sharing operation. Changes were not pushed.');
+          // Compare with the processed revision so pending remote edits are covered too.
+          if (
+            startGitHash &&
+            isDeepStrictEqual(this.course.sync_configuration, configuration) &&
+            (await features.enabled('partial-course-sync', {
+              course_id: this.course.id,
+              institution_id: this.course.institution_id,
+            })) &&
+            (await changesOnlyQuestionContent(this.course.path, startGitHash, revision))
+          ) {
+            return;
           }
-          return { data, revision };
+
+          return await features.runWithOverrides(configuration.features, async () => {
+            const data = await courseDB.loadFullCourse(this.course.id, this.course.path);
+            if (!(await syncFromDisk.checkSharingConfigurationValid(this.course, data, job))) {
+              throw new Error('Invalid sharing operation. Changes were not pushed.');
+            }
+            return { data, configuration, revision };
+          });
         };
 
         const push = async () => {
@@ -423,13 +408,17 @@ export abstract class Editor {
         const syncConfirmedRevision = async (revision: string) => {
           job.info('Sync changes from disk');
           job.data.syncAttempted = true;
-          await syncCourseFromDisk({
-            course: this.course,
-            startGitHash,
+          checkSyncResult(
+            await syncCourseFromDisk({
+              course: this.course,
+              startGitHash,
+              expectedRevision: revision,
+              job,
+              preparedCourseData,
+              editedPaths: job.data.saveSucceeded ? [...editedPaths] : [],
+            }),
             job,
-            expectedRevision: revision,
-            preparedCourseData,
-          });
+          );
           job.data.syncSucceeded = true;
         };
         try {
@@ -445,6 +434,7 @@ export abstract class Editor {
           } catch {
             confirmedRevision = await fetchRemoteRevision();
             if (!(await wasPublished(candidateRevision, confirmedRevision))) {
+              editedPaths.clear();
               await writeAndCommitChanges();
               await cleanAndResetRepository(this.course, 'HEAD', gitEnv, job);
               const retryRevision = await getCourseCommitHash(this.course.path);

@@ -15,6 +15,7 @@ import {
   getGitRemoteUrl,
   getLockNameForCoursePath,
   selectOrInsertCourseByPath,
+  updateCourseSyncConfiguration,
 } from '../models/course.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 
@@ -107,6 +108,24 @@ export async function checkSharingConfigurationValid(
   );
 }
 
+async function forEachCourseInstance(
+  courseInstances: courseDB.CourseData['courseInstances'],
+  sync: (entry: [string, courseDB.CourseInstanceData]) => Promise<void>,
+) {
+  let failure: { error: unknown } | undefined;
+  // Stop scheduling sync work after a failure, but keep the course lock until
+  // all workers already using the database have finished.
+  await async.eachLimit(Object.entries(courseInstances), 3, async (entry) => {
+    if (failure) return;
+    try {
+      await sync(entry);
+    } catch (error) {
+      failure ??= { error };
+    }
+  });
+  if (failure) throw failure.error;
+}
+
 export async function syncDiskToSqlWithLock(
   course: Course,
   logger: ServerJobLogger,
@@ -141,6 +160,7 @@ export async function syncDiskToSqlWithLock(
     };
   }
 
+  await updateCourseSyncConfiguration(course.id, null);
   logger.info('Syncing info to database');
 
   await timed('Synced all course data', async () => {
@@ -150,20 +170,16 @@ export async function syncDiskToSqlWithLock(
     const courseInstanceIds = await timed('Synced course instances', () =>
       syncCourseInstances.sync(course.id, courseData),
     );
-    await timed('Synced student labels', async () => {
-      await async.eachLimit(
-        Object.entries(courseData.courseInstances),
-        3,
-        async ([ciid, courseInstanceData]) => {
-          // Every course instance id should be in this lookup.
-          const courseInstanceId = courseInstanceIds[ciid];
-          if (infofile.hasErrors(courseInstanceData.courseInstance)) return;
-          const courseInstance = await selectCourseInstanceById(courseInstanceId);
-          const studentLabels = courseInstanceData.courseInstance.data?.studentLabels;
-          await syncStudentLabels(courseInstance, studentLabels);
-        },
-      );
-    });
+    await timed('Synced student labels', () =>
+      forEachCourseInstance(courseData.courseInstances, async ([ciid, courseInstanceData]) => {
+        // Every course instance id should be in this lookup.
+        const courseInstanceId = courseInstanceIds[ciid];
+        if (infofile.hasErrors(courseInstanceData.courseInstance)) return;
+        const courseInstance = await selectCourseInstanceById(courseInstanceId);
+        const studentLabels = courseInstanceData.courseInstance.data?.studentLabels;
+        await syncStudentLabels(courseInstance, studentLabels);
+      }),
+    );
     await timed('Synced topics', () => syncTopics.sync(course.id, courseData));
     const questionIds = await timed('Synced questions', () =>
       syncQuestions.sync(course.id, courseData),
@@ -174,8 +190,8 @@ export async function syncDiskToSqlWithLock(
     // populate any shared questions in that dictionary. We also need to do it before
     // syncing the assessment sets, as the presence of errors that this validation
     // could produce influences whether the "Unknown" assessment set is created.
-    await timed('Check sharing validity', async () => {
-      await async.eachLimit(Object.entries(courseData.courseInstances), 3, async ([, ci]) => {
+    await timed('Check sharing validity', () =>
+      forEachCourseInstance(courseData.courseInstances, async ([, ci]) => {
         const prefs = await syncAssessments.validateAssessmentSharedQuestions(
           course.id,
           ci.assessments,
@@ -188,18 +204,14 @@ export async function syncDiskToSqlWithLock(
           courseData.questions,
           prefs,
         );
-      });
-    });
+      }),
+    );
 
-    await timed('Validated access control', async () => {
-      await async.eachLimit(
-        Object.entries(courseData.courseInstances),
-        3,
-        async ([ciid, { assessments }]) => {
-          await validateAccessControl(courseInstanceIds[ciid], assessments);
-        },
-      );
-    });
+    await timed('Validated access control', () =>
+      forEachCourseInstance(courseData.courseInstances, async ([ciid, { assessments }]) => {
+        await validateAccessControl(courseInstanceIds[ciid], assessments);
+      }),
+    );
 
     await timed('Synced sharing sets', () =>
       syncSharingSets.sync(course.id, courseData, questionIds),
@@ -209,45 +221,39 @@ export async function syncDiskToSqlWithLock(
     await timed('Synced assessment modules', () =>
       syncAssessmentModules.sync(course.id, courseData),
     );
-    await timed('Synced all assessments', async () => {
-      // Ensure that a single course with a ton of course instances can't
-      // monopolize the database connection pool.
-      await async.eachLimit(
-        Object.entries(courseData.courseInstances),
-        3,
-        async ([ciid, courseInstanceData]) => {
-          const courseInstanceId = courseInstanceIds[ciid];
-          const courseInstance = await selectCourseInstanceById(courseInstanceId);
-          const assessmentIds = await timed(`Synced assessments for ${ciid}`, () =>
-            syncAssessments.sync(
-              course.id,
-              courseInstanceId,
-              courseInstance.display_timezone,
-              courseInstanceData,
-              questionIds,
-            ),
-          );
+    await timed('Synced all assessments', () =>
+      forEachCourseInstance(courseData.courseInstances, async ([ciid, courseInstanceData]) => {
+        const courseInstanceId = courseInstanceIds[ciid];
+        const courseInstance = await selectCourseInstanceById(courseInstanceId);
+        const assessmentIds = await timed(`Synced assessments for ${ciid}`, () =>
+          syncAssessments.sync(
+            course.id,
+            courseInstanceId,
+            courseInstance.display_timezone,
+            courseInstanceData,
+            questionIds,
+          ),
+        );
 
-          if (assessmentIds.name_to_id_map) {
-            const idMap = assessmentIds.name_to_id_map;
-            await timed(`Synced access control for ${ciid}`, async () => {
-              const inputs: AccessControlSyncInput[] = [];
-              for (const [tid, assessment] of Object.entries(courseInstanceData.assessments)) {
-                const assessmentId = idMap[tid];
-                if (!assessmentId) continue;
+        if (assessmentIds.name_to_id_map) {
+          const idMap = assessmentIds.name_to_id_map;
+          await timed(`Synced access control for ${ciid}`, async () => {
+            const inputs: AccessControlSyncInput[] = [];
+            for (const [tid, assessment] of Object.entries(courseInstanceData.assessments)) {
+              const assessmentId = idMap[tid];
+              if (!assessmentId) continue;
 
-                if (infofile.hasErrors(assessment)) {
-                  continue;
-                }
-                inputs.push({ assessmentId, rules: assessment.data?.accessControl ?? [] });
+              if (infofile.hasErrors(assessment)) {
+                continue;
               }
+              inputs.push({ assessmentId, rules: assessment.data?.accessControl ?? [] });
+            }
 
-              await syncAccessControl(courseInstanceId, courseInstance.display_timezone, inputs);
-            });
-          }
-        },
-      );
-    });
+            await syncAccessControl(courseInstanceId, courseInstance.display_timezone, inputs);
+          });
+        }
+      }),
+    );
   });
 
   if (config.devMode) {

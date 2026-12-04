@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { z } from 'zod';
 
 import * as sqldb from '@prairielearn/postgres';
@@ -7,8 +9,19 @@ import { type ServerJobLogger } from '../lib/server-jobs.js';
 import { selectQuestionsUsedInOtherCourses } from '../models/question.js';
 
 import { type CourseData } from './course-db.js';
+import { readQuestionContentChanges } from './questionContent.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
+
+/** A metadata-free change cannot remove a question or change its sharing declarations. */
+export async function changesOnlyQuestionContent(
+  coursePath: string,
+  previousRevision: string,
+  revision: string,
+): Promise<boolean> {
+  const files = await readQuestionContentChanges(coursePath, previousRevision, revision);
+  return files?.every((file) => path.posix.basename(file) !== 'info.json') ?? false;
+}
 
 interface SharedQuestion {
   id: string;
