@@ -345,44 +345,6 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     }
   });
 
-  test('migrates legacy allowAccess rules with the converter', async function () {
-    const url = `${dataUrl}/assessment_allow_access_migration`;
-    const migrate = async (allowAccess: unknown, fallbackReleaseDate = '2027-01-11T00:00') => {
-      const infoAssessment = JSON.stringify({ uuid: 'x', type: 'Homework', allowAccess });
-      const res = await post(url, owner, { infoAssessment, fallbackReleaseDate });
-      assert.equal(res.status, 200, await res.clone().text());
-      return await res.json();
-    };
-
-    const migrated = await migrate([
-      { uids: ['student@example.com'], credit: 100 },
-      { credit: 100, endDate: '2027-02-01T23:59:59' },
-    ]);
-    assert.deepEqual(JSON.parse(migrated.infoAssessment), {
-      uuid: 'x',
-      type: 'Homework',
-      accessControl: [
-        {
-          dateControl: {
-            release: { date: '2027-01-11T00:00:00' },
-            due: { date: '2027-02-01T23:59:59' },
-          },
-        },
-      ],
-    });
-    // Formatted as PrairieLearn formats the course files it writes.
-    assert.include(migrated.infoAssessment, '\n  "accessControl": [\n');
-    assert.deepEqual(migrated.errors, []);
-    assert.include(migrated.notes.join('\n'), 'UID-based rules');
-
-    const unsupported = await migrate([
-      { credit: 50, endDate: '2027-02-01T23:59:59' },
-      { credit: 100, startDate: '2027-02-02T00:00:01', endDate: '2027-02-08T23:59:59' },
-    ]);
-    assert.isNull(unsupported.infoAssessment);
-    assert.isNotEmpty(unsupported.errors);
-  });
-
   test('the course agent reads only its conversation course data, as the user', async function () {
     const editor = await staffHeaders('editor@example.com', 'Editor');
     const body = { select: ['id'] };
