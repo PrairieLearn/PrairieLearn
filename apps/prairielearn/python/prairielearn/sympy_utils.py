@@ -31,6 +31,7 @@ from typing import (
 )
 
 import sympy
+from sympy.core.function import UndefinedFunction
 from sympy.parsing import sympy_parser
 from sympy.parsing.sympy_parser import DICT, TOKEN, TRANS
 from sympy.printing.str import StrPrinter
@@ -312,15 +313,15 @@ class _SympyJsonStrPrinter(StrPrinter):
         super().__init__()
         self.allow_complex = allow_complex
 
-    def _print_Exp1(self, expr: sympy.Basic) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] # ruff:ignore[unused-method-argument, invalid-function-name]
+    def _print_Exp1(self, expr: sympy.Basic) -> str:  # ruff:ignore[unused-method-argument, invalid-function-name]
         return "_Exp1"
 
-    def _print_ImaginaryUnit(self, expr: sympy.Basic) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] # ruff:ignore[unused-method-argument, invalid-function-name]
+    def _print_ImaginaryUnit(self, expr: sympy.Basic) -> str:  # ruff:ignore[unused-method-argument, invalid-function-name]
         if self.allow_complex:
             return "_ImaginaryUnit"
         return "I"
 
-    def _print_EmptySet(self, expr: sympy.Set) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] # ruff:ignore[unused-method-argument, invalid-function-name]
+    def _print_EmptySet(self, expr: sympy.Set) -> str:  # ruff:ignore[unused-method-argument, invalid-function-name]
         return "{}"
 
     def _print_Interval(self, i: sympy.Interval) -> str:  # ruff:ignore[invalid-function-name]
@@ -1539,7 +1540,9 @@ def _build_locals_for_eval(
         locals_for_eval["variables"][name] = sympy.Symbol(name, **var_assumptions)
 
     for name in name_validation.normalized_custom_functions:
-        locals_for_eval["functions"][name] = sympy.Function(name)
+        # Equivalent to `sympy.Function(name)`, but ty can't infer that it returns a
+        # callable: https://github.com/astral-sh/ty/issues/2825
+        locals_for_eval["functions"][name] = UndefinedFunction(name)
 
     return locals_for_eval
 

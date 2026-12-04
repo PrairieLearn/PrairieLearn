@@ -615,7 +615,8 @@ class Feedback:
         except Exception as exc:
             if callable(f):
                 try:
-                    callable_name = f.__name__
+                    # https://github.com/astral-sh/ty/issues/1495
+                    callable_name = f.__name__  # ty: ignore[missing-attribute]
                 except Exception as e_name:
                     callable_name = f"<unable to retrieve name; encountered {type(e_name).__name__}: {e_name}>"
                 from traceback import format_exc
