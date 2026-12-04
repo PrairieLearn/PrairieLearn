@@ -1,5 +1,17 @@
 # @prairielearn/ui
 
+## 4.6.0
+
+### Minor Changes
+
+- 12e12bb: Add `useStickToBottom`, which keeps a scrolling area such as a chat at its bottom as its content grows until the user scrolls up.
+
+### Patch Changes
+
+- Updated dependencies [333f741]
+- Updated dependencies [642310b]
+  - @prairielearn/browser-utils@2.8.0
+
 ## 4.5.0
 
 ### Minor Changes
