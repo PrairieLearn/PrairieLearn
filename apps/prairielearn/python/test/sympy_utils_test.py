@@ -1714,13 +1714,17 @@ def test_get_items_list(items_string: str | None, expected_output: list[str]) ->
 
 
 def test_builtin_functions_distinguish_callables_and_operators() -> None:
-    callable_functions = psu.get_builtin_callable_functions(allow_sets=True)
+    callable_functions = psu.get_builtin_functions(
+        allow_sets=True, include_set_operators=False
+    )
     set_operators = {"U", "cup", "cap", "∪", "∩"}  # ruff:ignore[ambiguous-unicode-character-string]
 
     assert {"Interval", "FiniteSet", "Union", "Intersection", "Complement"} <= (
         callable_functions
     )
     assert callable_functions.isdisjoint(set_operators)
+    assert psu.get_builtin_callable_functions(allow_sets=True) == callable_functions
+    assert "Integer" not in psu.get_builtin_functions(include_helpers=False)
     assert (
         psu.get_builtin_functions(allow_sets=True) == callable_functions | set_operators
     )

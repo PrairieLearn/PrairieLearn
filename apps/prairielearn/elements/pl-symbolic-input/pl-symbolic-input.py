@@ -235,10 +235,11 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     operators.extend(custom_functions)
     operators.extend(
         sorted(
-            psu.get_builtin_callable_functions(
+            psu.get_builtin_functions(
                 allow_trig_functions=allow_trig,
                 allow_sets=allow_sets,
                 include_helpers=False,
+                include_set_operators=False,
             )
         )
     )

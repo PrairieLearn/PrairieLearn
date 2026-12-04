@@ -761,7 +761,7 @@ def get_builtin_callable_functions(
     Returns:
         A set of built-in callable function names.
     """
-    return _plsympy.names.get_builtin_functions(
+    return get_builtin_functions(
         allow_trig_functions=allow_trig_functions,
         allow_sets=allow_sets,
         include_helpers=include_helpers,
@@ -773,12 +773,16 @@ def get_builtin_functions(
     *,
     allow_trig_functions: bool = True,
     allow_sets: bool = False,
+    include_helpers: bool = True,
+    include_set_operators: bool = True,
 ) -> set[str]:
     """Return the set of built-in function and operator names.
 
     Parameters:
         allow_trig_functions: Whether to include trigonometric functions.
         allow_sets: Whether to include set operators and constructors.
+        include_helpers: Whether to include internal parsing helpers.
+        include_set_operators: Whether to include set operator aliases.
 
     Returns:
         A set of built-in function and operator names.
@@ -786,7 +790,8 @@ def get_builtin_functions(
     return _plsympy.names.get_builtin_functions(
         allow_trig_functions=allow_trig_functions,
         allow_sets=allow_sets,
-        include_set_operators=True,
+        include_helpers=include_helpers,
+        include_set_operators=include_set_operators,
     )
 
 
