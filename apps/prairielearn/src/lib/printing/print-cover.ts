@@ -33,7 +33,7 @@ export const BLANK_NAME_PLACEHOLDER = '____________________________';
 /** Renders the assessment text that the default cover includes. */
 export function getPrintCoverHtml(assessment: Assessment, urlPrefix: string) {
   return {
-    assessmentTextHtml: renderAssessmentText(assessment, urlPrefix),
+    assessmentTextHtml: renderAssessmentText(assessment, { urlPrefix }),
     honorCodeHtml: assessment.honor_code
       ? markdownToHtml(
           renderMustache(assessment.honor_code, { user_name: BLANK_NAME_PLACEHOLDER }),
