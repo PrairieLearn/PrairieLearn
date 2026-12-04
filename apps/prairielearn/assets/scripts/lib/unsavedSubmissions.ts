@@ -15,6 +15,8 @@ export function initializeUnsavedSubmissions(
 ): () => void {
   let uuid = (pageUuid ??= crypto.randomUUID());
   const client = createInstanceQuestionTrpcClient(config);
+  // Calculation answer inputs live outside the footer form.
+  const questionContainer = form.closest('.question-container')!;
   let captureInFlight = false;
   let submitting = false;
   let recoveryDirtyTimeoutId: number | undefined;
@@ -30,7 +32,7 @@ export function initializeUnsavedSubmissions(
       updateRecoveryDirtyState(dirty);
       return null;
     }
-    if (!dirty) return null;
+    if (!dirty && lastCaptureGeneration === undefined) return null;
     const formData: Record<string, string | string[]> = Object.fromEntries(
       Array.from(new Set(captured.keys()))
         .sort()
@@ -176,8 +178,8 @@ export function initializeUnsavedSubmissions(
 
   form.addEventListener('submit', handleSubmit);
   form.addEventListener('click', handleClick, true);
-  form.addEventListener('input', resetSubmitting);
-  form.addEventListener('change', resetSubmitting);
+  questionContainer.addEventListener('input', resetSubmitting);
+  questionContainer.addEventListener('change', resetSubmitting);
   window.addEventListener('pagehide', handlePageHide);
   window.addEventListener('pageshow', handlePageShow);
   window.addEventListener('unsaved-submission-recovery-interaction', handleRecoveryInteraction);
@@ -188,8 +190,8 @@ export function initializeUnsavedSubmissions(
     clearRecoveryDirtyTimeout();
     form.removeEventListener('submit', handleSubmit);
     form.removeEventListener('click', handleClick, true);
-    form.removeEventListener('input', resetSubmitting);
-    form.removeEventListener('change', resetSubmitting);
+    questionContainer.removeEventListener('input', resetSubmitting);
+    questionContainer.removeEventListener('change', resetSubmitting);
     window.removeEventListener('pagehide', handlePageHide);
     window.removeEventListener('pageshow', handlePageShow);
     window.removeEventListener(

@@ -21,16 +21,35 @@ const recoveryTest = createTest({
   features: { 'unsaved-submissions-collection': true, 'unsaved-submissions-ui': true },
 });
 
-async function openQuestion(page: Page, courseInstance: CourseInstance) {
+async function openQuestion(
+  page: Page,
+  courseInstance: CourseInstance,
+  questionType: 'Freeform' | 'Calculation' = 'Freeform',
+) {
   const assessment = await selectAssessmentByTid({
     course_instance_id: courseInstance.id,
     tid: 'hw1-automaticTestSuite',
   });
   const overviewUrl = `/pl/course_instance/${courseInstance.id}/assessment/${assessment.id}/`;
   await page.goto(overviewUrl);
-  await page.locator('a[href*="/instance_question/"]').first().click();
-  await expect(page.locator('input[name="c"]')).toBeVisible();
-  await expect(page.locator('form.question-form')).toHaveAttribute('data-original-form-data', /c=/);
+  await page
+    .getByRole('table', { name: 'Questions' })
+    .getByRole('link', {
+      name:
+        questionType === 'Calculation'
+          ? /Addition of vectors in Cartesian coordinates$/
+          : /Add two numbers$/,
+    })
+    .click();
+  await expect(
+    page.locator(
+      questionType === 'Calculation' ? '[data-instavalue="submittedAnswer.wx"]' : 'input[name="c"]',
+    ),
+  ).toBeVisible();
+  await expect(page.locator('form.question-form')).toHaveAttribute(
+    'data-original-form-data',
+    questionType === 'Calculation' ? /postData=/ : /c=/,
+  );
   return overviewUrl;
 }
 
@@ -48,19 +67,23 @@ async function captureWork(page: Page) {
   };
 }
 
-async function openRecoverableDraft(page: Page, courseInstance: CourseInstance) {
-  await openQuestion(page, courseInstance);
+async function openRecoverableDraft(
+  page: Page,
+  courseInstance: CourseInstance,
+  questionType: 'Freeform' | 'Calculation' = 'Freeform',
+) {
+  await openQuestion(page, courseInstance, questionType);
   const user = await getConfiguredUser();
   const draftKey = {
     instance_question_id: String(parseInstanceQuestionId(page.url())),
     user_id: user.id,
-    variant_id: await page.locator('form.question-form input[name="__variant_id"]').inputValue(),
+    variant_id: (await page.locator('.question-container').getAttribute('data-variant-id'))!,
   };
   await upsertUnsavedSubmission({
     ...draftKey,
     generation: await selectUnsavedSubmissionGeneration(draftKey),
     credit: 100,
-    raw_submitted_answer: { c: '17' },
+    raw_submitted_answer: questionType === 'Calculation' ? { wx: '17', wy: '19' } : { c: '17' },
     uuid: randomUUID(),
   });
   await page.reload();
@@ -74,6 +97,7 @@ test('retries failed captures after a prevented save and uploads only changed sn
 }) => {
   await page.clock.install();
   await openQuestion(page, courseInstance);
+  const initialAnswer = await page.locator('input[name="c"]').inputValue();
   const uploads: string[] = [];
   let releaseRetry!: () => void;
   let retryArrived!: () => void;
@@ -129,11 +153,13 @@ test('retries failed captures after a prevented save and uploads only changed sn
   await (await changed).finished();
 
   await page.clock.runFor(90_000);
-  await page.locator('input[name="c"]').fill('third');
+  await page.locator('input[name="c"]').fill(initialAnswer);
   const changedAgain = page.waitForResponse(isCapture);
   await page.clock.fastForward(30_000);
   expect((await changedAgain).status()).toBe(200);
-  expect(uploads).toEqual(['first', 'first', 'second', 'third']);
+  await (await changedAgain).finished();
+  await page.clock.runFor(90_000);
+  expect(uploads).toEqual(['first', 'first', 'second', initialAnswer]);
 });
 
 test('leaves an obsolete capture cleared and captures later edits from the same tab', async ({
@@ -284,16 +310,58 @@ recoveryTest(
 );
 
 recoveryTest(
-  'dismisses the recovery banner and resumes collection of current answers',
+  'discards a recoverable draft and resumes collection of current answers',
   async ({ page, courseInstance }) => {
     await page.clock.install();
     const selectDraft = await openRecoverableDraft(page, courseInstance);
     await page.locator('input[name="c"]').fill('19');
-    await page.getByRole('button', { name: 'Dismiss unsaved work' }).click();
+    await page.getByRole('button', { name: 'Discard draft' }).click();
     await expect(page.getByRole('heading', { name: 'You have unsaved work' })).toHaveCount(0);
 
     await page.clock.fastForward(30_000);
     await expect.poll(async () => (await selectDraft())?.raw_submitted_answer).toEqual({ c: '19' });
+  },
+);
+
+recoveryTest(
+  'restarts the recovery grace period when Calculation answers become clean and dirty again',
+  async ({ page, courseInstance }) => {
+    await page.clock.install();
+    await openQuestion(page, courseInstance, 'Calculation');
+    const answer = page.locator('[data-instavalue="submittedAnswer.wx"]');
+    // Use saved values so reverting an edit restores the original serialized answers.
+    await answer.fill('5');
+    await page.locator('[data-instavalue="submittedAnswer.wy"]').fill('7');
+    await page.getByRole('button', { name: 'Save only', exact: true }).click();
+    await expect(page.getByRole('heading', { name: /^Submitted answer/ }).first()).toBeVisible();
+
+    const selectDraft = await openRecoverableDraft(page, courseInstance, 'Calculation');
+    await expect(page.locator('form.question-form')).toHaveAttribute(
+      'data-original-form-data',
+      /postData=/,
+    );
+    const originalAnswer = await answer.inputValue();
+    const heading = page.getByRole('heading', { name: 'You have unsaved work' });
+    await answer.fill('29');
+    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(80_000);
+    await answer.fill(originalAnswer);
+    await page.clock.fastForward(1_000);
+    await answer.fill('31');
+
+    await page.clock.fastForward(9_000);
+    await expect(heading).toBeVisible();
+    await page.clock.fastForward(110_000);
+    await expect(heading).toBeVisible();
+    expect((await selectDraft())!.raw_submitted_answer).toEqual({ wx: '17', wy: '19' });
+
+    await page.clock.fastForward(1_001);
+    await expect(heading).toHaveCount(0);
+    await expect
+      .poll(async () => (await selectDraft())?.raw_submitted_answer)
+      .toMatchObject({
+        wx: '31',
+      });
   },
 );
 

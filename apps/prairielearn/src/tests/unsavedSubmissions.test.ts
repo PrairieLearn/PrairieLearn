@@ -37,6 +37,7 @@ import { selectAssessmentByTid } from '../models/assessment.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
 import {
   deleteUnsavedSubmissions,
+  selectOptionalUnsavedSubmissionMetadata,
   selectUnsavedSubmissionGeneration,
   upsertUnsavedSubmission,
 } from '../models/unsaved-submission.js';
@@ -88,6 +89,15 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
     );
   }
 
+  async function selectRecoveryInput() {
+    const draft = await selectOptionalUnsavedSubmissionMetadata({
+      instance_question_id: instanceQuestionId,
+      user_id: user.id,
+      variant_id: variantId,
+    });
+    return { variant_id: variantId, revision: draft!.revision };
+  }
+
   function captureInput(uuid: string, generation: number) {
     return {
       uuid,
@@ -107,14 +117,14 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
     });
   }
 
-  async function seedRecoverableDraft() {
+  async function seedRecoverableDraft(uuid = randomUUID(), answer = '17') {
     return upsertUnsavedSubmission({
       variant_id: variantId,
       instance_question_id: instanceQuestionId,
       user_id: user.id,
       credit: 25,
-      raw_submitted_answer: { c: '17' },
-      uuid: randomUUID(),
+      raw_submitted_answer: { c: answer },
+      uuid,
       generation: await selectGeneration(),
     });
   }
@@ -306,6 +316,7 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
       { features: { 'unsaved-submissions-collection': true, 'unsaved-submissions-ui': true } },
       async () => {
         await capture(uuid);
+        const recoveryInput = await selectRecoveryInput();
         await withUser(otherUser, async () => {
           await expect(
             createClient(otherUser.id).unsavedSubmissions.upsert.mutate({
@@ -316,10 +327,10 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
           ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
           expect((await discard(uuid, createDiscardCsrfToken(otherUser.id))).status).toBe(403);
           await expect(
-            createClient(otherUser.id).unsavedSubmissions.restore.mutate({ variant_id: variantId }),
+            createClient(otherUser.id).unsavedSubmissions.restore.mutate(recoveryInput),
           ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
           await expect(
-            createClient(otherUser.id).unsavedSubmissions.dismiss.mutate(),
+            createClient(otherUser.id).unsavedSubmissions.dismiss.mutate(recoveryInput),
           ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
         });
       },
@@ -357,17 +368,18 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
 
   test('gates recovery separately and restores through normal saving with current credit', async () => {
     await seedRecoverableDraft();
+    const recoveryInput = await selectRecoveryInput();
     await withConfig(
       { features: { 'unsaved-submissions-collection': true, 'unsaved-submissions-ui': false } },
       async () => {
         const page = await helperClient.fetchCheerio(instanceQuestionUrl);
         expect(page.$('#unsaved-submission-recovery')).toHaveLength(0);
         await expect(
-          createClient().unsavedSubmissions.restore.mutate({ variant_id: variantId }),
+          createClient().unsavedSubmissions.restore.mutate(recoveryInput),
         ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
-        await expect(createClient().unsavedSubmissions.dismiss.mutate()).rejects.toMatchObject({
-          data: { code: 'FORBIDDEN' },
-        });
+        await expect(
+          createClient().unsavedSubmissions.dismiss.mutate(recoveryInput),
+        ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
         expect(await selectDraft()).not.toBeNull();
       },
     );
@@ -377,7 +389,7 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
       async () => {
         const page = await helperClient.fetchCheerio(instanceQuestionUrl);
         expect(page.$('#unsaved-submission-recovery')).toHaveLength(1);
-        await createClient().unsavedSubmissions.restore.mutate({ variant_id: variantId });
+        await createClient().unsavedSubmissions.restore.mutate(recoveryInput);
       },
     );
 
@@ -400,6 +412,7 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
 
   test('retains the draft and course issue after a fatal restore parse so the student can retry', async () => {
     await seedRecoverableDraft();
+    const recoveryInput = await selectRecoveryInput();
     const draft = await selectDraft();
     const questionModule = questionServers.getModule('Freeform');
     const originalParse = questionModule.parse;
@@ -413,7 +426,7 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
       });
       try {
         await expect(
-          createClient().unsavedSubmissions.restore.mutate({ variant_id: variantId }),
+          createClient().unsavedSubmissions.restore.mutate(recoveryInput),
         ).rejects.toMatchObject({ data: { code: 'BAD_REQUEST' } });
       } finally {
         parse.mockRestore();
@@ -428,7 +441,7 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
       expect(
         (await helperClient.fetchCheerio(instanceQuestionUrl)).$('#unsaved-submission-recovery'),
       ).toHaveLength(1);
-      await createClient().unsavedSubmissions.restore.mutate({ variant_id: variantId });
+      await createClient().unsavedSubmissions.restore.mutate(recoveryInput);
       expect(await selectDraft()).toBeNull();
       expect(
         await queryRow(sql.select_latest_submission, { variant_id: variantId }, SubmissionSchema),
@@ -483,7 +496,10 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
             const page = await helperClient.fetchCheerio(groupQuestionUrl);
             expect(page.$('#unsaved-submission-recovery')).toHaveLength(0);
             await expect(
-              client.unsavedSubmissions.restore.mutate({ variant_id: groupVariantId }),
+              client.unsavedSubmissions.restore.mutate({
+                variant_id: groupVariantId,
+                revision: 'unavailable',
+              }),
             ).rejects.toMatchObject({ data: { code: 'NOT_FOUND' } });
             const input = {
               uuid: randomUUID(),
@@ -514,14 +530,18 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
 
   test('rejects mismatched recovery and supports dismissal and real saves with collection disabled', async () => {
     await seedRecoverableDraft();
+    const recoveryInput = await selectRecoveryInput();
     await withConfig(
       { features: { 'unsaved-submissions-collection': false, 'unsaved-submissions-ui': true } },
       async () => {
         await expect(
-          createClient().unsavedSubmissions.restore.mutate({ variant_id: '999999999' }),
+          createClient().unsavedSubmissions.restore.mutate({
+            ...recoveryInput,
+            variant_id: '999999999',
+          }),
         ).rejects.toMatchObject({ data: { code: 'NOT_FOUND' } });
         expect(await selectDraft()).not.toBeNull();
-        await createClient().unsavedSubmissions.dismiss.mutate();
+        await createClient().unsavedSubmissions.dismiss.mutate(recoveryInput);
         expect(await selectDraft()).toBeNull();
 
         await seedRecoverableDraft();
@@ -532,11 +552,49 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
     );
   });
 
+  test.each(['restore', 'dismiss'] as const)(
+    'rejects %s from an older recovery prompt without changing newer work',
+    async (action) => {
+      await withConfig({ features: { 'unsaved-submissions-ui': true } }, async () => {
+        const submission = await queryOptionalRow(
+          sql.select_latest_submission,
+          { variant_id: variantId },
+          SubmissionSchema,
+        );
+        const recoveryInput = await runInTransactionAsync(async () => {
+          const uuid = randomUUID();
+          await seedRecoverableDraft(uuid);
+          const input = await selectRecoveryInput();
+          await seedRecoverableDraft(uuid, '23');
+          return input;
+        });
+        const currentInput = await selectRecoveryInput();
+        expect(currentInput.revision).not.toBe(recoveryInput.revision);
+
+        await expect(
+          createClient().unsavedSubmissions[action].mutate(recoveryInput),
+        ).rejects.toMatchObject({ data: { code: 'CONFLICT' } });
+        expect((await selectDraft())!.raw_submitted_answer).toEqual({ c: '23' });
+        expect(
+          await queryOptionalRow(
+            sql.select_latest_submission,
+            { variant_id: variantId },
+            SubmissionSchema,
+          ),
+        ).toEqual(submission);
+
+        await createClient().unsavedSubmissions[action].mutate(currentInput);
+        expect(await selectDraft()).toBeNull();
+      });
+    },
+  );
+
   test('does not restore a draft cleared by an earlier queued save', async () => {
     await withConfig(
       { features: { 'unsaved-submissions-collection': true, 'unsaved-submissions-ui': true } },
       async () => {
         await seedRecoverableDraft();
+        const recoveryInput = await selectRecoveryInput();
         const page = await helperClient.fetchCheerio(instanceQuestionUrl);
         const csrfToken = page.$('form.question-form input[name="__csrf_token"]').attr('value')!;
         // Keep the session so fingerprint changes do not introduce an earlier assessment lock.
@@ -582,7 +640,7 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
             .toBe(1);
 
           restored = createClient()
-            .unsavedSubmissions.restore.mutate({ variant_id: variantId })
+            .unsavedSubmissions.restore.mutate(recoveryInput)
             .then(
               () => ({ restored: true }),
               (error: unknown) => ({ error }),
@@ -618,13 +676,14 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
 
         const uuid = randomUUID();
         await capture(uuid);
+        const recoveryInput = await selectRecoveryInput();
         await execute(sql.close_assessment_instance, { instance_question_id: instanceQuestionId });
         await expect(
-          createClient().unsavedSubmissions.restore.mutate({ variant_id: variantId }),
+          createClient().unsavedSubmissions.restore.mutate(recoveryInput),
         ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
-        await expect(createClient().unsavedSubmissions.dismiss.mutate()).rejects.toMatchObject({
-          data: { code: 'FORBIDDEN' },
-        });
+        await expect(
+          createClient().unsavedSubmissions.dismiss.mutate(recoveryInput),
+        ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
         expect((await discard(uuid, createDiscardCsrfToken())).status).toBe(204);
         expect(await selectDraft()).toMatchObject({ uuid });
       },
