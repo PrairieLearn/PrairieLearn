@@ -275,9 +275,9 @@ export async function postReviewDecision({
 }
 
 /**
- * Answers the agent service's request to auto-approve a review the agent just submitted. If the
- * conversation auto-approves, and its owner can still use the course agent in the course, the
- * review is approved as theirs, with the same checks and saving as when they click "Approve".
+ * Approves a review the agent just submitted in a conversation set to Always approve, which the
+ * agent service holds. If the owner can still use the course agent in the course, the review is
+ * approved as theirs, with the same checks and saving as when they click "Approve".
  */
 export async function autoApproveReview(
   agentConversationId: string,
@@ -285,7 +285,6 @@ export async function autoApproveReview(
 ): Promise<AutoApproveResponse> {
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentConversationId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
-  if (conversation.approval_mode !== 'always_approve') return { approved: false };
   const user = await selectUserById(conversation.user_id);
   const { authzData, course, institution } = await constructCourseOrInstanceContext({
     user,

@@ -20,10 +20,7 @@ import * as helperCourse from '../../../tests/helperCourse.js';
 import * as helperDb from '../../../tests/helperDb.js';
 import { getOrCreateUser } from '../../../tests/utils/auth.js';
 import { withConfig } from '../../../tests/utils/config.js';
-import {
-  insertCourseAgentConversation,
-  updateCourseAgentConversationApprovalMode,
-} from '../../models/course-agent-conversation.js';
+import { insertCourseAgentConversation } from '../../models/course-agent-conversation.js';
 import {
   insertCourseAgentReview,
   selectOptionalCourseAgentReview,
@@ -101,7 +98,6 @@ beforeAll(async () => {
     user_id: user.id,
     agent_conversation_id: crypto.randomUUID(),
     title: 'Update question',
-    approval_mode: 'approval_required',
   });
   const serverJob = await createServerJob({
     type: 'sync',
@@ -221,7 +217,7 @@ it.each(modes)('saves an approved $type snapshot and delivers its result', async
   });
 });
 
-it('approves a submitted review as the owner only on auto-approve, while they can use the agent', async () => {
+it('approves a submitted review as the owner, while they can use the agent', async () => {
   await insertCoursePermissionsByUserUid({
     course_id: '1',
     uid: user.uid,
@@ -239,12 +235,6 @@ it('approves a submitted review as the owner only on auto-approve, while they ca
       },
       () => autoApproveReview(conversation.agent_conversation_id, review.id),
     );
-  await expect(report()).resolves.toEqual({ approved: false });
-
-  conversation = await updateCourseAgentConversationApprovalMode({
-    conversation,
-    approval_mode: 'always_approve',
-  });
   await updateCoursePermissionsRole({
     course_id: '1',
     user_id: user.id,
