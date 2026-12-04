@@ -1,3 +1,4 @@
+import ast
 import json
 import re
 from itertools import chain, repeat
@@ -41,6 +42,24 @@ def test_point_to_error_keeps_caret_on_error_line(
     text: str, offset: int, expected: str
 ) -> None:
     assert psu.point_to_error(text, offset) == expected
+
+
+def test_check_ast_preserves_visitor_overrides_and_attributes() -> None:
+    values: list[Any] = []
+
+    class RecordingChecker(psu.CheckAST):
+        def visit_Constant(self, node: ast.Constant) -> psu.ASTSympyType | None:  # ruff:ignore[invalid-function-name]
+            values.append(node.value)
+            return super().visit_Constant(node)
+
+    variables: psu.SympyMapT = {}
+    functions: psu.SympyFunctionMapT = {}
+    checker = RecordingChecker((ast.Expression, ast.Constant), variables, functions)
+
+    assert checker.check_expression("1") is None
+    assert values == [1]
+    assert checker.variables is variables
+    assert checker.functions is functions
 
 
 def test_evaluate() -> None:
@@ -1618,13 +1637,17 @@ def test_get_items_list(items_string: str | None, expected_output: list[str]) ->
     assert psu.get_items_list(items_string) == expected_output
 
 
-def test_builtin_callable_functions_exclude_set_operators() -> None:
+def test_builtin_functions_distinguish_callables_and_operators() -> None:
     callable_functions = psu.get_builtin_callable_functions(allow_sets=True)
+    set_operators = {"U", "cup", "cap", "∪", "∩"}  # ruff:ignore[ambiguous-unicode-character-string]
 
     assert {"Interval", "FiniteSet", "Union", "Intersection", "Complement"} <= (
         callable_functions
     )
-    assert callable_functions.isdisjoint({"U", "cup", "cap", "∪", "∩"})  # ruff:ignore[ambiguous-unicode-character-string]
+    assert callable_functions.isdisjoint(set_operators)
+    assert (
+        psu.get_builtin_functions(allow_sets=True) == callable_functions | set_operators
+    )
 
 
 class TestValidateNamesForConflicts:

@@ -662,14 +662,12 @@ def evaluate_raw(
     elif variables or custom_functions:
         raise ValueError("Pass either locals_for_eval= or variables/custom_functions=")
 
-    text = MappedText.from_raw_text(raw_input)
-    normalized = source.normalize_symbolic_input(
-        text,
-        variables,
-        custom_functions,
-        formula_editor=False,
-        latex=None,
-        allow_trig_functions=allow_trig_functions,
+    # Stored expressions can contain Boolean operators that submission
+    # normalization would reinterpret as absolute-value bars.
+    normalized = source.validate_and_rewrite_source(
+        source.normalize_unicode_source(
+            MappedText.from_raw_text(raw_input), allow_sets=allow_sets
+        ),
         allow_complex=allow_complex,
         allow_sets=allow_sets,
     )

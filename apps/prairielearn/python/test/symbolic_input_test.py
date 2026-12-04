@@ -60,7 +60,7 @@ def _normalize_symbolic_input(
     allow_sets: bool = False,
 ) -> symbolic_source.MappedText:
     return symbolic_source.normalize_symbolic_input(
-        text,
+        symbolic_source.MappedText.from_raw_text(text),
         ["alpha", "x", "y", "j"],
         [],
         formula_editor=formula_editor,

@@ -6,8 +6,6 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from prairielearn.internal.sympy.source import MappedText
-
 from .types import ASTSympyType, SympyParseFailure
 
 SYMPY_PARSE_ERROR_WITHOUT_LOCATION = (
@@ -156,9 +154,8 @@ def find_symbol_offset(expr: str, symbol: str) -> int:
 
 
 def parse_failure_from_exception(
-    text: MappedText, exc: Exception, *, allow_complex: bool
+    raw_input: str, exc: Exception, *, allow_complex: bool
 ) -> SympyParseFailure:
-    raw_input = text.raw_text
     match exc:
         case HasFloatError():
             return SympyParseFailure(

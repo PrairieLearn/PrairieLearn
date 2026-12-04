@@ -256,7 +256,7 @@ def _validate_adjacent_numbers(source: MappedText) -> None:
         return
 
 
-def _validate_and_rewrite_source(
+def validate_and_rewrite_source(
     source: MappedText,
     *,
     allow_complex: bool,
@@ -386,6 +386,7 @@ def _build_formula_editor_tokens(
             get_builtin_functions(
                 allow_trig_functions=allow_trig_functions,
                 allow_sets=allow_sets,
+                include_set_operators=True,
             ),
             custom_functions,
             variables,
@@ -597,6 +598,7 @@ def _format_formula_editor_source(
                 allow_trig_functions=allow_trig_functions,
                 allow_sets=allow_sets,
                 include_helpers=True,
+                include_set_operators=False,
             )
             | set(custom_functions)
         )
@@ -667,7 +669,7 @@ def normalize_symbolic_input(
             allow_sets=allow_sets,
         )
     text = _convert_absolute_values_source(text, allow_sets=allow_sets)
-    return _validate_and_rewrite_source(
+    return validate_and_rewrite_source(
         text,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
@@ -700,4 +702,6 @@ def try_normalize_symbolic_input(
     except SymbolicInputNormalizationError as exc:
         return SympyParseFailure(exc.message)
     except Exception as exc:
-        return parse_failure_from_exception(text, exc, allow_complex=allow_complex)
+        return parse_failure_from_exception(
+            text.raw_text, exc, allow_complex=allow_complex
+        )

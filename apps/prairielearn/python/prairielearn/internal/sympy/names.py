@@ -136,16 +136,18 @@ def get_builtin_functions(
     allow_trig_functions: bool = True,
     allow_sets: bool = False,
     include_helpers: bool = True,
+    include_set_operators: bool = True,
 ) -> set[str]:
-    """Return the set of built-in callable function names.
+    """Return built-in function names and optional set operator aliases.
 
     Parameters:
         allow_trig_functions: Whether to include trigonometric functions.
-        allow_sets: Whether to include set constructors.
+        allow_sets: Whether to include set constructors and operators.
         include_helpers: Whether to include internal parsing helpers.
+        include_set_operators: Whether to include set operator aliases when sets are allowed.
 
     Returns:
-        A set of built-in callable function names.
+        A set of built-in function and operator names.
     """
     names = set(const.functions)
     if include_helpers:
@@ -154,6 +156,8 @@ def get_builtin_functions(
         names.update(const.trig_functions)
     if allow_sets:
         names.update(const.set_functions)
+        if include_set_operators:
+            names.update(const.set_operators)
     return names
 
 
@@ -198,6 +202,7 @@ def validate_and_normalize_names(
     builtins = get_builtin_functions(
         allow_trig_functions=allow_trig_functions,
         allow_sets=allow_sets,
+        include_set_operators=True,
     ) | get_builtin_constants(
         allow_complex=allow_complex,
         allow_hidden=allow_hidden,

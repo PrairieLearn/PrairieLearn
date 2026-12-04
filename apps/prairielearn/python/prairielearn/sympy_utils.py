@@ -5,8 +5,7 @@ from prairielearn.sympy_utils import ...
 ```
 """
 
-import ast
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from types import CodeType
 from typing import Any, TypeGuard
 
@@ -33,9 +32,7 @@ from prairielearn.internal.sympy.errors import (
     HasInvalidVariableError,
     HasParseError,
     HasSetNotationError,
-    dataclass,
 )
-from prairielearn.internal.sympy.parser import MappedText
 from prairielearn.internal.sympy.types import (
     AssumptionsDictT,
     ASTSympyType,
@@ -157,58 +154,9 @@ class _SympyJsonStrPrinter(StrPrinter):
         return f"{left}{start}, {end}{right}"
 
 
-# A compatibility proxy to allow more freedom with the checker
-@dataclass(frozen=True, slots=True, init=False)
-class CheckAST:
-    __inner__: _plsympy.parser.SympyASTChecker
-
-    def __init__(
-        self,
-        whitelist: ASTWhiteListT,
-        variables: SympyMapT,
-        functions: SympyFunctionMapT,
-        *,
-        allow_sets: bool = False,
-        resolved_names: Mapping[str, Any] | None = None,
-    ) -> None:
-        checker = _plsympy.parser.SympyASTChecker(
-            whitelist,
-            variables=variables,
-            functions=functions,
-            allow_sets=allow_sets,
-            resolved_names=resolved_names,
-        )
-        object.__setattr__(self, "__inner__", checker)
-
-    def visit(self, node: ast.AST) -> ASTSympyType | None:
-        return self.__inner__.visit(node)
-
-    def is_name_of_function(self, node: ast.AST) -> bool:
-        return self.__inner__.is_name_of_function(node)
-
-    def get_parent_with_location(self, node: ast.AST) -> Any:
-        return self.__inner__.get_parent_with_location(node)
-
+class CheckAST(_plsympy.parser.SympyASTChecker):
     def check_expression(self, expr: str) -> None:
-        self.__inner__._check_expression(expr)
-
-    def visit_Expression(self, node: ast.Expression) -> ASTSympyType | None:  # ruff: ignore[invalid-function-name]
-        return self.visit(node)
-
-    def visit_Constant(self, node: ast.Constant) -> ASTSympyType | None:  # ruff: ignore[invalid-function-name]
-        return self.visit(node)
-
-    def visit_Name(self, node: ast.Name) -> ASTSympyType | None:  # ruff: ignore[invalid-function-name]
-        return self.visit(node)
-
-    def visit_Call(self, node: ast.Call) -> ASTSympyType | None:  # ruff: ignore[invalid-function-name]
-        return self.visit(node)
-
-    def visit_UnaryOp(self, node: ast.UnaryOp) -> ASTSympyType | None:  # ruff: ignore[invalid-function-name]
-        return self.visit(node)
-
-    def visit_BinOp(self, node: ast.BinOp) -> ASTSympyType | None:  # ruff: ignore[invalid-function-name]
-        return self.visit(node)
+        self._check_expression(expr)
 
 
 def ast_check_str(
@@ -533,7 +481,7 @@ def try_parse_string_as_sympy(
         )
     except Exception as exc:
         return _plsympy.errors.parse_failure_from_exception(
-            MappedText.from_raw_text(expr), exc, allow_complex=allow_complex
+            expr, exc, allow_complex=allow_complex
         )
     return SympyParseSuccess(parsed)
 
@@ -566,7 +514,7 @@ def try_parse_symbolic_submission(
     if submission is None:
         return SympyParseFailure("No submitted answer.")
 
-    submission_text = MappedText.from_raw_text(submission)
+    submission_text = _plsympy.source.MappedText.from_raw_text(submission)
 
     variable_list = list(variables or ())
     custom_function_list = list(custom_functions)
@@ -582,7 +530,7 @@ def try_parse_symbolic_submission(
         )
     except Exception as exc:
         return _plsympy.errors.parse_failure_from_exception(
-            submission_text, exc, allow_complex=allow_complex
+            submission, exc, allow_complex=allow_complex
         )
 
     normalized = _plsympy.source.try_normalize_symbolic_input(
@@ -625,11 +573,7 @@ def try_parse_symbolic_submission(
                 allow_extra_symbols=False,
             )
     except Exception as exc:
-        expression = (
-            MappedText.from_raw_text(blank_value)
-            if evaluate_blank_value
-            else normalized
-        )
+        expression = blank_value if evaluate_blank_value else normalized.raw_text
         return _plsympy.errors.parse_failure_from_exception(
             expression,
             exc,
@@ -739,6 +683,7 @@ def get_builtin_callable_functions(
         allow_trig_functions=allow_trig_functions,
         allow_sets=allow_sets,
         include_helpers=include_helpers,
+        include_set_operators=False,
     )
 
 
@@ -759,7 +704,7 @@ def get_builtin_functions(
     return _plsympy.names.get_builtin_functions(
         allow_trig_functions=allow_trig_functions,
         allow_sets=allow_sets,
-        include_helpers=True,
+        include_set_operators=True,
     )
 
 

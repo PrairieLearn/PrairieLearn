@@ -7,7 +7,7 @@ from pathlib import Path
 
 import prairielearn.sympy_utils as psu
 import pytest
-from prairielearn.internal.sympy import constants, errors, parser, types
+from prairielearn.internal.sympy import constants, errors, types
 
 _PYTHON_ROOT = Path(__file__).parent.parent
 _PACKAGE_ROOT = _PYTHON_ROOT / "prairielearn"
@@ -71,5 +71,4 @@ def test_public_sympy_types_are_canonical() -> None:
     assert psu.SymbolicSubmissionParseSuccess is types.SymbolicSubmissionParseSuccess
     assert psu.BaseSympyError is errors.BaseSympyError
     assert psu.HasInvalidSymbolError is errors.HasInvalidSymbolError
-    assert psu.CheckAST is parser.CheckAST
     assert psu._Constants is constants
