@@ -184,7 +184,7 @@ describe('content-only question save', () => {
             assert.equal(await getCourseCommitHash(fixture.courseOriginDir), previousRemote);
             return await loadFullCourse(...args);
           });
-        const partial = vi.spyOn(chunks, 'prepareQuestionContentChunks');
+        const partial = vi.spyOn(chunks, 'preparePartialCourseChunks');
         await (await save()).run();
         expect(load).toHaveBeenCalledOnce();
         expect(partial).not.toHaveBeenCalled();
@@ -1266,7 +1266,7 @@ describe('content-only question save', () => {
     config.chunksGenerator = true;
     const previousCommit = (await selectCourseById(courseId)).commit_hash;
     const upload = vi
-      .spyOn(chunks, 'prepareQuestionContentChunks')
+      .spyOn(chunks, 'preparePartialCourseChunks')
       .mockRejectedValueOnce(new Error('Upload failed'));
     const operation = await save();
     await expect(operation.run()).rejects.toThrow('Upload failed');
@@ -1311,7 +1311,7 @@ describe('content-only question save', () => {
     await execa('git', ['commit', '-m', 'Remote content edit'], { cwd: fixture.courseDevDir });
     await execa('git', ['push'], { cwd: fixture.courseDevDir });
     const load = vi.spyOn(courseDB, 'loadFullCourse');
-    const upload = vi.spyOn(chunks, 'prepareQuestionContentChunks');
+    const upload = vi.spyOn(chunks, 'preparePartialCourseChunks');
     const operation = await save();
     await operation.run();
     expect(load).toHaveBeenCalledOnce();

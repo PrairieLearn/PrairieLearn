@@ -219,7 +219,9 @@ export async function syncCourseFromDisk({
               newHash: endGitHash,
               editedPaths,
               questionAssessmentEdit,
-              pullAssessmentPaths: remote?.assessmentPaths,
+              pullNonQuestionPaths: remote
+                ? [...remote.assessmentPaths, ...remote.clientFilePaths]
+                : undefined,
               allowAssessmentRecovery: expectedRevision !== undefined,
             })
           : null;
@@ -300,13 +302,15 @@ export async function syncCourseFromDisk({
           );
         }
         const prepared =
-          config.chunksGenerator && (qids.length > 0 || deletion)
-            ? await chunks.prepareQuestionContentChunks({
+          config.chunksGenerator &&
+          (qids.length > 0 || deletion || remote?.assessmentClientFiles.length)
+            ? await chunks.preparePartialCourseChunks({
                 coursePath: course.path,
                 courseId: course.id,
                 qids,
                 commitHash: endGitHash,
                 deletedQids: deletion?.qids,
+                assessmentClientFiles: remote?.assessmentClientFiles,
                 replacedQids: questionChanges.map((change) =>
                   change.kind === 'rename' ? change.oldQid : change.qid,
                 ),

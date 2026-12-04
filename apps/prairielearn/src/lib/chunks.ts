@@ -934,14 +934,22 @@ interface UpdateChunksForCourseOptions {
   regenerateAll?: boolean;
 }
 
-/** Upload archives for known questions without loading course metadata. */
-export async function prepareQuestionContentChunks({
+export interface AssessmentClientFilesChange {
+  courseInstanceName: string;
+  assessmentName: string;
+  assessmentId: string;
+  remove: boolean;
+}
+
+/** Upload scoped archives without loading course metadata. */
+export async function preparePartialCourseChunks({
   coursePath,
   courseId,
   qids,
   commitHash,
   replacedQids = qids,
   deletedQids = [],
+  assessmentClientFiles = [],
 }: {
   coursePath: string;
   courseId: string;
@@ -949,21 +957,45 @@ export async function prepareQuestionContentChunks({
   commitHash: string;
   replacedQids?: string[];
   deletedQids?: string[];
+  assessmentClientFiles?: AssessmentClientFilesChange[];
 }): Promise<PreparedChunks> {
   const updatedChunks: ChunkMetadata[] = qids.map((qid) => ({
     type: 'question',
     questionName: qid,
   }));
-  const replacedChunkIds = await sqldb.queryScalars(
-    sql.select_current_question_chunk_ids,
-    { course_id: courseId, qids: [...replacedQids, ...deletedQids] },
-    IdSchema,
-  );
+  const deletedChunks: ChunkMetadata[] = deletedQids.map((qid) => ({
+    type: 'question',
+    questionName: qid,
+  }));
+  for (const { courseInstanceName, assessmentName, remove } of assessmentClientFiles) {
+    const chunks = remove ? deletedChunks : updatedChunks;
+    chunks.push({ type: 'clientFilesAssessment', courseInstanceName, assessmentName });
+  }
+  const previousQids = [...replacedQids, ...deletedQids];
+  const [questionChunkIds, assessmentChunkIds] = await Promise.all([
+    previousQids.length > 0
+      ? sqldb.queryScalars(
+          sql.select_current_question_chunk_ids,
+          { course_id: courseId, qids: previousQids },
+          IdSchema,
+        )
+      : [],
+    assessmentClientFiles.length > 0
+      ? sqldb.queryScalars(
+          sql.select_current_assessment_client_chunk_ids,
+          {
+            course_id: courseId,
+            assessment_ids: assessmentClientFiles.map(({ assessmentId }) => assessmentId),
+          },
+          IdSchema,
+        )
+      : [],
+  ]);
   return {
     changes: {
       updatedChunks,
-      deletedChunks: deletedQids.map((qid) => ({ type: 'question', questionName: qid })),
-      replacedChunkIds,
+      deletedChunks,
+      replacedChunkIds: [...questionChunkIds, ...assessmentChunkIds],
     },
     generatedChunks:
       updatedChunks.length === 0

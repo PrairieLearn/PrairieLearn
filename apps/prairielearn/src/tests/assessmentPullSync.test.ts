@@ -5,6 +5,7 @@ import { execa } from 'execa';
 import fs from 'fs-extra';
 import { afterAll, afterEach, assert, beforeAll, expect, it, vi } from 'vitest';
 
+import * as chunks from '../lib/chunks.js';
 import { config } from '../lib/config.js';
 import { pullAndUpdateCourse } from '../lib/course.js';
 import { features } from '../lib/features/index.js';
@@ -17,10 +18,13 @@ import * as courseDB from '../sync/course-db.js';
 import { type CourseRepoFixture, createCourseRepoFixture } from './helperCourse.js';
 import * as helperServer from './helperServer.js';
 import { assertSnapshotsMatch, captureDatabaseSnapshot, syncCourseData } from './sync/util.js';
+import { withConfig } from './utils/config.js';
 
 const qid = 'test/question';
 const assessmentPath = 'courseInstances/Fa18/assessments/HW1/infoAssessment.json';
 const secondAssessmentPath = 'courseInstances/Fa18/assessments/HW2/infoAssessment.json';
+const clientFile = 'clientFilesAssessment/example/infoAssessment.json';
+const clientFilePath = path.join(path.dirname(assessmentPath), clientFile);
 const questionPath = `questions/${qid}/info.json`;
 let fixture: CourseRepoFixture;
 
@@ -61,6 +65,7 @@ beforeAll(async () => {
         number: '2',
         zones: [],
       });
+      await fs.outputJson(path.join(origin, clientFilePath), { version: 'original' });
     },
   });
   config.fileEditorUseGit = true;
@@ -172,9 +177,15 @@ it('pulls a question deletion together with the expected assessment rewrite', as
 
 it('leaves the checkpoint unchanged on failure and retries the same remote commit', async () => {
   const before = await courseModel.selectCourseById('1');
-  const { title } = await assessment();
+  const target = await assessment();
+  const { title } = target;
+  const beforeChunks = await chunks.selectChunksForCourse('1');
+  const oldChunk = beforeChunks.find(({ assessment_id }) => assessment_id === target.id);
+  assert.isDefined(oldChunk);
   await updateJson(assessmentPath, { title: 'Retry title' });
-  await publish([assessmentPath]);
+  await updateJson(clientFilePath, { version: 'retry' });
+  await publish([assessmentPath, clientFilePath]);
+  const load = vi.spyOn(courseDB, 'loadFullCourse');
   const checkpoint = vi
     .spyOn(courseModel, 'publishCourseSyncState')
     .mockRejectedValueOnce(new Error('Pull checkpoint failed'));
@@ -183,9 +194,16 @@ it('leaves the checkpoint unchanged on failure and retries the same remote commi
 
   assert.equal((await assessment()).title, title);
   assert.equal((await courseModel.selectCourseById('1')).commit_hash, before.commit_hash);
+  assert.sameDeepMembers(await chunks.selectChunksForCourse('1'), beforeChunks);
   checkpoint.mockRestore();
   await pull();
+  expect(load).not.toHaveBeenCalled();
   assert.equal((await assessment()).title, 'Retry title');
+  const newChunk = (await chunks.selectChunksForCourse('1')).find(
+    ({ assessment_id }) => assessment_id === target.id,
+  );
+  assert.isDefined(newChunk);
+  assert.notEqual(newChunk.uuid, oldChunk.uuid);
   assert.equal(
     (await courseModel.selectCourseById('1')).commit_hash,
     await courseModel.getCourseCommitHash(fixture.courseOriginDir),
@@ -218,6 +236,45 @@ it('recovers an assessment when a missing question is added to the remote', asyn
     question_id: question.id,
   });
   assert.equal(link.max_points, 3);
+});
+
+it('publishes changed assessment client files and retires the chunk when the last file is removed', async () => {
+  const target = await assessment();
+  const before = await chunks.selectChunksForCourse('1');
+  const original = before.find(({ assessment_id }) => assessment_id === target.id);
+  assert.isDefined(original);
+  const unrelated = before.filter(({ assessment_id }) => assessment_id !== target.id);
+  const load = vi.spyOn(courseDB, 'loadFullCourse');
+  const url = `http://localhost:${config.serverPort}/pl/course_instance/1/instructor/assessment/${target.id}/${clientFile}`;
+  await withConfig(
+    { chunksConsumer: true, chunksConsumerDirectory: path.join(fixture.baseDir, 'runtime') },
+    async () => {
+      await updateJson(clientFilePath, { version: 'updated' });
+      await publish([clientFilePath]);
+      await pull();
+
+      const files = await fetch(url);
+      assert.equal(files.status, 200);
+      assert.deepEqual(await files.json(), { version: 'updated' });
+      const replaced = (await chunks.selectChunksForCourse('1')).find(
+        ({ assessment_id }) => assessment_id === target.id,
+      );
+      assert.isDefined(replaced);
+      assert.notEqual(replaced.uuid, original.uuid);
+
+      await fs.remove(path.join(fixture.courseDevDir, clientFilePath));
+      await publish([clientFilePath]);
+      await pull();
+
+      assert.equal((await fetch(url)).status, 404);
+      assert.sameDeepMembers(await chunks.selectChunksForCourse('1'), unrelated);
+    },
+  );
+  expect(load).not.toHaveBeenCalled();
+  assert.equal(
+    (await courseModel.selectCourseById('1')).commit_hash,
+    await courseModel.getCourseCommitHash(fixture.courseOriginDir),
+  );
 });
 
 it('reports a missing question through full sync when a remote deletion leaves its reference', async () => {
