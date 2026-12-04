@@ -502,15 +502,22 @@ export function TanstackTable<RowDataModel extends RowData>({
  * @param params.style - The style to apply to the card
  * @param params.singularLabel - The singular label for a single row in the table, e.g. "student"
  * @param params.pluralLabel - The plural label for multiple rows in the table, e.g. "students"
+ * @param params.headerTitle - Optional content to display in the header in place of the title.
  * @param params.headerButtons - The buttons to display in the header
+ * @param params.headerClassName - The classes for the card header.
  * @param params.columnManager - Optional configuration for the column manager. See {@link ColumnManager} for more details.
  * @param params.columnManager.buttons - The buttons to display next to the column manager (View button)
  * @param params.columnManager.topContent - Optional content to display at the top of the column manager (View) dropdown menu
  * @param params.globalFilter - Configuration for the global filter
+ * @param params.globalFilter.id - Optional ID for the search input
  * @param params.globalFilter.placeholder - Placeholder text for the search input
+ * @param params.globalFilter.debounceMs - Delay before applying the search (defaults to 150 ms). Use zero to apply immediately.
  * @param params.tableOptions - Specific options for the table. See {@link TanstackTableProps} for more details.
  * @param params.downloadButtonOptions - Specific options for the download button. See {@link TanstackTableDownloadButtonOptions} for more details.
  * @param params.statusContent - Optional content to replace the default "Showing X of Y" status text.
+ * @param params.toolbarContent - Optional content that replaces the default toolbar.
+ * @param params.activeColumnFilters - Labels by column ID for individually removable filters. Omit labels for inactive filters that retain a default value. Also shows the active search as a removable filter.
+ * @param params.onResetAllFilters - Optional callback to clear column filters when the user clears all shown filters.
  * @param params.onResetColumnFilters - Callback that if provided, adds a clear filters control.
  */
 export function TanstackTableCard<RowDataModel extends RowData>({
@@ -518,12 +525,17 @@ export function TanstackTableCard<RowDataModel extends RowData>({
   title,
   singularLabel,
   pluralLabel,
+  headerTitle,
   headerButtons,
+  headerClassName = 'bg-primary text-white',
   columnManager,
   globalFilter,
   tableOptions,
   downloadButtonOptions,
   statusContent,
+  toolbarContent,
+  activeColumnFilters,
+  onResetAllFilters,
   onResetColumnFilters,
   className,
   ...divProps
@@ -532,13 +544,17 @@ export function TanstackTableCard<RowDataModel extends RowData>({
   title: string;
   singularLabel: string;
   pluralLabel: string;
+  headerTitle?: ReactNode;
   headerButtons?: ReactNode;
+  headerClassName?: string;
   columnManager?: {
     buttons?: ReactNode;
     topContent?: ReactNode;
   };
   globalFilter: {
+    id?: string;
     placeholder: string;
+    debounceMs?: number;
   };
   tableOptions: Partial<Omit<TanstackTableProps<RowDataModel>, 'table'>>;
   downloadButtonOptions?: TanstackTableDownloadButtonOptions<RowDataModel> & {
@@ -546,27 +562,58 @@ export function TanstackTableCard<RowDataModel extends RowData>({
     singularLabel?: string;
   };
   statusContent?: ReactNode;
+  toolbarContent?: ReactNode;
+  activeColumnFilters?: Readonly<Record<string, string>>;
+  onResetAllFilters?: () => void;
   onResetColumnFilters?: () => void;
 } & Omit<ComponentProps<'div'>, 'class'>) {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const [inputValue, setInputValue] = useState(() => (table.state.globalFilter as string) ?? '');
+  const debounceMs = globalFilter.debounceMs ?? 150;
+  const appliedSearch = (table.state.globalFilter as string) ?? '';
+  const [searchDraft, setSearchDraft] = useState({ value: appliedSearch, appliedSearch });
+  const inputValue =
+    debounceMs > 0 && searchDraft.appliedSearch === appliedSearch
+      ? searchDraft.value
+      : appliedSearch;
 
-  // Debounce the filter update
-  const debouncedSetFilter = useDebouncedCallback((value: string) => {
-    table.setGlobalFilter(value);
-  }, 150);
+  if (searchDraft.appliedSearch !== appliedSearch) {
+    setSearchDraft({ value: appliedSearch, appliedSearch });
+  }
+
+  // An external search change takes precedence over a pending input update.
+  const debouncedSetFilter = useDebouncedCallback((value: string, previousSearch: string) => {
+    if (((table.state.globalFilter as string) ?? '') === previousSearch) {
+      table.setGlobalFilter(value);
+    }
+  }, debounceMs);
+
+  function clearSearch() {
+    setSearchDraft({ value: '', appliedSearch });
+    debouncedSetFilter.cancel();
+    table.setGlobalFilter('');
+  }
 
   // Keep Cmd/Ctrl+F consistent across table modes by focusing table search first.
   // When search is already focused, let the browser handle it so a second press opens native find.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
-        if (searchInputRef.current && searchInputRef.current !== document.activeElement) {
-          searchInputRef.current.focus();
-          event.preventDefault();
-        }
+      if (
+        event.defaultPrevented ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.key.toLowerCase() !== 'f'
+      ) {
+        return;
       }
+
+      const searchInput = searchInputRef.current;
+      if (!searchInput || searchInput === document.activeElement) return;
+      if (document.querySelector('dialog:modal, [aria-modal="true"]:not([aria-hidden="true"])')) {
+        return;
+      }
+
+      searchInput.focus();
+      if (searchInput === document.activeElement) event.preventDefault();
     }
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
@@ -574,12 +621,16 @@ export function TanstackTableCard<RowDataModel extends RowData>({
 
   const displayedCount = table.getRowModel().rows.length;
   const totalCount = table.getCoreRowModel().rows.length;
+  const shownColumnFilters = table.state.columnFilters.flatMap(({ id }) => {
+    const label = activeColumnFilters?.[id];
+    return label ? [{ id, label }] : [];
+  });
 
   return (
     <div className={clsx('card d-flex flex-column', className)} {...divProps}>
-      <div className="card-header bg-primary text-white">
+      <div className={clsx('card-header', headerClassName)}>
         <div className="d-flex align-items-center justify-content-between gap-2">
-          <div>{title}</div>
+          <div className="tanstack-table-card-title">{headerTitle ?? title}</div>
           <div className="d-flex gap-2">
             {headerButtons}
 
@@ -595,64 +646,111 @@ export function TanstackTableCard<RowDataModel extends RowData>({
         </div>
       </div>
       <div className="card-body d-flex flex-row flex-wrap flex-grow-0 align-items-center gap-2">
-        <div className="position-relative w-100" style={{ maxWidth: 'min(400px, 100%)' }}>
-          <input
-            ref={searchInputRef}
-            type="text"
-            className="form-control pl-ui-tanstack-table-search-input pl-ui-tanstack-table-focusable-shadow"
-            aria-label={globalFilter.placeholder}
-            placeholder={globalFilter.placeholder}
-            value={inputValue}
-            autoComplete="off"
-            onInput={(e) => {
-              const value = e.currentTarget.value;
-              setInputValue(value);
-              debouncedSetFilter(value);
-            }}
-          />
-          {inputValue && (
-            <OverlayTrigger overlay={<Tooltip>Clear search</Tooltip>}>
-              <button
-                type="button"
-                className="btn btn-floating-icon"
-                aria-label="Clear search"
-                onClick={() => {
-                  setInputValue('');
-                  debouncedSetFilter.cancel();
-                  table.setGlobalFilter('');
+        {toolbarContent ?? (
+          <>
+            <div className="position-relative w-100" style={{ maxWidth: 'min(400px, 100%)' }}>
+              <input
+                ref={searchInputRef}
+                id={globalFilter.id}
+                type="text"
+                className="form-control pl-ui-tanstack-table-search-input pl-ui-tanstack-table-focusable-shadow"
+                aria-label={globalFilter.placeholder}
+                placeholder={globalFilter.placeholder}
+                value={inputValue}
+                autoComplete="off"
+                onInput={(e) => {
+                  const value = e.currentTarget.value;
+                  if (debounceMs > 0) {
+                    setSearchDraft({ value, appliedSearch });
+                    debouncedSetFilter(value, appliedSearch);
+                  } else {
+                    debouncedSetFilter.cancel();
+                    table.setGlobalFilter(value);
+                  }
                 }}
+              />
+              {inputValue && (
+                <OverlayTrigger overlay={<Tooltip>Clear search</Tooltip>}>
+                  <button
+                    type="button"
+                    className="btn btn-floating-icon"
+                    aria-label="Clear search"
+                    onClick={clearSearch}
+                  >
+                    <i className="bi bi-x-circle-fill" aria-hidden="true" />
+                  </button>
+                </OverlayTrigger>
+              )}
+            </div>
+            <div className="d-flex flex-wrap flex-row align-items-center gap-2">
+              <ColumnManager table={table} topContent={columnManager?.topContent} />
+              {columnManager?.buttons}
+            </div>
+            {activeColumnFilters && (inputValue || shownColumnFilters.length > 0) && (
+              <div
+                role="group"
+                aria-label="Active filters"
+                className="d-flex flex-wrap align-items-center gap-2"
               >
-                <i className="bi bi-x-circle-fill" aria-hidden="true" />
-              </button>
-            </OverlayTrigger>
-          )}
-        </div>
-        <div className="d-flex flex-wrap flex-row align-items-center gap-2">
-          <ColumnManager table={table} topContent={columnManager?.topContent} />
-          {columnManager?.buttons}
-        </div>
-        <div className="ms-auto d-flex align-items-center gap-1 text-muted text-nowrap">
-          {onResetColumnFilters && (
-            <OverlayTrigger overlay={<Tooltip>Clear filters</Tooltip>}>
-              <button
-                type="button"
-                className="btn btn-link btn-sm text-muted p-0"
-                aria-label="Clear filters"
-                onClick={onResetColumnFilters}
-              >
-                <i className="bi bi-x-circle" aria-hidden="true" />
-              </button>
-            </OverlayTrigger>
-          )}
-          {statusContent ?? (
-            <>
-              Showing {displayedCount} of {totalCount}{' '}
-              {totalCount === 1 ? singularLabel : pluralLabel}
-            </>
-          )}
-        </div>
+                {inputValue && (
+                  <button
+                    type="button"
+                    className="badge rounded-pill border-0 bg-body-secondary text-body p-2"
+                    aria-label="Remove search filter"
+                    onClick={clearSearch}
+                  >
+                    Search: "{inputValue}" <i className="bi bi-x ms-1" aria-hidden="true" />
+                  </button>
+                )}
+                {shownColumnFilters.map(({ id, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="badge rounded-pill border-0 bg-body-secondary text-body p-2"
+                    aria-label={`Remove ${label} filter`}
+                    onClick={() => table.getColumn(id)?.setFilterValue(undefined)}
+                  >
+                    {label} <i className="bi bi-x" aria-hidden="true" />
+                  </button>
+                ))}
+                {onResetAllFilters && (
+                  <button
+                    type="button"
+                    className="btn btn-link p-0"
+                    onClick={() => {
+                      clearSearch();
+                      onResetAllFilters();
+                    }}
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="ms-auto d-flex align-items-center gap-1 text-muted text-nowrap">
+              {onResetColumnFilters && (
+                <OverlayTrigger overlay={<Tooltip>Clear filters</Tooltip>}>
+                  <button
+                    type="button"
+                    className="btn btn-link btn-sm text-muted p-0"
+                    aria-label="Clear filters"
+                    onClick={onResetColumnFilters}
+                  >
+                    <i className="bi bi-x-circle" aria-hidden="true" />
+                  </button>
+                </OverlayTrigger>
+              )}
+              {statusContent ?? (
+                <>
+                  Showing {displayedCount} of {totalCount}{' '}
+                  {totalCount === 1 ? singularLabel : pluralLabel}
+                </>
+              )}
+            </div>
+          </>
+        )}
       </div>
-      <div className="flex-grow-1">
+      <div className="tanstack-table-card-body flex-grow-1">
         <TanstackTable table={table} title={title} {...tableOptions} />
       </div>
     </div>
