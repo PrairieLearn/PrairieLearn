@@ -102,7 +102,7 @@ const AllowAccessMigrationArguments = z.strictObject({
     .string()
     .regex(/(^|\/)infoAssessment\.json$/, 'must be the path of an infoAssessment.json file')
     .describe('Path of the infoAssessment.json file, relative to the course directory.'),
-  fallback_release_date: z
+  fallbackReleaseDate: z
     .string()
     .describe(
       'Release date, as YYYY-MM-DDTHH:MM:SS in the course timezone, for rules that grant access without a start date. When moving an assessment to a new term, use the start of the new term.',

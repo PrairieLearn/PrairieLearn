@@ -33,7 +33,7 @@ export async function migrateAssessmentAllowAccess({
   if (!context.courseId) {
     return { success: false, text: 'PrairieLearn is unavailable. Reload the PrairieLearn page.' };
   }
-  const { path, fallback_release_date } = request;
+  const { path, fallbackReleaseDate } = request;
   const infoAssessment = await sandbox.readCourseFile(path);
   const response = await fetch(
     new URL(
@@ -43,7 +43,7 @@ export async function migrateAssessmentAllowAccess({
     {
       method: 'POST',
       headers: { ...authHeaders(context), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ infoAssessment, fallbackReleaseDate: fallback_release_date }),
+      body: JSON.stringify({ infoAssessment, fallbackReleaseDate }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     },
   );

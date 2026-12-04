@@ -11,10 +11,8 @@ import { formatJsonWithPrettier } from '../../../lib/prettier.js';
 import type { AssessmentAccessRuleJson } from '../../../schemas/infoAssessment.js';
 
 const RequestSchema = z.strictObject({
-  infoAssessment: z.string().describe('The contents of an infoAssessment.json file.'),
-  fallbackReleaseDate: DatetimeLocalStringSchema.describe(
-    'Release date for rules that grant access without a start date, in the course timezone.',
-  ),
+  infoAssessment: z.string(),
+  fallbackReleaseDate: DatetimeLocalStringSchema,
 });
 
 const AssessmentSchema = z.looseObject({ allowAccess: z.array(z.unknown()) });
@@ -40,14 +38,6 @@ export async function migrateAssessmentAllowAccess(request: unknown) {
   if (!assessment.success) {
     throw new HttpStatusError(400, 'The assessment has no allowAccess rules to migrate.');
   }
-  const data = assessment.data;
-  // The converter would replace the existing rules; an instructor should decide between them.
-  if ('accessControl' in data) {
-    throw new HttpStatusError(
-      400,
-      'The assessment has both allowAccess and accessControl, so it cannot be migrated automatically.',
-    );
-  }
 
   const migrated = migrateAssessmentJson(infoAssessment, fallbackReleaseDate);
   if (migrated) {
@@ -59,7 +49,7 @@ export async function migrateAssessmentAllowAccess(request: unknown) {
   }
   // The converter returns only the result; running it again on the rules gives its reasons.
   const { errors, notes } = migrateAllowAccess(
-    data.allowAccess as AssessmentAccessRuleJson[],
+    assessment.data.allowAccess as AssessmentAccessRuleJson[],
     fallbackReleaseDate,
   );
   return { infoAssessment: null, errors, notes };

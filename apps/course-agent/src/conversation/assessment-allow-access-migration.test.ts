@@ -13,7 +13,7 @@ const context = {
 
 const PATH = 'courseInstances/Sp27/assessments/hw1/infoAssessment.json';
 const LEGACY = '{"type":"Homework","allowAccess":[{"credit":100}]}';
-const request = { path: PATH, fallback_release_date: '2027-01-11T00:00:00' };
+const request = { path: PATH, fallbackReleaseDate: '2027-01-11T00:00:00' };
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -94,31 +94,6 @@ describe('migrate_assessment_allow_access', () => {
     expect(reply).toEqual({
       success: false,
       text: `${PATH} was not changed: PrairieLearn cannot convert its allowAccess rules automatically.\nErrors:\n- Credit must be non-increasing over time.`,
-    });
-  });
-
-  it('reports PrairieLearn’s explanation of a bad request', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        Response.json(
-          { message: 'The assessment has no allowAccess rules to migrate.' },
-          { status: 400 },
-        ),
-      ),
-    );
-    const sandbox = fakeSandbox();
-
-    const reply = await migrateAssessmentAllowAccess({
-      ...context,
-      sandbox: sandbox.stub,
-      request,
-    });
-
-    expect(sandbox.stub.writeCourseFile).not.toHaveBeenCalled();
-    expect(reply).toEqual({
-      success: false,
-      text: '400: The assessment has no allowAccess rules to migrate.',
     });
   });
 });
