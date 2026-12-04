@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { type ReactNode, Suspense, lazy, useState } from 'react';
 import { Alert, Button, Modal, Spinner } from 'react-bootstrap';
 
-import type { RequestChangesResult } from '@prairielearn/course-agent-types';
+import type { CourseActionResult, RequestChangesResult } from '@prairielearn/course-agent-types';
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert } from '@prairielearn/trpc/react';
 
@@ -32,11 +32,14 @@ function ReviewDiffLoadError() {
 export function RequestChangesCard({
   conversationId,
   reviewId,
+  action: actionName,
   autoApproving,
   onAlwaysApprove,
 }: {
   conversationId: string;
   reviewId: string;
+  /** For an action request, the action's name, known before the request loads. */
+  action?: string;
   /** PrairieLearn is deciding this review under auto-approve. */
   autoApproving: boolean;
   /** The instructor approved this review and turned on auto-approve for the conversation. */
@@ -67,7 +70,8 @@ export function RequestChangesCard({
   const failure =
     getAppError<CourseAgentError['GetReview']>(review.error) ??
     getAppError<CourseAgentError['PostReviewDecision']>(decision.error);
-  const pending = data?.status === 'pending' ? data : null;
+  const pending = data?.status === 'pending' && data.kind === 'changes' ? data : null;
+  const action = data && 'kind' in data && data.kind === 'action' ? data : null;
   const decide = (value: 'approved' | 'denied') =>
     decision.mutate({ conversationId, reviewId, decision: value });
   const approveAlways = () =>
@@ -77,13 +81,59 @@ export function RequestChangesCard({
     );
   const actionsDisabled = !pending || decision.isPending;
   const canApprove = !!pending?.diff.files;
-  const decided = data?.status === 'decided' ? data : null;
+  const decided = data?.status === 'decided' && data.kind === 'changes' ? data : null;
   const approving = decision.isPending && decision.variables.decision === 'approved';
   // Approved changes are being saved, which shows in place of the choices.
   const saving = (!!decided && !decided.result) || approving;
   // A result that arrives while the card is open eases in; one loaded with history is just shown.
   const [sawUndecided, setSawUndecided] = useState(false);
-  if ((pending || saving) && !sawUndecided) setSawUndecided(true);
+  if ((pending || saving || action?.status === 'pending') && !sawUndecided) setSawUndecided(true);
+  const autoApproveModal = (
+    <AutoApproveModal
+      show={confirmingAlways}
+      onHide={() => setConfirmingAlways(false)}
+      onConfirm={() => {
+        setConfirmingAlways(false);
+        approveAlways();
+      }}
+    />
+  );
+  const failureAlert = failure && (
+    <AppErrorAlert
+      className="mb-0 w-100"
+      error={failure}
+      render={{ UNKNOWN: ({ message }) => message }}
+    />
+  );
+  const name = action?.action ?? actionName;
+  if (name !== undefined) {
+    return (
+      <div className="card bg-body-tertiary">
+        <ActionReview
+          name={name}
+          description={action?.description ?? null}
+          input={action?.input ?? null}
+          decided={action?.status === 'decided' ? action : null}
+          running={approving}
+          entering={sawUndecided}
+          disabled={action?.status !== 'pending' || decision.isPending}
+          onDecision={decide}
+          onApproveAlways={() => setConfirmingAlways(true)}
+        >
+          {data?.status === 'unavailable' && (
+            <p className="mb-0">This request is no longer available.</p>
+          )}
+          {review.isError && (
+            <Button size="sm" variant="outline-secondary" onClick={() => void review.refetch()}>
+              Reload request
+            </Button>
+          )}
+          {failureAlert}
+        </ActionReview>
+        {autoApproveModal}
+      </div>
+    );
+  }
   // Once decided, the review no longer has a diff or choices, so the card shows only its progress.
   const showActions = (!data || !!pending) && !autoApproving && !saving;
   const notices = (
@@ -102,13 +152,7 @@ export function RequestChangesCard({
           {pending.diff.error}
         </Alert>
       )}
-      {failure && (
-        <AppErrorAlert
-          className="mb-0 w-100"
-          error={failure}
-          render={{ UNKNOWN: ({ message }) => message }}
-        />
-      )}
+      {failureAlert}
     </>
   );
   const hasNotices = review.isError || !!pending?.diff.error || !!failure;
@@ -166,14 +210,172 @@ export function RequestChangesCard({
           setConfirmingAlways(true);
         }}
       />
-      <AutoApproveModal
-        show={confirmingAlways}
-        onHide={() => setConfirmingAlways(false)}
-        onConfirm={() => {
-          setConfirmingAlways(false);
-          approveAlways();
-        }}
+      {autoApproveModal}
+    </div>
+  );
+}
+
+/** An action request: what the agent wants to run, then the instructor's choice or its outcome. */
+function ActionReview({
+  name,
+  description,
+  input,
+  decided,
+  running,
+  entering,
+  disabled,
+  children,
+  onDecision,
+  onApproveAlways,
+}: {
+  name: string;
+  description: string | null;
+  input: Record<string, unknown> | null;
+  decided: { autoApproved: boolean; result: CourseActionResult | null } | null;
+  /** The instructor approved it here, and it is running. */
+  running: boolean;
+  /** Whether the outcome arrived while the card was open, so it eases in. */
+  entering: boolean;
+  disabled: boolean;
+  /** Notices about the request. */
+  children: ReactNode;
+  onDecision: (decision: 'approved' | 'denied') => void;
+  onApproveAlways: () => void;
+}) {
+  const code = <code>{name}</code>;
+  // The exact input stays available after the decision, so an uncertain outcome can be checked.
+  const inputDetails = input && (
+    // Open while the instructor decides, since it is what they approve.
+    <details className="small w-100" open={!decided && !running}>
+      <summary>Input</summary>
+      <pre
+        className="bg-body border rounded p-2 mt-1 mb-0 overflow-auto"
+        // Wraps long values but keeps every space, since inputs differing only in spacing differ.
+        style={{ maxHeight: '12rem', whiteSpace: 'pre-wrap' }}
+      >
+        {JSON.stringify(input, null, 2)}
+      </pre>
+    </details>
+  );
+  if (decided || running) {
+    return (
+      <CardBody>
+        {decided?.autoApproved && (
+          <p className="small text-muted mb-0">
+            <i className="bi bi-shield-check me-1" aria-hidden="true" />
+            Approved automatically
+          </p>
+        )}
+        {decided?.result ? (
+          <ActionResultStatus name={code} result={decided.result} entering={entering} />
+        ) : (
+          <p className="course-agent-fade mb-0" role="status">
+            <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
+            Running {code}…
+          </p>
+        )}
+        {inputDetails}
+        {children}
+      </CardBody>
+    );
+  }
+  return (
+    <>
+      <CardBody>
+        <p className="small mb-0">
+          <i className="bi bi-lightning me-2 text-body-secondary" aria-hidden="true" />
+          The agent would like to run {code}
+        </p>
+        {description && <p className="small text-body-secondary mb-0">{description}</p>}
+        {inputDetails}
+        {children}
+      </CardBody>
+      <DecisionButtons
+        disabled={disabled}
+        canApprove
+        onDecision={onDecision}
+        onApproveAlways={onApproveAlways}
       />
+    </>
+  );
+}
+
+function ActionResultStatus({
+  name,
+  result,
+  entering,
+}: {
+  name: ReactNode;
+  result: CourseActionResult;
+  entering: boolean;
+}) {
+  const outcome = result.decision === 'approved' ? result.outcome : null;
+  return (
+    <div className={clsx(entering && 'course-agent-fade')} role="status">
+      <p className="d-flex align-items-baseline gap-2 mb-0">
+        {result.decision === 'denied' ? (
+          <i className="bi bi-x-circle text-body-secondary" aria-hidden="true" />
+        ) : outcome?.status === 'succeeded' ? (
+          <i className="bi bi-check-circle-fill text-success" aria-hidden="true" />
+        ) : outcome?.status === 'failed' ? (
+          <i className="bi bi-x-circle-fill text-danger" aria-hidden="true" />
+        ) : (
+          <i className="bi bi-question-circle-fill text-warning" aria-hidden="true" />
+        )}
+        <span className="text-break">
+          {result.decision === 'denied' ? (
+            <>Denied {name}.</>
+          ) : outcome?.status === 'succeeded' ? (
+            outcome.summary
+          ) : outcome?.status === 'failed' ? (
+            <>{name} failed, so nothing was changed.</>
+          ) : (
+            <>PrairieLearn did not confirm whether {name} ran, so it may or may not have.</>
+          )}
+        </span>
+      </p>
+      {outcome?.status === 'failed' && (
+        <details className="mt-2">
+          <summary>Error</summary>
+          <pre className="small text-wrap mt-2 mb-0">{outcome.message}</pre>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function DecisionButtons({
+  disabled,
+  canApprove,
+  onDecision,
+  onApproveAlways,
+}: {
+  disabled: boolean;
+  canApprove: boolean;
+  onDecision: (decision: 'approved' | 'denied') => void;
+  onApproveAlways: () => void;
+}) {
+  return (
+    <div className="d-flex flex-wrap justify-content-end gap-2 px-2 pb-2">
+      <Button
+        variant="outline-danger"
+        size="sm"
+        disabled={disabled}
+        onClick={() => onDecision('denied')}
+      >
+        Deny
+      </Button>
+      <Button
+        variant="outline-primary"
+        size="sm"
+        disabled={disabled || !canApprove}
+        onClick={onApproveAlways}
+      >
+        Always approve
+      </Button>
+      <Button size="sm" disabled={disabled || !canApprove} onClick={() => onDecision('approved')}>
+        Approve
+      </Button>
     </div>
   );
 }
@@ -235,27 +437,12 @@ function ReviewActions({
         </Button>
       </div>
       {children}
-      <div className="d-flex flex-wrap justify-content-end gap-2 px-2 pb-2">
-        <Button
-          variant="outline-danger"
-          size="sm"
-          disabled={disabled}
-          onClick={() => onDecision('denied')}
-        >
-          Deny
-        </Button>
-        <Button
-          variant="outline-primary"
-          size="sm"
-          disabled={disabled || !canApprove}
-          onClick={onApproveAlways}
-        >
-          Always approve
-        </Button>
-        <Button size="sm" disabled={disabled || !canApprove} onClick={() => onDecision('approved')}>
-          Approve
-        </Button>
-      </div>
+      <DecisionButtons
+        disabled={disabled}
+        canApprove={canApprove}
+        onDecision={onDecision}
+        onApproveAlways={onApproveAlways}
+      />
     </>
   );
 }

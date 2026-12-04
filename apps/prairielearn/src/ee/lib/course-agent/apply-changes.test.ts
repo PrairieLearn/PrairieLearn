@@ -211,6 +211,7 @@ it.each(modes)('saves an approved $type snapshot and delivers its result', async
     );
     expect(await getReview(course, conversation, review.id)).toEqual({
       status: 'decided',
+      kind: 'changes',
       autoApproved: false,
       result,
     });
@@ -271,6 +272,7 @@ it('denies an unreadable review without starting a save job', async () => {
   await withConfig({ fileEditorUseGit: true }, async () => {
     expect(await getReview(course, conversation, review.id)).toEqual({
       status: 'pending',
+      kind: 'changes',
       diff: { files: null, error: 'Missing review base' },
     });
   });
@@ -302,6 +304,7 @@ it('delivers a denial sent by message before the message is sent', async () => {
   );
   expect(await getReview(course, conversation, review.id)).toEqual({
     status: 'decided',
+    kind: 'changes',
     autoApproved: false,
     result,
   });

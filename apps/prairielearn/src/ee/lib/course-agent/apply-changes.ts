@@ -15,6 +15,7 @@ import {
   RequestChangesResultSchema,
   type Review,
   type ReviewSnapshot,
+  type ServiceReview,
 } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import { logger } from '@prairielearn/logger';
@@ -46,7 +47,9 @@ import {
 } from '../../models/course-agent-review.js';
 
 import { courseAgentEnabled } from './access.js';
+import { COURSE_AGENT_ACTIONS } from './actions/index.js';
 import {
+  decideCourseAgentAction,
   deliverCourseAgentReviewResult,
   getCourseAgentReview,
   resumeCourseAgentConversation,
@@ -121,12 +124,29 @@ export async function getReview(
   if (decided) {
     return {
       status: 'decided' as const,
+      kind: 'changes' as const,
       autoApproved: decided.auto_approved,
       result: decided.result === null ? null : RequestChangesResultSchema.parse(decided.result),
     };
   }
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) return { status: 'unavailable' as const };
+  if ('kind' in review) {
+    const { kind, action, input, autoApproved, result } = review;
+    const request = {
+      kind,
+      action,
+      // What the instructor approves, in the action's own words, since its name is an ID.
+      description: Object.hasOwn(COURSE_AGENT_ACTIONS, action)
+        ? COURSE_AGENT_ACTIONS[action].description
+        : null,
+      input,
+    };
+    // An approved action shows as decided while it runs, with no result yet.
+    return review.running || result
+      ? { status: 'decided' as const, ...request, autoApproved, result }
+      : { status: 'pending' as const, ...request };
+  }
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {
     verifyReviewBinding(course, review.snapshot);
@@ -142,7 +162,7 @@ export async function getReview(
       error: error instanceof Error ? error.message : 'Could not load the reviewed changes.',
     };
   }
-  return { status: 'pending' as const, diff };
+  return { status: 'pending' as const, kind: 'changes' as const, diff };
 }
 
 /** Repeated decisions must agree with the first; the unique review row makes the first win. */
@@ -214,6 +234,13 @@ export async function postReviewDecision({
   }
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) throw new HttpStatusError(409, 'This review is no longer pending.');
+  if ('kind' in review) {
+    // The agent service keeps action requests and runs approved ones as the conversation's owner.
+    return await decideCourseAgentAction(conversation.agent_conversation_id, reviewId, {
+      decision,
+      ...(viaMessage ? { viaMessage: true as const } : {}),
+    });
+  }
   if (decision === 'denied') {
     const result = viaMessage ? { ...DENIED, viaMessage: true as const } : DENIED;
     const row = await insertCourseAgentReview({
@@ -485,7 +512,7 @@ async function deliverUndeliveredReviewResult(
     if (sequence.jobs[0].status === 'Running' || sequence.jobs[0].status === 'Stopping') {
       return true;
     }
-    let review: Review | null;
+    let review: ServiceReview | null;
     try {
       // The snapshot is retained until its result is delivered, so its mode is still available.
       review = await getCourseAgentReview(conversation.agent_conversation_id, row.agent_review_id);
@@ -494,7 +521,8 @@ async function deliverUndeliveredReviewResult(
       await reportStuckDelivery(row, error);
       return false;
     }
-    if (!review) return true;
+    // PrairieLearn records decisions only for file changes, so this is never an action request.
+    if (!review || 'kind' in review) return true;
     return await recordAndDeliverResult(
       conversation,
       row,

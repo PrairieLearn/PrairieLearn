@@ -15,12 +15,15 @@ import {
   type BlockedReason,
   type ConversationLifecycle,
   type ConversationState,
+  type CourseActionDecision,
+  type CourseActionResult,
+  type CourseActionReview,
   type PageCatalog,
   type RequestChangesResult,
   RequestChangesResultSchema,
-  type Review,
   type ReviewPart,
   type ReviewSnapshot,
+  type ServiceReview,
   SteerInputSchema,
   type Usage,
   UsageDecisionSchema,
@@ -35,7 +38,13 @@ import {
 } from '@prairielearn/course-agent-types';
 
 import { feedbackReporter, logEvent, reportError } from '../monitoring.js';
-import { type AgentFeedback, CodexAppServerClient, type TurnInput } from '../sandbox/codex.js';
+import {
+  type AgentFeedback,
+  CodexAppServerClient,
+  type CourseActionRequest,
+  type ToolReply,
+  type TurnInput,
+} from '../sandbox/codex.js';
 import type { CourseSource } from '../sandbox/sandbox.js';
 import { SandboxTurn } from '../sandbox/turn.js';
 
@@ -53,6 +62,7 @@ import {
   uploadPrefix,
 } from './attachments.js';
 import {
+  type ReviewOutcome,
   buildCatchUp,
   denialMarker,
   describeDenialMessage,
@@ -67,6 +77,7 @@ import {
   summarizeReview,
   turnMarker,
 } from './catch-up.js';
+import { checkCourseAction, listCourseActions, runCourseAction } from './course-actions.js';
 import { getCourseData, listCourseDatasets } from './course-data.js';
 import { buildInstructions, describePageLocation } from './instructions.js';
 import { resolveNavigation } from './navigation.js';
@@ -194,14 +205,12 @@ interface Deadline {
 }
 
 /**
- * A review the agent has not yet received the outcome of. PrairieLearn owns the decision and
- * outcome; this record holds the snapshot and the outcome until a turn delivers it.
+ * A review the agent has not yet received the outcome of. For file changes, PrairieLearn owns the
+ * decision and outcome, and this record holds the snapshot and the outcome until a turn delivers
+ * it. For an action, this object asks, runs it, and keeps the request in `courseActionKey`.
  */
-interface ReviewRecord {
+type ReviewRecord = ReviewDelivery & {
   id: string;
-  /** Contents are placeholders; per-file KV entries keep durable values small. */
-  snapshot: ReviewSnapshot;
-  result: RequestChangesResult | null;
   /**
    * Keeps the result from being delivered in a turn of its own; it goes to the agent with the
    * instructor's next message instead. Set when a turn ends by Stop or the usage limit while this
@@ -211,6 +220,27 @@ interface ReviewRecord {
    * then delivered in a turn of its own. Named for Resume, once the only way to clear it.
    */
   waitsForResume: boolean;
+};
+
+type ReviewDelivery =
+  // Records saved before actions have no kind.
+  | {
+      kind?: 'changes';
+      /** Contents are placeholders; per-file KV entries keep durable values small. */
+      snapshot: ReviewSnapshot;
+      result: RequestChangesResult | null;
+    }
+  | { kind: 'action'; action: string; result: CourseActionResult | null };
+
+/** An action the agent asked for, kept after the agent receives its result so its card can show it. */
+type StoredCourseAction = Omit<CourseActionReview, 'id' | 'kind'>;
+
+/** The result the agent is told about, with the action's name for an action. */
+function reviewOutcome(review: ReviewRecord): ReviewOutcome | null {
+  if (review.kind === 'action') {
+    return review.result && { action: review.action, result: review.result };
+  }
+  return review.result;
 }
 
 interface RecordData {
@@ -282,6 +312,12 @@ const FEEDBACK_PER_TURN = 3;
 const FEEDBACK_PER_CONVERSATION = 10;
 
 const reviewFileKey = (reviewId: string, index: number) => `review-file:${reviewId}:${index}`;
+const courseActionKey = (reviewId: string) => `course-action:${reviewId}`;
+
+const REVIEW_PENDING: ToolReply = {
+  success: false,
+  text: 'An earlier request has not finished. Its result arrives in a later message; ask again after that.',
+};
 
 /**
  * Owns a conversation's sandbox lifecycle: admit one turn, preserve edits, and recover failures.
@@ -330,6 +366,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private sandboxShutdown: Promise<void> | null = null;
   /** In memory because a restart ends the request, and the review then waits for the instructor. */
   private autoApprovingReviewId: string | null = null;
+  /** Actions this object is running now; one marked running but not here was interrupted. */
   private readonly uploadQuota = new UploadQuota(async () => {
     // The delimiter leaves out thumbnails, which are one level down and don't count.
     const { objects } = await this.env.CHECKPOINTS.list({
@@ -443,6 +480,21 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // creates the record; this hook does not provision a sandbox.
     if (!this._record) return;
     if (this.metering.pending || !isEmptyUsage(this.metering.unreported)) this.scheduleFlush(0);
+    const review = this._record.review;
+    // A run this object lost track of, because it restarted while waiting for PrairieLearn, may or
+    // may not have happened. The record is saved without scheduling delivery, which is scheduled
+    // below, after the SDK's own restart recovery.
+    const interrupted = review?.kind === 'action' && this.storedCourseAction(review.id);
+    if (review?.kind === 'action' && interrupted && interrupted.running) {
+      const result = { decision: 'approved', outcome: { status: 'unknown' } } as const;
+      this.ctx.storage.kv.put(courseActionKey(review.id), {
+        ...interrupted,
+        running: false,
+        result,
+      });
+      this._record = { ...this._record, review: { ...review, result } };
+      this.ctx.storage.kv.put('conversation', this._record);
+    }
     this.setState(this.publicState);
     // offline, blocked, and waiting_for_user are stable across wakes: none requires
     // reconstructing an in-flight operation. The remaining states need explicit recovery.
@@ -1021,12 +1073,16 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const status = this.record.lifecycle.status;
     // Read with `review`: a denial recorded during the await settles the review it admits by.
     const deniedReviewId = continuation ? null : (this.record.deniedByMessage ?? null);
+    const outcome = review && reviewOutcome(review);
     // The review result this turn gives the agent: in a continuation of its own, or, when it waits
     // for the instructor, before their message.
     const reviewResultDelivery =
-      review?.result && (continuation || review.waitsForResume)
-        ? { review, result: review.result, withMessage: !continuation }
+      review && outcome && (continuation || review.waitsForResume)
+        ? { review, result: outcome, withMessage: !continuation }
         : null;
+    const deniedAction = deniedReviewId
+      ? this.storedCourseAction(deniedReviewId)?.action
+      : undefined;
     // deliverWaitingResult() claims the conversation before the SDK calls back for a continuation.
     const admitted = continuation
       ? reviewResultDelivery && status === 'waiting_for_agent'
@@ -1086,7 +1142,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
             tag: messageTag(message!.id),
             text: formatRequest(
               deniedReviewId
-                ? describeDenialMessage(messageText)
+                ? describeDenialMessage(messageText, deniedAction)
                 : reviewResultDelivery
                   ? describeResultWithMessage(reviewResultDelivery.result, source.type, messageText)
                   : messageText,
@@ -1132,6 +1188,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
       (report) => this.reportFeedback(feedback, report),
+      {
+        listCourseActions: () => listCourseActions(this.prairieLearnContext()),
+        requestCourseAction: (request) => this.requestCourseAction(request),
+      },
     ));
     let nativeThreadId = this.record.nativeThreadId;
     const executionId = crypto.randomUUID();
@@ -1474,12 +1534,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * the result arrives in a later turn, so no native request waits on an instructor.
    */
   private async captureReview(source: CourseSource) {
-    if (this.record.review) {
-      return {
-        success: false,
-        text: 'Earlier changes are still waiting for the instructor. Their decision arrives in a later message; submit again after that.',
-      };
-    }
+    if (this.record.review) return REVIEW_PENDING;
     const turn = this.active;
     let snapshot: ReviewSnapshot;
     try {
@@ -1496,9 +1551,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       };
     }
     // Parallel calls can each pass the first check while capturing.
-    if (this.record.review) {
-      return { success: false, text: 'Another submission is already waiting for the instructor.' };
-    }
+    if (this.record.review) return REVIEW_PENDING;
     // A turn that stopped or failed during capture can no longer show the review, so it must not
     // record one.
     if (!turn || this.active !== turn || turn.stop || !this.native?.streaming) {
@@ -1538,7 +1591,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     };
   }
 
-  private reviewFiles(review: ReviewRecord) {
+  private reviewFiles(review: Extract<ReviewRecord, { snapshot: ReviewSnapshot }>) {
     return review.snapshot.additions.map((file, index) => ({
       path: file.path,
       contents: this.ctx.storage.kv.get<string>(reviewFileKey(review.id, index))!,
@@ -1556,25 +1609,32 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private settleReview(reviewId: string) {
     const review = this.record.review;
     if (review?.id !== reviewId) return;
-    review.snapshot.additions.forEach((_, index) =>
-      this.ctx.storage.kv.delete(reviewFileKey(review.id, index)),
-    );
+    if (review.kind !== 'action') {
+      review.snapshot.additions.forEach((_, index) =>
+        this.ctx.storage.kv.delete(reviewFileKey(review.id, index)),
+      );
+    }
     this.setRecord({ ...this.record, review: null });
   }
 
   /** Before the agent continues, make saved local files the next review's baseline. */
   private async advanceLocalBaseline(review: ReviewRecord) {
-    if (review.result?.publication.status !== 'saved_locally') return;
+    if (review.kind === 'action' || review.result?.publication.status !== 'saved_locally') return;
     await this.sandbox.advanceLocalBaseline([
       ...this.reviewFiles(review),
       ...review.snapshot.deletions.map((file) => ({ path: file.path, contents: null })),
     ]);
   }
 
-  /** The review remains available without restoring or waking a sandbox. */
-  getReview(reviewId: string): Review | null {
+  /**
+   * The review remains available without restoring or waking a sandbox. File changes are
+   * available until the agent receives their result, and an action request for good.
+   */
+  getReview(reviewId: string): ServiceReview | null {
+    const action = this.storedCourseAction(reviewId);
+    if (action) return { id: reviewId, kind: 'action', ...action };
     const review = this.record.review;
-    if (review?.id !== reviewId) return null;
+    if (review?.id !== reviewId || review.kind === 'action') return null;
     return { id: review.id, snapshot: { ...review.snapshot, additions: this.reviewFiles(review) } };
   }
 
@@ -1585,6 +1645,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   recordReviewResult(reviewId: string, result: RequestChangesResult): boolean {
     const review = this.record.review;
     if (review?.id !== reviewId) return true;
+    // PrairieLearn decides only file changes; this object decides actions.
+    if (review.kind === 'action') return false;
     if (review.result) {
       // Parsing orders keys by schema, so equal results serialize equally.
       return (
@@ -1602,6 +1664,141 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const waitsForResume = review.waitsForResume && result.autoApproved === true;
     this.setRecord({ ...this.record, review: { ...review, result, waitsForResume } });
     return true;
+  }
+
+  private storedCourseAction(reviewId: string) {
+    return this.ctx.storage.kv.get<StoredCourseAction>(courseActionKey(reviewId)) ?? null;
+  }
+
+  /**
+   * Saves an action's result, and gives it to the review slot for delivery if the action is
+   * waiting there. The slot keeps whether it waits for the instructor's next message: a decision
+   * clears that when it is made, and a Stop during the run sets it again.
+   */
+  private recordCourseActionResult(reviewId: string, result: CourseActionResult) {
+    const stored = this.storedCourseAction(reviewId);
+    if (stored) {
+      this.ctx.storage.kv.put(courseActionKey(reviewId), { ...stored, running: false, result });
+    }
+    const review = this.record.review;
+    if (review?.id !== reviewId || review.kind !== 'action') return;
+    if (result.decision === 'denied' && result.viaMessage) {
+      // The browser sends the message next; its turn delivers the denial instead of a turn here.
+      this.settleReview(reviewId);
+      this.setRecord({ ...this.record, deniedByMessage: reviewId });
+    } else {
+      this.setRecord({ ...this.record, review: { ...review, result } });
+    }
+  }
+
+  /**
+   * Serves `request_course_action`. PrairieLearn checks the request first, so one it would refuse
+   * never reaches the instructor. The request then holds the review slot until the agent has its
+   * outcome. Under Always approve the action runs now and the reply says what happened; if the
+   * turn stops or the object restarts first, the slot delivers the outcome instead. Otherwise the
+   * instructor is asked, the call returns at once, and the outcome arrives in a later turn, so no
+   * native request waits on an instructor.
+   */
+  private async requestCourseAction({ action, input }: CourseActionRequest): Promise<ToolReply> {
+    if (this.record.review) return REVIEW_PENDING;
+    const turn = this.active;
+    const refusal = await checkCourseAction(this.prairieLearnContext(), action, input);
+    if (refusal) return { success: false, text: refusal };
+    // Nothing below awaits until the slot is taken. Parallel calls can take it during the check.
+    if (this.record.review) return REVIEW_PENDING;
+    // A turn that stopped or failed during the check can no longer show the card.
+    if (!turn || this.active !== turn || turn.stop || !this.native?.streaming) {
+      return { success: false, text: 'The turn ended before the action was requested.' };
+    }
+    const id = crypto.randomUUID();
+    const autoApproved = this.approvalMode === 'always_approve';
+    this.ctx.storage.kv.put(courseActionKey(id), {
+      action,
+      input,
+      autoApproved,
+      running: autoApproved,
+      result: null,
+    } satisfies StoredCourseAction);
+    this.setRecord({
+      ...this.record,
+      review: { id, kind: 'action', action, result: null, waitsForResume: false },
+    });
+    // Emitted with no await since the checks above, so the stream is still open to record it.
+    // History can still lose it, as when the object restarts first; the browser then shows the
+    // card from the slot.
+    this.native.emit({
+      type: 'data-review',
+      id,
+      data: { reviewId: id, action } satisfies ReviewPart,
+    });
+    if (!autoApproved) {
+      return {
+        success: true,
+        text: 'Asked the instructor to approve the action. Their decision, and what happened if they approved it, arrive in a later message. End your turn now, and do not say the change happened.',
+      };
+    }
+    const outcome = await runCourseAction(this.prairieLearnContext(), action, input);
+    this.recordCourseActionResult(id, { decision: 'approved', outcome });
+    // The reply reaches the agent only in a turn still running; otherwise the slot delivers it.
+    if (this.active === turn && !turn.stop) this.settleReview(id);
+    switch (outcome.status) {
+      case 'succeeded':
+        return { success: true, text: outcome.summary };
+      case 'failed':
+        return {
+          success: false,
+          text: `The action failed and changed nothing: ${outcome.message}`,
+        };
+      case 'unknown':
+        return {
+          success: false,
+          text: 'PrairieLearn could not confirm whether the action ran. Check course data for whether it took effect before asking for it again.',
+        };
+    }
+  }
+
+  /**
+   * RPC: the instructor's decision on an action request, which PrairieLearn relays after checking
+   * that they own the conversation. An approved action runs before this returns. Returns null for
+   * a request this conversation does not have, and a conflict for one already decided otherwise.
+   */
+  async decideCourseAction(
+    reviewId: string,
+    { decision, viaMessage }: CourseActionDecision,
+  ): Promise<{ decision: CourseActionDecision['decision'] } | { conflict: string } | null> {
+    const stored = this.storedCourseAction(reviewId);
+    if (!stored) return null;
+    const result = stored.result ?? (stored.running ? { decision: 'approved' as const } : null);
+    if (result) {
+      if (result.decision !== decision) {
+        return { conflict: 'This action already has a different decision.' };
+      }
+      // The browser sends its message only after this succeeds, so say why it is held back.
+      if (viaMessage && !(stored.result?.decision === 'denied' && stored.result.viaMessage)) {
+        return {
+          conflict:
+            'This action was already denied, so your message was not sent. Send it again once the course agent continues.',
+        };
+      }
+      return { decision };
+    }
+    const review = this.record.review;
+    // An undecided action is always the slot's.
+    if (review?.id !== reviewId) return null;
+    // The instructor's own decision continues a turn they stopped. A Stop during the run below
+    // sets this again, so the outcome then waits for their next message.
+    this.setRecord({ ...this.record, review: { ...review, waitsForResume: false } });
+    if (decision === 'denied') {
+      this.recordCourseActionResult(reviewId, {
+        decision,
+        ...(viaMessage ? { viaMessage: true as const } : {}),
+      });
+      return { decision };
+    }
+    this.ctx.storage.kv.put(courseActionKey(reviewId), { ...stored, running: true });
+    const outcome = await runCourseAction(this.prairieLearnContext(), stored.action, stored.input);
+    this.recordCourseActionResult(reviewId, { decision, outcome });
+    return { decision };
   }
 
   /**

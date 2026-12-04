@@ -10,9 +10,10 @@ import { z } from 'zod';
 
 import {
   type ApprovalMode,
+  type CourseActionDecision,
   type PageCatalog,
   type RequestChangesResult,
-  ReviewSchema,
+  ServiceReviewSchema,
 } from '@prairielearn/course-agent-types';
 import * as error from '@prairielearn/error';
 
@@ -163,7 +164,10 @@ export async function setCourseAgentApprovalMode(
   }
 }
 
-/** The review and its snapshot, or null once the agent has received its result. */
+/**
+ * File changes and their snapshot, or null once the agent has received their result; or an action
+ * request, which the service keeps.
+ */
 export async function getCourseAgentReview(agentConversationId: string, reviewId: string) {
   const { url, headers } = buildCourseAgentServiceRequest(
     `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}`,
@@ -171,7 +175,34 @@ export async function getCourseAgentReview(agentConversationId: string, reviewId
   // The result sweep fetches reviews one at a time, so one stalled response must not hold it.
   const response = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
   if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the course agent review');
-  return ReviewSchema.nullable().parse(await response.json());
+  return ServiceReviewSchema.nullable().parse(await response.json());
+}
+
+/**
+ * Relays the instructor's decision on an action request; the caller must have checked that they
+ * own the conversation. The service runs an approved action before it answers.
+ */
+export async function decideCourseAgentAction(
+  agentConversationId: string,
+  reviewId: string,
+  decision: CourseActionDecision,
+) {
+  const { url, headers } = buildCourseAgentServiceRequest(
+    `conversations/${encodeURIComponent(agentConversationId)}/actions/${encodeURIComponent(reviewId)}/decision`,
+  );
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(decision),
+    // The service waits up to a minute for PrairieLearn to run the action.
+    signal: AbortSignal.timeout(90_000),
+  });
+  if (response.status === 404) {
+    throw new error.HttpStatusError(409, 'This request is no longer pending.');
+  }
+  if (response.status === 409) throw new error.HttpStatusError(409, await response.text());
+  if (!response.ok) throw new error.HttpStatusError(502, 'Could not record the decision.');
+  return z.strictObject({ decision: z.enum(['approved', 'denied']) }).parse(await response.json());
 }
 
 /** Repeats are harmless: the service keys results by review ID. */

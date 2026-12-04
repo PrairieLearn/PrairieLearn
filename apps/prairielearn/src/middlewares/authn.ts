@@ -38,10 +38,12 @@ export default asyncHandler(async (req, res, next) => {
     return;
   }
 
-  // The course agent service reads course data with its own credentials, so these requests have
-  // no session. The path matches where server.ts mounts the course data router, ignoring case as
-  // Express does, so a session can't reach the router through a variant this skips.
-  const courseAgentData = /^\/pl\/course\/(\d+)\/course_agent\/data(?:\/|$)/i.exec(req.path);
+  // The course agent service reads course data and runs actions with its own credentials, so
+  // these requests have no session. The path matches where server.ts mounts those routers,
+  // ignoring case as Express does, so a session can't reach them through a variant this skips.
+  const courseAgentData = /^\/pl\/course\/(\d+)\/course_agent\/(?:data|actions)(?:\/|$)/i.exec(
+    req.path,
+  );
   if (courseAgentData && isEnterprise()) {
     const { authenticateCourseAgentDataRequest } = await import('../ee/lib/course-agent/authn.js');
     const agent = await authenticateCourseAgentDataRequest({

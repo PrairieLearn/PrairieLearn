@@ -8,16 +8,10 @@ const ACCESS_EXAMPLES = [
     description: 'Write a question, change a due date, or close an issue.',
   },
   {
-    label: 'Read student data',
-    icon: 'bi-table',
-    description:
-      'Scores and submitted answers, in course instances where you can view student data. Names and emails are left out.',
-  },
-  {
     label: 'Change student data',
     icon: 'bi-lightning',
     description:
-      'Add a student or change a score, in course instances where you can edit student data.',
+      'Add students to a student label, in course instances where you can edit student data.',
   },
 ];
 
@@ -38,7 +32,7 @@ export function AutoApproveModal({
       </Modal.Header>
       <Modal.Body>
         <p className="mb-2">
-          The agent will be able to read and edit anything you can, without asking for approval. For
+          The agent will be able to change anything it can, as you, without asking for approval. For
           example:
         </p>
         <ul className="list-unstyled mb-0">

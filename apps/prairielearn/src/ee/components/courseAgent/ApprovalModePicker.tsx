@@ -45,7 +45,7 @@ export function ApprovalModePicker({
         </Dropdown.Toggle>
         <Dropdown.Menu style={{ width: '16rem' }}>
           <Dropdown.Header className="text-wrap">
-            Before editing files, reading student data, or taking actions
+            Before editing files or taking actions
           </Dropdown.Header>
           {EnumCourseAgentApprovalModeSchema.options.map((option) => {
             const { label, icon } = APPROVAL_MODES[option];
