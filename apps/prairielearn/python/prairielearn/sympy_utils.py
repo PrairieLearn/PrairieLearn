@@ -621,8 +621,18 @@ def try_parse_set_submission(
             allow_sets=True,
             simplify_expression=simplify_expression,
         )
+    except _plsympy.set_expression.SetSyntaxError as exc:
+        return SetParseFailure(
+            "Your answer has a syntax error near "
+            f"<code>{point_to_error(submission, exc.offset)}</code>."
+        )
     except _plsympy.set_expression.SetExpressionError as exc:
         return SetParseFailure(exc.message)
+    except BaseSympyError as exc:
+        failure = _plsympy.errors.parse_failure_from_exception(
+            submission, exc, allow_complex=allow_complex
+        )
+        return SetParseFailure(failure.error)
     except (TypeError, ValueError):
         return SetParseFailure("Your answer contains an invalid set expression.")
     return SetParseSuccess(value, result_json)

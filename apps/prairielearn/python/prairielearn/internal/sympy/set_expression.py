@@ -13,7 +13,6 @@ from lark import Lark, Token, Transformer
 from lark.exceptions import UnexpectedInput, UnexpectedToken
 
 from . import names, parser
-from .errors import parse_failure_from_exception, point_to_error
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -354,12 +353,14 @@ def _parse(source: MappedText) -> _SetExpression:
             raw_position = len(source.raw_text)
         else:
             raw_position = source.chars[position].raw_offset
-        raise SetExpressionError(
-            "Your answer has a syntax error near "
-            f"<code>{point_to_error(source.raw_text, raw_position)}</code>."
-        ) from None
+        raise SetSyntaxError(raw_position) from None
     finally:
         _ACTIVE_SOURCE.reset(source_token)
+
+
+@dataclass(frozen=True, slots=True)
+class SetSyntaxError(Exception):
+    offset: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -383,29 +384,23 @@ class _Evaluator:
         source = self.source.with_chars(
             self.source.chars[expression.source_start : expression.source_end]
         )
-        try:
-            locals_for_eval = names.build_locals_for_eval(
-                self.variables,
-                allow_hidden=True,
-                allow_complex=self.allow_complex,
-                allow_sets=False,
-                allow_trig_functions=self.allow_trig_functions,
-                custom_functions=self.custom_functions,
-                assumptions=self.assumptions,
-            )
-            value, _ = parser.evaluate_normalized(
-                source,
-                locals_for_eval,
-                allow_complex=self.allow_complex,
-                allow_sets=False,
-                simplify_expression=self.simplify_expression,
-                allow_extra_symbols=False,
-            )
-        except Exception as exc:
-            failure = parse_failure_from_exception(
-                source.raw_text, exc, allow_complex=self.allow_complex
-            )
-            raise SetExpressionError(failure.error) from exc
+        locals_for_eval = names.build_locals_for_eval(
+            self.variables,
+            allow_hidden=True,
+            allow_complex=self.allow_complex,
+            allow_sets=False,
+            allow_trig_functions=self.allow_trig_functions,
+            custom_functions=self.custom_functions,
+            assumptions=self.assumptions,
+        )
+        value, _ = parser.evaluate_normalized(
+            source,
+            locals_for_eval,
+            allow_complex=self.allow_complex,
+            allow_sets=False,
+            simplify_expression=self.simplify_expression,
+            allow_extra_symbols=False,
+        )
         return value
 
     def evaluate_item(self, expression: _SetItem) -> sympy.Basic:
