@@ -1,6 +1,6 @@
 """Internal types and diagnostics for SymPy expression evaluation."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Literal, TypedDict, cast
@@ -123,13 +123,6 @@ class ExpressionEvaluationError(Exception):
     source: sympy_source.MappedText
     span: sympy_source.SourceSpan | None = None
     cause: BaseException | None = None
-
-
-def format_comma_separated(
-    items: Iterable[object], last_conjunction: str = "or"
-) -> str:
-    comma_separated = ", ".join(map(str, items))
-    return f" {last_conjunction} ".join(comma_separated.rsplit(", ", maxsplit=1))
 
 
 def builtin_function_arities(name: str) -> tuple[int, ...] | None:

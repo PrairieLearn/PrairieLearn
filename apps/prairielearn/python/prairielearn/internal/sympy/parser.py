@@ -3,7 +3,7 @@
 import ast
 import json
 from collections import deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from types import MappingProxyType as FrozenDict
 from typing import Any, Final, Never, Protocol, cast, overload
 
@@ -21,9 +21,6 @@ from .types import (
     LocalsForEval,
     SympyFunctionMapT,
     SympyMapT,
-    SympyParseFailure,
-    SympyParseResult,
-    SympyParseSuccess,
 )
 
 # Safe evaluation of user input to convert from string to sympy expression.
@@ -77,17 +74,6 @@ _SET_OPERATION_FUNCTIONS: Final[FrozenDict[type[ast.operator], str]] = FrozenDic
     ast.BitAnd: "Intersection",
     ast.BitOr: "Union",
 })
-
-
-def _builtin_function_arities(name: str) -> tuple[int, ...] | None:
-    """Return the argument counts a built-in function accepts, or None if any count is allowed."""
-    if name in constants.builtin_function_arity_overrides:
-        return constants.builtin_function_arity_overrides[name]
-    function = constants.functions.get(name) or constants.trig_functions.get(name)
-    nargs = getattr(function, "nargs", None)
-    if isinstance(nargs, sympy.FiniteSet):
-        return tuple(sorted(int(cast(sympy.Integer, arity)) for arity in nargs))
-    return None
 
 
 class _ASTVisitor(Protocol):
@@ -269,7 +255,7 @@ class SympyASTChecker(ast.NodeVisitor):
                     self.__set_operations.add(node)
                 return self._set_type(node, inferred_type)
             case fn if fn in constants.functions or fn in constants.trig_functions:
-                arities = _builtin_function_arities(fn) or (len(args),)
+                arities = sympy_evaluation.builtin_function_arities(fn) or (len(args),)
                 self._enforce_signature(
                     fn, args, *(arity * [ASTSympyType.SCALAR] for arity in arities)
                 )
@@ -584,8 +570,7 @@ def evaluate_raw(
         interpret_absolute_values=False,
         formula_editor=False,
     )
-    return evaluate_normalized(
-        normalized,
+    context = build_evaluation_context(
         locals_for_eval,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
@@ -593,10 +578,66 @@ def evaluate_raw(
         allow_extra_symbols=allow_extra_symbols,
         resolved_name_overrides=resolved_name_overrides,
     )
+    expression = normalize_text(normalized, context)
+    return evaluate_normalized(expression, context)
+
+
+def normalize_text(
+    source: MappedText,
+    context: sympy_evaluation.EvaluationContext,
+    parser_start: sympy_expression.ParserStart = "symbolic_start",
+) -> sympy_expression.NormalizedExpression:
+    """Lower normalized text into the shared expression tree."""
+    try:
+        return sympy_expression.normalize_text(source, context, parser_start)
+    except sympy_evaluation.ExpressionEvaluationError as exc:
+        _raise_evaluation_error(exc)
+
+
+def normalize_mathjson(
+    raw_mathjson: str, source_text: str
+) -> sympy_expression.NormalizedExpression:
+    """Decode a MathJSON payload into the shared expression tree."""
+    try:
+        value = json.loads(raw_mathjson)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise errors.HasParseError(-1) from exc
+    if value is None:
+        raise errors.HasParseError(-1)
+
+    try:
+        return sympy_expression.normalize_mathjson(
+            cast(internal_mathjson.MathJsonExpression, value),
+            MappedText.from_raw_text(source_text),
+        )
+    except sympy_evaluation.ExpressionEvaluationError as exc:
+        _raise_evaluation_error(exc)
 
 
 def evaluate_normalized(
-    normalized: MappedText,
+    normalized: sympy_expression.NormalizedExpression,
+    context: sympy_evaluation.EvaluationContext,
+) -> tuple[sympy.Expr, str]:
+    """Evaluate normalized input and validate its value using the same policy."""
+    try:
+        result, structure = sympy_expression.evaluate(normalized, context)
+    except sympy_evaluation.ExpressionEvaluationError as exc:
+        _raise_evaluation_error(exc)
+
+    sympy_check(
+        cast(sympy.Basic, result),
+        context.locals_for_eval,
+        allow_complex=context.allow_complex,
+        allow_sets=context.allow_sets,
+        allow_extra_symbols=context.allow_extra_symbols,
+        check_evaluated_complex=(
+            not context.simplify_expression and not context.allow_complex
+        ),
+    )
+    return cast(sympy.Expr, result), structure
+
+
+def build_evaluation_context(
     locals_for_eval: LocalsForEval,
     *,
     allow_complex: bool = False,
@@ -604,51 +645,10 @@ def evaluate_normalized(
     simplify_expression: bool = True,
     allow_extra_symbols: bool = False,
     resolved_name_overrides: Mapping[str, Any] | None = None,
-    parser_start: sympy_expression.ParserStart = "symbolic_start",
     simplify_set_operations: bool | None = None,
     delimited_syntax: sympy_evaluation.DelimitedSyntax = "interval",
-) -> tuple[sympy.Expr, str]:
-    """Evaluate normalized mapped source with the shared expression grammar."""
-    source = normalized
-    context = _make_evaluation_context(
-        locals_for_eval,
-        allow_complex=allow_complex,
-        allow_sets=allow_sets,
-        simplify_expression=simplify_expression,
-        allow_extra_symbols=allow_extra_symbols,
-        resolved_name_overrides=resolved_name_overrides,
-        simplify_set_operations=simplify_set_operations,
-        delimited_syntax=delimited_syntax,
-    )
-    try:
-        result, structure = sympy_expression.parse_and_evaluate_with_structure(
-            source, context, parser_start
-        )
-    except sympy_evaluation.ExpressionEvaluationError as exc:
-        _raise_evaluation_error(exc)
-
-    _check_evaluated_result(
-        result,
-        locals_for_eval,
-        allow_complex=allow_complex,
-        allow_sets=allow_sets,
-        simplify_expression=simplify_expression,
-        allow_extra_symbols=allow_extra_symbols,
-    )
-    return cast(sympy.Expr, result), structure
-
-
-def _make_evaluation_context(
-    locals_for_eval: LocalsForEval,
-    *,
-    allow_complex: bool,
-    allow_sets: bool,
-    simplify_expression: bool,
-    allow_extra_symbols: bool,
-    resolved_name_overrides: Mapping[str, Any] | None,
-    simplify_set_operations: bool | None,
-    delimited_syntax: sympy_evaluation.DelimitedSyntax,
 ) -> sympy_evaluation.EvaluationContext:
+    """Build the evaluation policy shared by text and MathJSON input."""
     legacy_untyped_names = frozenset(resolved_name_overrides or ())
     legacy_untyped_functions = frozenset(
         name
@@ -667,65 +667,6 @@ def _make_evaluation_context(
         legacy_untyped_names=legacy_untyped_names,
         legacy_untyped_functions=legacy_untyped_functions,
     )
-
-
-def _check_evaluated_result(
-    result: sympy_evaluation.SympyValue,
-    locals_for_eval: LocalsForEval,
-    *,
-    allow_complex: bool,
-    allow_sets: bool,
-    simplify_expression: bool,
-    allow_extra_symbols: bool,
-) -> None:
-    sympy_check(
-        cast(sympy.Basic, result),
-        locals_for_eval,
-        allow_complex=allow_complex,
-        allow_sets=allow_sets,
-        allow_extra_symbols=allow_extra_symbols,
-        check_evaluated_complex=not simplify_expression and not allow_complex,
-    )
-
-
-def _evaluate_mathjson_source(
-    value: internal_mathjson.MathJsonExpression,
-    source: MappedText,
-    locals_for_eval: LocalsForEval,
-    *,
-    allow_complex: bool,
-    allow_sets: bool,
-    simplify_expression: bool,
-    allow_extra_symbols: bool,
-    resolved_name_overrides: Mapping[str, Any] | None = None,
-    simplify_set_operations: bool | None = None,
-    delimited_syntax: sympy_evaluation.DelimitedSyntax = "interval",
-) -> tuple[sympy.Expr, str]:
-    context = _make_evaluation_context(
-        locals_for_eval,
-        allow_complex=allow_complex,
-        allow_sets=allow_sets,
-        simplify_expression=simplify_expression,
-        allow_extra_symbols=allow_extra_symbols,
-        resolved_name_overrides=resolved_name_overrides,
-        simplify_set_operations=simplify_set_operations,
-        delimited_syntax=delimited_syntax,
-    )
-    try:
-        result, structure = sympy_expression.evaluate_mathjson_with_structure(
-            value, source, context
-        )
-    except sympy_evaluation.ExpressionEvaluationError as exc:
-        _raise_evaluation_error(exc)
-    _check_evaluated_result(
-        result,
-        locals_for_eval,
-        allow_complex=allow_complex,
-        allow_sets=allow_sets,
-        simplify_expression=simplify_expression,
-        allow_extra_symbols=allow_extra_symbols,
-    )
-    return cast(sympy.Expr, result), structure
 
 
 def _raise_evaluation_error(
@@ -753,7 +694,7 @@ def _raise_evaluation_error(
     elif isinstance(diagnostic, sympy_evaluation.SetNotationDiagnostic):
         public_error = errors.HasSetNotationError()
     elif isinstance(diagnostic, sympy_evaluation.SetExpressionDiagnostic):
-        public_error = errors._HasSetExpressionError(diagnostic.message)
+        public_error = errors.HasSetExpressionError(diagnostic.message)
     elif isinstance(diagnostic, sympy_evaluation.ArgumentTypeDiagnostic):
         public_error = errors.HasArgumentTypeError(
             diagnostic.function,
@@ -779,58 +720,3 @@ def _raise_evaluation_error(
     if error.cause is not None:
         raise public_error from error.cause
     raise public_error from None
-
-
-def try_parse_mathjson_as_sympy(
-    raw_mathjson: str,
-    source_text: str,
-    variables: Iterable[str] | None,
-    *,
-    allow_complex: bool = False,
-    allow_hidden: bool = False,
-    allow_sets: bool = False,
-    allow_trig_functions: bool = True,
-    custom_functions: Sequence[str] = (),
-    simplify_expression: bool = True,
-    assumptions: AssumptionsDictT | None = None,
-    additional_variables: Mapping[str, sympy.Basic | complex] | None = None,
-    simplify_set_operations: bool | None = None,
-    allow_set_functions: bool = True,
-    delimited_syntax: sympy_evaluation.DelimitedSyntax = "interval",
-) -> SympyParseResult:
-    """Validate and evaluate raw MathJSON without invoking the text parser."""
-    try:
-        value = json.loads(raw_mathjson)
-    except (json.JSONDecodeError, TypeError):
-        return SympyParseFailure(errors.SYMPY_PARSE_ERROR_WITHOUT_LOCATION)
-    if value is None:
-        return SympyParseFailure(errors.SYMPY_PARSE_ERROR_WITHOUT_LOCATION)
-
-    try:
-        locals_for_eval = names.build_locals_for_eval(
-            variables,
-            allow_hidden=allow_hidden,
-            allow_complex=allow_complex,
-            allow_sets=allow_sets,
-            allow_trig_functions=allow_trig_functions,
-            custom_functions=custom_functions,
-            assumptions=assumptions,
-            additional_variables=additional_variables,
-            allow_set_functions=allow_set_functions,
-        )
-        parsed, _ = _evaluate_mathjson_source(
-            cast(internal_mathjson.MathJsonExpression, value),
-            MappedText.from_raw_text(source_text),
-            locals_for_eval,
-            allow_complex=allow_complex,
-            allow_sets=allow_sets,
-            simplify_expression=simplify_expression,
-            allow_extra_symbols=False,
-            simplify_set_operations=simplify_set_operations,
-            delimited_syntax=delimited_syntax,
-        )
-    except Exception as exc:
-        return errors.parse_failure_from_exception(
-            source_text, exc, allow_complex=allow_complex
-        )
-    return SympyParseSuccess(parsed)

@@ -8,14 +8,6 @@ from typing import TYPE_CHECKING
 
 import sympy
 
-from .errors import (
-    BaseSympyError,
-    HasParseError,
-    _HasSetExpressionError,
-    parse_failure_from_exception,
-    point_to_error,
-)
-
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
@@ -104,19 +96,3 @@ def is_representable_set(
             for item in value.args
         )
     return False
-
-
-def format_parse_error(
-    submission: str, error: BaseSympyError, *, allow_complex: bool
-) -> str:
-    if isinstance(error, _HasSetExpressionError):
-        return error.message
-    if isinstance(error, HasParseError):
-        return (
-            "Your answer has a syntax error near "
-            f"<code>{point_to_error(submission, error.offset)}</code>."
-        )
-
-    return parse_failure_from_exception(
-        submission, error, allow_complex=allow_complex
-    ).error

@@ -17,6 +17,7 @@ from lark.exceptions import UnexpectedInput, UnexpectedToken
 from sympy.logic.boolalg import Boolean
 
 from . import constants as sympy_constants
+from . import errors as sympy_errors
 from . import evaluation as sympy_evaluation
 from . import mathjson
 from . import source as sympy_source
@@ -167,6 +168,14 @@ type _Expression = (
     | _Delimited
     | _Group
 )
+
+
+@dataclass(frozen=True, slots=True)
+class NormalizedExpression:
+    """Input lowered to the shared expression tree, before evaluation."""
+
+    source: sympy_source.MappedText
+    tree: _Expression
 
 
 def _combine(
@@ -1020,7 +1029,7 @@ class Evaluator:
             signature for signature in signatures if len(signature) == len(arguments)
         ]
         if not arity_matches:
-            expected = sympy_evaluation.format_comma_separated(
+            expected = sympy_errors.format_comma_separated(
                 sorted({len(signature) for signature in signatures})
             )
             self._raise(
@@ -1481,17 +1490,16 @@ class Evaluator:
         raise AssertionError(expression)
 
 
-def _parse_and_evaluate(
+def normalize_text(
     source: sympy_source.MappedText,
     context: sympy_evaluation.EvaluationContext,
     start: ParserStart = "symbolic_start",
-) -> tuple[sympy_evaluation.SympyValue, _Expression]:
+) -> NormalizedExpression:
+    """Parse normalized text and resolve implicit notation without evaluating it."""
     try:
         parsed = _parse(source, start)
         lowerer = _Lowerer(source, context)
         lowered = lowerer.lower(parsed)
-    except sympy_evaluation.ExpressionEvaluationError:
-        raise
     except RecursionError as exc:
         raise sympy_evaluation.ExpressionEvaluationError(
             sympy_evaluation.ParseDiagnostic(-1), source, cause=exc
@@ -1500,19 +1508,18 @@ def _parse_and_evaluate(
         raise sympy_evaluation.ExpressionEvaluationError(
             sympy_evaluation.EvaluationFailureDiagnostic(), source, cause=exc
         ) from None
-    return _evaluate_lowered(source, context, lowered), lowered
+    return NormalizedExpression(source, lowered)
 
 
-def _evaluate_lowered(
-    source: sympy_source.MappedText,
+def evaluate(
+    normalized: NormalizedExpression,
     context: sympy_evaluation.EvaluationContext,
-    lowered: _Expression,
-) -> sympy_evaluation.SympyValue:
+) -> tuple[sympy_evaluation.SympyValue, str]:
+    """Evaluate the shared expression tree produced by any input adapter."""
+    source, lowered = normalized.source, normalized.tree
     try:
         evaluator = Evaluator(source, context)
         result = cast(sympy_evaluation.SympyValue, evaluator.evaluate(lowered).value)
-    except sympy_evaluation.ExpressionEvaluationError:
-        raise
     except RecursionError as exc:
         raise sympy_evaluation.ExpressionEvaluationError(
             sympy_evaluation.ParseDiagnostic(-1), source, cause=exc
@@ -1539,42 +1546,18 @@ def _evaluate_lowered(
             source,
             invalid_span,
         )
-    return result
-
-
-def parse_and_evaluate(
-    source: sympy_source.MappedText,
-    context: sympy_evaluation.EvaluationContext,
-    start: ParserStart = "symbolic_start",
-) -> sympy_evaluation.SympyValue:
-    """Parse normalized source and evaluate it without generated Python."""
-    result, _lowered = _parse_and_evaluate(source, context, start)
-    return result
-
-
-def parse_and_evaluate_with_structure(
-    source: sympy_source.MappedText,
-    context: sympy_evaluation.EvaluationContext,
-    start: ParserStart = "symbolic_start",
-) -> tuple[sympy_evaluation.SympyValue, str]:
-    """Parse and evaluate normalized source, returning its lowered structure."""
-    result, lowered = _parse_and_evaluate(source, context, start)
     return result, lowered.to_structure()
 
 
-def evaluate_mathjson_with_structure(
+def normalize_mathjson(
     value: mathjson.MathJsonExpression,
     source: sympy_source.MappedText,
-    context: sympy_evaluation.EvaluationContext,
-) -> tuple[sympy_evaluation.SympyValue, str]:
-    """Decode MathJSON to lowered IR and evaluate it without invoking Lark."""
+) -> NormalizedExpression:
+    """Decode MathJSON to the shared expression tree without invoking Lark."""
     try:
         lowered = _decode_mathjson(value, source)
-    except sympy_evaluation.ExpressionEvaluationError:
-        raise
     except RecursionError as exc:
         raise sympy_evaluation.ExpressionEvaluationError(
             sympy_evaluation.ParseDiagnostic(-1), source, cause=exc
         ) from None
-    result = _evaluate_lowered(source, context, lowered)
-    return result, lowered.to_structure()
+    return NormalizedExpression(source, lowered)

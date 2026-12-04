@@ -50,7 +50,7 @@ class HasSetNotationError(BaseSympyError):
 
 
 @dataclass
-class _HasSetExpressionError(BaseSympyError):
+class HasSetExpressionError(BaseSympyError):
     message: str
 
 
