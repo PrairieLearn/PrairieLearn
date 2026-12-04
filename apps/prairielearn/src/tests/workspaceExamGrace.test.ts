@@ -128,11 +128,22 @@ describe('Workspace exam deadline capture', () => {
         );
 
         const extendedDeadline = new Date(Date.now() + 2_000);
-        await execute(sql.set_assessment_deadline, {
+        await execute(sql.set_assessment_deadline_with_microseconds, {
           assessment_instance_id: assessmentInstanceId,
           deadline: extendedDeadline,
         });
         await reconcileWorkspaceExamGraceSnapshots();
+        const extendedSnapshot = await selectOptionalWorkspaceExamGraceSnapshot({
+          workspace_id: workspace.id,
+          workspace_version: workspace.version,
+          deadline: extendedDeadline,
+        });
+        assert.isNotNull(extendedSnapshot);
+        await insertWorkspaceExamGraceSnapshots({
+          assessment_instance_id: assessmentInstanceId,
+          user_id: user.id,
+          deadline: extendedDeadline,
+        });
         await vi.waitFor(
           async () =>
             expect(
@@ -141,7 +152,11 @@ describe('Workspace exam deadline capture', () => {
                 workspace_version: workspace.version,
                 deadline: extendedDeadline,
               }),
-            ).toMatchObject({ captured_at: expect.any(Date), capture_error: null }),
+            ).toMatchObject({
+              id: extendedSnapshot.id,
+              captured_at: expect.any(Date),
+              capture_error: null,
+            }),
           { timeout: 5_000 },
         );
         await sleep(Math.max(0, extendedDeadline.getTime() - Date.now() + 10));

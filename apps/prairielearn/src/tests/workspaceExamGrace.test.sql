@@ -25,3 +25,10 @@ SET
   date_limit = $deadline
 WHERE
   id = $assessment_instance_id;
+
+-- BLOCK set_assessment_deadline_with_microseconds
+UPDATE assessment_instances
+SET
+  date_limit = $deadline::timestamptz + interval '456 microseconds'
+WHERE
+  id = $assessment_instance_id;

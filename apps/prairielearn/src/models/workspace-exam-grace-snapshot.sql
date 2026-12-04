@@ -42,7 +42,7 @@ INSERT INTO
 SELECT DISTINCT
   workspace_id,
   workspace_version,
-  $deadline::timestamptz
+  date_trunc('milliseconds', $deadline::timestamptz, 'UTC')
 FROM
   registered_sources
 ON CONFLICT (workspace_id, workspace_version, deadline) DO NOTHING;
@@ -53,7 +53,12 @@ WITH
     SELECT DISTINCT
       s.workspace_id,
       s.workspace_version,
-      LEAST(ai.date_limit, r.access_end) AS deadline
+      -- Match the precision used by JavaScript dates and snapshot archive names.
+      date_trunc(
+        'milliseconds',
+        LEAST(ai.date_limit, r.access_end),
+        'UTC'
+      ) AS deadline
     FROM
       workspace_exam_grace_sources s
       JOIN workspaces w ON w.id = s.workspace_id

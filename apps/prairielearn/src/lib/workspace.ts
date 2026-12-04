@@ -100,6 +100,15 @@ export class SubmissionFormatError extends Error {
   }
 }
 
+export class WorkspaceSnapshotCaptureError extends SubmissionFormatError {
+  constructor() {
+    super(
+      'The workspace files could not be captured at the exam deadline. Your earlier submissions have not been changed.',
+    );
+    this.name = 'WorkspaceSnapshotCaptureError';
+  }
+}
+
 const pendingStartups = new Set<Promise<void>>();
 let stopSnapshotScheduler: (() => Promise<void>) | undefined;
 
@@ -744,10 +753,9 @@ export async function getGradedFiles(
       deadline: options.deadline,
     });
     if (!snapshot?.captured_at) {
+      if (snapshot?.capture_error) throw new WorkspaceSnapshotCaptureError();
       throw new SubmissionFormatError(
-        snapshot?.capture_error
-          ? 'The workspace files could not be captured at the exam deadline. Your earlier submissions have not been changed.'
-          : 'The workspace files saved at the deadline are not ready. Please try saving again.',
+        'The workspace files saved at the deadline are not ready. Please try saving again.',
       );
     }
     const snapshotPath = workspaceUtils.getWorkspaceExamGraceSnapshotPath(

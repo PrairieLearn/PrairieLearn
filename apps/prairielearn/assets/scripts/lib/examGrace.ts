@@ -1,5 +1,6 @@
 import { parseHTMLElement } from '@prairielearn/browser-utils';
 import { html } from '@prairielearn/html';
+import { getAppError } from '@prairielearn/trpc/client';
 
 import { Modal } from '../../../src/components/Modal.js';
 import { skipNextFormConfirmation } from '../../../src/lib/client/confirm-on-unload.js';
@@ -10,6 +11,7 @@ import {
   getExamGraceStorageKey,
 } from '../../../src/lib/client/exam-grace.js';
 import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessmentInstance/client.js';
+import type { ExamGraceError } from '../../../src/trpc/assessmentInstance/exam-grace.js';
 
 import { getQuestionFormData, isQuestionFormDirty } from './questionForm.js';
 
@@ -122,6 +124,7 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     });
     modal.show();
     let saving = false;
+    let captureFailed = false;
     saveButton.disabled = !variantId;
     const tick = () => {
       const remaining = Math.max(0, clientEnd - performance.now());
@@ -137,7 +140,7 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
       redirect();
     });
     saveButton.addEventListener('click', async () => {
-      if (saving || performance.now() >= clientEnd || !variantId) return;
+      if (saving || captureFailed || performance.now() >= clientEnd || !variantId) return;
       saving = true;
       saveButton.disabled = true;
       discardButton.disabled = true;
@@ -162,13 +165,21 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
         }
         window.clearInterval(timer);
         redirect();
-      } catch {
+      } catch (err) {
         saving = false;
-        saveButton.disabled = false;
+        const appError = getAppError<ExamGraceError['Save' | 'SaveWorkspace']>(err);
+        if (appError?.code === 'WORKSPACE_CAPTURE_FAILED') {
+          captureFailed = true;
+          saveButton.textContent = 'Saving unavailable';
+          discardButton.textContent = 'Continue';
+          error.textContent = appError.message;
+        } else {
+          saveButton.textContent = 'Try saving again';
+          error.textContent =
+            'Your answers could not be saved. Try again before the saving period ends.';
+        }
+        saveButton.disabled = captureFailed;
         discardButton.disabled = false;
-        saveButton.textContent = 'Try saving again';
-        error.textContent =
-          'Your answers could not be saved. Try again before the saving period ends.';
         error.hidden = false;
         tick();
       }
@@ -187,7 +198,7 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
                 (performance.now() - requestedAt),
             ),
         );
-        saveButton.disabled = saving || !variantId || status.phase !== 'grace';
+        saveButton.disabled = saving || captureFailed || !variantId || status.phase !== 'grace';
         tick();
       })
       .catch(() => {

@@ -2,6 +2,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
+import { throwAppError } from '@prairielearn/trpc/server';
 import { IdSchema } from '@prairielearn/zod';
 
 import { createExamGraceContext } from '../../lib/exam-grace-context.js';
@@ -13,17 +14,32 @@ import {
   saveExamGraceWorkspace,
 } from '../../lib/exam-grace.js';
 import { features } from '../../lib/features/index.js';
-import { SubmissionFormatError } from '../../lib/workspace.js';
+import { SubmissionFormatError, WorkspaceSnapshotCaptureError } from '../../lib/workspace.js';
 import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import { getCurrentRequestDate, getRequestReceivedDate } from '../../middlewares/date.js';
 import { hasCorrectAssessmentPassword } from '../../middlewares/studentAssessmentAccess.js';
 
 import { requireAssessmentInstanceAccess, requireExamGraceCapability, t } from './init.js';
 
+export interface ExamGraceError {
+  Context: never;
+  Status: never;
+  BeginSave: never;
+  Save: { code: 'WORKSPACE_CAPTURE_FAILED' };
+  SaveWorkspace: { code: 'WORKSPACE_CAPTURE_FAILED' };
+  Finish: never;
+}
+
 async function action<T>(callback: () => Promise<T>): Promise<T> {
   try {
     return await callback();
   } catch (err) {
+    if (err instanceof WorkspaceSnapshotCaptureError) {
+      throwAppError<ExamGraceError['Save' | 'SaveWorkspace']>({
+        code: 'WORKSPACE_CAPTURE_FAILED',
+        message: err.message,
+      });
+    }
     if (err instanceof SubmissionFormatError) {
       throw new TRPCError({ code: 'BAD_REQUEST', message: err.message, cause: err });
     }

@@ -301,12 +301,14 @@ WITH
     SET
       state = 'stopped',
       stopped_at = NOW(),
-      state_updated_at = NOW()
+      state_updated_at = NOW(),
+      workspace_host_id = NULL,
+      launch_uuid = NULL,
+      launch_port = NULL
     FROM
       terminated_workspace_hosts AS twh
     WHERE
       twh.id = w.workspace_host_id
-      AND w.state != 'stopped'
     RETURNING
       w.*
   )

@@ -3,7 +3,10 @@ SELECT
   s.id,
   s.workspace_id,
   s.workspace_version,
-  s.deadline
+  s.deadline,
+  w.version AS current_version,
+  w.launch_uuid,
+  w.state
 FROM
   workspace_exam_grace_snapshots AS s
   JOIN workspaces AS w ON (w.id = s.workspace_id)

@@ -322,7 +322,19 @@ test('unloads an expired workspace and offers deadline files from clean tabs', a
     path: testInfo.outputPath('expired-workspace-modal.png'),
     animations: 'disabled',
   });
-  await workspaceModal.getByRole('button', { name: 'Discard answers', exact: true }).click();
+  await execute(sql.fail_workspace_snapshot, { workspace_id: workspaceId, deadline });
+  await workspaceModal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(workspaceModal.getByRole('alert')).toHaveText(
+    'The workspace files could not be captured at the exam deadline. Your earlier submissions have not been changed.',
+  );
+  await expect(
+    workspaceModal.getByRole('button', { name: 'Saving unavailable', exact: true }),
+  ).toBeDisabled();
+  await workspaceTab.screenshot({
+    path: testInfo.outputPath('workspace-capture-failed.png'),
+    animations: 'disabled',
+  });
+  await workspaceModal.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(workspaceTab).toHaveURL(`${exam.overviewUrl}/grace`);
   await workspaceTab.goto(`/pl/workspace/${workspaceId}`);
   await expect(workspaceTab).toHaveURL(`${exam.overviewUrl}/grace`);

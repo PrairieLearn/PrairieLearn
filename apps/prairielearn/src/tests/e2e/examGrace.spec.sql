@@ -47,3 +47,12 @@ SET
   state = 'running'
 WHERE
   id = $workspace_id;
+
+-- BLOCK fail_workspace_snapshot
+UPDATE workspace_exam_grace_snapshots
+SET
+  captured_at = NULL,
+  capture_error = 'The workspace capture missed the exam deadline.'
+WHERE
+  workspace_id = $workspace_id
+  AND deadline = $deadline;

@@ -25,12 +25,12 @@ const SnapshotSchema = z.object({
   workspace_id: z.coerce.string(),
   workspace_version: z.coerce.number(),
   deadline: z.coerce.date(),
-});
-
-const CaptureSchema = SnapshotSchema.extend({
   current_version: z.coerce.number(),
   launch_uuid: z.string().nullable(),
   state: z.enum(['uninitialized', 'stopped', 'launching', 'running']),
+});
+
+const CaptureSchema = SnapshotSchema.extend({
   workspace_graded_files: z.array(z.string()),
 });
 
@@ -41,22 +41,14 @@ interface PausableContainer {
 
 /** Captures only bytes frozen before the deadline, even when the timer runs late. */
 export async function captureExamGraceSnapshot({
-  root,
-  workspaceId,
-  workspaceVersion,
   deadline,
-  gradedFiles,
   containers,
-  limits,
+  capture,
   now = () => new Date(),
 }: {
-  root: string;
-  workspaceId: string;
-  workspaceVersion: number;
   deadline: Date;
-  gradedFiles: string[];
   containers: PausableContainer[];
-  limits: { maxFiles: number; maxSize: number };
+  capture: (capturedAt: Date) => Promise<void>;
   now?: () => Date;
 }): Promise<Date> {
   const paused: PausableContainer[] = [];
@@ -70,18 +62,7 @@ export async function captureExamGraceSnapshot({
     if (capturedAt > deadline) {
       throw new Error('Workspace files could not be captured before the exam deadline.');
     }
-    const snapshotPath = getWorkspaceExamGraceSnapshotPath(
-      root,
-      workspaceId,
-      workspaceVersion,
-      deadline,
-    );
-    await writeWorkspaceGradedFilesSnapshot(
-      path.join(root, `workspace-${workspaceId}-${workspaceVersion}`, 'current'),
-      gradedFiles,
-      limits,
-      snapshotPath,
-    );
+    await capture(capturedAt);
     return capturedAt;
   } finally {
     const results = await Promise.allSettled(paused.map((container) => container.unpause()));
@@ -99,69 +80,123 @@ export function startExamGraceSnapshotScheduler({
   docker,
 }: {
   instanceId: string;
-  docker: Docker;
+  docker: {
+    listContainers(
+      options: Docker.ContainerListOptions,
+    ): Promise<{ Id: string; Names: string[] }[]>;
+    getContainer(id: string): PausableContainer & {
+      inspect(): Promise<{ State: { Running: boolean; Paused: boolean } }>;
+    };
+  };
 }) {
-  const timers = new Map<string, NodeJS.Timeout>();
+  let stopped = false;
+  let pollTimer: NodeJS.Timeout | undefined;
+  let polling: Promise<void> | undefined;
+  const timers = new Map<
+    string,
+    { timer: NodeJS.Timeout; snapshot: z.infer<typeof SnapshotSchema> }
+  >();
+  const captures = new Map<string, Promise<void>>();
+
+  async function inspectContainers(snapshot: z.infer<typeof SnapshotSchema>) {
+    const containers = await docker.listContainers({
+      all: true,
+      filters: JSON.stringify({
+        label: [
+          `prairielearn.workspace-id=${snapshot.workspace_id}`,
+          `prairielearn.workspace-version=${snapshot.workspace_version}`,
+        ],
+      }),
+    });
+    return await Promise.all(
+      containers.map(async (info) => {
+        const container = docker.getContainer(info.Id);
+        const inspected = await container.inspect();
+        return { info, container, state: inspected.State };
+      }),
+    );
+  }
 
   async function capture(snapshot: z.infer<typeof SnapshotSchema>) {
     try {
-      await sqldb.runInTransactionAsync(async () => {
-        // Startup locks the workspace first; keep that order when coordinating a capture.
-        await sqldb.execute(sql.lock_workspace, { workspace_id: snapshot.workspace_id });
-        const current = await sqldb.queryOptionalRow(
-          sql.select_and_lock_snapshot,
-          { snapshot_id: snapshot.id, instance_id: instanceId },
-          CaptureSchema,
-        );
-        if (!current) return;
-        if (current.workspace_version !== current.current_version) {
-          throw new Error('The workspace was reset before its exam files could be captured.');
-        }
-        if (current.state === 'launching') {
-          throw new Error('The workspace was still launching at the exam deadline.');
-        }
+      if (snapshot.workspace_version !== snapshot.current_version) {
+        throw new Error('The workspace was reset before its exam files could be captured.');
+      }
+      if (snapshot.state === 'uninitialized') {
+        throw new Error('The workspace was still launching at the exam deadline.');
+      }
 
-        // A stopped or rebooted workspace can still have a container until pruning runs.
-        const containers = await docker.listContainers({
-          all: true,
-          filters: JSON.stringify({
-            label: [
-              `prairielearn.workspace-id=${current.workspace_id}`,
-              `prairielearn.workspace-version=${current.workspace_version}`,
-            ],
-          }),
-        });
-        const running: Docker.Container[] = [];
-        let currentContainerRunning = false;
-        for (const info of containers) {
-          const container = docker.getContainer(info.Id);
-          const inspected = await container.inspect();
-          if (inspected.State.Running && info.Names.includes(`/workspace-${current.launch_uuid}`)) {
-            currentContainerRunning = true;
-          }
-          if (inspected.State.Running && !inspected.State.Paused) running.push(container);
-        }
-        if (current.state === 'running' && !currentContainerRunning) {
-          throw new Error(
-            'The running workspace container could not be found at the exam deadline.',
-          );
-        }
-        const capturedAt = await captureExamGraceSnapshot({
-          root: config.workspaceHostHomeDirRoot,
-          workspaceId: current.workspace_id,
-          workspaceVersion: current.workspace_version,
-          deadline: current.deadline,
-          gradedFiles: current.workspace_graded_files,
-          containers: running,
-          limits: {
-            maxFiles: config.workspaceMaxGradedFilesCount,
-            maxSize: config.workspaceMaxGradedFilesSize,
-          },
-        });
-        await sqldb.execute(sql.complete_snapshot, {
-          snapshot_id: snapshot.id,
-          captured_at: capturedAt,
-        });
+      // Freeze before acquiring a database connection: archive work for another
+      // workspace may occupy the host's small connection pool past this deadline.
+      const containers = await inspectContainers(snapshot);
+      if (
+        (snapshot.state === 'running' || snapshot.state === 'launching') &&
+        !containers.some(
+          ({ info, state }) =>
+            state.Running && info.Names.includes(`/workspace-${snapshot.launch_uuid}`),
+        )
+      ) {
+        throw new Error('The running workspace container could not be found at the exam deadline.');
+      }
+      const frozenContainers = new Set(
+        containers.filter(({ state }) => state.Running).map(({ info }) => info.Id),
+      );
+      const expectedState = snapshot.state === 'launching' ? 'running' : snapshot.state;
+      await captureExamGraceSnapshot({
+        deadline: snapshot.deadline,
+        containers: containers
+          .filter(({ state }) => state.Running && !state.Paused)
+          .map(({ container }) => container),
+        capture: async (capturedAt) => {
+          await sqldb.runInTransactionAsync(async () => {
+            // Startup locks the workspace first; keep that order when coordinating a capture.
+            await sqldb.execute(sql.lock_workspace, { workspace_id: snapshot.workspace_id });
+            const current = await sqldb.queryOptionalRow(
+              sql.select_and_lock_snapshot,
+              { snapshot_id: snapshot.id, instance_id: instanceId },
+              CaptureSchema,
+            );
+            if (!current) return;
+            if (
+              current.current_version !== snapshot.current_version ||
+              current.launch_uuid !== snapshot.launch_uuid ||
+              current.state !== expectedState
+            ) {
+              throw new Error('The workspace changed before its exam files could be captured.');
+            }
+            const writers = await inspectContainers(current);
+            if (
+              writers.some(
+                ({ info, state }) =>
+                  state.Running && (!state.Paused || !frozenContainers.has(info.Id)),
+              )
+            ) {
+              throw new Error('The workspace resumed before its exam files could be captured.');
+            }
+            await writeWorkspaceGradedFilesSnapshot(
+              path.join(
+                config.workspaceHostHomeDirRoot,
+                `workspace-${current.workspace_id}-${current.workspace_version}`,
+                'current',
+              ),
+              current.workspace_graded_files,
+              {
+                maxFiles: config.workspaceMaxGradedFilesCount,
+                maxSize: config.workspaceMaxGradedFilesSize,
+              },
+              getWorkspaceExamGraceSnapshotPath(
+                config.workspaceHostHomeDirRoot,
+                current.workspace_id,
+                current.workspace_version,
+                current.deadline,
+              ),
+            );
+            await sqldb.execute(sql.complete_snapshot, {
+              snapshot_id: snapshot.id,
+              captured_at: capturedAt,
+            });
+          });
+        },
       });
     } catch (error) {
       logger.error(`Error capturing workspace ${snapshot.workspace_id} at exam deadline`, error);
@@ -183,26 +218,54 @@ export function startExamGraceSnapshotScheduler({
         SnapshotSchema,
       );
       for (const snapshot of snapshots) {
-        if (timers.has(snapshot.id)) continue;
-        timers.set(
-          snapshot.id,
-          setTimeout(
+        if (stopped) break;
+        const scheduled = timers.get(snapshot.id);
+        if (scheduled) {
+          scheduled.snapshot = snapshot;
+          continue;
+        }
+        const entry = {
+          snapshot,
+          timer: setTimeout(
             () => {
-              void capture(snapshot).catch((error) => {
-                logger.error('Error recording failed exam workspace snapshot', error);
-                Sentry.captureException(error);
-              });
+              // Different deadlines for one workspace must not resume each
+              // other's containers while either archive is still being written.
+              const previous = captures.get(snapshot.workspace_id) ?? Promise.resolve();
+              const promise = previous
+                .then(() => capture(entry.snapshot))
+                .catch((error) => {
+                  logger.error('Error recording failed exam workspace snapshot', error);
+                  Sentry.captureException(error);
+                })
+                .finally(() => {
+                  timers.delete(snapshot.id);
+                  if (captures.get(snapshot.workspace_id) === promise) {
+                    captures.delete(snapshot.workspace_id);
+                  }
+                });
+              captures.set(snapshot.workspace_id, promise);
             },
             Math.max(0, snapshot.deadline.getTime() - FREEZE_LEAD_MS - Date.now()),
           ).unref(),
-        );
+        };
+        timers.set(snapshot.id, entry);
       }
     } catch (error) {
       logger.error('Error scheduling exam workspace snapshots', error);
       Sentry.captureException(error);
     } finally {
-      setTimeout(() => void poll(), POLL_INTERVAL_MS).unref();
+      if (!stopped) pollTimer = setTimeout(queuePoll, POLL_INTERVAL_MS).unref();
     }
   }
-  void poll();
+  function queuePoll() {
+    polling = poll();
+  }
+  queuePoll();
+
+  return async () => {
+    stopped = true;
+    clearTimeout(pollTimer);
+    for (const { timer } of timers.values()) clearTimeout(timer);
+    await Promise.allSettled([polling, ...captures.values()]);
+  };
 }
