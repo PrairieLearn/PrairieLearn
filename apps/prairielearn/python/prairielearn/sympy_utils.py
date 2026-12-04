@@ -514,8 +514,6 @@ def try_parse_symbolic_submission(
     if submission is None:
         return SympyParseFailure("No submitted answer.")
 
-    submission_text = _plsympy.source.MappedText.from_raw_text(submission)
-
     variable_list = list(variables or ())
     custom_function_list = list(custom_functions)
     try:
@@ -528,23 +526,21 @@ def try_parse_symbolic_submission(
             custom_functions=custom_function_list,
             assumptions=assumptions,
         )
+        normalized = _plsympy.source.normalize_source(
+            submission,
+            allow_complex=allow_complex,
+            allow_sets=allow_sets,
+            interpret_absolute_values=True,
+            formula_editor=formula_editor,
+            formula_editor_latex=formula_editor_latex,
+            variables=variable_list,
+            custom_functions=custom_function_list,
+            allow_trig_functions=allow_trig_functions,
+        )
     except Exception as exc:
         return _plsympy.errors.parse_failure_from_exception(
             submission, exc, allow_complex=allow_complex
         )
-
-    normalized = _plsympy.source.try_normalize_symbolic_input(
-        submission_text,
-        variable_list,
-        custom_function_list,
-        formula_editor=formula_editor,
-        latex=formula_editor_latex,
-        allow_trig_functions=allow_trig_functions,
-        allow_complex=allow_complex,
-        allow_sets=allow_sets,
-    )
-    if isinstance(normalized, SympyParseFailure):
-        return normalized
 
     evaluate_blank_value = False
     if all(char.value.isspace() for char in normalized.chars):
@@ -573,7 +569,7 @@ def try_parse_symbolic_submission(
                 allow_extra_symbols=False,
             )
     except Exception as exc:
-        expression = blank_value if evaluate_blank_value else normalized.raw_text
+        expression = blank_value if evaluate_blank_value else submission
         return _plsympy.errors.parse_failure_from_exception(
             expression,
             exc,

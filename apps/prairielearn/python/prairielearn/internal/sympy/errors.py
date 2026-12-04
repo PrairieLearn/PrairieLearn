@@ -157,6 +157,8 @@ def parse_failure_from_exception(
     raw_input: str, exc: Exception, *, allow_complex: bool
 ) -> SympyParseFailure:
     match exc:
+        case SymbolicInputNormalizationError():
+            return SympyParseFailure(exc.message)
         case HasFloatError():
             return SympyParseFailure(
                 f"Your answer contains the floating-point number {exc.n}. "

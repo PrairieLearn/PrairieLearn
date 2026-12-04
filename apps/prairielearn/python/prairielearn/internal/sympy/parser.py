@@ -662,14 +662,12 @@ def evaluate_raw(
     elif variables or custom_functions:
         raise ValueError("Pass either locals_for_eval= or variables/custom_functions=")
 
-    # Stored expressions can contain Boolean operators that submission
-    # normalization would reinterpret as absolute-value bars.
-    normalized = source.validate_and_rewrite_source(
-        source.normalize_unicode_source(
-            MappedText.from_raw_text(raw_input), allow_sets=allow_sets
-        ),
+    normalized = source.normalize_source(
+        raw_input,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
+        interpret_absolute_values=False,
+        formula_editor=False,
     )
     return evaluate_normalized(
         normalized,
@@ -692,8 +690,23 @@ def evaluate_normalized(
     allow_extra_symbols: bool,
     resolved_name_overrides: Mapping[str, Any] | None = None,
 ) -> tuple[sympy.Expr, str | CodeType]:
-    """Convert a normalized MappedText to a SymPy expression and its code."""
-    normalized_expr = normalized.text()
+    """Evaluate output from source.normalize_source, checking the AST and result.
+
+    Source normalization checks tokens and interprets notation. This function
+    checks AST safety, function signatures, symbols, floats, and complex/set
+    values before returning the expression and its evaluation code.
+
+    Raises:
+        BaseSympyError: If evaluation fails or the resulting expression is invalid.
+        FunctionNameWithoutArgumentsError: If a function name has no arguments.
+        HasArgumentTypeError: If a function or operator receives incompatible types.
+        HasFunctionArityError: If a function receives the wrong number of arguments.
+        HasInvalidExpressionError: If the AST contains unsupported operations.
+        HasInvalidFunctionError: If a call refers to an unavailable function.
+        HasInvalidSymbolError: If an unconfigured symbol appears in the expression.
+        HasParseError: If the generated code or evaluated operands are invalid.
+    """
+    expression_text = normalized.text()
 
     local_dict: DICT = {
         k: v
@@ -725,7 +738,7 @@ def evaluate_normalized(
 
     try:
         code = sympy_parser.stringify_expr(
-            normalized_expr, local_dict, global_dict, transformations
+            expression_text, local_dict, global_dict, transformations
         )
     except (TokenError, IndexError) as exc:
         # SymPy can raise errors.IndexError on malformed token streams for some invalid

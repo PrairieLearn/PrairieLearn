@@ -1,4 +1,4 @@
-"""Mapped source text and symbolic input normalization."""
+"""Mapped source text and normalization for symbolic parsing."""
 
 import html
 import re
@@ -22,13 +22,11 @@ from .errors import (
     HasParseError,
     HasSetNotationError,
     SymbolicInputNormalizationError,
-    parse_failure_from_exception,
 )
 from .names import (
     get_builtin_functions,
     greek_unicode_transform,
 )
-from .types import SympyParseFailure
 
 _SET_DIFFERENCE_TRANSLATION = str.maketrans({"\\": "-", "\u2216": "-"})
 _TRAILING_IDENTIFIER_PATTERN = re.compile(r"[A-Za-z_]\w*$")
@@ -175,7 +173,7 @@ class MappedText:
         return self.with_chars(chars)
 
 
-def normalize_unicode_source(
+def _normalize_unicode_source(
     source: MappedText,
     *,
     formula_editor: bool = False,
@@ -256,12 +254,8 @@ def _validate_adjacent_numbers(source: MappedText) -> None:
         return
 
 
-def validate_and_rewrite_source(
-    source: MappedText,
-    *,
-    allow_complex: bool,
-    allow_sets: bool,
-) -> MappedText:
+def _validate_source_tokens(source: MappedText, *, allow_sets: bool) -> None:
+    """Reject ambiguous multiplication, escapes, comments, and disabled notation."""
     _validate_multiplication(source)
 
     escape = next((char for char in source.chars if char.value == "\\"), None)
@@ -284,7 +278,13 @@ def validate_and_rewrite_source(
     ):
         raise HasSetNotationError
 
-    def rewrite_exponents(index: int, char: str) -> str:
+
+def _rewrite_operator_and_numeric_syntax(
+    source: MappedText, *, allow_complex: bool
+) -> MappedText:
+    """Rewrite powers, signed Euler notation, and imaginary-number literals."""
+
+    def rewrite_char(index: int, char: str) -> str:
         previous = source.chars[index - 1].value if index > 0 else None
         following = (
             source.chars[index + 1].value if index + 1 < len(source.chars) else None
@@ -311,12 +311,7 @@ def validate_and_rewrite_source(
             return f"*{char}"
         return char
 
-    source = source.map_chars(rewrite_exponents)
-    _validate_adjacent_numbers(source)
-    return source
-
-
-type SymbolicInputNormalizationResult = MappedText | SympyParseFailure
+    return source.map_chars(rewrite_char)
 
 
 _PLUS_MINUS_LATEX_PATTERN = re.compile(r"\\pm(?![a-zA-Z])|\+[{}]*-")
@@ -640,24 +635,53 @@ def _convert_absolute_values_source(
     return source.apply_edits(sorted(edits, key=lambda edit: edit.start))
 
 
-def normalize_symbolic_input(
-    text: MappedText,
-    variables: Sequence[str],
-    custom_functions: Sequence[str],
+def normalize_source(
+    raw_input: str,
     *,
-    formula_editor: bool,
-    latex: str | None,
-    allow_trig_functions: bool,
     allow_complex: bool,
     allow_sets: bool,
+    interpret_absolute_values: bool,
+    formula_editor: bool = False,
+    formula_editor_latex: str | None = None,
+    variables: Sequence[str] = (),
+    custom_functions: Sequence[str] = (),
+    allow_trig_functions: bool = True,
 ) -> MappedText:
-    """Normalize a symbolic-input submission in its required transformation order."""
-    if formula_editor and latex is not None:
-        restored = _restore_plus_minus_source(text, latex)
+    """Normalize raw text for parsing while preserving its source offsets.
+
+    Unicode normalization, source token checks, and operator/numeric rewrites
+    always run. Notation interpretation precedes the token checks. The parser
+    remains responsible for AST safety, function signatures, allowed symbols,
+    floats, and evaluated complex/set values.
+
+    Parameters:
+        raw_input: The original expression or submission text.
+        allow_complex: Preserve imaginary-number literals instead of rewriting
+            them as multiplication. This does not check whether the result is real.
+        allow_sets: Normalize set-difference notation and allow set characters.
+            Set constructors and operand types are checked by the parser.
+        interpret_absolute_values: Convert paired bars to absolute-value calls.
+            Disable for stored expressions whose bars can be Boolean operators.
+        formula_editor: Decode formula-editor operators, spacing, and arguments.
+        formula_editor_latex: Restore plus/minus notation when editor mode is enabled.
+        variables: Variable names to preserve when decoding editor notation.
+        custom_functions: Custom function names to recognize in editor notation.
+        allow_trig_functions: Recognize trigonometric functions in editor notation.
+
+    Returns:
+        Normalized text mapped to the original input, ready for parser checks.
+
+    Raises:
+        SymbolicInputNormalizationError: If editor LaTeX cannot be reconciled or
+            absolute-value bars are mismatched or ambiguous.
+    """
+    text = MappedText.from_raw_text(raw_input)
+    if formula_editor and formula_editor_latex is not None:
+        restored = _restore_plus_minus_source(text, formula_editor_latex)
         if restored is None:
             raise SymbolicInputNormalizationError(SYMPY_PARSE_ERROR_WITHOUT_LOCATION)
         text = restored
-    text = normalize_unicode_source(
+    text = _normalize_unicode_source(
         text, formula_editor=formula_editor, allow_sets=allow_sets
     )
     if formula_editor:
@@ -668,40 +692,9 @@ def normalize_symbolic_input(
             allow_trig_functions=allow_trig_functions,
             allow_sets=allow_sets,
         )
-    text = _convert_absolute_values_source(text, allow_sets=allow_sets)
-    return validate_and_rewrite_source(
-        text,
-        allow_complex=allow_complex,
-        allow_sets=allow_sets,
-    )
-
-
-def try_normalize_symbolic_input(
-    text: MappedText,
-    variables: Sequence[str],
-    custom_functions: Sequence[str],
-    *,
-    formula_editor: bool,
-    latex: str | None,
-    allow_trig_functions: bool,
-    allow_complex: bool,
-    allow_sets: bool,
-) -> SymbolicInputNormalizationResult:
-    """Normalize a submission, returning existing user-facing parse failures."""
-    try:
-        return normalize_symbolic_input(
-            text,
-            variables,
-            custom_functions,
-            formula_editor=formula_editor,
-            latex=latex,
-            allow_trig_functions=allow_trig_functions,
-            allow_complex=allow_complex,
-            allow_sets=allow_sets,
-        )
-    except SymbolicInputNormalizationError as exc:
-        return SympyParseFailure(exc.message)
-    except Exception as exc:
-        return parse_failure_from_exception(
-            text.raw_text, exc, allow_complex=allow_complex
-        )
+    if interpret_absolute_values:
+        text = _convert_absolute_values_source(text, allow_sets=allow_sets)
+    _validate_source_tokens(text, allow_sets=allow_sets)
+    text = _rewrite_operator_and_numeric_syntax(text, allow_complex=allow_complex)
+    _validate_adjacent_numbers(text)
+    return text

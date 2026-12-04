@@ -53,21 +53,19 @@ def test_parse_does_not_evaluate_unsimplified_json_during_validation(
     assert isinstance(result.json, dict)
 
 
-def _normalize_symbolic_input(
+def _normalize_submission(
     text: str,
     *,
     formula_editor: bool = False,
     allow_sets: bool = False,
 ) -> symbolic_source.MappedText:
-    return symbolic_source.normalize_symbolic_input(
-        symbolic_source.MappedText.from_raw_text(text),
-        ["alpha", "x", "y", "j"],
-        [],
-        formula_editor=formula_editor,
-        latex=None,
-        allow_trig_functions=True,
+    return symbolic_source.normalize_source(
+        text,
         allow_complex=False,
         allow_sets=allow_sets,
+        interpret_absolute_values=True,
+        formula_editor=formula_editor,
+        variables=["alpha", "x", "y", "j"],
     )
 
 
@@ -86,7 +84,7 @@ def _format_formula_editor_submission(
     allow_trig: bool,
     allow_sets: bool = False,
 ) -> str:
-    source = symbolic_source.normalize_unicode_source(
+    source = symbolic_source._normalize_unicode_source(
         symbolic_source.MappedText.from_raw_text(submission), formula_editor=True
     )
     return symbolic_source._format_formula_editor_source(
@@ -358,14 +356,14 @@ def test_format_formula_editor_deeply_nested_bare_arguments() -> None:
         ("s i n * x", True, "sin ()* x", (0, 2, 4, 5, 6, 6, 6, 7, 8)),
     ],
 )
-def test_symbolic_input_normalization_preserves_source_offsets(
+def test_normalize_source_preserves_source_offsets(
     text: str,
     *,
     formula_editor: bool,
     expected_text: str,
     expected_offsets: tuple[int, ...],
 ) -> None:
-    source = _normalize_symbolic_input(text, formula_editor=formula_editor)
+    source = _normalize_submission(text, formula_editor=formula_editor)
     assert source.raw_text == text
     assert source.text() == expected_text
     assert tuple(token.raw_offset for token in source.chars) == expected_offsets
@@ -392,10 +390,37 @@ def test_mapped_text_tokenize_supplies_offsets(
     ] == expected_tokens
 
 
-def test_symbolic_input_normalization_combines_stages_in_order() -> None:
+def test_normalize_source_combines_stages_in_order() -> None:
     raw = "∣l n 2 * x∣^2 + 2e+3 + 3j"  # ruff:ignore[ambiguous-unicode-character-string]
-    source = _normalize_symbolic_input(raw, formula_editor=True)
+    source = _normalize_submission(raw, formula_editor=True)
     assert source.text() == "abs(ln (2) * x)**2 + 2*e+3 + 3*j"
+
+
+@pytest.mark.parametrize("interpret_absolute_values", [False, True])
+@pytest.mark.parametrize(
+    ("raw_input", "error_type"),
+    [
+        ("x # y", psu.HasCommentError),
+        (r"x \ y", psu.HasEscapeError),
+        ("2×*x", psu.HasInvalidExpressionError),  # ruff:ignore[ambiguous-unicode-character-string]
+        ("0.5.2", psu.HasInvalidExpressionError),
+        ("{1}", psu.HasSetNotationError),
+        ("x²", psu.HasInvalidSymbolError),
+    ],
+)
+def test_normalize_source_always_validates_source(
+    raw_input: str,
+    error_type: type[psu.BaseSympyError],
+    *,
+    interpret_absolute_values: bool,
+) -> None:
+    with pytest.raises(error_type):
+        symbolic_source.normalize_source(
+            raw_input,
+            allow_complex=False,
+            allow_sets=False,
+            interpret_absolute_values=interpret_absolute_values,
+        )
 
 
 def test_parse_symbolic_submission_serializes_result() -> None:
