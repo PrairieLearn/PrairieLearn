@@ -100,11 +100,11 @@ export type CourseDataRequest = z.infer<typeof CourseDataArguments>;
 const AllowAccessMigrationArguments = z.strictObject({
   allowAccess: z
     .array(z.record(z.string(), z.unknown()))
-    .describe("The assessment's allowAccess rules, exactly as in its infoAssessment.json."),
+    .describe("The assessment's allowAccess rules, as in its infoAssessment.json."),
   fallbackReleaseDate: z
     .string()
     .describe(
-      'Release date, as YYYY-MM-DDTHH:MM:SS in the course timezone, for rules that grant access without a start date. When moving an assessment to a new term, use the start of the new term.',
+      'Release date for rules with no start date, as YYYY-MM-DDTHH:MM:SS in the course timezone: the start of the term the rules were written for.',
     ),
 });
 export type AllowAccessMigrationRequest = z.infer<typeof AllowAccessMigrationArguments>;
@@ -801,7 +801,7 @@ const migrateAssessmentAllowAccessTool = {
   type: 'function',
   name: 'migrate_assessment_allow_access',
   description:
-    "Convert an assessment's legacy allowAccess rules to accessControl with PrairieLearn's own converter (the same as its \"Migrate to modern format\" button). Use it rather than rewriting the rules yourself. The reply gives the accessControl array to put in infoAssessment.json in place of allowAccess, with the converter's notes, such as rules it left out; if the rules cannot be converted, it gives the reasons.",
+    "Convert an assessment's legacy allowAccess rules to accessControl with PrairieLearn's converter, as its \"Migrate to modern format\" button does, rather than by hand. Returns the accessControl list to put in place of allowAccess, with the converter's notes, or the reasons it can't convert. To move an assessment to another term, convert first, then move all of its dates.",
   inputSchema: toolInputSchema(AllowAccessMigrationArguments),
 } satisfies DynamicToolSpec;
 

@@ -8,11 +8,14 @@ import type { AllowAccessMigrationResult } from '@prairielearn/course-agent-type
 import { HttpStatusError } from '@prairielearn/error';
 import { DatetimeLocalStringSchema } from '@prairielearn/zod';
 
+import { migrateAllowAccessList } from '../../../lib/assessment-access-control/migration.js';
 import { CoursePageAuthzDataSchema } from '../../../lib/authz-data-lib.js';
 import { typedAsyncHandler } from '../../../lib/res-locals.js';
-import { AssessmentAccessRuleJsonSchema } from '../../../schemas/infoAssessment.js';
+import {
+  type AssessmentAccessRuleJson,
+  AssessmentAccessRuleJsonSchema,
+} from '../../../schemas/infoAssessment.js';
 import { courseAgentEnabled } from '../../lib/course-agent/access.js';
-import { migrateAssessmentAllowAccess } from '../../lib/course-agent/assessment-allow-access-migration.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
 import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js';
 
@@ -34,26 +37,33 @@ router.use(
   }),
 );
 
-router.get('/', (req, res) => {
+router.get('/list_course_datasets', (req, res) => {
   res.json(SCHEMA);
 });
 
-// Converts the rules in the request; course files are unchanged. Registered before
-// `/:dataset`, which would otherwise match it.
+// Converts the rules in the request; course files are unchanged.
 router.post(
-  '/assessment_allow_access_migration',
+  '/migrate_assessment_allow_access',
   typedAsyncHandler<'course'>(async (req, res) => {
     // Unlike parseRequestBody's generic message, Zod's says which rule or field is wrong, so the
     // agent can correct its request.
     const body = MigrationPostBodySchema.safeParse(req.body);
     if (!body.success) throw new HttpStatusError(400, z.prettifyError(body.error));
-    res.json(migrateAssessmentAllowAccess(body.data) satisfies AllowAccessMigrationResult);
+    // The converter gets the rules as sent, as the access page's migrate button does: the
+    // schema's defaults would change how some rules convert.
+    const allowAccess: AssessmentAccessRuleJson[] = req.body.allowAccess;
+    res.json(
+      migrateAllowAccessList(
+        allowAccess,
+        body.data.fallbackReleaseDate,
+      ) satisfies AllowAccessMigrationResult,
+    );
   }),
 );
 
 // A POST because the request is a JSON document; it only reads data.
 router.post(
-  '/:dataset',
+  '/get_course_data/:dataset',
   typedAsyncHandler<'course'>(async (req, res) => {
     const { notes, rows, timeout, close } = await openCourseDatasetRows({
       course: res.locals.course,

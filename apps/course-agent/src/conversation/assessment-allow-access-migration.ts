@@ -11,7 +11,7 @@ function list(label: string, items: string[]) {
 }
 
 /**
- * Serves `migrate_assessment_allow_access` from `POST /pl/course/:course_id/course_agent/data/assessment_allow_access_migration`:
+ * Serves `migrate_assessment_allow_access` from `POST /pl/course/:course_id/course_agent/tools/migrate_assessment_allow_access`:
  * PrairieLearn converts the legacy `allowAccess` rules, as its "Migrate to modern format" button
  * does, and the model puts the result in the file.
  */
@@ -24,7 +24,7 @@ export async function migrateAssessmentAllowAccess({
   }
   const response = await fetch(
     new URL(
-      `/pl/course/${context.courseId}/course_agent/data/assessment_allow_access_migration`,
+      `/pl/course/${context.courseId}/course_agent/tools/migrate_assessment_allow_access`,
       context.plUrl,
     ),
     {
