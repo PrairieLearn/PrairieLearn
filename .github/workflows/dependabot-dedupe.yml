@@ -1,13 +1,23 @@
-# This workflow uses `pull_request_target` to run in the base repository context,
-# which grants access to secrets needed for the GitHub App token. This is necessary
-# because Dependabot-triggered workflows have restricted secret access.
-#
-# Security considerations:
-# - Only runs when github.actor is dependabot[bot], preventing abuse from forks
-
 name: 'Dedupe Dependabot PRs'
 
 on:
+  # `pull_request_target` is deliberate: it needs the CI app secrets to push a
+  # commit to Dependabot PRs, which get no secrets under `pull_request`.
+  #
+  # Be careful when editing this workflow: `pull_request_target` runs with
+  # the base repository's secrets and a write-capable token, even for PRs
+  # from forks. Unlike our other `pull_request_target` workflows, this one
+  # checks out and runs PR code (`pnpm dedupe`). That is only acceptable
+  # because the job is gated on `github.actor == 'dependabot[bot]'`. Never
+  # loosen that condition.
+  #
+  # GitHub blocks `pull_request_target` in public repositories by default.
+  # This file is allowed by the "Allow pull_request_target for PR automation"
+  # Actions policy (Settings > Actions > Policies), which permits only the
+  # events this workflow uses. Renaming this file or adding events requires
+  # updating that policy.
+  #
+  # See https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target
   pull_request_target:
     branches:
       - master
