@@ -35,7 +35,14 @@ async function action<T>(callback: () => Promise<T>): Promise<T> {
 
 const context = t.procedure
   .use(async ({ ctx, next }) => {
-    if (!(await features.enabledFromLocals('exam-grace-period', ctx.locals))) {
+    if (
+      !(await features.enabled('exam-grace-period', {
+        institution_id: ctx.course.institution_id,
+        course_id: ctx.course.id,
+        course_instance_id: ctx.courseInstance.id,
+        user_id: ctx.user.id,
+      }))
+    ) {
       throw new TRPCError({ code: 'FORBIDDEN', message: 'Exam grace periods are not available' });
     }
     return next();

@@ -13,6 +13,7 @@ import { makeAssessmentInstance, selectAssessmentInstanceLog } from '../lib/asse
 import { getAssessmentInstanceTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { SubmissionSchema, type User } from '../lib/db-types.js';
+import { features } from '../lib/features/index.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
@@ -21,7 +22,7 @@ import type { AssessmentInstanceRouter } from '../trpc/assessmentInstance/trpc.j
 import * as helperClient from './helperClient.js';
 import { exam1AutomaticTestSuite, withPTReservation } from './helperExam.js';
 import * as helperServer from './helperServer.js';
-import { withUser } from './utils/auth.js';
+import { getConfiguredUser, withUser } from './utils/auth.js';
 import { withConfig } from './utils/config.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -82,6 +83,7 @@ function client(
   mode = fixture.mode,
   user = fixture.user,
   password?: string,
+  requestedUid?: string,
 ) {
   const url = getAssessmentInstanceTrpcUrl({
     courseInstanceId,
@@ -98,7 +100,7 @@ function client(
             { url, authn_user_id: user.id },
             config.secretKey,
           ),
-          Cookie: cookie(date, mode, password),
+          Cookie: `${cookie(date, mode, password)}${requestedUid ? `; pl2_requested_uid=${requestedUid}` : ''}`,
         },
       }),
     ],
@@ -203,6 +205,37 @@ describe('Exam grace server', { concurrent: false }, () => {
     });
   });
 
+  test('uses the student feature grant when an instructor acts as that student', async () => {
+    const instructor = await getConfiguredUser();
+    await withExam(async (fixture) => {
+      await withConfig({ features: { 'exam-grace-period': false } }, () =>
+        withUser(instructor, async () => {
+          const impersonating = (date: Date) =>
+            client(fixture, date, fixture.mode, instructor, undefined, fixture.user.uid);
+          await features.enable('exam-grace-period', { user_id: instructor.id });
+          try {
+            await expect(impersonating(start).context.query()).rejects.toMatchObject({
+              data: { code: 'FORBIDDEN' },
+            });
+          } finally {
+            await features.delete('exam-grace-period', { user_id: instructor.id });
+          }
+
+          await features.enable('exam-grace-period', { user_id: fixture.user.id });
+          try {
+            const { token, canSave } = await impersonating(start).context.query();
+            expect(canSave).toBe(true);
+            await expect(
+              impersonating(at(1_000)).beginSave.mutate({ token, variantId: fixture.variantId }),
+            ).resolves.toHaveProperty('id');
+          } finally {
+            await features.delete('exam-grace-period', { user_id: fixture.user.id });
+          }
+        }),
+      );
+    });
+  });
+
   test('requires the current assessment password only for save-capable contexts', async () => {
     await withExam(async (fixture) => {
       const withPassword = (password: string) =>
@@ -242,6 +275,7 @@ describe('Exam grace server', { concurrent: false }, () => {
   });
 
   test('keeps ordinary expiry restrictions and saves grace answers with their original credit without grading', async () => {
+    const instructor = await getConfiguredUser();
     await withExam(async (fixture) => {
       const { token } = await client(fixture, start).context.query();
       const ordinary = await fetch(fixture.questionUrl, {
@@ -278,6 +312,19 @@ describe('Exam grace server', { concurrent: false }, () => {
         expect.objectContaining({
           event_name: 'Submission',
           data: expect.objectContaining({ grace_period: true }),
+        }),
+      );
+      await withConfig({ features: { 'exam-grace-period': false } }, () =>
+        withUser(instructor, async () => {
+          const page = await helperClient.fetchCheerio(
+            `${siteUrl}/pl/course_instance/${courseInstanceId}/instructor/assessment_instance/${fixture.assessmentInstanceId}`,
+          );
+          expect(page.status).toBe(200);
+          expect(
+            page
+              .$('#logTable .badge')
+              .filter((_, badge) => page.$(badge).text() === 'Grace period'),
+          ).toHaveLength(1);
         }),
       );
     });

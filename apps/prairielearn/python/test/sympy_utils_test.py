@@ -32,6 +32,16 @@ def _caret_template(template_expr: str) -> tuple[str, str]:
             raise pytest.UsageError("caret template must have exactly one unescaped !")
 
 
+@pytest.mark.parametrize(
+    ("text", "offset", "expected"),
+    [("x\r\n  y\r\n z", 9, " z\n ^ "), ("x\n  y\n\tz", 7, "\tz\n\t^ ")],
+)
+def test_point_to_error_keeps_caret_on_error_line(
+    text: str, offset: int, expected: str
+) -> None:
+    assert psu.point_to_error(text, offset) == expected
+
+
 def test_evaluate() -> None:
     """Test evaluate in the case of custom functions"""
     z = sympy.Symbol("z")
@@ -71,6 +81,44 @@ def test_evaluate_does_not_mutate_locals() -> None:
         "variables": {"z": z},
         "helpers": {},
     }
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected_offset"),
+    [("x / 2", 2), ("x / 2 + x / 3", -1)],
+)
+def test_evaluate_localizes_recognized_type_error(
+    monkeypatch: pytest.MonkeyPatch, expression: str, expected_offset: int
+) -> None:
+    def raise_type_error(*_args: Any, **_kwargs: Any) -> None:
+        raise TypeError("unsupported operand type(s) for /: 'Symbol' and 'Integer'")
+
+    monkeypatch.setattr(psu.sympy_parser, "eval_expr", raise_type_error)
+
+    with pytest.raises(psu.HasParseError) as exc_info:
+        psu.convert_string_to_sympy(expression, ["x"])
+    assert exc_info.value.offset == expected_offset
+
+
+@pytest.mark.parametrize(
+    ("expression", "error_message"),
+    [
+        ("x / 2", "unexpected internal failure"),
+        ("x + 2", "unsupported operand type(s) for /: 'Symbol' and 'Integer'"),
+    ],
+)
+def test_evaluate_preserves_unlocated_type_error_as_internal(
+    monkeypatch: pytest.MonkeyPatch, expression: str, error_message: str
+) -> None:
+    def raise_type_error(*_args: Any, **_kwargs: Any) -> None:
+        raise TypeError(error_message)
+
+    monkeypatch.setattr(psu.sympy_parser, "eval_expr", raise_type_error)
+
+    with pytest.raises(psu.BaseSympyError) as exc_info:
+        psu.convert_string_to_sympy(expression, ["x"])
+    assert type(exc_info.value) is psu.BaseSympyError
+    assert isinstance(exc_info.value.__cause__, TypeError)
 
 
 @pytest.mark.parametrize("simplify_expression", [True, False])
@@ -1273,7 +1321,7 @@ class TestExceptions:
     def test_sets_syntax_errors_are_rejected(self, text: str) -> None:
         out = psu.try_parse_string_as_sympy(text, None, allow_sets=True)
         assert isinstance(out, psu.SympyParseFailure)
-        assert "syntax error" in out.error
+        assert "syntax error" in out.error or "invalid expression" in out.error
 
     @pytest.mark.parametrize(
         ("caret_spec", "with_vars"),
@@ -1301,6 +1349,7 @@ class TestExceptions:
             ("xy!z * n", ()),
             # Invalid symbol after a valid symbol containing the same character
             ("ab + !a", ("ab",)),
+            ("n^2 + !sin", ()),
         ],
     )
     def test_error_caret_output(
@@ -1317,6 +1366,38 @@ class TestExceptions:
         match = re.search(r"<pre>(.*?)</pre>", error_msg, re.DOTALL)
         assert match is not None
         assert match.group(1) == expected_caret
+
+    @pytest.mark.parametrize(
+        ("caret_spec", "variables", "options", "expected_error"),
+        [
+            ("{:!s i n:}", [], {"formula_editor": True}, 'mentions the function "sin"'),
+            (
+                "2\u03b1 + 3!\u03b1 + alpha_foo",
+                ["alpha_foo"],
+                {},
+                'invalid symbol "alpha"',
+            ),
+            (
+                "\u03b1+—2 !+-3",
+                ["alpha"],
+                {"formula_editor": True, "formula_editor_latex": r"\alpha+—2 \pm3"},
+                'invalid symbol "±"',
+            ),
+            ("\u03b1\n  y\n !z", ["alpha", "y", "z"], {}, "has a syntax error."),
+        ],
+    )
+    def test_symbolic_submission_caret_uses_raw_source_offset(
+        self,
+        caret_spec: str,
+        variables: list[str],
+        options: dict[str, Any],
+        expected_error: str,
+    ) -> None:
+        submission, expected_caret = _caret_template(caret_spec)
+        result = psu.try_parse_symbolic_submission(submission, variables, **options)
+        assert isinstance(result, psu.SympyParseFailure)
+        assert expected_error in result.error
+        assert f"<pre>{expected_caret}</pre>" in result.error
 
     SET_TYPE_ERROR_CARET_TEMPLATES = (
         "{1, 2} !/ {2, 3}",
@@ -1413,6 +1494,7 @@ class TestExceptions:
             "!sin(Reals)",
             "!abs(Reals)",
             "!-Reals",
+            "x + !-Reals",
         ],
     )
     def test_mixed_scalar_set_errors_are_independent_of_simplification(
@@ -1437,6 +1519,38 @@ class TestExceptions:
         assert match is not None
         assert match.group(1) == expected_caret
 
+    @pytest.mark.parametrize(
+        ("submission", "expected_error"),
+        [
+            ("q\x0b", 'invalid symbol "q"'),
+            ("n < 2\x0b", "invalid expression"),
+        ],
+    )
+    def test_diagnostic_tokenization_preserves_original_error(
+        self, submission: str, expected_error: str
+    ) -> None:
+        result = psu.try_parse_symbolic_submission(submission, self.VARIABLES)
+        assert isinstance(result, psu.SympyParseFailure)
+        assert expected_error in result.error
+
+    @pytest.mark.parametrize(
+        ("expr", "expected_error"),
+        [
+            ("sin(n) + sin", 'mentions the function "sin"'),
+            ("{1} U {2} | 3", "wrong types to |"),
+            ("sin() + sin(n)", "wrong number of arguments"),
+            ("12345 + (1 < 2)", "invalid expression"),
+            ("12345 + (1 +)", "syntax error"),
+        ],
+    )
+    def test_errors_without_unambiguous_source_locations_omit_caret(
+        self, expr: str, expected_error: str
+    ) -> None:
+        result = psu.try_parse_string_as_sympy(expr, self.VARIABLES, allow_sets=True)
+        assert isinstance(result, psu.SympyParseFailure)
+        assert expected_error in result.error
+        assert "<pre>" not in result.error
+
     def test_invalid_function_with_simplify_false(self) -> None:
         """Test that invalid function calls are caught with simplify_expression=False.
 
@@ -1456,6 +1570,7 @@ class TestExceptions:
         ("caret_spec", "expected"),
         [
             ("!sin(n, n)", "to 'sin', expected 1."),
+            ("!sin() + sinh(n)", "to 'sin', expected 1."),
             ("2 + 3*!cos(n, 1)", "to 'cos', expected 1."),
             ("!exp()", "to 'exp', expected 1."),
             # sympy.sqrt's second parameter is `evaluate`, so this was accepted as sqrt(n)

@@ -307,7 +307,7 @@ export async function finishExamGraceIfEnabled(
       institution_id: locals.course.institution_id,
       course_id: locals.course.id,
       course_instance_id: locals.course_instance.id,
-      user_id: locals.authn_user.id,
+      user_id: locals.user.id,
     }))
   ) {
     return null;

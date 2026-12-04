@@ -30,6 +30,11 @@ export type ConversationLifecycle =
  */
 export type ConversationState = ConversationLifecycle & {
   deadlineAt: string | null;
+  /**
+   * When the agent started working on the current turn, from starting the sandbox until the turn
+   * has stopped; null while it is not working.
+   */
+  workingSince: string | null;
   /** The container stopped unexpectedly; the sandbox was restored from its last checkpoint. */
   sandboxLost: boolean;
   /**
@@ -268,8 +273,9 @@ export const ToolCallSchema = z
       }),
       z.object({
         /**
-         * Any other call: an MCP or dynamic tool, a web search (server `web`), or a Codex item
-         * this version does not know (`tool` is the item type, with no server).
+         * Any other call: an MCP or dynamic tool, a web search (server `web`), one of Codex's own
+         * tools, or a Codex item this version does not know (`tool` is the item type, with no
+         * server).
          */
         kind: z.literal('tool'),
         server: z.string().nullable(),
@@ -344,6 +350,35 @@ export type PageLocation = z.infer<typeof PageLocationSchema>;
 /** Metadata the browser attaches to a user message. */
 export const UserMessageMetadataSchema = z.object({ location: PageLocationSchema.optional() });
 
+/** Tags a message sent while the agent was working, on its part and on Codex's copy of it. */
+export const steerTag = (steerId: string) => `steer:${steerId}`;
+
+export const MAX_STEER_CHARS = 20_000;
+
+/**
+ * A message staff send while the agent is working. The agent takes it into account in the turn
+ * that is running, so it has no reply of its own. The browser chooses the ID, which tags the
+ * message in Codex and in chat history.
+ */
+export const SteerInputSchema = z.strictObject({
+  id: z.uuid(),
+  text: z.string().trim().min(1).max(MAX_STEER_CHARS),
+  location: PageLocationSchema.optional(),
+});
+
+/**
+ * A `data-steer` part: a message staff sent while the agent was working, placed in the agent's
+ * reply where the agent read it. Unknown fields are stripped, so either side can add one before
+ * the other.
+ */
+export const SteerPartSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  location: PageLocationSchema.optional(),
+});
+
+export type SteerPart = z.infer<typeof SteerPartSchema>;
+
 /**
  * A `data-review` part, which shows a review in chat history by ID. The card loads the review's
  * state, including whether PrairieLearn approved it automatically, from PrairieLearn.
@@ -375,6 +410,27 @@ export const InputRequestPartSchema = z.object({
 });
 
 export type InputRequestPart = z.infer<typeof InputRequestPartSchema>;
+
+/**
+ * The plan the agent keeps for a turn with Codex's `update_plan` tool, in a `data-plan` part keyed
+ * by the Codex turn ID. The agent sends the whole plan on every change, and the part is replaced
+ * each time.
+ */
+export const PlanPartSchema = z.object({
+  v: z.literal(1),
+  /**
+   * No steps means nothing to show: the agent cleared its plan, or its turn ended. A later turn
+   * can continue the same message, so the end of a turn clears that turn's plan.
+   */
+  steps: z.array(
+    z.object({
+      text: z.string(),
+      status: z.enum(['pending', 'inProgress', 'completed']),
+    }),
+  ),
+});
+
+export type PlanPart = z.infer<typeof PlanPartSchema>;
 
 /** Operators that compare a column with one value. */
 export const COURSE_DATA_COMPARISONS = ['eq', 'lt', 'lte', 'gt', 'gte'] as const;
