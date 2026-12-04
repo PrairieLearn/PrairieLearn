@@ -25,7 +25,6 @@ from .errors import (
     parse_failure_from_exception,
 )
 from .names import (
-    get_builtin_callable_functions,
     get_builtin_functions,
     greek_unicode_transform,
 )
@@ -257,7 +256,7 @@ def _validate_adjacent_numbers(source: MappedText) -> None:
         return
 
 
-def validate_and_rewrite_source(
+def _validate_and_rewrite_source(
     source: MappedText,
     *,
     allow_complex: bool,
@@ -594,9 +593,10 @@ def _format_formula_editor_source(
     function_names = frozenset(
         greek_unicode_transform(name)
         for name in (
-            get_builtin_callable_functions(
+            get_builtin_functions(
                 allow_trig_functions=allow_trig_functions,
                 allow_sets=allow_sets,
+                include_helpers=True,
             )
             | set(custom_functions)
         )
@@ -638,8 +638,8 @@ def _convert_absolute_values_source(
     return source.apply_edits(sorted(edits, key=lambda edit: edit.start))
 
 
-def _normalize_symbolic_input(
-    text: str,
+def normalize_symbolic_input(
+    text: MappedText,
     variables: Sequence[str],
     custom_functions: Sequence[str],
     *,
@@ -650,33 +650,32 @@ def _normalize_symbolic_input(
     allow_sets: bool,
 ) -> MappedText:
     """Normalize a symbolic-input submission in its required transformation order."""
-    source = MappedText.from_raw_text(text)
     if formula_editor and latex is not None:
-        restored = _restore_plus_minus_source(source, latex)
+        restored = _restore_plus_minus_source(text, latex)
         if restored is None:
             raise SymbolicInputNormalizationError(SYMPY_PARSE_ERROR_WITHOUT_LOCATION)
-        source = restored
-    source = normalize_unicode_source(
-        source, formula_editor=formula_editor, allow_sets=allow_sets
+        text = restored
+    text = normalize_unicode_source(
+        text, formula_editor=formula_editor, allow_sets=allow_sets
     )
     if formula_editor:
-        source = _format_formula_editor_source(
-            source,
+        text = _format_formula_editor_source(
+            text,
             variables,
             custom_functions,
             allow_trig_functions=allow_trig_functions,
             allow_sets=allow_sets,
         )
-    source = _convert_absolute_values_source(source, allow_sets=allow_sets)
-    return validate_and_rewrite_source(
-        source,
+    text = _convert_absolute_values_source(text, allow_sets=allow_sets)
+    return _validate_and_rewrite_source(
+        text,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
     )
 
 
 def try_normalize_symbolic_input(
-    text: str,
+    text: MappedText,
     variables: Sequence[str],
     custom_functions: Sequence[str],
     *,
@@ -688,7 +687,7 @@ def try_normalize_symbolic_input(
 ) -> SymbolicInputNormalizationResult:
     """Normalize a submission, returning existing user-facing parse failures."""
     try:
-        return _normalize_symbolic_input(
+        return normalize_symbolic_input(
             text,
             variables,
             custom_functions,

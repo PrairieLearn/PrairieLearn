@@ -6,6 +6,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from prairielearn.internal.sympy.source import MappedText
+
 from .types import ASTSympyType, SympyParseFailure
 
 SYMPY_PARSE_ERROR_WITHOUT_LOCATION = (
@@ -123,7 +125,7 @@ def format_comma_separated(items: Iterable[Any], last_conjunction: str = "or") -
     return f" {last_conjunction} ".join(comma_sep.rsplit(", ", maxsplit=1))
 
 
-def point_to_error(expr: str, ind: int, w: int = 5) -> str:
+def point_to_error(raw_input: str, ind: int, w: int = 5) -> str:
     """Generate a string with a pointer to error in expr with index ind.
 
     If ind is -1, returns the full expression without a caret pointer.
@@ -132,10 +134,10 @@ def point_to_error(expr: str, ind: int, w: int = 5) -> str:
         A string with the error location in the expression.
     """
     if ind == -1:
-        return html.escape(expr)
+        return html.escape(raw_input)
 
-    left_context = re.split(r"[\r\n]", expr[max(0, ind - w) : ind])[-1]
-    right_context = re.split(r"[\r\n]", expr[ind : ind + w], maxsplit=1)[0]
+    left_context = re.split(r"[\r\n]", raw_input[max(0, ind - w) : ind])[-1]
+    right_context = re.split(r"[\r\n]", raw_input[ind : ind + w], maxsplit=1)[0]
     w_left = "".join("\t" if char == "\t" else " " for char in left_context)
     w_right = " " * len(right_context)
     initial = html.escape(left_context + right_context)
@@ -154,8 +156,9 @@ def find_symbol_offset(expr: str, symbol: str) -> int:
 
 
 def parse_failure_from_exception(
-    raw_input: str, exc: Exception, *, allow_complex: bool
+    text: MappedText, exc: Exception, *, allow_complex: bool
 ) -> SympyParseFailure:
+    raw_input = text.raw_text
     match exc:
         case HasFloatError():
             return SympyParseFailure(

@@ -5,7 +5,8 @@ from prairielearn.sympy_utils import ...
 ```
 """
 
-from collections.abc import Iterable, Sequence
+import ast
+from collections.abc import Iterable, Mapping, Sequence
 from types import CodeType
 from typing import Any, TypeGuard
 
@@ -32,8 +33,9 @@ from prairielearn.internal.sympy.errors import (
     HasInvalidVariableError,
     HasParseError,
     HasSetNotationError,
+    dataclass,
 )
-from prairielearn.internal.sympy.parser import CheckAST
+from prairielearn.internal.sympy.parser import MappedText
 from prairielearn.internal.sympy.types import (
     AssumptionsDictT,
     ASTSympyType,
@@ -155,6 +157,60 @@ class _SympyJsonStrPrinter(StrPrinter):
         return f"{left}{start}, {end}{right}"
 
 
+# A compatibility proxy to allow more freedom with the checker
+@dataclass(frozen=True, slots=True, init=False)
+class CheckAST:
+    __inner__: _plsympy.parser.SympyASTChecker
+
+    def __init__(
+        self,
+        whitelist: ASTWhiteListT,
+        variables: SympyMapT,
+        functions: SympyFunctionMapT,
+        *,
+        allow_sets: bool = False,
+        resolved_names: Mapping[str, Any] | None = None,
+    ) -> None:
+        checker = _plsympy.parser.SympyASTChecker(
+            whitelist,
+            variables=variables,
+            functions=functions,
+            allow_sets=allow_sets,
+            resolved_names=resolved_names,
+        )
+        object.__setattr__(self, "__inner__", checker)
+
+    def visit(self, node: ast.AST) -> ASTSympyType | None:
+        return self.__inner__.visit(node)
+
+    def is_name_of_function(self, node: ast.AST) -> bool:
+        return self.__inner__.is_name_of_function(node)
+
+    def get_parent_with_location(self, node: ast.AST) -> Any:
+        return self.__inner__.get_parent_with_location(node)
+
+    def check_expression(self, expr: str) -> None:
+        self.__inner__._check_expression(expr)
+
+    def visit_Expression(self, node: ast.Expression) -> ASTSympyType | None:  # ruff: ignore[invalid-function-name]
+        return self.visit(node)
+
+    def visit_Constant(self, node: ast.Constant) -> ASTSympyType | None:  # ruff: ignore[invalid-function-name]
+        return self.visit(node)
+
+    def visit_Name(self, node: ast.Name) -> ASTSympyType | None:  # ruff: ignore[invalid-function-name]
+        return self.visit(node)
+
+    def visit_Call(self, node: ast.Call) -> ASTSympyType | None:  # ruff: ignore[invalid-function-name]
+        return self.visit(node)
+
+    def visit_UnaryOp(self, node: ast.UnaryOp) -> ASTSympyType | None:  # ruff: ignore[invalid-function-name]
+        return self.visit(node)
+
+    def visit_BinOp(self, node: ast.BinOp) -> ASTSympyType | None:  # ruff: ignore[invalid-function-name]
+        return self.visit(node)
+
+
 def ast_check_str(
     expr: str, locals_for_eval: LocalsForEval, *, allow_sets: bool = False
 ) -> None:
@@ -216,9 +272,9 @@ def evaluate_with_source(
     allow_extra_symbols: bool = False,
 ) -> tuple[sympy.Expr, str | CodeType]:
     """Evaluate a SymPy expression string and return its value and source code."""
-    return _plsympy.parser.evaluate_with_source(
+    return _plsympy.parser.evaluate_raw(
         expr,
-        locals_for_eval,
+        locals_for_eval=locals_for_eval,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
         simplify_expression=simplify_expression,
@@ -280,6 +336,7 @@ def convert_string_to_sympy(
     )[0]
 
 
+# TODO: build a partial TypedDict class to hold/pass these kwargs behind the scenes
 def convert_string_to_sympy_with_source(
     expr: str,
     variables: Iterable[str] | None = None,
@@ -294,16 +351,17 @@ def convert_string_to_sympy_with_source(
     allow_extra_symbols: bool = False,
 ) -> tuple[sympy.Expr, str | CodeType]:
     """Convert a string to a SymPy expression and return its source code."""
-    return _plsympy.parser.convert_source_to_sympy_with_source(
-        None,
+    variables = tuple(variables) if variables is not None else ()
+    functions = tuple(custom_functions) if custom_functions is not None else ()
+    return _plsympy.parser.evaluate_raw(
         expr,
-        variables,
+        variables=variables,
         allow_hidden=allow_hidden,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
         allow_trig_functions=allow_trig_functions,
         simplify_expression=simplify_expression,
-        custom_functions=custom_functions,
+        custom_functions=functions,
         assumptions=assumptions,
         allow_extra_symbols=allow_extra_symbols,
     )
@@ -417,16 +475,15 @@ def json_to_sympy(
     # Older set-enabled submissions could contain scalar `x | y` or `x & y`.
     # Keep their variables untyped during validation so stored answers remain
     # renderable and gradable, while new text submissions use strict scalar types.
-    result, _ = _plsympy.parser.convert_source_to_sympy_with_source(
-        None,
+    result, _ = _plsympy.parser.evaluate_raw(
         sympy_expr_dict["_value"],
-        variables,
         allow_hidden=True,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
         allow_trig_functions=allow_trig_functions,
         simplify_expression=simplify_expression,
-        custom_functions=sympy_expr_dict.get("_custom_functions"),
+        custom_functions=sympy_expr_dict.get("_custom_functions", ()),
+        variables=variables or (),
         assumptions=sympy_expr_dict.get("_assumptions"),
         resolved_name_overrides=(
             dict.fromkeys(variables) if allow_sets and variables is not None else None
@@ -476,7 +533,7 @@ def try_parse_string_as_sympy(
         )
     except Exception as exc:
         return _plsympy.errors.parse_failure_from_exception(
-            expr, exc, allow_complex=allow_complex
+            MappedText.from_raw_text(expr), exc, allow_complex=allow_complex
         )
     return SympyParseSuccess(parsed)
 
@@ -509,6 +566,8 @@ def try_parse_symbolic_submission(
     if submission is None:
         return SympyParseFailure("No submitted answer.")
 
+    submission_text = MappedText.from_raw_text(submission)
+
     variable_list = list(variables or ())
     custom_function_list = list(custom_functions)
     try:
@@ -523,11 +582,11 @@ def try_parse_symbolic_submission(
         )
     except Exception as exc:
         return _plsympy.errors.parse_failure_from_exception(
-            submission, exc, allow_complex=allow_complex
+            submission_text, exc, allow_complex=allow_complex
         )
 
     normalized = _plsympy.source.try_normalize_symbolic_input(
-        submission,
+        submission_text,
         variable_list,
         custom_function_list,
         formula_editor=formula_editor,
@@ -539,28 +598,42 @@ def try_parse_symbolic_submission(
     if isinstance(normalized, SympyParseFailure):
         return normalized
 
-    source: _plsympy.source.MappedText | None = normalized
-    expression = submission
+    evaluate_blank_value = False
     if all(char.value.isspace() for char in normalized.chars):
         if not allow_blank:
             return SympyParseFailure("No submitted answer.")
         if not blank_value.strip():
             return SymbolicSubmissionParseSuccess("", "")
-        source = None
-        expression = blank_value
+        evaluate_blank_value = True
 
     try:
-        parsed, _ = _plsympy.parser.convert_source_to_sympy_with_source(
-            source,
-            expression,
-            allow_complex=allow_complex,
-            allow_sets=allow_sets,
-            simplify_expression=simplify_expression,
-            locals_for_eval=locals_for_eval,
-        )
+        if evaluate_blank_value:
+            parsed, _ = _plsympy.parser.evaluate_raw(
+                blank_value,
+                allow_complex=allow_complex,
+                allow_sets=allow_sets,
+                simplify_expression=simplify_expression,
+                locals_for_eval=locals_for_eval,
+            )
+        else:
+            parsed, _ = _plsympy.parser.evaluate_normalized(
+                normalized,
+                allow_complex=allow_complex,
+                allow_sets=allow_sets,
+                simplify_expression=simplify_expression,
+                locals_for_eval=locals_for_eval,
+                allow_extra_symbols=False,
+            )
     except Exception as exc:
+        expression = (
+            MappedText.from_raw_text(blank_value)
+            if evaluate_blank_value
+            else normalized
+        )
         return _plsympy.errors.parse_failure_from_exception(
-            expression, exc, allow_complex=allow_complex
+            expression,
+            exc,
+            allow_complex=allow_complex,
         )
 
     try:
@@ -569,7 +642,7 @@ def try_parse_symbolic_submission(
             allow_complex=allow_complex,
             allow_sets=allow_sets,
         )
-        json_to_sympy(
+        _ = json_to_sympy(
             submission_json,
             allow_complex=allow_complex,
             allow_sets=allow_sets,
@@ -580,6 +653,7 @@ def try_parse_symbolic_submission(
             "Your answer was simplified to this, which contains an invalid expression: "
             f"$${sympy.latex(parsed)}$$"
         )
+
     return SymbolicSubmissionParseSuccess(parsed, submission_json)
 
 
@@ -661,7 +735,7 @@ def get_builtin_callable_functions(
     Returns:
         A set of built-in callable function names.
     """
-    return _plsympy.names.get_builtin_callable_functions(
+    return _plsympy.names.get_builtin_functions(
         allow_trig_functions=allow_trig_functions,
         allow_sets=allow_sets,
         include_helpers=include_helpers,
@@ -669,7 +743,9 @@ def get_builtin_callable_functions(
 
 
 def get_builtin_functions(
-    *, allow_trig_functions: bool = True, allow_sets: bool = False
+    *,
+    allow_trig_functions: bool = True,
+    allow_sets: bool = False,
 ) -> set[str]:
     """Return the set of built-in function and operator names.
 
@@ -681,7 +757,9 @@ def get_builtin_functions(
         A set of built-in function and operator names.
     """
     return _plsympy.names.get_builtin_functions(
-        allow_trig_functions=allow_trig_functions, allow_sets=allow_sets
+        allow_trig_functions=allow_trig_functions,
+        allow_sets=allow_sets,
+        include_helpers=True,
     )
 
 
@@ -710,8 +788,8 @@ def validate_names_for_conflicts(
         ValueError: If any names conflict with built-ins.
     """
     result = _plsympy.names.validate_and_normalize_names(
-        variables,
-        custom_functions,
+        variables=variables,
+        custom_functions=custom_functions,
         allow_complex=allow_complex,
         allow_hidden=allow_hidden_variables,
         allow_sets=allow_sets,

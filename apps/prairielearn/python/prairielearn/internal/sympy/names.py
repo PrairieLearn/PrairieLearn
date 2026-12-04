@@ -52,8 +52,8 @@ def build_locals_for_eval(
 
     # Check user-defined names are valid
     name_validation = validate_and_normalize_names(
-        variables if variables is not None else [],
-        custom_functions if custom_functions is not None else [],
+        variables=variables if variables is not None else (),
+        custom_functions=custom_functions if custom_functions is not None else (),
         allow_complex=allow_complex,
         allow_hidden=allow_hidden,
         allow_sets=allow_sets,
@@ -131,7 +131,7 @@ def get_builtin_constants(
     return names
 
 
-def get_builtin_callable_functions(
+def get_builtin_functions(
     *,
     allow_trig_functions: bool = True,
     allow_sets: bool = False,
@@ -157,27 +157,6 @@ def get_builtin_callable_functions(
     return names
 
 
-def get_builtin_functions(
-    *, allow_trig_functions: bool = True, allow_sets: bool = False
-) -> set[str]:
-    """Return the set of built-in function and operator names.
-
-    Parameters:
-        allow_trig_functions: Whether to include trigonometric functions.
-        allow_sets: Whether to include set operators and constructors.
-
-    Returns:
-        A set of built-in function and operator names.
-    """
-    names = get_builtin_callable_functions(
-        allow_trig_functions=allow_trig_functions,
-        allow_sets=allow_sets,
-    )
-    if allow_sets:
-        names |= const.set_operators.keys()
-    return names
-
-
 @dataclass(frozen=True, slots=True)
 class NameValidationSuccess:
     normalized_variables: FrozenDict[str, str]
@@ -194,9 +173,9 @@ type NameValidationResult = NameValidationSuccess | NameValidationFailure
 
 
 def validate_and_normalize_names(
+    *,
     variables: Iterable[str],
     custom_functions: Iterable[str],
-    *,
     allow_complex: bool,
     allow_hidden: bool,
     allow_trig_functions: bool,
