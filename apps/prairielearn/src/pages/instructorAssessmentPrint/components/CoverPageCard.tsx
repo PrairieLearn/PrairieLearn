@@ -144,7 +144,7 @@ export function CoverPageCard({
                   )}
                 />
                 <Form.Text id="print-instructions-help">
-                  Supports Markdown. Leave empty to remove the instructions box from student copies.
+                  Markdown is supported. Leave empty to not include an instruction box.
                 </Form.Text>
                 {canEditPrintForms && (
                   <div className="mt-2">

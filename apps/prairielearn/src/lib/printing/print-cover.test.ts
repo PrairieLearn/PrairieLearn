@@ -27,3 +27,21 @@ it('preserves literal instructions when the prefilled Markdown is edited and ren
     { type: 'paragraph', runs: [{ text: 'Edited instruction.' }] },
   ]);
 });
+
+it('keeps table rows and cells distinct in custom cover instructions', () => {
+  const instructions = [
+    '| Section | Questions | Notes |',
+    '| --- | --- | --- |',
+    '| **A** | 1–3 | Show work |',
+    '| B | 4–6 | |',
+  ].join('\n');
+
+  expect(htmlToTextBlocks(getCustomPrintInstructionsHtml(instructions))).toEqual([
+    { type: 'paragraph', runs: [{ text: 'Section | Questions | Notes' }] },
+    {
+      type: 'paragraph',
+      runs: [{ text: 'A', bold: true }, { text: ' | 1–3 | Show work' }],
+    },
+    { type: 'paragraph', runs: [{ text: 'B | 4–6 |' }] },
+  ]);
+});
