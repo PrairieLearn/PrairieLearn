@@ -194,6 +194,7 @@ async function saveExamGraceAnswer({
       variant,
       question,
       course,
+      { workspaceFileDeadline: admission.deadline },
     );
     await deleteAssessmentInstanceGraceSave(admission.id);
     return { submissionId: result.submission_id };

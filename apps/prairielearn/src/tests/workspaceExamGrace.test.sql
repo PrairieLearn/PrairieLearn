@@ -1,0 +1,27 @@
+-- BLOCK select_instance_question
+SELECT
+  iq.id
+FROM
+  instance_questions iq
+  JOIN assessment_questions aq ON aq.id = iq.assessment_question_id
+  JOIN questions q ON q.id = aq.question_id
+WHERE
+  iq.assessment_instance_id = $assessment_instance_id
+  AND q.qid = 'workspace'
+  AND q.deleted_at IS NULL;
+
+-- BLOCK stop_workspace
+UPDATE workspaces
+SET
+  state = 'stopped'
+WHERE
+  id = $workspace_id
+RETURNING
+  *;
+
+-- BLOCK set_assessment_deadline
+UPDATE assessment_instances
+SET
+  date_limit = $deadline
+WHERE
+  id = $assessment_instance_id;

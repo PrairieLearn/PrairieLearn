@@ -147,6 +147,8 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
         const input = route.request().postDataJSON() as { json: { saveId: string } };
         saveIds.push(input.json.saveId);
         if (saveIds.length === 1) {
+          const response = await route.fetch();
+          expect(response.ok()).toBe(true);
           await route.abort();
         } else {
           await route.continue();
@@ -164,7 +166,7 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
       await modal.getByRole('button', { name: 'Try saving again', exact: true }).click();
       await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
       expect(saveIds).toHaveLength(2);
-      expect(saveIds[0]).toBe(saveIds[1]);
+      expect(saveIds[0]).not.toBe(saveIds[1]);
       await expect(
         page.getByRole('heading', { name: 'Save your work on other tabs' }),
       ).toBeVisible();
@@ -278,7 +280,7 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
     .toBe(false);
 });
 
-test('unloads an expired workspace and redirects clean question and workspace tabs', async ({
+test('unloads an expired workspace and offers deadline files from clean tabs', async ({
   page,
   baseURL,
   courseInstance,
@@ -309,16 +311,38 @@ test('unloads an expired workspace and redirects clean question and workspace ta
 
   await setDate(page, baseURL, afterDeadline(1_000), 'Public');
   await page.clock.fastForward(61_000);
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
-  await expect(workspaceTab).toHaveURL(`${exam.overviewUrl}/grace`);
-  await expect(page.getByRole('dialog', { name: 'Time limit expired' })).not.toBeVisible();
-  await expect(workspaceTab.getByRole('dialog', { name: 'Time limit expired' })).not.toBeVisible();
+  const questionModal = page.getByRole('dialog', { name: 'Time limit expired' });
+  const workspaceModal = workspaceTab.getByRole('dialog', { name: 'Time limit expired' });
+  const prompt =
+    'Do you want to submit the workspace files saved when your exam time expired for grading?';
+  await expect(questionModal.getByText(prompt)).toBeVisible();
+  await expect(workspaceModal.getByText(prompt)).toBeVisible();
   await expect(workspaceTab.getByTitle('Workspace', { exact: true })).toHaveCount(0);
   await workspaceTab.screenshot({
-    path: testInfo.outputPath('expired-workspace-overview.png'),
+    path: testInfo.outputPath('expired-workspace-modal.png'),
     animations: 'disabled',
   });
+  await workspaceModal.getByRole('button', { name: 'Discard answers', exact: true }).click();
+  await expect(workspaceTab).toHaveURL(`${exam.overviewUrl}/grace`);
   await workspaceTab.goto(`/pl/workspace/${workspaceId}`);
   await expect(workspaceTab).toHaveURL(`${exam.overviewUrl}/grace`);
   await expect(workspaceTab.getByTitle('Workspace', { exact: true })).toHaveCount(0);
+
+  let workspaceSaveAttempts = 0;
+  await page.route('**/trpc/examGrace.saveWorkspace', async (route) => {
+    workspaceSaveAttempts++;
+    if (workspaceSaveAttempts === 1) {
+      await route.abort();
+    } else {
+      await route.fulfill({ json: { result: { data: { json: { submissionId: '1' } } } } });
+    }
+  });
+  await questionModal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(questionModal.getByRole('alert')).toHaveText(
+    'Your answers could not be saved. Try again before the saving period ends.',
+  );
+  await expect(page).toHaveURL(exam.questionUrl);
+  await questionModal.getByRole('button', { name: 'Try saving again', exact: true }).click();
+  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  expect(workspaceSaveAttempts).toBe(2);
 });

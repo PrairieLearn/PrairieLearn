@@ -47,25 +47,29 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     }
   };
 
-  const expire = () => {
+  const expire = (options: { variantId?: string; hasWorkspaceFiles?: boolean } = {}) => {
     if (expired) return;
     expired = true;
     const form = document.querySelector<HTMLFormElement>('form.question-form');
     // Capture before making the question inert; element handlers contribute to this snapshot.
     const snapshot = form ? getQuestionFormData(form) : undefined;
     const dirty = !!form && !!snapshot && isQuestionFormDirty(form, snapshot);
+    const workspaceOnly = !!options.hasWorkspaceFiles && !dirty;
     const question = form?.closest<HTMLElement>('.question-container');
     if (question) question.inert = true;
-    if (!dirty) {
+    if (!dirty && !workspaceOnly) {
       redirect();
       return;
     }
     const formData: Record<string, string | string[]> = {};
-    for (const key of new Set(snapshot.keys())) {
-      const values = snapshot.getAll(key).map((value) => value.toString());
-      formData[key] = values.length === 1 ? values[0] : values;
+    if (snapshot) {
+      for (const key of new Set(snapshot.keys())) {
+        const values = snapshot.getAll(key).map((value) => value.toString());
+        formData[key] = values.length === 1 ? values[0] : values;
+      }
     }
     const variantId =
+      options.variantId ??
       question?.dataset.variantId ??
       (typeof formData.__variant_id === 'string' ? formData.__variant_id : undefined);
     let clientEnd =
@@ -83,8 +87,11 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
         form: false,
         body: html`
           <p>
-            You have unsaved answers. Save your work as it was when your time expired, or discard
-            it.
+            ${
+              workspaceOnly
+                ? 'Do you want to submit the workspace files saved when your exam time expired for grading?'
+                : 'You have unsaved answers. Save your work as it was when your time expired, or discard it.'
+            }
           </p>
           <p role="alert" class="alert alert-danger" data-grace-error hidden></p>
           <p class="mb-0">
@@ -115,7 +122,6 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     });
     modal.show();
     let saving = false;
-    let admission: { id: string; expiresAt: string } | undefined;
     saveButton.disabled = !variantId;
     const tick = () => {
       const remaining = Math.max(0, clientEnd - performance.now());
@@ -138,20 +144,22 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
       saveButton.textContent = 'Saving answers…';
       error.hidden = true;
       try {
-        if (
-          !admission ||
-          serverClockOrigin + Date.parse(admission.expiresAt) <= performance.now()
-        ) {
-          admission = await client.examGrace.beginSave.mutate({
+        const admission = await client.examGrace.beginSave.mutate({
+          token: config.context.token,
+          variantId,
+        });
+        if (workspaceOnly) {
+          await client.examGrace.saveWorkspace.mutate({
             token: config.context.token,
-            variantId,
+            saveId: admission.id,
+          });
+        } else {
+          await client.examGrace.save.mutate({
+            token: config.context.token,
+            saveId: admission.id,
+            formData,
           });
         }
-        await client.examGrace.save.mutate({
-          token: config.context.token,
-          saveId: admission.id,
-          formData,
-        });
         window.clearInterval(timer);
         redirect();
       } catch {

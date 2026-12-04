@@ -1,5 +1,3 @@
-import { z } from 'zod';
-
 import { loadSqlEquiv, queryOptionalRow, queryRow, queryScalar } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
@@ -41,13 +39,5 @@ export async function selectOptionalLatestSubmissionRawAnswer({
     sql.select_latest_submission_raw_answer,
     { variant_id },
     SubmissionSchema.pick({ raw_submitted_answer: true }),
-  );
-}
-
-export async function selectLatestSubmissionWorkspaceFiles({ variant_id }: { variant_id: string }) {
-  return await queryScalar(
-    sql.select_latest_submission_workspace_files,
-    { variant_id },
-    z.array(z.object({ name: z.string(), contents: z.string(), source: z.literal('workspace') })),
   );
 }

@@ -23,7 +23,7 @@ export function Workspace({
   pageNote?: string;
   navTitle: string;
   navTitleHref: string;
-  examGrace: ExamGraceClientConfig | null;
+  examGrace: (ExamGraceClientConfig & { variantId: string }) | null;
   showLogs: boolean;
   heartbeatIntervalSec: number;
   visibilityTimeoutSec: number;
@@ -69,7 +69,14 @@ export function Workspace({
                 showsTimeoutWarning: true,
                 reloadOnFail: false,
                 csrfToken: resLocals.__csrf_token,
-                ...(examGrace ? { examGrace } : {}),
+                ...(examGrace
+                  ? {
+                      examGrace,
+                      hasWorkspaceFiles:
+                        resLocals.question.workspace_image !== null &&
+                        (resLocals.question.workspace_graded_files?.length ?? 0) > 0,
+                    }
+                  : {}),
               },
               'time-limit-data',
             )}`

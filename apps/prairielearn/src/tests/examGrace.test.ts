@@ -9,7 +9,13 @@ import superjson from 'superjson';
 import * as tmp from 'tmp-promise';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
-import { execute, loadSqlEquiv, queryRow, queryScalar } from '@prairielearn/postgres';
+import {
+  execute,
+  loadSqlEquiv,
+  queryOptionalRow,
+  queryRow,
+  queryScalar,
+} from '@prairielearn/postgres';
 import { generatePrefixCsrfToken, generateSignedToken } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
 
@@ -351,13 +357,13 @@ describe('Exam grace server', { concurrent: false }, () => {
   });
 
   test.each([true, false])(
-    'preserves previously submitted workspace files during grace (previous submission: %s)',
+    'saves the deadline workspace files and retries collection failures (previous submission: %s)',
     async (hasPreviousSubmission) => {
       await withExam(
         async (fixture) => {
           await tmp.withDir(
             async ({ path }) => {
-              const contents = 'Previous workspace files';
+              let contents = 'Previous workspace files';
               let zipNumber = 0;
               const getGradedFiles = vi
                 .spyOn(workspace, 'getGradedFiles')
@@ -399,17 +405,40 @@ describe('Exam grace server', { concurrent: false }, () => {
                     course,
                   );
                 }
-                getGradedFiles.mockClear();
-                getGradedFiles.mockRejectedValue(new Error('Live workspace files are unavailable'));
+                expect(getGradedFiles.mock.calls.map(([, options]) => options?.deadline)).toEqual(
+                  hasPreviousSubmission ? [undefined] : [],
+                );
+                contents = 'Deadline workspace files';
                 const { token } = await client(fixture, start).context.query();
                 const grace = client(fixture, at(1_000));
                 const { id } = await grace.beginSave.mutate({
                   token,
                   variantId: fixture.variantId,
                 });
+                const previous = await queryOptionalRow(
+                  sql.select_latest_submission,
+                  { variant_id: fixture.variantId },
+                  SubmissionSchema,
+                );
+                getGradedFiles.mockRejectedValueOnce(
+                  new workspace.SubmissionFormatError(
+                    'The workspace snapshot is not ready. Please try saving again.',
+                  ),
+                );
+                await expect(
+                  grace.saveWorkspace.mutate({ token, saveId: id }),
+                ).rejects.toMatchObject({ data: { code: 'BAD_REQUEST' } });
+                expect(
+                  await queryOptionalRow(
+                    sql.select_latest_submission,
+                    { variant_id: fixture.variantId },
+                    SubmissionSchema,
+                  ),
+                ).toEqual(previous);
+                expect(await selectOptionalAssessmentInstanceGraceSave(id)).not.toBeNull();
                 await grace.saveWorkspace.mutate({ token, saveId: id });
                 expect(await selectOptionalAssessmentInstanceGraceSave(id)).toBeNull();
-                expect(getGradedFiles).not.toHaveBeenCalled();
+                expect(getGradedFiles).toHaveBeenLastCalledWith(expect.any(String), { deadline });
                 const submission = await latestSubmission(fixture);
                 expect(submission.raw_submitted_answer).toEqual(rawAnswer);
                 expect(submission).toMatchObject({
@@ -417,15 +446,13 @@ describe('Exam grace server', { concurrent: false }, () => {
                   graded_at: null,
                   broken: false,
                 });
-                const workspaceFiles = hasPreviousSubmission
-                  ? [
-                      {
-                        name: 'starter_code.c',
-                        contents: Buffer.from(contents).toString('base64'),
-                        source: 'workspace',
-                      },
-                    ]
-                  : [];
+                const workspaceFiles = [
+                  {
+                    name: 'starter_code.c',
+                    contents: Buffer.from(contents).toString('base64'),
+                    source: 'workspace',
+                  },
+                ];
                 expect(submission.submitted_answer?._files ?? []).toEqual([
                   ...(hasPreviousSubmission ? [uploadedFile] : []),
                   ...workspaceFiles,
@@ -443,7 +470,7 @@ describe('Exam grace server', { concurrent: false }, () => {
                 const formSubmission = await latestSubmission(fixture);
                 expect(formSubmission.raw_submitted_answer).toEqual({ notes: 'Changed answer' });
                 expect(formSubmission.submitted_answer?._files ?? []).toEqual(workspaceFiles);
-                expect(getGradedFiles).not.toHaveBeenCalled();
+                expect(getGradedFiles).toHaveBeenLastCalledWith(expect.any(String), { deadline });
               } finally {
                 getGradedFiles.mockRestore();
               }

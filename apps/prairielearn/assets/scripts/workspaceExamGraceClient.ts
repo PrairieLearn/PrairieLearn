@@ -6,9 +6,12 @@ import { initializeExamGrace } from './lib/examGrace.js';
 import { type ExamTimeLimitData, initializeExamTimeLimitCountdown } from './lib/examTimeLimit.js';
 
 onDocumentReady(() => {
-  const data = decodeData<ExamTimeLimitData & { examGrace: ExamGraceClientConfig }>(
-    'time-limit-data',
-  );
+  const data = decodeData<
+    ExamTimeLimitData & {
+      examGrace: ExamGraceClientConfig & { variantId: string };
+      hasWorkspaceFiles: boolean;
+    }
+  >('time-limit-data');
   const config = data.examGrace;
   const controller = initializeExamGrace(config);
   const countdown = new AbortController();
@@ -17,7 +20,10 @@ onDocumentReady(() => {
     onExpire: () => {
       countdown.abort();
       document.dispatchEvent(new Event('pl:workspace-exam-expired'));
-      controller.expire();
+      controller.expire({
+        variantId: config.variantId,
+        hasWorkspaceFiles: data.hasWorkspaceFiles,
+      });
     },
     onServerUpdate: () => void controller.refreshContext(),
   });

@@ -11,7 +11,6 @@ import { updateCourseInstanceUsagesForSubmission } from '../models/course-instan
 import { insertGradingJob, updateGradingJobAfterGrading } from '../models/grading-job.js';
 import { computeNextAllowedGradingTimeMs } from '../models/instance-question.js';
 import { insertSharedQuestionUsagesForSubmission } from '../models/shared-question-usages.js';
-import { selectLatestSubmissionWorkspaceFiles } from '../models/submission.js';
 import { lockVariant } from '../models/variant.js';
 import * as questionServers from '../question-servers/index.js';
 
@@ -201,6 +200,7 @@ export async function saveSubmission(
   variant: Variant,
   question: Question,
   variant_course: Course,
+  options: { workspaceFileDeadline?: Date } = {},
 ): Promise<{ submission_id: string; variant: Variant }> {
   const submission: Partial<Submission> & SubmissionDataForSaving = {
     ...submissionData,
@@ -209,19 +209,13 @@ export async function saveSubmission(
   };
 
   if (submissionData.grace_period && question.workspace_image != null) {
-    // Workspace containers remain writable after expiry. Only previously submitted files
-    // are trusted during grace until workspace storage supports deadline snapshots.
-    const files = await selectLatestSubmissionWorkspaceFiles({ variant_id: variant.id });
     if (Array.isArray(submission.submitted_answer._files)) {
       submission.submitted_answer._files = submission.submitted_answer._files.filter(
         (file) => file.source !== 'workspace',
       );
     }
-    if (files.length > 0) {
-      submission.raw_submitted_answer = structuredClone(submission.submitted_answer);
-      (submission.submitted_answer._files ??= []).push(...files);
-    }
-  } else if (question.workspace_image != null) {
+  }
+  if (question.workspace_image != null) {
     const workspace_id = await sqldb.queryOptionalScalar(
       sql.select_workspace_id,
       { variant_id: submission.variant_id },
@@ -230,7 +224,13 @@ export async function saveSubmission(
     // if we have a workspace and any files to be graded, get the files
     if (workspace_id != null && question.workspace_graded_files?.length) {
       try {
-        const zipPath = await workspaceHelper.getGradedFiles(workspace_id);
+        if (submissionData.grace_period && !options.workspaceFileDeadline) {
+          throw new Error('Grace workspace saves require an exam deadline');
+        }
+        const zipPath = await workspaceHelper.getGradedFiles(
+          workspace_id,
+          submissionData.grace_period ? { deadline: options.workspaceFileDeadline } : undefined,
+        );
 
         // if we have workspace files, encode them into _files
         if (zipPath != null) {
@@ -256,7 +256,7 @@ export async function saveSubmission(
           await fs.promises.unlink(zipPath);
         }
       } catch (err) {
-        if (err instanceof workspaceHelper.SubmissionFormatError) {
+        if (err instanceof workspaceHelper.SubmissionFormatError && !submissionData.grace_period) {
           ((submission.format_errors ??= {})._files ??= []).push(err.message);
         } else {
           throw err;
