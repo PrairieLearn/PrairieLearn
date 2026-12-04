@@ -770,7 +770,14 @@ export function InstructorAssessmentInstance({
                           : html`<td>&mdash;</td>`
                         : ''
                     }
-                    <td><span class="badge color-${row.event_color}">${row.event_name}</span></td>
+                    <td>
+                      <span class="badge color-${row.event_color}">${row.event_name}</span>
+                      ${
+                        row.data?.grace_period === true
+                          ? html`<span class="badge color-blue1 ms-1">Grace period</span>`
+                          : ''
+                      }
+                    </td>
                     <td>
                       ${run(() => {
                         if (!row.qid || !row.question_id) return '';
