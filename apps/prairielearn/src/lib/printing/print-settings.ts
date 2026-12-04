@@ -23,6 +23,8 @@ export const PrintSettingsSchema = z.strictObject({
   excludedQuestions: QuestionNumberSchema.array().refine(
     (numbers) => new Set(numbers).size === numbers.length,
   ),
+  showZoneTitles: z.boolean().default(false),
+  pageBreakBetweenZones: z.boolean().default(false),
 });
 export type PrintSettings = z.infer<typeof PrintSettingsSchema>;
 
@@ -51,6 +53,8 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   blockSize: 'auto',
   questionSizes: {},
   excludedQuestions: [],
+  showZoneTitles: false,
+  pageBreakBetweenZones: false,
 };
 
 /** Saves one setting on the current form. */

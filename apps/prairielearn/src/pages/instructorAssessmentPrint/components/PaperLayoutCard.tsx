@@ -96,6 +96,32 @@ export function PaperLayoutCard({
             Reserve room for written work. Individual questions can override this below.
           </Form.Text>
         </Form.Group>
+        <Form.Check
+          type="checkbox"
+          id="print-zone-titles"
+          label="Show zone titles"
+          className="mt-3"
+          defaultChecked={settings.showZoneTitles}
+          disabled={settingsLocked}
+          {...register('showZoneTitles', {
+            onChange: (event: ChangeEvent<HTMLInputElement>) => {
+              void saveSetting('showZoneTitles', event.target.checked).catch(() => {});
+            },
+          })}
+        />
+        <Form.Check
+          type="checkbox"
+          id="print-zone-page-breaks"
+          label="Start each zone on a new page"
+          className="mt-2"
+          defaultChecked={settings.pageBreakBetweenZones}
+          disabled={settingsLocked}
+          {...register('pageBreakBetweenZones', {
+            onChange: (event: ChangeEvent<HTMLInputElement>) => {
+              void saveSetting('pageBreakBetweenZones', event.target.checked).catch(() => {});
+            },
+          })}
+        />
       </Card.Body>
     </Card>
   );

@@ -28,6 +28,10 @@ const {
     return;
   }
 
+  const mhchemFontExtensionPath = document
+    .querySelector('meta[name="mathjax-mhchem-font-extension-path"]')
+    ?.getAttribute('content');
+
   window.MathJax = {
     options: {
       // We previously documented the `tex2jax_ignore` class, so we'll keep
@@ -64,6 +68,7 @@ const {
         'mathjax-newcm': document
           .querySelector('meta[name="mathjax-fonts-path"]')
           ?.getAttribute('content'),
+        ...(mhchemFontExtensionPath ? { 'mathjax-mhchem-extension': mhchemFontExtensionPath } : {}),
       },
     },
     // Kept for compatibility reasons.

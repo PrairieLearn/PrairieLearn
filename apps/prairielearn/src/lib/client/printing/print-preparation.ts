@@ -36,5 +36,7 @@ export function printLayoutSearch(settings: PrintSettings): string {
   for (const number of settings.excludedQuestions) {
     search.append('exclude_question', number);
   }
+  search.set('show_zone_titles', String(settings.showZoneTitles));
+  search.set('page_break_between_zones', String(settings.pageBreakBetweenZones));
   return search.toString();
 }

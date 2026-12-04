@@ -158,12 +158,16 @@ export function InstructorAssessmentPrintForm({
             }
           }
         </style>
-        <script defer src="${nodeModulesAssetPath('mathjax/tex-svg.js')}"></script>
         <meta
           name="mathjax-fonts-path"
           content="${nodeModulesAssetPath('@mathjax/mathjax-newcm-font')}"
         />
+        <meta
+          name="mathjax-mhchem-font-extension-path"
+          content="${nodeModulesAssetPath('@mathjax/mathjax-mhchem-font-extension')}"
+        />
         ${compiledScriptTag('question.ts')}
+        <script defer src="${nodeModulesAssetPath('mathjax/tex-svg.js')}"></script>
       </head>
       <body>
         <div id="assessment-print-status" role="status">
