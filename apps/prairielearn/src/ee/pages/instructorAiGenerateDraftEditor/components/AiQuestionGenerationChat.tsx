@@ -9,10 +9,9 @@ import {
 import clsx from 'clsx';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Modal } from 'react-bootstrap';
-import { useStickToBottom } from 'use-stick-to-bottom';
 
 import { run } from '@prairielearn/run';
-import { useResizeHandle } from '@prairielearn/ui';
+import { useResizeHandle, useStickToBottom } from '@prairielearn/ui';
 import { assertNever } from '@prairielearn/utils';
 
 import { ReasoningBlock, TextPart } from '../../../components/ai/ChatParts.js';
@@ -630,13 +629,7 @@ export function AiQuestionGenerationChat({
   const showSpinner = useShowSpinner({ status, messages });
 
   const containerRef = useRef<HTMLDivElement>(null);
-  const stickToBottom = useStickToBottom({
-    initial: 'smooth',
-    // The experience with animated collapsible sections is currently janky.
-    // Ideally a fix to this comment would allow us to improve things:
-    // https://github.com/stackblitz-labs/use-stick-to-bottom/issues/19#issuecomment-3457630069
-    resize: 'smooth',
-  });
+  const stickToBottom = useStickToBottom();
 
   const { width: chatWidth, separatorProps: resizerProps } = useResizeHandle({
     initialWidth: 500,
@@ -722,7 +715,7 @@ export function AiQuestionGenerationChat({
                     created_at: new Date().toISOString(),
                   },
                 });
-                void stickToBottom.scrollToBottom();
+                stickToBottom.scrollToBottom();
                 setPromptInput('');
               }
             }}
@@ -774,7 +767,7 @@ export function AiQuestionGenerationChat({
                     created_at: new Date().toISOString(),
                   },
                 });
-                void stickToBottom.scrollToBottom();
+                stickToBottom.scrollToBottom();
                 setPromptInput('');
               }
             }}

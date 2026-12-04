@@ -554,6 +554,9 @@ importers:
       '@js-temporal/polyfill':
         specifier: ^0.5.1
         version: 0.5.1
+      '@mathjax/mathjax-mhchem-font-extension':
+        specifier: ^4.1.3
+        version: 4.1.3
       '@mathjax/mathjax-newcm-font':
         specifier: ^4.1.3
         version: 4.1.3
@@ -1259,9 +1262,6 @@ importers:
       uri-js:
         specifier: ^4.4.1
         version: 4.4.1
-      use-stick-to-bottom:
-        specifier: ^1.1.6
-        version: 1.1.6(react@19.3.1)
       web-tree-sitter:
         specifier: ^0.27.2
         version: 0.27.2
@@ -4664,6 +4664,9 @@ packages:
   '@manypkg/tools@2.1.2':
     resolution: {integrity: sha512-6QEf6yqFbETdwGITKq57aYoPfX/3K8XFNwsAlx0C1M7o8cb79sv1M3w+tWuWvIcSbNqrLF7OD7YpZMVVz335hQ==}
     engines: {node: '>=20.0.0'}
+
+  '@mathjax/mathjax-mhchem-font-extension@4.1.3':
+    resolution: {integrity: sha512-WFx0IooitEJq1TXc9V941o8eaZdICSPn8FpsIBDdhkMhb0if61jCvk6vtQN84dlLnNEorK011NfpirMkHYygSQ==}
 
   '@mathjax/mathjax-newcm-font@4.1.3':
     resolution: {integrity: sha512-gzAB3dFHilHX1l5x2xUqRL+1jDQt3Fyza1DkEMVXWC4E8SvsGdlgEza47HYi2WhVcgfkvf4zgUGzuhbq3Pjlew==}
@@ -11776,11 +11779,6 @@ packages:
     peerDependencies:
       react: '*'
 
-  use-stick-to-bottom@1.1.6:
-    resolution: {integrity: sha512-z3Up8jYQGTkUCsGBnwg6/wj70KgXoW5Kz1AAc1j8MtQuYMBo6ZsdhrIXoegxa7gaMMilgQYyTohTrt3p94jHog==}
-    peerDependencies:
-      react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
-
   use-sync-external-store@1.7.0:
     resolution: {integrity: sha512-6L+EeigHMQhdaIPNIFUKwfWJSwWFQ8gJbJ2DLOs5sDIegTwR9fRxvnM3uciHKjIZhFz+KAv2emhWMRvDmMcY8A==}
     peerDependencies:
@@ -13910,6 +13908,8 @@ snapshots:
       jju: 1.4.0
       tinyglobby: 0.2.17
       yaml: 2.9.1
+
+  '@mathjax/mathjax-mhchem-font-extension@4.1.3': {}
 
   '@mathjax/mathjax-newcm-font@4.1.3': {}
 
@@ -21439,10 +21439,6 @@ snapshots:
       punycode: 2.3.1
 
   use-debounce@10.1.1(react@19.3.1):
-    dependencies:
-      react: 19.3.1
-
-  use-stick-to-bottom@1.1.6(react@19.3.1):
     dependencies:
       react: 19.3.1
 

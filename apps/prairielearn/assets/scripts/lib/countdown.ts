@@ -48,8 +48,6 @@ export function setupCountdown(options: {
   serverUpdateURL?: string;
   signal?: AbortSignal;
   onTimerOut?: () => void;
-  /** Confirm expiry with the server before invoking onTimerOut. */
-  confirmExpiry?: boolean;
   onServerUpdate?: () => void;
   onRemainingTime?: Record<number, () => void>;
   onServerUpdateFail?: (remainingMS: number) => void;
@@ -152,11 +150,7 @@ export function setupCountdown(options: {
       if (nextCountdownDisplayTimeoutId != null) clearTimeout(nextCountdownDisplayTimeoutId);
       // reschedule for the next half-second time
       nextCountdownDisplayTimeoutId = setTimeout(displayCountdown, (remainingMS - 500) % 1000);
-    } else if (
-      options.serverUpdateURL &&
-      updateServerIfExpired &&
-      options.confirmExpiry !== false
-    ) {
+    } else if (options.serverUpdateURL && updateServerIfExpired) {
       // If the timer runs out, trigger a new server update to confirm before closing
       updateServerRemainingMS();
     } else {

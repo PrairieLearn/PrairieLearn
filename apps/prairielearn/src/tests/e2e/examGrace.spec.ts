@@ -1,4 +1,5 @@
 import type { Page, TestInfo } from '@playwright/test';
+import { z } from 'zod';
 
 import {
   execute,
@@ -12,7 +13,10 @@ import { IdSchema } from '@prairielearn/zod';
 import { makeAssessmentInstance } from '../../lib/assessment.js';
 import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
 import { SubmissionSchema, type User } from '../../lib/db-types.js';
-import { selectAssessmentInstanceById } from '../../models/assessment-instance.js';
+import {
+  selectAssessmentInstanceById,
+  updateAssessmentInstancesTimeLimit,
+} from '../../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../../models/assessment.js';
 import { ensureUncheckedEnrollment } from '../../models/enrollment.js';
 import { exam1AutomaticTestSuite, withPTReservation } from '../helperExam.js';
@@ -68,16 +72,15 @@ async function setDate(page: Page, baseURL: string, date: Date, mode: 'Exam' | '
 async function setupExam(
   student: User,
   courseInstanceId: string,
-  prairieTest = false,
-  workspace = false,
+  {
+    prairieTest = false,
+    assessmentTid = prairieTest ? 'exam1-automaticTestSuite' : 'exam21-afterCompleteTimeLimit',
+    qid = 'addNumbers',
+  }: { prairieTest?: boolean; assessmentTid?: string; qid?: string } = {},
 ) {
   const assessment = await selectAssessmentByTid({
     course_instance_id: courseInstanceId,
-    tid: prairieTest
-      ? 'exam1-automaticTestSuite'
-      : workspace
-        ? 'exam23-printing'
-        : 'exam21-afterCompleteTimeLimit',
+    tid: assessmentTid,
   });
   const assessmentInstanceId = await makeAssessmentInstance({
     assessment,
@@ -94,7 +97,7 @@ async function setupExam(
   });
   const instanceQuestionId = await queryScalar(
     sql.select_instance_question,
-    { assessment_instance_id: assessmentInstanceId, qid: workspace ? 'workspace' : 'addNumbers' },
+    { assessment_instance_id: assessmentInstanceId, qid },
     IdSchema,
   );
   return {
@@ -119,7 +122,7 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
       examUuid: exam1AutomaticTestSuite.examUuid,
     },
     async () => {
-      const exam = await setupExam(student, courseInstance.id, true);
+      const exam = await setupExam(student, courseInstance.id, { prairieTest: true });
       await page.clock.install({ time: start });
       await setDate(page, baseURL, start, 'Exam');
       await page.goto(exam.questionUrl);
@@ -142,31 +145,8 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
         input.value = '99';
         input.dispatchEvent(new Event('input', { bubbles: true }));
       });
-      const saveIds: string[] = [];
-      await page.route('**/trpc/examGrace.save', async (route) => {
-        const input = route.request().postDataJSON() as { json: { saveId: string } };
-        saveIds.push(input.json.saveId);
-        if (saveIds.length === 1) {
-          const response = await route.fetch();
-          expect(response.ok()).toBe(true);
-          await route.abort();
-        } else {
-          await route.continue();
-        }
-      });
       await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-      await expect(modal.getByRole('alert')).toHaveText(
-        'Your answers could not be saved. Try again before the saving period ends.',
-      );
-      await expect(page).toHaveURL(exam.questionUrl);
-      await page.screenshot({
-        path: testInfo.outputPath('answer-save-retry.png'),
-        animations: 'disabled',
-      });
-      await modal.getByRole('button', { name: 'Try saving again', exact: true }).click();
       await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
-      expect(saveIds).toHaveLength(2);
-      expect(saveIds[0]).not.toBe(saveIds[1]);
       await expect(
         page.getByRole('heading', { name: 'Save your work on other tabs' }),
       ).toBeVisible();
@@ -280,13 +260,208 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
     .toBe(false);
 });
 
+test('offers to save when only a sketch has changed', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id, {
+    assessmentTid: 'exam25-printingAutomated',
+    qid: 'sketchTest',
+  });
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const cleanTab = await page.context().newPage();
+  await cleanTab.goto(exam.questionUrl);
+  await expect(
+    cleanTab
+      .locator('.sketchresponse .si-container')
+      .first()
+      .getByRole('button', {
+        name: /^Point/,
+      }),
+  ).toBeVisible();
+  const sketch = page.locator('.sketchresponse .si-container').first();
+  await sketch.getByRole('button', { name: /^Point/ }).click();
+  const canvas = sketch.locator('.si-canvas');
+  await canvas.click({ position: { x: 200, y: 150 } });
+  const point = canvas.locator('.point:not(.overlay)').first();
+  await expect(point).toBeVisible();
+  const expectedPoint = {
+    x: Number(await point.getAttribute('cx')),
+    y: Number(await point.getAttribute('cy')),
+  };
+
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  await page.clock.fastForward(61_000);
+  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  await expect(modal).toBeVisible();
+  await expect(cleanTab).toHaveURL(`${exam.overviewUrl}/grace`);
+  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  const submission = await queryRow(
+    sql.select_latest_submission,
+    { instance_question_id: exam.instanceQuestionId },
+    SubmissionSchema,
+  );
+  const saved = JSON.parse(
+    Buffer.from(
+      z
+        .string()
+        .parse(submission.raw_submitted_answer!['test-phase-data-sketchresponse-submission']),
+      'base64',
+    ).toString(),
+  ) as { data: { point: { x: number; y: number }[] } };
+  expect(saved.data.point).toEqual([expect.objectContaining(expectedPoint)]);
+  expect(submission.grace_period).toBe(true);
+});
+
+test('keeps the frozen answer available after admission fails', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id);
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
+  await answer.fill('17');
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  await page.clock.fastForward(61_000);
+  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  await expect(modal).toBeVisible();
+  await page.route('**/trpc/examGrace.beginSave', (route) => route.abort(), { times: 1 });
+  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(modal.getByRole('alert')).toContainText('Your answers are still on this tab.');
+  await expect(page).toHaveURL(exam.questionUrl);
+  await answer.evaluate((input: HTMLInputElement) => {
+    input.value = '99';
+  });
+  await modal.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  const submission = await queryRow(
+    sql.select_latest_submission,
+    { instance_question_id: exam.instanceQuestionId },
+    SubmissionSchema,
+  );
+  expect(submission).toMatchObject({ raw_submitted_answer: { c: '17' }, grace_period: true });
+});
+
+test('retries the same admitted save after its successful response is lost', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}, testInfo) => {
+  const exam = await setupExam(student, courseInstance.id);
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  await page.getByPlaceholder('number (3 sig figs)', { exact: true }).fill('17');
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  await page.clock.fastForward(61_000);
+  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  await expect(modal).toBeVisible();
+  await page.route(
+    '**/trpc/examGrace.save',
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  const firstSaveRequest = page.waitForRequest('**/trpc/examGrace.save');
+  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  const firstSave = (await firstSaveRequest).postDataJSON() as { json: { saveId: string } };
+  await expect(modal.getByRole('alert')).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath('save-retry-error-modal.png'),
+    animations: 'disabled',
+  });
+
+  await setDate(page, baseURL, afterDeadline(31_000), 'Public');
+  await page.clock.fastForward(30_000);
+  await expect(modal).toBeVisible();
+  const retriedSaveRequest = page.waitForRequest('**/trpc/examGrace.save');
+  await modal.getByRole('button', { name: 'Try again', exact: true }).click();
+  const retriedSave = (await retriedSaveRequest).postDataJSON() as { json: { saveId: string } };
+  expect(retriedSave.json.saveId).toBe(firstSave.json.saveId);
+  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  const submission = await queryRow(
+    sql.select_latest_submission,
+    { instance_question_id: exam.instanceQuestionId },
+    SubmissionSchema,
+  );
+  expect(submission).toMatchObject({ raw_submitted_answer: { c: '17' }, grace_period: true });
+  expect(
+    await queryScalar(
+      sql.count_submissions,
+      { instance_question_id: exam.instanceQuestionId },
+      z.number(),
+    ),
+  ).toBe(1);
+});
+
+test('keeps the current question editable when the deadline is extended before expiry', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id);
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
+  await answer.fill('17');
+  const assessmentInstance = await selectAssessmentInstanceById(exam.assessmentInstanceId);
+  await updateAssessmentInstancesTimeLimit({
+    assessment_id: assessmentInstance.assessment_id,
+    assessment_instance_ids: [exam.assessmentInstanceId],
+    base_time: 'exact_date',
+    time_add: 0,
+    exact_date: afterDeadline(60_000),
+    reopen_closed: false,
+    authn_user_id: student.id,
+  });
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  const timerRefresh = page.waitForResponse(`${exam.overviewUrl}/time_remaining`);
+  await page.clock.fastForward(61_000);
+  expect((await timerRefresh).ok()).toBe(true);
+  await expect(page).toHaveURL(exam.questionUrl);
+  await expect(page.getByRole('dialog', { name: 'Time limit expired' })).not.toBeVisible();
+  await expect(answer).toHaveValue('17');
+  await answer.fill('23');
+
+  await setDate(page, baseURL, afterDeadline(61_000), 'Public');
+  await page.clock.fastForward(60_000);
+  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  const submission = await queryRow(
+    sql.select_latest_submission,
+    { instance_question_id: exam.instanceQuestionId },
+    SubmissionSchema,
+  );
+  expect(submission).toMatchObject({ raw_submitted_answer: { c: '23' }, grace_period: true });
+});
+
 test('unloads an expired workspace and offers deadline files from clean tabs', async ({
   page,
   baseURL,
   courseInstance,
   student,
 }, testInfo) => {
-  const exam = await setupExam(student, courseInstance.id, false, true);
+  const exam = await setupExam(student, courseInstance.id, {
+    assessmentTid: 'exam23-printing',
+    qid: 'workspace',
+  });
   await page.clock.install({ time: start });
   await setDate(page, baseURL, start, 'Public');
   await page.goto(exam.questionUrl);
@@ -340,10 +515,11 @@ test('unloads an expired workspace and offers deadline files from clean tabs', a
   await expect(workspaceTab).toHaveURL(`${exam.overviewUrl}/grace`);
   await expect(workspaceTab.getByTitle('Workspace', { exact: true })).toHaveCount(0);
 
-  let workspaceSaveAttempts = 0;
+  const workspaceSaveIds: string[] = [];
   await page.route('**/trpc/examGrace.saveWorkspace', async (route) => {
-    workspaceSaveAttempts++;
-    if (workspaceSaveAttempts === 1) {
+    const input = route.request().postDataJSON() as { json: { saveId: string } };
+    workspaceSaveIds.push(input.json.saveId);
+    if (workspaceSaveIds.length === 1) {
       await route.abort();
     } else {
       await route.fulfill({ json: { result: { data: { json: { submissionId: '1' } } } } });
@@ -351,10 +527,11 @@ test('unloads an expired workspace and offers deadline files from clean tabs', a
   });
   await questionModal.getByRole('button', { name: 'Save answers', exact: true }).click();
   await expect(questionModal.getByRole('alert')).toHaveText(
-    'Your answers could not be saved. Try again before the saving period ends.',
+    "We couldn't confirm that your workspace files were submitted. Please try again.",
   );
   await expect(page).toHaveURL(exam.questionUrl);
-  await questionModal.getByRole('button', { name: 'Try saving again', exact: true }).click();
+  await questionModal.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
-  expect(workspaceSaveAttempts).toBe(2);
+  expect(workspaceSaveIds).toHaveLength(2);
+  expect(workspaceSaveIds[1]).toBe(workspaceSaveIds[0]);
 });

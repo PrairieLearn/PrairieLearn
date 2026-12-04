@@ -67,7 +67,6 @@ export function initializeExamTimeLimitCountdown(
     initialServerTimeLimitMS: timeLimitData.serverTimeLimitMS,
     serverUpdateURL: timeLimitData.serverUpdateURL,
     signal: options.signal,
-    confirmExpiry: !options.onExpire,
     onServerUpdate: options.onServerUpdate,
     onTimerOut: () => {
       const countdown = document.querySelector('#countdownDisplay');

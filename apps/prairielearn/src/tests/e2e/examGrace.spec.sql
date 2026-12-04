@@ -56,3 +56,12 @@ SET
 WHERE
   workspace_id = $workspace_id
   AND deadline = $deadline;
+
+-- BLOCK count_submissions
+SELECT
+  COUNT(*)::integer
+FROM
+  submissions s
+  JOIN variants v ON v.id = s.variant_id
+WHERE
+  v.instance_question_id = $instance_question_id;

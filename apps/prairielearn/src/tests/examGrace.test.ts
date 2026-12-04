@@ -23,6 +23,7 @@ import { makeAssessmentInstance, selectAssessmentInstanceLog } from '../lib/asse
 import { getAssessmentInstanceTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { SubmissionSchema, type User, VariantSchema } from '../lib/db-types.js';
+import { features } from '../lib/features/index.js';
 import { saveSubmission } from '../lib/grading.js';
 import * as workspace from '../lib/workspace.js';
 import { selectOptionalAssessmentInstanceGraceSave } from '../models/assessment-instance-grace-save.js';
@@ -36,7 +37,7 @@ import type { AssessmentInstanceRouter } from '../trpc/assessmentInstance/trpc.j
 import * as helperClient from './helperClient.js';
 import { exam1AutomaticTestSuite, withPTReservation } from './helperExam.js';
 import * as helperServer from './helperServer.js';
-import { withUser } from './utils/auth.js';
+import { getConfiguredUser, withUser } from './utils/auth.js';
 import { withConfig } from './utils/config.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -104,6 +105,7 @@ function client(
   mode = fixture.mode,
   user = fixture.user,
   password?: string,
+  requestedUid?: string,
 ) {
   const url = getAssessmentInstanceTrpcUrl({
     courseInstanceId,
@@ -120,7 +122,7 @@ function client(
             { url, authn_user_id: user.id },
             config.secretKey,
           ),
-          Cookie: cookie(date, mode, password),
+          Cookie: `${cookie(date, mode, password)}${requestedUid ? `; pl2_requested_uid=${requestedUid}` : ''}`,
         },
       }),
     ],
@@ -228,6 +230,37 @@ describe('Exam grace server', { concurrent: false }, () => {
     });
   });
 
+  test('uses the student feature grant when an instructor acts as that student', async () => {
+    const instructor = await getConfiguredUser();
+    await withExam(async (fixture) => {
+      await withConfig({ features: { 'exam-grace-period': false } }, () =>
+        withUser(instructor, async () => {
+          const impersonating = (date: Date) =>
+            client(fixture, date, fixture.mode, instructor, undefined, fixture.user.uid);
+          await features.enable('exam-grace-period', { user_id: instructor.id });
+          try {
+            await expect(impersonating(start).context.query()).rejects.toMatchObject({
+              data: { code: 'FORBIDDEN' },
+            });
+          } finally {
+            await features.delete('exam-grace-period', { user_id: instructor.id });
+          }
+
+          await features.enable('exam-grace-period', { user_id: fixture.user.id });
+          try {
+            const { token, canSave } = await impersonating(start).context.query();
+            expect(canSave).toBe(true);
+            await expect(
+              impersonating(at(1_000)).beginSave.mutate({ token, variantId: fixture.variantId }),
+            ).resolves.toHaveProperty('id');
+          } finally {
+            await features.delete('exam-grace-period', { user_id: fixture.user.id });
+          }
+        }),
+      );
+    });
+  });
+
   test('requires the current assessment password only for save-capable contexts', async () => {
     await withExam(async (fixture) => {
       const withPassword = (password: string) =>
@@ -267,6 +300,7 @@ describe('Exam grace server', { concurrent: false }, () => {
   });
 
   test('keeps ordinary expiry restrictions and saves grace answers with their original credit without grading', async () => {
+    const instructor = await getConfiguredUser();
     await withExam(async (fixture) => {
       const { token } = await client(fixture, start).context.query();
       const ordinary = await fetch(fixture.questionUrl, {
@@ -308,6 +342,44 @@ describe('Exam grace server', { concurrent: false }, () => {
           data: expect.objectContaining({ grace_period: true }),
         }),
       );
+      await withConfig({ features: { 'exam-grace-period': false } }, () =>
+        withUser(instructor, async () => {
+          const page = await helperClient.fetchCheerio(
+            `${siteUrl}/pl/course_instance/${courseInstanceId}/instructor/assessment_instance/${fixture.assessmentInstanceId}`,
+          );
+          expect(page.status).toBe(200);
+          expect(
+            page
+              .$('#logTable .badge')
+              .filter((_, badge) => page.$(badge).text() === 'Grace period'),
+          ).toHaveLength(1);
+        }),
+      );
+    });
+  });
+
+  test('retries a completed save without duplicating it or delaying finalization', async () => {
+    await withExam(async (fixture) => {
+      const { token } = await client(fixture, start).context.query();
+      const admission = await client(fixture, at(1_000)).beginSave.mutate({
+        token,
+        variantId: fixture.variantId,
+      });
+      const input = {
+        token,
+        saveId: admission.id,
+        formData: { __variant_id: fixture.variantId, c: '17' },
+      };
+      const saved = await client(fixture, at(2_000)).save.mutate(input);
+      expect(await client(fixture, at(31_000)).save.mutate(input)).toEqual(saved);
+      expect(await client(fixture, at(60_001)).finish.mutate({ token })).toEqual({
+        status: 'finished',
+      });
+      expect(await client(fixture, at(60_100)).save.mutate(input)).toEqual(saved);
+      expect((await latestSubmission(fixture)).id).toBe(saved.submissionId);
+      await expect(
+        client(fixture, new Date(Date.parse(admission.expiresAt) + 1)).save.mutate(input),
+      ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
     });
   });
 
@@ -436,8 +508,10 @@ describe('Exam grace server', { concurrent: false }, () => {
                   ),
                 ).toEqual(previous);
                 expect(await selectOptionalAssessmentInstanceGraceSave(id)).not.toBeNull();
-                await grace.saveWorkspace.mutate({ token, saveId: id });
-                expect(await selectOptionalAssessmentInstanceGraceSave(id)).toBeNull();
+                const saved = await grace.saveWorkspace.mutate({ token, saveId: id });
+                expect(await selectOptionalAssessmentInstanceGraceSave(id)).toMatchObject({
+                  submission_id: saved.submissionId,
+                });
                 expect(getGradedFiles).toHaveBeenLastCalledWith(expect.any(String), { deadline });
                 const submission = await latestSubmission(fixture);
                 expect(submission.raw_submitted_answer).toEqual(rawAnswer);

@@ -165,12 +165,13 @@ export async function isExamGracePeriodActive({
   return false;
 }
 
-async function enabled(course: Course, courseInstance: CourseInstance, authnUser: User) {
+// Use the student scope so auto-finish can check the same grant without an authenticated request.
+async function enabled(course: Course, courseInstance: CourseInstance, user: User) {
   return await features.enabled('exam-grace-period', {
     institution_id: course.institution_id,
     course_id: course.id,
     course_instance_id: courseInstance.id,
-    user_id: authnUser.id,
+    user_id: user.id,
   });
 }
 
@@ -212,7 +213,7 @@ export async function createExamGraceContext(
     assessment.type !== 'Exam' ||
     !assessmentInstance.open ||
     !authzResult.authorized_edit ||
-    !(await enabled(course, courseInstance, locals.authn_user))
+    !(await enabled(course, courseInstance, locals.user))
   ) {
     return null;
   }
@@ -289,7 +290,7 @@ export async function verifyExamGraceContext({
     !idsEqual(data.courseInstanceId, courseInstance.id) ||
     !idsEqual(data.userId, user.id) ||
     !idsEqual(data.authnUserId, authnUser.id) ||
-    !(await enabled(course, courseInstance, authnUser))
+    !(await enabled(course, courseInstance, user))
   ) {
     return null;
   }

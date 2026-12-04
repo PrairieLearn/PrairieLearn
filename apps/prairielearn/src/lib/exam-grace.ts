@@ -12,7 +12,7 @@ import {
 
 import { getCurrentRequestDate } from '../middlewares/date.js';
 import {
-  deleteAssessmentInstanceGraceSave,
+  completeAssessmentInstanceGraceSave,
   deleteExpiredAssessmentInstanceGraceSaves,
   hasActiveAssessmentInstanceGraceSaves,
   insertAssessmentInstanceGraceSave,
@@ -166,7 +166,6 @@ async function saveExamGraceAnswer({
     const instance = await lockAssessmentInstance(context.assessmentInstance.id);
     const admission = await selectOptionalAssessmentInstanceGraceSave(saveId);
     if (
-      !instance.open ||
       !admission ||
       !idsEqual(admission.assessment_instance_id, instance.id) ||
       !idsEqual(admission.user_id, context.userId) ||
@@ -175,6 +174,11 @@ async function saveExamGraceAnswer({
       (context.source === 'assessment' &&
         instance.date_limit?.getTime() !== context.deadline.getTime())
     ) {
+      throw new HttpStatusError(403, 'This exam save is no longer available');
+    }
+    // A retry may follow a committed save whose response never reached the student.
+    if (admission.submission_id !== null) return { submissionId: admission.submission_id };
+    if (!instance.open) {
       throw new HttpStatusError(403, 'This exam save is no longer available');
     }
     const row = await selectGraceVariant(context, admission.variant_id);
@@ -196,7 +200,10 @@ async function saveExamGraceAnswer({
       course,
       { workspaceFileDeadline: admission.deadline },
     );
-    await deleteAssessmentInstanceGraceSave(admission.id);
+    await completeAssessmentInstanceGraceSave({
+      id: admission.id,
+      submission_id: result.submission_id,
+    });
     return { submissionId: result.submission_id };
   });
 }
@@ -338,7 +345,7 @@ export async function finishExamGraceIfEnabled(
       institution_id: locals.course.institution_id,
       course_id: locals.course.id,
       course_instance_id: locals.course_instance.id,
-      user_id: locals.authn_user.id,
+      user_id: locals.user.id,
     }))
   ) {
     return null;
