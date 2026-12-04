@@ -198,8 +198,15 @@ interface Deadline {
  */
 interface ReviewRecord {
   id: string;
-  /** Contents are placeholders; per-file KV entries keep durable values small. */
+  /**
+   * Contents are placeholders; per-file KV entries keep durable values small. When `pathEntries`
+   * is set, the file lists are empty too, and the paths are in that many KV entries.
+   */
   snapshot: ReviewSnapshot;
+  /** Absent in records saved before paths moved out of the record. */
+  pathEntries?: number;
+  /** How many of the stored paths, which come first, are additions. */
+  additionCount?: number;
   result: RequestChangesResult | null;
   /**
    * Keeps the result from being delivered in a turn of its own; it goes to the agent with the
@@ -275,6 +282,10 @@ interface ActiveTurn {
 }
 
 const reviewFileKey = (reviewId: string, index: number) => `review-file:${reviewId}:${index}`;
+const reviewPathsKey = (reviewId: string, entry: number) => `review-paths:${reviewId}:${entry}`;
+// The record is rewritten on every change, and a review can have tens of thousands of paths.
+// 1,000 paths of at most 1,024 characters stay well under the 8 MB storage-entry limit.
+const REVIEW_PATHS_PER_ENTRY = 1000;
 
 /**
  * Owns a conversation's sandbox lifecycle: admit one turn, preserve edits, and recover failures.
@@ -1472,14 +1483,21 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     snapshot.additions.forEach((file, index) =>
       this.ctx.storage.kv.put(reviewFileKey(id, index), file.contents),
     );
+    const paths = [...snapshot.additions, ...snapshot.deletions].map((file) => file.path);
+    const pathEntries = Math.ceil(paths.length / REVIEW_PATHS_PER_ENTRY);
+    for (let entry = 0; entry < pathEntries; entry++) {
+      this.ctx.storage.kv.put(
+        reviewPathsKey(id, entry),
+        paths.slice(entry * REVIEW_PATHS_PER_ENTRY, (entry + 1) * REVIEW_PATHS_PER_ENTRY),
+      );
+    }
     this.setRecord({
       ...this.record,
       review: {
         id,
-        snapshot: {
-          ...snapshot,
-          additions: snapshot.additions.map(({ path }) => ({ path, contents: '' })),
-        },
+        snapshot: { ...snapshot, additions: [], deletions: [] },
+        pathEntries,
+        additionCount: snapshot.additions.length,
         result: null,
         waitsForResume: false,
       },
@@ -1495,11 +1513,32 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     };
   }
 
+  private reviewPaths(review: ReviewRecord) {
+    if (review.pathEntries === undefined) {
+      return {
+        additions: review.snapshot.additions.map((file) => file.path),
+        deletions: review.snapshot.deletions.map((file) => file.path),
+      };
+    }
+    const paths: string[] = [];
+    for (let entry = 0; entry < review.pathEntries; entry++) {
+      paths.push(...this.ctx.storage.kv.get<string[]>(reviewPathsKey(review.id, entry))!);
+    }
+    return {
+      additions: paths.slice(0, review.additionCount),
+      deletions: paths.slice(review.additionCount),
+    };
+  }
+
   private reviewFiles(review: ReviewRecord) {
-    return review.snapshot.additions.map((file, index) => ({
-      path: file.path,
-      contents: this.ctx.storage.kv.get<string>(reviewFileKey(review.id, index))!,
-    }));
+    const { additions, deletions } = this.reviewPaths(review);
+    return {
+      additions: additions.map((path, index) => ({
+        path,
+        contents: this.ctx.storage.kv.get<string>(reviewFileKey(review.id, index))!,
+      })),
+      deletions: deletions.map((path) => ({ path })),
+    };
   }
 
   /** PrairieLearn answered, or the request failed; a review it did not approve waits as usual. */
@@ -1513,18 +1552,23 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private settleReview(reviewId: string) {
     const review = this.record.review;
     if (review?.id !== reviewId) return;
-    review.snapshot.additions.forEach((_, index) =>
-      this.ctx.storage.kv.delete(reviewFileKey(review.id, index)),
-    );
+    const additionCount = review.additionCount ?? review.snapshot.additions.length;
+    for (let index = 0; index < additionCount; index++) {
+      this.ctx.storage.kv.delete(reviewFileKey(review.id, index));
+    }
+    for (let entry = 0; entry < (review.pathEntries ?? 0); entry++) {
+      this.ctx.storage.kv.delete(reviewPathsKey(review.id, entry));
+    }
     this.setRecord({ ...this.record, review: null });
   }
 
   /** Before the agent continues, make saved local files the next review's baseline. */
   private async advanceLocalBaseline(review: ReviewRecord) {
     if (review.result?.publication.status !== 'saved_locally') return;
+    const { additions, deletions } = this.reviewFiles(review);
     await this.sandbox.advanceLocalBaseline([
-      ...this.reviewFiles(review),
-      ...review.snapshot.deletions.map((file) => ({ path: file.path, contents: null })),
+      ...additions,
+      ...deletions.map((file) => ({ path: file.path, contents: null })),
     ]);
   }
 
@@ -1532,7 +1576,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   getReview(reviewId: string): Review | null {
     const review = this.record.review;
     if (review?.id !== reviewId) return null;
-    return { id: review.id, snapshot: { ...review.snapshot, additions: this.reviewFiles(review) } };
+    return { id: review.id, snapshot: { ...review.snapshot, ...this.reviewFiles(review) } };
   }
 
   /**

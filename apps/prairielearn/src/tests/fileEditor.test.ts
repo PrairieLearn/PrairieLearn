@@ -18,7 +18,7 @@ import { checkReviewConflicts } from '../ee/lib/course-agent/review-conflicts.js
 import { b64EncodeUnicode } from '../lib/base64-util.js';
 import { config } from '../lib/config.js';
 import { JobSequenceSchema } from '../lib/db-types.js';
-import { FileUploadEditor } from '../lib/editors.js';
+import { FileDeleteEditor, FileUploadEditor, MultiEditor } from '../lib/editors.js';
 import { EXAMPLE_COURSE_PATH } from '../lib/paths.js';
 import { getJobSequence } from '../lib/server-jobs.js';
 import { encodePath } from '../lib/uri-util.js';
@@ -328,6 +328,64 @@ describe('test file editor', { timeout: 20_000 }, function () {
         await execa('git', ['fetch'], { cwd: course.path });
         await execa('git', ['reset', '--hard', 'origin/master'], { cwd: course.path });
       }
+    });
+
+    it('publishes a Git review that deletes more files than fit in command arguments', async () => {
+      const course = await selectCourseById('1');
+      const user = await selectUserById('1');
+      // About 2.4 MB of paths, more than Linux and macOS allow in a command's arguments.
+      const directory = path.join(
+        'clientFilesCourse',
+        ...Array.from({ length: 4 }, (_, index) => `${index}`.repeat(200)),
+      );
+      const paths = Array.from({ length: 3000 }, (_, index) => path.join(directory, `${index}.js`));
+      await fs.mkdirs(path.join(courseRepo.courseOriginDir, directory));
+      for (const file of paths) {
+        await fs.writeFile(path.join(courseRepo.courseOriginDir, file), '');
+      }
+      await execa('git', ['add', 'clientFilesCourse'], { cwd: courseRepo.courseOriginDir });
+      await execa('git', ['commit', '-m', 'Vendored files'], { cwd: courseRepo.courseOriginDir });
+      await execa('git', ['fetch'], { cwd: course.path });
+      await execa('git', ['reset', '--hard', 'origin/master'], { cwd: course.path });
+      const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], {
+        cwd: course.path,
+      });
+      const snapshot: Extract<ReviewSnapshot, { type: 'github' }> = {
+        type: 'github',
+        repository: 'PrairieLearn/course',
+        branch: 'master',
+        baseCommit,
+        additions: [],
+        deletions: paths.map((file) => ({ path: file })),
+      };
+      await withConfig({ fileEditorUseGit: true }, async () => {
+        const locals = {
+          course,
+          user,
+          authz_data: { has_course_permission_edit: true, authn_user: user },
+        };
+        const container = {
+          rootPath: course.path,
+          invalidRootPaths: [path.join(course.path, '.git')],
+        };
+        const editor = new MultiEditor(
+          { locals, description: 'Delete vendored files' },
+          paths.map(
+            (file) =>
+              new FileDeleteEditor({ locals, container, deletePath: path.join(course.path, file) }),
+          ),
+        );
+        const job = await editor.prepareServerJob();
+        await editor.executeWithServerJob(job, {
+          beforeWrite: (job) => checkReviewConflicts(course, snapshot, job),
+        });
+      });
+      const { stdout: published } = await execa(
+        'git',
+        ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'clientFilesCourse'],
+        { cwd: courseRepo.courseOriginDir },
+      );
+      assert.notInclude(published, paths[0]);
     });
 
     it('saves a Git review whose base is newer than the PL checkout', async () => {

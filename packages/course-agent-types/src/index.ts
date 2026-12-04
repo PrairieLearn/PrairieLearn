@@ -91,12 +91,17 @@ export const CreateConversationInput = z.strictObject({
   pages: PageCatalogSchema.optional(),
 });
 
-// Leave room for base64 encoding within the Durable Object's 2 MB storage-entry limit.
+// Each proposed file is one Durable Object storage entry, base64-encoded.
 // TODO: Store review contents in R2 and stream them to PL instead of buffering whole reviews.
 export const MAX_REVIEW_FILE_BYTES = 1024 * 1024;
-// Capture counts base64-encoded originals and proposed contents; leave room for metadata
-// under Cloudflare's 32 MiB serialized RPC limit.
+// Capture counts the base64-encoded proposed contents and the originals of modified files, which
+// PL reads to display the diff. Deleted files don't count: PL reads them from its own checkout.
 export const MAX_REVIEW_BYTES = 20 * 1024 * 1024;
+// Large enough to delete a directory of vendored assets, such as a copy of MathJax with about
+// 32,000 files. The agent service stores paths in batches; PL never passes them as arguments.
+export const MAX_REVIEW_FILES = 50_000;
+// The agent receives conflicting paths as text, so a long list is cut off.
+export const MAX_REVIEW_CONFLICT_PATHS = 100;
 
 const ReviewPathSchema = z
   .string()
@@ -132,7 +137,7 @@ export const RequestChangesResultSchema = z
       z.strictObject({ status: z.literal('saved_locally') }),
       z.strictObject({
         status: z.literal('conflict'),
-        paths: z.array(ReviewPathSchema).min(1).max(100),
+        paths: z.array(ReviewPathSchema).min(1).max(MAX_REVIEW_CONFLICT_PATHS),
       }),
       z.strictObject({ status: z.literal('published') }),
       z.strictObject({ status: z.literal('failed'), error: z.string() }),
@@ -181,8 +186,8 @@ export type RequestChangesResult = z.infer<typeof RequestChangesResultSchema>;
 const ReviewFilesShape = {
   additions: z
     .array(z.strictObject({ path: ReviewPathSchema, contents: ReviewContentsSchema }))
-    .max(100),
-  deletions: z.array(z.strictObject({ path: ReviewPathSchema })).max(100),
+    .max(MAX_REVIEW_FILES),
+  deletions: z.array(z.strictObject({ path: ReviewPathSchema })).max(MAX_REVIEW_FILES),
 };
 
 /** Captured file contents for instructor review, independent of the live sandbox. */
@@ -200,7 +205,7 @@ export const ReviewSnapshotSchema = z
   .refine((snapshot) => {
     const paths = [...snapshot.additions, ...snapshot.deletions].map((file) => file.path);
     return (
-      paths.length <= 100 &&
+      paths.length <= MAX_REVIEW_FILES &&
       new Set(paths).size === paths.length &&
       snapshot.additions.reduce((size, file) => size + file.contents.length, 0) <= MAX_REVIEW_BYTES
     );

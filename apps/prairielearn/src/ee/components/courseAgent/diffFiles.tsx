@@ -225,6 +225,19 @@ export function viewerStyle(themeType: 'light' | 'dark') {
   } as CSSProperties;
 }
 
+/** How diffs look in the chat and in the review dialog. */
+export function diffViewOptions(themeType: 'light' | 'dark') {
+  return {
+    theme: THEME,
+    themeType,
+    overflow: 'wrap',
+    lineDiffType: 'word',
+    // Mark changed lines with +/−, not just color.
+    diffIndicators: 'classic',
+    unsafeCSS: INDICATOR_CSS,
+  } as const;
+}
+
 /** One file's changes, or a notice when there are no lines to show. */
 export function FileChanges({
   file,
@@ -258,13 +271,7 @@ export function FileChanges({
       options={{
         // One side of an added or deleted file is empty, so split adds nothing.
         diffStyle: split && file.change === 'modified' ? 'split' : 'unified',
-        theme: THEME,
-        themeType,
-        overflow: 'wrap',
-        lineDiffType: 'word',
-        // Mark changed lines with +/−, not just color.
-        diffIndicators: 'classic',
-        unsafeCSS: INDICATOR_CSS,
+        ...diffViewOptions(themeType),
         disableFileHeader: !showFileName,
       }}
     />

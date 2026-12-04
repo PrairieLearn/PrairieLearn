@@ -342,9 +342,11 @@ export abstract class Editor {
           }
 
           job.info('Commit changes');
-          await job.exec('git', ['add', ...writeResult.pathsToAdd], {
+          // Arguments can't hold the paths of a large edit, such as deleting thousands of files.
+          await job.exec('git', ['add', '--pathspec-from-file=-', '--pathspec-file-nul'], {
             cwd: this.course.path,
             env: gitEnv,
+            input: writeResult.pathsToAdd.map((path) => `${path}\0`).join(''),
           });
           await job.exec(
             'git',
@@ -354,12 +356,12 @@ export abstract class Editor {
               '-c',
               `user.email="${this.user.email || this.user.uid}"`,
               'commit',
-              '-m',
-              writeResult.commitMessage,
+              '--file=-',
             ],
             {
               cwd: this.course.path,
               env: gitEnv,
+              input: writeResult.commitMessage,
             },
           );
         };
@@ -2693,6 +2695,8 @@ export class CourseInfoCreateEditor extends Editor {
   }
 }
 
+const MAX_MULTI_EDITOR_COMMIT_MESSAGE_LENGTH = 1000;
+
 export class MultiEditor extends Editor {
   private editors: Editor[];
 
@@ -2729,10 +2733,17 @@ export class MultiEditor extends Editor {
 
     if (!didChange) return null;
 
-    return {
-      pathsToAdd: Array.from(pathsToAdd),
-      commitMessage: commitMessages.join('; '),
-    };
+    // A large edit, such as deleting thousands of files, would otherwise make a message of megabytes.
+    let commitMessage = '';
+    for (const [index, message] of commitMessages.entries()) {
+      const next = commitMessage ? `${commitMessage}; ${message}` : message;
+      if (commitMessage && next.length > MAX_MULTI_EDITOR_COMMIT_MESSAGE_LENGTH) {
+        commitMessage += `; and ${commitMessages.length - index} more changes`;
+        break;
+      }
+      commitMessage = next;
+    }
+    return { pathsToAdd: Array.from(pathsToAdd), commitMessage };
   }
 }
 
