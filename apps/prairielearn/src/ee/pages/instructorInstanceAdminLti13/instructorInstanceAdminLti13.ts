@@ -15,7 +15,7 @@ import {
   Lti13CourseInstanceSchema,
   Lti13InstanceSchema,
 } from '../../../lib/db-types.js';
-import { runWithSharedEnrollmentBarrier } from '../../../lib/enrollment/barrier.js';
+import { runWithExclusiveEnrollmentBarrier } from '../../../lib/enrollment/barrier.js';
 import { typedAsyncHandler } from '../../../lib/res-locals.js';
 import { createServerJob } from '../../../lib/server-jobs.js';
 import { getCanonicalHost } from '../../../lib/url.js';
@@ -171,15 +171,20 @@ router.post(
     };
 
     if (req.body.__action === 'delete_lti13_course_instance') {
-      // Deleting the LTI course instance cascades through
-      // `enrollments.pending_lti13_course_instance_id`, so it must take the enrollment barrier.
-      await runWithSharedEnrollmentBarrier(res.locals.course_instance.id, async () => {
+      // Pending invitations from this link have never been used, so they are
+      // deleted with it. Enrollments that a student joined keep their history
+      // and only lose the link. The exclusive barrier keeps a concurrent roster
+      // operation or admission from adding a reference to the link meanwhile.
+      await runWithExclusiveEnrollmentBarrier(res.locals.course_instance.id, async () => {
+        const params = {
+          course_instance_id: res.locals.course_instance.id,
+          lti13_course_instance_id: req.params.unsafe_lti13_course_instance_id,
+        };
+        await execute(sql.delete_lti13_pending_enrollments, params);
+        await execute(sql.clear_lti13_enrollment_links, params);
         const deleted_lti13_course_instance = await queryRow(
           sql.delete_lti13_course_instance,
-          {
-            course_instance_id: res.locals.course_instance.id,
-            lti13_course_instance_id: req.params.unsafe_lti13_course_instance_id,
-          },
+          params,
           Lti13CourseInstanceSchema,
         );
         // oxlint-disable-next-line typescript/no-deprecated
