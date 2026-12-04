@@ -1737,7 +1737,7 @@ def _resolve_ast_error_offset(source: _MappedText, code: str, offset: int) -> in
 
 
 def sympy_to_json(
-    a: sympy.Expr | sympy.Set | sympy.Tuple,
+    a: sympy.Basic,
     *,
     allow_complex: bool = True,
     allow_trig_functions: bool = True,
@@ -2500,16 +2500,36 @@ def try_parse_symbolic_submission(
             expression, exc, allow_complex=allow_complex
         )
 
+    return serialize_symbolic_submission(
+        parsed,
+        allow_complex=allow_complex,
+        allow_sets=allow_sets,
+        allow_trig_functions=allow_trig_functions,
+        simplify_expression=simplify_expression,
+    )
+
+
+def serialize_symbolic_submission(
+    parsed: sympy.Expr,
+    *,
+    allow_complex: bool,
+    allow_sets: bool,
+    allow_trig_functions: bool,
+    simplify_expression: bool,
+) -> SymbolicSubmissionParseResult:
+    """Serialize a parsed submission and verify it can be restored with the same settings."""
     try:
         submission_json = sympy_to_json(
             parsed,
             allow_complex=allow_complex,
             allow_sets=allow_sets,
+            allow_trig_functions=allow_trig_functions,
         )
         json_to_sympy(
             submission_json,
             allow_complex=allow_complex,
             allow_sets=allow_sets,
+            allow_trig_functions=allow_trig_functions,
             simplify_expression=simplify_expression,
         )
     except Exception:

@@ -2933,6 +2933,9 @@ importers:
 
   packages/symbolic-input:
     dependencies:
+      '@cortex-js/compute-engine':
+        specifier: ^0.102.0
+        version: 0.102.0
       jquery:
         specifier: ^3.7.1 <4
         version: 3.8.0
