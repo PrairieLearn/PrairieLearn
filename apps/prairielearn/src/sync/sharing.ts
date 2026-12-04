@@ -1,5 +1,7 @@
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
+import { execa } from 'execa';
 import { z } from 'zod';
 
 import * as sqldb from '@prairielearn/postgres';
@@ -7,20 +9,59 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { type ServerJobLogger } from '../lib/server-jobs.js';
 import { selectQuestionsUsedInOtherCourses } from '../models/question.js';
+import { QuestionJsonSchema } from '../schemas/infoQuestion.js';
 
 import { type CourseData } from './course-db.js';
-import { readQuestionContentChanges } from './questionContent.js';
+import { readQuestionContentChanges } from './questionSync.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
-/** A metadata-free change cannot remove a question or change its sharing declarations. */
-export async function changesOnlyQuestionContent(
+const rawQuestionSchema = z
+  .record(z.string(), z.unknown())
+  .refine((data) => QuestionJsonSchema.safeParse(data).success);
+
+async function readQuestionMetadataWithoutTitle(
+  coursePath: string,
+  revision: string,
+  file: string,
+) {
+  const blob = await execa('git', ['show', `${revision}:./${file}`], {
+    cwd: coursePath,
+    reject: false,
+  });
+  if (blob.exitCode !== 0) return null;
+  let json: unknown;
+  try {
+    json = JSON.parse(blob.stdout);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return null;
+  }
+  const parsed = rawQuestionSchema.safeParse(json);
+  if (!parsed.success) return null;
+  const { title: _title, ...metadata } = parsed.data;
+  return metadata;
+}
+
+/** Question content and title changes leave question identity and sharing declarations intact. */
+export async function changesOnlyQuestionContentOrTitles(
   coursePath: string,
   previousRevision: string,
   revision: string,
 ): Promise<boolean> {
-  const files = await readQuestionContentChanges(coursePath, previousRevision, revision);
-  return files?.every((file) => path.posix.basename(file) !== 'info.json') ?? false;
+  const files = await readQuestionContentChanges(coursePath, previousRevision, revision, {
+    requireUnchangedMetadataMode: true,
+  });
+  if (!files) return false;
+  for (const file of files) {
+    if (path.posix.basename(file) !== 'info.json') continue;
+    const [before, after] = await Promise.all([
+      readQuestionMetadataWithoutTitle(coursePath, previousRevision, file),
+      readQuestionMetadataWithoutTitle(coursePath, revision, file),
+    ]);
+    if (!before || !after || !isDeepStrictEqual(before, after)) return false;
+  }
+  return true;
 }
 
 interface SharedQuestion {

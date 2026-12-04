@@ -26,7 +26,7 @@ import {
 import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
 import * as courseDB from '../sync/course-db.js';
-import { changesOnlyQuestionContent } from '../sync/sharing.js';
+import { changesOnlyQuestionContentOrTitles } from '../sync/sharing.js';
 import { getSyncConfiguration } from '../sync/syncConfiguration.js';
 import * as syncFromDisk from '../sync/syncFromDisk.js';
 
@@ -350,7 +350,7 @@ export abstract class Editor {
               course_id: this.course.id,
               institution_id: this.course.institution_id,
             })) &&
-            (await changesOnlyQuestionContent(this.course.path, startGitHash, revision))
+            (await changesOnlyQuestionContentOrTitles(this.course.path, startGitHash, revision))
           ) {
             return;
           }
@@ -1870,7 +1870,7 @@ export class QuestionRenameEditor extends Editor {
 
       // Only add to pathsToAdd if we haven't already added the question path.
       if (!qidChanging) {
-        pathsToAdd.push(questionPath);
+        pathsToAdd.push(questionInfoPath);
       }
     }
 
