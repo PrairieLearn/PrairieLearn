@@ -866,13 +866,13 @@ it('adds a message to the running turn only while the agent works', async () => 
 it('replies with an auto-approved action outcome, and delivers an asked-for one in a later turn', async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
-  const request = { action: 'students_invite', input: { uids: ['a@example.com'] } };
+  const request = { action: 'student_labels_add_students', input: { uids: ['a@example.com'] } };
   const outcome = (decision: 'approved' | 'denied'): ActionResult => ({
     kind: 'action',
     ...request,
     decision,
     ...(decision === 'approved'
-      ? { outcome: { status: 'succeeded', summary: 'Invited 1 student.' } }
+      ? { outcome: { status: 'succeeded', summary: 'Added 1 student to the label "Extra time".' } }
       : {}),
   });
   let autoApprove: boolean | 'refuse' = 'refuse';
@@ -902,11 +902,16 @@ it('replies with an auto-approved action outcome, and delivers an asked-for one 
   autoApprove = true;
   expect(await requestAction()).toEqual({
     success: true,
-    text: 'The action ran: Invited 1 student.',
+    text: 'The action ran: Added 1 student to the label "Extra time".',
   });
   expect(conversation.state.reviewId).toBeNull();
   expect(reviewParts()).toMatchObject([
-    { data: { kind: 'action', summary: expect.stringContaining('it ran: Invited 1 student.') } },
+    {
+      data: {
+        kind: 'action',
+        summary: expect.stringContaining('it ran: Added 1 student to the label "Extra time".'),
+      },
+    },
   ]);
 
   autoApprove = false;
@@ -921,36 +926,39 @@ it('replies with an auto-approved action outcome, and delivers an asked-for one 
   await conversation.deliverWaitingResult();
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledTimes(2));
   expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.text).toContain(
-    'The instructor denied the students_invite action, so nothing was changed.',
+    'The instructor denied the student_labels_add_students action, so nothing was changed.',
   );
 });
 
 it('holds an auto-approved action for the next message when the turn stops while PrairieLearn runs it', async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
-  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
   const input = { uids: ['a@example.com'] };
   const { conversation, finish, nextTurn } = await dataConversation(async () => {
     conversation.recordReviewResult(conversation.state.reviewId!, {
       kind: 'action',
-      action: 'students_invite',
+      action: 'student_labels_add_students',
       input,
       decision: 'approved',
-      outcome: { status: 'succeeded', summary: 'Invited 1 student.' },
+      outcome: { status: 'succeeded', summary: 'Added 1 student to the label "Extra time".' },
       autoApproved: true,
     });
     void conversation['stopLive']();
     await finish();
+    // The instructor's next message starts a turn before PrairieLearn answers this request.
+    expect(conversation.state.reviewWaitsForMessage).toBe(true);
+    await conversation.deliverWaitingResult();
+    expect(SandboxTurn).toHaveBeenCalledOnce();
+    await nextTurn();
     return Response.json({ approved: true });
   });
 
-  await conversation['requestCourseAction']({ action: 'students_invite', input });
-  expect(conversation.state.reviewWaitsForMessage).toBe(true);
-  await conversation.deliverWaitingResult();
-  expect(SandboxTurn).toHaveBeenCalledOnce();
-  await nextTurn();
+  await conversation['requestCourseAction']({ action: 'student_labels_add_students', input });
   expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.text).toContain(
-    'it ran: Invited 1 student.',
+    'it ran: Added 1 student to the label "Extra time".',
   );
+  // The card belongs to the stopped turn, so the next turn's stream doesn't get it.
+  expect(emit.mock.calls.filter(([chunk]) => chunk.type === 'data-review')).toEqual([]);
 });
 
 it('tells the agent an action may have run when PrairieLearn does not answer', async () => {
@@ -970,14 +978,14 @@ it('acknowledges an action result re-sent with its input keys in another order',
   vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
   const { conversation } = await dataConversation(async () => Response.json({ approved: false }));
   const input = { course_instance_short_name: 'Sp15', uids: ['a@example.com'] };
-  await conversation['requestCourseAction']({ action: 'students_invite', input });
+  await conversation['requestCourseAction']({ action: 'student_labels_add_students', input });
   const reviewId = conversation.state.reviewId!;
   const result: ActionResult = {
     kind: 'action',
-    action: 'students_invite',
+    action: 'student_labels_add_students',
     input,
     decision: 'approved',
-    outcome: { status: 'succeeded', summary: 'Invited 1 student.' },
+    outcome: { status: 'succeeded', summary: 'Added 1 student to the label "Extra time".' },
   };
   expect(conversation.recordReviewResult(reviewId, result)).toBe(true);
   // PrairieLearn re-sends results from jsonb, which orders an input's keys differently.
@@ -990,7 +998,7 @@ it('acknowledges an action result re-sent with its input keys in another order',
   expect(
     conversation.recordReviewResult(reviewId, {
       ...result,
-      outcome: { status: 'succeeded', summary: 'Invited 2 students.' },
+      outcome: { status: 'succeeded', summary: 'Added 2 students to the label "Extra time".' },
     }),
   ).toBe(false);
 });

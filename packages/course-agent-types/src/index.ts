@@ -472,9 +472,10 @@ export type AutoApproveResponse = z.infer<typeof AutoApproveResponseSchema>;
 
 /**
  * The body of the agent service's request that PrairieLearn auto-approve a review. The kind tells
- * PrairieLearn to check an action request first, in either mode.
+ * PrairieLearn to check an action request first, in either mode. Agent services released before
+ * actions send no kind, and their requests keep working while their conversations finish.
  */
-export const AutoApproveRequestSchema = z.strictObject({ kind: ReviewKindSchema });
+export const AutoApproveRequestSchema = z.object({ kind: ReviewKindSchema.optional() });
 
 /**
  * Input the agent requested from staff with Codex's `request_user_input_async`, in a

@@ -25,7 +25,7 @@ const LabelInputSchema = z.strictObject({
     ),
   // The Students page takes up to 1000 students at a time.
   uids: z
-    .array(z.email())
+    .array(z.string().trim().min(1))
     .min(1)
     .max(1000)
     .describe(
@@ -69,7 +69,7 @@ export const studentActions = {
   student_labels_add_students: courseInstanceAction({
     description:
       'Add students to an existing student label, as the Students page does. Labels themselves are defined in the course files.',
-    requiredRole: ['Student Data Editor'],
+    courseInstanceRole: 'Student Data Editor',
     input: LabelInputSchema,
     run: async ({ ctx, input }) => {
       const label = await selectLabel(ctx, input.label_name);
@@ -87,7 +87,7 @@ export const studentActions = {
   }),
   student_labels_remove_students: courseInstanceAction({
     description: 'Remove students from a student label, as the Students page does.',
-    requiredRole: ['Student Data Editor'],
+    courseInstanceRole: 'Student Data Editor',
     input: LabelInputSchema,
     run: async ({ ctx, input }) => {
       const label = await selectLabel(ctx, input.label_name);

@@ -26,7 +26,8 @@ const IssuesInputSchema = z.strictObject({
 
 /** The course's issues among `issueIds`; refused if one is not the course's. */
 async function selectIssues(ctx: CourseActionContext, issueIds: string[]) {
-  const ids = [...new Set(issueIds)];
+  // The database returns IDs without leading zeros, so compare them that way.
+  const ids = [...new Set(issueIds.map((id) => BigInt(id).toString()))];
   const issues = await selectIssuesByIdsInCourse({ course_id: ctx.course.id, issue_ids: ids });
   const found = new Set(issues.map((issue) => issue.id));
   const missing = ids.filter((id) => !found.has(id));
@@ -83,7 +84,7 @@ export const issueActions = {
   issues_close: action({
     description:
       'Close open issues, as on the Issues page. Issues that are already closed are left as they are.',
-    requiredRole: ['Editor'],
+    courseRole: 'Editor',
     input: IssuesInputSchema,
     run: async ({ ctx, input }) => {
       const issues = await selectIssues(ctx, input.issue_ids);
@@ -101,7 +102,7 @@ export const issueActions = {
   issues_reopen: action({
     description:
       'Reopen closed issues, as on the Issues page. Issues that are already open are left as they are.',
-    requiredRole: ['Editor'],
+    courseRole: 'Editor',
     input: IssuesInputSchema,
     run: async ({ ctx, input }) => {
       const issues = await selectIssues(ctx, input.issue_ids);
@@ -124,7 +125,7 @@ export const issueActions = {
   issues_report: action({
     description:
       'Report an issue on a question version, as the "Report an issue" button does. A version that belongs to a student needs Student Data Viewer access to its course instance.',
-    requiredRole: ['Previewer'],
+    courseRole: 'Previewer',
     input: ReportInputSchema,
     run: async ({ ctx, input }) => {
       const variant = await selectReportableVariant(ctx, input.variant_id);

@@ -103,6 +103,8 @@ const CourseActionArguments = z.strictObject({
   action: z.string().min(1).max(100).describe('Action to ask for, from list_course_actions.'),
   input: z
     .record(z.string(), z.unknown())
+    // PrairieLearn keeps the input with the instructor's decision, and Postgres cannot store NUL.
+    .refine((input) => !JSON.stringify(input).includes('\\u0000'), 'Input text cannot contain NUL.')
     .describe("The action's input, as list_course_actions describes it."),
 });
 export type CourseActionRequest = z.infer<typeof CourseActionArguments>;

@@ -32,7 +32,6 @@ import { runInTransactionAsync } from '@prairielearn/postgres';
 import { run } from '@prairielearn/run';
 import * as Sentry from '@prairielearn/sentry';
 
-import { constructCourseOrInstanceContext } from '../../../lib/authz-data.js';
 import { config } from '../../../lib/config.js';
 import type {
   Course,
@@ -57,8 +56,8 @@ import {
   updateCourseAgentReviewStuckReported,
 } from '../../models/course-agent-review.js';
 
-import { courseAgentEnabled } from './access.js';
-import { CourseActionError, buildCourseActionContext } from './actions/action.js';
+import { buildCourseAgentOwnerAuthz, courseAgentEnabled } from './access.js';
+import { CourseActionError } from './actions/action.js';
 import { selectCourseAction } from './actions/index.js';
 import {
   deliverCourseAgentReviewResult,
@@ -230,6 +229,7 @@ export async function postReviewDecision({
   decision,
   viaMessage = false,
   autoApproved = false,
+  pendingReview,
 }: {
   course: Pick<Course, 'id'>;
   conversation: CourseAgentConversation;
@@ -241,6 +241,8 @@ export async function postReviewDecision({
   viaMessage?: boolean;
   /** PrairieLearn is approving for the owner because the conversation auto-approves. */
   autoApproved?: boolean;
+  /** The review, if the caller already has it from the agent service. */
+  pendingReview?: Review;
 }) {
   const key = { course_agent_conversation_id: conversation.id, agent_review_id: reviewId };
   const existing = await selectOptionalCourseAgentReview(key);
@@ -249,10 +251,11 @@ export async function postReviewDecision({
     if (viaMessage) await deliverDenialByMessage(conversation, existing);
     return { decision };
   }
-  const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
+  const review =
+    pendingReview ?? (await getCourseAgentReview(conversation.agent_conversation_id, reviewId));
   if (!review) throw new HttpStatusError(409, 'This review is no longer pending.');
   if (review.kind === 'action' && decision === 'approved') {
-    return await runApprovedAction({ conversation, user, review, key, autoApproved });
+    return await runApprovedAction({ conversation, review, key, autoApproved });
   }
   // A denial, or a decision on data access, has its result at once: there is nothing to save.
   if (decision === 'denied' || review.kind !== 'changes') {
@@ -344,18 +347,18 @@ function actionFailureMessage(error: unknown) {
 }
 
 /**
- * Runs an approved action as `user`, checking it again first, and records the decision with its
- * outcome in the same transaction. A run that fails changes nothing and is recorded as failed.
+ * Runs an approved action as the conversation's owner, checking it again first, and records the
+ * decision with its outcome in the same transaction. A run that fails changes nothing and is
+ * recorded as failed. Only the owner can decide, and an owner who is emulating someone else still
+ * acts as themselves.
  */
 async function runApprovedAction({
   conversation,
-  user,
   review,
   key,
   autoApproved,
 }: {
   conversation: CourseAgentConversation;
-  user: User;
   review: Extract<Review, { kind: 'action' }>;
   key: { course_agent_conversation_id: string; agent_review_id: string };
   autoApproved: boolean;
@@ -375,11 +378,15 @@ async function runApprovedAction({
       job_sequence_id: null,
       result,
     });
+  const owner = await selectUserById(conversation.user_id);
   let recorded: { row: CourseAgentReview; result: ActionResult } | null;
   try {
     recorded = await runInTransactionAsync(async () => {
-      const ctx = await buildCourseActionContext(user, conversation.course_id);
-      const { summary } = await selectCourseAction(review.action).run(ctx, review.input);
+      const { summary } = await selectCourseAction(review.action).run(
+        owner,
+        conversation.course_id,
+        review.input,
+      );
       const result: ActionResult = { ...approved, outcome: { status: 'succeeded', summary } };
       const row = await record(result);
       if (!row) throw new DecisionConflict();
@@ -403,17 +410,13 @@ async function runApprovedAction({
 }
 
 /** Refuses an action request its owner could not carry out, before anyone is asked. */
-async function checkActionRequest(conversation: CourseAgentConversation, reviewId: string) {
-  const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
-  if (review?.kind !== 'action') {
-    throw new HttpStatusError(409, 'This review is no longer pending.');
-  }
+async function checkActionRequest(
+  owner: User,
+  conversation: CourseAgentConversation,
+  review: Extract<Review, { kind: 'action' }>,
+) {
   try {
-    const ctx = await buildCourseActionContext(
-      await selectUserById(conversation.user_id),
-      conversation.course_id,
-    );
-    await selectCourseAction(review.action).check(ctx, review.input);
+    await selectCourseAction(review.action).check(owner, conversation.course_id, review.input);
   } catch (error) {
     if (error instanceof CourseActionError) throw new HttpStatusError(400, error.message);
     throw error;
@@ -430,51 +433,44 @@ async function checkActionRequest(conversation: CourseAgentConversation, reviewI
 export async function autoApproveReview(
   agentConversationId: string,
   reviewId: string,
-  kind: ReviewKind,
+  /** Absent from agent services released before actions, which cannot request one. */
+  kind: ReviewKind | undefined,
 ): Promise<AutoApproveResponse> {
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentConversationId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
-  if (kind === 'action') await checkActionRequest(conversation, reviewId);
-  if (conversation.approval_mode !== 'always_approve') return { approved: false };
   const user = await selectUserById(conversation.user_id);
-  const { authzData, course, institution } = await constructCourseOrInstanceContext({
-    user,
-    course_id: conversation.course_id,
-    course_instance_id: null,
-    ip: null,
-    req_date: new Date(),
-    // Administrator access never applies to the course agent.
-    is_administrator: false,
-    // There is no request, so no IP address to derive exam mode from.
-    overrides: { mode: 'Public' },
-  });
+  let pendingReview: Review | undefined;
+  if (kind === 'action') {
+    const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
+    if (review?.kind !== 'action') {
+      throw new HttpStatusError(409, 'This review is no longer pending.');
+    }
+    await checkActionRequest(user, conversation, review);
+    pendingReview = review;
+  }
+  if (conversation.approval_mode !== 'always_approve') return { approved: false };
+  const owner = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
   if (
-    !authzData ||
+    !owner ||
     !(await courseAgentEnabled({
-      course,
-      institution,
+      course: owner.course,
+      institution: owner.institution,
       authn_user: user,
       authn_is_administrator: false,
-      authz_data: {
-        has_course_permission_own: authzData.has_course_permission_own,
-        authn_has_course_permission_own: authzData.has_course_permission_own,
-        is_institution_administrator: authzData.is_institution_administrator,
-      },
+      authz_data: owner.authz_data,
     }))
   ) {
     return { approved: false };
   }
   await postReviewDecision({
-    course,
+    course: owner.course,
     conversation,
     user,
-    authzData: {
-      has_course_permission_edit: authzData.has_course_permission_edit,
-      authn_user: user,
-    },
+    authzData: owner.authz_data,
     reviewId,
     decision: 'approved',
     autoApproved: true,
+    pendingReview,
   });
   return { approved: true };
 }

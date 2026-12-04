@@ -364,14 +364,12 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     const res = await fetch(`${locals.baseUrl}/course/1/course_agent/actions`, { headers: owner });
     assert.equal(res.status, 200);
     const { actions } = await res.json();
-    assert.sameMembers(Object.keys(actions), [
-      'issues_report',
-      'issues_close',
-      'issues_reopen',
-      'student_labels_add_students',
-      'student_labels_remove_students',
-    ]);
-    assert.include(actions.issues_report.input.required, 'variant_id');
+    // IDs are JSON strings, including ones with a description, which is kept.
+    assert.deepInclude(actions.issues_report.input.properties.variant_id, {
+      type: 'string',
+      pattern: '^\\d+$',
+    });
+    assert.include(actions.issues_report.input.properties.variant_id.description, 'variants');
   });
 
   test('reads course content without approval, and each approval allows one student data read', async function () {

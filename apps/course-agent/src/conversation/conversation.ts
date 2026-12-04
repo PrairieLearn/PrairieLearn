@@ -1633,10 +1633,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const approved = 'approved' in answer && answer.approved;
     const result = this.actionResult(id);
     // A turn stopped meanwhile leaves the outcome to be delivered like the instructor's decision.
-    const settled = approved && result && this.active === turn && !turn.stop ? result : null;
-    // Shown only once PrairieLearn has checked the request, so a refused one leaves no card. No
-    // delivery turn follows a settled action, so its part tells a restored thread what happened.
-    this.native?.emit(reviewPart(id, 'action', settled ? summarizeReview(settled) : undefined));
+    const live = this.active === turn && !turn.stop;
+    const settled = approved && result && live ? result : null;
+    // Shown only once PrairieLearn has checked the request, so a refused one leaves no card, and
+    // only in the turn that asked, which a later turn may have replaced by now. No delivery turn
+    // follows a settled action, so its part tells a restored thread what happened.
+    if (live) {
+      this.native?.emit(reviewPart(id, 'action', settled ? summarizeReview(settled) : undefined));
+    }
     if (settled) {
       // PrairieLearn also sent the outcome as a result; this reply delivers it instead.
       this.settleReview(id);

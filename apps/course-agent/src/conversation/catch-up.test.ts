@@ -200,7 +200,8 @@ describe('action reviews in catch-up', () => {
             data: {
               reviewId: 'r3',
               kind: 'action',
-              summary: 'The instructor approved the students_invite action, and it ran: Invited 1.',
+              summary:
+                'The instructor approved the student_labels_add_students action, and it ran: Added 1 student to the label.',
             },
           },
           { type: 'data-review', id: 'r4', data: { reviewId: 'r4', kind: 'action' } },
@@ -209,7 +210,7 @@ describe('action reviews in catch-up', () => {
     ];
     expect(missedTurns(actions, undefined)).toEqual([
       'Staff: Invite Ana',
-      'You: [The instructor approved the students_invite action, and it ran: Invited 1.]',
+      'You: [The instructor approved the student_labels_add_students action, and it ran: Added 1 student to the label.]',
       'You: [Asked PrairieLearn to run a course action.]',
     ]);
   });
