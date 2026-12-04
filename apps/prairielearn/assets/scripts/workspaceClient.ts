@@ -38,6 +38,7 @@ onDocumentReady(function () {
   const stoppedFrame = document.getElementById('stopped') as HTMLDivElement;
   const failedFrame = document.getElementById('failed') as HTMLDivElement;
   const workspaceFrame = document.getElementById('workspace') as HTMLIFrameElement;
+  const workspaceViews = [loadingFrame, stoppedFrame, failedFrame, workspaceFrame];
   const stateBadge = document.getElementById('state') as HTMLSpanElement;
   const messageBadge = document.getElementById('message') as HTMLSpanElement;
   const failedMessage = document.getElementById('failed-message')!;
@@ -72,19 +73,31 @@ onDocumentReady(function () {
 
   let previousState: null | string = null;
   let expired = false;
+  let messageBeforeExpiry = '';
 
   document.addEventListener('pl:workspace-exam-expired', () => {
     expired = true;
     socket.disconnect();
-    workspaceFrame.remove();
-    loadingFrame.style.setProperty('display', 'none', 'important');
-    stoppedFrame.style.setProperty('display', 'none', 'important');
-    failedFrame.style.setProperty('display', 'none', 'important');
+    workspaceFrame.inert = true;
+    for (const view of workspaceViews) view.style.visibility = 'hidden';
+    messageBeforeExpiry = messageBadge.textContent;
     stateBadge.textContent = 'expired';
     setMessage('Your exam time has ended.');
     for (const id of ['reboot', 'reset']) {
       document.querySelector<HTMLButtonElement>(`#${id}`)!.disabled = true;
     }
+  });
+
+  document.addEventListener('pl:workspace-exam-resumed', () => {
+    expired = false;
+    workspaceFrame.inert = false;
+    for (const view of workspaceViews) view.style.removeProperty('visibility');
+    stateBadge.textContent = previousState ?? '';
+    setMessage(messageBeforeExpiry);
+    for (const id of ['reboot', 'reset']) {
+      document.querySelector<HTMLButtonElement>(`#${id}`)!.disabled = false;
+    }
+    socket.connect();
   });
 
   function setState(state: string) {

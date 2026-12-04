@@ -1,3 +1,5 @@
+import { TRPCClientError } from '@trpc/client';
+
 import { parseHTMLElement } from '@prairielearn/browser-utils';
 import { html } from '@prairielearn/html';
 import { getAppError } from '@prairielearn/trpc/client';
@@ -15,7 +17,10 @@ import type { ExamGraceError } from '../../../src/trpc/assessmentInstance/exam-g
 
 import { getQuestionFormData, isQuestionFormDirty } from './questionForm.js';
 
-export function initializeExamGrace(config: ExamGraceClientConfig) {
+export function initializeExamGrace(
+  config: ExamGraceClientConfig,
+  { onResume }: { onResume: (remainingMS: number) => void },
+) {
   const client = createAssessmentInstanceTrpcClient({
     ...config.context,
     csrfToken: config.csrfToken,
@@ -125,6 +130,8 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     });
     modal.show();
     let saving = false;
+    let recovery: Promise<boolean> | undefined;
+    let resumed = false;
     let captureFailed = false;
     let failed = false;
     let admission: { id: string; end: number } | undefined;
@@ -132,7 +139,7 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     const tick = () => {
       const remaining = Math.max(0, (admission?.end ?? clientEnd) - performance.now());
       countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
-      if (remaining === 0 && !saving) {
+      if (remaining === 0 && !saving && !recovery) {
         window.clearInterval(timer);
         if (captureFailed) return;
         if (failed) {
@@ -146,6 +153,51 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
       }
     };
     const timer = window.setInterval(tick, 250);
+    const resumeIfActive = async (error: unknown): Promise<boolean> => {
+      if (resumed) return true;
+      if (!(error instanceof TRPCClientError) || error.data?.code !== 'FORBIDDEN') return false;
+      if (!recovery) {
+        recovery = (async () => {
+          try {
+            // Extending the deadline invalidates the old grant but can restore ordinary exam access.
+            const context = await client.examGrace.context.query();
+            if (!context.canSave) return false;
+            const requestedAt = performance.now();
+            const status = await client.examGrace.status.query({ token: context.token });
+            const remainingMS =
+              Date.parse(status.deadline) -
+              Date.parse(status.serverNow) -
+              (performance.now() - requestedAt);
+            if (status.phase !== 'active' || remainingMS <= 0) return false;
+            resumed = true;
+            window.clearInterval(timer);
+            Object.assign(config.context, context);
+            rememberContext();
+            expired = false;
+            if (question) question.inert = false;
+            modalElement.addEventListener(
+              'hidden.bs.modal',
+              () => {
+                modal.dispose();
+                modalElement.remove();
+              },
+              { once: true },
+            );
+            // Recovery can finish while the modal's opening transition is still running.
+            modalElement.addEventListener('shown.bs.modal', () => modal.hide(), { once: true });
+            modal.hide();
+            onResume(remainingMS);
+            return true;
+          } catch {
+            // Keep the captured answer available when current access cannot be confirmed.
+            return false;
+          }
+        })().finally(() => {
+          recovery = undefined;
+        });
+      }
+      return await recovery;
+    };
     discardButton.addEventListener('click', () => {
       window.clearInterval(timer);
       redirect();
@@ -153,6 +205,8 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     saveButton.addEventListener('click', async () => {
       if (
         saving ||
+        recovery ||
+        resumed ||
         captureFailed ||
         performance.now() >= (admission?.end ?? clientEnd) ||
         !variantId
@@ -187,9 +241,12 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
             formData,
           });
         }
+        // oxlint-disable-next-line typescript/no-unnecessary-condition -- A concurrent status request can restore access while saving.
+        if (resumed) return;
         window.clearInterval(timer);
         redirect();
       } catch (err) {
+        if (await resumeIfActive(err)) return;
         saving = false;
         failed = true;
         const appError = getAppError<ExamGraceError['Save' | 'SaveWorkspace']>(err);
@@ -214,6 +271,7 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     void client.examGrace.status
       .query({ token: config.context.token })
       .then((status) => {
+        if (resumed) return;
         clientEnd = Math.min(
           clientEnd,
           performance.now() +
@@ -228,7 +286,8 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
           saving || captureFailed || !variantId || (!admission && status.phase !== 'grace');
         tick();
       })
-      .catch(() => {
+      .catch(async (error) => {
+        await resumeIfActive(error);
         // The local countdown and Save remain available when status cannot be refreshed.
       });
     tick();

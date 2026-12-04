@@ -13,18 +13,30 @@ onDocumentReady(() => {
     }
   >('time-limit-data');
   const config = data.examGrace;
-  const controller = initializeExamGrace(config);
-  const countdown = new AbortController();
-  initializeExamTimeLimitCountdown(data, {
-    signal: countdown.signal,
-    onExpire: () => {
-      countdown.abort();
-      document.dispatchEvent(new Event('pl:workspace-exam-expired'));
-      controller.expire({
-        variantId: config.variantId,
-        hasWorkspaceFiles: data.hasWorkspaceFiles,
-      });
+  const controller = initializeExamGrace(config, {
+    onResume: (remainingMS) => {
+      document.dispatchEvent(new Event('pl:workspace-exam-resumed'));
+      startCountdown(remainingMS);
     },
-    onServerUpdate: () => void controller.refreshContext(),
   });
+
+  const startCountdown = (remainingMS = data.serverRemainingMS) => {
+    const countdown = new AbortController();
+    initializeExamTimeLimitCountdown(
+      { ...data, serverRemainingMS: remainingMS },
+      {
+        signal: countdown.signal,
+        onExpire: () => {
+          countdown.abort();
+          document.dispatchEvent(new Event('pl:workspace-exam-expired'));
+          controller.expire({
+            variantId: config.variantId,
+            hasWorkspaceFiles: data.hasWorkspaceFiles,
+          });
+        },
+        onServerUpdate: () => void controller.refreshContext(),
+      },
+    );
+  };
+  startCountdown();
 });
