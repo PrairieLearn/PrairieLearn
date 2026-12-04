@@ -105,11 +105,14 @@ export function RequestChangesCard({
       render={{ UNKNOWN: ({ message }) => message }}
     />
   );
-  if (action || actionName !== undefined) {
+  const name = action?.action ?? actionName;
+  if (name !== undefined) {
     return (
       <div className="card bg-body-tertiary">
         <ActionReview
-          name={action?.action ?? actionName ?? null}
+          name={name}
+          sentence={action?.sentence ?? null}
+          description={action?.description ?? null}
           input={action?.input ?? null}
           decided={action?.status === 'decided' ? action : null}
           running={approving}
@@ -120,6 +123,11 @@ export function RequestChangesCard({
         >
           {data?.status === 'unavailable' && (
             <p className="mb-0">This request is no longer available.</p>
+          )}
+          {review.isError && (
+            <Button size="sm" variant="outline-secondary" onClick={() => void review.refetch()}>
+              Reload request
+            </Button>
           )}
           {failureAlert}
         </ActionReview>
@@ -211,6 +219,8 @@ export function RequestChangesCard({
 /** An action request: what the agent wants to run, then the instructor's choice or its outcome. */
 function ActionReview({
   name,
+  sentence,
+  description,
   input,
   decided,
   running,
@@ -220,7 +230,10 @@ function ActionReview({
   onDecision,
   onApproveAlways,
 }: {
-  name: string | null;
+  name: string;
+  /** What this request does, in one plain sentence. */
+  sentence: string | null;
+  description: string | null;
   input: Record<string, unknown> | null;
   decided: { autoApproved: boolean; result: CourseActionResult | null } | null;
   /** The instructor approved it here, and it is running. */
@@ -233,7 +246,21 @@ function ActionReview({
   onDecision: (decision: 'approved' | 'denied') => void;
   onApproveAlways: () => void;
 }) {
-  const code = <code>{name ?? 'an action'}</code>;
+  const code = <code>{name}</code>;
+  // The exact input stays available after the decision, so an uncertain outcome can be checked.
+  const inputDetails = input && (
+    // Open while the instructor decides, since it is what they approve.
+    <details className="small w-100" open={!decided && !running}>
+      <summary>Input</summary>
+      <pre
+        className="bg-body border rounded p-2 mt-1 mb-0 overflow-auto"
+        // Wraps long values but keeps every space, since inputs differing only in spacing differ.
+        style={{ maxHeight: '12rem', whiteSpace: 'pre-wrap' }}
+      >
+        {JSON.stringify(input, null, 2)}
+      </pre>
+    </details>
+  );
   if (decided || running) {
     return (
       <CardBody>
@@ -251,6 +278,7 @@ function ActionReview({
             Running {code}…
           </p>
         )}
+        {inputDetails}
         {children}
       </CardBody>
     );
@@ -260,13 +288,17 @@ function ActionReview({
       <CardBody>
         <p className="small mb-0">
           <i className="bi bi-lightning me-2 text-body-secondary" aria-hidden="true" />
-          The agent would like to run {code}
+          {sentence ? (
+            <>
+              <span className="fw-semibold">{sentence}</span>{' '}
+              <span className="text-body-secondary">({code})</span>
+            </>
+          ) : (
+            <>The agent would like to run {code}</>
+          )}
         </p>
-        {input && (
-          <pre className="small bg-body border rounded p-2 mb-0 w-100 text-wrap">
-            {JSON.stringify(input, null, 2)}
-          </pre>
-        )}
+        {description && <p className="small text-body-secondary mb-0">{description}</p>}
+        {inputDetails}
         {children}
       </CardBody>
       <DecisionButtons
@@ -288,12 +320,18 @@ function ActionResultStatus({
   result: CourseActionResult;
   entering: boolean;
 }) {
-  const outcome = result.outcome;
+  const outcome = result.decision === 'approved' ? result.outcome : null;
   return (
     <div className={clsx(entering && 'course-agent-fade')} role="status">
       <p className="d-flex align-items-baseline gap-2 mb-0">
-        {outcome?.status === 'succeeded' && (
+        {result.decision === 'denied' ? (
+          <i className="bi bi-x-circle text-body-secondary" aria-hidden="true" />
+        ) : outcome?.status === 'succeeded' ? (
           <i className="bi bi-check-circle-fill text-success" aria-hidden="true" />
+        ) : outcome?.status === 'failed' ? (
+          <i className="bi bi-x-circle-fill text-danger" aria-hidden="true" />
+        ) : (
+          <i className="bi bi-question-circle-fill text-warning" aria-hidden="true" />
         )}
         <span className="text-break">
           {result.decision === 'denied' ? (
@@ -303,9 +341,7 @@ function ActionResultStatus({
           ) : outcome?.status === 'failed' ? (
             <>{name} failed, so nothing was changed.</>
           ) : (
-            <>
-              {name} was interrupted before its outcome was recorded, so it may or may not have run.
-            </>
+            <>PrairieLearn did not confirm whether {name} ran, so it may or may not have.</>
           )}
         </span>
       </p>

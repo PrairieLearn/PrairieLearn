@@ -2,13 +2,16 @@ import { type ErrorRequestHandler, Router } from 'express';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
-import { runInTransactionAsync } from '@prairielearn/postgres';
 import { parseRequestBody } from '@prairielearn/zod';
 
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { courseAgentEnabled } from '../lib/course-agent/access.js';
 import { CourseActionError } from '../lib/course-agent/actions/action.js';
-import { courseActionCatalog, selectCourseAction } from '../lib/course-agent/actions/index.js';
+import {
+  courseActionCatalog,
+  runCourseAction,
+  selectCourseAction,
+} from '../lib/course-agent/actions/index.js';
 
 /**
  * The actions the course agent can take. PrairieLearn keeps no approval state: the course agent
@@ -34,15 +37,32 @@ router.get('/', (req, res) => {
 
 const RunActionBodySchema = z.strictObject({ input: z.unknown() });
 
+// The service checks a request before it asks the instructor, so a bad one is refused at once.
+router.post(
+  '/:action/check',
+  typedAsyncHandler<'course'>(async (req, res) => {
+    const { input } = parseRequestBody(req, RunActionBodySchema);
+    // The conversation's owner, without administrator access, as authentication set it.
+    await selectCourseAction(req.params.action).check(
+      res.locals.authn_user,
+      res.locals.course.id,
+      input,
+    );
+    res.send({});
+  }),
+);
+
 router.post(
   '/:action',
   typedAsyncHandler<'course'>(async (req, res) => {
     const { input } = parseRequestBody(req, RunActionBodySchema);
-    const action = selectCourseAction(req.params.action);
-    // The conversation's owner, without administrator access, as authentication set it.
-    const user = res.locals.authn_user;
-    const course_id = res.locals.course.id;
-    res.send(await runInTransactionAsync(() => action.run(user, course_id, input)));
+    res.send(
+      await runCourseAction(req.params.action, {
+        user: res.locals.authn_user,
+        course_id: res.locals.course.id,
+        input,
+      }),
+    );
   }),
 );
 

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import {
   type CourseActionCatalog,
   CourseActionCatalogSchema,
-  type CourseActionResult,
+  type CourseActionOutcome,
 } from '@prairielearn/course-agent-types';
 
 import type { ToolReply } from '../sandbox/codex.js';
@@ -63,17 +63,19 @@ function describeCatalog(catalog: CourseActionCatalog) {
   ].join('\n');
 }
 
+const UNAVAILABLE = 'Course actions are unavailable. Reload the PrairieLearn page.';
+
 /** Serves `list_course_actions` from `GET /pl/course/:course_id/course_agent/actions`. */
 export async function listCourseActions(context: PrairieLearnContext): Promise<ToolReply> {
-  if (!context.courseId) {
-    return {
-      success: false,
-      text: 'Course actions are unavailable. Reload the PrairieLearn page.',
-    };
-  }
+  if (!context.courseId) return { success: false, text: UNAVAILABLE };
   const response = await fetch(
     new URL(`/pl/course/${context.courseId}/course_agent/actions`, context.plUrl),
-    { headers: authHeaders(context), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+    {
+      headers: authHeaders(context),
+      // A PrairieLearn without these routes sends the service to its login page.
+      redirect: 'manual',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    },
   );
   if (!response.ok) {
     return { success: false, text: `${response.status}: ${await errorMessage(response)}` };
@@ -84,46 +86,73 @@ export async function listCourseActions(context: PrairieLearnContext): Promise<T
   };
 }
 
+function actionUrl(context: PrairieLearnContext, action: string, suffix = '') {
+  return new URL(
+    `/pl/course/${context.courseId}/course_agent/actions/${encodeURIComponent(action)}${suffix}`,
+    context.plUrl,
+  );
+}
+
+function postAction(context: PrairieLearnContext, url: URL, input: Record<string, unknown>) {
+  return fetch(url, {
+    method: 'POST',
+    headers: { ...authHeaders(context), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ input }),
+    // A PrairieLearn without these routes sends the service to its login page.
+    redirect: 'manual',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+}
+
+/** PrairieLearn's reason for refusing a request, from a `4xx { message }` answer, or null. */
+async function refusal(response: Response) {
+  if (response.status < 400 || response.status >= 500) return null;
+  const body = await response.json().catch(() => null);
+  return z.object({ message: z.string().min(1) }).safeParse(body).data?.message ?? null;
+}
+
+/**
+ * Asks PrairieLearn whether the conversation's owner could run this action as asked, before the
+ * instructor is asked to approve it. Returns the reason for the agent if not.
+ */
+export async function checkCourseAction(
+  context: PrairieLearnContext,
+  action: string,
+  input: Record<string, unknown>,
+): Promise<string | null> {
+  if (!context.courseId) return UNAVAILABLE;
+  try {
+    const response = await postAction(context, actionUrl(context, action, '/check'), input);
+    if (response.status === 200) return null;
+    return (
+      (await refusal(response)) ??
+      `PrairieLearn could not check the action (${response.status}). Try again later.`
+    );
+  } catch {
+    return 'PrairieLearn could not check the action. Try again later.';
+  }
+}
+
 /**
  * Runs an approved action through `POST /pl/course/:course_id/course_agent/actions/:action`, as the
- * conversation's owner. PrairieLearn runs it in a transaction, so a refusal changed nothing, but a
- * lost or failed response leaves whether it ran unknown.
+ * conversation's owner. PrairieLearn runs it in a transaction, so its refusal changed nothing; any
+ * other answer, or none, leaves whether it ran unknown.
  */
 export async function runCourseAction(
   context: PrairieLearnContext,
   action: string,
   input: Record<string, unknown>,
-): Promise<NonNullable<CourseActionResult['outcome']>> {
-  if (!context.courseId) {
-    return {
-      status: 'failed',
-      message: 'Course actions are unavailable. Reload the PrairieLearn page.',
-    };
-  }
-  let response: Response;
+): Promise<CourseActionOutcome> {
+  if (!context.courseId) return { status: 'failed', message: UNAVAILABLE };
   try {
-    response = await fetch(
-      new URL(
-        `/pl/course/${context.courseId}/course_agent/actions/${encodeURIComponent(action)}`,
-        context.plUrl,
-      ),
-      {
-        method: 'POST',
-        headers: { ...authHeaders(context), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ input }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      },
-    );
+    const response = await postAction(context, actionUrl(context, action), input);
+    const message = await refusal(response);
+    if (message !== null) return { status: 'failed', message };
+    const ran = z
+      .object({ summary: z.string() })
+      .safeParse(response.status === 200 ? await response.json() : null);
+    return ran.success ? { status: 'succeeded', summary: ran.data.summary } : { status: 'unknown' };
   } catch {
     return { status: 'unknown' };
   }
-  if (response.status >= 400 && response.status < 500) {
-    return { status: 'failed', message: await errorMessage(response) };
-  }
-  const ran = RunResponseSchema.safeParse(
-    response.ok ? await response.json().catch(() => null) : null,
-  );
-  return ran.success ? { status: 'succeeded', summary: ran.data.summary } : { status: 'unknown' };
 }
-
-const RunResponseSchema = z.object({ summary: z.string() });

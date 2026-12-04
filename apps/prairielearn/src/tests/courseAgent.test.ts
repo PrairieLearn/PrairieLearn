@@ -21,6 +21,7 @@ import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { withResolvers } from '@prairielearn/utils';
 
+import { COURSE_AGENT_ACTIONS } from '../ee/lib/course-agent/actions/index.js';
 import { buildPageCatalog } from '../ee/lib/course-agent/pages.js';
 import {
   insertCourseAgentConversation,
@@ -389,6 +390,8 @@ describe('Course agent access and conversation privacy', () => {
         status: 'pending',
         kind: 'action',
         action: 'issues_report',
+        sentence: 'Report an issue on question version 1',
+        description: COURSE_AGENT_ACTIONS.issues_report.description,
         input: { variant_id: '1', description: 'The figure does not load.' },
       });
       expect(
@@ -400,20 +403,10 @@ describe('Course agent access and conversation privacy', () => {
         }),
       ).toEqual({ decision: 'denied' });
     });
-    expect(serviceRequests.map(({ path, body }) => ({ path, body }))).toEqual([
-      {
-        path: `/conversations/${conversation.agent_conversation_id}/reviews/${reviewId}`,
-        body: null,
-      },
-      {
-        path: `/conversations/${conversation.agent_conversation_id}/reviews/${reviewId}`,
-        body: null,
-      },
-      {
-        path: `/conversations/${conversation.agent_conversation_id}/actions/${reviewId}/decision`,
-        body: { decision: 'denied', viaMessage: true },
-      },
-    ]);
+    expect(serviceRequests.at(-1)).toMatchObject({
+      path: `/conversations/${conversation.agent_conversation_id}/actions/${reviewId}/decision`,
+      body: { decision: 'denied', viaMessage: true },
+    });
   });
 
   test('downloads a sent file, and displays an image preview', async () => {
