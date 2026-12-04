@@ -26,6 +26,7 @@ import {
 import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
 import * as courseDB from '../sync/course-db.js';
+import { type QuestionRenameScope, getQuestionRenameScope } from '../sync/questionRenameSync.js';
 import { changesOnlyQuestionContentOrTitles } from '../sync/sharing.js';
 import { getSyncConfiguration } from '../sync/syncConfiguration.js';
 import * as syncFromDisk from '../sync/syncFromDisk.js';
@@ -197,6 +198,14 @@ export abstract class Editor {
    */
   abstract write(): Promise<WriteResult | null>;
 
+  /**
+   * Supplies UI rename intent under the course lock before each write attempt.
+   * The planner still verifies the final diff; null leaves discovery to that planner.
+   */
+  async getEditorQuestionRenameScope(_course: Course): Promise<QuestionRenameScope | null> {
+    return null;
+  }
+
   assertCanEdit() {
     // Do not allow users to edit without permission
     if (!this.authz_data.has_course_permission_edit) {
@@ -296,10 +305,12 @@ export abstract class Editor {
         await cleanAndCheckOutRemoteBranch(this.course, gitEnv, job);
         const initialRevision = await getCourseCommitHash(this.course.path);
         const editedPaths = new Set<string>();
+        let renameScope: QuestionRenameScope | null = null;
 
         const writeAndCommitChanges = async () => {
           job.data.saveAttempted = true;
 
+          renameScope = await this.getEditorQuestionRenameScope(this.course);
           job.info('Write changes to disk');
           // Validate the entire edit under the course lock, including after a push
           // retry resets to newer remote files. No part may be written before validation.
@@ -416,6 +427,7 @@ export abstract class Editor {
               job,
               preparedCourseData,
               editedPaths: job.data.saveSucceeded ? [...editedPaths] : [],
+              renameScope: job.data.saveSucceeded ? renameScope : undefined,
             }),
             job,
           );
@@ -1742,6 +1754,11 @@ export class QuestionRenameEditor extends Editor {
     this.question = question;
   }
 
+  override async getEditorQuestionRenameScope(course: Course) {
+    if (!this.question.qid || this.qid_new === this.question.qid) return null;
+    return await getQuestionRenameScope(course, this.question.qid, this.qid_new);
+  }
+
   private async moveQuestion({
     oldPath,
     newPath,
@@ -2707,6 +2724,13 @@ export class MultiEditor extends Editor {
     super(params);
 
     this.editors = editors;
+  }
+
+  override async getEditorQuestionRenameScope(course: Course) {
+    const scopes = (
+      await Promise.all(this.editors.map((editor) => editor.getEditorQuestionRenameScope(course)))
+    ).filter((scope) => scope !== null);
+    return scopes.length === 1 ? scopes[0] : null;
   }
 
   assertCanEdit() {

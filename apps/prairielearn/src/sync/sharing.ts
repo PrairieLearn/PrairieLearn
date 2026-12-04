@@ -12,7 +12,7 @@ import { selectQuestionsUsedInOtherCourses } from '../models/question.js';
 import { QuestionJsonSchema } from '../schemas/infoQuestion.js';
 
 import { type CourseData } from './course-db.js';
-import { readQuestionContentChanges } from './questionSync.js';
+import { readQuestionContentChanges } from './questionContentChanges.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
@@ -53,7 +53,8 @@ export async function changesOnlyQuestionContentOrTitles(
     requireUnchangedMetadataMode: true,
   });
   if (!files) return false;
-  for (const file of files) {
+  for (const file of files.keys()) {
+    if (!file.startsWith('questions/')) return false;
     if (path.posix.basename(file) !== 'info.json') continue;
     const [before, after] = await Promise.all([
       readQuestionMetadataWithoutTitle(coursePath, previousRevision, file),
