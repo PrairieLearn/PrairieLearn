@@ -1,4 +1,5 @@
 import { afterAll, assert, beforeAll, describe, it, test } from 'vitest';
+import { z } from 'zod';
 
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
@@ -8,13 +9,28 @@ import {
 } from '../ee/lib/course-agent/course-data/datasets.js';
 import { insertCourseAgentConversation } from '../ee/models/course-agent-conversation.js';
 import { ensureInstitutionAdministrator } from '../ee/models/institution-administrator.js';
+import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
-import { selectOptionalCourseInstanceByShortName } from '../models/course-instances.js';
+import { insertIssue } from '../lib/issues.js';
+import { createPublishingExtensionWithEnrollments } from '../models/course-instance-publishing-extensions.js';
+import {
+  selectCourseInstanceById,
+  selectOptionalCourseInstanceByShortName,
+} from '../models/course-instances.js';
 import {
   deleteCourseInstancePermissions,
   insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
 } from '../models/course-permissions.js';
+import {
+  generateAndEnrollUsers,
+  inviteStudentByUid,
+  selectUsersAndEnrollmentsByUidsInCourseInstance,
+} from '../models/enrollment.js';
+import {
+  addLabelToEnrollments,
+  selectStudentLabelsInCourseInstance,
+} from '../models/student-label.js';
 
 import * as helperExam from './helperExam.js';
 import type { TestExamQuestion } from './helperExam.js';
@@ -178,13 +194,78 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
   test('every dataset returns rows that match its schema exactly', async function () {
     dataUrl = `${locals.baseUrl}/course/1/course_agent/data`;
     owner = await staffHeaders('owner@example.com', 'Owner', [sp15Id]);
+    // The graded submission gives the attempt and submission datasets their rows; the rest need
+    // rows of their own.
+    const [variant] = await getRows(`${dataUrl}/variants`, owner, { select: ['id', 'user_id'] });
+    await insertIssue({
+      variantId: z.string().parse(variant.id),
+      studentMessage: 'Error grading submission',
+      instructorMessage: 'ValueError: could not convert string to float',
+      manuallyReported: false,
+      courseCaused: true,
+      courseData: {},
+      systemData: {
+        courseErrData: { outputBoth: 'Traceback (most recent call last):\nValueError' },
+      },
+      userId: z.string().parse(variant.user_id),
+      authnUserId: z.string().parse(variant.user_id),
+    });
+    const courseInstance = await selectCourseInstanceById(sp15Id);
+    const [student] = await generateAndEnrollUsers({ count: 1, course_instance_id: sp15Id });
+    const enrollments = (
+      await selectUsersAndEnrollmentsByUidsInCourseInstance({
+        uids: [student.uid],
+        courseInstance,
+        requiredRole: ['System'],
+        authzData: dangerousFullSystemAuthz(),
+      })
+    ).map(({ enrollment }) => enrollment);
+    const [label] = await selectStudentLabelsInCourseInstance(courseInstance);
+    await addLabelToEnrollments({ enrollments, label, authzData: dangerousFullSystemAuthz() });
+    await createPublishingExtensionWithEnrollments({
+      courseInstance,
+      name: 'Makeup week',
+      endDate: new Date('2401-01-01T00:00:00Z'),
+      enrollments,
+    });
+    const invitedUid = 'invited-student@example.com';
+    await inviteStudentByUid({
+      uid: invitedUid,
+      courseInstance,
+      requiredRole: ['System'],
+      authzData: dangerousFullSystemAuthz(),
+    });
+    const returned: string[] = [];
     for (const [name, dataset] of Object.entries(COURSE_DATA_DATASETS)) {
       const rows = await getRows(`${dataUrl}/${name}`, owner, {
         select: Object.keys(dataset.schema.shape),
       });
       assert.isNotEmpty(rows, name);
       for (const row of rows) dataset.schema.strict().parse(row);
+      returned.push(JSON.stringify(rows));
     }
+    // The exam taker, a student in a label and an extension, and an invited student: people appear
+    // in course data only by ID.
+    const identities = z
+      .array(z.string())
+      .parse([
+        config.authUid,
+        config.authName,
+        student.uid,
+        student.name,
+        student.email,
+        invitedUid,
+      ]);
+    for (const identity of identities) assert.notInclude(returned.join('\n'), identity);
+  });
+
+  test('no dataset has a column that identifies a person', function () {
+    for (const [name, dataset] of Object.entries(COURSE_DATA_DATASETS)) {
+      for (const column of Object.keys(dataset.schema.shape)) {
+        assert.notMatch(column, /(^|_)(uid|uin|email)$/, name);
+      }
+    }
+    assert.doesNotHaveAnyKeys(COURSE_DATA_DATASETS.students.schema.shape, ['name']);
   });
 
   test('filters, select, order, and limit narrow the rows', async function () {
@@ -369,6 +450,9 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
       'instance_questions',
       'variants',
       'submissions',
+      'students',
+      'student_label_members',
+      'publishing_extension_members',
     ]);
     for (const name of STUDENT_DATA_DATASETS) {
       const url = `${dataUrl}/${name}`;
@@ -394,6 +478,21 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     const questions = await post(`${dataUrl}/questions`, noStudentData, { select: ['id'] });
     assert.equal(questions.status, 200);
     assert.isNull(questions.headers.get('X-Course-Data-Notes'));
+
+    // As on the Issues page, an issue names its reporter only where the user can view student data.
+    const sp15Issues = {
+      select: ['user_id', 'variant_id'],
+      filters: [{ column: 'course_instance_id', op: 'eq', value: sp15Id }],
+    };
+    const [visible] = await getRows(`${dataUrl}/issues`, owner, {
+      ...sp15Issues,
+      select: ['user_id', 'console_output'],
+    });
+    assert.isNotNull(visible.user_id);
+    assert.equal(visible.console_output, 'Traceback (most recent call last):\nValueError');
+    assert.deepEqual(await getRows(`${dataUrl}/issues`, publicOnly, sp15Issues), [
+      { user_id: null, variant_id: null },
+    ]);
   });
 
   test('a removed student data role applies to the next read', async function () {
