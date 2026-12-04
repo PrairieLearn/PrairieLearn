@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { COURSE_DATA_MAX_IN_VALUES, CourseDataErrorSchema } from '@prairielearn/course-agent-types';
+import { COURSE_DATA_MAX_IN_VALUES } from '@prairielearn/course-agent-types';
 
 import { logEvent } from '../monitoring.js';
 import type { CourseDataRequest, ToolReply } from '../sandbox/codex.js';
@@ -26,8 +26,6 @@ const SchemaResponse = z.object({
     z.string(),
     z.object({
       description: z.string(),
-      // Absent from a PrairieLearn deployed before student data needed approval.
-      student_data: z.boolean().optional(),
       schema: z.object({ properties: z.record(z.string(), ColumnSchema) }),
     }),
   ),
@@ -56,7 +54,7 @@ function describeSchema(schema: z.infer<typeof SchemaResponse>) {
     `Course datasets (API version ${schema.version}). IDs are strings; timestamps are ISO 8601 in UTC, so convert them to the course instance's display_timezone before grouping by day. Results carry course_instance_short_name, assessment_tid, and qid, the directory names in the course files, so filter by those rather than looking up IDs. Select the columns you need; any column can be filtered (eq, lt, lte, gt, gte, or in with a list of up to ${COURSE_DATA_MAX_IN_VALUES} values) or sorted on.`,
     ...Object.entries(schema.datasets).flatMap(([name, dataset]) => [
       '',
-      `${name}${dataset.student_data ? ' (student data)' : ''}: ${dataset.description}`,
+      `${name}: ${dataset.description}`,
       ...Object.entries(dataset.schema.properties).map(([column, property]) =>
         describeColumn(column, property),
       ),
@@ -113,6 +111,12 @@ function describeFilter(filter: NonNullable<CourseDataRequest['filters']>[number
   return `${filter.column} in [${shown.join(',')},…] (${filter.value.length} values)`;
 }
 
+const NotesSchema = z.array(z.string());
+
+function readNotes(header: string | null) {
+  return header === null ? [] : NotesSchema.parse(JSON.parse(decodeURIComponent(header)));
+}
+
 // Longer than PrairieLearn's 60-second query timeout, so a slow query fails with its reason.
 const REQUEST_TIMEOUT_MS = 120_000;
 
@@ -136,20 +140,16 @@ export async function listCourseDatasets(context: PrairieLearnContext): Promise<
 
 /**
  * Serves `get_course_data` from `POST /pl/course/:course_id/course_agent/data/:dataset`: streams
- * the rows into a file in the sandbox and describes the file. `reviewId` names the approved review
- * of this one read; PrairieLearn reads student data only with one, and marks a refusal for lack
- * of one with `approvalRequired`.
+ * the rows into a file in the sandbox and describes the file.
  */
 export async function getCourseData({
   sandbox,
   request,
-  reviewId,
   ...context
 }: PrairieLearnContext & {
   sandbox: DurableObjectStub<CourseSandbox>;
   request: CourseDataRequest;
-  reviewId: string | null;
-}): Promise<ToolReply & { approvalRequired?: true }> {
+}): Promise<ToolReply> {
   if (!context.courseId) return UNAVAILABLE;
   const { dataset, ...query } = request;
   const started = Date.now();
@@ -160,23 +160,19 @@ export async function getCourseData({
     ),
     {
       method: 'POST',
-      headers: {
-        ...authHeaders(context),
-        'Content-Type': 'application/json',
-        ...(reviewId ? { 'X-Course-Agent-Review': reviewId } : {}),
-      },
+      headers: { ...authHeaders(context), 'Content-Type': 'application/json' },
       body: JSON.stringify(query),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     },
   );
   if (!response.ok) {
-    const error = CourseDataErrorSchema.safeParse(await response.json().catch(() => null)).data;
-    return {
-      success: false,
-      text: `${response.status}: ${error?.message ?? response.statusText}`,
-      ...(error?.approvalRequired ? { approvalRequired: true } : {}),
-    };
+    return { success: false, text: `${response.status}: ${await errorMessage(response)}` };
   }
+
+  // Notes PrairieLearn writes about the rows, such as course instances it left out. The rows go to
+  // a file, so the notes are passed on in the reply. Read before saving, so rows are never saved
+  // without them.
+  const notes = readNotes(response.headers.get('X-Course-Data-Notes'));
 
   const capped = capRows(MAX_BYTES);
   const path = await sandbox.writeCourseData(dataset, response.body!.pipeThrough(capped.stream));
@@ -196,8 +192,6 @@ export async function getCourseData({
     elapsedMs: Date.now() - started,
   });
   const filters = (query.filters ?? []).map(describeFilter);
-  // Set for student data: the included course instances, as `short_name: long_name`.
-  const courseInstances = response.headers.get('X-Course-Agent-Course-Instances');
   return {
     success: true,
     text: [
@@ -205,8 +199,7 @@ export async function getCourseData({
       filters.length > 0
         ? `Filters: ${filters.join(' AND ')}. The file holds only matching rows.`
         : 'No filters.',
-      courseInstances !== null &&
-        `Only includes these course instances, where the instructor has student data access: ${decodeURIComponent(courseInstances) || 'none'}.`,
+      ...notes,
       query.limit !== undefined &&
         `Limit: ${query.limit} rows${rows === query.limit ? ', so more rows may match' : ''}.`,
       truncated &&

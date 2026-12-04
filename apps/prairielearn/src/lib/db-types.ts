@@ -58,9 +58,6 @@ export type EnumCourseAgentApprovalMode = z.infer<typeof EnumCourseAgentApproval
 export const EnumCourseAgentReviewDecisionSchema = z.enum(['approved', 'denied']);
 export type EnumCourseAgentReviewDecision = z.infer<typeof EnumCourseAgentReviewDecisionSchema>;
 
-export const EnumCourseAgentReviewKindSchema = z.enum(['changes', 'data_access', 'action']);
-export type EnumCourseAgentReviewKind = z.infer<typeof EnumCourseAgentReviewKindSchema>;
-
 export const EnumCourseRoleSchema = z.enum(['None', 'Previewer', 'Viewer', 'Editor', 'Owner']);
 export type EnumCourseRole = z.infer<typeof EnumCourseRoleSchema>;
 
@@ -732,7 +729,8 @@ export type ClientFingerprint = z.infer<typeof ClientFingerprintSchema>;
 
 export const CourseAgentConversationSchema = z.object({
   agent_conversation_id: z.string(),
-  approval_mode: EnumCourseAgentApprovalModeSchema,
+  // The course agent service keeps each conversation's approval mode; this column is being dropped.
+  approval_mode: z.unknown(),
   course_id: IdSchema,
   created_at: DateFromISOString,
   id: IdSchema,
@@ -745,13 +743,11 @@ export const CourseAgentReviewSchema = z.object({
   agent_review_id: z.string(),
   auto_approved: z.boolean(),
   course_agent_conversation_id: IdSchema,
-  course_data_read_at: DateFromISOString.nullable(),
   created_at: DateFromISOString,
   decision: EnumCourseAgentReviewDecisionSchema,
   delivery_expired_at: DateFromISOString.nullable(),
   id: IdSchema,
   job_sequence_id: IdSchema.nullable(),
-  kind: EnumCourseAgentReviewKindSchema,
   result: z.unknown(),
   result_delivered_at: DateFromISOString.nullable(),
   stuck_delivery_reported_at: DateFromISOString.nullable(),

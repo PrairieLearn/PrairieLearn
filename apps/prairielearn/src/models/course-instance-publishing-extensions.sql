@@ -103,12 +103,3 @@ WHERE
   ci_extensions.id = $extension_id
 ORDER BY
   e.id;
-
--- BLOCK select_publishing_extension_by_id_in_course_instance
-SELECT
-  *
-FROM
-  course_instance_publishing_extensions
-WHERE
-  id = $id
-  AND course_instance_id = $course_instance_id;

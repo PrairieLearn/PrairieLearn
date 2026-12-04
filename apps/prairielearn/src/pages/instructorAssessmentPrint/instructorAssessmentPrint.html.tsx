@@ -85,6 +85,7 @@ interface PrintPreparationProps {
   groupWork: boolean;
   canEditPrintForms: boolean;
   requireHonorCode: boolean;
+  defaultInstructions: string;
   forms: StaffPrintPreparationForm[];
   enrolledStudents: number;
   trpcCsrfToken: string;
@@ -121,6 +122,7 @@ function PrintPreparation({
   groupWork,
   canEditPrintForms,
   requireHonorCode,
+  defaultInstructions,
   forms: initialForms,
   enrolledStudents,
   docxCsrfToken,
@@ -982,7 +984,9 @@ function PrintPreparation({
       settingFocusRef.current = focused;
     }
     const identityDraft = getValues('identityFields');
+    const instructionsDraft = getValues('customInstructions');
     const identityWasDirty = !!dirtyFields.identityFields;
+    const instructionsWereDirty = !!dirtyFields.customInstructions;
     let mutationSucceeded = false;
     try {
       const result = await setPaperSize.mutateAsync({
@@ -1003,6 +1007,9 @@ function PrintPreparation({
       }
       if (identityWasDirty) {
         setValue('identityFields', identityDraft, { shouldDirty: true });
+      }
+      if (instructionsWereDirty) {
+        setValue('customInstructions', instructionsDraft, { shouldDirty: true });
       }
     } catch (error) {
       if (mutationSucceeded) {
@@ -1053,8 +1060,13 @@ function PrintPreparation({
       settingFocusRef.current = focused;
     }
     const identityDraft = getValues('identityFields');
+    const instructionsDraft = getValues('customInstructions');
     const saveIdentityDraft =
       field === 'includeCoverPage' && value === false && !!dirtyFields.identityFields;
+    const saveInstructionsDraft =
+      (field === 'includeCoverPage' || field === 'useCustomInstructions') &&
+      value === false &&
+      !!dirtyFields.customInstructions;
     try {
       const updated = await updateSettings.mutateAsync({
         printFormId: formId,
@@ -1064,6 +1076,7 @@ function PrintPreparation({
           ...(saveIdentityDraft
             ? { identityFields: PrintIdentityFieldsTextSchema.parse(identityDraft) }
             : {}),
+          ...(saveInstructionsDraft ? { customInstructions: instructionsDraft } : {}),
         },
         expectedSettings: settings,
       });
@@ -1074,6 +1087,13 @@ function PrintPreparation({
         identityDraft !== updated.settings.identityFields
       ) {
         setValue('identityFields', identityDraft, { shouldDirty: true });
+      }
+      if (
+        field !== 'customInstructions' &&
+        !saveInstructionsDraft &&
+        instructionsDraft !== updated.settings.customInstructions
+      ) {
+        setValue('customInstructions', instructionsDraft, { shouldDirty: true });
       }
     } catch (error) {
       if (field === 'includeCoverPage') {
@@ -1368,6 +1388,7 @@ function PrintPreparation({
                 />
                 <CoverPageCard
                   settings={settings}
+                  defaultInstructions={defaultInstructions}
                   settingsLocked={settingsLocked}
                   controlsBusy={controlsBusy}
                   canEditPrintForms={canEditPrintForms}

@@ -7,9 +7,15 @@ export function toJsonSchema(schema: z.ZodType) {
   return z.toJSONSchema(schema, {
     unrepresentable: 'any',
     override: ({ zodSchema, jsonSchema }) => {
-      if (zodSchema !== IdSchema) return;
+      // `IdSchema.describe(...)` is a copy that shares its definition.
+      if (zodSchema._zod.def !== IdSchema._zod.def) return;
+      const { description } = jsonSchema;
       for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
-      Object.assign(jsonSchema, { type: 'string', pattern: '^\\d+$' });
+      Object.assign(jsonSchema, {
+        type: 'string',
+        pattern: '^\\d+$',
+        ...(description ? { description } : {}),
+      });
     },
   });
 }

@@ -35,8 +35,6 @@ export class SandboxTurn {
       timezone?: string;
       onThread: (id: string) => void;
       onReady: () => void;
-      /** Runs once the thread is ready, right before the input is submitted. */
-      beforeSubmit?: () => Promise<void>;
       /** Receives the native turn ID, or null when an earlier attempt already submitted it. */
       onAccepted: (id: string | null) => void;
       log: (event: string) => void;
@@ -111,10 +109,6 @@ export class SandboxTurn {
       this.abort.signal.throwIfAborted();
       options.onReady();
       this.abort.signal.throwIfAborted();
-      if (options.beforeSubmit) {
-        await options.beforeSubmit();
-        this.abort.signal.throwIfAborted();
-      }
       this.interruptible = true;
       result.phase = 'execution';
       await this.native.run(options.input, options.onAccepted);

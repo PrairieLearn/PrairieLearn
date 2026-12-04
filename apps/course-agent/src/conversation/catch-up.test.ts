@@ -186,35 +186,6 @@ describe('tool calls in catch-up', () => {
   });
 });
 
-describe('action reviews in catch-up', () => {
-  it('says what an action settled within its call did, since no delivery turn follows', () => {
-    const actions: UIMessage[] = [
-      { id: 'u4', role: 'user', parts: [{ type: 'text', text: 'Invite Ana' }] },
-      {
-        id: 'a4',
-        role: 'assistant',
-        parts: [
-          {
-            type: 'data-review',
-            id: 'r3',
-            data: {
-              reviewId: 'r3',
-              kind: 'action',
-              summary: 'The instructor approved the students_invite action, and it ran: Invited 1.',
-            },
-          },
-          { type: 'data-review', id: 'r4', data: { reviewId: 'r4', kind: 'action' } },
-        ],
-      },
-    ];
-    expect(missedTurns(actions, undefined)).toEqual([
-      'Staff: Invite Ana',
-      'You: [The instructor approved the students_invite action, and it ran: Invited 1.]',
-      'You: [Asked PrairieLearn to run a course action.]',
-    ]);
-  });
-});
-
 describe('buildCatchUp', () => {
   it('frames missed turns as reference only and keeps the newest within the limit', () => {
     const text = buildCatchUp(['Staff: Thanks', 'You: You are welcome.'], 'github')!;
@@ -261,7 +232,6 @@ describe('nextUserMessage', () => {
 
 describe('describeReviewResult', () => {
   const denied = {
-    kind: 'changes',
     decision: 'denied',
     publication: { status: 'not_attempted' },
     sync: { status: 'not_attempted' },
@@ -271,16 +241,6 @@ describe('describeReviewResult', () => {
     expect(describeReviewResult(denied, 'github')).toContain(
       'Do not revise or resubmit on your own.',
     );
-  });
-
-  it("gives an approved student data read's outcome, including a read that failed", () => {
-    const approved = { kind: 'data_access', decision: 'approved' } as const;
-    expect(
-      describeReviewResult(approved, 'github', { success: true, text: 'Wrote 3 rows to x.jsonl.' }),
-    ).toContain('Wrote 3 rows to x.jsonl.');
-    expect(
-      describeReviewResult(approved, 'github', { success: false, text: '502: Bad gateway' }),
-    ).toContain('The read failed: 502: Bad gateway');
   });
 });
 
@@ -298,7 +258,7 @@ describe('denial by message', () => {
       },
     ];
     expect(missedTurns(denial, undefined)).toEqual([
-      'PrairieLearn: The instructor denied the submitted changes by sending this message.',
+      'PrairieLearn: The instructor denied the pending request by sending this message.',
       'Staff: Use three midterms',
       'You: Switching to three midterms.',
     ]);

@@ -236,7 +236,6 @@ function ConversationPicker({
           courseId={courseId}
           conversationId={selectedId}
           showConversationStats={showConversationStats}
-          approvalMode={selectedConversation?.approval_mode ?? 'approval_required'}
           chatCsrfToken={chatCsrfToken}
           initialMessage={
             create.data?.id === selectedId && create.variables
@@ -445,7 +444,6 @@ function Chat({
   initialMessage,
   onInitialMessageSent,
   showConversationStats,
-  approvalMode,
   onApprovalModeChosen,
 }: {
   courseId: string;
@@ -453,7 +451,6 @@ function Chat({
   showConversationStats: boolean;
   chatCsrfToken: string;
   initialMessage: { text: string; attachments: DraftAttachment[] } | undefined;
-  approvalMode: EnumCourseAgentApprovalMode;
   /** The instructor chose a mode, which their next new conversation starts in. */
   onApprovalModeChosen: (mode: EnumCourseAgentApprovalMode) => void;
   onInitialMessageSent: () => void;
@@ -480,15 +477,22 @@ function Chat({
   const savingTitleRef = useRef<string | null>(null);
   const [historyReady, setHistoryReady] = useState(false);
   const [lifecycle, setLifecycle] = useState<ConversationState | null>(null);
-  const listKey = trpc.courseAgent.list.queryKey();
+  // The agent service holds the conversation's mode. A choice shows until its state catches up.
+  const [chosenApprovalMode, setChosenApprovalMode] = useState<EnumCourseAgentApprovalMode | null>(
+    null,
+  );
+  if (chosenApprovalMode && lifecycle?.approvalMode === chosenApprovalMode) {
+    setChosenApprovalMode(null);
+  }
+  const approvalMode = chosenApprovalMode ?? lifecycle?.approvalMode ?? 'approval_required';
   const saveApprovalMode = useMutation({
     ...trpc.courseAgent.setApprovalMode.mutationOptions(),
     // Saves run one at a time, so the last choice is the one the conversation keeps.
     scope: { id: `course-agent-approval-mode:${conversationId}` },
-    // Refetching shows the modes PrairieLearn kept. This is an option of the mutation rather than
-    // of `mutate()`, so it still runs after the instructor switches to another conversation.
+    // The conversation's state shows the mode it kept. This is an option of the mutation rather
+    // than of `mutate()`, so it still runs after the instructor switches to another conversation.
     onError: () => {
-      void queryClient.invalidateQueries({ queryKey: listKey });
+      setChosenApprovalMode(null);
       void queryClient.invalidateQueries({
         queryKey: trpc.courseAgent.defaultApprovalMode.queryKey(),
       });
@@ -498,15 +502,7 @@ function Chat({
     saveApprovalMode.error,
   );
   const changeApprovalMode = (mode: EnumCourseAgentApprovalMode) => {
-    // Cancel list fetches that started earlier, which would restore the old mode.
-    void queryClient.cancelQueries({ queryKey: listKey });
-    queryClient.setQueryData(listKey, (current) =>
-      current?.map((conversation) =>
-        conversation.id === conversationId
-          ? { ...conversation, approval_mode: mode }
-          : conversation,
-      ),
-    );
+    setChosenApprovalMode(mode);
     onApprovalModeChosen(mode);
     saveApprovalMode.mutate({ conversationId, approvalMode: mode });
   };
@@ -592,7 +588,9 @@ function Chat({
     pendingReview &&
     agentIdle &&
     (review.data?.status === 'pending' ||
-      (review.data?.status === 'decided' && review.data.result?.viaMessage === true));
+      (review.data?.status === 'decided' &&
+        review.data.result?.decision === 'denied' &&
+        review.data.result.viaMessage === true));
   const deny = useMutation({
     ...trpc.courseAgent.postReviewDecision.mutationOptions(),
     retry: false,
@@ -612,16 +610,17 @@ function Chat({
     setAutoApprovingReviewId(lifecycle.reviewId);
   }
   const answeredReviewId = lifecycle?.reviewAutoApproving ? null : autoApprovingReviewId;
-  // PrairieLearn records the decision before the agent service stops asking, so refetch then.
+  // PrairieLearn records the decision before the agent service stops asking, so refetch then. A
+  // first fetch still in flight started before the decision, and invalidating alone would reuse it.
   useEffect(() => {
     if (!answeredReviewId) return;
+    const queryKey = trpc.courseAgent.getReview.queryKey({
+      conversationId,
+      reviewId: answeredReviewId,
+    });
     void queryClient
-      .invalidateQueries({
-        queryKey: trpc.courseAgent.getReview.queryKey({
-          conversationId,
-          reviewId: answeredReviewId,
-        }),
-      })
+      .cancelQueries({ queryKey })
+      .then(() => queryClient.invalidateQueries({ queryKey }))
       .finally(() => setAutoApprovingReviewId(null));
   }, [answeredReviewId, conversationId, queryClient, trpc]);
   const canStop = lifecycle?.status === 'starting' || lifecycle?.status === 'waiting_for_agent';
@@ -1037,7 +1036,7 @@ function Composer({
         <Form.Control
           as="textarea"
           rows={2}
-          className="course-agent-composer-input border-0 shadow-none bg-transparent mb-1"
+          className="course-agent-composer-input border-0 shadow-none bg-transparent p-0"
           value={draft}
           placeholder={placeholder}
           aria-label="Message"
@@ -1059,11 +1058,11 @@ function Composer({
           }}
         />
         {notice && (
-          <div className="small text-body-secondary px-2 pb-2" role="status">
+          <div className="small text-body-secondary mt-2" role="status">
             {notice}
           </div>
         )}
-        <div className="d-flex align-items-center gap-2 px-2 pb-2">
+        <div className="d-flex align-items-center gap-2 mt-2">
           <input
             ref={fileInputRef}
             type="file"
@@ -1075,7 +1074,7 @@ function Composer({
             }}
           />
           <Button
-            variant="link"
+            variant="outline-secondary"
             size="sm"
             className="course-agent-icon-button"
             aria-label="Attach files"
@@ -1102,6 +1101,7 @@ function Composer({
               <Button
                 type="submit"
                 size="sm"
+                className="course-agent-icon-button"
                 aria-label={sendLabel}
                 disabled={!draft.trim() || disabled || pending || invalidAttachment}
               >
@@ -1186,17 +1186,17 @@ function Message({
   // before the marker of the turn that continues this message (a review result's delivery), or at
   // the end of the message.
   type Card =
-    | { kind: 'review'; review: ReviewPart }
+    | ({ kind: 'review' } & ReviewPart)
     | { kind: 'input'; key: string; request: InputRequestPart; answered?: boolean };
   const renderCard = (card: Card) =>
     card.kind === 'review' ? (
       // One key per review, so the card keeps its state when the marker arrives.
       <RequestChangesCard
-        key={`review-${card.review.reviewId}`}
+        key={`review-${card.reviewId}`}
         conversationId={conversationId}
-        reviewId={card.review.reviewId}
-        kind={card.review.kind}
-        autoApproving={autoApprovingReviewId === card.review.reviewId}
+        reviewId={card.reviewId}
+        action={card.action}
+        autoApproving={autoApprovingReviewId === card.reviewId}
         onAlwaysApprove={onAlwaysApprove}
       />
     ) : (
@@ -1262,16 +1262,8 @@ function Message({
       endSteps();
       rendered.push(<ReloadCard key={key} />);
     } else if (part.type === 'data-review') {
-      const review = ReviewPartSchema.parse(part.data);
-      if (review.reviewId === hiddenReviewId) continue;
-      if (review.kind === 'data_access' || review.kind === 'action') {
-        // The agent goes on with the data or the action's outcome once approved, so the card stays
-        // where it asked.
-        endSteps();
-        rendered.push(renderCard({ kind: 'review', review }));
-      } else {
-        cards.push({ kind: 'review', review });
-      }
+      const { reviewId, action } = ReviewPartSchema.parse(part.data);
+      if (reviewId !== hiddenReviewId) cards.push({ kind: 'review', reviewId, action });
     } else if (part.type === 'data-input-request') {
       const request = InputRequestPartSchema.safeParse(part.data).data;
       if (request) cards.push({ kind: 'input', key, request });

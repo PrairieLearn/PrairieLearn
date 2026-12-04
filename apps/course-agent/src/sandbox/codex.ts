@@ -98,9 +98,65 @@ const CourseDataArguments = CourseDataQuerySchema.extend({
 });
 export type CourseDataRequest = z.infer<typeof CourseDataArguments>;
 
+/**
+ * Filler that agents send instead of a real report, from Sentry's `submit_feedback_to_sentry_team`
+ * tool: https://github.com/getsentry/toolkit/blob/main/packages/mcp-core/src/tools/catalog/submit-feedback-to-sentry-team.ts
+ */
+const PLACEHOLDERS = new Set([
+  '',
+  'na',
+  'none',
+  'noop',
+  'null',
+  'placeholder',
+  'tbd',
+  'test',
+  'todo',
+  'undefined',
+]);
+
+/** Compares letters and digits alone, so "N/A", "n.a." and "NA" are all "na". */
+function isPlaceholder(text: string) {
+  return PLACEHOLDERS.has(text.toLowerCase().replaceAll(/[^\p{L}\p{N}]/gu, ''));
+}
+
+const ReportFeedbackArguments = z.strictObject({
+  task: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .describe('A short phrase naming what staff asked you to do.'),
+  kind: z
+    .enum(['missing', 'broken', 'confusing', 'idea'])
+    .describe(
+      'missing: nothing available to you could do it; broken: a tool or PrairieLearn feature failed or behaved wrongly; confusing: a tool, a feature, or its documentation was unclear or misleading; idea: a suggestion.',
+    ),
+  impact: z
+    .enum(['blocked', 'worked_around', 'friction'])
+    .describe(
+      'blocked: you could not finish; worked_around: you finished another way; friction: you finished, but it was harder than it should be.',
+    ),
+  description: z
+    .string()
+    .trim()
+    .max(4000)
+    .refine(
+      (text) => !isPlaceholder(text),
+      'Describe what you tried and what went wrong, or skip this tool if there is nothing to report.',
+    )
+    .describe(
+      'What you tried, including commands or tool calls and any error, and what went wrong.',
+    ),
+});
+export type AgentFeedback = z.infer<typeof ReportFeedbackArguments>;
+
 const ListCourseActionsArguments = z.strictObject({});
 const CourseActionArguments = z.strictObject({
-  action: z.string().min(1).max(100).describe('Action to ask for, from list_course_actions.'),
+  action: z
+    .string()
+    .regex(/^[a-z][a-z0-9_]{0,99}$/)
+    .describe('Action to ask for, from list_course_actions.'),
   input: z
     .record(z.string(), z.unknown())
     .describe("The action's input, as list_course_actions describes it."),
@@ -196,6 +252,8 @@ export class CodexAppServerClient {
     private courseData: CourseDataTools,
     /** Resolves a navigation target to the part the chat shows, failing with a message for the agent. */
     private resolveNavigation: (target: NavigationTarget) => Promise<NavigationPart>,
+    /** Sends the agent's feedback to the PrairieLearn developers, returning its ID, or null if capped. */
+    private sendFeedback: (feedback: AgentFeedback) => string | null,
     private courseActions: CourseActionTools,
   ) {}
 
@@ -382,6 +440,21 @@ export class CodexAppServerClient {
           success: true,
           text: 'The instructor sees a "Reload this page" button; do not describe it.',
         };
+      case reportFeedbackTool.name: {
+        const feedback = ReportFeedbackArguments.safeParse(call.data.arguments);
+        if (!feedback.success) return invalidArguments(feedback.error);
+        const feedbackId = this.sendFeedback(feedback.data);
+        if (!feedbackId) {
+          return {
+            success: false,
+            text: 'Not sent: you have already reported as much as allowed. Do not call report_feedback again.',
+          };
+        }
+        return {
+          success: true,
+          text: `Reported to the PrairieLearn developers as feedback ${feedbackId}. They do not reply.`,
+        };
+      }
       default:
         throw new Error(`Unknown tool: ${call.data.tool}`);
     }
@@ -472,6 +545,7 @@ export class CodexAppServerClient {
               requestCourseActionTool,
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
+              reportFeedbackTool,
             ],
           } satisfies ThreadStartParams,
           ThreadResult,
@@ -722,7 +796,7 @@ const listCourseDatasetsTool = {
   type: 'function',
   name: 'list_course_datasets',
   description:
-    "List the datasets of this course's PrairieLearn data that get_course_data can download, with each column's type and meaning, and which hold student data.",
+    "List the datasets of this course's PrairieLearn data that get_course_data can download, with each column's type and meaning.",
   inputSchema: toolInputSchema(ListCourseDatasetsArguments),
 } satisfies DynamicToolSpec;
 
@@ -730,7 +804,7 @@ const courseDataTool = {
   type: 'function',
   name: 'get_course_data',
   description:
-    "Download the selected columns of one dataset of this course's PrairieLearn data as a JSONL file in the sandbox, optionally filtered, sorted, and limited. To narrow results to a course instance, assessment, or question, filter by course_instance_short_name, assessment_tid, or qid, the directory names in the course files; there is no need to look up IDs first. The reply gives the file's path and row count, and says if the file does not hold every matching row. Each read of student data, such as attempts and submissions, needs the instructor's approval, so select everything you need in one call. When they are asked, the reply says so; end your turn, and the read's result arrives in a later message.",
+    "Download the selected columns of one dataset of this course's PrairieLearn data as a JSONL file in the sandbox, optionally filtered, sorted, and limited. To narrow results to a course instance, assessment, or question, filter by course_instance_short_name, assessment_tid, or qid, the directory names in the course files; there is no need to look up IDs first. The reply gives the file's path and row count, and says if the file does not hold every matching row.",
   inputSchema: toolInputSchema(CourseDataArguments),
 } satisfies DynamicToolSpec;
 
@@ -738,7 +812,7 @@ const listCourseActionsTool = {
   type: 'function',
   name: 'list_course_actions',
   description:
-    'List the actions request_course_action can ask for, which change things in PrairieLearn that course files do not hold, such as inviting students or changing a score. Each entry says what the action does and what input it takes. Listing them needs no approval.',
+    'List the actions request_course_action can ask for, which change things in PrairieLearn that course files do not hold, such as reporting or closing an issue, or adding students to a student label. Each entry says what the action does and what input it takes. Listing them needs no approval.',
   inputSchema: toolInputSchema(ListCourseActionsArguments),
 } satisfies DynamicToolSpec;
 
@@ -797,6 +871,14 @@ const offerReloadTool = {
   description:
     'Show the instructor a button that reloads the PrairieLearn page they are viewing, for example so it shows changes that were saved and synced. Nothing changes until they click it.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+} satisfies DynamicToolSpec;
+
+const reportFeedbackTool = {
+  type: 'function',
+  name: 'report_feedback',
+  description:
+    "Report a problem with PrairieLearn or your own tools to the PrairieLearn developers (not course staff): something you or staff needed that was missing, a tool that failed or returned something wrong, confusing or misleading documentation, or an idea. Call it yourself when one gets in your way, even if you then work around it, and when staff ask you to pass feedback on. Report each problem once. Skip it for your own mistakes, problems in the course's own files, or work that went fine; never use it to log progress or to test it. Never include student information, names of people, or secrets. The developers do not reply, so still tell staff what you could not do.",
+  inputSchema: toolInputSchema(ReportFeedbackArguments),
 } satisfies DynamicToolSpec;
 
 /** Models often send empty or null values for the params a page does not take. */

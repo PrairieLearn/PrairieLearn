@@ -2,13 +2,11 @@ columns
     agent_review_id: uuid not null
     auto_approved: boolean not null default false
     course_agent_conversation_id: bigint not null
-    course_data_read_at: timestamp with time zone
     created_at: timestamp with time zone not null default now()
     decision: enum_course_agent_review_decision not null
     delivery_expired_at: timestamp with time zone
     id: bigint not null default nextval('course_agent_reviews_id_seq'::regclass)
     job_sequence_id: bigint
-    kind: enum_course_agent_review_kind not null default 'changes'::enum_course_agent_review_kind
     result: jsonb
     result_delivered_at: timestamp with time zone
     stuck_delivery_reported_at: timestamp with time zone
