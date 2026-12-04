@@ -1,3 +1,4 @@
+import ast
 import json
 import re
 from itertools import chain, repeat
@@ -7,6 +8,7 @@ import prairielearn as pl
 import prairielearn.sympy_utils as psu
 import pytest
 import sympy
+from prairielearn.internal.sympy import parser
 
 
 def _caret_template(template_expr: str) -> tuple[str, str]:
@@ -40,6 +42,100 @@ def test_point_to_error_keeps_caret_on_error_line(
     text: str, offset: int, expected: str
 ) -> None:
     assert psu.point_to_error(text, offset) == expected
+
+
+def test_check_ast_preserves_visitor_overrides_and_attributes() -> None:
+    values: list[Any] = []
+
+    class RecordingChecker(psu.CheckAST):
+        def visit_Constant(self, node: ast.Constant) -> psu.ASTSympyType | None:  # ruff:ignore[invalid-function-name]
+            values.append(node.value)
+            return super().visit_Constant(node)
+
+    variables: psu.SympyMapT = {}
+    functions: psu.SympyFunctionMapT = {}
+    checker = RecordingChecker((ast.Expression, ast.Constant), variables, functions)
+
+    assert checker.check_expression("1") is None
+    assert values == [1]
+    assert checker.variables is variables
+    assert checker.functions is functions
+
+
+def test_check_ast_delegates_recursive_traversal_and_helpers() -> None:
+    visited: list[type[ast.AST]] = []
+    generic_visited: list[type[ast.AST]] = []
+    names: list[str] = []
+    error_nodes: list[ast.AST] = []
+
+    class RecordingChecker(psu.CheckAST):
+        def visit(self, node: ast.AST) -> psu.ASTSympyType | None:
+            visited.append(type(node))
+            return super().visit(node)
+
+        def generic_visit(self, node: ast.AST) -> None:
+            generic_visited.append(type(node))
+            super().generic_visit(node)
+
+        def is_name_of_function(self, node: ast.AST) -> bool:
+            assert isinstance(node, ast.Name)
+            names.append(node.id)
+            return super().is_name_of_function(node)
+
+        def get_parent_with_location(self, node: ast.AST) -> Any:
+            error_nodes.append(node)
+            return super().get_parent_with_location(node)
+
+    checker = RecordingChecker(
+        (ast.Expression, ast.Call, ast.Name, ast.Load),
+        {"x": sympy.Symbol("x")},
+        {"f": sympy.Function("f")},
+    )
+
+    checker.check_expression("f(x)")
+
+    assert visited == [ast.Expression, ast.Call, ast.Name, ast.Name]
+    assert generic_visited == [ast.Call]
+    assert names == ["f", "x"]
+
+    with pytest.raises(psu.HasInvalidExpressionError):
+        checker.check_expression("x.real")
+    assert len(error_nodes) == 1
+    assert isinstance(error_nodes[0], ast.Attribute)
+
+
+def test_check_ast_configuration_remains_mutable() -> None:
+    checker = psu.CheckAST((ast.Expression,), {}, {})
+    whitelist = (ast.Expression, ast.BinOp, ast.Sub, ast.Name, ast.Load, ast.Call)
+    variables: psu.SympyMapT = {"A": sympy.Symbol("A"), "B": sympy.Symbol("B")}
+    functions: psu.SympyFunctionMapT = {"f": sympy.Function("f")}
+    resolved_names = {"A": sympy.FiniteSet(1), "B": sympy.FiniteSet(2)}
+
+    checker.whitelist = whitelist
+    checker.variables = variables
+    checker.functions = functions
+    checker.resolved_names = resolved_names
+    checker.allow_sets = True
+
+    assert checker.whitelist is whitelist
+    assert checker.variables is variables
+    assert checker.functions is functions
+    assert checker.resolved_names is resolved_names
+    assert checker.allow_sets is True
+    assert checker.check_expression("f(A - B)") is None
+
+    checker.whitelist = (ast.Expression,)
+    with pytest.raises(psu.HasInvalidExpressionError):
+        checker.check_expression("A")
+
+
+def test_check_ast_does_not_expose_internal_checker_methods() -> None:
+    checker = psu.CheckAST((ast.Expression, ast.Constant), {}, {})
+
+    assert not isinstance(checker, parser.SympyASTChecker)
+    assert not hasattr(checker, "_check_expression")
+    assert not hasattr(checker, "_enforce_signature")
+    assert checker.check_expression("1") is None
 
 
 def test_evaluate() -> None:
@@ -93,7 +189,7 @@ def test_evaluate_localizes_recognized_type_error(
     def raise_type_error(*_args: Any, **_kwargs: Any) -> None:
         raise TypeError("unsupported operand type(s) for /: 'Symbol' and 'Integer'")
 
-    monkeypatch.setattr(psu.sympy_parser, "eval_expr", raise_type_error)
+    monkeypatch.setattr(parser.sympy_parser, "eval_expr", raise_type_error)
 
     with pytest.raises(psu.HasParseError) as exc_info:
         psu.convert_string_to_sympy(expression, ["x"])
@@ -113,7 +209,7 @@ def test_evaluate_preserves_unlocated_type_error_as_internal(
     def raise_type_error(*_args: Any, **_kwargs: Any) -> None:
         raise TypeError(error_message)
 
-    monkeypatch.setattr(psu.sympy_parser, "eval_expr", raise_type_error)
+    monkeypatch.setattr(parser.sympy_parser, "eval_expr", raise_type_error)
 
     with pytest.raises(psu.BaseSympyError) as exc_info:
         psu.convert_string_to_sympy(expression, ["x"])
@@ -1617,13 +1713,21 @@ def test_get_items_list(items_string: str | None, expected_output: list[str]) ->
     assert psu.get_items_list(items_string) == expected_output
 
 
-def test_builtin_callable_functions_exclude_set_operators() -> None:
-    callable_functions = psu.get_builtin_callable_functions(allow_sets=True)
+def test_builtin_functions_distinguish_callables_and_operators() -> None:
+    callable_functions = psu.get_builtin_functions(
+        allow_sets=True, include_set_operators=False
+    )
+    set_operators = {"U", "cup", "cap", "∪", "∩"}  # ruff:ignore[ambiguous-unicode-character-string]
 
     assert {"Interval", "FiniteSet", "Union", "Intersection", "Complement"} <= (
         callable_functions
     )
-    assert callable_functions.isdisjoint({"U", "cup", "cap", "∪", "∩"})  # ruff:ignore[ambiguous-unicode-character-string]
+    assert callable_functions.isdisjoint(set_operators)
+    assert psu.get_builtin_callable_functions(allow_sets=True) == callable_functions
+    assert "Integer" not in psu.get_builtin_functions(include_helpers=False)
+    assert (
+        psu.get_builtin_functions(allow_sets=True) == callable_functions | set_operators
+    )
 
 
 class TestValidateNamesForConflicts:
