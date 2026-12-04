@@ -22,6 +22,7 @@ test('distinguishes paper review flags from broken questions omitted from the do
 }) => {
   await openPrintPreparation(page, courseInstance.id, 'exam23-printing');
   await waitForFormA1(page);
+  await page.getByRole('button', { name: /^(Create|Update) preview$/ }).click();
   await expect(page.frameLocator(ACTIVE_PREVIEW_FRAME_SELECTOR).locator(':root')).toHaveAttribute(
     'data-print-status',
     'ready',
