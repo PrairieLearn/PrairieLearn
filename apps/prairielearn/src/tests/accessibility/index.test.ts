@@ -162,6 +162,17 @@ async function checkPage(url: string, routePath?: string) {
         return false;
       }
 
+      // We use `autocomplete="off"` on React-controlled checkboxes to stop
+      // browsers from restoring a checked state that React doesn't know about.
+      // All major browsers honor it even though the spec doesn't allow it there.
+      if (
+        (m.ruleId === 'valid-autocomplete' || m.ruleId === 'input-attributes') &&
+        /autocomplete/.test(m.message) &&
+        /checkbox/.test(m.message)
+      ) {
+        return false;
+      }
+
       // The way Bootstrap styles navbars means we can't use native `<button>`
       // elements for the navbar dropdowns.
       if (
