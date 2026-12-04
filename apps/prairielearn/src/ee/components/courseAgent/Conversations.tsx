@@ -236,7 +236,6 @@ function ConversationPicker({
           courseId={courseId}
           conversationId={selectedId}
           showConversationStats={showConversationStats}
-          approvalMode={selectedConversation?.approval_mode ?? 'approval_required'}
           chatCsrfToken={chatCsrfToken}
           initialMessage={
             create.data?.id === selectedId && create.variables
@@ -445,7 +444,6 @@ function Chat({
   initialMessage,
   onInitialMessageSent,
   showConversationStats,
-  approvalMode,
   onApprovalModeChosen,
 }: {
   courseId: string;
@@ -453,7 +451,6 @@ function Chat({
   showConversationStats: boolean;
   chatCsrfToken: string;
   initialMessage: { text: string; attachments: DraftAttachment[] } | undefined;
-  approvalMode: EnumCourseAgentApprovalMode;
   /** The instructor chose a mode, which their next new conversation starts in. */
   onApprovalModeChosen: (mode: EnumCourseAgentApprovalMode) => void;
   onInitialMessageSent: () => void;
@@ -480,15 +477,22 @@ function Chat({
   const savingTitleRef = useRef<string | null>(null);
   const [historyReady, setHistoryReady] = useState(false);
   const [lifecycle, setLifecycle] = useState<ConversationState | null>(null);
-  const listKey = trpc.courseAgent.list.queryKey();
+  // The agent service holds the conversation's mode. A choice shows until its state catches up.
+  const [chosenApprovalMode, setChosenApprovalMode] = useState<EnumCourseAgentApprovalMode | null>(
+    null,
+  );
+  if (chosenApprovalMode && lifecycle?.approvalMode === chosenApprovalMode) {
+    setChosenApprovalMode(null);
+  }
+  const approvalMode = chosenApprovalMode ?? lifecycle?.approvalMode ?? 'approval_required';
   const saveApprovalMode = useMutation({
     ...trpc.courseAgent.setApprovalMode.mutationOptions(),
     // Saves run one at a time, so the last choice is the one the conversation keeps.
     scope: { id: `course-agent-approval-mode:${conversationId}` },
-    // Refetching shows the modes PrairieLearn kept. This is an option of the mutation rather than
-    // of `mutate()`, so it still runs after the instructor switches to another conversation.
+    // The conversation's state shows the mode it kept. This is an option of the mutation rather
+    // than of `mutate()`, so it still runs after the instructor switches to another conversation.
     onError: () => {
-      void queryClient.invalidateQueries({ queryKey: listKey });
+      setChosenApprovalMode(null);
       void queryClient.invalidateQueries({
         queryKey: trpc.courseAgent.defaultApprovalMode.queryKey(),
       });
@@ -498,15 +502,7 @@ function Chat({
     saveApprovalMode.error,
   );
   const changeApprovalMode = (mode: EnumCourseAgentApprovalMode) => {
-    // Cancel list fetches that started earlier, which would restore the old mode.
-    void queryClient.cancelQueries({ queryKey: listKey });
-    queryClient.setQueryData(listKey, (current) =>
-      current?.map((conversation) =>
-        conversation.id === conversationId
-          ? { ...conversation, approval_mode: mode }
-          : conversation,
-      ),
-    );
+    setChosenApprovalMode(mode);
     onApprovalModeChosen(mode);
     saveApprovalMode.mutate({ conversationId, approvalMode: mode });
   };
