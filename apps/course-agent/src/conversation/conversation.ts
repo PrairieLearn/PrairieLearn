@@ -199,13 +199,11 @@ interface Deadline {
 interface ReviewRecord {
   id: string;
   /**
-   * Contents are placeholders; per-file KV entries keep durable values small. When `pathEntries`
-   * is set, the file lists are empty too, and the paths are in that many KV entries.
+   * Contents are placeholders; per-file KV entries keep durable values small. When
+   * `additionCount` is set, the file lists are empty too, and the paths are in their own KV entry.
    */
   snapshot: ReviewSnapshot;
-  /** Absent in records saved before paths moved out of the record. */
-  pathEntries?: number;
-  /** How many of the stored paths, which come first, are additions. */
+  /** How many of the stored paths, which come first, are additions; absent in older records. */
   additionCount?: number;
   result: RequestChangesResult | null;
   /**
@@ -282,10 +280,8 @@ interface ActiveTurn {
 }
 
 const reviewFileKey = (reviewId: string, index: number) => `review-file:${reviewId}:${index}`;
-const reviewPathsKey = (reviewId: string, entry: number) => `review-paths:${reviewId}:${entry}`;
 // The record is rewritten on every change, and a review can have tens of thousands of paths.
-// 1,000 paths of at most 1,024 characters stay well under the 8 MB storage-entry limit.
-const REVIEW_PATHS_PER_ENTRY = 1000;
+const reviewPathsKey = (reviewId: string) => `review-paths:${reviewId}`;
 
 /**
  * Owns a conversation's sandbox lifecycle: admit one turn, preserve edits, and recover failures.
@@ -1483,20 +1479,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     snapshot.additions.forEach((file, index) =>
       this.ctx.storage.kv.put(reviewFileKey(id, index), file.contents),
     );
-    const paths = [...snapshot.additions, ...snapshot.deletions].map((file) => file.path);
-    const pathEntries = Math.ceil(paths.length / REVIEW_PATHS_PER_ENTRY);
-    for (let entry = 0; entry < pathEntries; entry++) {
-      this.ctx.storage.kv.put(
-        reviewPathsKey(id, entry),
-        paths.slice(entry * REVIEW_PATHS_PER_ENTRY, (entry + 1) * REVIEW_PATHS_PER_ENTRY),
-      );
-    }
+    this.ctx.storage.kv.put(
+      reviewPathsKey(id),
+      [...snapshot.additions, ...snapshot.deletions].map((file) => file.path),
+    );
     this.setRecord({
       ...this.record,
       review: {
         id,
         snapshot: { ...snapshot, additions: [], deletions: [] },
-        pathEntries,
         additionCount: snapshot.additions.length,
         result: null,
         waitsForResume: false,
@@ -1514,16 +1505,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   private reviewPaths(review: ReviewRecord) {
-    if (review.pathEntries === undefined) {
+    if (review.additionCount === undefined) {
       return {
         additions: review.snapshot.additions.map((file) => file.path),
         deletions: review.snapshot.deletions.map((file) => file.path),
       };
     }
-    const paths: string[] = [];
-    for (let entry = 0; entry < review.pathEntries; entry++) {
-      paths.push(...this.ctx.storage.kv.get<string[]>(reviewPathsKey(review.id, entry))!);
-    }
+    const paths = this.ctx.storage.kv.get<string[]>(reviewPathsKey(review.id))!;
     return {
       additions: paths.slice(0, review.additionCount),
       deletions: paths.slice(review.additionCount),
@@ -1556,9 +1544,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     for (let index = 0; index < additionCount; index++) {
       this.ctx.storage.kv.delete(reviewFileKey(review.id, index));
     }
-    for (let entry = 0; entry < (review.pathEntries ?? 0); entry++) {
-      this.ctx.storage.kv.delete(reviewPathsKey(review.id, entry));
-    }
+    this.ctx.storage.kv.delete(reviewPathsKey(review.id));
     this.setRecord({ ...this.record, review: null });
   }
 

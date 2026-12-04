@@ -61,7 +61,7 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
   const additions = parsed.reduce((sum, file) => sum + file.additions, 0);
   const deletions = parsed.reduce((sum, file) => sum + file.deletions, 0);
   const hidden = files.filter((file) => file.hidden).length;
-  // Only modified files render split, so the toggle would do nothing without one.
+  // Pierre shows added and deleted files in one column, so the toggle needs a modified file.
   const canSplit = parsed.some(
     ({ file, diff }) => file.change === 'modified' && diff && diff.hunks.length > 0,
   );
@@ -69,18 +69,18 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
   // thousands of files opens as quickly as a small one.
   const items = useMemo(
     () =>
-      parsed.map(({ file, diff }): CodeViewItem<undefined> => {
-        const empty = parseDiffFromFile(
-          { name: file.path, contents: '' },
-          { name: file.path, contents: '' },
-        );
-        return {
-          id: file.path,
-          type: 'diff',
-          fileDiff:
-            notice(file, diff) === null ? diff! : { ...empty, type: CHANGES[file.change].type },
-        };
-      }),
+      parsed.map(({ file, diff }): CodeViewItem<undefined> => ({
+        id: file.path,
+        type: 'diff',
+        // Binary files and hidden deletions have no patch; their header explains why.
+        fileDiff: diff ?? {
+          ...parseDiffFromFile(
+            { name: file.path, contents: '' },
+            { name: file.path, contents: '' },
+          ),
+          type: CHANGES[file.change].type,
+        },
+      })),
     [parsed],
   );
   const byPath = useMemo(() => new Map(parsed.map((entry) => [entry.file.path, entry])), [parsed]);
@@ -199,7 +199,10 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
           style={{ minWidth: 0, overflow: 'auto' }}
           containerRef={(element) => {
             // Lets keyboard users scroll the diff.
-            if (element) element.tabIndex = 0;
+            if (!element) return;
+            element.tabIndex = 0;
+            element.setAttribute('role', 'region');
+            element.setAttribute('aria-label', 'Proposed changes');
           }}
           options={{
             ...diffViewOptions(themeType),

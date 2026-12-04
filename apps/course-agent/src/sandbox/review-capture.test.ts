@@ -80,21 +80,27 @@ it('uses the saved local contents as the base for the next review', async () => 
     await git('init', '--initial-branch=local');
     await mkdir(course);
     await writeFile(path.join(course, 'question.html'), 'A');
-    await writeFile(path.join(course, 'old.html'), 'old');
+    await mkdir(path.join(course, 'old'));
+    await writeFile(path.join(course, 'old/a.html'), 'old');
     await git('add', '--all');
     await git(...commitArgs, '-m', 'Source');
     await git('update-ref', 'refs/prairielearn/saved', 'HEAD');
     const head = await git('rev-parse', 'HEAD');
     await writeFile(path.join(course, 'question.html'), 'B');
-    await rm(path.join(course, 'old.html'));
+    // A file replaces a directory.
+    await rm(path.join(course, 'old'), { recursive: true });
+    await writeFile(path.join(course, 'old'), 'new');
     const sandbox = createSandbox(course);
     const source = { type: 'local' as const, archiveKey: 'source', directory: 'course' };
     const snapshot = await sandbox.captureReview(source);
     if ('unsupported' in snapshot) throw new Error(snapshot.unsupported);
     expect(snapshot).toEqual({
       type: 'local',
-      additions: [{ path: 'question.html', contents: base64('B') }],
-      deletions: [{ path: 'old.html' }],
+      additions: [
+        { path: 'question.html', contents: base64('B') },
+        { path: 'old', contents: base64('new') },
+      ],
+      deletions: [{ path: 'old/a.html' }],
     });
     // A write after capture must still be proposed: only the approved bytes were saved.
     await writeFile(path.join(course, 'question.html'), 'C');
@@ -103,7 +109,7 @@ it('uses the saved local contents as the base for the next review', async () => 
       ...snapshot.deletions.map(({ path }) => ({ path, contents: null })),
     ]);
     expect(await git('ls-tree', '-r', '--name-only', 'refs/prairielearn/saved')).toBe(
-      'course/question.html',
+      'course/old\ncourse/question.html',
     );
     expect(await git('show', 'refs/prairielearn/saved:course/question.html')).toBe('B');
     expect(await sandbox.captureReview(source)).toEqual({
@@ -113,7 +119,9 @@ it('uses the saved local contents as the base for the next review', async () => 
     });
     // The agent's checkout is untouched: its commit and unstaged edits remain.
     expect(await git('rev-parse', 'HEAD')).toBe(head);
-    expect(await git('status', '--porcelain')).toBe(' D course/old.html\n M course/question.html');
+    expect(await git('status', '--porcelain')).toBe(
+      ' D course/old/a.html\n M course/question.html\n?? course/old',
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -200,86 +208,61 @@ it('finds the base in a shallow clone after a fetch, and explains when history w
   }
 });
 
-it('captures every change in one bundle and explains changes reviews cannot apply', async () => {
+it('captures binary, empty, executable, and replaced files, but not large modified originals', async () => {
   const course = await mkdtemp(path.join(os.tmpdir(), 'pl-batch-review-'));
   const git = async (...args: string[]) => (await execa('git', args, { cwd: course })).stdout;
   const source = { type: 'github' as const, repository: 'PrairieLearn/course', branch: 'main' };
   try {
     await git('init', '--initial-branch=main');
-    await mkdir(path.join(course, 'questions'));
-    await writeFile(path.join(course, 'questions/a.html'), 'a');
-    await writeFile(path.join(course, 'questions/b.html'), 'b');
     await writeFile(path.join(course, 'same.html'), 'same');
     await writeFile(path.join(course, 'script.sh'), 'echo');
+    await writeFile(path.join(course, 'run.sh'), 'echo');
+    await writeFile(path.join(course, 'replaced'), 'file');
+    await writeFile(path.join(course, 'large.bin'), Buffer.alloc(MAX_REVIEW_FILE_BYTES + 1));
     await chmod(path.join(course, 'script.sh'), 0o755);
+    await chmod(path.join(course, 'run.sh'), 0o755);
     await git('add', '--all');
     await git(...commitArgs, '-m', 'Base');
     await git('update-ref', 'refs/remotes/origin/main', 'HEAD');
     const sandbox = createSandbox(course);
 
     const image = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 255]);
-    await writeFile(path.join(course, 'questions/a.html'), 'changed');
-    await rm(path.join(course, 'questions/b.html'));
-    // Rewriting identical contents is not a change.
+    // Rewriting identical contents is not a change, and modes aren't reviewed.
     await writeFile(path.join(course, 'same.html'), 'same');
+    await chmod(path.join(course, 'large.bin'), 0o755);
     await writeFile(path.join(course, 'image.png'), image);
-    await writeFile(path.join(course, 'questions/new.html'), '');
+    await writeFile(path.join(course, 'new.html'), '');
+    // Executable files keep their mode in PL, so they can be edited and deleted.
+    await writeFile(path.join(course, 'script.sh'), 'echo changed');
+    await rm(path.join(course, 'run.sh'));
+    // A directory replaces a file.
+    await rm(path.join(course, 'replaced'));
+    await mkdir(path.join(course, 'replaced'));
+    await writeFile(path.join(course, 'replaced/a.html'), 'a');
     const snapshot = await sandbox.captureReview(source);
     if ('unsupported' in snapshot) throw new Error(snapshot.unsupported);
     expect(snapshot.additions).toEqual(
       expect.arrayContaining([
-        { path: 'questions/a.html', contents: Buffer.from('changed').toString('base64') },
         { path: 'image.png', contents: image.toString('base64') },
-        { path: 'questions/new.html', contents: '' },
+        { path: 'new.html', contents: '' },
+        { path: 'script.sh', contents: Buffer.from('echo changed').toString('base64') },
+        { path: 'replaced/a.html', contents: Buffer.from('a').toString('base64') },
       ]),
     );
-    expect(snapshot.additions).toHaveLength(3);
-    expect(snapshot.deletions).toEqual([{ path: 'questions/b.html' }]);
-
-    // A directory replaced by a file deletes the files that were inside it.
-    await rm(path.join(course, 'questions'), { recursive: true });
-    await writeFile(path.join(course, 'questions'), 'now a file');
-    const replaced = await sandbox.captureReview(source);
-    if ('unsupported' in replaced) throw new Error(replaced.unsupported);
-    expect(replaced.deletions).toEqual(
-      expect.arrayContaining([{ path: 'questions/a.html' }, { path: 'questions/b.html' }]),
+    expect(snapshot.additions).toHaveLength(4);
+    expect(snapshot.deletions).toEqual(
+      expect.arrayContaining([{ path: 'run.sh' }, { path: 'replaced' }]),
     );
-    await rm(path.join(course, 'questions'));
-    await git('checkout', '--', 'questions');
-
-    // Executable files keep their mode in PL, so they can be edited and deleted.
-    await writeFile(path.join(course, 'script.sh'), 'echo changed');
-    await writeFile(path.join(course, 'run.sh'), 'echo');
-    await chmod(path.join(course, 'run.sh'), 0o755);
-    const executable = await sandbox.captureReview(source);
-    if ('unsupported' in executable) throw new Error(executable.unsupported);
-    expect(executable.additions.map((file) => file.path)).toEqual(
-      expect.arrayContaining(['script.sh', 'run.sh']),
-    );
-    await rm(path.join(course, 'script.sh'));
-    await rm(path.join(course, 'run.sh'));
-    const deleted = await sandbox.captureReview(source);
-    if ('unsupported' in deleted) throw new Error(deleted.unsupported);
-    expect(deleted.deletions).toEqual(expect.arrayContaining([{ path: 'script.sh' }]));
-    await git('checkout', '--', 'script.sh');
+    expect(snapshot.deletions).toHaveLength(2);
 
     // PL needs a modified file's original to show its diff, but not a deleted file's.
-    await writeFile(path.join(course, 'large.bin'), Buffer.alloc(MAX_REVIEW_FILE_BYTES + 1));
-    await git('add', 'large.bin');
-    await git(...commitArgs, '-m', 'Large');
-    await git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-    // Modes aren't reviewed, so a large file whose mode changed is unchanged.
-    await chmod(path.join(course, 'large.bin'), 0o755);
-    const unchanged = await sandbox.captureReview(source);
-    if ('unsupported' in unchanged) throw new Error(unchanged.unsupported);
-    expect(unchanged.additions.map((file) => file.path)).not.toContain('large.bin');
     await writeFile(path.join(course, 'large.bin'), 'small');
     expect(await sandbox.captureReview(source)).toEqual({
       unsupported: 'Review file is too large: large.bin',
     });
     await rm(path.join(course, 'large.bin'));
     expect(await sandbox.captureReview(source)).toMatchObject({
-      deletions: [{ path: 'large.bin' }],
+      deletions: expect.arrayContaining([{ path: 'large.bin' }]),
     });
   } finally {
     await rm(course, { recursive: true, force: true });

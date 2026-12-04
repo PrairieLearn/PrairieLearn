@@ -7,7 +7,7 @@ import { config } from '../../../lib/config.js';
 import type { Course } from '../../../lib/db-types.js';
 import type { ServerJob } from '../../../lib/server-jobs.js';
 
-import { checkReviewBaseEntries, fetchMissingCommit, listReviewTree } from './review-diff.js';
+import { isRegularFile, listReviewTree, readReviewBaseTree } from './review-diff.js';
 
 export const ReviewConflictSchema = z.object({ paths: z.array(z.string()) });
 
@@ -17,9 +17,7 @@ export async function checkReviewConflicts(
   snapshot: Extract<ReviewSnapshot, { type: 'github' }>,
   job: ServerJob,
 ) {
-  await fetchMissingCommit(course, snapshot.baseCommit);
-  const originals = await listReviewTree(course, snapshot.baseCommit);
-  checkReviewBaseEntries(snapshot, originals);
+  const originals = await readReviewBaseTree(course, snapshot);
   // The editor resets to the last fetched remote branch, which can predate the commit the
   // agent started from. Fetch first so newer remote commits aren't reported as conflicts.
   const baseInHead = await execa(
@@ -50,9 +48,19 @@ export async function checkReviewConflicts(
   // line-ending conversion don't cause false conflicts against the reviewed blobs.
   const { stdout: head } = await execa('git', ['rev-parse', 'HEAD'], { cwd: course.path });
   const current = await listReviewTree(course, head);
-  const paths = [...snapshot.additions, ...snapshot.deletions]
-    .map((file) => file.path)
-    .filter((path) => originals.get(path)?.sha !== current.get(path)?.sha);
+  const reviewed = [...snapshot.additions, ...snapshot.deletions].map((file) => file.path);
+  // A symlink can have the same blob ID as the file it replaced, and writing through it would
+  // leave the course directory.
+  const symlinks = reviewed.filter((path) => {
+    const entry = current.get(path);
+    return entry && !isRegularFile(entry);
+  });
+  if (symlinks.length > 0) {
+    throw new Error(
+      `Course files became symlinks or submodules since this proposal, and reviews can't write to them: ${symlinks.slice(0, MAX_REVIEW_CONFLICT_PATHS).join(', ')}. No proposed changes were saved.`,
+    );
+  }
+  const paths = reviewed.filter((path) => originals.get(path)?.sha !== current.get(path)?.sha);
   if (paths.length === 0) return;
   const shown = paths.slice(0, MAX_REVIEW_CONFLICT_PATHS);
   job.data.courseAgentConflict = ReviewConflictSchema.parse({ paths: shown });

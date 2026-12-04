@@ -597,7 +597,7 @@ it('stores review paths outside the conversation record, and reads reviews saved
     branch: 'master',
     baseCommit: 'a'.repeat(40),
     additions: [{ path: 'question.html', contents: Buffer.from('new').toString('base64') }],
-    deletions: Array.from({ length: 2500 }, (_, index) => ({ path: `vendor/${index}.js` })),
+    deletions: [{ path: 'vendor/a.js' }, { path: 'vendor/b.js' }],
   };
   sandbox.captureReview.mockResolvedValueOnce(snapshot);
   await submitReview();

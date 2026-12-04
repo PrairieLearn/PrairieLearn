@@ -135,18 +135,24 @@ describe('GitHub reviews', () => {
       patch: null,
       hidden: true,
     });
+  });
 
-    const job = { data: {} as Record<string, unknown> } as ServerJob;
-    await git(['reset', '--hard', baseCommit]);
-    await expect(checkReviewConflicts(course, snapshot, job)).resolves.toBeUndefined();
-    const changed = await commit(
-      { ...vendored, 'large.js': { contents: 'changed' }, 'run.sh': { contents: 'echo old\n' } },
+  it('refuses to write through a file that became a symlink with the same blob ID', async () => {
+    const baseCommit = await commit({ 'a.txt': { contents: 'target' } });
+    const head = await commit({ 'a.txt': { contents: 'target', mode: '120000' } }, baseCommit);
+    await git(['reset', '--hard', head]);
+    const course = { path: directory, repository: null, branch: 'main' };
+    const snapshot = {
+      type: 'github' as const,
+      repository: 'PrairieLearn/course',
+      branch: 'main',
       baseCommit,
-    );
-    await git(['reset', '--hard', changed]);
+      additions: [{ path: 'a.txt', contents: base64('new') }],
+      deletions: [],
+    };
+    const job = { data: {} as Record<string, unknown> } as ServerJob;
     await expect(checkReviewConflicts(course, snapshot, job)).rejects.toThrow(
-      'Course files changed since this proposal: large.js.',
+      "Course files became symlinks or submodules since this proposal, and reviews can't write to them: a.txt.",
     );
-    expect(job.data.courseAgentConflict).toEqual({ paths: ['large.js'] });
   });
 });

@@ -29,65 +29,34 @@ export interface ReviewBaseFile {
   contents: Buffer | null;
 }
 
-/** Original files by path; `null` for a file the review adds. */
-type ReviewBaseFiles = Map<string, ReviewBaseFile | null>;
-
-function tooLarge(path: string): never {
-  throw new HttpStatusError(400, `Review file is too large: ${path}`);
-}
-
-/** Whether deleted files' contents are read and shown, given their total size. */
-function showDeletions(snapshot: ReviewSnapshot, sizes: Map<string, number>) {
-  let total = 0;
-  for (const { path: file } of snapshot.deletions) total += sizes.get(file) ?? 0;
-  return total <= MAX_REVIEW_DISPLAYED_DELETION_BYTES;
-}
-
-/** Proposed contents and the originals they replace must fit the review budget. */
-function checkReviewBytes(snapshot: ReviewSnapshot, sizes: Map<string, number>) {
-  let total = 0;
-  for (const { path: file, contents } of snapshot.additions) {
-    total += Buffer.byteLength(contents, 'base64') + (sizes.get(file) ?? 0);
-  }
-  if (total > MAX_REVIEW_BYTES) throw new HttpStatusError(400, 'Reviewed changes are too large.');
+/** Original sizes by path, and a way to read originals, from disk or from Git. */
+interface ReviewBase {
+  sizes: Map<string, number>;
+  read: (paths: string[]) => Promise<Buffer[]>;
 }
 
 /** Local development reviews compare against, and then overwrite, the files on disk. */
-async function readLocalFiles(coursePath: string, snapshot: ReviewSnapshot) {
+async function readLocalBase(coursePath: string, snapshot: ReviewSnapshot): Promise<ReviewBase> {
   const sizes = new Map<string, number>();
   for (const { path: file } of [...snapshot.additions, ...snapshot.deletions]) {
-    const stat = await lstat(path.join(coursePath, file)).catch((error: unknown) => {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+    const stat = await lstat(path.join(coursePath, file)).catch((error: NodeJS.ErrnoException) => {
+      // ENOTDIR: the review replaces a file on this path with a directory.
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
       throw error;
     });
-    if (stat && !stat.isFile()) {
-      throw new HttpStatusError(400, `Course file cannot be reviewed: ${file}`);
-    }
-    if (stat) sizes.set(file, stat.size);
+    // A directory that a proposed file replaces; its files are among the deletions.
+    if (!stat || stat.isDirectory()) continue;
+    if (!stat.isFile()) throw new HttpStatusError(400, `Course file cannot be reviewed: ${file}`);
+    sizes.set(file, stat.size);
   }
-  for (const { path: file } of snapshot.additions) {
-    if ((sizes.get(file) ?? 0) > MAX_REVIEW_FILE_BYTES) tooLarge(file);
-  }
-  checkReviewBytes(snapshot, sizes);
-  const show = showDeletions(snapshot, sizes);
-  const files: ReviewBaseFiles = new Map();
-  for (const { path: file } of snapshot.additions) {
-    const size = sizes.get(file);
-    files.set(
-      file,
-      size === undefined ? null : { size, contents: await readFile(path.join(coursePath, file)) },
-    );
-  }
-  for (const { path: file } of snapshot.deletions) {
-    const size = sizes.get(file);
-    files.set(
-      file,
-      size === undefined
-        ? null
-        : { size, contents: show ? await readFile(path.join(coursePath, file)) : null },
-    );
-  }
-  return files;
+  return {
+    sizes,
+    read: async (paths) => {
+      const files: Buffer[] = [];
+      for (const file of paths) files.push(await readFile(path.join(coursePath, file)));
+      return files;
+    },
+  };
 }
 
 function gitOptions(course: Pick<Course, 'path'>) {
@@ -108,26 +77,15 @@ async function hasCommit(coursePath: string, commit: string) {
   return result.exitCode === 0;
 }
 
-export async function fetchMissingCommit(
-  course: Pick<Course, 'path' | 'repository' | 'branch'>,
-  commit: string,
-) {
-  if (await hasCommit(course.path, commit)) return;
-  await execa('git', ['fetch', '--', course.repository!, course.branch], {
-    ...gitOptions(course),
-    timeout: 30_000,
-  });
-  // A force-push can remove the reviewed commit from the branch.
-  if (!(await hasCommit(course.path, commit))) {
-    throw new HttpStatusError(409, 'The reviewed version is no longer in the course repository.');
-  }
-}
-
 export interface TreeEntry {
   mode: string;
-  type: string;
   sha: string;
   size: number;
+}
+
+/** Symlinks and submodules can't be reviewed; executable files keep their mode when edited. */
+export function isRegularFile(entry: TreeEntry) {
+  return entry.mode === '100644' || entry.mode === '100755';
 }
 
 /**
@@ -135,17 +93,45 @@ export interface TreeEntry {
  * command's arguments, and listing the whole tree takes about 0.1 s for 40,000 files.
  */
 export async function listReviewTree(course: Pick<Course, 'path'>, commit: string) {
-  const { stdout } = await execa(
-    'git',
-    ['--literal-pathspecs', 'ls-tree', '-r', '-z', '-l', commit, '--', '.'],
-    { ...gitOptions(course), encoding: 'buffer', stripFinalNewline: false },
-  );
+  const { stdout } = await execa('git', ['ls-tree', '-r', '-z', '-l', commit], {
+    ...gitOptions(course),
+    encoding: 'buffer',
+    stripFinalNewline: false,
+  });
   const entries = new Map<string, TreeEntry>();
   for (const entry of Buffer.from(stdout).toString('utf8').split('\0')) {
     if (!entry) continue;
     const tab = entry.indexOf('\t');
-    const [mode, type, sha, size] = entry.slice(0, tab).trim().split(/\s+/);
-    entries.set(entry.slice(tab + 1), { mode, type, sha, size: Number(size) });
+    const [mode, , sha, size] = entry.slice(0, tab).trim().split(/\s+/);
+    entries.set(entry.slice(tab + 1), { mode, sha, size: Number(size) });
+  }
+  return entries;
+}
+
+/** Fetch the review's base commit if needed, and check that the review applies to its files. */
+export async function readReviewBaseTree(
+  course: Pick<Course, 'path' | 'repository' | 'branch'>,
+  snapshot: Extract<ReviewSnapshot, { type: 'github' }>,
+) {
+  if (!(await hasCommit(course.path, snapshot.baseCommit))) {
+    await execa('git', ['fetch', '--', course.repository!, course.branch], {
+      ...gitOptions(course),
+      timeout: 30_000,
+    });
+    // A force-push can remove the reviewed commit from the branch.
+    if (!(await hasCommit(course.path, snapshot.baseCommit))) {
+      throw new HttpStatusError(409, 'The reviewed version is no longer in the course repository.');
+    }
+  }
+  const entries = await listReviewTree(course, snapshot.baseCommit);
+  for (const { path: file } of snapshot.deletions) {
+    if (!entries.has(file)) throw new HttpStatusError(400, `Deleted file does not exist: ${file}`);
+  }
+  for (const { path: file } of [...snapshot.additions, ...snapshot.deletions]) {
+    const entry = entries.get(file);
+    if (entry && !isRegularFile(entry)) {
+      throw new HttpStatusError(400, `Only regular files can be reviewed: ${file}`);
+    }
   }
   return entries;
 }
@@ -175,52 +161,48 @@ async function readBlobs(course: Pick<Course, 'path'>, shas: string[]) {
   return blobs;
 }
 
-/**
- * Check that the review can apply to the files in its base commit. Executable files keep their
- * mode when edited, so they are supported like other files.
- */
-export function checkReviewBaseEntries(snapshot: ReviewSnapshot, entries: Map<string, TreeEntry>) {
-  for (const file of snapshot.additions) {
-    const entry = entries.get(file.path);
-    if (!entry) continue;
-    if (entry.type !== 'blob' || (entry.mode !== '100644' && entry.mode !== '100755')) {
-      throw new HttpStatusError(400, `Only regular files can be reviewed: ${file.path}`);
-    }
-    if (entry.size > MAX_REVIEW_FILE_BYTES) tooLarge(file.path);
-  }
-  for (const file of snapshot.deletions) {
-    const entry = entries.get(file.path);
-    if (!entry) throw new HttpStatusError(400, `Deleted file does not exist: ${file.path}`);
-    if (entry.type !== 'blob' || (entry.mode !== '100644' && entry.mode !== '100755')) {
-      throw new HttpStatusError(400, `Only regular files can be reviewed: ${file.path}`);
-    }
-  }
-}
-
 /** Read immutable Git objects (or local files in development) without changing the checkout. */
-export async function readReviewBaseFiles(
+async function readReviewBaseFiles(
   course: Pick<Course, 'path' | 'repository' | 'branch'>,
   snapshot: ReviewSnapshot,
-): Promise<ReviewBaseFiles> {
-  if (snapshot.type === 'local') return readLocalFiles(course.path, snapshot);
-  await fetchMissingCommit(course, snapshot.baseCommit);
-  const entries = await listReviewTree(course, snapshot.baseCommit);
-  checkReviewBaseEntries(snapshot, entries);
-  const sizes = new Map([...entries].map(([file, entry]) => [file, entry.size]));
-  checkReviewBytes(snapshot, sizes);
-  const read = [
+) {
+  let base: ReviewBase;
+  if (snapshot.type === 'local') {
+    base = await readLocalBase(course.path, snapshot);
+  } else {
+    const entries = await readReviewBaseTree(course, snapshot);
+    base = {
+      sizes: new Map([...entries].map(([file, entry]) => [file, entry.size])),
+      read: (paths) =>
+        readBlobs(
+          course,
+          paths.map((file) => entries.get(file)!.sha),
+        ),
+    };
+  }
+  const { sizes } = base;
+  // Proposed contents and the originals they replace must fit the review budget.
+  let total = 0;
+  for (const { path: file, contents } of snapshot.additions) {
+    if ((sizes.get(file) ?? 0) > MAX_REVIEW_FILE_BYTES) {
+      throw new HttpStatusError(400, `Review file is too large: ${file}`);
+    }
+    total += Buffer.byteLength(contents, 'base64') + (sizes.get(file) ?? 0);
+  }
+  if (total > MAX_REVIEW_BYTES) throw new HttpStatusError(400, 'Reviewed changes are too large.');
+  const deleted = snapshot.deletions.reduce((sum, file) => sum + (sizes.get(file.path) ?? 0), 0);
+  const shown = [
     ...snapshot.additions,
-    ...(showDeletions(snapshot, sizes) ? snapshot.deletions : []),
-  ].filter((file) => entries.has(file.path));
-  const blobs = await readBlobs(
-    course,
-    read.map((file) => entries.get(file.path)!.sha),
-  );
-  const contents = new Map(read.map((file, index) => [file.path, blobs[index]]));
-  const files: ReviewBaseFiles = new Map();
+    ...(deleted <= MAX_REVIEW_DISPLAYED_DELETION_BYTES ? snapshot.deletions : []),
+  ]
+    .map((file) => file.path)
+    .filter((file) => sizes.has(file));
+  const contents = await base.read(shown);
+  const read = new Map(shown.map((file, index) => [file, contents[index]]));
+  const files = new Map<string, ReviewBaseFile | null>();
   for (const { path: file } of [...snapshot.additions, ...snapshot.deletions]) {
-    const entry = entries.get(file);
-    files.set(file, entry ? { size: entry.size, contents: contents.get(file) ?? null } : null);
+    const size = sizes.get(file);
+    files.set(file, size === undefined ? null : { size, contents: read.get(file) ?? null });
   }
   return files;
 }

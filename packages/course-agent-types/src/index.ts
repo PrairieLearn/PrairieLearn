@@ -98,8 +98,12 @@ export const MAX_REVIEW_FILE_BYTES = 1024 * 1024;
 // PL reads to display the diff. Deleted files don't count: PL reads them from its own checkout.
 export const MAX_REVIEW_BYTES = 20 * 1024 * 1024;
 // Large enough to delete a directory of vendored assets, such as a copy of MathJax with about
-// 32,000 files. The agent service stores paths in batches; PL never passes them as arguments.
+// 32,000 files. PL never passes review paths as command arguments.
 export const MAX_REVIEW_FILES = 50_000;
+// UTF-8 bytes of all paths together. The agent service stores them in one 8 MB storage entry,
+// and they travel with the contents in RPCs limited to 32 MiB. MathJax's paths take 2.9 MB.
+export const MAX_REVIEW_PATH_BYTES = 4 * 1024 * 1024;
+const utf8 = new TextEncoder();
 // The agent receives conflicting paths as text, so a long list is cut off.
 export const MAX_REVIEW_CONFLICT_PATHS = 100;
 
@@ -207,6 +211,7 @@ export const ReviewSnapshotSchema = z
     return (
       paths.length <= MAX_REVIEW_FILES &&
       new Set(paths).size === paths.length &&
+      paths.reduce((size, path) => size + utf8.encode(path).length, 0) <= MAX_REVIEW_PATH_BYTES &&
       snapshot.additions.reduce((size, file) => size + file.contents.length, 0) <= MAX_REVIEW_BYTES
     );
   });

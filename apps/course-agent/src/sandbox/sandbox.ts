@@ -11,6 +11,7 @@ import {
   MAX_REVIEW_BYTES,
   MAX_REVIEW_FILES,
   MAX_REVIEW_FILE_BYTES,
+  MAX_REVIEW_PATH_BYTES,
   type ReviewSnapshot,
   ReviewSnapshotSchema,
 } from '@prairielearn/course-agent-types';
@@ -96,7 +97,7 @@ const CAPTURE_REVIEW = `
 import hashlib, json, os, stat, subprocess, sys
 
 course, base, bundle_path = sys.argv[1], sys.argv[2], sys.argv[3]
-max_file_bytes, max_files, max_bytes = int(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6])
+max_file_bytes, max_files, max_bytes, max_path_bytes = map(int, sys.argv[4:8])
 os.chdir(course)
 
 def git(*args):
@@ -120,8 +121,8 @@ def names(output):
     except UnicodeDecodeError:
         unsupported('Changed file names must be valid UTF-8.')
 
-# Include local commits, working files, and untracked files.
-tracked = names(git('diff', '--relative', '--name-only', '-z', '--no-renames', base, '--'))
+# Include local commits, working files, and untracked files. Reviews don't change modes.
+tracked = names(git('-c', 'core.fileMode=false', 'diff', '--relative', '--name-only', '-z', '--no-renames', base, '--'))
 untracked = names(git('ls-files', '--others', '--exclude-standard', '-z'))
 paths = list(dict.fromkeys(tracked + untracked))
 
@@ -131,8 +132,8 @@ if paths:
         if not entry:
             continue
         metadata, _, name = entry.partition(b'\\t')
-        mode, kind, oid, size = metadata.split()
-        tree[name.decode('utf-8', 'surrogateescape')] = (mode, kind, oid, size)
+        mode, _, oid, size = metadata.split()
+        tree[name.decode('utf-8', 'surrogateescape')] = (mode, oid, int(size))
 
 def base64_length(size):
     return 4 * -(-size // 3)
@@ -140,41 +141,34 @@ def base64_length(size):
 files = []
 offset = 0
 total = 0
+path_bytes = 0
 with open(bundle_path, 'wb') as bundle:
     for path in paths:
         original = tree.get(path)
-        if original:
-            mode, kind, oid, size = original
-            # PL keeps an existing file's mode, so executable files can be edited and deleted.
-            if mode not in (b'100644', b'100755') or kind != b'blob':
-                unsupported(f'{path} is a symlink or submodule in the course repository, which reviews do not support.')
+        # PL keeps an existing file's mode, so executable files can be edited and deleted.
+        if original and original[0] not in (b'100644', b'100755'):
+            unsupported(f'{path} is a symlink or submodule in the course repository, which reviews do not support.')
         try:
             info = os.lstat(path)
         except (FileNotFoundError, NotADirectoryError):
+            info = None
+        # A directory that replaced a file deletes it; the directory's files are listed too.
+        if info and stat.S_ISDIR(info.st_mode):
             info = None
         contents = None
         if info:
             if not stat.S_ISREG(info.st_mode):
                 unsupported(f'{path} is not a regular file; reviews support only regular files.')
-            if info.st_size > max_file_bytes:
-                # A large file is fine if it is unchanged, such as after only a mode change.
-                digest = hashlib.sha1(b'blob %d\\0' % info.st_size)
-                with open(path, 'rb') as file:
-                    for chunk in iter(lambda: file.read(1 << 20), b''):
-                        digest.update(chunk)
-                if original and original[2] == digest.hexdigest().encode():
-                    continue
-                unsupported(f'Review file is too large: {path}')
             with open(path, 'rb') as file:
                 # Read up to one byte past the limit: the agent's tools may still be writing.
                 data = file.read(max_file_bytes + 1)
             if len(data) > max_file_bytes:
                 unsupported(f'Review file is too large: {path}')
             blob = hashlib.sha1(b'blob %d\\0' % len(data) + data).hexdigest().encode()
-            if original and original[2] == blob:
+            if original and original[1] == blob:
                 continue
             # PL reads a modified file's original to display its diff. Deleted files can be any size.
-            if original and int(original[3]) > max_file_bytes:
+            if original and original[2] > max_file_bytes:
                 unsupported(f'Review file is too large: {path}')
             bundle.write(data)
             contents = {'offset': offset, 'size': len(data)}
@@ -184,15 +178,15 @@ with open(bundle_path, 'wb') as bundle:
         # Deletions are not counted: PL shows deleted contents only when they fit its display budget.
         if contents:
             total += base64_length(contents['size'])
-            total += base64_length(int(original[3]) if original else 0)
+            total += base64_length(original[2] if original else 0)
         if total > max_bytes:
             unsupported('Reviewed changes are too large')
+        path_bytes += len(path.encode())
+        if path_bytes > max_path_bytes:
+            unsupported(f'The changed file paths total more than {max_path_bytes} bytes; change fewer files in one review.')
         if len(files) >= max_files:
             unsupported(f'A review may change at most {max_files} files')
-        files.append({
-            'path': path,
-            'contents': contents,
-        })
+        files.append({'path': path, 'contents': contents})
 
 json.dump({'files': files}, sys.stdout)
 `;
@@ -200,15 +194,15 @@ json.dump({'files': files}, sys.stdout)
 /**
  * Records approved contents on the local baseline ref in one container command, without
  * touching the agent's checkout or index. Arguments: the course directory, a scratch directory
- * holding manifest.json and the additions' contents back to back in `bundle`, and the ref.
- * Files keep their mode on the ref; new files are 100644.
+ * holding files.json (paths with base64 contents, or null for a deletion), and the ref. Capture
+ * ignores modes, so every file on the ref is 100644.
  */
 const ADVANCE_LOCAL_BASELINE = `
-import json, os, subprocess, sys
+import base64, json, os, subprocess, sys
 
 course, scratch, ref = sys.argv[1], sys.argv[2], sys.argv[3]
-with open(os.path.join(scratch, 'manifest.json')) as file:
-    manifest = json.load(file)
+with open(os.path.join(scratch, 'files.json')) as file:
+    files = json.load(file)
 env = {**os.environ, 'GIT_INDEX_FILE': os.path.join(scratch, 'index')}
 
 def git(*args, input=None):
@@ -225,27 +219,17 @@ def git(*args, input=None):
 prefix = git('rev-parse', '--show-prefix').decode().rstrip('\\n')
 toplevel = git('rev-parse', '--show-toplevel').decode().rstrip('\\n')
 git('read-tree', ref)
-modes = {}
-for entry in git('-C', toplevel, 'ls-files', '-s', '-z').split(b'\\0'):
-    if entry:
-        metadata, _, name = entry.partition(b'\\t')
-        modes[name.decode('utf-8', 'surrogateescape')] = metadata.split()[0].decode()
-
+additions = [file for file in files if file['contents'] is not None]
 blobs = []
-with open(os.path.join(scratch, 'bundle'), 'rb') as bundle:
-    for index, addition in enumerate(manifest['additions']):
-        blob = os.path.join(scratch, str(index))
-        with open(blob, 'wb') as file:
-            file.write(bundle.read(addition['size']))
-        blobs.append(blob)
+for index, addition in enumerate(additions):
+    blobs.append(os.path.join(scratch, str(index)))
+    with open(blobs[-1], 'wb') as blob:
+        blob.write(base64.b64decode(addition['contents']))
 shas = git('hash-object', '-w', '--no-filters', '--stdin-paths', input='\\n'.join(blobs).encode()).split()
-
-lines = []
-for addition, sha in zip(manifest['additions'], shas):
-    full = prefix + addition['path']
-    lines.append(f"{modes.get(full, '100644')} {sha.decode()}\\t{full}")
-for path in manifest['deletions']:
-    lines.append(f"0 {'0' * 40}\\t{prefix + path}")
+# Deletions go first, so a file can replace a directory or the reverse.
+lines = [f"0 {'0' * 40}\\t{prefix + file['path']}" for file in files if file['contents'] is None]
+for addition, sha in zip(additions, shas):
+    lines.append(f"100644 {sha.decode()}\\t{prefix + addition['path']}")
 if lines:
     git('-C', toplevel, 'update-index', '-z', '--index-info', input=('\\0'.join(lines) + '\\0').encode())
 tree = git('write-tree').decode().strip()
@@ -888,6 +872,7 @@ export class CourseSandbox extends DurableObject<Env> {
             String(MAX_REVIEW_FILE_BYTES),
             String(MAX_REVIEW_FILES),
             String(MAX_REVIEW_BYTES),
+            String(MAX_REVIEW_PATH_BYTES),
           ],
           AGENT_USER,
         );
@@ -957,27 +942,10 @@ export class CourseSandbox extends DurableObject<Env> {
     const storage = new Files(this.container);
     await this.exec(['mkdir', '-p', scratch], AGENT_USER);
     try {
-      const additions = files.flatMap((file) =>
-        file.contents === null
-          ? []
-          : [{ path: file.path, contents: Buffer.from(file.contents, 'base64') }],
-      );
       // The agent can create files in the scratch directory, so write as the agent's user.
-      await storage.writeFile(
-        `${scratch}/manifest.json`,
-        Buffer.from(
-          JSON.stringify({
-            additions: additions.map((file) => ({ path: file.path, size: file.contents.length })),
-            deletions: files.filter((file) => file.contents === null).map((file) => file.path),
-          }),
-        ),
-        { user: AGENT_UID_GID },
-      );
-      await storage.writeFile(
-        `${scratch}/bundle`,
-        Buffer.concat(additions.map((file) => file.contents)),
-        { user: AGENT_UID_GID },
-      );
+      await storage.writeFile(`${scratch}/files.json`, Buffer.from(JSON.stringify(files)), {
+        user: AGENT_UID_GID,
+      });
       await this.exec(
         [
           'python3',

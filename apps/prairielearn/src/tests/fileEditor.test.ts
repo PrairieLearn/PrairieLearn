@@ -13,12 +13,12 @@ import type { ReviewSnapshot } from '@prairielearn/course-agent-types';
 import { withoutLogging } from '@prairielearn/logger';
 import * as sqldb from '@prairielearn/postgres';
 
-import { getReviewJobResult } from '../ee/lib/course-agent/apply-changes.js';
+import { createReviewEditor, getReviewJobResult } from '../ee/lib/course-agent/apply-changes.js';
 import { checkReviewConflicts } from '../ee/lib/course-agent/review-conflicts.js';
 import { b64EncodeUnicode } from '../lib/base64-util.js';
 import { config } from '../lib/config.js';
 import { JobSequenceSchema } from '../lib/db-types.js';
-import { FileDeleteEditor, FileUploadEditor, MultiEditor } from '../lib/editors.js';
+import { FileUploadEditor } from '../lib/editors.js';
 import { EXAMPLE_COURSE_PATH } from '../lib/paths.js';
 import { getJobSequence } from '../lib/server-jobs.js';
 import { encodePath } from '../lib/uri-util.js';
@@ -282,23 +282,11 @@ describe('test file editor', { timeout: 20_000 }, function () {
       });
       try {
         await withConfig({ fileEditorUseGit: true }, async () => {
-          const editor = new FileUploadEditor({
-            locals: {
-              course,
-              user,
-              authz_data: { has_course_permission_edit: true, authn_user: user },
-            },
-            container: {
-              rootPath: course.path,
-              invalidRootPaths: [path.join(course.path, '.git')],
-            },
-            files: Object.fromEntries(
-              snapshot.additions.map((file) => [
-                path.join(course.path, file.path),
-                Buffer.from(file.contents, 'base64'),
-              ]),
-            ),
-          });
+          const editor = createReviewEditor(
+            { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
+            snapshot,
+            'Publish review',
+          );
           const job = await editor.prepareServerJob();
           await expect(
             withoutLogging(() =>
@@ -330,7 +318,7 @@ describe('test file editor', { timeout: 20_000 }, function () {
       }
     });
 
-    it('publishes a Git review that deletes more files than fit in command arguments', async () => {
+    it('publishes a Git review that replaces more files than fit in command arguments', async () => {
       const course = await selectCourseById('1');
       const user = await selectUserById('1');
       // About 2.4 MB of paths, more than Linux and macOS allow in a command's arguments.
@@ -355,25 +343,15 @@ describe('test file editor', { timeout: 20_000 }, function () {
         repository: 'PrairieLearn/course',
         branch: 'master',
         baseCommit,
-        additions: [],
+        // A file replaces the directory whose files are deleted.
+        additions: [{ path: directory, contents: Buffer.from('Replaced').toString('base64') }],
         deletions: paths.map((file) => ({ path: file })),
       };
       await withConfig({ fileEditorUseGit: true }, async () => {
-        const locals = {
-          course,
-          user,
-          authz_data: { has_course_permission_edit: true, authn_user: user },
-        };
-        const container = {
-          rootPath: course.path,
-          invalidRootPaths: [path.join(course.path, '.git')],
-        };
-        const editor = new MultiEditor(
-          { locals, description: 'Delete vendored files' },
-          paths.map(
-            (file) =>
-              new FileDeleteEditor({ locals, container, deletePath: path.join(course.path, file) }),
-          ),
+        const editor = createReviewEditor(
+          { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
+          snapshot,
+          'Publish review',
         );
         const job = await editor.prepareServerJob();
         await editor.executeWithServerJob(job, {
@@ -382,10 +360,10 @@ describe('test file editor', { timeout: 20_000 }, function () {
       });
       const { stdout: published } = await execa(
         'git',
-        ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'clientFilesCourse'],
+        ['ls-tree', '-r', '--name-only', 'HEAD', '--', path.dirname(directory)],
         { cwd: courseRepo.courseOriginDir },
       );
-      assert.notInclude(published, paths[0]);
+      assert.equal(published, directory);
     });
 
     it('saves a Git review whose base is newer than the PL checkout', async () => {
