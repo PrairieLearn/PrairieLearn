@@ -14,6 +14,8 @@ export const PrintSettingsSchema = z.strictObject({
   includeHonorCode: z.boolean().default(true),
   identityFields: PrintIdentityFieldsTextSchema,
   blockSize: z.enum(QUESTION_BLOCK_SIZES),
+  showQuestionPoints: z.boolean().default(true),
+  showQuestionTitles: z.boolean().optional(),
   questionSizes: z.record(
     QuestionNumberSchema,
     z.union([z.enum(QUESTION_BLOCK_SIZES), z.literal('')]),
@@ -45,6 +47,8 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   includeHonorCode: true,
   identityFields: 'Student ID\nSection',
   blockSize: 'auto',
+  showQuestionPoints: true,
+  showQuestionTitles: false,
   questionSizes: {},
   excludedQuestions: [],
 };

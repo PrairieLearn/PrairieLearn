@@ -71,6 +71,7 @@ router.get(
               assessmentId={assessment.id}
               courseInstanceId={course_instance.id}
               hasRandomization={await assessmentHasPrintRandomization(assessment.id)}
+              assessmentShowQuestionTitles={!!assessment.show_question_titles}
               groupWork={assessment.team_work}
               canEditPrintForms={authz_data.has_course_permission_edit}
               requireHonorCode={!!assessment.require_honor_code}

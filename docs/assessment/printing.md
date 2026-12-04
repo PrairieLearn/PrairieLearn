@@ -4,6 +4,8 @@ Course editors can print an assessment for students to complete on paper. Choose
 
 For assessments with randomization, you can print multiple _forms_, such as A1 and B1. Each form keeps its selected questions, their order and any random values, and its print settings. Forms are shared with all course staff who have preview access. Creating or regenerating a form does not start or change a student attempt. Printing is not currently available for group assessments.
 
+Under **Paper and layout**, **Show question points** adds each question’s points beside its number and is selected by default. **Show question titles** starts with the assessment’s question title setting. You can change either option for each form; previews, PDFs, and Word files use your saved choices.
+
 ## Print an assessment
 
 1. Open the assessment's **Questions** page and select **Print**. If the assessment has questions, Form A1 is created automatically the first time a course editor opens this view. Its questions and any random values are chosen then; you can leave questions out before downloading.

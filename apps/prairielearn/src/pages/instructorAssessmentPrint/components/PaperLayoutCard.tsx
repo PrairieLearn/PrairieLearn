@@ -15,6 +15,7 @@ export const BLOCK_SIZE_LABELS: Record<QuestionBlockSize, string> = {
 export function PaperLayoutCard({
   settings,
   settingsLocked,
+  assessmentShowQuestionTitles,
   mixedPaperSizes,
   canEditPrintForms,
   isPreviousForm,
@@ -23,6 +24,7 @@ export function PaperLayoutCard({
 }: {
   settings: PrintSettings;
   settingsLocked: boolean;
+  assessmentShowQuestionTitles: boolean;
   mixedPaperSizes: boolean;
   canEditPrintForms: boolean;
   isPreviousForm: boolean;
@@ -72,6 +74,30 @@ export function PaperLayoutCard({
             </Alert>
           )}
         </Form.Group>
+        <Form.Check
+          id="print-show-question-points"
+          className="mb-3"
+          label="Show question points"
+          defaultChecked={settings.showQuestionPoints}
+          disabled={settingsLocked}
+          {...register('showQuestionPoints', {
+            onChange: (event: ChangeEvent<HTMLInputElement>) => {
+              void saveSetting('showQuestionPoints', event.target.checked).catch(() => {});
+            },
+          })}
+        />
+        <Form.Check
+          id="print-show-question-titles"
+          className="mb-3"
+          label="Show question titles"
+          defaultChecked={settings.showQuestionTitles ?? assessmentShowQuestionTitles}
+          disabled={settingsLocked}
+          {...register('showQuestionTitles', {
+            onChange: (event: ChangeEvent<HTMLInputElement>) => {
+              void saveSetting('showQuestionTitles', event.target.checked).catch(() => {});
+            },
+          })}
+        />
         <Form.Group controlId="print-block-size">
           <Form.Label>Space per question</Form.Label>
           <Form.Select
