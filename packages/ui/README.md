@@ -77,7 +77,19 @@ Include the table styles once in the stylesheet for the page or application:
 @import url('@prairielearn/ui/components/styles.css');
 ```
 
-Use `TanstackTable` instead of `TanstackTableCard` when you only need the table itself, without the card header, global search, column manager, or row-count status. See [`instructorStudents.html.tsx`](../../apps/prairielearn/src/pages/instructorStudents/instructorStudents.html.tsx) for a full example with controlled state, selection, custom cells, URL persistence, filters, and CSV download.
+Use `TanstackTable` to render the grid in a custom layout. See [`instructorStudents.html.tsx`](../../apps/prairielearn/src/pages/instructorStudents/instructorStudents.html.tsx) for a full example with controlled state, selection, custom cells, URL persistence, filters, and CSV download.
+
+### Search in a custom table layout
+
+Use `TanstackTableSearch` with an existing search value and setter. The field displays the supplied value, so URL changes and external clear buttons stay in sync with it.
+
+```tsx
+<TanstackTableSearch label="Search students" value={search} onValueChange={setSearch} />
+```
+
+Pass `enableFindShortcut` to make it the primary search for Cmd/Ctrl+F. Cards enable the shortcut by default. On pages with multiple searches, set `enableFindShortcut={false}` on secondary cards so the intended search owns the shortcut. If multiple searches opt in, the first registration owns the shortcut until it unmounts or is disabled. Browser Find handles the shortcut when the owner is already focused or cannot be focused.
+
+Pass `inputRef` if the page also needs to focus the input. For an existing custom input, `useTableSearchShortcut(inputRef, enabled)` adds the same shortcut behavior.
 
 ### Adding a multi-select column filter
 
