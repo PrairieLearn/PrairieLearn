@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 
 import {
   ApprovalModeSchema,
+  CourseActionDecisionInput,
   CreateConversationInput,
   MAX_ATTACHMENT_BYTES,
   MAX_THUMBNAIL_BYTES,
@@ -193,6 +194,17 @@ conversations.post('/:id/reviews/:reviewId/outcome', async (c) => {
     return c.text('This review already has a different result', 409);
   }
   return c.json({ outcomeRecorded: true });
+});
+
+// PrairieLearn relays the instructor's decision once it has checked they own the conversation.
+conversations.post('/:id/actions/:reviewId/decision', async (c) => {
+  const input = CourseActionDecisionInput.safeParse(await c.req.json().catch(() => null));
+  if (!input.success) return c.text('Invalid decision', 400);
+  const conversation = await getAgentByName(c.env.Conversation, c.req.param('id'));
+  const decided = await conversation.decideCourseAction(c.req.param('reviewId'), input.data);
+  if (!decided) return c.text('No such action request', 404);
+  if ('conflict' in decided) return c.text(decided.conflict, 409);
+  return c.json(decided);
 });
 
 conversations.on('GET', ['/:id', '/:id/get-messages'], async (c) => {

@@ -1193,6 +1193,7 @@ function Message({
         key={`review-${card.reviewId}`}
         conversationId={conversationId}
         reviewId={card.reviewId}
+        action={card.action}
         autoApproving={autoApprovingReviewId === card.reviewId}
         onAlwaysApprove={onAlwaysApprove}
       />
@@ -1259,8 +1260,8 @@ function Message({
       endSteps();
       rendered.push(<ReloadCard key={key} />);
     } else if (part.type === 'data-review') {
-      const { reviewId } = ReviewPartSchema.parse(part.data);
-      if (reviewId !== hiddenReviewId) cards.push({ kind: 'review', reviewId });
+      const { reviewId, action } = ReviewPartSchema.parse(part.data);
+      if (reviewId !== hiddenReviewId) cards.push({ kind: 'review', reviewId, action });
     } else if (part.type === 'data-input-request') {
       const request = InputRequestPartSchema.safeParse(part.data).data;
       if (request) cards.push({ kind: 'input', key, request });

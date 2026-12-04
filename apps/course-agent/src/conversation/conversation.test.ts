@@ -5,6 +5,7 @@ import {
   type ApprovalMode,
   type ConversationState,
   type RequestChangesResult,
+  ReviewPartSchema,
   type UsageDecision,
   type UsageReport,
   emptyUsage,
@@ -635,6 +636,160 @@ it("after Stop, sends an automatic approval with the next message but delivers t
   manual.conversation.recordReviewResult(manual.reviewId, approvedResult);
   await manual.conversation.deliverWaitingResult();
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
+});
+
+/** A running conversation in course 1, whose action runs PrairieLearn answers with `run`. */
+async function actionConversation(run: () => Promise<Response>, saved?: Map<string, unknown>) {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  const { fetch } = stubFetch({
+    usage: async () => decision(),
+    model: async () => await run(),
+  });
+  const state = await runningConversation(saved);
+  const { conversation } = state;
+  conversation['setRecord']({
+    ...conversation['record'],
+    courseContext: { courseId: '1', courseTitle: 'Course', courseShortName: 'C' },
+  });
+  return {
+    ...state,
+    request: () => conversation['requestCourseAction'](labelRequest),
+    reviewParts: () =>
+      emit.mock.calls.flatMap(([chunk]) =>
+        chunk.type === 'data-review' ? [ReviewPartSchema.parse(chunk.data)] : [],
+      ),
+    runs: () =>
+      fetch.mock.calls
+        .filter(([url]) => String(url).includes('/course_agent/actions/'))
+        .map(([url, options]) => ({ url: String(url), body: JSON.parse(options.body as string) })),
+  };
+}
+
+const labelRequest = { action: 'student_labels_add_students', input: { uids: ['a@example.com'] } };
+const labelSummary = 'Added 1 student to the label "Extra time".';
+
+it('asks the instructor for an action, runs it once approved, and delivers what happened', async () => {
+  const { conversation, request, reviewParts, runs, finish } = await actionConversation(async () =>
+    Response.json({ summary: labelSummary }),
+  );
+  expect(await request()).toMatchObject({
+    success: true,
+    text: expect.stringContaining('End your turn'),
+  });
+  const reviewId = conversation.state.reviewId!;
+  expect(reviewParts()).toEqual([{ reviewId, action: 'student_labels_add_students' }]);
+  expect(await request()).toMatchObject({ success: false });
+  expect(runs()).toEqual([]);
+  await finish();
+
+  expect(await conversation.decideCourseAction(reviewId, { decision: 'approved' })).toEqual({
+    decision: 'approved',
+  });
+  expect(runs()).toEqual([
+    {
+      url: 'https://pl.test/pl/course/1/course_agent/actions/student_labels_add_students',
+      body: { input: labelRequest.input },
+    },
+  ]);
+  // Repeats agree with the first decision and never run it again.
+  expect(await conversation.decideCourseAction(reviewId, { decision: 'approved' })).toEqual({
+    decision: 'approved',
+  });
+  expect(await conversation.decideCourseAction(reviewId, { decision: 'denied' })).toHaveProperty(
+    'conflict',
+  );
+  expect(runs()).toHaveLength(1);
+
+  await conversation.deliverWaitingResult();
+  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledTimes(2));
+  const options = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
+  expect(options.input.text).toContain(labelSummary);
+  await options.prepare();
+  options.onAccepted('delivery-turn');
+  expect(conversation.state.reviewId).toBeNull();
+  // The card still shows the request and what happened once the agent has the result.
+  expect(conversation.getReview(reviewId)).toEqual({
+    id: reviewId,
+    kind: 'action',
+    ...labelRequest,
+    autoApproved: false,
+    running: false,
+    result: { decision: 'approved', outcome: { status: 'succeeded', summary: labelSummary } },
+  });
+});
+
+it('under Always approve, runs an action at once and replies with what happened', async () => {
+  let answer = async () => Response.json({ summary: labelSummary });
+  const { conversation, request, reviewParts, runs } = await actionConversation(() => answer());
+  conversation.setApprovalMode('always_approve');
+
+  expect(await request()).toEqual({ success: true, text: labelSummary });
+  expect(conversation.state.reviewId).toBeNull();
+  const [part] = reviewParts();
+  expect(conversation.getReview(part.reviewId)).toMatchObject({
+    autoApproved: true,
+    result: { decision: 'approved', outcome: { status: 'succeeded' } },
+  });
+
+  answer = async () =>
+    Response.json({ message: 'The instructor needs Student Data Editor access.' }, { status: 400 });
+  expect(await request()).toEqual({
+    success: false,
+    text: 'The action failed and changed nothing: The instructor needs Student Data Editor access.',
+  });
+  answer = async () => {
+    throw new Error('The operation timed out');
+  };
+  expect(await request()).toMatchObject({
+    success: false,
+    text: expect.stringContaining('could not confirm whether the action ran'),
+  });
+  expect(runs()).toHaveLength(3);
+  expect(conversation.state.reviewId).toBeNull();
+});
+
+it('delivers an action denied by message with that message, without running it', async () => {
+  const { conversation, request, runs, finish } = await actionConversation(async () =>
+    Response.json({ summary: labelSummary }),
+  );
+  await request();
+  const reviewId = conversation.state.reviewId!;
+  await finish();
+  expect(
+    await conversation.decideCourseAction(reviewId, { decision: 'denied', viaMessage: true }),
+  ).toEqual({ decision: 'denied' });
+  expect(conversation.state.reviewId).toBeNull();
+  await conversation.persistMessages([
+    ...conversation.messages,
+    { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Use the other label' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'next' });
+  const { text } = vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input;
+  expect(text).toContain('denied the action student_labels_add_students by sending this message');
+  expect(text).toContain('Use the other label');
+  expect(runs()).toEqual([]);
+});
+
+it('tells the agent an approved action may have run when the object restarted while running it', async () => {
+  const { conversation, request, finish, saved } = await actionConversation(
+    () => new Promise<Response>(() => {}),
+  );
+  await request();
+  const reviewId = conversation.state.reviewId!;
+  await finish();
+  void conversation.decideCourseAction(reviewId, { decision: 'approved' });
+  await vi.waitFor(() => expect(conversation.getReview(reviewId)).toHaveProperty('running', true));
+
+  const restarted = fixture(saved).conversation;
+  await restarted.onStart();
+  expect(restarted.getReview(reviewId)).toMatchObject({
+    running: false,
+    result: { decision: 'approved', outcome: { status: 'unknown' } },
+  });
+  expect(await restarted.decideCourseAction(reviewId, { decision: 'approved' })).toEqual({
+    decision: 'approved',
+  });
 });
 
 it("keeps a review delivery's start time when it replaces a lost sandbox", async () => {

@@ -1,9 +1,11 @@
 import type { UIMessage, UIMessageChunk } from 'ai';
 
 import {
+  type CourseActionResult,
   InputRequestPartSchema,
   NavigationPartSchema,
   type RequestChangesResult,
+  ReviewPartSchema,
   type SteerPart,
   SteerPartSchema,
   ToolCallSchema,
@@ -40,8 +42,32 @@ export function historyBefore(history: UIMessage[], message: UIMessage | null) {
   return history.filter((entry, i) => i < index || (i > index && entry.role !== 'user'));
 }
 
+/** An action's result, with the action it is for. */
+export interface ActionOutcome {
+  action: string;
+  result: CourseActionResult;
+}
+
+/** A result the agent has yet to receive: of file changes, or of an action. */
+export type ReviewOutcome = RequestChangesResult | ActionOutcome;
+
+function summarizeAction({ action, result }: ActionOutcome) {
+  if (result.decision === 'denied') return `The instructor denied the action ${action}.`;
+  const approved = `The instructor approved the action ${action}`;
+  switch (result.outcome?.status) {
+    case 'succeeded':
+      return `${approved}, and it ran: ${result.outcome.summary}`;
+    case 'failed':
+      return `${approved}, but it failed and changed nothing.`;
+    default:
+      return `${approved}, but PrairieLearn could not confirm whether it ran.`;
+  }
+}
+
 /** An account of a review result, used in chat history markers and catch-up text. */
-export function summarizeReview(result: RequestChangesResult) {
+export function summarizeReview(outcome: ReviewOutcome) {
+  if ('action' in outcome) return summarizeAction(outcome);
+  const result = outcome;
   if (result.decision === 'denied') return 'The instructor denied the submitted changes.';
   const approved = 'The instructor approved the submitted changes';
   // The agent offers the page that shows the changes only once they are synced, so say so.
@@ -74,7 +100,14 @@ const DENIED_BY_MESSAGE = 'The instructor denied the submitted changes by sendin
  * The input of a turn whose message denied a pending review: the denial and what the agent
  * should do next, then the message as written.
  */
-export function describeDenialMessage(text: string) {
+export function describeDenialMessage(text: string, action?: string) {
+  if (action) {
+    return [
+      `The instructor denied the action ${action} by sending this message. It did not run.`,
+      'Respond to their message. If it asks for a different change, ask for that instead. If it only asks a question, answer it, then ask for the same action again. If it says to drop the action, do not ask for it again.',
+      `Their message:\n\n${text}`,
+    ].join('\n\n');
+  }
   return [
     DENIED_BY_MESSAGE,
     DENIAL_NOT_SAVED,
@@ -88,7 +121,7 @@ export function describeDenialMessage(text: string) {
  * agent, or its delivery failed, so the result waited for them instead of starting a turn.
  */
 export function describeResultWithMessage(
-  result: RequestChangesResult,
+  result: ReviewOutcome,
   source: 'github' | 'local',
   text: string,
 ) {
@@ -103,7 +136,9 @@ export function describeResultWithMessage(
  * The delivery turn's input: the summary, what the agent should do next, and any save or sync
  * output. The agent never sees the result's structure, only this text.
  */
-export function describeReviewResult(result: RequestChangesResult, source: 'github' | 'local') {
+export function describeReviewResult(outcome: ReviewOutcome, source: 'github' | 'local') {
+  if ('action' in outcome) return describeActionResult(outcome);
+  const result = outcome;
   const output = (title: string, text: string) => `${title}:\n${text.trim() || '(no output)'}`;
   const parts = [summarizeReview(result)];
   if (result.decision === 'denied') {
@@ -137,6 +172,23 @@ export function describeReviewResult(result: RequestChangesResult, source: 'gith
         ? 'The pushed changes stay in the repository even though the course sync failed.'
         : 'The saved changes stay in the course even though the course sync failed.',
       output('Course sync output', result.sync.error),
+    );
+  }
+  return parts.join('\n\n');
+}
+
+function describeActionResult(outcome: ActionOutcome) {
+  const parts = [summarizeAction(outcome)];
+  const { result } = outcome;
+  if (result.decision === 'denied') {
+    parts.push(
+      'Do not ask for it again on your own. Ask the instructor what they would like instead, then end your turn.',
+    );
+  } else if (result.outcome?.status === 'failed') {
+    parts.push(`PrairieLearn said:\n${result.outcome.message}`);
+  } else if (result.outcome?.status !== 'succeeded') {
+    parts.push(
+      'Check course data for whether it took effect before asking for it again, and tell the instructor what you find.',
     );
   }
   return parts.join('\n\n');
@@ -226,8 +278,12 @@ function describePart(part: UIMessage['parts'][number]) {
   switch (part.type) {
     case 'text':
       return part.text.trim();
-    case 'data-review':
-      return '[Submitted changes for instructor review.]';
+    case 'data-review': {
+      const action = ReviewPartSchema.safeParse(part.data).data?.action;
+      return action
+        ? `[Asked to run the action ${action}.]`
+        : '[Submitted changes for instructor review.]';
+    }
     case 'data-input-request':
       return describeInputRequest(part.data);
     case 'data-tool':

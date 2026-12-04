@@ -231,6 +231,80 @@ export const ReviewSchema = z.strictObject({
 
 export type Review = z.infer<typeof ReviewSchema>;
 
+/**
+ * What happened to an action the agent asked for. A failed run changed nothing; an unknown one may
+ * or may not have run.
+ */
+export const CourseActionResultSchema = z
+  .strictObject({
+    decision: z.enum(['approved', 'denied']),
+    outcome: z
+      .discriminatedUnion('status', [
+        z.strictObject({ status: z.literal('succeeded'), summary: z.string() }),
+        z.strictObject({ status: z.literal('failed'), message: z.string() }),
+        z.strictObject({ status: z.literal('unknown') }),
+      ])
+      .optional(),
+    /** As for file changes: the instructor denied by sending a chat message. */
+    viaMessage: z.literal(true).optional(),
+  })
+  .refine((result) =>
+    result.decision === 'approved' ? !!result.outcome && !result.viaMessage : !result.outcome,
+  );
+
+export type CourseActionResult = z.infer<typeof CourseActionResultSchema>;
+
+/**
+ * An action the agent asked for. The agent service keeps it, decides whether it needs the
+ * instructor's approval, and runs it; PrairieLearn keeps no record of the request.
+ */
+export const CourseActionReviewSchema = z.strictObject({
+  id: z.uuid(),
+  kind: z.literal('action'),
+  action: z.string().min(1).max(100),
+  input: z.record(z.string(), z.unknown()),
+  /** Ran without asking, because the conversation was set to Always approve. */
+  autoApproved: z.boolean(),
+  /** Approved and still running. */
+  running: z.boolean(),
+  result: CourseActionResultSchema.nullable(),
+});
+
+export type CourseActionReview = z.infer<typeof CourseActionReviewSchema>;
+
+/**
+ * The agent service's answer for a review ID: file changes awaiting their result, or an action
+ * request, which it keeps after the agent receives the result.
+ */
+export const ServiceReviewSchema = z.union([ReviewSchema, CourseActionReviewSchema]);
+
+export type ServiceReview = z.infer<typeof ServiceReviewSchema>;
+
+/** The instructor's decision on an action request, which PrairieLearn relays for its owner. */
+export const CourseActionDecisionInput = z
+  .strictObject({
+    decision: z.enum(['approved', 'denied']),
+    viaMessage: z.literal(true).optional(),
+  })
+  .refine((input) => input.decision === 'denied' || !input.viaMessage);
+
+export type CourseActionDecision = z.infer<typeof CourseActionDecisionInput>;
+
+/** The actions the agent can ask PrairieLearn to run, as its catalog endpoint lists them. */
+export const CourseActionCatalogSchema = z.object({
+  version: z.number(),
+  actions: z.record(
+    z.string(),
+    z.object({
+      description: z.string(),
+      /** JSON Schema of the action's input. */
+      input: z.looseObject({}),
+    }),
+  ),
+});
+
+export type CourseActionCatalog = z.infer<typeof CourseActionCatalogSchema>;
+
 /** Text clipped to a size limit; `omitted` counts the characters not kept. */
 const ClipSchema = z.object({ text: z.string(), omitted: z.number().int().nonnegative() });
 
@@ -393,9 +467,13 @@ export type SteerPart = z.infer<typeof SteerPartSchema>;
 
 /**
  * A `data-review` part, which shows a review in chat history by ID. The card loads the review's
- * state, including whether PrairieLearn approved it automatically, from PrairieLearn.
+ * state, including whether it was approved automatically, from PrairieLearn.
  */
-export const ReviewPartSchema = z.object({ reviewId: z.string() });
+export const ReviewPartSchema = z.object({
+  reviewId: z.string(),
+  /** For an action request, the action's name; absent for file changes. */
+  action: z.string().optional(),
+});
 
 export type ReviewPart = z.infer<typeof ReviewPartSchema>;
 
