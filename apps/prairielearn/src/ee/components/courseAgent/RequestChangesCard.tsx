@@ -111,6 +111,7 @@ export function RequestChangesCard({
       <div className="card bg-body-tertiary">
         <ActionReview
           name={name}
+          sentence={action?.sentence ?? null}
           description={action?.description ?? null}
           input={action?.input ?? null}
           decided={action?.status === 'decided' ? action : null}
@@ -218,6 +219,7 @@ export function RequestChangesCard({
 /** An action request: what the agent wants to run, then the instructor's choice or its outcome. */
 function ActionReview({
   name,
+  sentence,
   description,
   input,
   decided,
@@ -229,6 +231,8 @@ function ActionReview({
   onApproveAlways,
 }: {
   name: string;
+  /** What this request does, in one plain sentence. */
+  sentence: string | null;
   description: string | null;
   input: Record<string, unknown> | null;
   decided: { autoApproved: boolean; result: CourseActionResult | null } | null;
@@ -284,7 +288,14 @@ function ActionReview({
       <CardBody>
         <p className="small mb-0">
           <i className="bi bi-lightning me-2 text-body-secondary" aria-hidden="true" />
-          The agent would like to run {code}
+          {sentence ? (
+            <>
+              <span className="fw-semibold">{sentence}</span>{' '}
+              <span className="text-body-secondary">({code})</span>
+            </>
+          ) : (
+            <>The agent would like to run {code}</>
+          )}
         </p>
         {description && <p className="small text-body-secondary mb-0">{description}</p>}
         {inputDetails}

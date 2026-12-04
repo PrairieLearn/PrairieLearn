@@ -133,13 +133,15 @@ export async function getReview(
   if (!review) return { status: 'unavailable' as const };
   if ('kind' in review) {
     const { kind, action, input, autoApproved, result } = review;
+    const definition = Object.hasOwn(COURSE_AGENT_ACTIONS, action)
+      ? COURSE_AGENT_ACTIONS[action]
+      : null;
     const request = {
       kind,
       action,
-      // What the instructor approves, in the action's own words, since its name is an ID.
-      description: Object.hasOwn(COURSE_AGENT_ACTIONS, action)
-        ? COURSE_AGENT_ACTIONS[action].description
-        : null,
+      // What the instructor approves, in plain words, since its name is an ID and its input is JSON.
+      sentence: definition?.describe(input) ?? null,
+      description: definition?.description ?? null,
       input,
     };
     // An approved action shows as decided while it runs, with no result yet.
