@@ -5,7 +5,8 @@ from prairielearn.sympy_utils import ...
 ```
 """
 
-from collections.abc import Iterable, Sequence
+import ast
+from collections.abc import Iterable, Mapping, Sequence
 from types import CodeType
 from typing import Any, TypeGuard
 
@@ -154,9 +155,94 @@ class _SympyJsonStrPrinter(StrPrinter):
         return f"{left}{start}, {end}{right}"
 
 
-class CheckAST(_plsympy.parser.SympyASTChecker):
+class CheckAST(ast.NodeVisitor):
+    def __init__(
+        self,
+        whitelist: ASTWhiteListT,
+        variables: SympyMapT,
+        functions: SympyFunctionMapT,
+        *,
+        allow_sets: bool = False,
+        resolved_names: Mapping[str, Any] | None = None,
+    ) -> None:
+        self._checker = _plsympy.parser.SympyASTChecker(
+            whitelist,
+            variables,
+            functions,
+            allow_sets=allow_sets,
+            resolved_names=resolved_names,
+            visitor=self,
+        )
+
+    @property
+    def whitelist(self) -> ASTWhiteListT:
+        return self._checker.whitelist
+
+    @whitelist.setter
+    def whitelist(self, value: ASTWhiteListT) -> None:
+        self._checker.whitelist = value
+
+    @property
+    def variables(self) -> SympyMapT:
+        return self._checker.variables
+
+    @variables.setter
+    def variables(self, value: SympyMapT) -> None:
+        self._checker.variables = value
+
+    @property
+    def functions(self) -> SympyFunctionMapT:
+        return self._checker.functions
+
+    @functions.setter
+    def functions(self, value: SympyFunctionMapT) -> None:
+        self._checker.functions = value
+
+    @property
+    def resolved_names(self) -> Mapping[str, Any]:
+        return self._checker.resolved_names
+
+    @resolved_names.setter
+    def resolved_names(self, value: Mapping[str, Any]) -> None:
+        self._checker.resolved_names = value
+
+    @property
+    def allow_sets(self) -> bool:
+        return self._checker.allow_sets
+
+    @allow_sets.setter
+    def allow_sets(self, value: bool) -> None:
+        self._checker.allow_sets = value
+
     def check_expression(self, expr: str) -> None:
-        self._check_expression(expr)
+        self._checker.check_expression(expr)
+
+    def visit(self, node: ast.AST) -> ASTSympyType | None:
+        return self._checker.visit(node)
+
+    def is_name_of_function(self, node: ast.AST) -> bool:
+        return self._checker.is_name_of_function(node)
+
+    def get_parent_with_location(self, node: ast.AST) -> Any:
+        return self._checker.get_parent_with_location(node)
+
+    def visit_Expression(self, node: ast.Expression) -> ASTSympyType | None:
+        return self._checker.visit_Expression(node)
+
+    def visit_Constant(self, node: ast.Constant) -> ASTSympyType | None:
+        return self._checker.visit_Constant(node)
+
+    def visit_Name(self, node: ast.Name) -> ASTSympyType | None:
+        return self._checker.visit_Name(node)
+
+    def visit_Call(self, node: ast.Call) -> ASTSympyType | None:
+        return self._checker.visit_Call(node)
+
+    def visit_UnaryOp(self, node: ast.UnaryOp) -> ASTSympyType | None:
+        return self._checker.visit_UnaryOp(node)
+
+    def visit_BinOp(self, node: ast.BinOp) -> ASTSympyType | None:
+        return self._checker.visit_BinOp(node)
 
 
 def ast_check_str(

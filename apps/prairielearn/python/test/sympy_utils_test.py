@@ -62,6 +62,82 @@ def test_check_ast_preserves_visitor_overrides_and_attributes() -> None:
     assert checker.functions is functions
 
 
+def test_check_ast_delegates_recursive_traversal_and_helpers() -> None:
+    visited: list[type[ast.AST]] = []
+    generic_visited: list[type[ast.AST]] = []
+    names: list[str] = []
+    error_nodes: list[ast.AST] = []
+
+    class RecordingChecker(psu.CheckAST):
+        def visit(self, node: ast.AST) -> psu.ASTSympyType | None:
+            visited.append(type(node))
+            return super().visit(node)
+
+        def generic_visit(self, node: ast.AST) -> None:
+            generic_visited.append(type(node))
+            super().generic_visit(node)
+
+        def is_name_of_function(self, node: ast.AST) -> bool:
+            assert isinstance(node, ast.Name)
+            names.append(node.id)
+            return super().is_name_of_function(node)
+
+        def get_parent_with_location(self, node: ast.AST) -> Any:
+            error_nodes.append(node)
+            return super().get_parent_with_location(node)
+
+    checker = RecordingChecker(
+        (ast.Expression, ast.Call, ast.Name, ast.Load),
+        {"x": sympy.Symbol("x")},
+        {"f": sympy.Function("f")},
+    )
+
+    checker.check_expression("f(x)")
+
+    assert visited == [ast.Expression, ast.Call, ast.Name, ast.Name]
+    assert generic_visited == [ast.Call]
+    assert names == ["f", "x"]
+
+    with pytest.raises(psu.HasInvalidExpressionError):
+        checker.check_expression("x.real")
+    assert len(error_nodes) == 1
+    assert isinstance(error_nodes[0], ast.Attribute)
+
+
+def test_check_ast_configuration_remains_mutable() -> None:
+    checker = psu.CheckAST((ast.Expression,), {}, {})
+    whitelist = (ast.Expression, ast.BinOp, ast.Sub, ast.Name, ast.Load, ast.Call)
+    variables: psu.SympyMapT = {"A": sympy.Symbol("A"), "B": sympy.Symbol("B")}
+    functions: psu.SympyFunctionMapT = {"f": sympy.Function("f")}
+    resolved_names = {"A": sympy.FiniteSet(1), "B": sympy.FiniteSet(2)}
+
+    checker.whitelist = whitelist
+    checker.variables = variables
+    checker.functions = functions
+    checker.resolved_names = resolved_names
+    checker.allow_sets = True
+
+    assert checker.whitelist is whitelist
+    assert checker.variables is variables
+    assert checker.functions is functions
+    assert checker.resolved_names is resolved_names
+    assert checker.allow_sets is True
+    assert checker.check_expression("f(A - B)") is None
+
+    checker.whitelist = (ast.Expression,)
+    with pytest.raises(psu.HasInvalidExpressionError):
+        checker.check_expression("A")
+
+
+def test_check_ast_does_not_expose_internal_checker_methods() -> None:
+    checker = psu.CheckAST((ast.Expression, ast.Constant), {}, {})
+
+    assert not isinstance(checker, parser.SympyASTChecker)
+    assert not hasattr(checker, "_check_expression")
+    assert not hasattr(checker, "_enforce_signature")
+    assert checker.check_expression("1") is None
+
+
 def test_evaluate() -> None:
     """Test evaluate in the case of custom functions"""
     z = sympy.Symbol("z")

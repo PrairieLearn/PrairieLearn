@@ -9,7 +9,7 @@ from io import StringIO
 from tokenize import NAME, NUMBER, OP, TokenError, generate_tokens
 from types import CodeType
 from types import MappingProxyType as FrozenDict
-from typing import Any, Final, cast, overload
+from typing import Any, Final, Protocol, cast, overload
 
 import sympy
 from sympy.parsing import sympy_parser
@@ -90,6 +90,16 @@ def _builtin_function_arities(name: str) -> tuple[int, ...] | None:
     return None
 
 
+class _ASTVisitor(Protocol):
+    def visit(self, node: ast.AST) -> ASTSympyType | None: ...
+
+    def generic_visit(self, node: ast.AST) -> None: ...
+
+    def is_name_of_function(self, node: ast.AST) -> bool: ...
+
+    def get_parent_with_location(self, node: ast.AST) -> Any: ...
+
+
 class SympyASTChecker(ast.NodeVisitor):
     whitelist: ASTWhiteListT
     variables: SympyMapT
@@ -118,6 +128,7 @@ class SympyASTChecker(ast.NodeVisitor):
         *,
         allow_sets: bool = False,
         resolved_names: Mapping[str, Any] | None = None,
+        visitor: _ASTVisitor | None = None,
     ) -> None:
         self.whitelist = whitelist
         self.variables = variables
@@ -127,12 +138,19 @@ class SympyASTChecker(ast.NodeVisitor):
         self.__set_operations = set()
         self.__type_cache = {}
         self.allow_sets = allow_sets
+        # Keep recursive traversal on the caller's visitor so overrides apply.
+        self._visitor = self if visitor is None else visitor
 
     def visit(self, node: ast.AST) -> ASTSympyType | None:
         if not isinstance(node, self.whitelist):
-            err_node = self.get_parent_with_location(node)
+            err_node = self._visitor.get_parent_with_location(node)
             raise errors.HasInvalidExpressionError(err_node.col_offset)
-        return super().visit(node)
+        visitor = getattr(
+            self._visitor,
+            "visit_" + node.__class__.__name__,
+            self._visitor.generic_visit,
+        )
+        return visitor(node)
 
     def is_name_of_function(self, node: ast.AST) -> bool:
         # The node is the name of a function if all of the following are true:
@@ -155,7 +173,7 @@ class SympyASTChecker(ast.NodeVisitor):
 
         return node
 
-    def _check_expression(
+    def check_expression(
         self, expr: str
     ) -> tuple[ast.Expression, frozenset[ast.BinOp | ast.Call]]:
         # Parse (convert string to AST)
@@ -172,7 +190,7 @@ class SympyASTChecker(ast.NodeVisitor):
             for child in ast.iter_child_nodes(node)
         }
         try:
-            self.visit(root)
+            self._visitor.visit(root)
             return root, frozenset(self.__set_operations)
         finally:
             self.__parents = {}
@@ -188,7 +206,7 @@ class SympyASTChecker(ast.NodeVisitor):
     def _get_type(self, node: ast.AST) -> ASTSympyType | None:
         if id(node) in self.__type_cache:
             return self.__type_cache[id(node)]
-        return self.visit(node)
+        return self._visitor.visit(node)
 
     def visit_Expression(self, node: ast.Expression) -> ASTSympyType | None:
         return self._set_type(node, self._get_type(node.body))
@@ -201,12 +219,14 @@ class SympyASTChecker(ast.NodeVisitor):
         return self._set_type(node, ASTSympyType.SCALAR)
 
     def visit_Name(self, node: ast.Name) -> ASTSympyType | None:
-        if not isinstance(node.ctx, ast.Load) or self.is_name_of_function(node):
+        if not isinstance(node.ctx, ast.Load) or self._visitor.is_name_of_function(
+            node
+        ):
             return self._set_type(node, None)
 
         is_variable = node.id in self.variables
         if not is_variable and node.id in self.functions:
-            err_node = self.get_parent_with_location(node)
+            err_node = self._visitor.get_parent_with_location(node)
             raise errors.FunctionNameWithoutArgumentsError(
                 err_node.col_offset, err_node.id
             )
@@ -222,10 +242,10 @@ class SympyASTChecker(ast.NodeVisitor):
 
     def visit_Call(self, node: ast.Call) -> ASTSympyType | None:
         if isinstance(node.func, ast.Name) and node.func.id not in self.functions:
-            err_node = self.get_parent_with_location(node)
+            err_node = self._visitor.get_parent_with_location(node)
             raise errors.HasInvalidFunctionError(err_node.col_offset, err_node.func.id)
 
-        self.generic_visit(node)
+        self._visitor.generic_visit(node)
 
         if not isinstance(node.func, ast.Name):
             return self._set_type(node, None)
@@ -260,7 +280,7 @@ class SympyASTChecker(ast.NodeVisitor):
     def visit_UnaryOp(self, node: ast.UnaryOp) -> ASTSympyType | None:
         operand_type = self._get_type(node.operand)
         if operand_type == ASTSympyType.SET:
-            err_node = self.get_parent_with_location(node)
+            err_node = self._visitor.get_parent_with_location(node)
             raise errors.HasInvalidExpressionError(err_node.col_offset)
         return self._set_type(node, operand_type)
 
@@ -410,7 +430,7 @@ def ast_check_str(
         locals_for_eval["helpers"] | locals_for_eval["functions"],
         allow_sets=allow_sets,
         resolved_names=resolved_names,
-    )._check_expression(expr)
+    ).check_expression(expr)
 
 
 def _validate_ast_structure(
