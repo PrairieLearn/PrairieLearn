@@ -65,7 +65,7 @@ WITH
       variants
     SELECT
       id,
-      id,
+      id AS workspace_id,
       1
     FROM
       inserted_workspaces
@@ -74,7 +74,7 @@ INSERT INTO
   workspace_exam_grace_snapshots
 SELECT
   id,
-  id,
+  id AS workspace_id,
   1,
   $deadline::timestamptz,
   NULL,
