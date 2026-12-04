@@ -30,10 +30,14 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
   const serverClockOrigin = performance.now() - Date.parse(config.serverNow);
 
   const rememberContext = () => {
-    sessionStorage.setItem(
-      getExamGraceStorageKey(config.context.assessmentInstanceId),
-      config.context.token,
-    );
+    try {
+      sessionStorage.setItem(
+        getExamGraceStorageKey(config.context.assessmentInstanceId),
+        config.context.token,
+      );
+    } catch {
+      // This tab can still use the token in config.context when storage is unavailable.
+    }
   };
   rememberContext();
 
