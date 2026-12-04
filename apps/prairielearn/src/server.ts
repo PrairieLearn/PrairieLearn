@@ -1607,6 +1607,11 @@ export async function initExpress(): Promise<Express> {
     assessmentInstanceTrpcRouter,
   );
   app.use(
+    '/pl/course_instance/:course_instance_id(\\d+)/assessment_instance/:assessment_instance_id(\\d+)/grace',
+    (await import('./pages/studentAssessmentInstanceGrace/studentAssessmentInstanceGrace.js'))
+      .default,
+  );
+  app.use(
     '/pl/course_instance/:course_instance_id(\\d+)/assessment_instance/:assessment_instance_id(\\d+)/file',
     (await import('./pages/studentAssessmentInstanceFile/studentAssessmentInstanceFile.js'))
       .default,

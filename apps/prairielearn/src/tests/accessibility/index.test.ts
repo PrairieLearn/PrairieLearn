@@ -10,6 +10,7 @@ import * as sqldb from '@prairielearn/postgres';
 import { assertNever } from '@prairielearn/utils';
 import { IdSchema } from '@prairielearn/zod';
 
+import { makeAssessmentInstance } from '../../lib/assessment.js';
 import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
 import { config } from '../../lib/config.js';
 import { features } from '../../lib/features/index.js';
@@ -442,6 +443,7 @@ describe('accessibility', () => {
   let endpoints: Endpoint[] = [];
   let routeParams: Record<string, any> = {};
   let printAssessmentId: string;
+  let graceAssessmentInstanceId: string;
 
   beforeAll(async function () {
     config.cronActive = false;
@@ -488,9 +490,20 @@ describe('accessibility', () => {
     });
     assert.isNotNull(enrollment);
 
+    graceAssessmentInstanceId = await makeAssessmentInstance({
+      assessment: printAssessment,
+      user_id,
+      authn_user_id: user_id,
+      mode: 'Public',
+      time_limit_min: 1,
+      date: new Date(),
+      client_fingerprint_id: null,
+    });
+
     await features.enable('question-sharing');
     await features.enable('ai-grading');
     await features.enable('printable-assessments');
+    await features.enable('exam-grace-period');
 
     routeParams = {
       ...STATIC_ROUTE_PARAMS,
@@ -548,7 +561,10 @@ describe('accessibility', () => {
         endpoint.path ===
         '/pl/course_instance/:course_instance_id/instructor/assessment/:assessment_id/print'
           ? { ...routeParams, assessment_id: printAssessmentId }
-          : routeParams;
+          : endpoint.path ===
+              '/pl/course_instance/:course_instance_id/assessment_instance/:assessment_instance_id/grace'
+            ? { ...routeParams, assessment_instance_id: graceAssessmentInstanceId }
+            : routeParams;
       const missingParams = getMissingRouteParams(endpoint.path, params);
       if (missingParams.length > 0) {
         missingParamsEndpoints.push(endpoint);

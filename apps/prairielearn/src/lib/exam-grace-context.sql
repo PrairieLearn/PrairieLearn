@@ -9,7 +9,6 @@ FROM
   JOIN courses c ON c.id = ci.course_id
 WHERE
   ai.id = $assessment_instance_id
-  AND a.id = $assessment_id
   AND ci.id = $course_instance_id
   AND c.id = $course_id
   AND a.deleted_at IS NULL

@@ -517,6 +517,7 @@ export const AssessmentInstanceGraceSaveSchema = z.object({
   expires_at: DateFromISOString,
   id: z.string(),
   mode: EnumModeSchema.nullable(),
+  submission_id: IdSchema.nullable(),
   user_id: IdSchema,
   variant_id: IdSchema,
 });

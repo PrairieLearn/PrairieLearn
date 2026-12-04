@@ -11,6 +11,7 @@ import { gradeAssessmentInstance } from '../../lib/assessment.js';
 import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
 import { getQuestionCopyTargets } from '../../lib/copy-content.js';
 import { type File } from '../../lib/db-types.js';
+import { createExamGraceClientConfig } from '../../lib/exam-grace-client.js';
 import { finishExamGraceIfEnabled } from '../../lib/exam-grace.js';
 import { features } from '../../lib/features/index.js';
 import { deleteFile, uploadFile } from '../../lib/file-store.js';
@@ -411,6 +412,7 @@ router.get(
     const lastGrader = res.locals.instance_question.last_grader
       ? await selectUserById(res.locals.instance_question.last_grader)
       : null;
+    const examGrace = await createExamGraceClientConfig(res.locals);
     res.send(
       StudentInstanceQuestion({
         independentScrolling,
@@ -421,6 +423,7 @@ router.get(
         lastGrader,
         questionCopyTargets,
         enabledTools,
+        examGrace,
       }),
     );
   }),

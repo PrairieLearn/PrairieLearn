@@ -173,6 +173,29 @@ async function enabled(course: Course, courseInstance: CourseInstance, user: Use
   });
 }
 
+export async function selectOptionalExamGraceInstance({
+  assessmentInstanceId,
+  courseId,
+  courseInstanceId,
+  userId,
+}: {
+  assessmentInstanceId: string;
+  courseId: string;
+  courseInstanceId: string;
+  userId: string;
+}) {
+  return await queryOptionalRow(
+    sql.select_optional_context,
+    {
+      assessment_instance_id: assessmentInstanceId,
+      course_instance_id: courseInstanceId,
+      course_id: courseId,
+      user_id: userId,
+    },
+    z.object({ assessment_instance: AssessmentInstanceSchema, assessment: AssessmentSchema }),
+  );
+}
+
 /** Preserves existing save permission or permits an expired native exam to finish. */
 export async function createExamGraceContext(
   locals: ExamGraceLocals,
@@ -260,18 +283,15 @@ export async function verifyExamGraceContext({
   ) {
     return null;
   }
-  const current = await queryOptionalRow(
-    sql.select_optional_context,
-    {
-      assessment_instance_id: data.assessmentInstanceId,
-      assessment_id: data.assessmentId,
-      course_instance_id: courseInstance.id,
-      course_id: course.id,
-      user_id: user.id,
-    },
-    z.object({ assessment_instance: AssessmentInstanceSchema, assessment: AssessmentSchema }),
-  );
-  if (current?.assessment.type !== 'Exam') return null;
+  const current = await selectOptionalExamGraceInstance({
+    assessmentInstanceId: data.assessmentInstanceId,
+    courseInstanceId: courseInstance.id,
+    courseId: course.id,
+    userId: user.id,
+  });
+  if (current?.assessment.type !== 'Exam' || !idsEqual(current.assessment.id, data.assessmentId)) {
+    return null;
+  }
 
   const reservation =
     data.reservationId === null
