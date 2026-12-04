@@ -409,6 +409,20 @@ def test_parse_symbolic_submission_serializes_result() -> None:
     assert psu.json_to_sympy(result.json) == result.expr
 
 
+def test_parse_symbolic_submission_allows_blank_with_default_value() -> None:
+    result = psu.try_parse_symbolic_submission("", [], allow_blank=True)
+
+    assert isinstance(result, psu.SymbolicSubmissionParseSuccess)
+    assert result.expr == sympy.Integer(0)
+
+
+def test_parse_symbolic_submission_blank_value_does_not_enable_blank() -> None:
+    result = psu.try_parse_symbolic_submission("", [], blank_value="2^3")
+
+    assert isinstance(result, psu.SympyParseFailure)
+    assert result.error == "No submitted answer."
+
+
 def test_configuration_errors_precede_input_normalization() -> None:
     result = psu.try_parse_symbolic_submission(
         "x # 1", ["x"], assumptions={"z": {"positive": True}}
