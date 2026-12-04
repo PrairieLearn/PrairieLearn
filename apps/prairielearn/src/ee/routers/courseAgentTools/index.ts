@@ -15,6 +15,7 @@ import {
   type AssessmentAccessRuleJson,
   AssessmentAccessRuleJsonSchema,
 } from '../../../schemas/infoAssessment.js';
+import { parseJsonDate } from '../../../sync/course-db.js';
 import { courseAgentEnabled } from '../../lib/course-agent/access.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
 import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js';
@@ -24,7 +25,21 @@ const router = Router({ mergeParams: true });
 const SCHEMA = courseDataSchema();
 
 const MigrationPostBodySchema = z.strictObject({
-  allowAccess: z.array(AssessmentAccessRuleJsonSchema),
+  // Checks dates as sync does; the converter throws on some dates it can't parse.
+  allowAccess: z.array(
+    AssessmentAccessRuleJsonSchema.superRefine((rule, ctx) => {
+      for (const key of ['startDate', 'endDate'] as const) {
+        const date = rule[key];
+        if (date && !parseJsonDate(date)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'must be a valid YYYY-MM-DDTHH:MM:SS date',
+          });
+        }
+      }
+    }),
+  ),
   fallbackReleaseDate: DatetimeLocalStringSchema,
 });
 

@@ -371,9 +371,20 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.isNull(modeOnly.accessControl);
     assert.deepEqual(modeOnly.errors, ['Mode-only access rules are not supported.']);
 
-    const misspelled = await migrate([{ credit: 100, enddate: '2027-02-01T23:59:59' }]);
-    assert.equal(misspelled.status, 400);
-    assert.include((await misspelled.json()).message, 'enddate');
+    for (const [rules, message] of [
+      [[{ credit: 100, enddate: '2027-02-01T23:59:59' }], 'enddate'],
+      [
+        [
+          { credit: 100, endDate: 'invalid' },
+          { active: false, endDate: 'zzzz' },
+        ],
+        'endDate',
+      ],
+    ] as const) {
+      const res = await migrate(rules);
+      assert.equal(res.status, 400);
+      assert.include((await res.json()).message, message);
+    }
   });
 
   test('the course agent reads only its conversation course data, as the user', async function () {
