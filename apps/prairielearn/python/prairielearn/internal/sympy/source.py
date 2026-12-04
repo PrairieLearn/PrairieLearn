@@ -36,6 +36,14 @@ _ABSOLUTE_VALUE_PATTERN = re.compile(
 
 
 @dataclass(frozen=True, slots=True)
+class SourceSpan:
+    """Half-open offsets into raw symbolic input."""
+
+    start: int
+    end: int
+
+
+@dataclass(frozen=True, slots=True)
 class MappedChar:
     """One transformed character and its offset in the raw source."""
 
@@ -272,6 +280,8 @@ def _validate_source_tokens(source: MappedText, *, allow_sets: bool) -> None:
     ):
         if left.value == middle.value == right.value == "*":
             raise HasInvalidExpressionError(left.raw_offset)
+    if comparison := re.search(r"==|!=|>=|<=|>|<", source.text()):
+        raise HasInvalidExpressionError(source.chars[comparison.start()].raw_offset)
     if not allow_sets and any(
         char.value in r"[]{}∪∩&|"  # ruff:ignore[ambiguous-unicode-character-string]
         for char in source.chars
