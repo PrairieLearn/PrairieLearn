@@ -112,12 +112,12 @@ WHERE
   u.uid = ANY ($uids::text[])
   AND e.course_instance_id = $course_instance_id;
 
+-- Identity fields are left unchanged: a previously joined enrollment stays bound
+-- to its user, and a rejected invitation keeps its pending identity.
 -- BLOCK invite_existing_enrollment
 UPDATE enrollments
 SET
-  status = 'invited',
-  user_id = NULL,
-  pending_uid = $pending_uid
+  status = 'invited'
 WHERE
   id = $enrollment_id
 RETURNING

@@ -25,7 +25,6 @@ import {
   selectStudentLabelsForEnrollment,
   selectStudentLabelsInCourseInstance,
 } from '../../models/student-label.js';
-import { selectUserById } from '../../models/user.js';
 
 import { UserDetailSchema } from './components/OverviewCard.js';
 import { InstructorStudentDetail } from './instructorStudentDetail.html.js';
@@ -207,20 +206,8 @@ router.post(
           throw new HttpStatusError(400, 'Enrollment is not rejected or left');
         }
 
-        const pendingUid = await run(async () => {
-          if (enrollment.pending_uid) {
-            return enrollment.pending_uid;
-          }
-          if (enrollment.user_id) {
-            const user = await selectUserById(enrollment.user_id);
-            return user.uid;
-          }
-          throw new HttpStatusError(400, 'Enrollment does not have a pending UID or user ID');
-        });
-
         await inviteEnrollment({
           enrollment,
-          pendingUid,
           authzData,
           requiredRole: ['Student Data Editor'],
         });
