@@ -47,6 +47,7 @@ import {
 } from '../../models/course-agent-review.js';
 
 import { courseAgentEnabled } from './access.js';
+import { COURSE_AGENT_ACTIONS } from './actions/index.js';
 import {
   decideCourseAgentAction,
   deliverCourseAgentReviewResult,
@@ -131,11 +132,20 @@ export async function getReview(
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) return { status: 'unavailable' as const };
   if ('kind' in review) {
-    const { action, input, autoApproved, result } = review;
+    const { kind, action, input, autoApproved, result } = review;
+    const request = {
+      kind,
+      action,
+      // What the instructor approves, in the action's own words, since its name is an ID.
+      description: Object.hasOwn(COURSE_AGENT_ACTIONS, action)
+        ? COURSE_AGENT_ACTIONS[action].description
+        : null,
+      input,
+    };
     // An approved action shows as decided while it runs, with no result yet.
     return review.running || result
-      ? { status: 'decided' as const, kind: review.kind, action, input, autoApproved, result }
-      : { status: 'pending' as const, kind: review.kind, action, input };
+      ? { status: 'decided' as const, ...request, autoApproved, result }
+      : { status: 'pending' as const, ...request };
   }
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
   try {

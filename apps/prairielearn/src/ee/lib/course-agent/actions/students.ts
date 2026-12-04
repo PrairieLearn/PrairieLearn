@@ -1,6 +1,11 @@
 import { z } from 'zod';
 
-import { selectEnrollmentsByUidsOrPendingUidsInCourseInstance } from '../../../../models/enrollment.js';
+import { IdSchema } from '@prairielearn/zod';
+
+import {
+  selectEnrollmentsByIdsInCourseInstance,
+  selectEnrollmentsByUidsOrPendingUidsInCourseInstance,
+} from '../../../../models/enrollment.js';
 import {
   addLabelToEnrollments,
   removeLabelFromEnrollments,
@@ -13,25 +18,40 @@ import {
   type CourseInstanceActionContext,
   count,
   courseInstanceAction,
+  listSome,
 } from './action.js';
 
-const LabelInputSchema = z.strictObject({
-  ...COURSE_INSTANCE_INPUT,
-  label_name: z
-    .string()
-    .min(1)
-    .describe(
-      'Name of an existing student label in the course instance, from "studentLabels" in its infoCourseInstance.json.',
-    ),
-  // The Students page takes up to 1000 students at a time.
-  uids: z
-    .array(z.string().trim().min(1))
-    .min(1)
-    .max(1000)
-    .describe(
-      'UIDs of the students, as the instructor gave them, such as student@example.edu. Course data does not include UIDs.',
-    ),
-});
+const LabelInputSchema = z
+  .strictObject({
+    ...COURSE_INSTANCE_INPUT,
+    label_name: z
+      .string()
+      .min(1)
+      .describe(
+        'Name of an existing student label in the course instance, from "studentLabels" in its infoCourseInstance.json.',
+      ),
+    // The Students page takes up to 1000 students at a time.
+    enrollment_ids: z
+      .array(IdSchema)
+      .min(1)
+      .max(1000)
+      .optional()
+      .describe(
+        'The students, as enrollment_id in the students dataset of course data. Give either this or uids.',
+      ),
+    uids: z
+      .array(z.string().trim().min(1))
+      .min(1)
+      .max(1000)
+      .optional()
+      .describe(
+        'UIDs of the students, as the instructor gave them, such as student@example.edu. Course data does not include UIDs. Give either this or enrollment_ids.',
+      ),
+  })
+  .refine(
+    (input) => !!input.enrollment_ids !== !!input.uids,
+    'Give the students as either enrollment_ids or uids, not both.',
+  );
 
 async function selectLabel(ctx: CourseInstanceActionContext, name: string) {
   const labels = await selectStudentLabelsInCourseInstance(ctx.course_instance);
@@ -46,9 +66,29 @@ async function selectLabel(ctx: CourseInstanceActionContext, name: string) {
   return label;
 }
 
-/** The course instance's enrollments for these UIDs; refused if one has none. */
-async function selectStudents(ctx: CourseInstanceActionContext, uids: string[]) {
-  const unique = [...new Set(uids)];
+/** The course instance's enrollments for these students; refused if one is not there. */
+async function selectStudents(
+  ctx: CourseInstanceActionContext,
+  input: { enrollment_ids?: string[]; uids?: string[] },
+) {
+  if (input.enrollment_ids) {
+    const ids = [...new Set(input.enrollment_ids)];
+    const enrollments = await selectEnrollmentsByIdsInCourseInstance({
+      ids,
+      courseInstance: ctx.course_instance,
+      requiredRole: ['Student Data Editor'],
+      authzData: ctx.authz_data,
+    });
+    const found = new Set(enrollments.map((enrollment) => enrollment.id));
+    const missing = ids.filter((id) => !found.has(id));
+    if (missing.length > 0) {
+      throw new CourseActionError(
+        `The course instance "${ctx.course_instance.short_name}" has no student with enrollment_id ${listSome(missing)}. Use enrollment_id from the students dataset for this course instance.`,
+      );
+    }
+    return enrollments;
+  }
+  const unique = [...new Set(input.uids)];
   const rows = await selectEnrollmentsByUidsOrPendingUidsInCourseInstance({
     uids: unique,
     courseInstance: ctx.course_instance,
@@ -59,10 +99,23 @@ async function selectStudents(ctx: CourseInstanceActionContext, uids: string[]) 
   const missing = unique.filter((uid) => !found.has(uid));
   if (missing.length > 0) {
     throw new CourseActionError(
-      `The course instance "${ctx.course_instance.short_name}" has no student with UID ${missing.slice(0, 20).join(', ')}${missing.length > 20 ? ', …' : ''}. Check these UIDs with the instructor.`,
+      `The course instance "${ctx.course_instance.short_name}" has no student with UID ${listSome(missing)}. Check these UIDs with the instructor.`,
     );
   }
   return rows.map((row) => row.enrollment);
+}
+
+async function selectLabelAndStudents({
+  ctx,
+  input,
+}: {
+  ctx: CourseInstanceActionContext;
+  input: z.infer<typeof LabelInputSchema>;
+}) {
+  return {
+    label: await selectLabel(ctx, input.label_name),
+    enrollments: await selectStudents(ctx, input),
+  };
 }
 
 export const studentActions = {
@@ -71,9 +124,8 @@ export const studentActions = {
       'Add students to an existing student label, as the Students page does. Labels themselves are defined in the course files.',
     courseInstanceRole: 'Student Data Editor',
     input: LabelInputSchema,
-    run: async ({ ctx, input }) => {
-      const label = await selectLabel(ctx, input.label_name);
-      const enrollments = await selectStudents(ctx, input.uids);
+    resolve: selectLabelAndStudents,
+    run: async ({ ctx, targets: { label, enrollments } }) => {
       const added = await addLabelToEnrollments({
         enrollments,
         label,
@@ -89,9 +141,8 @@ export const studentActions = {
     description: 'Remove students from a student label, as the Students page does.',
     courseInstanceRole: 'Student Data Editor',
     input: LabelInputSchema,
-    run: async ({ ctx, input }) => {
-      const label = await selectLabel(ctx, input.label_name);
-      const enrollments = await selectStudents(ctx, input.uids);
+    resolve: selectLabelAndStudents,
+    run: async ({ ctx, targets: { label, enrollments } }) => {
       const removed = await removeLabelFromEnrollments({
         enrollments,
         label,

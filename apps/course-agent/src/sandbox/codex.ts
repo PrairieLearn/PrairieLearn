@@ -153,11 +153,12 @@ export type AgentFeedback = z.infer<typeof ReportFeedbackArguments>;
 
 const ListCourseActionsArguments = z.strictObject({});
 const CourseActionArguments = z.strictObject({
-  action: z.string().min(1).max(100).describe('Action to ask for, from list_course_actions.'),
+  action: z
+    .string()
+    .regex(/^[a-z][a-z0-9_]{0,99}$/)
+    .describe('Action to ask for, from list_course_actions.'),
   input: z
     .record(z.string(), z.unknown())
-    // PrairieLearn stores text input in Postgres, which cannot store NUL.
-    .refine((input) => !JSON.stringify(input).includes('\\u0000'), 'Input text cannot contain NUL.')
     .describe("The action's input, as list_course_actions describes it."),
 });
 export type CourseActionRequest = z.infer<typeof CourseActionArguments>;

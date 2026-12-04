@@ -6,15 +6,11 @@ import { IdSchema } from '@prairielearn/zod';
 import { idsEqual } from '../../../../lib/id.js';
 import { insertReportedIssue } from '../../../../lib/issues.js';
 import { selectOptionalCourseInstanceById } from '../../../../models/course-instances.js';
-import {
-  closeIssues,
-  selectIssuesByIdsInCourse,
-  updateIssueOpen,
-} from '../../../../models/issue.js';
+import { selectIssuesByIdsInCourse, updateIssuesOpen } from '../../../../models/issue.js';
 import { selectQuestionById } from '../../../../models/question.js';
 import { selectAndAuthzVariant, selectOptionalVariantById } from '../../../../models/variant.js';
 
-import { type CourseActionContext, CourseActionError, action, count } from './action.js';
+import { type CourseActionContext, CourseActionError, action, count, listSome } from './action.js';
 
 const IssuesInputSchema = z.strictObject({
   issue_ids: z
@@ -26,14 +22,13 @@ const IssuesInputSchema = z.strictObject({
 
 /** The course's issues among `issueIds`; refused if one is not the course's. */
 async function selectIssues(ctx: CourseActionContext, issueIds: string[]) {
-  // The database returns IDs without leading zeros, so compare them that way.
-  const ids = [...new Set(issueIds.map((id) => BigInt(id).toString()))];
+  const ids = [...new Set(issueIds)];
   const issues = await selectIssuesByIdsInCourse({ course_id: ctx.course.id, issue_ids: ids });
   const found = new Set(issues.map((issue) => issue.id));
   const missing = ids.filter((id) => !found.has(id));
   if (missing.length > 0) {
     throw new CourseActionError(
-      `This course has no issue with ID ${missing.slice(0, 20).join(', ')}${missing.length > 20 ? ', …' : ''}. Check the issue numbers with the instructor.`,
+      `This course has no issue with ID ${listSome(missing)}. Check the issue numbers with the instructor.`,
     );
   }
   return issues;
@@ -86,10 +81,11 @@ export const issueActions = {
       'Close open issues, as on the Issues page. Issues that are already closed are left as they are.',
     courseRole: 'Editor',
     input: IssuesInputSchema,
-    run: async ({ ctx, input }) => {
-      const issues = await selectIssues(ctx, input.issue_ids);
-      const closed = await closeIssues({
+    resolve: async ({ ctx, input }) => await selectIssues(ctx, input.issue_ids),
+    run: async ({ ctx, targets: issues }) => {
+      const closed = await updateIssuesOpen({
         issue_ids: issues.map((issue) => issue.id),
+        open: false,
         course_id: ctx.course.id,
         authn_user_id: ctx.user.id,
       });
@@ -104,21 +100,17 @@ export const issueActions = {
       'Reopen closed issues, as on the Issues page. Issues that are already open are left as they are.',
     courseRole: 'Editor',
     input: IssuesInputSchema,
-    run: async ({ ctx, input }) => {
-      const issues = await selectIssues(ctx, input.issue_ids);
-      const closed = issues.filter((issue) => !issue.open);
-      // The Issues page reopens one issue at a time, so each is reopened and logged the same way.
-      for (const issue of closed) {
-        await updateIssueOpen({
-          issue_id: issue.id,
-          open: true,
-          course_id: ctx.course.id,
-          authn_user_id: ctx.user.id,
-        });
-      }
-      const unchanged = issues.length - closed.length;
+    resolve: async ({ ctx, input }) => await selectIssues(ctx, input.issue_ids),
+    run: async ({ ctx, targets: issues }) => {
+      const reopened = await updateIssuesOpen({
+        issue_ids: issues.map((issue) => issue.id),
+        open: true,
+        course_id: ctx.course.id,
+        authn_user_id: ctx.user.id,
+      });
+      const unchanged = issues.length - reopened;
       return {
-        summary: `Reopened ${count(closed.length, 'issue')}${unchanged > 0 ? `, and left ${unchanged} already open` : ''}.`,
+        summary: `Reopened ${count(reopened, 'issue')}${unchanged > 0 ? `, and left ${unchanged} already open` : ''}.`,
       };
     },
   }),
@@ -127,8 +119,8 @@ export const issueActions = {
       'Report an issue on a question version, as the "Report an issue" button does. A version that belongs to a student needs Student Data Viewer access to its course instance.',
     courseRole: 'Previewer',
     input: ReportInputSchema,
-    run: async ({ ctx, input }) => {
-      const variant = await selectReportableVariant(ctx, input.variant_id);
+    resolve: async ({ ctx, input }) => await selectReportableVariant(ctx, input.variant_id),
+    run: async ({ ctx, input, targets: variant }) => {
       const question = await selectQuestionById(variant.question_id);
       const issueId = await insertReportedIssue({
         variant,

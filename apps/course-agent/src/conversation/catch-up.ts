@@ -53,8 +53,9 @@ export type ReviewOutcome = RequestChangesResult | ActionOutcome;
 
 function summarizeAction({ action, result }: ActionOutcome) {
   if (result.decision === 'denied') return `The instructor denied the action ${action}.`;
-  const approved = `The instructor approved the action ${action}`;
-  switch (result.outcome?.status) {
+  // Under Always approve no one decided, so this does not say who approved it.
+  const approved = `The action ${action} was approved`;
+  switch (result.outcome.status) {
     case 'succeeded':
       return `${approved}, and it ran: ${result.outcome.summary}`;
     case 'failed':
@@ -184,9 +185,9 @@ function describeActionResult(outcome: ActionOutcome) {
     parts.push(
       'Do not ask for it again on your own. Ask the instructor what they would like instead, then end your turn.',
     );
-  } else if (result.outcome?.status === 'failed') {
+  } else if (result.outcome.status === 'failed') {
     parts.push(`PrairieLearn said:\n${result.outcome.message}`);
-  } else if (result.outcome?.status !== 'succeeded') {
+  } else if (result.outcome.status === 'unknown') {
     parts.push(
       'Check course data for whether it took effect before asking for it again, and tell the instructor what you find.',
     );
@@ -281,7 +282,7 @@ function describePart(part: UIMessage['parts'][number]) {
     case 'data-review': {
       const action = ReviewPartSchema.safeParse(part.data).data?.action;
       return action
-        ? `[Asked to run the action ${action}.]`
+        ? `[Requested the action ${action}.]`
         : '[Submitted changes for instructor review.]';
     }
     case 'data-input-request':
@@ -336,7 +337,12 @@ function splitTurns(history: UIMessage[]) {
       }
       if (part.type === 'data-denial') {
         // The marker follows the user message it describes, so it precedes it in catch-up.
-        turns.at(-1)?.entries.unshift(`PrairieLearn: ${DENIED_BY_MESSAGE}`);
+        // The marker does not say whether it denied file changes or an action.
+        turns
+          .at(-1)
+          ?.entries.unshift(
+            'PrairieLearn: The instructor denied the pending request by sending this message.',
+          );
         continue;
       }
       const text = describePart(part);

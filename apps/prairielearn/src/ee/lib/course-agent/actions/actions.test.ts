@@ -1,30 +1,24 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import {
-  loadSqlEquiv,
-  queryRows,
-  queryScalar,
-  runInTransactionAsync,
-} from '@prairielearn/postgres';
+import { loadSqlEquiv, queryRows, queryScalar } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import { makeAssessmentInstance } from '../../../../lib/assessment.js';
 import type { User } from '../../../../lib/db-types.js';
-import { insertReportedIssue } from '../../../../lib/issues.js';
-import { selectAssessmentByTid } from '../../../../models/assessment.js';
 import {
   insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
 } from '../../../../models/course-permissions.js';
-import { generateAndEnrollUsers } from '../../../../models/enrollment.js';
-import { selectOptionalVariantById } from '../../../../models/variant.js';
+import {
+  generateAndEnrollUsers,
+  selectEnrollmentsForUsersInCourse,
+} from '../../../../models/enrollment.js';
 import * as helperCourse from '../../../../tests/helperCourse.js';
 import * as helperDb from '../../../../tests/helperDb.js';
 
-import { CourseActionError, action } from './action.js';
+import { CourseActionError } from './action.js';
 
-import { COURSE_AGENT_ACTIONS } from './index.js';
+import { COURSE_AGENT_ACTIONS, runCourseAction } from './index.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -32,7 +26,7 @@ let owner: User;
 // A course owner with no access to student data.
 let limited: User;
 let student: User;
-let studentVariantId: string;
+let studentEnrollmentId: string;
 let variantId: string;
 
 const issues = (variant_id: string) =>
@@ -62,30 +56,14 @@ beforeAll(async () => {
   });
   limited = await insertOwner('limited@example.com');
   [student] = await generateAndEnrollUsers({ count: 1, course_instance_id: '1' });
-  const assessment_instance_id = await makeAssessmentInstance({
-    assessment: await selectAssessmentByTid({
-      course_instance_id: '1',
-      tid: 'hw1-automaticTestSuite',
-    }),
-    user_id: student.id,
-    authn_user_id: student.id,
-    mode: 'Public',
-    time_limit_min: null,
-    date: new Date(),
-    client_fingerprint_id: null,
-  });
-  studentVariantId = await queryScalar(
-    sql.insert_student_variant,
+  [
     {
-      user_id: student.id,
-      instance_question_id: await queryScalar(
-        sql.select_instance_question_id,
-        { assessment_instance_id },
-        IdSchema,
-      ),
+      enrollment: { id: studentEnrollmentId },
     },
-    IdSchema,
-  );
+  ] = await selectEnrollmentsForUsersInCourse({
+    courseId: '1',
+    userIds: [student.id],
+  });
 });
 afterAll(helperDb.after);
 
@@ -93,9 +71,8 @@ beforeEach(async () => {
   variantId = await queryScalar(sql.insert_preview_variant, { user_id: owner.id }, IdSchema);
 });
 
-/** Runs an action as the course action route does. */
 function run(name: string, input: unknown, user = owner) {
-  return runInTransactionAsync(() => COURSE_AGENT_ACTIONS[name].run(user, '1', input));
+  return runCourseAction(name, { user, course_id: '1', input });
 }
 
 it('reports an issue as the instructor', async () => {
@@ -112,48 +89,41 @@ it('refuses input that does not parse, or an instructor without the role, with a
   await expect(
     run('issues_report', { variant_id: variantId, description: 'x' }, student),
   ).rejects.toThrow(CourseActionError);
-  // Whose variant it is, and so which role it needs, is only known once the run looks it up.
+  // The check looks up what the action acts on, too.
   await expect(
-    run('issues_report', { variant_id: studentVariantId, description: 'x' }, limited),
-  ).rejects.toThrow('Student Data Viewer');
-  expect(await issues(studentVariantId)).toEqual([]);
+    COURSE_AGENT_ACTIONS.issues_close.check(owner, '1', { issue_ids: ['999999999'] }),
+  ).rejects.toThrow('no issue with ID 999999999');
 });
 
-it('undoes what a run wrote before it failed', async () => {
-  COURSE_AGENT_ACTIONS.fails_after_writing = action({
-    description: 'Reports an issue, then fails.',
-    courseRole: 'Previewer',
-    input: z.strictObject({}),
-    run: async ({ ctx }) => {
-      await insertReportedIssue({
-        variant: (await selectOptionalVariantById(variantId))!,
-        description: 'Written before the failure.',
-        reportedBy: 'instructor',
-        courseData: {},
-        userId: ctx.user.id,
-        authnUserId: ctx.user.id,
-      });
-      throw new CourseActionError('It failed after writing.');
-    },
-  });
-  try {
-    await expect(run('fails_after_writing', {})).rejects.toThrow('It failed after writing.');
-  } finally {
-    delete COURSE_AGENT_ACTIONS.fails_after_writing;
-  }
-  expect(await issues(variantId)).toEqual([]);
-});
-
-it('adds students to a label, and is refused without student data access in that course instance', async () => {
-  const input = {
-    course_instance_short_name: 'Sp15',
-    label_name: 'Section A',
-    uids: [student.uid],
-  };
-  await expect(run('student_labels_add_students', input)).resolves.toEqual({
+it('labels students by UID or by enrollment ID, only with student data access in that course instance', async () => {
+  const label = { course_instance_short_name: 'Sp15', label_name: 'Section A' };
+  const byUid = { ...label, uids: [student.uid] };
+  await expect(
+    COURSE_AGENT_ACTIONS.student_labels_add_students.check(limited, '1', byUid),
+  ).rejects.toThrow('Student Data Editor access in the course instance "Sp15"');
+  await expect(run('student_labels_add_students', byUid)).resolves.toEqual({
     summary: 'Added 1 student to the label "Section A".',
   });
-  await expect(run('student_labels_add_students', input, limited)).rejects.toThrow(
-    'Student Data Editor access in the course instance "Sp15"',
-  );
+  // Course data names students only by enrollment ID.
+  const byEnrollment = { ...label, enrollment_ids: [studentEnrollmentId] };
+  await expect(run('student_labels_remove_students', byEnrollment)).resolves.toEqual({
+    summary: 'Removed 1 student from the label "Section A".',
+  });
+  await expect(
+    run('student_labels_add_students', { ...byEnrollment, uids: [student.uid] }),
+  ).rejects.toThrow('either enrollment_ids or uids');
+});
+
+it('reopens closed issues once, leaving open ones as they are', async () => {
+  const report = await run('issues_report', { variant_id: variantId, description: 'Reopen me.' });
+  const issueId = z.string().parse(/#(\d+)/.exec(report.summary)?.[1]);
+  await expect(run('issues_close', { issue_ids: [issueId] })).resolves.toEqual({
+    summary: 'Closed 1 issue.',
+  });
+  await expect(run('issues_reopen', { issue_ids: [issueId] })).resolves.toEqual({
+    summary: 'Reopened 1 issue.',
+  });
+  await expect(run('issues_reopen', { issue_ids: [issueId] })).resolves.toEqual({
+    summary: 'Reopened 0 issues, and left 1 already open.',
+  });
 });

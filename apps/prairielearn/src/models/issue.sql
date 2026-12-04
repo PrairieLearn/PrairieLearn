@@ -11,16 +11,16 @@ WHERE
 ORDER BY
   i.id;
 
--- BLOCK close_issues
+-- BLOCK update_issues_open
 WITH
   updated_issues AS (
     UPDATE issues AS i
     SET
-      open = FALSE
+      open = $open
     WHERE
       i.course_id = $course_id
       AND i.course_caused
-      AND i.open IS TRUE
+      AND i.open IS DISTINCT FROM $open
       AND i.id = ANY ($issue_ids::bigint[])
     RETURNING
       i.id,

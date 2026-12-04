@@ -233,32 +233,34 @@ export type Review = z.infer<typeof ReviewSchema>;
 
 /**
  * What happened to an action the agent asked for. A failed run changed nothing; an unknown one may
- * or may not have run.
+ * or may not have run. The agent service writes it and PrairieLearn, deployed after it, reads it, so
+ * unknown fields are allowed.
  */
-export const CourseActionResultSchema = z
-  .strictObject({
-    decision: z.enum(['approved', 'denied']),
-    outcome: z
-      .discriminatedUnion('status', [
-        z.strictObject({ status: z.literal('succeeded'), summary: z.string() }),
-        z.strictObject({ status: z.literal('failed'), message: z.string() }),
-        z.strictObject({ status: z.literal('unknown') }),
-      ])
-      .optional(),
+export const CourseActionResultSchema = z.discriminatedUnion('decision', [
+  z.object({
+    decision: z.literal('approved'),
+    outcome: z.discriminatedUnion('status', [
+      z.object({ status: z.literal('succeeded'), summary: z.string() }),
+      z.object({ status: z.literal('failed'), message: z.string() }),
+      z.object({ status: z.literal('unknown') }),
+    ]),
+  }),
+  z.object({
+    decision: z.literal('denied'),
     /** As for file changes: the instructor denied by sending a chat message. */
     viaMessage: z.literal(true).optional(),
-  })
-  .refine((result) =>
-    result.decision === 'approved' ? !!result.outcome && !result.viaMessage : !result.outcome,
-  );
+  }),
+]);
 
 export type CourseActionResult = z.infer<typeof CourseActionResultSchema>;
+
+export type CourseActionOutcome = Extract<CourseActionResult, { decision: 'approved' }>['outcome'];
 
 /**
  * An action the agent asked for. The agent service keeps it, decides whether it needs the
  * instructor's approval, and runs it; PrairieLearn keeps no record of the request.
  */
-export const CourseActionReviewSchema = z.strictObject({
+export const CourseActionReviewSchema = z.object({
   id: z.uuid(),
   kind: z.literal('action'),
   action: z.string().min(1).max(100),
@@ -281,12 +283,10 @@ export const ServiceReviewSchema = z.union([ReviewSchema, CourseActionReviewSche
 export type ServiceReview = z.infer<typeof ServiceReviewSchema>;
 
 /** The instructor's decision on an action request, which PrairieLearn relays for its owner. */
-export const CourseActionDecisionInput = z
-  .strictObject({
-    decision: z.enum(['approved', 'denied']),
-    viaMessage: z.literal(true).optional(),
-  })
-  .refine((input) => input.decision === 'denied' || !input.viaMessage);
+export const CourseActionDecisionInput = z.strictObject({
+  decision: z.enum(['approved', 'denied']),
+  viaMessage: z.literal(true).optional(),
+});
 
 export type CourseActionDecision = z.infer<typeof CourseActionDecisionInput>;
 

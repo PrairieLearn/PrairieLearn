@@ -45,15 +45,24 @@ export async function updateIssueOpen({
   return updated_issue_id !== null;
 }
 
-/** Closes the course's own open issues among `issue_ids`, audit logging each, and returns how many. */
-export async function closeIssues({
+/**
+ * Opens or closes the course's own issues among `issue_ids` that are not already so, audit logging
+ * each, and returns how many changed.
+ */
+export async function updateIssuesOpen({
   issue_ids,
+  open,
   course_id,
   authn_user_id,
 }: {
   issue_ids: string[];
+  open: boolean;
   course_id: string;
   authn_user_id: string;
 }): Promise<number> {
-  return await queryScalar(sql.close_issues, { issue_ids, course_id, authn_user_id }, z.number());
+  return await queryScalar(
+    sql.update_issues_open,
+    { issue_ids, open, course_id, authn_user_id },
+    z.number(),
+  );
 }

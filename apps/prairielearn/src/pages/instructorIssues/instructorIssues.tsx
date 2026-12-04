@@ -13,7 +13,7 @@ import { idsEqual } from '../../lib/id.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { getUrl } from '../../lib/url.js';
 import { selectCourseInstancesWithStaffAccess } from '../../models/course-instances.js';
-import { closeIssues, updateIssueOpen } from '../../models/issue.js';
+import { updateIssueOpen, updateIssuesOpen } from '../../models/issue.js';
 
 import { InstructorIssues, IssueRowSchema, PAGE_SIZE } from './instructorIssues.html.js';
 
@@ -287,8 +287,9 @@ router.post(
       res.redirect(req.originalUrl);
     } else if (req.body.__action === 'close_matching') {
       const issueIds = req.body.unsafe_issue_ids.split(',').filter((id: string) => id !== '');
-      const closedCount = await closeIssues({
+      const closedCount = await updateIssuesOpen({
         issue_ids: issueIds,
+        open: false,
         course_id: res.locals.course.id,
         authn_user_id: res.locals.authn_user.id,
       });
