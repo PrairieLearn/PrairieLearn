@@ -4,6 +4,7 @@ import * as path from 'path';
 
 import { Temporal } from '@js-temporal/polyfill';
 import debugfn from 'debug';
+import { execa } from 'execa';
 import fs from 'fs-extra';
 import { z } from 'zod';
 
@@ -81,15 +82,34 @@ function removeStudentSpecificAccessControlRulesForCopy(infoJson: AssessmentJson
   });
 }
 
-async function syncCourseFromDisk(
-  course: Course,
-  startGitHash: string,
-  job: ServerJob,
-  courseData?: courseDB.CourseData,
-) {
-  const endGitHash = await getCourseCommitHash(course.path);
+interface PreparedCourseData {
+  data: courseDB.CourseData;
+  revision: string;
+}
 
-  const syncResult = await syncFromDisk.syncDiskToSqlWithLock(course, job, courseData);
+async function syncCourseFromDisk({
+  course,
+  startGitHash,
+  job,
+  expectedRevision,
+  preparedCourseData,
+}: {
+  course: Course;
+  startGitHash: string;
+  job: ServerJob;
+  expectedRevision?: string;
+  preparedCourseData?: PreparedCourseData;
+}) {
+  const endGitHash = await getCourseCommitHash(course.path);
+  if (expectedRevision !== undefined && endGitHash !== expectedRevision) {
+    throw new Error('The course checkout does not match the confirmed Git revision.');
+  }
+
+  const syncResult = await syncFromDisk.syncDiskToSqlWithLock(
+    course,
+    job,
+    preparedCourseData?.revision === endGitHash ? preparedCourseData.data : undefined,
+  );
 
   if (syncResult.status === 'sharing_error') {
     throw new Error('Sync completely failed due to invalid question sharing edit.');
@@ -125,7 +145,7 @@ async function syncCourseFromDisk(
  * A save-and-sync writes the file to disk (and pushes to git in production),
  * then syncs the entire course from disk to the database:
  *
- * - `save_failed`: the write/push failed; nothing reached the database.
+ * - `save_failed`: the edit failed to write or publish.
  * - `sync_failed`: the save succeeded but the sync hard-failed.
  * - `sync_json_errors`: the save succeeded and the sync ran to completion, but
  *   one or more entities had invalid JSON. {@link syncCourseFromDisk} sets
@@ -278,7 +298,7 @@ export abstract class Editor {
 
           job.info('Sync changes from disk');
           job.data.syncAttempted = true;
-          await syncCourseFromDisk(this.course, startGitHash, job);
+          await syncCourseFromDisk({ course: this.course, startGitHash, job });
           job.data.syncSucceeded = true;
 
           return;
@@ -294,25 +314,6 @@ export abstract class Editor {
           return;
         }
 
-        // If we are using git (e.g., if we are running in production), then we:
-        //
-        // - Clean the repository and check out the course's branch at the remote's state
-        // - Write changes to disk
-        // - Commit changes to the repository
-        // - Push to remote
-        //   - If the push fails, fetch from remote, clean, check out, write, commit, and push
-        // - Clean and reset the repository
-        // - Sync changes from disk
-        //
-        // Note that we only fetch from the remote if the push fails. This avoids an
-        // expensive `fetch` operation in the majority of cases where the local course
-        // repository is up to date with the remote. If the push fails, we assume that
-        // the remote has changes that we need to pull in before we can push.
-        //
-        // If anything goes wrong in the write or push, we make sure to clean/reset
-        // (removing changes made by this edit) and sync (because changes were made
-        // by the pull) before we error and exit.
-
         // Safety check: make sure the course has a defined branch and repository.
         if (!this.course.branch || !this.course.repository) {
           job.fail('Git repository or branch are not set for this course. Exiting...');
@@ -325,7 +326,9 @@ export abstract class Editor {
           env: gitEnv,
         });
 
+        const remoteBranch = `refs/heads/${this.course.branch}`;
         await cleanAndCheckOutRemoteBranch(this.course, gitEnv, job);
+        const initialRevision = await getCourseCommitHash(this.course.path);
 
         const writeAndCommitChanges = async () => {
           job.data.saveAttempted = true;
@@ -364,102 +367,116 @@ export abstract class Editor {
           );
         };
 
-        let courseData: courseDB.CourseData | undefined;
-        try {
-          await writeAndCommitChanges();
+        const prepareCandidate = async (
+          revision: string,
+        ): Promise<PreparedCourseData | undefined> => {
+          if (!config.checkSharingOnSync) return;
 
-          await cleanAndResetRepository(this.course, 'HEAD', gitEnv, job);
-          // Before pushing the changes, ensure that we don't allow someone
-          // to put their course into an invalid state by deleting a shared
-          // question or otherwise breaking the invariants we rely upon for
-          // question sharing.
-          const possibleCourseData = await courseDB.loadFullCourse(
-            this.course.id,
-            this.course.path,
-          );
-          const sharingConfigurationValid = await syncFromDisk.checkSharingConfigurationValid(
-            this.course,
-            possibleCourseData,
-            job,
-          );
-          if (!sharingConfigurationValid) {
-            await cleanAndResetRepository(this.course, startGitHash, gitEnv, job);
-            throw new Error('Invalid sharing operation, reverted to last known good state.');
+          const data = await courseDB.loadFullCourse(this.course.id, this.course.path);
+          if (!(await syncFromDisk.checkSharingConfigurationValid(this.course, data, job))) {
+            throw new Error('Invalid sharing operation. Changes were not pushed.');
           }
+          return { data, revision };
+        };
 
-          try {
-            job.info('Push changes to remote git repository');
-            await job.exec('git', ['push'], {
+        const push = async () => {
+          job.info('Push changes to remote git repository');
+          await job.exec('git', ['push', 'origin', `HEAD:${remoteBranch}`], {
+            cwd: this.course.path,
+            env: gitEnv,
+            cancelSignal: AbortSignal.timeout(30_000),
+          });
+        };
+
+        const fetchRemoteRevision = async () => {
+          job.info('Push could not be confirmed. Fetching the remote revision');
+          await job.exec('git', ['fetch', 'origin', remoteBranch], {
+            cwd: this.course.path,
+            env: gitEnv,
+            cancelSignal: AbortSignal.timeout(30_000),
+          });
+          await cleanAndResetRepository(this.course, 'FETCH_HEAD', gitEnv, job);
+          return await getCourseCommitHash(this.course.path);
+        };
+
+        const wasPublished = async (candidateRevision: string, remoteRevision: string) => {
+          // A push can reach the remote even when the client reports a timeout.
+          const ancestry = await execa(
+            'git',
+            ['merge-base', '--is-ancestor', candidateRevision, remoteRevision],
+            {
               cwd: this.course.path,
               env: gitEnv,
-              // During GitHub incidents, we've observed GitHub taking multiple
-              // minutes to handle a `git push`. To avoid the job sitting for
-              // an unreasonable amount of time and causing a 504 when we fail
-              // to respond to the request in time, we'll use a relatively short
-              // timeout to fail the push if it takes too long.
-              cancelSignal: AbortSignal.timeout(30_000),
+              reject: false,
+            },
+          );
+          if (ancestry.exitCode !== 0 && ancestry.exitCode !== 1) {
+            throw new Error('Could not verify whether the edit reached the remote.', {
+              cause: ancestry,
             });
-            job.data.saveSucceeded = true;
-
-            // If we were able to push the change to GitHub, we can safely
-            // use the course data that we already loaded from disk because
-            // we can be sure that there weren't any further changes to the
-            // files on disk. This helps keep syncing fast by avoiding loading
-            // all course JSON files twice.
-            //
-            // If pushing fails, we'll need to incorporate the latest changes
-            // from the remote repository, so we'll have to load the latest
-            // course data from disk after we do so.
-            courseData = possibleCourseData;
-          } catch {
-            job.info('Failed to push changes to remote git repository');
-            job.info('Pulling changes from remote git repository and trying again');
-
-            job.info('Fetch from remote git repository');
-            await job.exec('git', ['fetch'], {
-              cwd: this.course.path,
-              env: gitEnv,
-              // As with `git push` above, we'll use a timeout here to avoid
-              // long delays during GitHub incidents resulting in 504 errors.
-              cancelSignal: AbortSignal.timeout(30_000),
-            });
-
-            // This will both discard the commit we made locally and also pull
-            // in any new changes from the remote.
-            await cleanAndCheckOutRemoteBranch(this.course, gitEnv, job);
-
-            await writeAndCommitChanges();
-
-            try {
-              job.info('Push changes to remote git repository');
-              await job.exec('git', ['push'], {
-                cwd: this.course.path,
-                env: gitEnv,
-                // See above `git push` attempt for an explanation of this timeout.
-                cancelSignal: AbortSignal.timeout(30_000),
-              });
-              job.data.saveSucceeded = true;
-            } finally {
-              // Clean up to remove any empty directories that might have been
-              // left behind by operations like renames. This will also ensure
-              // that we get back to a good state if the changes couldn't be
-              // pushed to the remote.
-              await cleanAndCheckOutRemoteBranch(this.course, gitEnv, job);
-            }
           }
-        } finally {
-          // Whether or not we error, we'll sync the course.
-          //
-          // If pushing succeeded, then we will be syncing the changes made
-          // by this edit.
-          //
-          // If pushing (or anything before pushing) failed, then we will be
-          // syncing the changes we pulled from the remote git repository.
+          return ancestry.exitCode === 0;
+        };
+
+        let confirmedRevision: string | undefined;
+        let preparedCourseData: PreparedCourseData | undefined;
+        const syncConfirmedRevision = async (revision: string) => {
           job.info('Sync changes from disk');
           job.data.syncAttempted = true;
-          await syncCourseFromDisk(this.course, startGitHash, job, courseData);
+          await syncCourseFromDisk({
+            course: this.course,
+            startGitHash,
+            job,
+            expectedRevision: revision,
+            preparedCourseData,
+          });
           job.data.syncSucceeded = true;
+        };
+        try {
+          await writeAndCommitChanges();
+          await cleanAndResetRepository(this.course, 'HEAD', gitEnv, job);
+          const candidateRevision = await getCourseCommitHash(this.course.path);
+          preparedCourseData = await prepareCandidate(candidateRevision);
+
+          // Push optimistically. Fetch only when Git cannot confirm a push.
+          try {
+            await push();
+            confirmedRevision = candidateRevision;
+          } catch {
+            confirmedRevision = await fetchRemoteRevision();
+            if (!(await wasPublished(candidateRevision, confirmedRevision))) {
+              await writeAndCommitChanges();
+              await cleanAndResetRepository(this.course, 'HEAD', gitEnv, job);
+              const retryRevision = await getCourseCommitHash(this.course.path);
+              preparedCourseData = await prepareCandidate(retryRevision);
+              try {
+                await push();
+                confirmedRevision = retryRevision;
+              } catch (retryError) {
+                confirmedRevision = await fetchRemoteRevision();
+                if (!(await wasPublished(retryRevision, confirmedRevision))) throw retryError;
+              }
+            }
+          }
+          job.data.saveSucceeded = true;
+        } catch (saveError) {
+          try {
+            await cleanAndResetRepository(
+              this.course,
+              confirmedRevision ?? initialRevision,
+              gitEnv,
+              job,
+            );
+            if (confirmedRevision) await syncConfirmedRevision(confirmedRevision);
+          } catch (recoveryError) {
+            // Preserve the original save failure if recovery fails too.
+            job.error(
+              recoveryError instanceof Error ? recoveryError.message : String(recoveryError),
+            );
+          }
+          throw saveError;
         }
+        await syncConfirmedRevision(confirmedRevision);
       });
     });
   }

@@ -7,7 +7,7 @@ import * as cheerio from 'cheerio';
 import { type Element } from 'domhandler';
 import { execa } from 'execa';
 import fs from 'fs-extra';
-import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { ReviewSnapshot } from '@prairielearn/course-agent-types';
 import { withoutLogging } from '@prairielearn/logger';
@@ -18,11 +18,11 @@ import { checkReviewConflicts } from '../ee/lib/course-agent/review-conflicts.js
 import { b64EncodeUnicode } from '../lib/base64-util.js';
 import { config } from '../lib/config.js';
 import { JobSequenceSchema } from '../lib/db-types.js';
-import { FileUploadEditor } from '../lib/editors.js';
+import { FileUploadEditor, classifyEditOutcome } from '../lib/editors.js';
 import { EXAMPLE_COURSE_PATH } from '../lib/paths.js';
 import { getJobSequence } from '../lib/server-jobs.js';
 import { encodePath } from '../lib/uri-util.js';
-import { selectCourseById } from '../models/course.js';
+import { getCourseCommitHash, selectCourseById } from '../models/course.js';
 import { selectUserById } from '../models/user.js';
 
 import {
@@ -528,6 +528,93 @@ describe('test file editor', { timeout: 20_000 }, function () {
     describe('verify file handlers', function () {
       verifyFileData.forEach((element) => {
         doFiles(element);
+      });
+    });
+
+    it.each([
+      {
+        scenario: 'the push and fetch could not confirm publication',
+        published: false,
+        retry: false,
+      },
+      { scenario: 'the first push reached the remote', published: true, retry: false },
+      { scenario: 'the retry reached the remote', published: true, retry: true },
+    ])('handles a lost push response when $scenario', async ({ published, retry }) => {
+      await withConfig({ fileEditorUseGit: true }, async () => {
+        const course = await selectCourseById('1');
+        const user = await selectUserById('1');
+        if (retry) {
+          const remote = courseRepo.courseOriginDir;
+          await fs.appendFile(path.join(remote, 'README.md'), '\nConcurrent edit\n');
+          await execa('git', ['add', 'README.md'], { cwd: remote });
+          await execa('git', ['commit', '-m', 'Concurrent remote edit'], { cwd: remote });
+        }
+        const previousRevision = await getCourseCommitHash(courseRepo.courseOriginDir);
+        const filename = path.join(
+          'clientFilesCourse',
+          retry ? 'retry-publication-check.txt' : 'publication-check.txt',
+        );
+        const contents = Buffer.from('Edit submitted by the file editor');
+        const editor = new FileUploadEditor({
+          locals: {
+            course,
+            user,
+            authz_data: { has_course_permission_edit: true, authn_user: user },
+          },
+          container: {
+            rootPath: course.path,
+            invalidRootPaths: [path.join(course.path, '.git')],
+          },
+          files: { [path.join(course.path, filename)]: contents },
+        });
+        const job = await editor.prepareServerJob();
+        let pushes = 0;
+        let intercepted = false;
+        const save = withoutLogging(() =>
+          editor.executeWithServerJob(job, {
+            beforeWrite: async (job) => {
+              if (intercepted) return;
+              intercepted = true;
+              const exec = job.exec.bind(job);
+              vi.spyOn(job, 'exec').mockImplementation(async (file, args, options) => {
+                if (file === 'git' && args[0] === 'push' && ++pushes === (retry ? 2 : 1)) {
+                  if (published) await exec(file, args, options);
+                  throw new Error('Push response lost');
+                }
+                if (!published && file === 'git' && args[0] === 'fetch') {
+                  throw new Error('Fetch timed out');
+                }
+                return await exec(file, args, options);
+              });
+            },
+          }),
+        );
+
+        const result = await save.then(() => 'saved', String);
+        assert.equal(result, published ? 'saved' : 'Error: Fetch timed out');
+
+        const sequence = await getJobSequence(job.jobSequenceId, course.id);
+        assert.equal(pushes, retry ? 2 : 1);
+        assert.equal(
+          classifyEditOutcome(sequence.jobs[0].data),
+          published ? 'success' : 'save_failed',
+        );
+        const remoteRevision = await getCourseCommitHash(courseRepo.courseOriginDir);
+        const processedRevision = (await selectCourseById(course.id)).commit_hash;
+        if (published) {
+          assert.notEqual(remoteRevision, previousRevision);
+          assert.equal(processedRevision, remoteRevision);
+          assert.deepEqual(
+            await fs.readFile(path.join(courseRepo.courseOriginDir, filename)),
+            contents,
+          );
+        } else {
+          assert.isUndefined(sequence.jobs[0].data.syncAttempted);
+          assert.equal(remoteRevision, previousRevision);
+          assert.equal(processedRevision, course.commit_hash);
+          assert.equal(await getCourseCommitHash(course.path), previousRevision);
+          assert.isFalse(await fs.pathExists(path.join(course.path, filename)));
+        }
       });
     });
   });
