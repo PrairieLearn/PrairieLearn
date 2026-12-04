@@ -34,6 +34,12 @@ from prairielearn.internal.sympy.errors import (
     HasParseError,
     HasSetNotationError,
 )
+from prairielearn.internal.sympy.set_expression import (
+    SetParseFailure,
+    SetParseResult,
+    SetParseSuccess,
+    SetSyntax,
+)
 from prairielearn.internal.sympy.types import (
     AssumptionsDictT,
     ASTSympyType,
@@ -75,6 +81,10 @@ __all__ = [
     "HasParseError",
     "HasSetNotationError",
     "LocalsForEval",
+    "SetParseFailure",
+    "SetParseResult",
+    "SetParseSuccess",
+    "SetSyntax",
     "SymbolicSubmissionParseResult",
     "SymbolicSubmissionParseSuccess",
     "SympyFunctionMapT",
@@ -94,14 +104,17 @@ __all__ = [
     "get_builtin_functions",
     "get_items_list",
     "greek_unicode_transform",
+    "is_representable_set",
     "is_sympy_json",
     "json_to_sympy",
     "point_to_error",
     "sympy_check",
     "sympy_to_json",
+    "try_parse_set_submission",
     "try_parse_string_as_sympy",
     "try_parse_symbolic_submission",
     "validate_names_for_conflicts",
+    "validate_set_names",
     "validate_string_as_sympy",
 ]
 
@@ -109,6 +122,13 @@ STANDARD_OPERATORS = _plsympy.constants.standard_operators
 SET_NOTATION_OPERATORS = _plsympy.constants.set_notation_operators
 # Compatibility alias for code that previously accessed the container class.
 _Constants = _plsympy.constants
+
+
+def is_representable_set(
+    value: sympy.Basic, *, syntax: SetSyntax = SetSyntax.TUPLE
+) -> bool:
+    """Return whether the set can round-trip through the dedicated set grammar."""
+    return _plsympy.set_expression.is_representable_set(value, syntax=syntax)
 
 
 def is_sympy_json(json: Any) -> TypeGuard[SympyJson]:
@@ -153,6 +173,10 @@ class _SympyJsonStrPrinter(StrPrinter):
         left = "(" if i.left_open else "["
         right = ")" if i.right_open else "]"
         return f"{left}{start}, {end}{right}"
+
+    def _print_Tuple(self, expr: sympy.Tuple) -> str:  # ruff:ignore[invalid-function-name]
+        args = ", ".join(self._print(arg) for arg in expr.args)
+        return f"_pl_Tuple({args})"
 
 
 class CheckAST(ast.NodeVisitor):
@@ -431,13 +455,7 @@ def sympy_to_json(
 
     Raises:
         HasSetNotationError: If the expression is a set and `allow_sets` is `False`.
-        ValueError: If the expression contains a SymPy tuple.
     """
-    if a.has(sympy.Tuple):
-        raise ValueError(
-            "SymPy Tuple values are not supported by PrairieLearn serialization. Use separate inputs for point coordinates."
-        )
-
     if isinstance(a, sympy.Set) and not allow_sets:
         raise HasSetNotationError
 
@@ -487,7 +505,7 @@ def json_to_sympy(
     allow_complex: bool = True,
     allow_trig_functions: bool = True,
     simplify_expression: bool = True,
-) -> sympy.Expr:
+) -> sympy.Basic:
     """Convert a json-seralizable dictionary created by [sympy_to_json][prairielearn.sympy_utils.sympy_to_json] to a SymPy expression.
 
     Returns:
@@ -509,21 +527,115 @@ def json_to_sympy(
     # Older set-enabled submissions could contain scalar `x | y` or `x & y`.
     # Keep their variables untyped during validation so stored answers remain
     # renderable and gradable, while new text submissions use strict scalar types.
+    locals_for_eval = _plsympy.names.build_locals_for_eval(
+        variables or (),
+        allow_hidden=True,
+        allow_complex=allow_complex,
+        allow_sets=allow_sets,
+        allow_trig_functions=allow_trig_functions,
+        custom_functions=sympy_expr_dict.get("_custom_functions", ()),
+        assumptions=sympy_expr_dict.get("_assumptions"),
+        additional_variables=(
+            _plsympy.constants.serialized_named_sets if allow_sets else None
+        ),
+        additional_functions=_plsympy.constants.serialized_functions,
+    )
     result, _ = _plsympy.parser.evaluate_raw(
         sympy_expr_dict["_value"],
+        locals_for_eval=locals_for_eval,
         allow_hidden=True,
         allow_complex=allow_complex,
         allow_sets=allow_sets,
         allow_trig_functions=allow_trig_functions,
         simplify_expression=simplify_expression,
-        custom_functions=sympy_expr_dict.get("_custom_functions", ()),
-        variables=variables or (),
-        assumptions=sympy_expr_dict.get("_assumptions"),
         resolved_name_overrides=(
             dict.fromkeys(variables) if allow_sets and variables is not None else None
         ),
     )
     return result
+
+
+def try_parse_set_submission(
+    submission: str | None,
+    variables: Iterable[str] | None,
+    *,
+    formula_editor: bool = False,
+    formula_editor_latex: str | None = None,
+    allow_complex: bool = False,
+    allow_trig_functions: bool = True,
+    custom_functions: Sequence[str] = (),
+    simplify_expression: bool = True,
+    assumptions: AssumptionsDictT | None = None,
+    syntax: SetSyntax = SetSyntax.TUPLE,
+) -> SetParseResult:
+    """Normalize, parse, and serialize a set submission with tuple or interval syntax."""
+    if submission is None or not submission.strip():
+        return SetParseFailure("No submitted answer.")
+
+    variable_list = list(variables or ())
+    custom_function_list = list(custom_functions)
+    try:
+        _plsympy.set_expression.validate_names(variable_list, custom_function_list)
+    except ValueError as exc:
+        return SetParseFailure(str(exc))
+
+    try:
+        normalized = _plsympy.source.normalize_source(
+            submission,
+            variables=variable_list,
+            custom_functions=custom_function_list,
+            formula_editor=formula_editor,
+            formula_editor_latex=formula_editor_latex,
+            allow_trig_functions=allow_trig_functions,
+            allow_complex=allow_complex,
+            allow_sets=True,
+            interpret_absolute_values=True,
+        )
+    except Exception as exc:
+        failure = _plsympy.errors.parse_failure_from_exception(
+            submission, exc, allow_complex=allow_complex
+        )
+        return SetParseFailure(failure.error)
+
+    try:
+        value = _plsympy.set_expression.evaluate_normalized(
+            normalized,
+            variables=tuple(variable_list),
+            custom_functions=tuple(custom_function_list),
+            allow_complex=allow_complex,
+            allow_trig_functions=allow_trig_functions,
+            simplify_expression=simplify_expression,
+            assumptions=assumptions or {},
+            syntax=syntax,
+        )
+        if not isinstance(value, sympy.Set):
+            return SetParseFailure("Your answer must be a set.")
+        if not _plsympy.set_expression.is_representable_set(value, syntax=syntax):
+            return SetParseFailure(
+                "Your answer produces a set that this input cannot represent."
+            )
+        result_json = sympy_to_json(value, allow_complex=allow_complex, allow_sets=True)
+        json_to_sympy(
+            result_json,
+            allow_complex=allow_complex,
+            allow_sets=True,
+            simplify_expression=simplify_expression,
+        )
+    except _plsympy.set_expression.SetSyntaxError as exc:
+        return SetParseFailure(
+            "Your answer has a syntax error near "
+            f"<code>{point_to_error(submission, exc.offset)}</code>."
+        )
+    except _plsympy.set_expression.SetExpressionError as exc:
+        return SetParseFailure(exc.message)
+    except BaseSympyError as exc:
+        failure = _plsympy.errors.parse_failure_from_exception(
+            submission, exc, allow_complex=allow_complex
+        )
+        return SetParseFailure(failure.error)
+    except (TypeError, ValueError):
+        return SetParseFailure("Your answer contains an invalid set expression.")
+    return SetParseSuccess(value, result_json)
 
 
 def try_parse_string_as_sympy(
@@ -836,6 +948,13 @@ def validate_names_for_conflicts(
         f'Element "{element_name}" specifies names that conflict with built-ins: '
         f"{', '.join(conflicts)}. These are automatically available and should not be listed."
     )
+
+
+def validate_set_names(
+    variables: Iterable[str], custom_functions: Iterable[str]
+) -> None:
+    """Reject variable and function names reserved by set notation."""
+    return _plsympy.set_expression.validate_names(variables, custom_functions)
 
 
 def greek_unicode_transform(input_str: str) -> str:
