@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   type ConversationState,
   type RequestChangesResult,
+  type ReviewSnapshot,
   type UsageDecision,
   type UsageReport,
   emptyUsage,
@@ -154,7 +155,7 @@ function fixture(saved = new Map<string, unknown>()) {
     checkpoint: vi.fn(async () => ({ id: 'checkpoint' })),
     destroy: vi.fn(),
     authorizeModel: vi.fn(async (_config: { executionId: string }) => {}),
-    captureReview: vi.fn(async () => ({
+    captureReview: vi.fn(async (): Promise<ReviewSnapshot> => ({
       type: 'github',
       repository: 'PrairieLearn/course',
       branch: 'master',
@@ -584,6 +585,30 @@ it('shows each review in history before asking PrairieLearn to auto-approve it',
     expect(asked.conversation.state.reviewAutoApproving).toBe(false);
     expect(asked.reply).toEqual(approved.reply);
   }
+});
+
+it('stores review paths outside the conversation record', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  stubFetch({
+    usage: async () => decision(),
+    review: async () => Response.json({ approved: false }),
+  });
+  const { conversation, sandbox, saved } = await runningConversation();
+  const snapshot = {
+    type: 'github' as const,
+    repository: 'PrairieLearn/course',
+    branch: 'master',
+    baseCommit: 'a'.repeat(40),
+    additions: [{ path: 'question.html', contents: Buffer.from('new').toString('base64') }],
+    deletions: [{ path: 'vendor/a.js' }, { path: 'vendor/b.js' }],
+  };
+  sandbox.captureReview.mockResolvedValueOnce(snapshot);
+  await submitReview();
+  const reviewId = conversation.state.reviewId!;
+  // The record is rewritten on every change, so it must not grow with the review.
+  expect(JSON.stringify(saved.get('conversation'))).not.toContain('vendor/');
+  expect(conversation.getReview(reviewId)).toEqual({ id: reviewId, snapshot });
 });
 
 it("after Stop, sends an automatic approval with the next message but delivers the instructor's decision", async () => {

@@ -184,6 +184,44 @@ async function deliverDenialByMessage(
   }
 }
 
+/** Writes a review's files. Deletions go first, so a file can replace a directory or the reverse. */
+export function createReviewEditor(
+  locals: ConstructorParameters<typeof MultiEditor>[0]['locals'],
+  snapshot: ReviewSnapshot,
+  description: string,
+) {
+  const { course } = locals;
+  const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
+  const deletedPaths = snapshot.deletions.map((file) => file.path);
+  // A directory a file replaces is removed whole: its tracked files are among the deletions, and
+  // ignored files would otherwise keep it from being removed.
+  const deletedDirectories = new Set<string>();
+  for (const file of deletedPaths) {
+    for (let dir = path.posix.dirname(file); dir !== '.'; dir = path.posix.dirname(dir)) {
+      deletedDirectories.add(dir);
+    }
+  }
+  const replacedDirectories = snapshot.additions
+    .map((file) => file.path)
+    .filter((file) => deletedDirectories.has(file));
+  return new MultiEditor({ locals, description }, [
+    ...[...deletedPaths, ...replacedDirectories].map(
+      (file) =>
+        new FileDeleteEditor({ locals, container, deletePath: path.join(course.path, file) }),
+    ),
+    new FileUploadEditor({
+      locals,
+      container,
+      files: Object.fromEntries(
+        snapshot.additions.map((file) => [
+          path.join(course.path, file.path),
+          Buffer.from(file.contents, 'base64'),
+        ]),
+      ),
+    }),
+  ]);
+}
+
 export async function postReviewDecision({
   course: courseContext,
   conversation,
@@ -237,24 +275,11 @@ export async function postReviewDecision({
   }
   const course = await selectCourseById(courseContext.id);
   verifyReviewBinding(course, review.snapshot);
-  const locals = { course, user, authz_data: authzData };
-  const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
-  const editor = new MultiEditor({ locals, description: jobDescriptions[review.snapshot.type] }, [
-    new FileUploadEditor({
-      locals,
-      container,
-      files: Object.fromEntries(
-        review.snapshot.additions.map((file) => [
-          path.join(course.path, file.path),
-          Buffer.from(file.contents, 'base64'),
-        ]),
-      ),
-    }),
-    ...review.snapshot.deletions.map(
-      (file) =>
-        new FileDeleteEditor({ locals, container, deletePath: path.join(course.path, file.path) }),
-    ),
-  ]);
+  const editor = createReviewEditor(
+    { course, user, authz_data: authzData },
+    review.snapshot,
+    jobDescriptions[review.snapshot.type],
+  );
   const serverJob = await editor.prepareServerJob();
   const row = await insertCourseAgentReview({
     ...key,

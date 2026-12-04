@@ -7,7 +7,7 @@ import { config } from '../../../lib/config.js';
 import type { Course } from '../../../lib/db-types.js';
 import type { ServerJob } from '../../../lib/server-jobs.js';
 
-import { readReviewBaseFiles } from './review-diff.js';
+import { isRegularFile, listReviewTree, readReviewBaseTree } from './review-diff.js';
 
 export const ReviewConflictSchema = z.object({ paths: z.array(z.string()) });
 
@@ -17,7 +17,7 @@ export async function checkReviewConflicts(
   snapshot: Extract<ReviewSnapshot, { type: 'github' }>,
   job: ServerJob,
 ) {
-  const originals = await readReviewBaseFiles(course, snapshot);
+  const originals = await readReviewBaseTree(course, snapshot);
   // The editor resets to the last fetched remote branch, which can predate the commit the
   // agent started from. Fetch first so newer remote commits aren't reported as conflicts.
   const baseInHead = await execa(
@@ -46,23 +46,27 @@ export async function checkReviewConflicts(
   }
   // Compare Git objects after the editor's reset, so working-tree filters and
   // line-ending conversion don't cause false conflicts against the reviewed blobs.
-  const { stdout: baseCommit } = await execa('git', ['rev-parse', 'HEAD'], { cwd: course.path });
-  const current = await readReviewBaseFiles(course, {
-    ...snapshot,
-    baseCommit,
-    additions: [...originals.keys()].map((path) => ({ path, contents: '' })),
-    deletions: [],
+  const { stdout: head } = await execa('git', ['rev-parse', 'HEAD'], { cwd: course.path });
+  const current = await listReviewTree(course, head);
+  const reviewed = [...snapshot.additions, ...snapshot.deletions].map((file) => file.path);
+  // A symlink can have the same blob ID as the file it replaced, and writing through it would
+  // leave the course directory.
+  const symlinks = reviewed.filter((path) => {
+    const entry = current.get(path);
+    return entry && !isRegularFile(entry);
   });
-  const paths = [...originals.keys()].filter((path) => {
-    const original = originals.get(path) ?? null;
-    const contents = current.get(path) ?? null;
-    return original === null || contents === null
-      ? original !== contents
-      : !original.equals(contents);
-  });
+  if (symlinks.length > 0) {
+    throw new Error(
+      `Course files became symlinks or submodules since this proposal, and reviews can't write to them: ${symlinks.slice(0, 100).join(', ')}. No proposed changes were saved.`,
+    );
+  }
+  const paths = reviewed.filter((path) => originals.get(path)?.sha !== current.get(path)?.sha);
   if (paths.length === 0) return;
-  job.data.courseAgentConflict = ReviewConflictSchema.parse({ paths });
+  // The agent's result schema allows at most 100 paths.
+  const shown = paths.slice(0, 100);
+  job.data.courseAgentConflict = ReviewConflictSchema.parse({ paths: shown });
+  const more = paths.length - shown.length;
   throw new Error(
-    `Course files changed since this proposal: ${paths.join(', ')}. No proposed changes were saved.`,
+    `Course files changed since this proposal: ${shown.join(', ')}${more > 0 ? `, and ${more} more` : ''}. No proposed changes were saved.`,
   );
 }

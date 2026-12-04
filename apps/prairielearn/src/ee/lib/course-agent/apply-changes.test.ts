@@ -71,7 +71,10 @@ vi.mock('./client.js', () => ({
   deliverCourseAgentReviewResult: vi.fn(),
   resumeCourseAgentConversation: vi.fn(),
 }));
-vi.mock('./review-diff.js', () => ({ createReviewDiff: vi.fn(async () => []) }));
+vi.mock(import('./review-diff.js'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  createReviewDiff: vi.fn(async () => []),
+}));
 
 const PUBLISHED = {
   decision: 'approved',

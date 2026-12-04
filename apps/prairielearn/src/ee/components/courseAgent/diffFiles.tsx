@@ -225,25 +225,31 @@ export function viewerStyle(themeType: 'light' | 'dark') {
   } as CSSProperties;
 }
 
-/** One file's changes, or a notice when there are no lines to show. */
+/** How diffs look in the chat and in the review dialog. */
+export function diffViewOptions(themeType: 'light' | 'dark') {
+  return {
+    theme: THEME,
+    themeType,
+    overflow: 'wrap',
+    lineDiffType: 'word',
+    // Mark changed lines with +/−, not just color.
+    diffIndicators: 'classic',
+    unsafeCSS: INDICATOR_CSS,
+  } as const;
+}
+
+/** One file's changes in the chat, or a notice when there are no lines to show. */
 export function FileChanges({
   file,
   diff,
   themeType,
-  split = false,
-  binaryNotice = "Binary file can't be previewed.",
-  showFileName = true,
 }: {
   file: DiffFile;
   /** The parsed patch, or `null` for a binary file. */
   diff: FileDiffMetadata | null;
   themeType: 'light' | 'dark';
-  /** Show the old and new file side by side. */
-  split?: boolean;
-  binaryNotice?: string;
-  showFileName?: boolean;
 }) {
-  if (!diff) return <FileNotice file={file} message={binaryNotice} />;
+  if (!diff) return <FileNotice file={file} message="Binary file can't be previewed." />;
   if (diff.hunks.length === 0) {
     return (
       <FileNotice
@@ -255,18 +261,7 @@ export function FileChanges({
   return (
     <FileDiff
       fileDiff={diff}
-      options={{
-        // One side of an added or deleted file is empty, so split adds nothing.
-        diffStyle: split && file.change === 'modified' ? 'split' : 'unified',
-        theme: THEME,
-        themeType,
-        overflow: 'wrap',
-        lineDiffType: 'word',
-        // Mark changed lines with +/−, not just color.
-        diffIndicators: 'classic',
-        unsafeCSS: INDICATOR_CSS,
-        disableFileHeader: !showFileName,
-      }}
+      options={{ diffStyle: 'unified', ...diffViewOptions(themeType), disableFileHeader: true }}
     />
   );
 }

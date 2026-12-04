@@ -198,8 +198,13 @@ interface Deadline {
  */
 interface ReviewRecord {
   id: string;
-  /** Contents are placeholders; per-file KV entries keep durable values small. */
+  /**
+   * File lists are empty; the paths and each addition's contents are in their own KV entries, which
+   * keeps the record small.
+   */
   snapshot: ReviewSnapshot;
+  /** How many of the stored paths, which come first, are additions. */
+  additionCount: number;
   result: RequestChangesResult | null;
   /**
    * Keeps the result from being delivered in a turn of its own; it goes to the agent with the
@@ -279,6 +284,8 @@ const FEEDBACK_PER_TURN = 3;
 const FEEDBACK_PER_CONVERSATION = 10;
 
 const reviewFileKey = (reviewId: string, index: number) => `review-file:${reviewId}:${index}`;
+// The record is rewritten on every change, and a review can have tens of thousands of paths.
+const reviewPathsKey = (reviewId: string) => `review-paths:${reviewId}`;
 
 /**
  * Owns a conversation's sandbox lifecycle: admit one turn, preserve edits, and recover failures.
@@ -1496,14 +1503,16 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     snapshot.additions.forEach((file, index) =>
       this.ctx.storage.kv.put(reviewFileKey(id, index), file.contents),
     );
+    this.ctx.storage.kv.put(
+      reviewPathsKey(id),
+      [...snapshot.additions, ...snapshot.deletions].map((file) => file.path),
+    );
     this.setRecord({
       ...this.record,
       review: {
         id,
-        snapshot: {
-          ...snapshot,
-          additions: snapshot.additions.map(({ path }) => ({ path, contents: '' })),
-        },
+        snapshot: { ...snapshot, additions: [], deletions: [] },
+        additionCount: snapshot.additions.length,
         result: null,
         waitsForResume: false,
       },
@@ -1520,10 +1529,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   private reviewFiles(review: ReviewRecord) {
-    return review.snapshot.additions.map((file, index) => ({
-      path: file.path,
-      contents: this.ctx.storage.kv.get<string>(reviewFileKey(review.id, index))!,
-    }));
+    const paths = this.ctx.storage.kv.get<string[]>(reviewPathsKey(review.id))!;
+    return {
+      additions: paths.slice(0, review.additionCount).map((path, index) => ({
+        path,
+        contents: this.ctx.storage.kv.get<string>(reviewFileKey(review.id, index))!,
+      })),
+      deletions: paths.slice(review.additionCount).map((path) => ({ path })),
+    };
   }
 
   /** PrairieLearn answered, or the request failed; a review it did not approve waits as usual. */
@@ -1537,18 +1550,20 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private settleReview(reviewId: string) {
     const review = this.record.review;
     if (review?.id !== reviewId) return;
-    review.snapshot.additions.forEach((_, index) =>
-      this.ctx.storage.kv.delete(reviewFileKey(review.id, index)),
-    );
+    for (let index = 0; index < review.additionCount; index++) {
+      this.ctx.storage.kv.delete(reviewFileKey(review.id, index));
+    }
+    this.ctx.storage.kv.delete(reviewPathsKey(review.id));
     this.setRecord({ ...this.record, review: null });
   }
 
   /** Before the agent continues, make saved local files the next review's baseline. */
   private async advanceLocalBaseline(review: ReviewRecord) {
     if (review.result?.publication.status !== 'saved_locally') return;
+    const { additions, deletions } = this.reviewFiles(review);
     await this.sandbox.advanceLocalBaseline([
-      ...this.reviewFiles(review),
-      ...review.snapshot.deletions.map((file) => ({ path: file.path, contents: null })),
+      ...additions,
+      ...deletions.map((file) => ({ path: file.path, contents: null })),
     ]);
   }
 
@@ -1556,7 +1571,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   getReview(reviewId: string): Review | null {
     const review = this.record.review;
     if (review?.id !== reviewId) return null;
-    return { id: review.id, snapshot: { ...review.snapshot, additions: this.reviewFiles(review) } };
+    return { id: review.id, snapshot: { ...review.snapshot, ...this.reviewFiles(review) } };
   }
 
   /**

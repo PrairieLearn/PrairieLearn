@@ -342,9 +342,11 @@ export abstract class Editor {
           }
 
           job.info('Commit changes');
-          await job.exec('git', ['add', ...writeResult.pathsToAdd], {
+          // Arguments can't hold the paths of a large edit, such as deleting thousands of files.
+          await job.exec('git', ['add', '--pathspec-from-file=-', '--pathspec-file-nul'], {
             cwd: this.course.path,
             env: gitEnv,
+            input: writeResult.pathsToAdd.map((path) => `${path}\0`).join(''),
           });
           await job.exec(
             'git',
@@ -2729,9 +2731,11 @@ export class MultiEditor extends Editor {
 
     if (!didChange) return null;
 
+    // A large edit, such as deleting thousands of files, would otherwise make a message of megabytes.
+    const more = commitMessages.length - 10;
     return {
       pathsToAdd: Array.from(pathsToAdd),
-      commitMessage: commitMessages.join('; '),
+      commitMessage: `${commitMessages.slice(0, 10).join('; ')}${more > 0 ? `; and ${more} more changes` : ''}`,
     };
   }
 }
