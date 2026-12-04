@@ -561,11 +561,12 @@ async function paginateAssessment(): Promise<{ totalPages: number }> {
   for (const heading of zoneHeadings) {
     heading.setAttribute('aria-level', String(headingLevel));
   }
-  const questionHeadingLevel = String(headingLevel + (zoneHeadings.length > 0 ? 1 : 0));
   for (const heading of output.querySelectorAll(
     '.printing-question .question-block > .card-header h1',
   )) {
-    heading.setAttribute('aria-level', questionHeadingLevel);
+    const hasZoneTitle =
+      heading.closest<HTMLElement>('.printing-question')!.dataset.printZoneHasTitle === 'true';
+    heading.setAttribute('aria-level', String(headingLevel + (hasZoneTitle ? 1 : 0)));
   }
   source.remove();
   document.documentElement.dataset.printStatus = 'ready';

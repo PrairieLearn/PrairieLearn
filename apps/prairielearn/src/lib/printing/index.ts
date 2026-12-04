@@ -402,6 +402,7 @@ async function renderPrintFormQuestionsUnbounded(
             data-question-number="${printableQuestion.print_form_question.question_number}"
             aria-label="Question ${printableQuestion.print_form_question.question_number}"
             data-print-zone-title="${zoneTitle ?? ''}"
+            data-print-zone-has-title="${showZoneTitles && !!printableQuestion.zone?.title}"
             data-print-break-before="${breakBefore}"
           >
             ${zoneTitle ? html`<h2 class="printing-zone-title">${zoneTitle}</h2>` : ''}
