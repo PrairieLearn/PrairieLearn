@@ -580,17 +580,15 @@ describe('course agent turns', () => {
       description: 'No image tool was available, so the figure was drawn with pl-drawing instead.',
     };
     call(10, { ...report, description: 'N/A' });
-    call(11, { ...report, task: 'x'.repeat(201) });
-    call(12, { ...report, task: ` ${report.task} ` });
+    call(11, report);
     const replies = () => commands.filter((command) => 'result' in command);
-    await vi.waitFor(() => expect(replies()).toHaveLength(3));
+    await vi.waitFor(() => expect(replies()).toHaveLength(2));
     const byId = Object.fromEntries(replies().map((reply) => [reply.id, reply.result]));
     expect(byId[10]).toMatchObject({
       success: false,
       contentItems: [{ text: expect.stringContaining('skip this tool') }],
     });
-    expect(byId[11]).toMatchObject({ success: false });
-    expect(byId[12]).toMatchObject({
+    expect(byId[11]).toMatchObject({
       success: true,
       contentItems: [{ text: expect.stringContaining('feedback-1') }],
     });

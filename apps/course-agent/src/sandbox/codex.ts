@@ -98,7 +98,10 @@ const CourseDataArguments = CourseDataQuerySchema.extend({
 });
 export type CourseDataRequest = z.infer<typeof CourseDataArguments>;
 
-/** Filler that agents send instead of a real report, compared by letters and digits alone. */
+/**
+ * Filler that agents send instead of a real report, from Sentry's `submit_feedback_to_sentry_team`
+ * tool: https://github.com/getsentry/toolkit/blob/main/packages/mcp-core/src/tools/catalog/submit-feedback-to-sentry-team.ts
+ */
 const PLACEHOLDERS = new Set([
   '',
   'na',
@@ -111,6 +114,12 @@ const PLACEHOLDERS = new Set([
   'todo',
   'undefined',
 ]);
+
+/** Compares letters and digits alone, so "N/A", "n.a." and "NA" are all "na". */
+function isPlaceholder(text: string) {
+  return PLACEHOLDERS.has(text.toLowerCase().replaceAll(/[^\p{L}\p{N}]/gu, ''));
+}
+
 const ReportFeedbackArguments = z.strictObject({
   task: z
     .string()
@@ -133,19 +142,11 @@ const ReportFeedbackArguments = z.strictObject({
     .trim()
     .max(4000)
     .refine(
-      (text) => !PLACEHOLDERS.has(text.toLowerCase().replaceAll(/[^\p{L}\p{N}]/gu, '')),
+      (text) => !isPlaceholder(text),
       'Describe what you tried and what went wrong, or skip this tool if there is nothing to report.',
     )
     .describe(
       'What you tried, including commands or tool calls and any error, and what went wrong.',
-    ),
-  subject: z
-    .string()
-    .trim()
-    .max(100)
-    .optional()
-    .describe(
-      'The tool, PrairieLearn feature, element, or documentation page the feedback is about, if any.',
     ),
 });
 export type AgentFeedback = z.infer<typeof ReportFeedbackArguments>;
@@ -233,8 +234,8 @@ export class CodexAppServerClient {
     private courseData: CourseDataTools,
     /** Resolves a navigation target to the part the chat shows, failing with a message for the agent. */
     private resolveNavigation: (target: NavigationTarget) => Promise<NavigationPart>,
-    /** Passes the agent's feedback on to the PrairieLearn developers, returning its ID. */
-    private sendFeedback: (feedback: AgentFeedback) => string,
+    /** Sends the agent's feedback to the PrairieLearn developers, returning its ID, or null if capped. */
+    private sendFeedback: (feedback: AgentFeedback) => string | null,
   ) {}
 
   beginTurn(messageId: string, onReview?: (call: DynamicToolCallParams) => Promise<ToolReply>) {
@@ -414,9 +415,15 @@ export class CodexAppServerClient {
         const feedback = ReportFeedbackArguments.safeParse(call.data.arguments);
         if (!feedback.success) return invalidArguments(feedback.error);
         const feedbackId = this.sendFeedback(feedback.data);
+        if (!feedbackId) {
+          return {
+            success: false,
+            text: 'Not sent: you have already reported as much as allowed. Do not call report_feedback again.',
+          };
+        }
         return {
           success: true,
-          text: `Feedback ${feedbackId} sent to the PrairieLearn developers, who do not reply to it.`,
+          text: `Reported to the PrairieLearn developers as feedback ${feedbackId}. They do not reply.`,
         };
       }
       default:
@@ -819,15 +826,11 @@ const offerReloadTool = {
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
 } satisfies DynamicToolSpec;
 
-/**
- * When to give feedback is part of the tool, which also reaches threads started before this tool
- * existed; the instructions repeat the unprompted case only for new threads.
- */
 const reportFeedbackTool = {
   type: 'function',
   name: 'report_feedback',
   description:
-    "Report a problem with PrairieLearn or with your own tools to the PrairieLearn developers, not course staff. Call it yourself, without being asked, as soon as one of these gets in your way: a tool call that fails or returns something wrong or unexpected; something staff need that PrairieLearn or your tools cannot do; or documentation that is missing, wrong, or misleading. Report it even when you then work around it or ask staff how to proceed. Also call it when staff ask you to pass their feedback on. Report each problem once per conversation. Do not report your own mistakes, such as a mistyped command, problems in the course's own files, or work that went fine, and never call it to log progress or to try it out. The developers do not reply and staff do not see it as a message, so still tell staff what you could not do. The conversation is attached for the developers. Never include student information, names of people, assessment answers, or secrets in what you write.",
+    "Report a problem with PrairieLearn or your own tools to the PrairieLearn developers (not course staff): something you or staff needed that was missing, a tool that failed or returned something wrong, confusing or misleading documentation, or an idea. Call it yourself when one gets in your way, even if you then work around it, and when staff ask you to pass feedback on. Report each problem once. Skip it for your own mistakes, problems in the course's own files, or work that went fine; never use it to log progress or to test it. Never include student information, names of people, or secrets. The developers do not reply, so still tell staff what you could not do.",
   inputSchema: toolInputSchema(ReportFeedbackArguments),
 } satisfies DynamicToolSpec;
 
