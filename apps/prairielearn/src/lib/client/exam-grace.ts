@@ -1,5 +1,5 @@
 export const EXAM_GRACE_CLIENT_DURATION_MS = 30_000;
-export const EXAM_GRACE_SERVER_DURATION_MS = 60_000;
+export const EXAM_GRACE_SERVER_DURATION_MS = EXAM_GRACE_CLIENT_DURATION_MS + 5_000;
 export const EXAM_GRACE_ADMISSION_DURATION_MS = 60_000;
 
 export type ExamGraceSource = 'assessment' | 'prairietest';
@@ -17,6 +17,7 @@ export interface ExamGraceClientConfig {
   context: ExamGraceClientContext;
   csrfToken: string;
   serverNow: string;
+  questionLabel?: string;
 }
 
 export function getExamGraceStorageKey(assessmentInstanceId: string): string {

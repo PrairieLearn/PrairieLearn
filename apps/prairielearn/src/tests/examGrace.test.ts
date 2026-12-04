@@ -372,7 +372,10 @@ describe('Exam grace server', { concurrent: false }, () => {
       };
       const saved = await client(fixture, at(2_000)).save.mutate(input);
       expect(await client(fixture, at(31_000)).save.mutate(input)).toEqual(saved);
-      expect(await client(fixture, at(60_001)).finish.mutate({ token })).toEqual({
+      expect(await client(fixture, at(34_000)).finish.mutate({ token })).toEqual({
+        status: 'waiting',
+      });
+      expect(await client(fixture, at(35_001)).finish.mutate({ token })).toEqual({
         status: 'finished',
       });
       expect(await client(fixture, at(60_100)).save.mutate(input)).toEqual(saved);
@@ -411,19 +414,24 @@ describe('Exam grace server', { concurrent: false }, () => {
       expect(await client(fixture, at(30_000)).finish.mutate({ token: completion.token })).toEqual({
         status: 'waiting',
       });
-      await client(fixture, at(50_000)).beginSave.mutate({ token, variantId: fixture.variantId });
+      const pending = await client(fixture, at(34_000)).beginSave.mutate({
+        token,
+        variantId: fixture.variantId,
+      });
       await expect(
-        client(fixture, at(61_000)).beginSave.mutate({ token, variantId: fixture.variantId }),
+        client(fixture, at(35_000)).beginSave.mutate({ token, variantId: fixture.variantId }),
       ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
-      expect(await client(fixture, at(60_001)).finish.mutate({ token })).toEqual({
+      expect(await client(fixture, at(35_001)).finish.mutate({ token })).toEqual({
         status: 'waiting',
       });
-      const timerFinished = await finishViaForm(fixture, at(60_001), 'timeLimitFinish');
+      const timerFinished = await finishViaForm(fixture, at(35_001), 'timeLimitFinish');
       expect(timerFinished.status).toBe(302);
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(true);
-      expect(await client(fixture, at(121_000)).finish.mutate({ token: completion.token })).toEqual(
-        { status: 'finished' },
-      );
+      expect(
+        await client(fixture, new Date(Date.parse(pending.expiresAt) + 1)).finish.mutate({
+          token: completion.token,
+        }),
+      ).toEqual({ status: 'finished' });
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
     });
   });
@@ -568,16 +576,16 @@ describe('Exam grace server', { concurrent: false }, () => {
           fixture,
           'beginSave',
           { token, variantId: fixture.variantId },
-          at(62_000),
+          at(36_000),
         );
-        vi.setSystemTime(at(62_000));
+        vi.setSystemTime(at(36_000));
         begin.release();
         expect((await begin.result).status).toBe(403);
       } finally {
         vi.useRealTimers();
       }
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(true);
-      expect(await client(fixture, at(62_000)).finish.mutate({ token })).toEqual({
+      expect(await client(fixture, at(36_000)).finish.mutate({ token })).toEqual({
         status: 'finished',
       });
     });
@@ -586,7 +594,7 @@ describe('Exam grace server', { concurrent: false }, () => {
   test('keeps a delayed admitted upload ahead of finalization after the server cutoff', async () => {
     await withExam(async (fixture) => {
       const { token } = await client(fixture, start).context.query();
-      const { id: saveId } = await client(fixture, at(50_000)).beginSave.mutate({
+      const { id: saveId } = await client(fixture, at(34_000)).beginSave.mutate({
         token,
         variantId: fixture.variantId,
       });
@@ -594,10 +602,10 @@ describe('Exam grace server', { concurrent: false }, () => {
         fixture,
         'save',
         { token, saveId, formData: { __variant_id: fixture.variantId, c: '17' } },
-        at(61_000),
+        at(36_000),
       );
       try {
-        expect(await client(fixture, at(61_100)).finish.mutate({ token })).toEqual({
+        expect(await client(fixture, at(36_100)).finish.mutate({ token })).toEqual({
           status: 'waiting',
         });
       } finally {
@@ -605,7 +613,7 @@ describe('Exam grace server', { concurrent: false }, () => {
       }
       expect((await upload.result).status).toBe(200);
       expect((await latestSubmission(fixture)).raw_submitted_answer).toEqual({ c: '17' });
-      expect(await client(fixture, at(61_200)).finish.mutate({ token })).toEqual({
+      expect(await client(fixture, at(36_200)).finish.mutate({ token })).toEqual({
         status: 'finished',
       });
     });
