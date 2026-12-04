@@ -299,7 +299,7 @@ export async function saveSubmission(
     ...data,
     gradable: !!data.gradable && !hasFatalIssue,
     broken: hasFatalIssue,
-    clearUnsavedSubmissions,
+    clearUnsavedSubmissions: clearUnsavedSubmissions && !hasFatalIssue,
     question,
   });
 }

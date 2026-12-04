@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { type IncomingMessage, request } from 'node:http';
 
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { execute, loadSqlEquiv, queryOptionalRow } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
@@ -19,6 +19,7 @@ import {
   deleteUnsavedSubmissions,
   selectUnsavedSubmissionGeneration,
 } from '../models/unsaved-submission.js';
+import * as questionServers from '../question-servers/index.js';
 import { createInstanceQuestionTrpcClient } from '../trpc/instanceQuestion/client.js';
 
 import * as helperClient from './helperClient.js';
@@ -286,6 +287,32 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
       });
     },
   );
+
+  test('preserves the draft and generation when saving reports a fatal parse issue', async () => {
+    await withConfig({ features: { 'unsaved-submissions-collection': true } }, async () => {
+      await capture(randomUUID());
+      const draft = await selectDraft();
+      const generation = await selectGeneration();
+      const questionModule = questionServers.getModule('Freeform');
+      const parse = questionModule.parse;
+      const parseSpy = vi.spyOn(questionModule, 'parse').mockImplementationOnce(async (...args) => {
+        const result = await parse(...args);
+        return {
+          ...result,
+          courseIssues: [Object.assign(new Error('Fatal parse issue'), { fatal: true })],
+        };
+      });
+      try {
+        const response = await helperClient.saveOrGrade(instanceQuestionUrl, { c: '5' }, 'save');
+        expect(response.status).toBe(200);
+        expect(await response.text()).toContain('Error parsing submission');
+        expect(await selectDraft()).toEqual(draft);
+        expect(await selectGeneration()).toBe(generation);
+      } finally {
+        parseSpy.mockRestore();
+      }
+    });
+  });
 
   test('clears drafts on real saves and retains work after closure', async () => {
     await withConfig({ features: { 'unsaved-submissions-collection': true } }, async () => {
