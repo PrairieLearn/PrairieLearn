@@ -26,7 +26,6 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     ...config.context,
     csrfToken: config.csrfToken,
   });
-  let expired = false;
   const serverClockOrigin = performance.now() - Date.parse(config.serverNow);
 
   const rememberContext = () => {
@@ -46,22 +45,31 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     window.location.assign(getExamGraceOverviewUrl(config.context));
   };
 
-  const refreshContext = async () => {
-    if (expired) return;
+  const fetchContext = async () => {
     try {
-      const context = await client.examGrace.context.query();
-      // oxlint-disable-next-line typescript/no-unnecessary-condition -- Expiry can occur while the request is in flight.
-      if (expired || !context.canSave) return;
-      Object.assign(config.context, context);
-      rememberContext();
+      // Leave time to use the existing grant if the request stalls at expiry.
+      const context = await client.examGrace.context.query(undefined, {
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (context.canSave) {
+        Object.assign(config.context, context);
+        rememberContext();
+      }
+      return context;
     } catch {
       // Expiry can revoke ordinary access while an already-issued grant remains usable.
+      return null;
     }
   };
+  let pendingRefresh: ReturnType<typeof fetchContext> | undefined;
+  const refreshContext = () => {
+    pendingRefresh ??= fetchContext().finally(() => {
+      pendingRefresh = undefined;
+    });
+    return pendingRefresh;
+  };
 
-  const expire = (options: ExamGraceExpiryOptions = {}) => {
-    if (expired) return;
-    expired = true;
+  const expire = async (options: ExamGraceExpiryOptions = {}) => {
     const form =
       options.form ?? document.querySelector<HTMLFormElement>('form.question-form') ?? undefined;
     // Capture before making the question inert; element handlers contribute to this snapshot.
@@ -70,7 +78,22 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     const dirty = !!form && !!snapshot && isQuestionFormDirty(form, snapshot);
     const question = form?.closest<HTMLElement>('.question-container');
     if (question) question.inert = true;
-    if (!dirty && !options.forceSave) {
+    // A refresh started before expiry may still deliver a save grant for an extended deadline.
+    await pendingRefresh;
+    const context = await refreshContext();
+    const deadline = serverClockOrigin + Date.parse(context?.deadline ?? config.context.deadline);
+    const remainingMS = deadline - performance.now();
+    if (context?.canSave && remainingMS > 0) {
+      if (question) question.inert = false;
+      return remainingMS;
+    }
+    const grantMatchesDeadline =
+      context?.deadline === config.context.deadline && context.source === config.context.source;
+    let clientEnd = deadline + EXAM_GRACE_CLIENT_DURATION_MS;
+    if (
+      (!dirty && !options.forceSave) ||
+      (grantMatchesDeadline && clientEnd <= performance.now())
+    ) {
       redirect();
       return;
     }
@@ -85,12 +108,6 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
       options.variantId ??
       question?.dataset.variantId ??
       (typeof formData.__variant_id === 'string' ? formData.__variant_id : undefined);
-    let clientEnd =
-      serverClockOrigin + Date.parse(config.context.deadline) + EXAM_GRACE_CLIENT_DURATION_MS;
-    if (clientEnd <= performance.now()) {
-      redirect();
-      return;
-    }
     const modalElement = parseHTMLElement<HTMLDivElement>(
       document,
       Modal({
@@ -143,10 +160,12 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
       countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
       if (remaining === 0 && !saving) {
         window.clearInterval(timer);
-        if (failed) {
+        if (failed || !grantMatchesDeadline) {
           saveButton.disabled = true;
-          errorMessage.textContent =
-            "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor.";
+          errorMessage.hidden = false;
+          errorMessage.textContent = failed
+            ? "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor."
+            : "We couldn't confirm the saving period. Your answers are still on this tab. Please contact your instructor or proctor.";
         } else {
           redirect();
         }
