@@ -1,4 +1,8 @@
-/** Captures submission fields, including values supplied by elements' `formdata` handlers. */
+/**
+ * Captures submission fields, including values supplied by elements' `formdata` handlers.
+ * Exported for durable exam submissions (#16409), which will capture answers with it.
+ * @knipignore
+ */
 export function getQuestionFormData(form: HTMLFormElement): FormData {
   return new FormData(form);
 }
@@ -14,12 +18,17 @@ function skippedFieldsFromForm(form: HTMLFormElement): Set<string> {
   ]);
 }
 
-function serializeQuestionFormData(form: HTMLFormElement): string {
+/** The answer fields compared to detect unsaved changes, in a consistent order. */
+export function getComparableQuestionFormData(form: HTMLFormElement): URLSearchParams {
   const formData = new URLSearchParams();
   getQuestionFormData(form).forEach((value, key) => formData.append(key, value.toString()));
   skippedFieldsFromForm(form).forEach((field) => formData.delete(field));
   formData.sort(); // Ensure consistent ordering for comparison
-  return formData.toString();
+  return formData;
+}
+
+function serializeQuestionFormData(form: HTMLFormElement): string {
+  return getComparableQuestionFormData(form).toString();
 }
 
 export function isQuestionFormDirty(form: HTMLFormElement): boolean {
@@ -61,11 +70,21 @@ function updateQuestionFormData(form: HTMLFormElement, input: HTMLInputElement) 
   form.dataset.originalFormData = updatedFormData.toString();
 }
 
-export function initializeQuestionFormState(form: HTMLFormElement): () => void {
+/** `onSave` runs after each update of the saved state, which answers are compared against. */
+export function initializeQuestionFormState(
+  form: HTMLFormElement,
+  onSave?: () => void,
+): () => void {
   // Capture after elements have run their synchronous initialization code.
-  const initialTimeoutId = setTimeout(() => saveQuestionFormData(form), 0);
+  const initialTimeoutId = setTimeout(() => {
+    saveQuestionFormData(form);
+    onSave?.();
+  }, 0);
 
-  const handleSubmit = () => saveQuestionFormData(form);
+  const handleSubmit = () => {
+    saveQuestionFormData(form);
+    onSave?.();
+  };
   form.addEventListener('submit', handleSubmit);
 
   // Deferred elements signal initialization by setting the value attribute.
@@ -76,6 +95,7 @@ export function initializeQuestionFormState(form: HTMLFormElement): () => void {
     const observer = new MutationObserver(() => {
       updateQuestionFormData(form, input);
       observer.disconnect();
+      onSave?.();
     });
     observer.observe(input, { attributes: true, attributeFilter: ['value'] });
     observers.push(observer);

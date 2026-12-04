@@ -37,14 +37,16 @@ const submissionInfo: SubmissionInfo = {
 };
 
 function createServices(
-  dialogData: QuestionDialogData,
+  dialogData: QuestionDialogData = { copyQuestion: null, submissions: [] },
   submissionRenderUrls = new Map([['2', '/pl/question/1/variant/3/submission/2']]),
 ) {
   return createQuestionServicesHost({
     document,
     variantId: '3',
     variantToken: 'token',
+    csrfToken: 'csrf-token',
     submissionRenderUrls,
+    navigationUrls: {},
     dialogData,
     isCurrent: () => true,
   });
@@ -195,7 +197,9 @@ it('shares one grading socket and its latest status until the last subscriber le
     dialogData: { copyQuestion: null, submissions: [] },
     variantId: '1',
     variantToken: 'token',
+    csrfToken: 'csrf-token',
     submissionRenderUrls: new Map(),
+    navigationUrls: {},
     isCurrent: () => true,
   });
   try {
@@ -320,7 +324,9 @@ it('invalidates host renders before cancellation returns across the port', async
     document,
     variantId: '3',
     variantToken: 'token',
+    csrfToken: 'csrf-token',
     submissionRenderUrls: new Map([['2', '/submission/2']]),
+    navigationUrls: {},
     dialogData: { copyQuestion: null, submissions: [] },
     isCurrent: () => true,
   });
@@ -373,4 +379,33 @@ it('invalidates host renders before cancellation returns across the port', async
     view.dispose();
     client.dispose();
   }
+});
+
+it('warns about unsaved answers until a submission is accepted', async () => {
+  const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {});
+  const { services, dispose } = createServices();
+  const leave = () => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  services.reportAnswerState({ dirty: true });
+  await expect(
+    services.submitAnswer({ action: 'grade', entries: [['__csrf_token', 'question-token']] }),
+  ).rejects.toThrow('reserved fields');
+  // The question reports its answers as clean after submitting them.
+  services.reportAnswerState({ dirty: false });
+  expect(leave()).toBe(true);
+
+  await services.submitAnswer({ action: 'grade', entries: [['answer', '1']] });
+  expect(leave()).toBe(false);
+
+  // If the user stops the submission's navigation, later edits warn again. Like the
+  // native form, every submission posts.
+  services.reportAnswerState({ dirty: true });
+  expect(leave()).toBe(true);
+  await services.submitAnswer({ action: 'save', entries: [['answer', '2']] });
+  expect(leave()).toBe(false);
+  expect(submit).toHaveBeenCalledTimes(2);
+  dispose();
 });
