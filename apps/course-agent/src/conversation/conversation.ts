@@ -814,11 +814,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /**
-   * Under Always approve, asks PrairieLearn to approve a new review for the conversation's owner,
-   * and returns whether it did. PrairieLearn refuses if the owner can no longer use the course
-   * agent; a review it doesn't approve waits for the instructor.
+   * Under Always approve, has PrairieLearn approve a new review as the conversation's owner, and
+   * returns whether it did. The decision is this object's; PrairieLearn declines only if the owner
+   * can no longer use the course agent, and a review it declines waits for the instructor.
    */
-  private async requestAutoApproval(reviewId: string) {
+  private async autoApproveReview(reviewId: string) {
     try {
       const response = await this.postPlWebserver(
         `conversations/${this.name}/reviews/${reviewId}/auto-approve`,
@@ -1570,7 +1570,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // emitted with no await since the checks above, so the stream is still open to record it.
     this.native.emit({ type: 'data-review', id, data: { reviewId: id } satisfies ReviewPart });
     if (autoApprove) {
-      await this.requestAutoApproval(id);
+      await this.autoApproveReview(id);
       this.finishAutoApproving(id);
     }
     return {
