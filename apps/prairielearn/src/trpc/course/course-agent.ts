@@ -19,6 +19,10 @@ import {
 import { buildPageCatalog } from '../../ee/lib/course-agent/pages.js';
 import { formatCourseAgentConversationTitle } from '../../ee/lib/course-agent/title.js';
 import {
+  CourseAgentUsageLimitSchema,
+  selectCourseAgentUsageLimits,
+} from '../../ee/lib/course-agent/usage.js';
+import {
   insertCourseAgentConversation,
   selectCourseAgentConversationsForUser,
   selectOptionalCourseAgentConversation,
@@ -115,6 +119,10 @@ export const courseAgentRouter = t.router({
       if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
       return selectCourseAgentConversationUsage(conversation.id);
     }),
+
+  limits: courseAgentProcedure
+    .output(z.array(CourseAgentUsageLimitSchema))
+    .query(async ({ ctx }) => selectCourseAgentUsageLimits(ctx.locals.authn_user.id)),
 
   resume: courseAgentProcedure
     .input(z.object({ conversationId: IdSchema }))
@@ -244,6 +252,7 @@ export const courseAgentRouter = t.router({
 export interface CourseAgentError {
   List: never;
   Usage: never;
+  Limits: never;
   Create: never;
   Resume: never;
   GetReview: never;

@@ -11,7 +11,8 @@ INSERT INTO
     output_tokens,
     output_tokens_reasoning,
     web_search_calls,
-    cost
+    cost,
+    created_at
   )
 VALUES
   (
@@ -25,18 +26,12 @@ VALUES
     $output_tokens,
     $output_tokens_reasoning,
     $web_search_calls,
-    $cost
+    $cost,
+    $created_at
   )
-ON CONFLICT (course_agent_conversation_id, report_id) DO NOTHING;
-
--- BLOCK select_user_cost_since
-SELECT
-  coalesce(sum(cost), 0)
-FROM
-  course_agent_usage_reports
-WHERE
-  user_id = $user_id
-  AND created_at >= $since;
+ON CONFLICT (course_agent_conversation_id, report_id) DO NOTHING
+RETURNING
+  id;
 
 -- BLOCK select_conversation_usage
 SELECT

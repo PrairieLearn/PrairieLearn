@@ -9,7 +9,7 @@ import fs from 'fs-extra';
 import { io } from 'socket.io-client';
 import * as tar from 'tar';
 import { dir as temporaryDirectory } from 'tmp-promise';
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, assert, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 
 import {
   PageCatalogSchema,
@@ -22,6 +22,7 @@ import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { withResolvers } from '@prairielearn/utils';
 
 import { buildPageCatalog } from '../ee/lib/course-agent/pages.js';
+import { selectCourseAgentUsageLimits } from '../ee/lib/course-agent/usage.js';
 import {
   insertCourseAgentConversation,
   selectOptionalCourseAgentConversation,
@@ -221,32 +222,70 @@ describe('Course agent access and conversation privacy', () => {
     expect(usage.cost).toBeCloseTo(0.03151, 8);
   });
 
-  test('limits hourly spending per user across conversations', async () => {
-    const a = (await createConversation(owner)).agent_conversation_id;
-    const b = (await createConversation(owner)).agent_conversation_id;
-    // gpt-6-luna output costs $0.50 per million tokens, so 80M tokens is $40.
-    expect(await decision(await report(a, usageReport(80_000_000)))).toEqual({
-      status: 'allowed',
-    });
-    expect(await decision(await report(b, usageReport(18_000_000)))).toEqual({
-      status: 'allowed',
-    });
-    const hourStart = Math.floor(Date.now() / 3_600_000) * 3_600_000;
-    expect(await decision(await report(a, usageReport(2_000_000)))).toEqual({
-      status: 'limited',
-      retryAt: new Date(hourStart + 3_600_000).toISOString(),
-    });
-    expect(await decision(await report(b, usageReport()))).toMatchObject({ status: 'limited' });
-    const other = await createConversation(otherOwner);
-    expect(await decision(await report(other.agent_conversation_id, usageReport()))).toEqual({
-      status: 'allowed',
-    });
-    const now = vi.spyOn(Date, 'now').mockReturnValue(hourStart + 3_600_000);
-    try {
-      expect(await decision(await report(a, usageReport()))).toEqual({ status: 'allowed' });
-    } finally {
-      now.mockRestore();
-    }
+  test('limits spending per user in five-hour and weekly windows', async () => {
+    await withConfig(
+      { courseAgentSessionLimitDollars: 50, courseAgentWeeklyLimitDollars: 100 },
+      async () => {
+        await execute(sql.delete_usage, { user_id: owner.id });
+        const a = (await createConversation(owner)).agent_conversation_id;
+        const b = (await createConversation(owner)).agent_conversation_id;
+        // gpt-6-luna output costs $0.50 per million tokens, so 80M tokens is $40.
+        expect(await decision(await report(a, usageReport(80_000_000)))).toEqual({
+          status: 'allowed',
+        });
+        expect(await decision(await report(b, usageReport(18_000_000)))).toEqual({
+          status: 'allowed',
+        });
+        const [session] = await selectCourseAgentUsageLimits(owner.id);
+        assert(session.resetsAt);
+        expect(await decision(await report(a, usageReport(2_000_000)))).toEqual({
+          status: 'limited',
+          retryAt: session.resetsAt.toISOString(),
+        });
+        expect(await decision(await report(b, usageReport()))).toMatchObject({
+          status: 'limited',
+        });
+        const other = await createConversation(otherOwner);
+        expect(await decision(await report(other.agent_conversation_id, usageReport()))).toEqual({
+          status: 'allowed',
+        });
+
+        // Five hours later the session resets in full, but its usage still counts this week.
+        await execute(sql.move_usage_back, { user_id: owner.id, hours: 5 });
+        expect(await decision(await report(a, usageReport()))).toEqual({ status: 'allowed' });
+        const [restarted, week] = await selectCourseAgentUsageLimits(owner.id);
+        expect(restarted).toEqual({ window: 'session', used: 0, resetsAt: expect.any(Date) });
+        assert(week.resetsAt);
+        expect(week.used).toBeCloseTo(0.5, 6);
+        // Reaching both limits waits for the later reset, the end of the week.
+        const last = usageReport(100_000_000);
+        expect(await decision(await report(a, last))).toEqual({
+          status: 'limited',
+          retryAt: week.resetsAt.toISOString(),
+        });
+        // The session counts only the $50 since it restarted; the week counts all $100.
+        const [reached, reachedWeek] = await selectCourseAgentUsageLimits(owner.id);
+        expect(reached.used).toBeCloseTo(1, 6);
+        expect(reachedWeek.used).toBeCloseTo(1, 6);
+
+        // A week later both windows have ended, so the next request starts both in full. A retry
+        // of a report already recorded is not a request, so it starts neither.
+        await execute(sql.move_usage_back, { user_id: owner.id, hours: 7 * 24 });
+        const ended = [
+          { window: 'session', used: 0, resetsAt: null },
+          { window: 'week', used: 0, resetsAt: null },
+        ];
+        expect(await selectCourseAgentUsageLimits(owner.id)).toEqual(ended);
+        expect(await decision(await report(a, last))).toEqual({ status: 'allowed' });
+        expect(await selectCourseAgentUsageLimits(owner.id)).toEqual(ended);
+        expect(await decision(await report(a, usageReport()))).toEqual({ status: 'allowed' });
+        const [newSession, newWeek] = await selectCourseAgentUsageLimits(owner.id);
+        assert(newSession.resetsAt && newWeek.resetsAt);
+        expect(newWeek.resetsAt.getTime() - newSession.resetsAt.getTime()).toBe(
+          (7 * 24 - 5) * 60 * 60 * 1000,
+        );
+      },
+    );
   });
 
   test('rejects API and history access when the feature is disabled', async () => {

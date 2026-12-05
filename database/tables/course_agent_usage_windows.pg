@@ -1,0 +1,10 @@
+columns
+    session_started_at: timestamp with time zone not null
+    user_id: bigint not null
+    week_started_at: timestamp with time zone not null
+
+indexes
+    course_agent_usage_windows_pkey: PRIMARY KEY (user_id) USING btree (user_id)
+
+foreign-key constraints
+    course_agent_usage_windows_user_id_fkey: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
