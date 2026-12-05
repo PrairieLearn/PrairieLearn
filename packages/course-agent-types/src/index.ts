@@ -274,8 +274,9 @@ export const ToolCallSchema = z
       }),
       z.object({
         /**
-         * Any other call: an MCP or dynamic tool, a web search (server `web`), or a Codex item
-         * this version does not know (`tool` is the item type, with no server).
+         * Any other call: an MCP or dynamic tool, a web search (server `web`), one of Codex's own
+         * tools, or a Codex item this version does not know (`tool` is the item type, with no
+         * server).
          */
         kind: z.literal('tool'),
         server: z.string().nullable(),
