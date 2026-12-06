@@ -1,10 +1,7 @@
 import random
-from enum import Enum
 from typing import Any
 import copy
 from collections import Counter
-
-
 import chevron
 import lxml.html
 import prairielearn as pl
@@ -22,14 +19,13 @@ RADIO_MATRIX_REPEAT_HEADER_DEFAULT = ""
 RADIO_MATRIX_STATEMENT_COLUMN_WIDTH = "40%"
 MIN_RESPONSE_PER_OPTION_DEFAULT = None
 MAX_RESPONSE_PER_OPTION_DEFAULT = None
-NA_DEFAULT = False
+NA_DEFAULT = None
 PARTIAL_CREDIT_DEFAULT = True
 RESET_BUTTON_DEFAULT = False
 WEIGHT_DEFAULT = 1
 
-STATEMENT_TAG_VARIANT_STR_LIST = ["pl-statement", "pl_statement"]
-OPTION_TAG_VARIANT_STR_LIST = ["pl-option", "pl_option"]
-
+PL_STATEMENT_TAG_STR = "pl-statement"
+PL_OPTION_TAG_STR = "pl-option"
 
 # Preset Options
 PRESET_OPTIONS_DEFAULT = None
@@ -98,6 +94,24 @@ def get_form_name(
     answers_name: str, index: int) -> str:
     return f"{answers_name}-radio-{index}"
 
+def get_student_answer(
+    submitted_answers: dict[str, Any] | None, 
+    form_name: str, 
+    default: int = -1
+) -> int:
+    # Return default immediately if submitted_answers isn't a dictionary
+    if not isinstance(submitted_answers, dict):
+        return default
+
+    raw_answer = submitted_answers.get(form_name, default)
+
+    if isinstance(raw_answer, bool):
+        return default
+
+    try:
+        return int(raw_answer)
+    except (ValueError, TypeError):
+        return default
 
 
 def legal_answer(answer: int, options: list[Any]) -> bool:
@@ -116,6 +130,165 @@ def get_radio_matrix_select_options(
         }
 
     return [transform(i, opt) for i, opt in enumerate(options_list)]
+
+
+def build_statement_view(
+    *,
+    name: str,
+    statement: dict[str, Any],
+    row_index: int,
+    options: list[Any],
+    selected_answer: int,
+    panel: str,
+    display_score_badge: bool = False,
+    correct: bool = False,
+    parse_error: Any = None,
+) -> dict[str, Any]:
+    """Build the template data for one statement in the requested panel."""
+    statement_view = {
+        "statement_name": get_form_name(name, statement["key"]),
+        "statement_id": pl.get_uuid(),
+        "html": statement["html"].strip(),
+        "statement_options": get_radio_matrix_select_options(
+            options, selected_answer
+        ),
+        "is_even_row": row_index % 2 == 0,
+    }
+
+    if panel in ("question", "submission"):
+        statement_view.update(
+            {
+                "display_score_badge": display_score_badge,
+                "correct": correct,
+                "parse_error": parse_error,
+            }
+        )
+
+    return statement_view
+
+def build_radio_matrix_list(element: lxml.html.HtmlElement, data: pl.QuestionData) -> list[dict[str, Any]]:
+    name = pl.get_string_attrib(element, "answers-name")
+    submitted_answers = data["submitted_answers"]
+    builtin_grading = pl.get_boolean_attrib(element, "builtin-grading", BUILTIN_GRADING_DEFAULT)
+    hide_score_badge = pl.get_boolean_attrib(
+        element, "hide-score-badge", HIDE_SCORE_BADGE_DEFAULT
+    )
+    display_statements, display_options = data["params"].get(name, ([], []))
+
+    repeat_header_col_count_list = parse_repeat_header_str_to_list(pl.get_string_attrib(element, "repeat-header", RADIO_MATRIX_REPEAT_HEADER_DEFAULT))
+
+    if len(repeat_header_col_count_list) == 0:
+        repeat_header_col_count_list.append(len(display_statements))
+
+    correct_answer_list = []
+    display_score_badge = False
+
+    if data['panel'] == "question":
+        partial_score = data["partial_scores"].get(name, {"score": None})
+        score = partial_score.get("score", None)
+        display_score_badge = score is not None and not hide_score_badge  
+    elif data["panel"] == "answer":
+        correct_answer_list = data["correct_answers"].get(name, [])
+    elif data["panel"] == "submission":
+        correct_answer_list = data["correct_answers"].get(name, [])
+        partial_score = data["partial_scores"].get(name, {"score": None})
+        score = partial_score.get("score", None)
+        display_score_badge = score is not None and not hide_score_badge  
+
+
+    radio_matrix_list = []
+    curr_matrix_statement_list = []
+    table_group_i = 0
+    for statement_i, statement in enumerate(display_statements):
+        form_name = get_form_name(name, statement["key"] )
+        statement_html = {}
+        if data['panel'] == "question":
+            form_name = get_form_name(name, statement["key"] )
+            student_answer = get_student_answer(submitted_answers,form_name)
+            if builtin_grading:
+                correct_answer = data["correct_answers"][name][statement_i]
+            else:
+                correct_answer =None
+
+            parse_error = data["format_errors"].get(form_name, None)
+
+            statement_html = build_statement_view(
+                name=name,
+                statement=statement,
+                row_index=len(curr_matrix_statement_list),
+                options=display_options,
+                selected_answer=student_answer,
+                panel="question",
+                display_score_badge=display_score_badge,
+                correct=(
+                    display_score_badge
+                    and correct_answer is not None
+                    and student_answer == correct_answer
+                ),
+                parse_error=parse_error,
+            )
+        elif data['panel'] == "answer":
+            # Set correct answer for the statement (builtin-grading should be True at this point)
+            correct_answer = correct_answer_list[statement_i]
+
+            statement_html = build_statement_view(
+                name=name,
+                statement=statement,
+                row_index=len(curr_matrix_statement_list),
+                options=display_options,
+                selected_answer=correct_answer,
+                panel="answer",
+            )
+        
+        elif data['panel'] == "submission":
+            student_answer = get_student_answer(submitted_answers,form_name)
+
+            if builtin_grading:
+                correct_answer = correct_answer_list[statement_i]
+            else:
+                correct_answer = None
+
+            parse_error = data["format_errors"].get(form_name, None)
+
+
+            statement_html = build_statement_view(
+                name=name,
+                statement=statement,
+                row_index=len(curr_matrix_statement_list),
+                options=display_options,
+                selected_answer=student_answer,
+                panel="submission",
+                display_score_badge=display_score_badge,
+                correct=(
+                    display_score_badge
+                    and correct_answer is not None
+                    and student_answer == correct_answer
+                ),
+                parse_error=parse_error,
+            )
+
+        if len(curr_matrix_statement_list) == repeat_header_col_count_list[table_group_i]:
+                radio_matrix_list.append(
+                    {
+                        "radio_matrix_name": f"{name}-radio-matrix-{len(radio_matrix_list)}",
+                        "statement_list": curr_matrix_statement_list
+                    }
+                )
+                table_group_i = (table_group_i + 1) % len(repeat_header_col_count_list)
+                curr_matrix_statement_list = []
+
+        curr_matrix_statement_list.append(statement_html)
+
+    radio_matrix_list.append(
+        {   
+            "radio_matrix_name": f"{name}-radio-matrix-{len(radio_matrix_list)}",
+            "statement_list": curr_matrix_statement_list
+        }
+    )
+
+
+    return radio_matrix_list
+
 
 def categorize_matches(
     element: lxml.html.HtmlElement,
@@ -143,7 +316,7 @@ def categorize_matches(
         return option
 
     for child in children:
-        if child.tag in OPTION_TAG_VARIANT_STR_LIST:
+        if child.tag == PL_OPTION_TAG_STR:
 
             if not (preset_option is None):
                 raise ValueError(
@@ -158,7 +331,7 @@ def categorize_matches(
             option = make_option(option_name, child_html)
             options[option_name] = option
 
-        elif child.tag in STATEMENT_TAG_VARIANT_STR_LIST:
+        elif child.tag == PL_STATEMENT_TAG_STR:
             builtin_grading = pl.get_boolean_attrib(element, "builtin-grading", BUILTIN_GRADING_DEFAULT)
             if builtin_grading:
                 pl.check_attribs(child, required_attribs=["match"], optional_attribs=[])
@@ -186,7 +359,17 @@ def categorize_matches(
         preset_option_list = []
         if delimiter_idx != -1:
             preset_option_name = preset_option[ :delimiter_idx]
-            preset_option_size = int(preset_option[delimiter_idx+1:])
+            preset_option_size = 0
+            try:
+                preset_option_size = int(preset_option[delimiter_idx+1:])
+            except (ValueError, TypeError):
+                raise ValueError(
+                'Preset option size must be an integer. '
+                ) 
+            if preset_option_size < 4 or preset_option_size > 7:
+                raise ValueError(
+                'Preset option size must be an integer between 4 and 7 inclusive. '
+                ) 
             if preset_option_name in PRESET_OPTIONS_DEFAULT_MAP:
                 preset_option_list = copy.deepcopy(PRESET_OPTIONS_DEFAULT_MAP[preset_option_name])
                 if preset_option_size == 6:
@@ -217,11 +400,8 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
     optional_attribs = [
         "allow-blank",
         "aria-label",
-        "blank",
         "builtin-grading",
         "reset-button",
-        "counter-type",
-        "display",
         "fixed-options-order",
         "fixed-order",
         "hide-score-badge",
@@ -230,10 +410,9 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
         "not-applicable",
         "number-options",
         "number-statements",
-        "options-placement",
         "partial-credit",
         "preset-options",
-        "radio-matrix-statement-column-width",
+        "statement-column-width",
         "repeat-header",
         "reset-button",
         "show-help-text",
@@ -245,7 +424,16 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
 
     builtin_grading = pl.get_boolean_attrib(element, "builtin-grading", BUILTIN_GRADING_DEFAULT)
     allow_blank = pl.get_boolean_attrib(element, "allow-blank", ALLOW_BLANK_DEFAULT)
-    
+    hide_score_badge = pl.get_boolean_attrib(
+        element, "hide-score-badge", HIDE_SCORE_BADGE_DEFAULT
+    )
+    preset_option = pl.get_string_attrib(element, "preset-options", PRESET_OPTIONS_DEFAULT)
+    min_response_per_option = pl.get_integer_attrib(
+            element, "min-response-per-option", MIN_RESPONSE_PER_OPTION_DEFAULT
+        )
+    max_response_per_option = pl.get_integer_attrib(
+            element, "max-response-per-option", MAX_RESPONSE_PER_OPTION_DEFAULT
+        )
 
     if not builtin_grading:
         if pl.has_attrib(element, "weight"):
@@ -254,18 +442,22 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
             )
 
         for child in element:
-            if child.tag in STATEMENT_TAG_VARIANT_STR_LIST:
+            if child.tag == PL_STATEMENT_TAG_STR:
                 if pl.has_attrib(child, "match"):
                     raise ValueError(
                         f'"match" on {child.tag} should not be set when builtin-grading is false.'
                     )
     else:
-        preset_option = pl.get_string_attrib(element, "preset-options", PRESET_OPTIONS_DEFAULT)
         if preset_option is not None:
-            raise ValueError("Cannot enable preset options when builtin grading is enabled")
+            raise ValueError("builtin-grading must be explicitly set to false to enable preset-options")
 
     options, statements = categorize_matches(element)
 
+    if len(options) ==0:
+        raise ValueError("number of provided options is 0, unable to generate a radio matrix")
+
+    if len(statements) == 0:
+        raise ValueError("number of provided statements is 0, unable to generate a radio matrix")
 
     # Choose and randomize the options and statements. Each can be in a fixed order.
     fixed_statements_order = pl.get_boolean_attrib(
@@ -280,6 +472,18 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
     )
     number_options = pl.get_integer_attrib(element, "number-options", len(options))
     nota = pl.get_boolean_attrib(element, "not-applicable", NA_DEFAULT)
+    if number_statements < 1:
+        raise ValueError("number-statements must be greater than or equal to 1. ")
+    if number_options < 1:
+        raise ValueError("number-options must be greater than or equal to 1. ")
+    
+    has_limit = min_response_per_option is not None or max_response_per_option is not None
+
+    if (number_statements != len(statements) or number_options != len(options)) and has_limit:
+        raise ValueError("number-options or number-statements are incompatible with min-response-per-option or max-response-per-option. A randomly generated question may not satisfy min or max constraints.")
+    
+    if preset_option is not None and number_options != len(options):
+        raise ValueError("number-options is not supported with preset-options. Please adjust the number of options in preset-options.  ")
 
     if fixed_statements_order:
         if number_statements < len(statements):
@@ -315,6 +519,8 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
             needed_options = options
             # Add NOTA if that's still not enough.
             if more_needed > len(distractors):
+                if nota is False:
+                    raise ValueError("There are not enough options for this radio matrix, please enable not available option or increase number of options. ")
                 nota = True
         else:
             # Add a sample of the distractors.
@@ -338,6 +544,8 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
             options = [needed_options[i] for i in sorted(indices)]
         else:
             options = random.sample(needed_options, number_options)
+        if nota is False:
+            raise ValueError("There are not enough options for this radio matrix, please enable not available option or increase number of options. ")
         nota = True
         
     else:
@@ -359,8 +567,12 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
     # Build the options to display to the student.
     chosen_option_names = []
     display_options = []
-    for opt in options:
-        keyed_option = {"key": opt["name"], "html": opt["html"]}
+    for option_index, opt in enumerate(options):
+        keyed_option = {
+            "key": opt["name"],
+            "html": opt["html"],
+            "option_id": f"option-{option_index}",
+        }
         display_options.append(keyed_option)
         chosen_option_names.append(opt["name"])
 
@@ -397,13 +609,6 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
         data["params"][name] = (display_statements, display_options)
         data["correct_answers"][name] = None
 
-    min_response_per_option = pl.get_integer_attrib(
-            element, "min-response-per-option", MIN_RESPONSE_PER_OPTION_DEFAULT
-        )
-    max_response_per_option = pl.get_integer_attrib(
-            element, "max-response-per-option", MAX_RESPONSE_PER_OPTION_DEFAULT
-        )
-
     radio_solvability_error = ""
     
     if min_response_per_option is not None and max_response_per_option is not None and min_response_per_option > max_response_per_option:
@@ -411,23 +616,21 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
     
 
     if min_response_per_option is not None:
-        if min_response_per_option < 0:
-            radio_solvability_error += "The minimum number of columns specified should be 0 or above. "
+        if min_response_per_option < 1:
+            radio_solvability_error += "The minimum number of columns specified should be 1 or above. "
+        if allow_blank:
+            radio_solvability_error += "Please set allow-blank = false to enable minimum response per option. "
         if min_response_per_option * len(options) > len(statements):
             radio_solvability_error += "The question is not solvable since the minimum option required is too high. "
         if builtin_grading:
-            if len(distractors) > 0 and min_response_per_option != 0:
-                radio_solvability_error += "The question is not solvable since distractors should not be selected. "
             correct_ans_option_count = {}
-            if nota:
-                correct_ans_option_count["nota"] = 0
             for opt in display_options:
                 correct_ans_option_count[opt["key"]] = 0
             for stmt in display_statements:
                 if stmt["match"] in correct_ans_option_count:
                     correct_ans_option_count[stmt["match"]] += 1
                 elif nota and stmt["match"] not in correct_ans_option_count:
-                    correct_ans_option_count["nota"] += 1
+                    correct_ans_option_count["__nota__"] += 1
             min_selected_option = min(correct_ans_option_count.values())
             if min_selected_option < min_response_per_option:
                 radio_solvability_error += "The question is not solvable since some options have correct count below the minumum needed. "
@@ -503,10 +706,7 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
         column_counts = [0] * len(display_options)
         for i in range(len(display_statements)):
             form_name = get_form_name(name, i)
-            try:
-                answer = int(submitted_answers[form_name])
-            except (KeyError, ValueError, TypeError):
-                continue
+            answer = get_student_answer(submitted_answers,form_name)
             if 0 <= answer < len(column_counts) and form_name not in data["format_errors"]:
                 column_counts[answer] += 1
         
@@ -555,12 +755,11 @@ def parse_repeat_header_str_to_list(repeat_header_str: str) -> list[int]:
 
         try:
             repeat_header_col_count_str_trimmed_int =int(repeat_header_col_count_str_trimmed)
-            if repeat_header_col_count_str_trimmed_int <0:
-                raise ValueError(f'pl radio matrix display "repeat-header" column number must be a positive integer, got: {repeat_header_col_count_str} in {repeat_header_str}')
-            ans_col_count_list.append(int(repeat_header_col_count_str_trimmed))
-            
         except ValueError:
             raise ValueError(f'pl radio matrix display "repeat-header" column number must be an integer, got: {repeat_header_col_count_str} in {repeat_header_str}') from None
+        if repeat_header_col_count_str_trimmed_int < 1:
+            raise ValueError(f'pl radio matrix display "repeat-header" column number must be a positive integer greater than or equal to 1, got: {repeat_header_col_count_str} in {repeat_header_str}')
+        ans_col_count_list.append(repeat_header_col_count_str_trimmed_int)
 
     return ans_col_count_list
             
@@ -576,6 +775,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     max_response_per_option = pl.get_integer_attrib(
         element, "max-response-per-option", MAX_RESPONSE_PER_OPTION_DEFAULT
     )
+    min_response_per_option = pl.get_integer_attrib(
+            element, "min-response-per-option", MIN_RESPONSE_PER_OPTION_DEFAULT
+        )
 
 
     name = pl.get_string_attrib(element, "answers-name")
@@ -588,14 +790,13 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     if len(repeat_header_col_count_list) == 0:
         repeat_header_col_count_list.append(len(display_statements))
 
-    statement_column_width_str = pl.get_string_attrib(element, "radio-matrix-statement-column-width", RADIO_MATRIX_STATEMENT_COLUMN_WIDTH)
+    statement_column_width_str = pl.get_string_attrib(element, "statement-column-width", RADIO_MATRIX_STATEMENT_COLUMN_WIDTH)
 
     hide_score_badge = pl.get_boolean_attrib(
         element, "hide-score-badge", HIDE_SCORE_BADGE_DEFAULT
     )
 
     if not builtin_grading:
-        hide_score_badge = True
         partial_credit = False
 
     show_answer_feedback = not hide_score_badge
@@ -604,7 +805,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     format_instructions = ""
     allow_blank_instruction = (
         "(You may leave this completely blank. If you choose not to, follow the next formatting instructions for your inputs.)"
-        if allow_blank
+        if allow_blank and min_response_per_option is None
         else ""
     )
     format_instructions += allow_blank_instruction
@@ -615,63 +816,8 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     if data['panel'] == "question":
         partial_score = data["partial_scores"].get(name, {"score": None})
         score = partial_score.get("score", None)
-        display_score_badge = score is not None and show_answer_feedback and builtin_grading
 
-        radio_matrix_list = []
-
-        curr_matrix_statement_list = []
-
-        table_group_i = 0
-        
-        for statement_i, statement in enumerate(display_statements):
-            form_name = get_form_name(name, statement["key"] )
-            student_answer = int(submitted_answers.get(form_name, -1))
-            if builtin_grading:
-                correct_answer = data["correct_answers"][name][statement_i]
-            else:
-                correct_answer =None
-
-            parse_error = data["format_errors"].get(form_name, None)
-
-            statement_html = {
-                "statement_name": form_name,
-                "statement_id": pl.get_uuid(),
-                "html": statement["html"].strip(),
-                "statement_options": get_radio_matrix_select_options(
-                    display_options, student_answer
-                ),
-                "is_even_row": len(curr_matrix_statement_list) % 2 == 0,
-                "display_score_badge": display_score_badge,
-                "correct": display_score_badge and correct_answer != None and student_answer == correct_answer,
-                "parse_error": parse_error
-            }
-
-            if len(curr_matrix_statement_list) == repeat_header_col_count_list[table_group_i]:
-                radio_matrix_list.append(
-                    {
-                        "radio_matrix_name": f"{name}-radio-matrix-{len(radio_matrix_list)}",
-                        "statement_list": curr_matrix_statement_list
-                    }
-                )
-                table_group_i = (table_group_i + 1) % len(repeat_header_col_count_list)
-                curr_matrix_statement_list = []
-
-            curr_matrix_statement_list.append(statement_html)
-
-        radio_matrix_list.append(
-            {   
-                "radio_matrix_name": f"{name}-radio-matrix-{len(radio_matrix_list)}",
-                "statement_list": curr_matrix_statement_list
-            }
-        )
-
-        option_set = []
-        for option in display_options:
-            option_html = {
-                "key": option["key"],
-                "html": option["html"].strip(),
-            }
-            option_set.append(option_html)
+        radio_matrix_list = build_radio_matrix_list(element,data)
 
         # Help Button Text Handling Section
         grading_text = ""
@@ -689,23 +835,23 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         else:
             grading_text = (
                     format_instructions
-                    + "Grading will be performed manually. Please wait for the instructor's feedback."
+                    + "Grading will not be performed by the builtin autograder. "
                 )
         info_params = {"format": True, "grading_text": grading_text}
         info = chevron.render(template, info_params).strip()
         max_options_warning_statement = ""
         if max_response_per_option is not None and max_response_per_option> 1:
-            max_options_warning_statement = f"Please do not select more than the {max_response_per_option} options"
+            max_options_warning_statement = f"Each option can be selected at most {max_response_per_option} times"
         elif max_response_per_option is not None and max_response_per_option == 1:
-            max_options_warning_statement = f"Please do not select more than the {max_response_per_option} option"
+            max_options_warning_statement = f"Each option can be selected at most {max_response_per_option} time"
 
         html_params: dict[str, str | bool | float | list[Any]] = {
             "aria_label": aria_label,
             "question": True,
             "name": name,
             "radio_matrix_list": radio_matrix_list,
-            "radio-matrix-statement-column-width": statement_column_width_str,
-            "options": option_set,
+            "statement-column-width": statement_column_width_str,
+            "options": display_options,
             "editable": data["editable"],
             "uuid": pl.get_uuid(),
             "builtin-grading": builtin_grading,
@@ -725,64 +871,18 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             html = chevron.render(f, html_params).strip()
 
     elif data["panel"] == "answer":
-        correct_answer_list = data["correct_answers"].get(name, [])
         if not builtin_grading:
             return ""
-
-        radio_matrix_list = []
-
-        curr_matrix_statement_list = []
-
-        table_group_i = 0
-        
-        for statement_i, statement in enumerate(display_statements):
-            form_name = get_form_name(name, statement["key"] )
-
-            # Set correct answer for the statement (builtin-grading should be True at this point)
-            correct_answer = correct_answer_list[statement_i]
-
-            statement_html = {
-                "statement_name": form_name,
-                "statement_id": pl.get_uuid(),
-                "html": statement["html"].strip(),
-                "statement_options": get_radio_matrix_select_options(
-                    display_options, correct_answer
-                ),
-                "is_even_row": len(curr_matrix_statement_list) % 2 == 0,
-            }
-
-            if len(curr_matrix_statement_list) == repeat_header_col_count_list[table_group_i]:
-                radio_matrix_list.append(
-                    {
-                        "radio_matrix_name": f"{name}-radio-matrix-{len(radio_matrix_list)}",
-                        "statement_list": curr_matrix_statement_list
-                    }
-                )
-                curr_matrix_statement_list = []
-
-                table_group_i = (table_group_i + 1) % len(repeat_header_col_count_list)
-
-            curr_matrix_statement_list.append(statement_html)
-
-        radio_matrix_list.append(
-            {   
-                "radio_matrix_name": f"{name}-radio-matrix-{len(radio_matrix_list)}",
-                "statement_list": curr_matrix_statement_list
-            }
-        )
-
-        option_set = []
-        for option in display_options:
-            option_html = {"key": option["key"], "html": option["html"].strip()}
-            option_set.append(option_html)
+        radio_matrix_list = build_radio_matrix_list(element,data)
 
         html_params = {
             "answer": True,
             "aria_label": aria_label,
             "radio_matrix_list": radio_matrix_list,
-            "radio-matrix-statement-column-width": statement_column_width_str,
-            "options": option_set,
-            "editable":False
+            "statement-column-width": statement_column_width_str,
+            "options": display_options,
+            "editable":False,
+            "name": name
         }
 
         with open(RADIO_MATRIX_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
@@ -790,81 +890,21 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     
     elif data["panel"] == "submission":
         parse_error = data["format_errors"].get(name, None)
-
-        correct_answer_list = data["correct_answers"].get(name, [])
-
-        if not (parse_error is None):
+        if parse_error is not None:
             return ""
-
         partial_score = data["partial_scores"].get(name, {"score": None})
         score = partial_score.get("score", None)
-        radio_matrix_list = []
-
-        curr_matrix_statement_list = []
-
-        table_group_i = 0
-        
-        for statement_i, statement in enumerate(display_statements):
-            form_name = get_form_name(name, statement["key"])
-            student_answer = int(submitted_answers.get(form_name, -1))
-
-            if builtin_grading:
-                correct_answer = correct_answer_list[statement_i]
-            else:
-                correct_answer = None
-
-            parse_error = data["format_errors"].get(form_name, None)
-
-            display_score_badge = (
-                parse_error is None and score is not None and show_answer_feedback and builtin_grading
-            )
-
-            statement_html = {
-                "statement_name": form_name,
-                "statement_id": pl.get_uuid(),
-                "html": statement["html"].strip(),
-                "statement_options": get_radio_matrix_select_options(
-                    display_options, student_answer
-                ),
-                "is_even_row": len(curr_matrix_statement_list) % 2 == 0,
-                "display_score_badge": display_score_badge,
-                "correct": display_score_badge and correct_answer != None and student_answer == correct_answer,
-                "parse_error": parse_error,
-            }
-
-            if len(curr_matrix_statement_list) == repeat_header_col_count_list[table_group_i]:
-                radio_matrix_list.append(
-                    {
-                        "radio_matrix_name": f"{name}-radio-matrix-{len(radio_matrix_list)}",
-                        "statement_list": curr_matrix_statement_list
-                    }
-                )
-                curr_matrix_statement_list = []
-
-                table_group_i = (table_group_i + 1) % len(repeat_header_col_count_list)
-
-            curr_matrix_statement_list.append(statement_html)
-
-        radio_matrix_list.append(
-            {   
-                "radio_matrix_name": f"{name}-radio-matrix-{len(radio_matrix_list)}",
-                "statement_list": curr_matrix_statement_list
-            }
-        )
-
-        option_set = []
-        for option in display_options:
-            option_html = {"key": option["key"], "html": option["html"].strip()}
-            option_set.append(option_html)
+        radio_matrix_list = build_radio_matrix_list(element,data)
 
         html_params = {
             "aria_label": aria_label,
             "submission": True,
             "radio_matrix_list": radio_matrix_list,
-            "radio-matrix-statement-column-width": statement_column_width_str,
-            "options": option_set,
+            "statement-column-width": statement_column_width_str,
+            "options": display_options,
             "display_score_badge": score is not None,
-            "builtin-grading": builtin_grading
+            "builtin-grading": builtin_grading,
+            "name": name
         }
 
         if html_params["display_score_badge"] and score is not None:
@@ -897,7 +937,7 @@ def grade(element_html: str, data: pl.QuestionData) -> None:
     num_correct = 0
     for i in range(number_statements):
         expected_html_name = get_form_name(name, i)
-        student_answer = int(submitted_answers.get(expected_html_name, -1))
+        student_answer = get_student_answer(submitted_answers,expected_html_name)
         correct_answer = correct_answers[i]
         if student_answer == correct_answer:
             num_correct += 1
@@ -910,3 +950,52 @@ def grade(element_html: str, data: pl.QuestionData) -> None:
         score = num_correct / number_statements
     data["partial_scores"][name] = {"score": score, "weight": weight}
 
+def test(element_html: str, data: pl.ElementTestData) -> None:
+    element = lxml.html.fragment_fromstring(element_html)
+    name = pl.get_string_attrib(element, "answers-name")
+    weight = pl.get_integer_attrib(element, "weight", WEIGHT_DEFAULT)
+
+    display_statements, display_options = data["params"][name]
+    display_option_count = len(display_options)
+    correct_answers = data["correct_answers"].get(name, [])
+
+    result = data["test_type"]
+
+    # If the author disables builtin-grading, we want to start randomly picking an option
+    if not pl.get_boolean_attrib(element, "builtin-grading", BUILTIN_GRADING_DEFAULT):
+        # Still test that valid and invalid submissions are handled correctly
+
+        if result in {"correct", "incorrect"}:
+            for i in range(len(display_statements)):
+                expected_html_name = get_form_name(name, i)
+                data["raw_submitted_answers"][expected_html_name] = random.randint(0, display_option_count - 1)
+        elif result == "invalid":
+            for i in range(len(display_statements)):
+                # Note that we deliberately do NOT write `None` values to `data["raw_submitted_answers"]`.
+                # This mimics what a browser does when no value is selected: we simply get no value
+                # for that form field.
+                expected_html_name = get_form_name(name, i)
+                data["format_errors"][expected_html_name] = "No answer was submitted."
+    
+        return
+    else:
+        if result == "correct":
+            for i in range(len(correct_answers)):
+                expected_html_name = get_form_name(name, i)
+                correct_answer = correct_answers[i]
+                data["raw_submitted_answers"][expected_html_name] = correct_answer
+            data["partial_scores"][name] = {"score": 1, "weight": weight}
+        elif result == "incorrect":
+            for i in range(len(correct_answers)):
+                expected_html_name = get_form_name(name, i)
+                incorrect_answer = (correct_answers[i] + 1) % display_option_count
+                data["raw_submitted_answers"][expected_html_name] = incorrect_answer
+            data["partial_scores"][name] = {"score": 0, "weight": weight}
+        elif result == "invalid":
+            for i in range(len(correct_answers)):
+                # Note that we deliberately do NOT write `None` values to `data["raw_submitted_answers"]`.
+                # This mimics what a browser does when no value is selected: we simply get no value
+                # for that form field.
+                expected_html_name = get_form_name(name, i)
+                data["format_errors"][expected_html_name] = "No answer was submitted."
+            data["partial_scores"][name] = {"score": 0, "weight": weight}

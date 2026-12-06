@@ -13,31 +13,34 @@
         style="table-layout: fixed;"
     >
         <colgroup>
-            <col style="width: {{radio-matrix-statement-column-width}}">
+            <col style="width: {{statement-column-width}}">
         </colgroup>
         {{#radio_matrix_list}}
-            <legend class="visually-hidden">Statements Panel</legend>
-            <!-- Header Row -->
-            <thead class="radio-matrix-header">
-                <tr>
+            <tbody>
+                <!-- Header Row -->
+                <tr class="radio-matrix-header  ">
                     <th scope="col" class="px-2"></th>
                     {{#options}}
-                        <th scope="row" class="px-2">{{{html}}}</th>
+                        <th id="{{name}}-question-{{radio_matrix_name}}-{{option_id}}" scope="col" class="px-2">{{{html}}}</th>
                     {{/options}}
                 </tr>
-            </thead>
-            <!-- Statement Rows -->
-            <tbody>
+                <!-- Statement Rows -->
                 {{#statement_list}}
-                    <tr id="statement-{{statement_id}}" class="table-light align-middle radio-matrix-row">
-                        <th scope="row" class="p-2">
+                    <tr id="{{name}}-question-statement-{{statement_id}}" class="table-light align-middle radio-matrix-row">
+                        <th id="{{name}}-question-statement-label-{{statement_id}}" scope="row" class="p-2">
                             {{{html}}}
                             {{#display_score_badge}}
                                 {{#correct}}
-                                    <span class="badge text-bg-success"><i class="fas fa-check" aria-hidden="true"></i></span>
+                                    <span class="badge text-bg-success">
+                                        <i class="fas fa-check" aria-hidden="true"></i>
+                                        <span class="visually-hidden">Correct</span>
+                                    </span>
                                 {{/correct}}
                                 {{^correct}}
-                                    <span class="badge text-bg-danger"><i class="fas fa-times" aria-hidden="true"></i></span>
+                                    <span class="badge text-bg-danger">
+                                        <i class="fas fa-times" aria-hidden="true"></i>
+                                        <span class="visually-hidden">Incorrect</span>
+                                    </span>
                                 {{/correct}}
                             {{/display_score_badge}}
                             {{#parse_error}}
@@ -70,7 +73,7 @@
                                         {{^editable}}disabled{{/editable}} 
                                         {{#editable}}name="{{statement_name}}"{{/editable}}
                                         value="{{index}}" 
-                                        aria-label="{{statement_name}}"
+                                        aria-labelledby="{{name}}-question-statement-label-{{statement_id}} {{name}}-question-{{radio_matrix_name}}-{{value.option_id}}"
                                     >
                                 </label>
                             </td>
@@ -92,7 +95,7 @@
                 class="btn p-0 border-0 text-dark d-flex align-items-center"
                 data-bs-toggle="popover"
                 data-bs-html="true"
-                title="Radio Input"
+                title="Radio matrix"
                 data-bs-content="{{info}}"
                 data-bs-placement="auto"
             >
@@ -100,15 +103,19 @@
             </button>
         {{/show_help_text}}
     </div>
+    {{#editable}}
     {{#reset_button}}
         <button id="{{name}}-reset-btn" type="button" class="btn btn-outline-secondary btn-sm my-2" data-answers-name="{{name}}" radio-matrix-name="{{name}}">
-            Reset Above Radio Matrix
+            Clear selections
         </button>
     {{/reset_button}}
+    {{/editable}}
     <div>
+        {{#display_score_badge}}
         {{#correct}}<span class="badge text-bg-success"><i class="fas fa-check" aria-hidden="true"></i> 100%</span>{{/correct}}
         {{#partial}}<span class="badge text-bg-warning"><i class="far fa-circle" aria-hidden="true"></i> {{partial}}%</span>{{/partial}}
         {{#incorrect}}<span class="badge text-bg-danger"><i class="fas fa-times" aria-hidden="true"></i> 0%</span>{{/incorrect}}
+        {{/display_score_badge}}
     </div>
 {{/question}}
 
@@ -125,26 +132,23 @@
         style="table-layout: fixed;"
     >
         <colgroup>
-            <col style="width: {{radio-matrix-statement-column-width}}">
+            <col style="width: {{statement-column-width}}">
         </colgroup>
         {{#radio_matrix_list}}
-            <legend class="visually-hidden">Statements Panel</legend>
-            <!-- Header Row -->
-            <thead class="radio-matrix-header">
-                <tr>
-                    <th scope="row" class="px-2"></th>
+            <tbody>
+                <!-- Header Row -->
+                <tr class="radio-matrix-header  ">
+                    <th scope="col" class="px-2"></th>
                     {{#options}}
-                        <th scope="row" class="px-2">{{{html}}}</th>
+                        <th id="{{name}}-answer-{{radio_matrix_name}}-{{option_id}}" scope="col" class="px-2">{{{html}}}</th>
                     {{/options}}
                 </tr>
-            </thead>
-            <!-- Statement Rows -->
-            <tbody>
+                <!-- Statement Rows -->
                 {{#statement_list}}
-                    <tr class="radio-matrix-row {{#is_even_row}}even{{/is_even_row}} {{^is_even_row}}odd{{/is_even_row}} table-light align-middle" id="statement-{{statement_id}}">
-                        <td class="statement-text">
+                    <tr class="radio-matrix-row {{#is_even_row}}even{{/is_even_row}} {{^is_even_row}}odd{{/is_even_row}} table-light align-middle" id="{{name}}-answer-statement-{{statement_id}}">
+                        <th id="{{name}}-answer-statement-label-{{statement_id}}" scope="row" class="statement-text">
                             {{{html}}}
-                        </td>
+                        </th>
 
                         {{#statement_options}}
                             <td class="option-cell">
@@ -155,7 +159,7 @@
                                         {{^editable}}disabled{{/editable}} 
                                         {{#editable}}name="{{statement_name}}"{{/editable}}
                                         value="{{index}}" 
-                                        aria-label="{{statement_name}}"
+                                        aria-labelledby="{{name}}-answer-statement-label-{{statement_id}} {{name}}-answer-{{radio_matrix_name}}-{{value.option_id}}"
                                     >
                                 </label>
                             </td>
@@ -180,31 +184,34 @@
         style="table-layout: fixed;"
     >
         <colgroup>
-            <col style="width: {{radio-matrix-statement-column-width}}">
+            <col style="width: {{statement-column-width}}">
         </colgroup>
         {{#radio_matrix_list}}
-            <legend class="visually-hidden">Statements Panel</legend>
-            <!-- Header Row -->
-            <thead class="radio-matrix-header">
-                <tr>
-                    <th scope="row" class="px-2"></th>
+            <tbody>
+                <!-- Header Row -->
+                <tr class="radio-matrix-header  ">
+                    <th scope="col" class="px-2"></th>
                     {{#options}}
-                        <th scope="row" class="px-2">{{{html}}}</th>
+                        <th id="{{name}}-submission-{{radio_matrix_name}}-{{option_id}}" scope="col" class="px-2">{{{html}}}</th>
                     {{/options}}
                 </tr>
-            </thead>
-            <!-- Statement Rows -->
-            <tbody>
+                <!-- Statement Rows -->
                 {{#statement_list}}
-                    <tr class="radio-matrix-row {{#is_even_row}}even{{/is_even_row}} {{^is_even_row}}odd{{/is_even_row}} table-light align-middle" id="statement-{{statement_id}}">
-                        <td class="statement-text">
+                    <tr class="radio-matrix-row {{#is_even_row}}even{{/is_even_row}} {{^is_even_row}}odd{{/is_even_row}} table-light align-middle" id="{{name}}-submission-statement-{{statement_id}}">
+                        <th id="{{name}}-submission-statement-label-{{statement_id}}" scope="row" class="statement-text">
                             {{{html}}}
                             {{#display_score_badge}}
                                 {{#correct}}
-                                    <span class="badge text-bg-success"><i class="fas fa-check" aria-hidden="true"></i></span>
+                                    <span class="badge text-bg-success">
+                                        <i class="fas fa-check" aria-hidden="true"></i>
+                                        <span class="visually-hidden">Correct</span>
+                                    </span>
                                 {{/correct}}
                                 {{^correct}}
-                                    <span class="badge text-bg-danger"><i class="fas fa-times" aria-hidden="true"></i></span>
+                                    <span class="badge text-bg-danger">
+                                        <i class="fas fa-times" aria-hidden="true"></i>
+                                        <span class="visually-hidden">Incorrect</span>
+                                    </span>
                                 {{/correct}}
                             {{/display_score_badge}}
                             {{#parse_error}}
@@ -226,7 +233,7 @@
                                     </a>
                                 </span>
                             {{/parse_error}}
-                        </td>
+                        </th>
 
                         {{#statement_options}}
                             <td class="option-cell">
@@ -237,7 +244,7 @@
                                         {{^editable}}disabled{{/editable}} 
                                         {{#editable}}name="{{statement_name}}"{{/editable}}
                                         value="{{index}}" 
-                                        aria-label="{{statement_name}}"
+                                        aria-labelledby="{{name}}-submission-statement-label-{{statement_id}} {{name}}-submission-{{radio_matrix_name}}-{{value.option_id}}"
                                     >
                                 </label>
                             </td>

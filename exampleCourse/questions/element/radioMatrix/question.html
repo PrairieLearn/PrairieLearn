@@ -1,31 +1,32 @@
 <pl-card>
     <pl-question-panel>
-        <div id="ex1-title"><b>Example 1: <code>radio-matrix</code></b></div>
+        <div id="ex1-title"><b>Example 1: <code>pl-radio-matrix</code> Graded Question</b></div>
         <p>
-            Match each nation with its capital city. 
-            In this example, the options are implicitly created by each statement's <code>match</code> attribute.
-            Only distractor options need to be added manually. 
-            All statements and options are displayed by default.
+            <code>pl-radio-matrix</code> presents statements as rows and answer choices as columns. Students can select one choice per row. 
+            <br>
+            <br>
+            Select the capital city for each nation.
         </p>
     </pl-question-panel>
         
-    <pl-radio-matrix answers-name="ex1" radio-matrix-statement-column-width="20%">
-        <pl-statement match="Ottawa">Canada</pl-statement>
-        <pl-statement match="Washington, D.C.">United States</pl-statement>
-        <pl-statement match="Mexico City">Mexico</pl-statement>
-        <pl-statement match="Paris">France</pl-statement>
-        
-        <pl-option>Tijuana</pl-option>
-        <pl-option>Toronto</pl-option>
-        <pl-option>New York City</pl-option>
+    <pl-radio-matrix answers-name="ex1" statement-column-width="20%" >
+        <pl-statement match="dc">US</pl-statement>
+        <pl-statement match="mexico">Mexico</pl-statement>
+        <pl-statement match="paris">France</pl-statement>
+        <pl-option name="dc">Washington DC</pl-option>
+        <pl-option name="nyc">New York City</pl-option>
+        <pl-option name="mexico">Mexico City</pl-option>
+        <pl-option name="wellington">Wellington</pl-option>
+        <pl-option name="tokyo">Tokyo</pl-option>
+        <pl-option name="paris">Paris</pl-option>
     </pl-radio-matrix >
 </pl-card>
 
 <pl-card>
     <pl-question-panel>
-        <div id="ex2-title"><b>Example 2: <code>radio-matrix</code> Graded Ranking Question</b></div>
+        <div id="ex2-title"><b>Example 2: <code>pl-radio-matrix</code> Graded Ranking Question</b></div>
         <p>
-            The <code>radio-matrix</code> style is also ideal for constructing graded questions with limited selection per row or column. 
+            The <code>pl-radio-matrix</code> element is also ideal for constructing graded questions with limited selection per column. 
         </p>
         <ul>
             <li>Setting <code>reset-button="true"</code> adds a reset button to the element.</li>
@@ -39,7 +40,7 @@
             Placement Constraints:
         <ul>
             <li>Uniform Row Constraint: Each job must be assigned to exactly 1 server node. </li>
-            <li>Uniform Column Constraint: Each server node can host between 1 and 1 job.</li>
+            <li>Uniform Column Constraint: Each server node can host exactly 1 job.</li>
         </ul>
         </p>
         <p>
@@ -67,15 +68,12 @@
 
 <pl-card>
     <pl-question-panel>
-        <div id="ex3-title"><b>Example 3: <code>radio-matrix</code> Ungraded Ranking Survey</b></div>
+        <div id="ex3-title"><b>Example 3: <code>pl-radio-matrix</code> Ungraded Ranking Survey</b></div>
         <p>
-            The <code>radio-matrix</code> style is also ideal for constructing ungraded ranking survey questions. 
+            The <code>pl-radio-matrix</code> element is also ideal for constructing ungraded ranking survey questions. 
         </p>
         <ul>
-            <li>
-                You can use <code>builtin-grading="false"</code> to disable the grading. 
-                In addition, when <code>builtin-grading="false"</code>, all options need to be explicitly defined with <code>pl-option</code> or preset options. 
-            </li>
+            <li>You can use <code>builtin-grading="false"</code> to disable the grading.</li>
             <li><code>allow-blank="false"</code> means students must choose an option per row.</li>
             <li>Setting <code>reset-button="true"</code> adds a reset button to the element.</li>
             <li>Setting <code>max-response-per-option="2"</code> invalidates the submission if a column is selected 3 or more times.</li>
@@ -86,16 +84,7 @@
         </p>
     </pl-question-panel>
         
-    <pl-radio-matrix 
-        aria-label="Job Survey" 
-        allow-blank="false" 
-        answers-name="ex3" 
-        builtin-grading="false" 
-        fixed-options-order="true" 
-        max-response-per-option="2" 
-        min-response-per-option="1"
-        reset-button="true" 
-    >
+    <pl-radio-matrix aria-label="Job Survey"  allow-blank="false" answers-name="ex3" builtin-grading="false"   fixed-options-order="true" reset-button="true" max-response-per-option="2" min-response-per-option="1" hide-score-badge = "true">
         <pl-statement>Engineering</pl-statement>
         <pl-statement>Marketing</pl-statement>
         <pl-statement>HR</pl-statement>
@@ -109,40 +98,27 @@
 
 <pl-card>
     <pl-question-panel>
-        <div id="ex4-title"><b>Example 4: <code>radio-matrix</code> Ungraded Survey</b></div>
+        <div id="ex4-title"><b>Example 4: <code>pl-radio-matrix</code> Ungraded Survey</b></div>
         <p>
-            The <code>radio-matrix</code> style is ideal for constructing ungraded survey questions. 
+            The <code>pl-radio-matrix</code> element is ideal for constructing ungraded survey questions. 
         </p>
         <ul>
-            <li>
-                You can use <code>builtin-grading="false"</code> to disable the grading. 
-                In addition, when <code>builtin-grading="false"</code>, all options need to be explicitly defined with <code>pl-option</code> or preset options. 
-            </li>
+            <li>You can use <code>builtin-grading="false"</code> to disable the grading.</li>
             <li><code>allow-blank="true"</code> permits students to submit without selecting an option.</li>
             <li>Furthermore, you can use <code>preset-options="agreement-5"</code> to use predefined Likert <code>agreement-5</code> options.</li>
             <li>When <code>repeat-header="1,3"</code> is set, the radio-matrix repeats the options header in a repeating "header, 1 row, header, 3 rows" pattern.</li>
             <li>Setting <code>reset-button="true"</code> adds a reset button to the element.</li>
         </ul>
-        <p>The below <code>radio-matrix</code> evaluation form is modeled after the <a href="https://provost.illinois.edu/faculty-affairs/unit-executive-officer-resources/holistic-teaching-feedback-and-evaluation/definition-of-teaching-excellence/">Campus-Wide Definition of Teaching Excellence</a> at the University of Illinois Urbana-Champaign.</p>
     </pl-question-panel>
         
-    <pl-radio-matrix 
-        answers-name="ex4" 
-        aria-label="Course Evaluation Survey"
-        allow-blank="true" 
-        builtin-grading="false" 
-        fixed-options-order="True" 
-        preset-options="agreement-5" 
-        repeat-header="1,3" 
-        reset-button="true"
-    >
-        <pl-statement>The course creates clear learning objectives that are both challenging and attainable, and intersect with the overall course goals.</pl-statement>
-        <pl-statement>The course Designs student-centered learning and assessment experiences that support the learning objectives.</pl-statement>
-        <pl-statement>The course provides readily available, coherently organized, and high quality course materials (including syllabi) that establish student workload, learning objectives, performance criteria, grading procedures, and class policy expectations.</pl-statement>
-        <pl-statement>The course organizes and manages class time and students' activities in and out of class to yield high levels of student learning.</pl-statement>
-        <pl-statement>The course models and fosters critical, analytical, and creative thinking.  </pl-statement>
-        <pl-statement>The course communicates content clearly with students.</pl-statement>
-        <pl-statement>The course has constructive and timely written and oral communication with students. </pl-statement>
-        <pl-statement>The course gives timely, useful, and fair feedback on activities and assignments tied to performance criteria and learning objectives. </pl-statement>
+    <pl-radio-matrix aria-label="Course Evaluation Survey" allow-blank="true" answers-name="ex4" builtin-grading="false"   preset-options="agreement-5" fixed-options-order="True" repeat-header="1,3" reset-button="true" hide-score-badge = "true">
+        <pl-statement>The course learning objectives and expectations were clearly communicated from the beginning.</pl-statement>
+        <pl-statement>The course was well-organized, with lectures, readings, and assignments fitting together logically.</pl-statement>
+        <pl-statement>The course pace was appropriate for learning and absorbing the material.</pl-statement>
+        <pl-statement>The course workload was reasonable and matched the credit value of the class.</pl-statement>
+        <pl-statement>The course assignments and projects helped me apply key concepts effectively. </pl-statement>
+        <pl-statement>The course materials (slides, readings, or tools) were accessible and useful for studying.</pl-statement>
+        <pl-statement>The course assessments (exams, quizzes, or projects) fairly reflected what was taught in class. </pl-statement>
+        <pl-statement>The course increased my interest in and understanding of the subject matter. </pl-statement>
     </pl-radio-matrix>
 </pl-card>
