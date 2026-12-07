@@ -24,12 +24,16 @@ export function PublicHub({
 }: {
   results: HubResults;
   institutionCounts: ReadonlyMap<string, number>;
-  courses: { id: string; name: string }[];
+  courses: { id: string; name: string; institutionId: string; institutionName: string }[];
   filters: HubFilters;
   page: number;
   pageCount: number;
 }) {
   const courseNames = new Map(courses.map(({ id, name }) => [id, name]));
+  const institutionNames = new Map(
+    courses.map(({ institutionId, institutionName }) => [institutionId, institutionName]),
+  );
+  const institutions = [...institutionNames].sort(([, a], [, b]) => a.localeCompare(b));
   const count = results.counts[filters.type];
 
   return (
@@ -43,9 +47,9 @@ export function PublicHub({
       <form role="search" method="get" className="card mb-4" aria-label="Filter shared questions">
         <div className="card-body">
           <div className="row g-3 align-items-end">
-            <div className="col-12 col-md">
+            <div className="col-12 col-lg">
               <label htmlFor="hub-search" className="form-label">
-                Search by title
+                Search by title or topic
               </label>
               <input
                 id="hub-search"
@@ -56,25 +60,40 @@ export function PublicHub({
                 maxLength={200}
               />
             </div>
-            <div className="col col-md-4">
-              <label htmlFor="hub-course" className="form-label">
-                Course
+            <div className="col-12 col-sm-6 col-lg-3">
+              <label htmlFor="hub-topic" className="form-label">
+                Topic
               </label>
               <select
-                id="hub-course"
-                name="course"
+                id="hub-topic"
+                name="topic"
                 className="form-select"
-                defaultValue={filters.course ?? ''}
+                defaultValue={filters.topic}
               >
-                <option value="">All courses</option>
-                {filters.course && !courseNames.has(filters.course) && (
-                  <option value={filters.course}>Unavailable course</option>
+                <option value="">All topics</option>
+                {filters.topic && !results.topics.includes(filters.topic) && (
+                  <option value={filters.topic}>Unavailable topic</option>
                 )}
-                {courses.map(({ id, name }) => (
-                  <option key={id} value={id}>
-                    {name}
+                {results.topics.map((topic) => (
+                  <option key={topic} value={topic}>
+                    {topic}
                   </option>
                 ))}
+              </select>
+            </div>
+            <div className="col-12 col-sm-6 col-lg-3">
+              <label htmlFor="hub-reuse" className="form-label">
+                Reuse options
+              </label>
+              <select
+                id="hub-reuse"
+                name="reuse"
+                className="form-select"
+                defaultValue={filters.reuse}
+              >
+                <option value="all">Any reuse option</option>
+                <option value="copy">Copyable source</option>
+                <option value="reference">Usable by reference</option>
               </select>
             </div>
             <div className="col-auto">
@@ -100,6 +119,53 @@ export function PublicHub({
               </button>
             ))}
           </div>
+          <details className="mt-3" open={!!(filters.course || filters.institution)}>
+            <summary className="fw-semibold">More filters</summary>
+            <div className="row g-3 mt-1">
+              <div className="col-12 col-sm-6">
+                <label htmlFor="hub-course" className="form-label">
+                  Source course
+                </label>
+                <select
+                  id="hub-course"
+                  name="course"
+                  className="form-select"
+                  defaultValue={filters.course ?? ''}
+                >
+                  <option value="">All courses</option>
+                  {filters.course && !courseNames.has(filters.course) && (
+                    <option value={filters.course}>Unavailable course</option>
+                  )}
+                  {courses.map(({ id, name }) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="col-12 col-sm-6">
+                <label htmlFor="hub-institution" className="form-label">
+                  Source institution
+                </label>
+                <select
+                  id="hub-institution"
+                  name="institution"
+                  className="form-select"
+                  defaultValue={filters.institution ?? ''}
+                >
+                  <option value="">All institutions</option>
+                  {filters.institution && !institutionNames.has(filters.institution) && (
+                    <option value={filters.institution}>Unavailable institution</option>
+                  )}
+                  {institutions.map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </details>
         </div>
       </form>
 
@@ -189,7 +255,7 @@ export function PublicHub({
       ) : (
         <div className="border rounded p-4 text-center">
           <p className="fw-semibold mb-1">No questions match your filters.</p>
-          <p className="text-muted mb-3">Try a different title, course, or question type.</p>
+          <p className="text-muted mb-3">Try a different search or clear your filters.</p>
           <a className="btn btn-outline-secondary" href="/pl/public/hub">
             Clear filters
           </a>

@@ -12,20 +12,29 @@ import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { selectQuestionCopyAdoption } from '../../models/question.js';
 
 import { PublicHub } from './publicHub.html.js';
-import { HubResultsSchema, HubTypeFilterSchema, publicHubUrl } from './publicHub.types.js';
+import {
+  HubResultsSchema,
+  HubReuseFilterSchema,
+  HubTypeFilterSchema,
+  publicHubUrl,
+} from './publicHub.types.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 const router = Router();
 const PAGE_SIZE = 24;
 
+const OptionalFilterIdSchema = z
+  .union([
+    z.literal('').transform(() => undefined),
+    IdSchema.transform((id) => BigInt(id).toString()),
+  ])
+  .optional();
 const QuerySchema = z.object({
   q: z.string().trim().max(200).default(''),
-  course: z
-    .union([
-      z.literal('').transform(() => undefined),
-      IdSchema.transform((id) => BigInt(id).toString()),
-    ])
-    .optional(),
+  topic: z.string().trim().default(''),
+  reuse: HubReuseFilterSchema.default('all'),
+  course: OptionalFilterIdSchema,
+  institution: OptionalFilterIdSchema,
   type: HubTypeFilterSchema.default('all'),
   page: z.string().transform(Number).pipe(z.int32().positive()).default(1),
 });
@@ -33,6 +42,7 @@ const QuerySchema = z.object({
 const SourceCourseSchema = z.object({
   course_id: IdSchema,
   institution_id: IdSchema,
+  institution_name: z.string(),
   course_name: z.string(),
   has_workspace_questions: z.boolean(),
   has_other_questions: z.boolean(),
@@ -41,7 +51,7 @@ const SourceCourseSchema = z.object({
 router.get(
   '/',
   typedAsyncHandler<'plain'>(async (req, res) => {
-    const { q, course, type, page } = parseRequestQuery(req, QuerySchema);
+    const { page, ...filters } = parseRequestQuery(req, QuerySchema);
     if (!(await features.enabledFromLocals('prairiehub', res.locals))) {
       throw new HttpStatusError(404, 'Not Found');
     }
@@ -58,7 +68,13 @@ router.get(
           source.has_workspace_questions &&
           !(await features.enabled('disable-public-workspaces', context));
         if (!allowWorkspaces && !source.has_other_questions) return null;
-        return { id: source.course_id, name: source.course_name, allowWorkspaces };
+        return {
+          id: source.course_id,
+          name: source.course_name,
+          institutionId: source.institution_id,
+          institutionName: source.institution_name,
+          allowWorkspaces,
+        };
       },
     );
     const courses = resolvedCourses.filter((source) => source != null);
@@ -70,17 +86,20 @@ router.get(
         workspace_course_ids: courses
           .filter((source) => source.allowWorkspaces)
           .map((source) => source.id),
-        course_id: course ?? null,
-        search: q,
-        type,
+        course_id: filters.course ?? null,
+        institution_id: filters.institution ?? null,
+        search: filters.q,
+        topic: filters.topic,
+        reuse: filters.reuse,
+        type: filters.type,
         limit: PAGE_SIZE,
         offset: (page - 1) * PAGE_SIZE,
       },
       HubResultsSchema,
     );
-    const pageCount = Math.max(1, Math.ceil(results.counts[type] / PAGE_SIZE));
+    const pageCount = Math.max(1, Math.ceil(results.counts[filters.type] / PAGE_SIZE));
     if (page > pageCount) {
-      res.redirect(publicHubUrl({ q, course, type, page: pageCount }));
+      res.redirect(publicHubUrl({ ...filters, page: pageCount }));
       return;
     }
 
@@ -104,7 +123,7 @@ router.get(
             results={results}
             institutionCounts={institutionCounts}
             courses={courses}
-            filters={{ q, course, type }}
+            filters={filters}
             page={page}
             pageCount={pageCount}
           />

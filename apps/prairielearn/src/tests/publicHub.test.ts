@@ -9,8 +9,10 @@ import { EXAMPLE_COURSE_PATH, TEST_COURSE_PATH } from '../lib/paths.js';
 import {
   selectCourseByShortName,
   selectOrInsertCourseByPath,
+  updateCourseColumn,
   updateCourseSharingName,
 } from '../models/course.js';
+import { insertInstitution } from '../models/institution.js';
 import { selectQuestionByQid, updateQuestion } from '../models/question.js';
 import { selectUserByUid } from '../models/user.js';
 
@@ -76,16 +78,23 @@ describe('Content Hub', () => {
 
   it('keeps the filters when paging and disables navigation at the ends', async () => {
     const exampleCourse = await selectCourseByShortName('XC 101');
-    const params = new URLSearchParams({ q: 'e', course: exampleCourse.id, type: 'template' });
+    const params = new URLSearchParams({
+      q: 'e',
+      topic: 'Template',
+      reuse: 'copy',
+      course: exampleCourse.id,
+      institution: exampleCourse.institution_id,
+      type: 'template',
+    });
     const first = await fetchCheerio(`${hubUrl}?${params}`);
     assert.equal(first.$('button.page-link:disabled').text(), 'Previous');
     assert.equal(first.$('[aria-current="page"]').text().trim(), 'Page 1 of 2');
     const next = first.$('a[rel="next"]').attr('href');
     assert.isDefined(next);
     const url = new URL(next, hubUrl);
-    assert.equal(url.searchParams.get('q'), 'e');
-    assert.equal(url.searchParams.get('course'), exampleCourse.id);
-    assert.equal(url.searchParams.get('type'), 'template');
+    for (const [name, value] of params) {
+      assert.equal(url.searchParams.get(name), value);
+    }
     const second = await fetchCheerio(url);
     assert.equal(second.status, 200);
     const firstLinks = first
@@ -103,11 +112,20 @@ describe('Content Hub', () => {
     assert.equal(second.$('button.page-link:disabled').text(), 'Next');
   });
 
-  it('counts types within the title and course filters and can clear all filters', async () => {
-    const params = new URLSearchParams({ q: 'alpine', course: course.id, type: 'autograder' });
+  it('counts types within the search, topic, reuse, and course filters and can clear them', async () => {
+    const params = new URLSearchParams({
+      q: 'alpine',
+      topic: 'Autograder',
+      reuse: 'reference',
+      course: course.id,
+      type: 'autograder',
+    });
     const hub = await fetchCheerio(`${hubUrl}?${params}`);
     assert.equal(hub.status, 200);
-    assert.equal(hub.$('select[name="course"] option:selected').text(), 'QA 101');
+    assert.equal(hub.$('select[name="course"] option:selected').text(), 'Test Course (QA 101)');
+    assert.equal(hub.$('select[name="topic"] option:selected').text(), 'Autograder');
+    assert.equal(hub.$('select[name="reuse"] option:selected').text(), 'Usable by reference');
+    assert.lengthOf(hub.$('details[open] select[name="course"]'), 1);
     assert.equal(hub.$('input[name="q"]').val(), 'alpine');
     assert.equal(hub.$('button[name="type"][aria-pressed="true"]').text(), 'Autograder (3)');
     assert.equal(hub.$('button[value="all"]').text(), 'All (3)');
@@ -148,6 +166,50 @@ describe('Content Hub', () => {
     assert.lengthOf(empty.$('a[href$="/preview"]'), 0);
   });
 
+  it('matches a question by its topic even when the title has no match', async () => {
+    const hub = await fetchCheerio(`${hubUrl}?q=ALGEBRA`);
+    assert.equal(hub.status, 200);
+    assert.lengthOf(hub.$('article a'), 1);
+    assert.include(hub.$('article a').text(), 'Partial credit 1');
+    assert.include(hub.$('article a').text(), 'Test Course (QA 101)');
+  });
+
+  it('distinguishes copyable questions from public by-reference questions', async () => {
+    const copyOnly = await selectQuestionByQid({ course_id: course.id, qid: 'partialCredit1' });
+    const referenceOnly = await selectQuestionByQid({
+      course_id: course.id,
+      qid: 'questionPreferences',
+    });
+    const both = await selectQuestionByQid({ course_id: course.id, qid: 'orderBlocks' });
+    const exampleCourse = await selectCourseByShortName('XC 101');
+    const example = await selectQuestionByQid({
+      course_id: exampleCourse.id,
+      qid: 'template/checkbox/fixed',
+    });
+    await updateQuestion({ question_id: example.id, patch: { share_publicly: true } });
+    try {
+      const copy = await fetchCheerio(`${hubUrl}?reuse=copy&course=${course.id}`);
+      assert.equal(copy.status, 200);
+      const reference = await fetchCheerio(`${hubUrl}?reuse=reference`);
+      assert.equal(reference.status, 200);
+      for (const [question, canCopy, canReference] of [
+        [copyOnly, true, false],
+        [referenceOnly, false, true],
+        [both, true, true],
+      ] as const) {
+        const link = `a[href="/pl/public/course/${course.id}/question/${question.id}/preview"]`;
+        assert.equal(copy.$(link).length > 0, canCopy);
+        assert.equal(reference.$(link).length > 0, canReference);
+      }
+      assert.lengthOf(reference.$(`a[href^="/pl/public/course/${exampleCourse.id}/question/"]`), 0);
+    } finally {
+      await updateQuestion({
+        question_id: example.id,
+        patch: { share_publicly: example.share_publicly },
+      });
+    }
+  });
+
   it('shows the number of distinct institutions with copies on the question card', async () => {
     const question = await selectQuestionByQid({ course_id: course.id, qid: 'partialCredit1' });
     const href = `/pl/public/course/${course.id}/question/${question.id}/preview`;
@@ -165,6 +227,34 @@ describe('Content Hub', () => {
     const after = await fetchCheerio(searchUrl);
     assert.equal(after.status, 200);
     assert.match(after.$(`a[href="${href}"]`).text().trim(), /Copied by 1 institution$/);
+  });
+
+  it('filters by source institution and displays the full source course name with its code', async () => {
+    const exampleCourse = await selectCourseByShortName('XC 101');
+    const user = await selectUserByUid('dev@example.com');
+    const institutionId = await insertInstitution({
+      shortName: 'HUB',
+      longName: 'Hub University',
+      displayTimezone: 'UTC',
+      uidRegexp: null,
+    });
+    await features.enable('question-sharing', { institution_id: institutionId });
+    const moveCourse = {
+      courseId: exampleCourse.id,
+      columnName: 'institution_id',
+      authnUserId: user.id,
+    } as const;
+    await updateCourseColumn({ ...moveCourse, value: institutionId });
+    try {
+      const hub = await fetchCheerio(`${hubUrl}?institution=${institutionId}`);
+      assert.equal(hub.status, 200);
+      assert.equal(hub.$('select[name="institution"] option:selected').text(), 'Hub University');
+      assert.lengthOf(hub.$('details[open] select[name="institution"]'), 1);
+      assert.include(hub.$('article a').first().text(), 'Example Course (XC 101)');
+      assert.lengthOf(hub.$(`article a[href^="/pl/public/course/${course.id}/question/"]`), 0);
+    } finally {
+      await updateCourseColumn({ ...moveCourse, value: exampleCourse.institution_id });
+    }
   });
 
   it('honors a source course disabling sharing even when the institution enables it', async () => {
