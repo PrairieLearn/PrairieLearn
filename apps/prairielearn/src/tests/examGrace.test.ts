@@ -20,6 +20,7 @@ import { makeAssessmentInstance, selectAssessmentInstanceLog } from '../lib/asse
 import { getAssessmentInstanceTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { SubmissionSchema, type User } from '../lib/db-types.js';
+import { resolveExamGraceDeadline } from '../lib/exam-grace-context.js';
 import { features } from '../lib/features/index.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
@@ -27,6 +28,7 @@ import { generateAndEnrollUsers } from '../models/enrollment.js';
 import type { AssessmentInstanceRouter } from '../trpc/assessmentInstance/trpc.js';
 
 import * as helperClient from './helperClient.js';
+import { runInTransactionAndRollback } from './helperDb.js';
 import { exam1AutomaticTestSuite, withPTReservation } from './helperExam.js';
 import * as helperServer from './helperServer.js';
 import { getConfiguredUser, withUser } from './utils/auth.js';
@@ -482,6 +484,45 @@ describe('Exam grace server', { concurrent: false }, () => {
       ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
     });
   });
+
+  test('ignores PrairieTest exams on an override even for the targeted student', () =>
+    runInTransactionAndRollback(async () => {
+      const users = await generateAndEnrollUsers({
+        count: 2,
+        course_instance_id: courseInstanceId,
+      });
+      const assessment = await selectAssessmentByTid({
+        course_instance_id: courseInstanceId,
+        tid: 'exam21-afterCompleteTimeLimit',
+      });
+      const examUuid = exam1AutomaticTestSuite.examUuid;
+      await execute(sql.link_pt_exam_to_enrollment_override, {
+        assessment_id: assessment.id,
+        course_instance_id: courseInstanceId,
+        user_id: users[0].id,
+        exam_uuid: examUuid,
+      });
+
+      const nativeDeadline = at(60_000);
+      for (const user of users) {
+        await withPTReservation(
+          { userId: user.id, accessStart: start, accessEnd: deadline, examUuid },
+          async () => {
+            const expiry = await resolveExamGraceDeadline({
+              assessmentId: assessment.id,
+              assessmentInstance: { date: start, date_limit: nativeDeadline, mode: 'Exam' },
+              userId: user.id,
+              examAccessEnd: null,
+            });
+            expect(expiry).toEqual({
+              deadline: nativeDeadline,
+              source: 'assessment',
+              reservationId: null,
+            });
+          },
+        );
+      }
+    }));
 
   test.each(['modern', 'legacy'] as const)(
     'allows bounded PrairieTest recovery after ordinary access ends (%s)',

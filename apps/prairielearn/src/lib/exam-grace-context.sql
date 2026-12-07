@@ -115,6 +115,7 @@ WHERE
           JOIN assessment_access_control_prairietest_exams acpe ON acpe.assessment_access_control_rule_id = aacr.id
         WHERE
           aacr.assessment_id = a.id
+          AND aacr.target_type = 'none'
           AND acpe.uuid = x.uuid
           AND NOT acpe.read_only
       )

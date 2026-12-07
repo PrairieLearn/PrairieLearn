@@ -55,6 +55,42 @@ WHERE
   )
   AND number = 0;
 
+-- BLOCK link_pt_exam_to_enrollment_override
+WITH
+  new_rule AS (
+    INSERT INTO
+      assessment_access_control_rules (assessment_id, number, target_type, uuid)
+    VALUES
+      (
+        $assessment_id,
+        1,
+        'enrollment',
+        gen_random_uuid()
+      )
+    RETURNING
+      id
+  ),
+  rule_target AS (
+    INSERT INTO
+      assessment_access_control_enrollments (assessment_access_control_rule_id, enrollment_id)
+    SELECT
+      new_rule.id,
+      e.id
+    FROM
+      new_rule,
+      enrollments e
+    WHERE
+      e.user_id = $user_id
+      AND e.course_instance_id = $course_instance_id
+  )
+INSERT INTO
+  assessment_access_control_prairietest_exams (assessment_access_control_rule_id, uuid)
+SELECT
+  id,
+  $exam_uuid
+FROM
+  new_rule;
+
 -- BLOCK enable_legacy_pt_rule
 WITH
   updated_assessment AS (
