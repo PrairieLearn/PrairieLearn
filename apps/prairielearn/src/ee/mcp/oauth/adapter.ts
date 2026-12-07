@@ -33,7 +33,7 @@ const HASHED_ID_MODELS = new Set(['AccessToken', 'AuthorizationCode', 'RefreshTo
 
 // A replaced refresh token still works this long, for agents whose sessions refresh at once or
 // that lose a response. Reuse after that is taken as theft, and the library revokes the grant.
-const REFRESH_TOKEN_REUSE_GRACE_SECONDS = 60;
+const REFRESH_TOKEN_REUSE_GRACE_SECONDS = 30;
 
 /** Stores the oidc-provider library's records in `oauth_records`. */
 export class OauthRecordAdapter implements Adapter {
@@ -54,6 +54,9 @@ export class OauthRecordAdapter implements Adapter {
   }
 
   async upsert(id: string, payload: AdapterPayload, expiresIn: number) {
+    if (this.model === 'Client' || !expiresIn) {
+      throw new Error(`OAuth record ${this.model} requires a non-zero expiration`);
+    }
     const { jti: _jti, ...stored } = payload;
     await upsertOauthRecord({
       ...this.key(id),
@@ -62,11 +65,13 @@ export class OauthRecordAdapter implements Adapter {
       uid: payload.uid ?? null,
       // Accounts are PrairieLearn users, so the account ID is the user's ID.
       user_id: payload.accountId == null ? null : IdSchema.parse(payload.accountId),
-      expires_at: expiresIn ? new Date(Date.now() + expiresIn * 1000) : null,
+      expires_at: new Date(Date.now() + expiresIn * 1000),
     });
   }
 
   async find(id: string): Promise<AdapterPayload | undefined> {
+    // Clients resolve from CIMD metadata documents, not database rows.
+    if (this.model === 'Client') return undefined;
     const record = await selectOptionalOauthRecord(this.key(id));
     if (!record) return undefined;
     // The library treats any `consumed` record as reused, so one within its grace period is

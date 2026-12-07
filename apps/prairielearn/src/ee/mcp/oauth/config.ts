@@ -29,3 +29,30 @@ export function getOauthIssuer() {
 export function getMcpResource() {
   return `${getOrigin()}${MCP_PATH}`;
 }
+
+export function isMcpResource(resource: unknown): resource is string {
+  if (typeof resource !== 'string') return false;
+  const mcp = getMcpResource();
+  return resource === mcp || resource === `${mcp}/`;
+}
+
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+export function isLoopbackHostname(hostname: string) {
+  return LOOPBACK_HOSTNAMES.has(hostname);
+}
+
+/** Strips control and bidi formatting characters and caps length for UI display. */
+export function sanitizeClientName(name: string | undefined): string | null {
+  if (!name) return null;
+  const cleaned = name
+    // oxlint-disable-next-line no-control-regex -- Strip ASCII and Unicode control characters from external metadata.
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned ? cleaned.slice(0, 100) : null;
+}
+
+export function clientHostFromId(clientId: string): string | null {
+  return URL.parse(clientId)?.host ?? null;
+}

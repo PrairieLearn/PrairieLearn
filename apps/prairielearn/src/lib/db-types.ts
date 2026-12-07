@@ -1444,8 +1444,9 @@ export const NewsItemSchema = z.object({
 export type NewsItem = z.infer<typeof NewsItemSchema>;
 
 export const OauthRecordSchema = z.object({
+  client_name: z.string().nullable(),
   consumed_at: DateFromISOString.nullable(),
-  expires_at: DateFromISOString.nullable(),
+  expires_at: DateFromISOString,
   grant_id: z.string().nullable(),
   id: z.string(),
   model: z.string(),

@@ -6,6 +6,7 @@ import { formatDate } from '@prairielearn/formatter';
 interface ConnectedAgent {
   id: string;
   name: string;
+  host: string | null;
   permissions: string[];
   created_at: Date;
   expires_at: Date;
@@ -48,11 +49,6 @@ function Command({ text, label }: { text: string; label: string }) {
 }
 
 function setupSteps(serverUrl: string): { key: string; title: string; steps: ReactNode[] }[] {
-  const cursorConfig = JSON.stringify(
-    { mcpServers: { [SERVER_NAME]: { url: serverUrl } } },
-    null,
-    2,
-  );
   return [
     {
       key: 'claude-code',
@@ -106,31 +102,13 @@ function setupSteps(serverUrl: string): { key: string; title: string; steps: Rea
       ],
     },
     {
-      key: 'cursor',
-      title: 'Cursor',
-      steps: [
-        <>
-          Add this server to <code>~/.cursor/mcp.json</code>:
-          <div className="d-flex align-items-start gap-2 mt-1 mb-2">
-            <pre className="bg-light border rounded p-2 mb-0 flex-grow-1">
-              <code>{cursorConfig}</code>
-            </pre>
-            <CopyButton text={cursorConfig} label="Copy Cursor configuration" />
-          </div>
-        </>,
-        <>
-          Open Cursor's list of MCP servers and sign in to <strong>{SERVER_NAME}</strong>.
-        </>,
-      ],
-    },
-    {
       key: 'other',
       title: 'Other',
       steps: [
         <>Add a remote MCP server (Streamable HTTP) with the server address above.</>,
         <>
-          Sign in when the agent asks. The agent must support OAuth sign-in; there is no key or
-          token to paste.
+          Sign in when the agent asks. The agent must support MCP OAuth sign-in (Client ID Metadata
+          Documents); there is no key or token to paste.
         </>,
       ],
     },
@@ -157,8 +135,9 @@ function DisconnectAgentModal({
           <input type="hidden" name="__csrf_token" value={csrfToken} />
           <input type="hidden" name="oauth_grant_id" value={agent?.id ?? ''} />
           <p className="mb-0">
-            {agent?.name} will no longer be able to use PrairieLearn. To use it again, you will need
-            to connect it again.
+            {agent?.name}
+            {agent?.host ? ` (${agent.host})` : ''} will no longer be able to use PrairieLearn. To
+            use it again, you will need to connect it again.
           </p>
         </form>
       </Modal.Body>
@@ -192,7 +171,7 @@ export function AgentConnectionsCard({
         </div>
         <div className="card-body">
           <p>
-            Connect an AI agent you already use, such as Claude Code or Cursor, to PrairieLearn. A
+            Connect an AI agent you already use, such as Claude Code or Codex, to PrairieLearn. A
             connected agent can read PrairieLearn's instructions for writing course content.
           </p>
 
@@ -250,7 +229,10 @@ export function AgentConnectionsCard({
           {agents.map((agent) => (
             <li key={agent.id} className="list-group-item d-flex align-items-center">
               <div className="d-flex flex-column me-3">
-                <strong>{agent.name}</strong>
+                <div>
+                  <strong>{agent.name}</strong>
+                  {agent.host && <span className="text-muted"> ({agent.host})</span>}
+                </div>
                 <span>Allowed to: {agent.permissions.join('; ')}</span>
                 <span className="text-muted">
                   Connected at {formatDate(agent.created_at, timezone)}

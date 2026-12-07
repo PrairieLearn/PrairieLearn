@@ -138,6 +138,11 @@ export async function init() {
         intervalSec:
           config.cronOverrideAllIntervalsSec || config.cronIntervalCourseAgentReviewResultsSec,
       },
+      {
+        name: 'cleanOauthRecords',
+        module: await import('../ee/cron/cleanOauthRecords.js'),
+        intervalSec: 'daily',
+      },
     );
   }
 

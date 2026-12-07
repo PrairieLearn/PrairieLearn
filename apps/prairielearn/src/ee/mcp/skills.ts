@@ -12,7 +12,7 @@ import { REPOSITORY_ROOT_PATH } from '../../lib/paths.js';
  * The course agent's skills, which its sandbox image also copies. Serving them from here means a
  * connected agent always gets the skills that match this PrairieLearn version.
  */
-const SKILLS_ROOT = path.join(REPOSITORY_ROOT_PATH, 'apps/course-agent/container/skills');
+const SKILLS_ROOT = path.join(REPOSITORY_ROOT_PATH, 'packages/course-agent-skills/skills');
 
 let skillCatalog: Promise<SkillCatalog> | undefined;
 
@@ -25,6 +25,9 @@ export async function getSkillCatalog() {
   skillCatalog ??= loadSkills(SKILLS_ROOT, {
     prefix: 'prairielearn',
     onWarning: (warning) => logger.warn('MCP skill not served as published', warning),
+  }).catch((err) => {
+    skillCatalog = undefined;
+    throw err;
   });
   return await skillCatalog;
 }

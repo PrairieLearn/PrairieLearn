@@ -702,11 +702,6 @@ export const ConfigSchema = z.object({
    * the service.
    */
   courseAgentServiceToken: KeyRingSchema.nullable().prefault(null),
-  /**
-   * How many agents one IP address can register with the MCP server's OAuth authorization server
-   * per hour. Generous, because a campus can share one address. Needs `nonVolatileRedisUrl`.
-   */
-  mcpOauthRegistrationsPerHour: z.number().default(60),
   /** URL of an RSS feed to display news alerts on the homepage. Set to null to disable. */
   newsFeedUrl: z.string().nullable().default(null),
   /** URL of the blog to link to from the news alert. If not set, no "View all posts" link is shown. */

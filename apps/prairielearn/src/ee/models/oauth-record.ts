@@ -1,5 +1,3 @@
-import { z } from 'zod';
-
 import { execute, loadSqlEquiv, queryOptionalRow, queryRows } from '@prairielearn/postgres';
 
 import { type OauthRecord, OauthRecordSchema } from '../../lib/db-types.js';
@@ -66,14 +64,24 @@ export async function deleteOauthGrant(grant_id: string) {
   await execute(sql.delete_oauth_grant, { grant_id });
 }
 
-const OauthGrantWithClientSchema = z.object({
-  oauth_grant: OauthRecordSchema,
-  oauth_client: OauthRecordSchema,
-});
+/** The user's grants that have not expired, newest first. */
+export async function selectOauthGrantsForUser(user_id: string): Promise<OauthRecord[]> {
+  return await queryRows(sql.select_oauth_grants_for_user, { user_id }, OauthRecordSchema);
+}
 
-/** The user's grants that have not expired, newest first, each with the client it was given to. */
-export async function selectOauthGrantsForUser(user_id: string) {
-  return await queryRows(sql.select_oauth_grants_for_user, { user_id }, OauthGrantWithClientSchema);
+/** Records the approved client's display name on the grant for the user's settings page. */
+export async function updateOauthGrantClientName({
+  id,
+  client_name,
+}: {
+  id: string;
+  client_name: string | null;
+}) {
+  await execute(sql.update_oauth_grant_client_name, { id, client_name });
+}
+
+export async function deleteExpiredOauthRecords() {
+  await execute(sql.delete_expired_oauth_records, {});
 }
 
 /**

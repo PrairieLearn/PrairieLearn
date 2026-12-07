@@ -10,7 +10,13 @@ import { config } from '../../../lib/config.js';
 import { selectOptionalUserById } from '../../../models/user.js';
 
 import { OauthRecordAdapter } from './adapter.js';
-import { OAUTH_SCOPE_NAMES, getMcpResource, getOauthIssuer } from './config.js';
+import {
+  OAUTH_SCOPE_NAMES,
+  getMcpResource,
+  getOauthIssuer,
+  isLoopbackHostname,
+  isMcpResource,
+} from './config.js';
 
 // Where the library sends the browser when a user must approve a connection: the page in
 // `ee/pages/agentApproval`, which `server.ts` mounts here.
@@ -40,22 +46,25 @@ function signingKey() {
 function configuration(): Configuration {
   return {
     adapter: OauthRecordAdapter,
-    // Agents register themselves; there are no clients known in advance.
+    // Agents identify themselves via CIMD metadata documents; none are pre-registered.
     clients: [],
     clientDefaults: {
-      // An agent may return to any port on the user's own computer, which the library allows
-      // only for native applications, and may not return to any other address without HTTPS.
       application_type: 'native',
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
+      token_endpoint_auth_method: 'none',
       // No ID tokens are issued, but a client's default must match the signing key's type.
       id_token_signed_response_alg: 'EdDSA',
     },
-    clientAuthMethods: ['none', 'client_secret_basic', 'client_secret_post'],
+    clientAuthMethods: ['none'],
+    extraClientMetadata: {
+      // Strip any `scope` from CIMD metadata so clients cannot pin outdated scope lists.
+      properties: ['scope'],
+      validator(_ctx, key, _value, metadata) {
+        if (key === 'scope') delete metadata.scope;
+      },
+    },
     responseTypes: ['code'],
-    // The MCP server's scopes. They are listed here as well as under `resourceIndicators` because
-    // an agent may name them when it registers, which the library allows only for scopes it knows
-    // as its own.
     scopes: OAUTH_SCOPE_NAMES,
     pkce: { required: () => true },
     // Browser-based agents are not supported yet.
@@ -64,12 +73,11 @@ function configuration(): Configuration {
     jwks: { keys: [signingKey()] },
     routes: {
       authorization: '/authorize',
-      registration: '/register',
       revocation: '/revoke',
       token: '/token',
     },
     ttl: {
-      AuthorizationCode: 60,
+      AuthorizationCode: 5 * 60,
       AccessToken: HOUR,
       // A refresh token is replaced each time it is used, so this is how long a connection lasts
       // unused. `Grant` is how long it lasts at all: after that, the user approves again.
@@ -79,6 +87,13 @@ function configuration(): Configuration {
       Interaction: 10 * 60,
       Session: 10 * 60,
     },
+    // Always route `/authorize` through the PrairieLearn approval page, even for `web` clients.
+    async loadExistingGrant(ctx) {
+      const grantId = ctx.oidc.result?.consent?.grantId;
+      return grantId ? await ctx.oidc.provider.Grant.find(grantId) : undefined;
+    },
+    // Revoking an access token also removes its grant and associated refresh tokens.
+    revokeGrantPolicy: () => true,
     // The library's defaults give refresh tokens only for the `offline_access` scope and end
     // tokens with its own session. Connections here outlive that session by design.
     issueRefreshToken: (ctx, client) => client.grantTypeAllowed('refresh_token'),
@@ -92,7 +107,7 @@ function configuration(): Configuration {
     interactions: {
       url: (ctx, interaction) => `${APPROVAL_PATH}/${interaction.uid}`,
     },
-    // Shown when a request can't be sent back to the agent, such as an unregistered redirect URI.
+    // Shown when a request can't be sent back to the agent, such as an invalid redirect URI.
     renderError(ctx, out) {
       ctx.type = 'html';
       ctx.body = html`
@@ -114,8 +129,24 @@ function configuration(): Configuration {
       dPoP: { enabled: false },
       pushedAuthorizationRequests: { enabled: false },
       userinfo: { enabled: false },
-      registration: { enabled: true, issueRegistrationAccessToken: false },
-      revocation: { enabled: true },
+      registration: { enabled: false },
+      clientIdMetadataDocument: {
+        enabled: true,
+        ack: 'draft-03',
+        // Reject non-loopback `http://` redirects even if the client metadata declares `web`.
+        allowClient(_ctx, client) {
+          return (client.redirectUris ?? []).every((uri) => {
+            const url = URL.parse(uri);
+            if (!url) return false;
+            if (url.protocol === 'http:') return isLoopbackHostname(url.hostname);
+            return true;
+          });
+        },
+      },
+      revocation: {
+        enabled: true,
+        allowedPolicy: (_ctx, client, token) => client.clientId === token.clientId,
+      },
       resourceIndicators: {
         enabled: true,
         // The MCP server is the only thing a token can be for, so a request need not name it.
@@ -123,7 +154,9 @@ function configuration(): Configuration {
         // oxlint-disable-next-line @eslint-react/no-unnecessary-use-prefix -- The library's option name.
         useGrantedResource: () => true,
         getResourceServerInfo(ctx, resource) {
-          if (resource !== getMcpResource()) throw new errors.InvalidTarget();
+          if (!isMcpResource(resource)) {
+            throw new errors.InvalidTarget();
+          }
           return { scope: OAUTH_SCOPE_NAMES.join(' '), accessTokenFormat: 'opaque' };
         },
       },
@@ -132,6 +165,16 @@ function configuration(): Configuration {
 }
 
 let provider: Provider | undefined;
+
+/** Log external CIMD fetch/metadata failures as warnings rather than Sentry errors. */
+function logClientMetadataError(_ctx: unknown, err: unknown) {
+  if (
+    err instanceof errors.InvalidClient &&
+    err.error_description?.startsWith('client_id metadata document')
+  ) {
+    logger.warn('OAuth client metadata document error', { error: err.error_description });
+  }
+}
 
 /**
  * PrairieLearn's OAuth authorization server, which issues the tokens the MCP server accepts. The
@@ -143,6 +186,8 @@ export function getOauthProvider() {
     provider = new Provider(getOauthIssuer(), configuration());
     // The request's protocol and host come from the proxy in front of PrairieLearn.
     provider.proxy = Boolean(config.trustProxy);
+    provider.on('authorization.error', logClientMetadataError);
+    provider.on('grant.error', logClientMetadataError);
     provider.on('server_error', (ctx, err) => {
       Sentry.captureException(err);
       logger.error('OAuth server error', err);

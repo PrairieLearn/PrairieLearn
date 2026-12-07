@@ -63,7 +63,7 @@
       "images": {
         "courseAgent": {
           "dockerfile": "container/Dockerfile",
-          "build_context": "container"
+          "build_context": "../.."
         }
       }
     }
@@ -123,7 +123,7 @@
           "images": {
             "courseAgent": {
               "dockerfile": "container/Dockerfile",
-              "build_context": "container"
+              "build_context": "../.."
             }
           }
         }
@@ -186,7 +186,7 @@
           "images": {
             "courseAgent": {
               "dockerfile": "container/Dockerfile",
-              "build_context": "container"
+              "build_context": "../.."
             }
           }
         }

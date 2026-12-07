@@ -6,32 +6,43 @@ import { HttpStatusError } from '@prairielearn/error';
 import { PageLayout } from '../../../components/PageLayout.js';
 import { features } from '../../../lib/features/index.js';
 import { typedAsyncHandler } from '../../../lib/res-locals.js';
-import { OAUTH_SCOPES, OAUTH_SCOPE_NAMES, getMcpResource } from '../../lib/oauth/config.js';
-import { getOauthProvider } from '../../lib/oauth/provider.js';
+import {
+  OAUTH_SCOPES,
+  OAUTH_SCOPE_NAMES,
+  clientHostFromId,
+  getMcpResource,
+  isLoopbackHostname,
+  isMcpResource,
+  sanitizeClientName,
+} from '../../mcp/oauth/config.js';
+import { getOauthProvider } from '../../mcp/oauth/provider.js';
+import { updateOauthGrantClientName } from '../../models/oauth-record.js';
 
 const router = Router();
 
 /**
- * Where approving sends the user, which is where the access goes. The library allows anything but
- * an HTTPS website only for an app on the user's own computer: a loopback address or the app's own
- * URL scheme.
+ * Classifies the redirect target as a local app or external website.
  */
 function redirectTarget(redirectUri: string) {
   const url = new URL(redirectUri);
-  if (url.protocol === 'https:') return { website: url.host, local: null };
-  return {
-    website: null,
-    local: url.protocol === 'http:' ? url.hostname : `${url.protocol}//${url.host}`,
-  };
+  if (url.protocol === 'http:' && isLoopbackHostname(url.hostname)) {
+    return { website: null, local: url.hostname };
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return { website: null, local: `${url.protocol}//${url.host}` };
+  }
+  return { website: url.host, local: null };
 }
 
 function ApprovalForm({
   clientName,
+  clientHost,
   redirectUri,
   userName,
   csrfToken,
 }: {
   clientName: string;
+  clientHost: string | null;
   redirectUri: string;
   userName: string;
   csrfToken: string;
@@ -52,19 +63,26 @@ function ApprovalForm({
           )}
           .
         </p>
-        {/* Any app can register under any name. A website could pose as a known agent to receive
-            the access, so it gets a warning; an app on this computer gets a quieter note, since a
-            warning on every sign-in would teach users to ignore it. */}
         {website ? (
           <div className="alert alert-warning" role="alert">
             <i className="bi bi-exclamation-triangle me-2" aria-hidden="true" />
-            This agent's access will go to <strong>{website}</strong>. PrairieLearn can't verify the
-            name it gave, so only continue if you started this from an agent on that site.
+            This agent's access will go to <strong>{website}</strong>.
+            {clientHost ? (
+              <>
+                {' '}
+                App details come from <strong>{clientHost}</strong>.
+              </>
+            ) : null}{' '}
+            Only continue if you started this from an agent on that site.
           </div>
         ) : (
           <p className="small text-muted">
-            PrairieLearn can't verify the name this app gave. Only continue if you just started
-            connecting it on this computer.
+            {clientHost ? (
+              <>
+                App details come from <strong>{clientHost}</strong>.{' '}
+              </>
+            ) : null}
+            Only continue if you started connecting this app yourself on this computer.
           </p>
         )}
         <h2 className="h6">This agent will be able to</h2>
@@ -106,7 +124,7 @@ router.get(
     const provider = getOauthProvider();
     const { params } = await provider.interactionDetails(req, res);
     const client = await provider.Client.find(z.string().parse(params.client_id));
-    if (!client) throw new HttpStatusError(400, 'This app is not registered with PrairieLearn.');
+    if (!client) throw new HttpStatusError(400, 'This app cannot be identified by PrairieLearn.');
     const { authn_user } = res.locals;
     res.send(
       PageLayout({
@@ -115,7 +133,8 @@ router.get(
         navContext: { type: 'plain', page: 'user_settings' },
         content: (
           <ApprovalForm
-            clientName={client.clientName ?? 'An unnamed app'}
+            clientName={sanitizeClientName(client.clientName) ?? 'An unnamed app'}
+            clientHost={clientHostFromId(client.clientId)}
             redirectUri={z.string().parse(params.redirect_uri)}
             userName={authn_user.name ?? authn_user.uid}
             csrfToken={res.locals.__csrf_token}
@@ -140,14 +159,22 @@ router.post(
       return;
     }
 
+    const clientId = z.string().parse(params.client_id);
+    const client = await provider.Client.find(clientId);
+    if (!client) throw new HttpStatusError(400, 'This app cannot be identified by PrairieLearn.');
+
     const accountId = res.locals.authn_user.id;
-    const grant = new provider.Grant({ accountId, clientId: z.string().parse(params.client_id) });
-    // The scopes are the MCP server's, and its tokens are the only ones issued. The library also
-    // has to know them as its own, because agents name them when they register, and then expects
-    // them granted as its own too.
+    const grant = new provider.Grant({ accountId, clientId });
     grant.addOIDCScope(OAUTH_SCOPE_NAMES.join(' '));
-    grant.addResourceScope(getMcpResource(), OAUTH_SCOPE_NAMES.join(' '));
+    grant.addResourceScope(
+      isMcpResource(params.resource) ? params.resource : getMcpResource(),
+      OAUTH_SCOPE_NAMES.join(' '),
+    );
     const grantId = await grant.save();
+    await updateOauthGrantClientName({
+      id: grantId,
+      client_name: sanitizeClientName(client.clientName),
+    });
     await provider.interactionFinished(req, res, {
       // PrairieLearn's session says who the user is. The library keeps a session of its own, which
       // is made to end with the browser's so that it can't outlast PrairieLearn's and approve a

@@ -35,10 +35,7 @@ FROM
 WHERE
   model = $model
   AND id = $id
-  AND (
-    expires_at IS NULL
-    OR expires_at > now()
-  );
+  AND expires_at > now();
 
 -- BLOCK select_oauth_record_by_uid
 SELECT
@@ -48,10 +45,7 @@ FROM
 WHERE
   model = $model
   AND uid = $uid
-  AND (
-    expires_at IS NULL
-    OR expires_at > now()
-  );
+  AND expires_at > now();
 
 -- BLOCK consume_oauth_record
 UPDATE oauth_records
@@ -87,21 +81,29 @@ WHERE
 
 -- BLOCK select_oauth_grants_for_user
 SELECT
-  to_jsonb(g.*) AS oauth_grant,
-  to_jsonb(c.*) AS oauth_client
+  *
 FROM
-  oauth_records AS g
-  JOIN oauth_records AS c ON (
-    c.model = 'Client'
-    AND c.id = g.payload ->> 'clientId'
-  )
+  oauth_records
 WHERE
-  g.model = 'Grant'
-  AND g.user_id = $user_id
-  AND g.expires_at > now()
+  model = 'Grant'
+  AND user_id = $user_id
+  AND expires_at > now()
 ORDER BY
-  g.payload -> 'iat' DESC,
-  g.id;
+  payload -> 'iat' DESC,
+  id;
+
+-- BLOCK update_oauth_grant_client_name
+UPDATE oauth_records
+SET
+  client_name = $client_name
+WHERE
+  model = 'Grant'
+  AND id = $id;
+
+-- BLOCK delete_expired_oauth_records
+DELETE FROM oauth_records
+WHERE
+  expires_at < now();
 
 -- BLOCK delete_oauth_grant_for_user
 WITH
