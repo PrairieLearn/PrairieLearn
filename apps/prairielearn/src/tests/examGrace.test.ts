@@ -8,6 +8,7 @@ import JSZip from 'jszip';
 import superjson from 'superjson';
 import * as tmp from 'tmp-promise';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { z } from 'zod';
 
 import {
   execute,
@@ -15,6 +16,7 @@ import {
   queryOptionalRow,
   queryRow,
   queryScalar,
+  runInTransactionAsync,
 } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken, generateSignedToken } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
@@ -23,6 +25,7 @@ import { makeAssessmentInstance, selectAssessmentInstanceLog } from '../lib/asse
 import { getAssessmentInstanceTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { SubmissionSchema, type User, VariantSchema } from '../lib/db-types.js';
+import { resolveExamGraceDeadline } from '../lib/exam-grace-context.js';
 import { features } from '../lib/features/index.js';
 import { saveSubmission } from '../lib/grading.js';
 import * as workspace from '../lib/workspace.js';
@@ -35,6 +38,7 @@ import { selectQuestionByQid } from '../models/question.js';
 import type { AssessmentInstanceRouter } from '../trpc/assessmentInstance/trpc.js';
 
 import * as helperClient from './helperClient.js';
+import { runInTransactionAndRollback } from './helperDb.js';
 import { exam1AutomaticTestSuite, withPTReservation } from './helperExam.js';
 import * as helperServer from './helperServer.js';
 import { getConfiguredUser, withUser } from './utils/auth.js';
@@ -261,40 +265,62 @@ describe('Exam grace server', { concurrent: false }, () => {
     });
   });
 
-  test('requires the current assessment password only for save-capable contexts', async () => {
+  test('rechecks the current assessment password when admitting and completing grace saves', async () => {
     await withExam(async (fixture) => {
-      const withPassword = (password: string) =>
-        client(fixture, start, fixture.mode, fixture.user, password);
-      try {
-        await execute(sql.set_assessment_password, {
+      const withPassword = (password: string, date = start) =>
+        client(fixture, date, fixture.mode, fixture.user, password);
+      const setPassword = (password: string | null) =>
+        execute(sql.set_assessment_password, {
           assessment_instance_id: fixture.assessmentInstanceId,
-          password: 'original-password',
+          password,
         });
+      try {
+        await setPassword('original-password');
         await expect(client(fixture, start).context.query()).rejects.toMatchObject({
           data: { code: 'FORBIDDEN' },
         });
-        expect((await withPassword('original-password').context.query()).canSave).toBe(true);
+        const { token } = await withPassword('original-password').context.query();
 
-        await execute(sql.set_assessment_password, {
-          assessment_instance_id: fixture.assessmentInstanceId,
-          password: 'updated-password',
-        });
+        await setPassword('updated-password');
         const blockedPage = await fetch(fixture.questionUrl, {
           redirect: 'manual',
           headers: { Cookie: cookie(start, fixture.mode, 'original-password') },
         });
         expect(blockedPage.status).toBe(302);
         expect(blockedPage.headers.get('location')).toBe('/pl/password');
-        await expect(withPassword('original-password').context.query()).rejects.toMatchObject({
+        const admission = { token, variantId: fixture.variantId };
+        await expect(
+          withPassword('original-password', at(1_000)).beginSave.mutate(admission),
+        ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+        const { id: saveId } = await withPassword('updated-password', at(1_000)).beginSave.mutate(
+          admission,
+        );
+
+        await setPassword('final-password');
+        const save = { token, saveId, formData: { __variant_id: fixture.variantId, c: '17' } };
+        await expect(
+          withPassword('updated-password', at(2_000)).save.mutate(save),
+        ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+        await expect(
+          withPassword('updated-password', at(2_000)).saveWorkspace.mutate({ token, saveId }),
+        ).rejects.toMatchObject({
           data: { code: 'FORBIDDEN' },
+          message: 'The current assessment password is required',
         });
-        expect((await withPassword('updated-password').context.query()).canSave).toBe(true);
-        expect((await client(fixture, at(1_000)).context.query()).canSave).toBe(false);
+        await withPassword('final-password', at(2_000)).save.mutate(save);
+
+        const completion = await client(fixture, at(2_000)).context.query();
+        expect(completion.canSave).toBe(false);
+        expect(
+          (await client(fixture, at(2_000)).status.query({ token: completion.token })).phase,
+        ).toBe('grace');
+        expect(
+          await client(fixture, at(60_001)).finish.mutate({ token: completion.token }),
+        ).toEqual({
+          status: 'finished',
+        });
       } finally {
-        await execute(sql.set_assessment_password, {
-          assessment_instance_id: fixture.assessmentInstanceId,
-          password: null,
-        });
+        await setPassword(null);
       }
     });
   });
@@ -565,20 +591,31 @@ describe('Exam grace server', { concurrent: false }, () => {
     },
   );
 
-  test('rejects a timely request whose body completes after the admission window', async () => {
+  test.each([
+    {
+      timing: 'arrives before the deadline and finishes parsing during grace',
+      receivedAt: at(-1_000),
+      parsedAt: at(1_000),
+    },
+    {
+      timing: 'arrives during grace and finishes parsing after the saving window',
+      receivedAt: at(1_000),
+      parsedAt: at(36_000),
+    },
+  ])('rejects an admission request that $timing', async ({ receivedAt, parsedAt }) => {
     await withExam(async (fixture) => {
       const { token } = await client(fixture, start).context.query();
       vi.useFakeTimers({ toFake: ['Date'] });
       try {
-        vi.setSystemTime(at(1_000));
+        vi.setSystemTime(receivedAt);
         // The emulated request date is read only after body parsing finishes.
         const begin = await delayMutation(
           fixture,
           'beginSave',
           { token, variantId: fixture.variantId },
-          at(36_000),
+          parsedAt,
         );
-        vi.setSystemTime(at(36_000));
+        vi.setSystemTime(parsedAt);
         begin.release();
         expect((await begin.result).status).toBe(403);
       } finally {
@@ -588,6 +625,41 @@ describe('Exam grace server', { concurrent: false }, () => {
       expect(await client(fixture, at(36_000)).finish.mutate({ token })).toEqual({
         status: 'finished',
       });
+    });
+  });
+
+  test('rejects a save whose admission expires while waiting for the assessment lock', async () => {
+    await withExam(async (fixture) => {
+      const { token } = await client(fixture, start).context.query();
+      const grace = client(fixture, at(1_000));
+      const { id, expiresAt } = await grace.beginSave.mutate({
+        token,
+        variantId: fixture.variantId,
+      });
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(at(1_000));
+        const { save } = await runInTransactionAsync(async () => {
+          await execute(sql.lock_assessment_instance, {
+            assessment_instance_id: fixture.assessmentInstanceId,
+          });
+          const save = grace.save.mutate({
+            token,
+            saveId: id,
+            formData: { __variant_id: fixture.variantId, c: '17' },
+          });
+          await expect
+            .poll(() => queryScalar(sql.is_blocking_other_transaction, z.boolean()), {
+              timeout: 5_000,
+            })
+            .toBe(true);
+          vi.setSystemTime(new Date(expiresAt));
+          return { save };
+        });
+        await expect(save).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
@@ -630,6 +702,97 @@ describe('Exam grace server', { concurrent: false }, () => {
       ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
     });
   });
+
+  test('ignores PrairieTest exams on an override even for the targeted student', () =>
+    runInTransactionAndRollback(async () => {
+      const users = await generateAndEnrollUsers({
+        count: 2,
+        course_instance_id: courseInstanceId,
+      });
+      const assessment = await selectAssessmentByTid({
+        course_instance_id: courseInstanceId,
+        tid: 'exam21-afterCompleteTimeLimit',
+      });
+      const examUuid = exam1AutomaticTestSuite.examUuid;
+      await execute(sql.link_pt_exam_to_enrollment_override, {
+        assessment_id: assessment.id,
+        course_instance_id: courseInstanceId,
+        user_id: users[0].id,
+        exam_uuid: examUuid,
+      });
+
+      const nativeDeadline = at(60_000);
+      for (const user of users) {
+        await withPTReservation(
+          { userId: user.id, accessStart: start, accessEnd: deadline, examUuid },
+          async () => {
+            const expiry = await resolveExamGraceDeadline({
+              assessmentId: assessment.id,
+              assessmentInstance: { date: start, date_limit: nativeDeadline, mode: 'Exam' },
+              userId: user.id,
+              examAccessEnd: null,
+            });
+            expect(expiry).toEqual({
+              deadline: nativeDeadline,
+              source: 'assessment',
+              reservationId: null,
+            });
+          },
+        );
+      }
+    }));
+
+  test.each(['beginSave', 'save'] as const)(
+    'rejects %s when a proctor concurrently extends the PrairieTest reservation',
+    async (procedure) => {
+      const [user] = await generateAndEnrollUsers({
+        count: 1,
+        course_instance_id: courseInstanceId,
+      });
+      await withConfig({ features: { 'exam-grace-period': true } }, () =>
+        withUser(user, () =>
+          withPTReservation(
+            {
+              userId: user.id,
+              accessStart: start,
+              accessEnd: deadline,
+              examUuid: exam1AutomaticTestSuite.examUuid,
+            },
+            async () => {
+              const fixture = await createFixture(user, { prairieTest: true });
+              const { token } = await client(fixture, start).context.query();
+              const grace = client(fixture, at(1_000), 'Public');
+              const begin = () => grace.beginSave.mutate({ token, variantId: fixture.variantId });
+              const saveId = procedure === 'save' ? (await begin()).id : null;
+              const { pending } = await runInTransactionAsync(async () => {
+                await execute(sql.extend_pt_reservation, {
+                  user_id: user.id,
+                  access_end: at(120_000),
+                });
+                const pending = (
+                  saveId === null
+                    ? begin()
+                    : grace.save.mutate({
+                        token,
+                        saveId,
+                        formData: { __variant_id: fixture.variantId, c: '17' },
+                      })
+                ).catch((error: unknown) => error);
+                // The old deadline is still visible to token verification until the extension commits.
+                await expect
+                  .poll(() => queryScalar(sql.is_blocking_other_transaction, z.boolean()), {
+                    timeout: 5_000,
+                  })
+                  .toBe(true);
+                return { pending };
+              });
+              expect(await pending).toMatchObject({ data: { code: 'FORBIDDEN' } });
+            },
+          ),
+        ),
+      );
+    },
+  );
 
   test.each(['modern', 'legacy'] as const)(
     'allows bounded PrairieTest recovery after ordinary access ends (%s)',

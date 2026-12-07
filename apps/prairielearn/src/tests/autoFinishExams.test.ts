@@ -158,8 +158,10 @@ describe('Auto-finish exams', () => {
           context: {
             assessment,
             assessmentInstance,
+            issuedAt: new Date(deadline.getTime() - 1_000),
             deadline,
             source: 'assessment',
+            reservationId: null,
             canSave: true,
             credit: 100,
             mode: 'Public',

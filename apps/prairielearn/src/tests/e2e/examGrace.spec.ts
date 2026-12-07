@@ -542,6 +542,64 @@ for (const timerUpdate of ['succeeds', 'fails']) {
   });
 }
 
+test('keeps a confirmed extension when the next context refresh fails', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id);
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
+  await answer.fill('17');
+
+  const assessmentInstance = await selectAssessmentInstanceById(exam.assessmentInstanceId);
+  await updateAssessmentInstancesTimeLimit({
+    assessment_id: assessmentInstance.assessment_id,
+    assessment_instance_ids: [exam.assessmentInstanceId],
+    base_time: 'exact_date',
+    time_add: 0,
+    exact_date: afterDeadline(60_000),
+    reopen_closed: false,
+    authn_user_id: student.id,
+  });
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+
+  // The old countdown still has a short time left when it starts refreshing the grant.
+  await page.route('**/time_remaining', (route) =>
+    route.fulfill({ json: { serverRemainingMS: 2_000, serverTimeLimitMS: 60_000 } }),
+  );
+  const contextUrl = '**/trpc/examGrace.context?*';
+  await page.route(contextUrl, (route) => route.abort());
+  await page.route(
+    contextUrl,
+    async (route) => {
+      await expect(page.locator('.question-container')).toHaveJSProperty('inert', true);
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const pendingRefresh = page.waitForRequest(contextUrl);
+  await page.clock.fastForward(60_000);
+  await pendingRefresh;
+
+  await page.route('**/time_remaining', (route) => route.abort());
+  const confirmed = page.waitForResponse(contextUrl);
+  const followUpFailed = page.waitForEvent('requestfailed', (request) =>
+    request.url().includes('/trpc/examGrace.context?'),
+  );
+  await page.clock.fastForward(3_000);
+  expect((await confirmed).ok()).toBe(true);
+  await followUpFailed;
+
+  await expect(page.getByText(/Time remaining:\s*[1-9]\d* sec/)).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Time limit expired' })).not.toBeVisible();
+  await expect(answer).toHaveValue('17');
+  await answer.fill('23');
+});
+
 test('keeps an unsaved answer on a tab that wakes offline after the saving period', async ({
   page,
   baseURL,
