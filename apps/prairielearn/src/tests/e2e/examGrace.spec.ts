@@ -242,10 +242,6 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
     cleanTab.getByRole('heading', { name: 'Save your work on other tabs' }),
   ).toBeVisible();
   await expect(cleanTab.getByRole('dialog', { name: 'Time limit expired' })).not.toBeVisible();
-  await cleanTab.evaluate(
-    (assessmentInstanceId) => sessionStorage.removeItem(`exam-grace-token:${assessmentInstanceId}`),
-    exam.assessmentInstanceId,
-  );
   await cleanTab.goto(exam.overviewUrl);
   await expect(cleanTab).toHaveURL(`${exam.overviewUrl}/grace`);
   await expect(
