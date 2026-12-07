@@ -1,105 +1,192 @@
-import { TopicBadge } from '../../components/TopicBadge.js';
+import clsx from 'clsx';
 
-import type { HubQuestion } from './publicHub.types.js';
+import {
+  type HubFilters,
+  type HubQuestionType,
+  type HubResults,
+  HubTypeFilterSchema,
+  publicHubUrl,
+} from './publicHub.types.js';
+
+const typeBadges = {
+  template: { label: 'Template', color: 'bg-primary-subtle text-primary-emphasis' },
+  element: { label: 'Element', color: 'bg-secondary-subtle text-secondary-emphasis' },
+  autograder: { label: 'Autograder', color: 'bg-info-subtle text-info-emphasis' },
+} satisfies Record<HubQuestionType, { label: string; color: string }>;
 
 export function PublicHub({
-  questions,
-  search,
+  results,
+  courses,
+  filters,
   page,
-  hasNextPage,
+  pageCount,
 }: {
-  questions: HubQuestion[];
-  search: string;
+  results: HubResults;
+  courses: { id: string; name: string }[];
+  filters: HubFilters;
   page: number;
-  hasNextPage: boolean;
+  pageCount: number;
 }) {
-  const searchParams = search ? `&${new URLSearchParams({ q: search })}` : '';
+  const courseNames = new Map(courses.map(({ id, name }) => [id, name]));
+  const count = results.counts[filters.type];
 
   return (
     <div className="py-4">
       <h1>Content Hub</h1>
-      <form role="search" method="get" className="d-flex flex-wrap align-items-center gap-2 my-4">
-        <label htmlFor="hub-search" className="visually-hidden">
-          Search shared questions by title
-        </label>
-        <div className="input-group" style={{ maxWidth: '36rem' }}>
-          <input
-            id="hub-search"
-            type="search"
-            name="q"
-            className="form-control"
-            placeholder="Search shared questions by title"
-            defaultValue={search}
-            maxLength={200}
-          />
-          <button type="submit" className="btn btn-primary">
-            Search
-          </button>
+      <p className="text-muted mb-4">
+        Browse questions shared by other courses. Open one to preview it and copy it into your own
+        course.
+      </p>
+
+      <form role="search" method="get" className="card mb-4" aria-label="Filter shared questions">
+        <div className="card-body">
+          <div className="row g-3 align-items-end">
+            <div className="col-12 col-md">
+              <label htmlFor="hub-search" className="form-label">
+                Search by title
+              </label>
+              <input
+                id="hub-search"
+                type="search"
+                name="q"
+                className="form-control"
+                defaultValue={filters.q}
+                maxLength={200}
+              />
+            </div>
+            <div className="col col-md-4">
+              <label htmlFor="hub-course" className="form-label">
+                Course
+              </label>
+              <select
+                id="hub-course"
+                name="course"
+                className="form-select"
+                defaultValue={filters.course ?? ''}
+              >
+                <option value="">All courses</option>
+                {filters.course && !courseNames.has(filters.course) && (
+                  <option value={filters.course}>Unavailable course</option>
+                )}
+                {courses.map(({ id, name }) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="col-auto">
+              <button type="submit" name="type" value={filters.type} className="btn btn-primary">
+                Search
+              </button>
+            </div>
+          </div>
+          <div role="group" aria-label="Question type" className="d-flex flex-wrap gap-2 mt-3">
+            {HubTypeFilterSchema.options.map((type) => (
+              <button
+                key={type}
+                type="submit"
+                name="type"
+                value={type}
+                aria-pressed={filters.type === type}
+                className={clsx(
+                  'btn btn-sm rounded-pill',
+                  filters.type === type ? 'btn-secondary' : 'btn-outline-secondary',
+                )}
+              >
+                {type === 'all' ? 'All' : typeBadges[type].label} ({results.counts[type]})
+              </button>
+            ))}
+          </div>
         </div>
-        {search && <a href="/pl/public/hub">Clear search</a>}
       </form>
 
-      {questions.length > 0 ? (
-        <div className="row row-cols-1 row-cols-sm-2 row-cols-lg-3 row-cols-xl-4 g-4">
-          {questions.map((question) => (
-            <article key={question.id} className="col">
-              <a
-                href={`/pl/public/course/${question.course_id}/question/${question.id}/preview`}
-                className="d-block rounded link-body-emphasis link-underline-opacity-0 link-underline-opacity-100-hover"
-              >
-                <div className="ratio ratio-16x9 rounded-3 border bg-body-tertiary">
-                  <div className="d-flex align-items-center justify-content-center">
-                    {question.topic && (
-                      <span className="position-absolute top-0 start-0 mw-100 p-2 text-truncate">
-                        <TopicBadge topic={question.topic} />
-                      </span>
-                    )}
-                    <i className="bi bi-file-earmark-text fs-1 text-secondary" aria-hidden="true" />
-                  </div>
-                </div>
-                <h2 className="h5 mt-2 mb-1 text-break">{question.title}</h2>
-              </a>
-              <p className="small text-body-secondary mb-0">
-                {question.course_name} · {question.institution_name}
-              </p>
-            </article>
-          ))}
-        </div>
-      ) : page > 1 ? (
-        <p className="text-body-secondary">
-          There are no questions on this page.{' '}
-          <a href={`?page=1${searchParams}`}>Go to first page</a>
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <p className="fw-semibold mb-0">
+          {count} {count === 1 ? 'question' : 'questions'}
         </p>
-      ) : (
-        <p className="text-body-secondary">
-          {search ? 'No questions match your search.' : 'There are no shared questions to preview.'}
-        </p>
-      )}
+        <p className="small text-muted mb-0">Sorted by title (A–Z)</p>
+      </div>
 
-      {(page > 1 || hasNextPage) && (
-        <nav aria-label="Question results pages" className="mt-4">
-          <ul className="pagination justify-content-center mb-0">
-            {page > 1 && (
+      {results.questions.length > 0 ? (
+        <>
+          <div className="row row-cols-1 row-cols-sm-2 row-cols-xl-3 g-3">
+            {results.questions.map((question) => {
+              const badge = typeBadges[question.type];
+              return (
+                <article key={question.id} className="col">
+                  <div className="list-group h-100">
+                    <a
+                      href={`/pl/public/course/${question.course_id}/question/${question.id}/preview`}
+                      className="list-group-item list-group-item-action focus-ring h-100 d-flex align-items-center gap-3"
+                    >
+                      <div className="flex-grow-1 text-break">
+                        <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
+                          <span className={clsx('badge rounded-pill', badge.color)}>
+                            {badge.label}
+                          </span>
+                          <span className="small text-muted">
+                            {courseNames.get(question.course_id)}
+                          </span>
+                        </div>
+                        <h2 className="h6 mb-0">{question.title}</h2>
+                      </div>
+                      <i className="bi bi-chevron-right flex-shrink-0" aria-hidden="true" />
+                    </a>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+
+          <nav aria-label="Question results pages" className="mt-4">
+            <ul className="pagination pagination-sm justify-content-center mb-0">
               <li className="page-item">
-                <a className="page-link" href={`?page=${page - 1}${searchParams}`} rel="prev">
-                  Previous
-                </a>
+                {page > 1 ? (
+                  <a
+                    className="page-link"
+                    href={publicHubUrl({ ...filters, page: page - 1 })}
+                    rel="prev"
+                  >
+                    Previous
+                  </a>
+                ) : (
+                  <button type="button" className="page-link" disabled>
+                    Previous
+                  </button>
+                )}
               </li>
-            )}
-            <li className="page-item active">
-              <span className="page-link" aria-current="page">
-                Page {page}
-              </span>
-            </li>
-            {hasNextPage && (
               <li className="page-item">
-                <a className="page-link" href={`?page=${page + 1}${searchParams}`} rel="next">
-                  Next
-                </a>
+                <span className="page-link text-body" aria-current="page">
+                  Page {page} of {pageCount}
+                </span>
               </li>
-            )}
-          </ul>
-        </nav>
+              <li className="page-item">
+                {page < pageCount ? (
+                  <a
+                    className="page-link"
+                    href={publicHubUrl({ ...filters, page: page + 1 })}
+                    rel="next"
+                  >
+                    Next
+                  </a>
+                ) : (
+                  <button type="button" className="page-link" disabled>
+                    Next
+                  </button>
+                )}
+              </li>
+            </ul>
+          </nav>
+        </>
+      ) : (
+        <div className="border rounded p-4 text-center">
+          <p className="fw-semibold mb-1">No questions match your filters.</p>
+          <p className="text-muted mb-3">Try a different title, course, or question type.</p>
+          <a className="btn btn-outline-secondary" href="/pl/public/hub">
+            Clear filters
+          </a>
+        </div>
       )}
     </div>
   );

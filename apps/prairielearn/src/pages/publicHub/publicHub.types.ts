@@ -2,14 +2,32 @@ import { z } from 'zod';
 
 import { IdSchema } from '@prairielearn/zod';
 
-import { PublicTopicSchema } from '../../lib/client/safe-db-types.js';
+const HubQuestionTypeSchema = z.enum(['template', 'element', 'autograder']);
+export type HubQuestionType = z.infer<typeof HubQuestionTypeSchema>;
+export const HubTypeFilterSchema = z.enum(['all', ...HubQuestionTypeSchema.options]);
+export interface HubFilters {
+  q: string;
+  course?: string;
+  type: z.infer<typeof HubTypeFilterSchema>;
+}
 
-export const HubQuestionSchema = z.object({
+const HubQuestionSchema = z.object({
   id: IdSchema,
   course_id: IdSchema,
   title: z.string(),
-  course_name: z.string(),
-  institution_name: z.string(),
-  topic: PublicTopicSchema.nullable(),
+  type: HubQuestionTypeSchema,
 });
-export type HubQuestion = z.infer<typeof HubQuestionSchema>;
+export const HubResultsSchema = z.object({
+  questions: z.array(HubQuestionSchema),
+  counts: z.record(HubTypeFilterSchema, z.int().nonnegative()),
+});
+export type HubResults = z.infer<typeof HubResultsSchema>;
+
+export function publicHubUrl({ q, course, type, page = 1 }: HubFilters & { page?: number }) {
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (course) params.set('course', course);
+  if (type !== 'all') params.set('type', type);
+  if (page > 1) params.set('page', String(page));
+  return params.size ? `/pl/public/hub?${params}` : '/pl/public/hub';
+}

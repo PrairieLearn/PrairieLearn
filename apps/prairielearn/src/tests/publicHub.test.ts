@@ -67,12 +67,18 @@ describe('Content Hub', () => {
     }
   });
 
-  it('keeps the title search when paging across courses', async () => {
-    const first = await fetchCheerio(`${hubUrl}?q=e`);
+  it('keeps the filters when paging and disables navigation at the ends', async () => {
+    const exampleCourse = await selectCourseByShortName('XC 101');
+    const params = new URLSearchParams({ q: 'e', course: exampleCourse.id, type: 'template' });
+    const first = await fetchCheerio(`${hubUrl}?${params}`);
+    assert.equal(first.$('button.page-link:disabled').text(), 'Previous');
+    assert.equal(first.$('[aria-current="page"]').text().trim(), 'Page 1 of 2');
     const next = first.$('a[rel="next"]').attr('href');
     assert.isDefined(next);
     const url = new URL(next, hubUrl);
     assert.equal(url.searchParams.get('q'), 'e');
+    assert.equal(url.searchParams.get('course'), exampleCourse.id);
+    assert.equal(url.searchParams.get('type'), 'template');
     const second = await fetchCheerio(url);
     assert.equal(second.status, 200);
     const firstLinks = first
@@ -86,6 +92,36 @@ describe('Content Hub', () => {
     assert.isNotEmpty(secondLinks);
     assert.isEmpty(firstLinks.filter((link) => secondLinks.includes(link)));
     assert.lengthOf(second.$('a[rel="prev"]'), 1);
+    assert.equal(second.$('[aria-current="page"]').text().trim(), 'Page 2 of 2');
+    assert.equal(second.$('button.page-link:disabled').text(), 'Next');
+  });
+
+  it('counts types within the title and course filters and can clear all filters', async () => {
+    const params = new URLSearchParams({ q: 'alpine', course: course.id, type: 'autograder' });
+    const hub = await fetchCheerio(`${hubUrl}?${params}`);
+    assert.equal(hub.status, 200);
+    assert.equal(hub.$('select[name="course"] option:selected').text(), 'QA 101');
+    assert.equal(hub.$('input[name="q"]').val(), 'alpine');
+    assert.equal(hub.$('button[name="type"][aria-pressed="true"]').text(), 'Autograder (3)');
+    assert.equal(hub.$('button[value="all"]').text(), 'All (3)');
+    assert.equal(hub.$('button[value="template"]').text(), 'Template (0)');
+    assert.equal(hub.$('button[value="element"]').text(), 'Element (0)');
+    assert.lengthOf(hub.$('article a'), 3);
+    assert.include(hub.$('main').text(), '3 questions');
+
+    params.set('type', 'template');
+    const empty = await fetchCheerio(`${hubUrl}?${params}`);
+    assert.equal(empty.$('button[value="all"]').text(), 'All (3)');
+    assert.equal(empty.$('button[value="autograder"]').text(), 'Autograder (3)');
+    assert.lengthOf(empty.$('article a'), 0);
+    assert.include(empty.$('main').text(), 'No questions match your filters.');
+    assert.equal(
+      empty
+        .$('a')
+        .filter((_, link) => empty.$(link).text() === 'Clear filters')
+        .attr('href'),
+      hubPath,
+    );
   });
 
   it('searches titles case-insensitively and opens a matching preview', async () => {
