@@ -9,7 +9,7 @@ onDocumentReady(() => {
   const data = decodeData<ExamTimeLimitData & { examGrace: ExamGraceClientConfig }>(
     'time-limit-data',
   );
-  const controller = initializeExamGrace(data.examGrace);
+  const controller = initializeExamGrace(data.examGrace, { onResume: startCountdown });
   const examStart = Date.parse(data.examGrace.context.deadline) - data.serverTimeLimitMS;
 
   function startCountdown(serverRemainingMS: number) {
@@ -19,11 +19,10 @@ onDocumentReady(() => {
       { ...data, serverRemainingMS, serverTimeLimitMS },
       {
         signal: abortController.signal,
-        onExpire: async () => {
+        onExpire: () => {
           if (abortController.signal.aborted) return;
           abortController.abort();
-          const remainingMS = await controller.expire();
-          if (remainingMS !== undefined) startCountdown(remainingMS);
+          void controller.expire();
         },
         onServerUpdate: () => {
           if (!abortController.signal.aborted) void controller.refreshContext();

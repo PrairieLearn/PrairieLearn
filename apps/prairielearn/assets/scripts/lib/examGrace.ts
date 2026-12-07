@@ -21,7 +21,10 @@ export interface ExamGraceExpiryOptions {
   save?: (saveId: string) => Promise<unknown>;
 }
 
-export function initializeExamGrace(config: ExamGraceClientConfig) {
+export function initializeExamGrace(
+  config: ExamGraceClientConfig,
+  { onResume }: { onResume: (remainingMS: number) => void },
+) {
   const client = createAssessmentInstanceTrpcClient({
     ...config.context,
     csrfToken: config.csrfToken,
@@ -85,7 +88,8 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     const remainingMS = deadline - performance.now();
     if (context?.canSave && remainingMS > 0) {
       if (question) question.inert = false;
-      return remainingMS;
+      onResume(remainingMS);
+      return;
     }
     const grantMatchesDeadline =
       context?.deadline === config.context.deadline && context.source === config.context.source;
@@ -154,25 +158,66 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     let saving = false;
     let failed = false;
     let admission: { id: string; end: number } | undefined;
+    let checkingExpiry = false;
+    let dismissed = false;
+    const finishSavingPeriod = async () => {
+      checkingExpiry = true;
+      saveButton.disabled = true;
+      try {
+        // The proctor may have extended the exam while the student was reading the prompt.
+        const current = await refreshContext();
+        const requestedAt = performance.now();
+        const status = await client.examGrace.status.query(
+          { token: current?.token ?? config.context.token },
+          { signal: AbortSignal.timeout(5_000) },
+        );
+        if (dismissed) return;
+        if (status.phase === 'active') {
+          const remainingMS =
+            Date.parse(status.deadline) -
+            Date.parse(status.serverNow) -
+            (performance.now() - requestedAt);
+          if (current?.canSave && remainingMS > 0) {
+            if (question) question.inert = false;
+            modalElement.addEventListener(
+              'hidden.bs.modal',
+              () => {
+                modal.dispose();
+                modalElement.remove();
+              },
+              { once: true },
+            );
+            modalElement.addEventListener('shown.bs.modal', () => modal.hide(), { once: true });
+            modal.hide();
+            onResume(remainingMS);
+            return;
+          }
+        } else if (!failed) {
+          redirect();
+          return;
+        }
+      } catch {
+        // Keep the frozen answer when current access could not be confirmed.
+      }
+      if (dismissed) return;
+      errorMessage.hidden = false;
+      errorMessage.textContent = failed
+        ? "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor."
+        : "We couldn't confirm the saving period. Your answers are still on this tab. Please contact your instructor or proctor.";
+    };
     saveButton.disabled = !variantId;
     const tick = () => {
+      if (checkingExpiry || dismissed) return;
       const remaining = Math.max(0, (admission?.end ?? clientEnd) - performance.now());
       countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
       if (remaining === 0 && !saving) {
         window.clearInterval(timer);
-        if (failed || !grantMatchesDeadline) {
-          saveButton.disabled = true;
-          errorMessage.hidden = false;
-          errorMessage.textContent = failed
-            ? "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor."
-            : "We couldn't confirm the saving period. Your answers are still on this tab. Please contact your instructor or proctor.";
-        } else {
-          redirect();
-        }
+        void finishSavingPeriod();
       }
     };
     const timer = window.setInterval(tick, 250);
     discardButton.addEventListener('click', () => {
+      dismissed = true;
       window.clearInterval(timer);
       redirect();
     });
@@ -221,6 +266,7 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     void client.examGrace.status
       .query({ token: config.context.token })
       .then((status) => {
+        if (checkingExpiry || dismissed) return;
         clientEnd = Math.min(
           clientEnd,
           performance.now() +
