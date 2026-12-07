@@ -7,6 +7,15 @@ WHERE
   id = $assessment_instance_id
 FOR NO KEY UPDATE;
 
+-- BLOCK lock_reservation
+SELECT
+  id
+FROM
+  pt_reservations
+WHERE
+  id = $reservation_id
+FOR SHARE;
+
 -- BLOCK select_variant
 SELECT
   to_jsonb(v.*) AS variant,

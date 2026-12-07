@@ -524,6 +524,58 @@ describe('Exam grace server', { concurrent: false }, () => {
       }
     }));
 
+  test.each(['beginSave', 'save'] as const)(
+    'rejects %s when a proctor concurrently extends the PrairieTest reservation',
+    async (procedure) => {
+      const [user] = await generateAndEnrollUsers({
+        count: 1,
+        course_instance_id: courseInstanceId,
+      });
+      await withConfig({ features: { 'exam-grace-period': true } }, () =>
+        withUser(user, () =>
+          withPTReservation(
+            {
+              userId: user.id,
+              accessStart: start,
+              accessEnd: deadline,
+              examUuid: exam1AutomaticTestSuite.examUuid,
+            },
+            async () => {
+              const fixture = await createFixture(user, true);
+              const { token } = await client(fixture, start).context.query();
+              const grace = client(fixture, at(1_000), 'Public');
+              const begin = () => grace.beginSave.mutate({ token, variantId: fixture.variantId });
+              const saveId = procedure === 'save' ? (await begin()).id : null;
+              const { pending } = await runInTransactionAsync(async () => {
+                await execute(sql.extend_pt_reservation, {
+                  user_id: user.id,
+                  access_end: at(120_000),
+                });
+                const pending = (
+                  saveId === null
+                    ? begin()
+                    : grace.save.mutate({
+                        token,
+                        saveId,
+                        formData: { __variant_id: fixture.variantId, c: '17' },
+                      })
+                ).catch((error: unknown) => error);
+                // The old deadline is still visible to token verification until the extension commits.
+                await expect
+                  .poll(() => queryScalar(sql.is_blocking_other_transaction, z.boolean()), {
+                    timeout: 5_000,
+                  })
+                  .toBe(true);
+                return { pending };
+              });
+              expect(await pending).toMatchObject({ data: { code: 'FORBIDDEN' } });
+            },
+          ),
+        ),
+      );
+    },
+  );
+
   test.each(['modern', 'legacy'] as const)(
     'allows bounded PrairieTest recovery after ordinary access ends (%s)',
     async (accessModel) => {
