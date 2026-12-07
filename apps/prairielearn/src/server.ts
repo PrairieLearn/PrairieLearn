@@ -534,7 +534,7 @@ export async function initExpress(): Promise<Express> {
   ]);
   if (isEnterprise()) {
     // Service authentication is handled by this router, independently of browser sessions.
-    app.use('/pl/api/course-agent', (await import('./ee/routers/courseAgentUsage.js')).default);
+    app.use('/pl/api/course-agent', (await import('./ee/routers/courseAgentService.js')).default);
   }
   app.use((await import('./middlewares/authn.js')).default); // authentication, set res.locals.authn_user
   app.use('/pl/api/v1', (await import('./middlewares/authnToken.js')).default); // authn for the API, set res.locals.authn_user
@@ -563,10 +563,10 @@ export async function initExpress(): Promise<Express> {
   );
 
   // Set and check `res.locals.__csrf_token`. We exclude API routes and the course agent
-  // service's course data requests, which use tokens rather than cookies.
+  // service's tool requests, which use tokens rather than cookies.
   app.use(
     excludeRoutes(
-      ['/pl/api/', /^\/pl\/course\/\d+\/course_agent\/data(?:\/|$)/],
+      ['/pl/api/', /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/],
       (await import('./middlewares/csrfToken.js')).default,
     ),
   );
@@ -810,10 +810,10 @@ export async function initExpress(): Promise<Express> {
       '/pl/course/:course_id(\\d+)/course_agent/file',
       (await import('./ee/routers/courseAgentFile.js')).default,
     );
-    // The course agent service's course data requests; middlewares/authn.ts authenticates them.
+    // The routes behind the course agent's tools; middlewares/authn.ts authenticates them.
     app.use(
-      '/pl/course/:course_id(\\d+)/course_agent/data',
-      (await import('./ee/routers/courseAgentData/index.js')).default,
+      '/pl/course/:course_id(\\d+)/course_agent/tools',
+      (await import('./ee/routers/courseAgentTools/index.js')).default,
     );
     app.use(
       '/pl/course/:course_id(\\d+)/course_agent',
