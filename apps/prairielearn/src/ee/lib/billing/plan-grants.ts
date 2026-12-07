@@ -1,12 +1,14 @@
+import type { CourseInstancePageAuthzData } from '../../../lib/authz-data-lib.js';
 import {
+  type Course,
   type CourseInstance,
   CourseInstanceSchema,
   type Institution,
   InstitutionSchema,
   type Question,
+  type User,
 } from '../../../lib/db-types.js';
 import { features } from '../../../lib/features/index.js';
-import type { ResLocalsForPage } from '../../../lib/res-locals.js';
 import {
   getPlanGrantsForPartialContexts,
   getPlanNamesFromPlanGrants,
@@ -18,7 +20,12 @@ import { type PlanFeatureName, planGrantsMatchPlanFeatures } from './plans-types
 
 type ResLocals = Record<string, any>;
 
-function userHasRole(authz_data: any) {
+type AuthenticatedCourseRoles = Pick<
+  CourseInstancePageAuthzData,
+  'authn_course_role' | 'authn_course_instance_role'
+>;
+
+function userHasRole(authz_data: AuthenticatedCourseRoles) {
   // We won't check plan grants if the user has a specific role in the course
   // or course instance. We always grant instructor-like users access to all
   // features.
@@ -82,8 +89,15 @@ export async function checkPlanGrants({
 }
 
 export async function checkPlanGrantsForQuestion(
-  locals: ResLocalsForPage<'course-instance'>,
-  question: Question,
+  locals: {
+    authz_data: AuthenticatedCourseRoles;
+    institution: Pick<Institution, 'id'>;
+    course: Pick<Course, 'id'>;
+    course_instance: Pick<CourseInstance, 'id'>;
+    authn_user: Pick<User, 'id'>;
+    user: Pick<User, 'id'>;
+  },
+  question: Pick<Question, 'external_grading_image' | 'workspace_image'>,
 ) {
   if (userHasRole(locals.authz_data)) {
     return true;
