@@ -11,8 +11,8 @@ import { z } from 'zod';
 import {
   type ApprovalMode,
   type PageCatalog,
-  type RequestChangesResult,
-  ReviewSchema,
+  type ReviewDecision,
+  ServiceReviewSchema,
 } from '@prairielearn/course-agent-types';
 import * as error from '@prairielearn/error';
 
@@ -163,39 +163,46 @@ export async function setCourseAgentApprovalMode(
   }
 }
 
-/** The review and its snapshot, or null once the agent has received its result. */
-export async function getCourseAgentReview(agentConversationId: string, reviewId: string) {
-  const { url, headers } = buildCourseAgentServiceRequest(
-    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}`,
-  );
-  // The result sweep fetches reviews one at a time, so one stalled response must not hold it.
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
-  if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the course agent review');
-  return ReviewSchema.nullable().parse(await response.json());
-}
-
-/** Repeats are harmless: the service keys results by review ID. */
-export async function deliverCourseAgentReviewResult(
+/** The service's record of a review, or null if it has none. */
+export async function getCourseAgentReview(
   agentConversationId: string,
   reviewId: string,
-  result: RequestChangesResult,
+  { forSave = false }: { forSave?: boolean } = {},
 ) {
   const { url, headers } = buildCourseAgentServiceRequest(
-    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}/outcome`,
+    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}${forSave ? '?snapshot=running' : ''}`,
+  );
+  const response = await fetch(url, {
+    headers,
+    signal: AbortSignal.timeout(forSave ? 15_000 : 30_000),
+  });
+  if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the course agent review');
+  return ServiceReviewSchema.nullable().parse(await response.json());
+}
+
+/**
+ * Relays the instructor's decision on a review; the caller must have checked that they own the
+ * conversation. The service starts saving approved changes before it answers.
+ */
+export async function decideCourseAgentReview(
+  agentConversationId: string,
+  reviewId: string,
+  decision: ReviewDecision,
+) {
+  const { url, headers } = buildCourseAgentServiceRequest(
+    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}/decision`,
   );
   const response = await fetch(url, {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify(result),
-    // The agent records the result and continues in the background, so this returns promptly.
-    signal: AbortSignal.timeout(30_000),
+    body: JSON.stringify(decision),
+    // Starting a save job waits up to 30 seconds for PrairieLearn, and overlapping decisions serialize.
+    signal: AbortSignal.timeout(60_000),
   });
-  if (!response.ok) {
-    // 409 means the service already has a different result for this review.
-    throw new error.HttpStatusError(
-      response.status === 409 ? 409 : 502,
-      'Could not deliver the review result.',
-    );
+  if (response.status === 404) {
+    throw new error.HttpStatusError(409, 'This request is no longer pending.');
   }
-  z.object({ outcomeRecorded: z.literal(true) }).parse(await response.json());
+  if (response.status === 409) throw new error.HttpStatusError(409, await response.text());
+  if (!response.ok) throw new error.HttpStatusError(502, 'Could not record the decision.');
+  return z.object({ decision: z.enum(['approved', 'denied']) }).parse(await response.json());
 }
