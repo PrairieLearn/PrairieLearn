@@ -120,6 +120,7 @@ export async function beginExamGraceSave({
   now: () => Date;
 }) {
   const admissionEnd = context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
+  // An on-time request may finish parsing or acquire the assessment lock after the cutoff.
   if (!context.canSave || receivedAt < context.deadline || receivedAt.getTime() >= admissionEnd) {
     throw new HttpStatusError(403, 'The exam saving period is not available');
   }
@@ -133,17 +134,13 @@ export async function beginExamGraceSave({
       now: now(),
       assessment_instance_id: instance.id,
     });
-    const admittedAt = now();
-    if (admittedAt.getTime() >= admissionEnd) {
-      throw new HttpStatusError(403, 'The exam saving period is not available');
-    }
     const save = await insertAssessmentInstanceGraceSave({
       id: randomUUID(),
       assessment_instance_id: instance.id,
       variant_id: variantId,
       user_id: context.userId,
       deadline: context.deadline,
-      expires_at: new Date(admittedAt.getTime() + EXAM_GRACE_ADMISSION_DURATION_MS),
+      expires_at: new Date(now().getTime() + EXAM_GRACE_ADMISSION_DURATION_MS),
       credit: context.credit,
       mode: context.mode,
     });
