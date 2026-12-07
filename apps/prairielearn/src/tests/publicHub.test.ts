@@ -1,10 +1,16 @@
 import { afterAll, assert, beforeAll, beforeEach, describe, it } from 'vitest';
 
+import { execute, loadSqlEquiv } from '@prairielearn/postgres';
+
 import { config } from '../lib/config.js';
 import type { Course } from '../lib/db-types.js';
 import { features } from '../lib/features/index.js';
 import { EXAMPLE_COURSE_PATH, TEST_COURSE_PATH } from '../lib/paths.js';
-import { selectCourseByShortName, updateCourseSharingName } from '../models/course.js';
+import {
+  selectCourseByShortName,
+  selectOrInsertCourseByPath,
+  updateCourseSharingName,
+} from '../models/course.js';
 import { selectQuestionByQid, updateQuestion } from '../models/question.js';
 import { selectUserByUid } from '../models/user.js';
 
@@ -14,6 +20,7 @@ import * as helperServer from './helperServer.js';
 const siteUrl = `http://localhost:${config.serverPort}`;
 const hubPath = '/pl/public/hub';
 const hubUrl = siteUrl + hubPath;
+const sql = loadSqlEquiv(import.meta.url);
 
 describe('Content Hub', () => {
   let course: Course;
@@ -139,6 +146,25 @@ describe('Content Hub', () => {
     const empty = await fetchCheerio(`${hubUrl}?q=missing-hub-question`);
     assert.equal(empty.status, 200);
     assert.lengthOf(empty.$('a[href$="/preview"]'), 0);
+  });
+
+  it('shows the number of distinct institutions with copies on the question card', async () => {
+    const question = await selectQuestionByQid({ course_id: course.id, qid: 'partialCredit1' });
+    const href = `/pl/public/course/${course.id}/question/${question.id}/preview`;
+    const searchUrl = `${hubUrl}?q=partial+credit+1`;
+    const before = await fetchCheerio(searchUrl);
+    assert.include(before.$(`a[href="${href}"]`).text(), 'Copied by 0 institutions');
+
+    const exampleCourse = await selectCourseByShortName('XC 101');
+    const anotherCourse = await selectOrInsertCourseByPath('/hub-adopter');
+    await execute(sql.insert_question_copies, {
+      source_question_id: question.id,
+      destination_course_ids: [exampleCourse.id, anotherCourse.id],
+    });
+
+    const after = await fetchCheerio(searchUrl);
+    assert.equal(after.status, 200);
+    assert.match(after.$(`a[href="${href}"]`).text().trim(), /Copied by 1 institution$/);
   });
 
   it('honors a source course disabling sharing even when the institution enables it', async () => {

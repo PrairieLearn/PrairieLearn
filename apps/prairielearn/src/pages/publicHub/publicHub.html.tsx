@@ -16,12 +16,14 @@ const typeBadges = {
 
 export function PublicHub({
   results,
+  institutionCounts,
   courses,
   filters,
   page,
   pageCount,
 }: {
   results: HubResults;
+  institutionCounts: ReadonlyMap<string, number>;
   courses: { id: string; name: string }[];
   filters: HubFilters;
   page: number;
@@ -113,6 +115,7 @@ export function PublicHub({
           <div className="row row-cols-1 row-cols-sm-2 row-cols-xl-3 g-3">
             {results.questions.map((question) => {
               const badge = typeBadges[question.type];
+              const institutionCount = institutionCounts.get(question.id) ?? 0;
               return (
                 <article key={question.id} className="col">
                   <div className="list-group h-100">
@@ -130,6 +133,10 @@ export function PublicHub({
                           </span>
                         </div>
                         <h2 className="h6 mb-0">{question.title}</h2>
+                        <p className="small text-muted mt-1 mb-0">
+                          Copied by {institutionCount}{' '}
+                          {institutionCount === 1 ? 'institution' : 'institutions'}
+                        </p>
                       </div>
                       <i className="bi bi-chevron-right flex-shrink-0" aria-hidden="true" />
                     </a>

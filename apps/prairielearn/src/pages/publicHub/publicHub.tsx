@@ -9,6 +9,7 @@ import { IdSchema, parseRequestQuery } from '@prairielearn/zod';
 import { PageLayout } from '../../components/PageLayout.js';
 import { features } from '../../lib/features/index.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
+import { selectQuestionCopyAdoption } from '../../models/question.js';
 
 import { PublicHub } from './publicHub.html.js';
 import { HubResultsSchema, HubTypeFilterSchema, publicHubUrl } from './publicHub.types.js';
@@ -83,6 +84,16 @@ router.get(
       return;
     }
 
+    const adoption = results.questions.length
+      ? await selectQuestionCopyAdoption(results.questions.map((question) => question.id))
+      : [];
+    const institutionCounts = new Map(
+      adoption.map(({ question_id, downstream_institution_count }) => [
+        question_id,
+        downstream_institution_count,
+      ]),
+    );
+
     res.send(
       PageLayout({
         resLocals: res.locals,
@@ -91,6 +102,7 @@ router.get(
         content: (
           <PublicHub
             results={results}
+            institutionCounts={institutionCounts}
             courses={courses}
             filters={{ q, course, type }}
             page={page}
