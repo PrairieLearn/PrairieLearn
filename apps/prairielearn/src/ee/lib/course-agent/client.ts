@@ -141,7 +141,7 @@ export async function resumeCourseAgentConversation(agentConversationId: string)
         : 'Could not recover the course agent.',
     );
   }
-  return z.strictObject({ recovered: z.literal(true) }).parse(await response.json());
+  return z.object({ recovered: z.literal(true) }).parse(await response.json());
 }
 
 /** The caller must have checked that the instructor owns the conversation. */
