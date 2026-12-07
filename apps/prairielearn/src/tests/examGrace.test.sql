@@ -74,8 +74,8 @@ WITH
     INSERT INTO
       assessment_access_control_enrollments (assessment_access_control_rule_id, enrollment_id)
     SELECT
-      new_rule.id,
-      e.id
+      new_rule.id AS assessment_access_control_rule_id,
+      e.id AS enrollment_id
     FROM
       new_rule,
       enrollments e
