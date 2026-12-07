@@ -2,14 +2,17 @@ import { getAgentByName } from 'agents';
 import { Hono } from 'hono';
 
 import {
+  ApprovalModeSchema,
   CreateConversationInput,
   MAX_ATTACHMENT_BYTES,
+  MAX_THUMBNAIL_BYTES,
   PageCatalogSchema,
-  RequestChangesResultSchema,
+  ReviewDecisionInput,
+  SetApprovalModeInput,
   UUID_PATTERN,
 } from '@prairielearn/course-agent-types';
 
-import { uploadKey } from '../conversation/attachments.js';
+import { imageType, thumbnailKey, uploadKey } from '../conversation/attachments.js';
 import { reportError } from '../monitoring.js';
 
 import { isAuthorized } from './auth.js';
@@ -52,12 +55,18 @@ app.post('/conversations/local', async (c) => {
   }
   const pages = parsePagesHeader(c.req.header('X-PL-Pages'));
   if (!pages.success) return c.text('Invalid page catalog', 400);
+  const approvalMode = ApprovalModeSchema.optional().safeParse(c.req.header('X-PL-Approval-Mode'));
+  if (!approvalMode.success) return c.text('Invalid approval mode', 400);
   const id = crypto.randomUUID();
   const archiveKey = `local-sources/${id}.tar.gz`;
   await c.env.CHECKPOINTS.put(archiveKey, c.req.raw.body);
   try {
     const conversation = await getAgentByName(c.env.Conversation, id);
-    await conversation.initialize({ type: 'local', archiveKey, directory }, pages.data);
+    await conversation.initialize(
+      { type: 'local', archiveKey, directory },
+      pages.data,
+      approvalMode.data,
+    );
   } catch (error) {
     await c.env.CHECKPOINTS.delete(archiveKey);
     throw error;
@@ -70,8 +79,8 @@ app.post('/conversations', async (c) => {
   if (!input.success) return c.text('Invalid request', 400);
   const id = crypto.randomUUID();
   const conversation = await getAgentByName(c.env.Conversation, id);
-  const { pages, ...source } = input.data;
-  await conversation.initialize({ type: 'github', ...source }, pages);
+  const { pages, approvalMode, ...source } = input.data;
+  await conversation.initialize({ type: 'github', ...source }, pages, approvalMode);
   return c.json({ id }, 201);
 });
 
@@ -80,6 +89,16 @@ conversations.use('/:id/*', async (c, next) => {
   if (!UUID_PATTERN.test(c.req.param('id')!)) return c.notFound();
   await next();
 });
+conversations.use('/:id/uploads/:uploadId/*', async (c, next) => {
+  if (!UUID_PATTERN.test(c.req.param('uploadId')!)) return c.notFound();
+  await next();
+});
+
+/** A request body's declared size, if it is 1 to `max` bytes. R2 requires a known length. */
+function bodySize(request: Request, max: number) {
+  const size = Number(request.headers.get('Content-Length'));
+  return request.body && Number.isSafeInteger(size) && size >= 1 && size <= max ? size : null;
+}
 
 conversations.post('/:id/resume', async (c) => {
   const conversation = await getAgentByName(c.env.Conversation, c.req.param('id'));
@@ -96,12 +115,9 @@ conversations.post('/:id/resume', async (c) => {
 });
 
 // The browser uploads each attachment before sending the message that refers to it by ID.
-// R2 requires a known length, which the Content-Length check also bounds.
 conversations.post('/:id/uploads', async (c) => {
-  const size = Number(c.req.header('Content-Length'));
-  if (!c.req.raw.body || !Number.isSafeInteger(size) || size < 1 || size > MAX_ATTACHMENT_BYTES) {
-    return c.text(`Expected a file of 1 to ${MAX_ATTACHMENT_BYTES} bytes`, 400);
-  }
+  const size = bodySize(c.req.raw, MAX_ATTACHMENT_BYTES);
+  if (size === null) return c.text(`Expected a file of 1 to ${MAX_ATTACHMENT_BYTES} bytes`, 400);
   // The conversation's Durable Object reserves room, so concurrent uploads can't overshoot the cap.
   const conversation = await getAgentByName(c.env.Conversation, c.req.param('id'));
   if (!(await conversation.reserveUpload(size))) {
@@ -117,20 +133,70 @@ conversations.post('/:id/uploads', async (c) => {
   return c.json({ id }, 201);
 });
 
-conversations.get('/:id/reviews/:reviewId', async (c) => {
-  const conversation = await getAgentByName(c.env.Conversation, c.req.param('id'));
-  return c.json(await conversation.getReview(c.req.param('reviewId')));
+conversations.get('/:id/uploads/:uploadId', async (c) => {
+  const upload = await c.env.CHECKPOINTS.get(uploadKey(c.req.param('id'), c.req.param('uploadId')));
+  if (!upload) return c.notFound();
+  return new Response(upload.body, {
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': String(upload.size),
+    },
+  });
 });
 
-// PrairieLearn may send a result more than once; the review ID makes repeats harmless.
-conversations.post('/:id/reviews/:reviewId/outcome', async (c) => {
-  const result = RequestChangesResultSchema.safeParse(await c.req.json().catch(() => null));
-  if (!result.success) return c.text('Invalid result', 400);
-  const conversation = await getAgentByName(c.env.Conversation, c.req.param('id'));
-  if (!(await conversation.recordReviewResult(c.req.param('reviewId'), result.data))) {
-    return c.text('This review already has a different result', 409);
+// The browser makes an image's preview, since Workers can't resize images without a paid service.
+// Only an existing upload gets one, so thumbnails can't fill the bucket past the upload cap.
+conversations.post('/:id/uploads/:uploadId/thumbnail', async (c) => {
+  if (bodySize(c.req.raw, MAX_THUMBNAIL_BYTES) === null) {
+    return c.text(`Expected a thumbnail of 1 to ${MAX_THUMBNAIL_BYTES} bytes`, 400);
   }
-  return c.json({ outcomeRecorded: true });
+  const { id, uploadId } = c.req.param();
+  if (!(await c.env.CHECKPOINTS.head(uploadKey(id, uploadId)))) return c.notFound();
+  const bytes = new Uint8Array(await c.req.arrayBuffer());
+  const contentType = imageType(bytes);
+  if (!contentType) return c.text('Expected a PNG, JPEG, GIF, or WebP thumbnail', 415);
+  await c.env.CHECKPOINTS.put(thumbnailKey(id, uploadId), bytes, { httpMetadata: { contentType } });
+  return c.body(null, 204);
+});
+
+conversations.get('/:id/uploads/:uploadId/thumbnail', async (c) => {
+  const thumbnail = await c.env.CHECKPOINTS.get(
+    thumbnailKey(c.req.param('id'), c.req.param('uploadId')),
+  );
+  if (!thumbnail) return c.notFound();
+  return new Response(thumbnail.body, {
+    headers: {
+      'Content-Type': thumbnail.httpMetadata!.contentType!,
+    },
+  });
+});
+
+conversations.put('/:id/approval-mode', async (c) => {
+  const input = SetApprovalModeInput.safeParse(await c.req.json().catch(() => null));
+  if (!input.success) return c.text('Invalid approval mode', 400);
+  const conversation = await getAgentByName(c.env.Conversation, c.req.param('id'));
+  await conversation.setApprovalMode(input.data.approvalMode);
+  return c.json({ approvalMode: input.data.approvalMode });
+});
+
+conversations.get('/:id/reviews/:reviewId', async (c) => {
+  const conversation = await getAgentByName(c.env.Conversation, c.req.param('id'));
+  return c.json(
+    await conversation.getReview(c.req.param('reviewId'), {
+      forSave: c.req.query('snapshot') === 'running',
+    }),
+  );
+});
+
+// PrairieLearn relays the instructor's decision once it has checked they own the conversation.
+conversations.post('/:id/reviews/:reviewId/decision', async (c) => {
+  const input = ReviewDecisionInput.safeParse(await c.req.json().catch(() => null));
+  if (!input.success) return c.text('Invalid decision', 400);
+  const conversation = await getAgentByName(c.env.Conversation, c.req.param('id'));
+  const decided = await conversation.decideReview(c.req.param('reviewId'), input.data);
+  if (!decided) return c.text('No such review', 404);
+  if ('conflict' in decided) return c.text(decided.conflict, 409);
+  return c.json(decided);
 });
 
 conversations.on('GET', ['/:id', '/:id/get-messages'], async (c) => {

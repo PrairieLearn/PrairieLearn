@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Fragment, type ReactNode } from 'react';
 import { Button, Card } from 'react-bootstrap';
-import { type FieldErrors, get } from 'react-hook-form';
+import { type FieldError, type FieldErrors, get } from 'react-hook-form';
 
 import { run } from '@prairielearn/run';
 
@@ -307,7 +307,8 @@ export function generateDefaultRuleDateTableRows(
           ? formatCreditPercent(afterLastDeadline.credit)
           : 'Practice for zero credit'
         : 'No submissions allowed',
-      error: get(formErrors, 'afterLastDeadline.credit')?.message,
+      error: get<typeof formErrors, FieldError | undefined>(formErrors, 'afterLastDeadline.credit')
+        ?.message,
       current: isAfterLastSegment,
       currentVariant,
     });
@@ -672,7 +673,8 @@ function generateOverrideFieldItems(
     items.push({
       label: 'After last deadline',
       value: formatAfterLastDeadline(rule.afterLastDeadline),
-      error: get(formErrors, 'afterLastDeadline.credit')?.message,
+      error: get<typeof formErrors, FieldError | undefined>(formErrors, 'afterLastDeadline.credit')
+        ?.message,
     });
   }
 
@@ -1115,14 +1117,14 @@ export function DefaultRuleCurrentIndicator({
 
 export function PrairieTestExamsTable({
   exams,
-  beforeReleaseListed,
+  dateControlEnabled,
   initialMetadata,
   ptHost,
   formErrors,
   canFetchMetadata,
 }: {
   exams: DefaultRuleData['prairieTestExams'];
-  beforeReleaseListed: boolean;
+  dateControlEnabled: boolean;
   initialMetadata: PrairieTestExamMetadata[];
   ptHost: string;
   formErrors?: FieldErrors<DefaultRuleData>;
@@ -1261,9 +1263,8 @@ export function PrairieTestExamsTable({
         })}
       </div>
       <div className="access-summary-card-footer">
-        <span>{formatListedForStudents(beforeReleaseListed)} before the exam</span>
-        <span className="mx-1">·</span>
-        <span>PrairieTest controls access and time limits during reservations</span>
+        PrairieTest controls access and time limits during reservations.
+        {dateControlEnabled && <> Date control also allows access outside PrairieTest.</>}
       </div>
     </div>
   );

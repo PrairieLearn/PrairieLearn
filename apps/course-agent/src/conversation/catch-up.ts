@@ -4,8 +4,11 @@ import {
   InputRequestPartSchema,
   NavigationPartSchema,
   type RequestChangesResult,
+  type SteerPart,
+  SteerPartSchema,
   ToolCallSchema,
   UserMessageMetadataSchema,
+  steerTag,
 } from '@prairielearn/course-agent-types';
 
 import { attachmentOf, attachmentPath } from './attachments.js';
@@ -81,6 +84,22 @@ export function describeDenialMessage(text: string) {
 }
 
 /**
+ * A result the agent has not received, sent with the instructor's next message: they stopped the
+ * agent, or its delivery failed, so the result waited for them instead of starting a turn.
+ */
+export function describeResultWithMessage(
+  result: RequestChangesResult,
+  source: 'github' | 'local',
+  text: string,
+) {
+  return [
+    describeReviewResult(result, source),
+    'The instructor has since sent a message, which comes first if it changes what to do next.',
+    `Their message:\n\n${text}`,
+  ].join('\n\n');
+}
+
+/**
  * The delivery turn's input: the summary, what the agent should do next, and any save or sync
  * output. The agent never sees the result's structure, only this text.
  */
@@ -131,9 +150,26 @@ export function turnMarker(tag: string, summary: string): UIMessageChunk {
   return { type: 'data-turn', id: tag, data: { tag, summary } };
 }
 
+/** Marks, in chat history, that the turn's user message carried a review's result. */
+export function reviewResultMarker(reviewId: string, summary: string): UIMessageChunk {
+  return {
+    type: 'data-review-result',
+    id: `review-result:${reviewId}`,
+    data: { reviewId, summary },
+  };
+}
+
 /** Marks, in chat history, that the turn's user message denied a pending review. */
 export function denialMarker(reviewId: string): UIMessageChunk {
   return { type: 'data-denial', id: `denial:${reviewId}`, data: { reviewId } };
+}
+
+/**
+ * Marks, in chat history, a message staff sent while the agent was working. It sits in the
+ * agent's reply where it arrived, since the turn that receives it is already running.
+ */
+export function steerMarker(steer: SteerPart): UIMessageChunk {
+  return { type: 'data-steer', id: steerTag(steer.id), data: steer };
 }
 
 interface Turn {
@@ -200,6 +236,8 @@ function describePart(part: UIMessage['parts'][number]) {
       const navigation = NavigationPartSchema.safeParse(part.data).data;
       return navigation ? `[Offered to open ${navigation.label} (${navigation.subtitle}).]` : '';
     }
+    case 'data-reload':
+      return '[Offered to reload the page.]';
     case 'file': {
       const attachment = attachmentOf(part);
       return attachment ? `[Attached ${attachmentPath(attachment)}]` : '';
@@ -220,6 +258,24 @@ function splitTurns(history: UIMessage[]) {
       if (part.type === 'data-turn') {
         const { tag, summary } = part.data as { tag: string; summary: string };
         turns.push({ tag, entries: [`PrairieLearn: ${summary}`] });
+        continue;
+      }
+      if (part.type === 'data-steer') {
+        // Codex saves the message under its own tag, so the thread's position can be found from
+        // it. Anything the agent wrote after it is missed along with it.
+        const steer = SteerPartSchema.safeParse(part.data).data;
+        if (steer) {
+          turns.push({
+            tag: steerTag(steer.id),
+            entries: [`${staffSpeaker({ location: steer.location })}: ${steer.text.trim()}`],
+          });
+        }
+        continue;
+      }
+      if (part.type === 'data-review-result') {
+        // Like a denial marker, it describes the user message before it.
+        const { summary } = part.data as { summary: string };
+        turns.at(-1)?.entries.unshift(`PrairieLearn: ${summary}`);
         continue;
       }
       if (part.type === 'data-denial') {
