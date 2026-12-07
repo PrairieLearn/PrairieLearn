@@ -1,7 +1,9 @@
 import { Router } from 'express';
+import { errors } from 'oidc-provider';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
+import { runInTransactionAsync } from '@prairielearn/postgres';
 
 import { PageLayout } from '../../../components/PageLayout.js';
 import { features } from '../../../lib/features/index.js';
@@ -32,7 +34,7 @@ function redirectTarget(redirectUri: string) {
     return { website: null, local: url.hostname };
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    return { website: null, local: `${url.protocol}//${url.host}` };
+    return { website: null, local: url.host ? `${url.protocol}//${url.host}` : redirectUri };
   }
   return { website: url.host, local: null };
 }
@@ -94,7 +96,7 @@ function ApprovalForm({
             <li key={scope}>{OAUTH_SCOPES[scope]}</li>
           ))}
         </ul>
-        <p className="small text-muted">Access ends after 90 days.</p>
+        <p className="small text-muted">Access ends after 30 days unused, or after 90 days.</p>
         <form method="POST" className="d-flex justify-content-end gap-2">
           <input type="hidden" name="__csrf_token" value={csrfToken} />
           <button type="submit" name="__action" value="deny" className="btn btn-outline-secondary">
@@ -121,11 +123,31 @@ router.use(
   }),
 );
 
+async function loadInteractionDetails(
+  req: Parameters<ReturnType<typeof getOauthProvider>['interactionDetails']>[0],
+  res: Parameters<ReturnType<typeof getOauthProvider>['interactionDetails']>[1],
+) {
+  const provider = getOauthProvider();
+  try {
+    return { provider, details: await provider.interactionDetails(req, res) };
+  } catch (err) {
+    if (err instanceof errors.SessionNotFound) {
+      throw new HttpStatusError(
+        400,
+        'This connection request expired. Start connecting again from your agent.',
+      );
+    }
+    throw err;
+  }
+}
+
 router.get(
   '/:uid',
   typedAsyncHandler<'plain'>(async (req, res) => {
-    const provider = getOauthProvider();
-    const { params } = await provider.interactionDetails(req, res);
+    const {
+      provider,
+      details: { params },
+    } = await loadInteractionDetails(req, res);
     const client = await provider.Client.find(z.string().parse(params.client_id));
     if (!client) throw new HttpStatusError(400, 'This app cannot be identified by PrairieLearn.');
     const { authn_user } = res.locals;
@@ -151,8 +173,10 @@ router.get(
 router.post(
   '/:uid',
   typedAsyncHandler<'plain'>(async (req, res) => {
-    const provider = getOauthProvider();
-    const { params } = await provider.interactionDetails(req, res);
+    const {
+      provider,
+      details: { params },
+    } = await loadInteractionDetails(req, res);
     const { __action } = z.object({ __action: z.enum(['approve', 'deny']) }).parse(req.body);
     if (__action === 'deny') {
       await provider.interactionFinished(req, res, {
@@ -169,19 +193,22 @@ router.post(
     const accountId = res.locals.authn_user.id;
     const grant = new provider.Grant({ accountId, clientId });
     grant.addOIDCScope(OAUTH_SCOPE_NAMES.join(' '));
-    grant.addResourceScope(
-      isMcpResource(params.resource) ? params.resource : getMcpResource(),
-      OAUTH_SCOPE_NAMES.join(' '),
-    );
-    const grantId = await grant.save();
-    await updateOauthGrantClientName({
-      id: grantId,
-      client_name: sanitizeClientName(client.clientName),
-    });
-    await deleteOauthGrantsForUserAndClient({
-      user_id: accountId,
-      client_id: clientId,
-      keep_grant_id: grantId,
+    grant.addResourceScope(getMcpResource(), OAUTH_SCOPE_NAMES.join(' '));
+    if (isMcpResource(params.resource) && params.resource !== getMcpResource()) {
+      grant.addResourceScope(params.resource, OAUTH_SCOPE_NAMES.join(' '));
+    }
+    const grantId = await runInTransactionAsync(async () => {
+      const savedGrantId = await grant.save();
+      await updateOauthGrantClientName({
+        id: savedGrantId,
+        client_name: sanitizeClientName(client.clientName),
+      });
+      await deleteOauthGrantsForUserAndClient({
+        user_id: accountId,
+        client_id: clientId,
+        keep_grant_id: savedGrantId,
+      });
+      return savedGrantId;
     });
     await provider.interactionFinished(req, res, {
       // PrairieLearn's session says who the user is. The library keeps a session of its own, which

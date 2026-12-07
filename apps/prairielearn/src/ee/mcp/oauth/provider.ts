@@ -161,18 +161,32 @@ function configuration(): Configuration {
         },
       },
     },
+    fetch(url, options) {
+      // Send a descriptive User-Agent so WAFs do not reject outbound CIMD fetches with 403.
+      const headers = new Headers(options?.headers);
+      headers.set('user-agent', 'PrairieLearn-OAuth/1.0 (+https://prairielearn.com)');
+      return globalThis.fetch(url, { ...options, headers });
+    },
   };
 }
 
 let provider: Provider | undefined;
 
 /** Log external CIMD fetch/metadata failures as warnings rather than Sentry errors. */
-function logClientMetadataError(_ctx: unknown, err: unknown) {
+function logClientMetadataError(
+  ctx: { oidc?: { params?: Record<string, unknown> } } | undefined,
+  err: unknown,
+) {
   if (
     err instanceof errors.InvalidClient &&
     err.error_description?.startsWith('client_id metadata document')
   ) {
-    logger.warn('OAuth client metadata document error', { error: err.error_description });
+    logger.warn('OAuth client metadata document error', {
+      client_id: ctx?.oidc?.params?.client_id,
+      error: err.error_description,
+      detail: err.error_detail,
+      cause: err.cause instanceof Error ? err.cause.message : undefined,
+    });
   }
 }
 
@@ -188,6 +202,7 @@ export function getOauthProvider() {
     provider.proxy = Boolean(config.trustProxy);
     provider.on('authorization.error', logClientMetadataError);
     provider.on('grant.error', logClientMetadataError);
+    provider.on('revocation.error', logClientMetadataError);
     provider.on('server_error', (ctx, err) => {
       Sentry.captureException(err);
       logger.error('OAuth server error', err);

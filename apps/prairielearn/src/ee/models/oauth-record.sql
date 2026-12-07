@@ -68,7 +68,8 @@ WHERE
 -- BLOCK delete_oauth_records_by_grant_id
 DELETE FROM oauth_records
 WHERE
-  grant_id = $grant_id;
+  model = $model
+  AND grant_id = $grant_id;
 
 -- BLOCK delete_oauth_grant
 DELETE FROM oauth_records

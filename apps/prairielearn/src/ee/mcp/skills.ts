@@ -6,6 +6,7 @@ import { loadSkills } from '@modelcontextprotocol/server/ext/skills/node';
 
 import { logger } from '@prairielearn/logger';
 
+import { config } from '../../lib/config.js';
 import { REPOSITORY_ROOT_PATH } from '../../lib/paths.js';
 
 /**
@@ -18,14 +19,19 @@ let skillCatalog: Promise<SkillCatalog> | undefined;
 
 /**
  * The skills as the MCP skills extension serves them, at `skill://prairielearn/<name>/SKILL.md`.
- * An agent checks each file against the digest computed here, and the files only change with a
- * deploy, so they are read once.
+ * Cached in production and reloaded on every call in dev mode so local edits show up at once.
  */
 export async function getSkillCatalog() {
-  skillCatalog ??= loadSkills(SKILLS_ROOT, {
-    prefix: 'prairielearn',
-    onWarning: (warning) => logger.warn('MCP skill not served as published', warning),
-  }).catch((err) => {
+  const load = () =>
+    loadSkills(SKILLS_ROOT, {
+      prefix: 'prairielearn',
+      onWarning: (warning) => logger.warn('MCP skill not served as published', warning),
+    });
+  if (config.devMode) {
+    skillCatalog = undefined;
+    return await load();
+  }
+  skillCatalog ??= load().catch((err) => {
     skillCatalog = undefined;
     throw err;
   });
@@ -37,33 +43,14 @@ interface SkillSummary {
   description: string;
 }
 
-/** `name` and `description` from the YAML block that starts a SKILL.md. Both are single lines. */
-function parseFrontmatter(markdown: string) {
-  const block = /^---\n([\s\S]*?)\n---/.exec(markdown)?.[1] ?? '';
-  const field = (key: string) =>
-    new RegExp(`^${key}:\\s*(.*)$`, 'm')
-      .exec(block)?.[1]
-      .replace(/^["']|["']$/g, '')
-      .trim();
-  return { name: field('name'), description: field('description') };
-}
-
 export async function listSkills(): Promise<SkillSummary[]> {
-  const entries = await fs.readdir(SKILLS_ROOT, { withFileTypes: true });
-  const skills = await Promise.all(
-    entries
-      .filter((entry) => entry.isDirectory())
-      .map(async (entry) => {
-        const markdown = await fs
-          .readFile(path.join(SKILLS_ROOT, entry.name, 'SKILL.md'), 'utf8')
-          .catch(() => null);
-        if (markdown === null) return null;
-        const { description } = parseFrontmatter(markdown);
-        // A skill is addressed by its directory, which its `name` matches by convention.
-        return { name: entry.name, description: description ?? '' };
-      }),
-  );
-  return skills.filter((skill) => skill !== null).sort((a, b) => a.name.localeCompare(b.name));
+  const catalog = await getSkillCatalog();
+  return catalog.entries
+    .map((entry) => ({
+      name: entry.frontmatter.name,
+      description: entry.frontmatter.description,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Every file in a skill, as paths relative to the skill's directory. */

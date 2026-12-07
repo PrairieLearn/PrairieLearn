@@ -114,6 +114,6 @@ export class OauthRecordAdapter implements Adapter {
   }
 
   async revokeByGrantId(grantId: string) {
-    await deleteOauthRecordsByGrantId(grantId);
+    await deleteOauthRecordsByGrantId({ model: this.model, grant_id: grantId });
   }
 }

@@ -54,9 +54,15 @@ export async function deleteOauthRecord({ model, id }: { model: string; id: stri
   await execute(sql.delete_oauth_record, { model, id });
 }
 
-/** Deletes the codes and tokens issued for a grant. The grant itself is a separate record. */
-export async function deleteOauthRecordsByGrantId(grant_id: string) {
-  await execute(sql.delete_oauth_records_by_grant_id, { grant_id });
+/** Deletes records of a given model issued for a grant. The grant itself is a separate record. */
+export async function deleteOauthRecordsByGrantId({
+  model,
+  grant_id,
+}: {
+  model: string;
+  grant_id: string;
+}) {
+  await execute(sql.delete_oauth_records_by_grant_id, { model, grant_id });
 }
 
 /** Deletes a grant and everything issued for it. */

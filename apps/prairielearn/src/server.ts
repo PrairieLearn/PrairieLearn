@@ -397,14 +397,23 @@ export async function initExpress(): Promise<Express> {
     if (req.path === '/pl/webhooks/stripe') return next();
     // Leave multipart bodies untouched for multer routes and tRPC FormData inputs.
     if (isMultipartRequest(req)) return next();
-    // The OAuth authorization server reads request bodies itself.
-    if (req.path.startsWith('/pl/oauth/')) return next();
+    // The OAuth authorization server and MCP server read request bodies themselves.
+    if (req.path.startsWith('/pl/oauth/') || req.path === '/pl/mcp' || req.path === '/pl/mcp/') {
+      return next();
+    }
 
     // Limit to 5MB of JSON
     bodyParser.json({ limit: 5 * 1024 * 1024 })(req, res, next);
   });
   app.use((req, res, next) => {
-    if (isMultipartRequest(req) || req.path.startsWith('/pl/oauth/')) return next();
+    if (
+      isMultipartRequest(req) ||
+      req.path.startsWith('/pl/oauth/') ||
+      req.path === '/pl/mcp' ||
+      req.path === '/pl/mcp/'
+    ) {
+      return next();
+    }
     bodyParser.urlencoded({ extended: false, limit: 5 * 1536 * 1024 })(req, res, next);
   });
   app.use(cookieParser());
@@ -473,7 +482,12 @@ export async function initExpress(): Promise<Express> {
 
   // More middlewares
   app.use((await import('./middlewares/logResponse.js')).default); // defers to end of response
-  app.use((await import('./middlewares/cors.js')).default);
+  app.use(
+    excludeRoutes(
+      ['/pl/oauth/', '/.well-known/', /^\/pl\/mcp(?:\/|$)/],
+      (await import('./middlewares/cors.js')).default,
+    ),
+  );
   app.use((await import('./middlewares/content-security-policy.js')).default);
   app.use((await import('./middlewares/date.js')).default);
   app.use((await import('./middlewares/effectiveRequestChanged.js')).default);
@@ -553,11 +567,11 @@ export async function initExpress(): Promise<Express> {
     await enterpriseOnly(async () => (await import('./ee/webhooks/stripe/index.js')).default),
   );
 
-  // Set and check `res.locals.__csrf_token`. We exclude API routes and the course agent
-  // service's course data requests, which use tokens rather than cookies.
+  // Set and check `res.locals.__csrf_token`. We exclude API routes, OAuth endpoints (which manage
+  // their own state/XSRF), and course data token routes.
   app.use(
     excludeRoutes(
-      ['/pl/api/', /^\/pl\/course\/\d+\/course_agent\/data(?:\/|$)/],
+      ['/pl/api/', '/pl/oauth/', /^\/pl\/course\/\d+\/course_agent\/data(?:\/|$)/],
       (await import('./middlewares/csrfToken.js')).default,
     ),
   );
@@ -590,9 +604,13 @@ export async function initExpress(): Promise<Express> {
   app.use('/pl', (await import('./pages/home/home.js')).default);
   app.use('/pl/user/trpc', userTrpcRouter);
   app.use('/pl/settings', (await import('./pages/userSettings/userSettings.js')).default);
+  if (isEnterprise()) {
+    app.use((await import('./ee/mcp/router.js')).mcpBrowserOauthRouter);
+  }
   // Where a signed-in user approves an agent that wants to connect to the MCP server.
   app.use(
     '/pl/agent_approval',
+    (await import('./middlewares/forbidAccessInExamMode.js')).default,
     await enterpriseOnly(
       async () => (await import('./ee/pages/agentApproval/agentApproval.js')).default,
     ),

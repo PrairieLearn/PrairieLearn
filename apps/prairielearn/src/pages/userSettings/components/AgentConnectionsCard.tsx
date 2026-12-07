@@ -238,7 +238,7 @@ export function AgentConnectionsCard({
                   Connected at {formatDate(agent.created_at, timezone)}
                 </span>
                 <span className="text-muted">
-                  Access ends at {formatDate(agent.expires_at, timezone)}
+                  Access ends by {formatDate(agent.expires_at, timezone)} (or after 30 days unused)
                 </span>
               </div>
               <button

@@ -16,7 +16,7 @@ export async function selectAgentConnections(user_id: string) {
   const grants = await selectOauthGrantsForUser(user_id);
   return grants.map((oauth_grant) => {
     const grant = GrantPayloadSchema.parse(oauth_grant.payload);
-    const scopes = Object.values(grant.resources).join(' ').split(' ');
+    const scopes = [...new Set(Object.values(grant.resources).join(' ').split(' '))];
     return {
       id: oauth_grant.id,
       name: oauth_grant.client_name ?? 'An unnamed app',
