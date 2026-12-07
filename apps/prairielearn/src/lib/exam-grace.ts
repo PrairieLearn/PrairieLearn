@@ -149,7 +149,7 @@ export async function saveExamGraceSubmission({
   context: VerifiedExamGraceContext;
   saveId: string;
   formData: Record<string, string | string[]>;
-  now: Date;
+  now: () => Date;
   clientFingerprintId: string;
   course: Parameters<typeof saveSubmission>[3];
 }) {
@@ -164,7 +164,7 @@ export async function saveExamGraceSubmission({
       !admission ||
       !idsEqual(admission.assessment_instance_id, instance.id) ||
       !idsEqual(admission.user_id, context.userId) ||
-      admission.expires_at <= now ||
+      admission.expires_at <= now() ||
       admission.deadline.getTime() !== context.deadline.getTime() ||
       (context.source === 'assessment' &&
         instance.date_limit?.getTime() !== context.deadline.getTime())

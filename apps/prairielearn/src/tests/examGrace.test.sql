@@ -96,3 +96,23 @@ SET
   modern_access_control = TRUE
 WHERE
   id = $assessment_id;
+
+-- BLOCK lock_assessment_instance
+SELECT
+  id
+FROM
+  assessment_instances
+WHERE
+  id = $assessment_instance_id
+FOR NO KEY UPDATE;
+
+-- BLOCK is_blocking_other_transaction
+SELECT
+  EXISTS (
+    SELECT
+      1
+    FROM
+      pg_stat_activity
+    WHERE
+      pg_backend_pid() = ANY (pg_blocking_pids(pid))
+  );

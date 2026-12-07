@@ -4,8 +4,15 @@ import { type IncomingMessage, request } from 'node:http';
 import { createTRPCClient, httpLink } from '@trpc/client';
 import superjson from 'superjson';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { z } from 'zod';
 
-import { execute, loadSqlEquiv, queryRow, queryScalar } from '@prairielearn/postgres';
+import {
+  execute,
+  loadSqlEquiv,
+  queryRow,
+  queryScalar,
+  runInTransactionAsync,
+} from '@prairielearn/postgres';
 import { generatePrefixCsrfToken, generateSignedToken } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
 
@@ -398,6 +405,41 @@ describe('Exam grace server', { concurrent: false }, () => {
       expect(await client(fixture, at(62_000)).finish.mutate({ token })).toEqual({
         status: 'finished',
       });
+    });
+  });
+
+  test('rejects a save whose admission expires while waiting for the assessment lock', async () => {
+    await withExam(async (fixture) => {
+      const { token } = await client(fixture, start).context.query();
+      const grace = client(fixture, at(1_000));
+      const { id, expiresAt } = await grace.beginSave.mutate({
+        token,
+        variantId: fixture.variantId,
+      });
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(at(1_000));
+        const { save } = await runInTransactionAsync(async () => {
+          await execute(sql.lock_assessment_instance, {
+            assessment_instance_id: fixture.assessmentInstanceId,
+          });
+          const save = grace.save.mutate({
+            token,
+            saveId: id,
+            formData: { __variant_id: fixture.variantId, c: '17' },
+          });
+          await expect
+            .poll(() => queryScalar(sql.is_blocking_other_transaction, z.boolean()), {
+              timeout: 5_000,
+            })
+            .toBe(true);
+          vi.setSystemTime(new Date(expiresAt));
+          return { save };
+        });
+        await expect(save).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

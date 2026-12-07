@@ -101,7 +101,7 @@ const save = graceProcedure
         context: ctx.grace,
         saveId: input.saveId,
         formData: input.formData,
-        now: getCurrentRequestDate(ctx.locals),
+        now: () => getCurrentRequestDate(ctx.locals),
         clientFingerprintId,
         course: ctx.course,
       });
