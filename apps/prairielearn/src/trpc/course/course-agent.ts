@@ -86,13 +86,7 @@ export const courseAgentRouter = t.router({
         user_id: ctx.locals.authn_user.id,
       });
       if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
-      return postReviewDecision({
-        ...input,
-        course: ctx.course,
-        conversation,
-        user: ctx.locals.user,
-        authzData: ctx.authz_data,
-      });
+      return postReviewDecision({ ...input, conversation });
     }),
   list: courseAgentProcedure.query(async ({ ctx }) => {
     const conversations = await selectCourseAgentConversationsForUser({
