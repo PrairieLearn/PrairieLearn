@@ -39,7 +39,7 @@ export function initializeExamGrace(
     updateOtherTabs(),
   );
   const questionLabel = config.questionLabel ?? 'This question';
-  const serverClockOrigin = performance.now() - Date.parse(config.serverNow);
+  let serverClockOrigin = performance.now() - Date.parse(config.serverNow);
 
   rememberExamGraceToken(config.context);
 
@@ -128,6 +128,7 @@ export function initializeExamGrace(
           <button type="button" class="btn btn-outline-secondary" data-grace-discard>
             Discard answers
           </button>
+          <button type="button" class="btn btn-primary" data-grace-check hidden>Check again</button>
           <button type="button" class="btn btn-primary" data-grace-save disabled>
             Save answers
           </button>
@@ -137,6 +138,7 @@ export function initializeExamGrace(
     document.body.append(modalElement);
     const saveButton = modalElement.querySelector<HTMLButtonElement>('[data-grace-save]')!;
     const discardButton = modalElement.querySelector<HTMLButtonElement>('[data-grace-discard]')!;
+    const checkButton = modalElement.querySelector<HTMLButtonElement>('[data-grace-check]')!;
     const countdown = modalElement.querySelector<HTMLElement>('[data-grace-countdown]')!;
     const errorMessage = modalElement.querySelector<HTMLElement>('[data-grace-error]')!;
     const modal = window.bootstrap.Modal.getOrCreateInstance(modalElement, {
@@ -144,16 +146,31 @@ export function initializeExamGrace(
       keyboard: false,
     });
     let saving = false;
-    let recovery: Promise<'active' | 'ended' | 'unknown'> | undefined;
+    let recovery: Promise<'active' | 'grace' | 'ended' | 'unknown'> | undefined;
     let settled = false;
     let captureFailed = false;
     let failed = false;
     const saveId = crypto.randomUUID();
     let admitted = false;
     let admissionEnd: number | undefined;
+    const initialStatus = new AbortController();
+    let timer: number;
+    const updateSavingTime = (
+      status: Awaited<ReturnType<typeof client.examGrace.status.query>>,
+    ) => {
+      // The server may have received a slow request just before answering it.
+      serverClockOrigin = performance.now() - Date.parse(status.serverNow);
+      const confirmedEnd = serverClockOrigin + Date.parse(status.clientEnd);
+      clientEnd = status.phase === 'grace' ? confirmedEnd : Math.min(clientEnd, confirmedEnd);
+      const canSave =
+        (admissionEnd ?? clientEnd) > performance.now() &&
+        (admissionEnd !== undefined || status.phase === 'grace');
+      saveButton.disabled = saving || captureFailed || !variantId || !canSave;
+      return canSave;
+    };
     const showStatus = (outcome: 'saved' | 'discarded' | 'clean' | 'expired') => {
       settled = true;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       tabs.setPendingQuestion(null);
       if (form) resetQuestionFormState(form);
       const content = parseHTMLElement<HTMLDivElement>(document, ExamGraceStatus());
@@ -186,6 +203,7 @@ export function initializeExamGrace(
       updateOtherTabs = status.updatePendingQuestions;
     };
     const checkAccess = () => {
+      initialStatus.abort();
       recovery ??= (async () => {
         try {
           // A deadline extension invalidates the old token and restores ordinary access.
@@ -196,6 +214,8 @@ export function initializeExamGrace(
             { token: current?.token ?? config.context.token },
             { signal },
           );
+          if (!settled && status.phase === 'grace' && updateSavingTime(status))
+            return 'grace' as const;
           if (status.phase !== 'active') return 'ended' as const;
           const remainingMS =
             Date.parse(status.deadline) -
@@ -205,7 +225,7 @@ export function initializeExamGrace(
           if (!settled) {
             settled = true;
             expired = false;
-            window.clearInterval(timer);
+            window.clearTimeout(timer);
             tabs.setPendingQuestion(null);
             updateOtherTabs = () => {};
             if (question) question.inert = false;
@@ -236,44 +256,56 @@ export function initializeExamGrace(
       error.data?.code === 'FORBIDDEN' &&
       (await checkAccess()) === 'active';
     const finishSavingPeriod = async () => {
+      checkButton.disabled = true;
       saveButton.disabled = true;
       // Keep the draft until the server confirms the exam is still over.
       const access = await checkAccess();
-      if (settled) return;
-      tabs.setPendingQuestion(null);
-      if (captureFailed) return;
+      if (settled || captureFailed) return;
+      checkButton.hidden = access !== 'unknown';
+      saveButton.hidden = access === 'unknown';
+      if (access === 'grace') {
+        errorMessage.hidden = true;
+        tick();
+        return;
+      }
+      if (access === 'ended') tabs.setPendingQuestion(null);
+      checkButton.disabled = false;
       if (access === 'ended' && !failed) {
         showStatus('expired');
         return;
       }
       errorMessage.hidden = false;
-      errorMessage.textContent = !failed
-        ? "We couldn't confirm the saving period. Your answers are still on this tab. Please contact your instructor or proctor."
-        : workspaceOnly
-          ? "The saving period has ended. We couldn't confirm that your workspace files were submitted. Please contact your instructor or proctor."
-          : "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor.";
+      errorMessage.textContent =
+        access === 'unknown'
+          ? "We couldn't confirm the saving period. Your answers are still on this tab. Check again or contact your instructor or proctor."
+          : workspaceOnly
+            ? "The saving period has ended. We couldn't confirm that your workspace files were submitted. Please contact your instructor or proctor."
+            : "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor.";
     };
+    checkButton.addEventListener('click', () => void finishSavingPeriod());
     saveButton.disabled = !variantId;
     const tick = () => {
+      window.clearTimeout(timer);
       if (settled) return;
       const remaining = Math.max(0, (admissionEnd ?? clientEnd) - performance.now());
       countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
       if (remaining === 0 && !saving && !recovery) {
-        window.clearInterval(timer);
         void finishSavingPeriod();
+      } else {
+        timer = window.setTimeout(tick, 250);
       }
     };
-    const timer = window.setInterval(tick, 250);
     discardButton.addEventListener('click', () => {
       showStatus('discarded');
     });
     saveButton.addEventListener('click', async () => {
+      const requestedAt = performance.now();
       if (
         saving ||
         recovery ||
         settled ||
         captureFailed ||
-        performance.now() >= (admissionEnd ?? clientEnd) ||
+        requestedAt >= (admissionEnd ?? clientEnd) ||
         !variantId
       ) {
         return;
@@ -285,11 +317,10 @@ export function initializeExamGrace(
       errorMessage.hidden = true;
       try {
         if (!admitted) {
-          const result = await client.examGrace.beginSave.mutate({
-            token: config.context.token,
-            variantId,
-            saveId,
-          });
+          const result = await client.examGrace.beginSave.mutate(
+            { token: config.context.token, variantId, saveId },
+            { signal: AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS) },
+          );
           admitted = true;
           admissionEnd = serverClockOrigin + Date.parse(result.expiresAt);
         }
@@ -315,7 +346,7 @@ export function initializeExamGrace(
           if (err instanceof TRPCClientError && err.data) {
             admissionEnd = undefined;
           } else {
-            admissionEnd ??= performance.now() + EXAM_GRACE_ADMISSION_DURATION_MS;
+            admissionEnd ??= requestedAt + EXAM_GRACE_ADMISSION_DURATION_MS;
           }
         }
         saving = false;
@@ -348,33 +379,19 @@ export function initializeExamGrace(
     }
     tabs.setPendingQuestion(questionLabel);
     modal.show();
-    const requestedAt = performance.now();
+    tick();
+    if (initialStatus.signal.aborted) return;
     void client.examGrace.status
-      .query({ token: config.context.token })
+      .query({ token: config.context.token }, { signal: initialStatus.signal })
       .then((status) => {
-        if (settled || recovery) return;
-        clientEnd = Math.min(
-          clientEnd,
-          performance.now() +
-            Math.max(
-              0,
-              Date.parse(status.clientEnd) -
-                Date.parse(status.serverNow) -
-                (performance.now() - requestedAt),
-            ),
-        );
-        saveButton.disabled =
-          saving ||
-          captureFailed ||
-          !variantId ||
-          (admissionEnd === undefined && status.phase !== 'grace');
+        if (initialStatus.signal.aborted || settled) return;
+        updateSavingTime(status);
         tick();
       })
       .catch(async (error) => {
         await resumeIfForbidden(error);
         // The local countdown and Save remain available when status cannot be refreshed.
       });
-    tick();
   };
 
   return { expire, refreshContext };
