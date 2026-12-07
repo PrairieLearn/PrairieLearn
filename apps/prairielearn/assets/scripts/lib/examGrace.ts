@@ -127,6 +127,7 @@ export function initializeExamGrace(
           <button type="button" class="btn btn-outline-secondary" data-grace-discard>
             Discard answers
           </button>
+          <button type="button" class="btn btn-primary" data-grace-check hidden>Check again</button>
           <button type="button" class="btn btn-primary" data-grace-save disabled>
             Save answers
           </button>
@@ -136,6 +137,7 @@ export function initializeExamGrace(
     document.body.append(modalElement);
     const saveButton = modalElement.querySelector<HTMLButtonElement>('[data-grace-save]')!;
     const discardButton = modalElement.querySelector<HTMLButtonElement>('[data-grace-discard]')!;
+    const checkButton = modalElement.querySelector<HTMLButtonElement>('[data-grace-check]')!;
     const countdown = modalElement.querySelector<HTMLElement>('[data-grace-countdown]')!;
     const errorMessage = modalElement.querySelector<HTMLElement>('[data-grace-error]')!;
     const modal = window.bootstrap.Modal.getOrCreateInstance(modalElement, {
@@ -168,6 +170,7 @@ export function initializeExamGrace(
     const finishSavingPeriod = async () => {
       initialStatus.abort();
       checkingExpiry = true;
+      checkButton.disabled = true;
       saveButton.disabled = true;
       try {
         // The proctor may have extended the exam while the student was reading the prompt.
@@ -180,6 +183,9 @@ export function initializeExamGrace(
         if (dismissed) return;
         if (status.phase === 'grace' && updateSavingTime(status)) {
           checkingExpiry = false;
+          checkButton.hidden = true;
+          saveButton.hidden = false;
+          errorMessage.hidden = true;
           tick();
           return;
         }
@@ -203,19 +209,30 @@ export function initializeExamGrace(
             onResume(remainingMS);
             return;
           }
-        } else if (status.phase !== 'grace' && !failed) {
-          redirect();
+        } else if (status.phase !== 'grace') {
+          if (!failed) {
+            redirect();
+          } else {
+            checkButton.hidden = true;
+            saveButton.hidden = false;
+            errorMessage.hidden = false;
+            errorMessage.textContent =
+              "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor.";
+          }
           return;
         }
       } catch {
         // Keep the frozen answer when current access could not be confirmed.
       }
       if (dismissed) return;
+      saveButton.hidden = true;
+      checkButton.hidden = false;
+      checkButton.disabled = false;
       errorMessage.hidden = false;
-      errorMessage.textContent = failed
-        ? "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor."
-        : "We couldn't confirm the saving period. Your answers are still on this tab. Please contact your instructor or proctor.";
+      errorMessage.textContent =
+        "We couldn't confirm the saving period. Your answers are still on this tab. Check again or contact your instructor or proctor.";
     };
+    checkButton.addEventListener('click', () => void finishSavingPeriod());
     saveButton.disabled = !variantId;
     const tick = () => {
       window.clearTimeout(timer);

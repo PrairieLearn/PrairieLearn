@@ -597,7 +597,7 @@ test('restores the draft when time is extended while the student leaves the prom
   await answer.fill('23');
 });
 
-test('keeps an unsaved answer on a tab that wakes offline after the saving period', async ({
+test('restores an unsaved answer when the student checks again after waking offline', async ({
   page,
   baseURL,
   courseInstance,
@@ -615,12 +615,17 @@ test('keeps an unsaved answer on a tab that wakes offline after the saving perio
   await page.clock.fastForward(91_000);
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
   await expect(modal).toBeVisible();
-  await expect(modal.getByRole('button', { name: 'Save answers', exact: true })).toBeDisabled();
+  const checkAgain = modal.getByRole('button', { name: 'Check again' });
+  await expect(checkAgain).toBeEnabled();
   await page.clock.fastForward(1_000);
   await expect(page).toHaveURL(exam.questionUrl);
   await expect(answer).toHaveValue('17');
 
+  await extendExam(exam.assessmentInstanceId, student, afterDeadline(60_000));
   await page.context().setOffline(false);
-  await modal.getByRole('button', { name: 'Discard answers', exact: true }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await checkAgain.click();
+  await expect(modal).not.toBeVisible();
+  await expect(page).toHaveURL(exam.questionUrl);
+  await expect(answer).toHaveValue('17');
+  await answer.fill('23');
 });
