@@ -530,6 +530,12 @@ function Chat({
   // Text that first shows after history has rendered arrived while the chat was open, including
   // a reply that continues a message loaded with history, such as one to an approved review.
   const [historyRendered, setHistoryRendered] = useState(false);
+  const refreshUsageLimits = () => {
+    const queryKey = trpc.courseAgent.limits.queryKey();
+    void queryClient
+      .cancelQueries({ queryKey })
+      .then(() => queryClient.invalidateQueries({ queryKey }));
+  };
   const agent = useAgent<ConversationState>({
     agent: 'Conversation',
     basePath: `pl/course/${courseId}/course_agent/conversations/${conversationId}`,
@@ -545,9 +551,7 @@ function Chat({
         (state.status === 'waiting_for_user' || state.status === 'offline');
       const limitNotified =
         state.usageLimitedUntil != null && state.usageLimitedUntil !== prev?.usageLimitedUntil;
-      if (turnEnded || limitNotified) {
-        void queryClient.invalidateQueries({ queryKey: trpc.courseAgent.limits.queryKey() });
-      }
+      if (turnEnded || limitNotified) refreshUsageLimits();
       // The agent service generates the title; the owner's browser saves it to the list.
       const savedTitle = queryClient
         .getQueryData(trpc.courseAgent.list.queryKey())
@@ -588,8 +592,7 @@ function Chat({
     throttle: 100,
     getInitialMessages: null,
     // A raced send rejected for a usage limit refreshes the banner right away.
-    onError: () =>
-      void queryClient.invalidateQueries({ queryKey: trpc.courseAgent.limits.queryKey() }),
+    onError: refreshUsageLimits,
   });
   const resume = useMutation(trpc.courseAgent.resume.mutationOptions());
   const resumeError = getAppError<CourseAgentError['Resume']>(resume.error);

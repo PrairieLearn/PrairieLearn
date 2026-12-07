@@ -191,7 +191,10 @@ function decision(value: UsageDecision = { status: 'allowed' }) {
 }
 
 function modelResponse(inputTokens = 10_000, outputTokens = 2_000) {
-  return Response.json({ usage: { input_tokens: inputTokens, output_tokens: outputTokens } });
+  return new Response(
+    `data: ${JSON.stringify({ type: 'response.completed', response: { usage: { input_tokens: inputTokens, output_tokens: outputTokens } } })}\n\n`,
+    { headers: { 'Content-Type': 'text/event-stream' } },
+  );
 }
 
 /** Route PrairieLearn usage reports, auto-approval requests, and provider requests, to handlers. */

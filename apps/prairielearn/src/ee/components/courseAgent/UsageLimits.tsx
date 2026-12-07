@@ -84,9 +84,10 @@ export function UsageLimits({
         const remaining = resetsAt.getTime() - now;
         // A window that has ended resets in full, as PrairieLearn will see it on the next request.
         const percent = remaining > 0 ? Math.min(100, Math.floor(used * 100)) : 0;
+        const percentText = percent > 0 ? `${percent}%` : remaining > 0 && used > 0 ? '<1%' : '0%';
         return (
           <li key={window}>
-            {windowLabel[window]}: {percent}% used
+            {windowLabel[window]}: {percentText} used
             {remaining > 0 && used > 0 && `, resets in ${formatResetInterval(remaining)}`}
           </li>
         );
