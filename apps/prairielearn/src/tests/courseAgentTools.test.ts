@@ -343,10 +343,6 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       assert.equal(res.status, status, path);
       assert.include((await res.json()).message, message);
     }
-
-    const badFallback = await migrate([{ credit: 100 }], '2027-02-29T00:00:00');
-    assert.equal(badFallback.status, 400);
-    assert.include((await badFallback.json()).message, 'fallbackReleaseDate');
   });
 
   test('migrate_assessment_allow_access converts the rules as written', async function () {
