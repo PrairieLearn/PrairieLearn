@@ -242,6 +242,9 @@ function ConversationPicker({
               ? { text: create.variables.text, attachments: initialAttachments }
               : undefined
           }
+          initialApprovalMode={
+            create.data?.id === selectedId ? create.variables?.approvalMode : undefined
+          }
           onApprovalModeChosen={rememberApprovalMode}
           onInitialMessageSent={create.reset}
         />
@@ -442,6 +445,7 @@ function Chat({
   conversationId,
   chatCsrfToken,
   initialMessage,
+  initialApprovalMode,
   onInitialMessageSent,
   showConversationStats,
   onApprovalModeChosen,
@@ -451,6 +455,7 @@ function Chat({
   showConversationStats: boolean;
   chatCsrfToken: string;
   initialMessage: { text: string; attachments: DraftAttachment[] } | undefined;
+  initialApprovalMode: EnumCourseAgentApprovalMode | undefined;
   /** The instructor chose a mode, which their next new conversation starts in. */
   onApprovalModeChosen: (mode: EnumCourseAgentApprovalMode) => void;
   onInitialMessageSent: () => void;
@@ -477,22 +482,17 @@ function Chat({
   const savingTitleRef = useRef<string | null>(null);
   const [historyReady, setHistoryReady] = useState(false);
   const [lifecycle, setLifecycle] = useState<ConversationState | null>(null);
-  // The agent service holds the conversation's mode. A choice shows until its state catches up.
-  const [chosenApprovalMode, setChosenApprovalMode] = useState<EnumCourseAgentApprovalMode | null>(
-    null,
+  // The agent service holds the conversation's mode; keep the last known one across reconnects.
+  const [knownApprovalMode, setKnownApprovalMode] = useState<EnumCourseAgentApprovalMode | null>(
+    initialApprovalMode ?? null,
   );
-  if (chosenApprovalMode && lifecycle?.approvalMode === chosenApprovalMode) {
-    setChosenApprovalMode(null);
-  }
-  const approvalMode = chosenApprovalMode ?? lifecycle?.approvalMode ?? 'approval_required';
   const saveApprovalMode = useMutation({
     ...trpc.courseAgent.setApprovalMode.mutationOptions(),
     // Saves run one at a time, so the last choice is the one the conversation keeps.
     scope: { id: `course-agent-approval-mode:${conversationId}` },
-    // The conversation's state shows the mode it kept. This is an option of the mutation rather
-    // than of `mutate()`, so it still runs after the instructor switches to another conversation.
+    // This is an option of the mutation rather than of `mutate()`, so switching conversations
+    // still refreshes the default if a save fails.
     onError: () => {
-      setChosenApprovalMode(null);
       void queryClient.invalidateQueries({
         queryKey: trpc.courseAgent.defaultApprovalMode.queryKey(),
       });
@@ -501,10 +501,15 @@ function Chat({
   const saveApprovalModeError = getAppError<CourseAgentError['SetApprovalMode']>(
     saveApprovalMode.error,
   );
+  const approvalMode = saveApprovalMode.isPending
+    ? saveApprovalMode.variables.approvalMode
+    : knownApprovalMode;
   const changeApprovalMode = (mode: EnumCourseAgentApprovalMode) => {
-    setChosenApprovalMode(mode);
     onApprovalModeChosen(mode);
-    saveApprovalMode.mutate({ conversationId, approvalMode: mode });
+    saveApprovalMode.mutate(
+      { conversationId, approvalMode: mode },
+      { onSuccess: () => setKnownApprovalMode(mode) },
+    );
   };
   const [connectionFailed, setConnectionFailed] = useState(false);
   // Chat remounts per conversation, so this is the message that created it.
@@ -523,6 +528,7 @@ function Chat({
     query: { csrfToken: chatCsrfToken },
     onStateUpdate: (state) => {
       setLifecycle(state);
+      setKnownApprovalMode(state.approvalMode);
       if (state.status !== 'offline') setAwaitingStart(false);
       // The agent service generates the title; the owner's browser saves it to the list.
       const savedTitle = queryClient
@@ -1000,7 +1006,7 @@ function Composer({
   /** Show Send beside Stop: the agent takes messages while it works. */
   sendWhileRunning?: boolean;
   attachments: DraftAttachment[];
-  approvalMode: EnumCourseAgentApprovalMode;
+  approvalMode: EnumCourseAgentApprovalMode | null;
   onApprovalModeChange: (mode: EnumCourseAgentApprovalMode) => void;
   onAttach: (files: File[]) => void;
   onRemoveAttachment: (key: string) => void;
@@ -1081,7 +1087,9 @@ function Composer({
           >
             <i className="bi bi-plus-lg" aria-hidden="true" />
           </Button>
-          <ApprovalModePicker mode={approvalMode} onChange={onApprovalModeChange} />
+          {approvalMode && (
+            <ApprovalModePicker mode={approvalMode} onChange={onApprovalModeChange} />
+          )}
           <div className="d-flex align-items-center gap-2 ms-auto flex-shrink-0">
             {children}
             {onStop && (
