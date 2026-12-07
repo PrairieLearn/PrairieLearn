@@ -39,27 +39,42 @@ export function initializeExamGrace(
   const serverClockOrigin = performance.now() - Date.parse(config.serverNow);
 
   const rememberContext = () => {
-    sessionStorage.setItem(
-      getExamGraceStorageKey(config.context.assessmentInstanceId),
-      config.context.token,
-    );
+    try {
+      sessionStorage.setItem(
+        getExamGraceStorageKey(config.context.assessmentInstanceId),
+        config.context.token,
+      );
+    } catch {
+      // This tab can still use the token in config.context when storage is unavailable.
+    }
   };
   rememberContext();
 
-  const refreshContext = async () => {
-    if (expired) return;
+  const fetchContext = async () => {
     try {
-      const context = await client.examGrace.context.query();
-      // oxlint-disable-next-line typescript/no-unnecessary-condition -- Expiry can occur while the request is in flight.
-      if (expired || !context.canSave) return;
-      Object.assign(config.context, context);
-      rememberContext();
+      // Leave time to use the existing grant if the request stalls at expiry.
+      const context = await client.examGrace.context.query(undefined, {
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (context.canSave) {
+        Object.assign(config.context, context);
+        rememberContext();
+      }
+      return context;
     } catch {
       // Expiry can revoke ordinary access while an already-issued grant remains usable.
+      return null;
     }
   };
+  let pendingRefresh: ReturnType<typeof fetchContext> | undefined;
+  const refreshContext = () => {
+    pendingRefresh ??= fetchContext().finally(() => {
+      pendingRefresh = undefined;
+    });
+    return pendingRefresh;
+  };
 
-  const expire = (options: { variantId?: string; hasWorkspaceFiles?: boolean } = {}) => {
+  const expire = async (options: { variantId?: string; hasWorkspaceFiles?: boolean } = {}) => {
     if (expired) return;
     expired = true;
     const form = document.querySelector<HTMLFormElement>('form.question-form');
@@ -70,6 +85,19 @@ export function initializeExamGrace(
     const workspaceOnly = !!options.hasWorkspaceFiles && !dirty;
     const question = form?.closest<HTMLElement>('.question-container');
     if (question) question.inert = true;
+    // Finish any refresh started by the old countdown before checking the deadline at expiry.
+    const pendingContext = await pendingRefresh;
+    const context = (await refreshContext()) ?? pendingContext;
+    const deadline = serverClockOrigin + Date.parse(context?.deadline ?? config.context.deadline);
+    const remainingMS = deadline - performance.now();
+    if (context?.canSave && remainingMS > 0) {
+      if (question) question.inert = false;
+      expired = false;
+      onResume(remainingMS);
+      return;
+    }
+    let grantMatchesDeadline =
+      context?.deadline === config.context.deadline && context.source === config.context.source;
     const formData: Record<string, string | string[]> = {};
     if (snapshot) {
       for (const key of new Set(snapshot.keys())) {
@@ -81,8 +109,7 @@ export function initializeExamGrace(
       options.variantId ??
       question?.dataset.variantId ??
       (typeof formData.__variant_id === 'string' ? formData.__variant_id : undefined);
-    let clientEnd =
-      serverClockOrigin + Date.parse(config.context.deadline) + EXAM_GRACE_CLIENT_DURATION_MS;
+    let clientEnd = deadline + EXAM_GRACE_CLIENT_DURATION_MS;
     const modalElement = parseHTMLElement<HTMLDivElement>(
       document,
       Modal({
@@ -177,11 +204,14 @@ export function initializeExamGrace(
         window.clearInterval(timer);
         tabs.setPendingQuestion(null);
         if (captureFailed) return;
-        if (failed) {
+        if (failed || !grantMatchesDeadline) {
           saveButton.disabled = true;
-          errorMessage.textContent = workspaceOnly
-            ? "The saving period has ended. We couldn't confirm that your workspace files were submitted. Please contact your instructor or proctor."
-            : "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor.";
+          errorMessage.hidden = false;
+          errorMessage.textContent = !failed
+            ? "We couldn't confirm the saving period. Your answers are still on this tab. Please contact your instructor or proctor."
+            : workspaceOnly
+              ? "The saving period has ended. We couldn't confirm that your workspace files were submitted. Please contact your instructor or proctor."
+              : "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor.";
         } else {
           showStatus('expired');
         }
@@ -307,7 +337,7 @@ export function initializeExamGrace(
     });
     updateOtherTabs = () => renderExamGracePendingTabs(modalElement, tabs.getPendingQuestions());
     updateOtherTabs();
-    if ((!dirty && !workspaceOnly) || clientEnd <= performance.now()) {
+    if ((!dirty && !workspaceOnly) || (grantMatchesDeadline && clientEnd <= performance.now())) {
       showStatus(clientEnd <= performance.now() ? 'expired' : 'clean');
       modal.show();
       return;
@@ -319,6 +349,8 @@ export function initializeExamGrace(
       .query({ token: config.context.token })
       .then((status) => {
         if (resumed || completed) return;
+        grantMatchesDeadline =
+          status.deadline === config.context.deadline && status.source === config.context.source;
         clientEnd = Math.min(
           clientEnd,
           performance.now() +

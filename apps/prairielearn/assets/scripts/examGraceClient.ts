@@ -9,24 +9,26 @@ onDocumentReady(() => {
   const data = decodeData<
     ExamTimeLimitData & { examGrace: ExamGraceClientConfig; hasWorkspaceFiles?: boolean }
   >('time-limit-data');
-  const controller = initializeExamGrace(data.examGrace, {
-    onResume: (remainingMS) => startCountdown(remainingMS),
-  });
-  function startCountdown(remainingMS = data.serverRemainingMS) {
+  const examStart = Date.parse(data.examGrace.context.deadline) - data.serverTimeLimitMS;
+  const controller = initializeExamGrace(data.examGrace, { onResume: startCountdown });
+
+  function startCountdown(serverRemainingMS: number) {
     const abortController = new AbortController();
+    const serverTimeLimitMS = Date.parse(data.examGrace.context.deadline) - examStart;
     initializeExamTimeLimitCountdown(
-      { ...data, serverRemainingMS: remainingMS },
+      { ...data, serverRemainingMS, serverTimeLimitMS },
       {
         signal: abortController.signal,
         onExpire: () => {
+          if (abortController.signal.aborted) return;
           abortController.abort();
-          controller.expire({ hasWorkspaceFiles: data.hasWorkspaceFiles });
+          void controller.expire({ hasWorkspaceFiles: data.hasWorkspaceFiles });
         },
         onServerUpdate: () => {
-          void controller.refreshContext();
+          if (!abortController.signal.aborted) void controller.refreshContext();
         },
       },
     );
   }
-  startCountdown();
+  startCountdown(data.serverRemainingMS);
 });

@@ -489,7 +489,60 @@ test('retries the same admitted save after its successful response is lost', asy
   ).toBe(1);
 });
 
-test('keeps the current question editable when the deadline is extended before expiry', async ({
+for (const timerUpdate of ['succeeds', 'fails']) {
+  test(`keeps the question editable after a deadline extension when the timer update ${timerUpdate}`, async ({
+    page,
+    baseURL,
+    courseInstance,
+    student,
+  }) => {
+    const exam = await setupExam(student, courseInstance.id);
+    await page.clock.install({ time: start });
+    await setDate(page, baseURL, start, 'Public');
+    await page.goto(exam.questionUrl);
+    const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
+    await answer.fill('17');
+    const assessmentInstance = await selectAssessmentInstanceById(exam.assessmentInstanceId);
+    await updateAssessmentInstancesTimeLimit({
+      assessment_id: assessmentInstance.assessment_id,
+      assessment_instance_ids: [exam.assessmentInstanceId],
+      base_time: 'exact_date',
+      time_add: 0,
+      exact_date: afterDeadline(60_000),
+      reopen_closed: false,
+      authn_user_id: student.id,
+    });
+    await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+    if (timerUpdate === 'fails') {
+      await page.route('**/time_remaining', (route) => route.abort());
+    }
+    const contextRefresh = page.waitForResponse('**/trpc/examGrace.context?*');
+    await page.clock.fastForward(61_000);
+    expect((await contextRefresh).ok()).toBe(true);
+    await expect(page.getByText(/Time remaining:\s*[1-9]\d* sec/)).toBeVisible();
+    if (timerUpdate === 'fails') await page.unroute('**/time_remaining');
+    await expect(page).toHaveURL(exam.questionUrl);
+    await expect(page.getByRole('dialog', { name: 'Time limit expired' })).not.toBeVisible();
+    await expect(answer).toHaveValue('17');
+    await answer.fill('23');
+
+    await setDate(page, baseURL, afterDeadline(61_000), 'Public');
+    await page.clock.fastForward(60_000);
+    const modal = page.getByRole('dialog');
+    await expect(modal).toHaveAccessibleName('Time limit expired');
+    await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+    await expect(page).toHaveURL(exam.questionUrl);
+    await expect(modal).toHaveAccessibleName('Answers saved');
+    const submission = await queryRow(
+      sql.select_latest_submission,
+      { instance_question_id: exam.instanceQuestionId },
+      SubmissionSchema,
+    );
+    expect(submission).toMatchObject({ raw_submitted_answer: { c: '23' }, grace_period: true });
+  });
+}
+
+test('keeps an unsaved answer on a tab that wakes offline after the saving period', async ({
   page,
   baseURL,
   courseInstance,
@@ -501,38 +554,21 @@ test('keeps the current question editable when the deadline is extended before e
   await page.goto(exam.questionUrl);
   const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
   await answer.fill('17');
-  const assessmentInstance = await selectAssessmentInstanceById(exam.assessmentInstanceId);
-  await updateAssessmentInstancesTimeLimit({
-    assessment_id: assessmentInstance.assessment_id,
-    assessment_instance_ids: [exam.assessmentInstanceId],
-    base_time: 'exact_date',
-    time_add: 0,
-    exact_date: afterDeadline(60_000),
-    reopen_closed: false,
-    authn_user_id: student.id,
-  });
-  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
-  const timerRefresh = page.waitForResponse(`${exam.overviewUrl}/time_remaining`);
-  await page.clock.fastForward(61_000);
-  expect((await timerRefresh).ok()).toBe(true);
-  await expect(page).toHaveURL(exam.questionUrl);
-  await expect(page.getByRole('dialog', { name: 'Time limit expired' })).not.toBeVisible();
-  await expect(answer).toHaveValue('17');
-  await answer.fill('23');
 
-  await setDate(page, baseURL, afterDeadline(61_000), 'Public');
-  await page.clock.fastForward(60_000);
+  await setDate(page, baseURL, afterDeadline(31_000), 'Public');
+  await page.context().setOffline(true);
+  await page.clock.fastForward(91_000);
   const modal = page.getByRole('dialog');
-  await expect(modal).toBeVisible();
-  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(modal).toHaveAccessibleName('Time limit expired');
+  await expect(modal.getByRole('button', { name: 'Save answers', exact: true })).toBeDisabled();
+  await page.clock.fastForward(1_000);
   await expect(page).toHaveURL(exam.questionUrl);
-  await expect(modal).toHaveAccessibleName('Answers saved');
-  const submission = await queryRow(
-    sql.select_latest_submission,
-    { instance_question_id: exam.instanceQuestionId },
-    SubmissionSchema,
-  );
-  expect(submission).toMatchObject({ raw_submitted_answer: { c: '23' }, grace_period: true });
+  await expect(answer).toHaveValue('17');
+
+  await page.context().setOffline(false);
+  await modal.getByRole('button', { name: 'Discard answers', exact: true }).click();
+  await expect(page).toHaveURL(exam.questionUrl);
+  await expect(modal).toHaveAccessibleName('Finishing your exam');
 });
 
 test('resumes the current question when a proctor extends time after the expiry prompt', async ({
