@@ -111,6 +111,12 @@ function describeFilter(filter: NonNullable<CourseDataRequest['filters']>[number
   return `${filter.column} in [${shown.join(',')},…] (${filter.value.length} values)`;
 }
 
+const NotesSchema = z.array(z.string());
+
+function readNotes(header: string | null) {
+  return header === null ? [] : NotesSchema.parse(JSON.parse(decodeURIComponent(header)));
+}
+
 // Longer than PrairieLearn's 60-second query timeout, so a slow query fails with its reason.
 const REQUEST_TIMEOUT_MS = 120_000;
 
@@ -119,11 +125,14 @@ const UNAVAILABLE: ToolReply = {
   text: 'Course data is unavailable. Reload the PrairieLearn page.',
 };
 
-/** Serves `list_course_datasets` from `GET /pl/course/:course_id/course_agent/data`. */
+/** Serves `list_course_datasets` from `GET /pl/course/:course_id/course_agent/tools/list_course_datasets`. */
 export async function listCourseDatasets(context: PrairieLearnContext): Promise<ToolReply> {
   if (!context.courseId) return UNAVAILABLE;
   const response = await fetch(
-    new URL(`/pl/course/${context.courseId}/course_agent/data`, context.plUrl),
+    new URL(
+      `/pl/course/${context.courseId}/course_agent/tools/list_course_datasets`,
+      context.plUrl,
+    ),
     { headers: authHeaders(context), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
   );
   if (!response.ok) {
@@ -133,7 +142,7 @@ export async function listCourseDatasets(context: PrairieLearnContext): Promise<
 }
 
 /**
- * Serves `get_course_data` from `POST /pl/course/:course_id/course_agent/data/:dataset`: streams
+ * Serves `get_course_data` from `POST /pl/course/:course_id/course_agent/tools/get_course_data/:dataset`: streams
  * the rows into a file in the sandbox and describes the file.
  */
 export async function getCourseData({
@@ -149,7 +158,7 @@ export async function getCourseData({
   const started = Date.now();
   const response = await fetch(
     new URL(
-      `/pl/course/${context.courseId}/course_agent/data/${encodeURIComponent(dataset)}`,
+      `/pl/course/${context.courseId}/course_agent/tools/get_course_data/${encodeURIComponent(dataset)}`,
       context.plUrl,
     ),
     {
@@ -162,6 +171,11 @@ export async function getCourseData({
   if (!response.ok) {
     return { success: false, text: `${response.status}: ${await errorMessage(response)}` };
   }
+
+  // Notes PrairieLearn writes about the rows, such as course instances it left out. The rows go to
+  // a file, so the notes are passed on in the reply. Read before saving, so rows are never saved
+  // without them.
+  const notes = readNotes(response.headers.get('X-Course-Data-Notes'));
 
   const capped = capRows(MAX_BYTES);
   const path = await sandbox.writeCourseData(dataset, response.body!.pipeThrough(capped.stream));
@@ -188,6 +202,7 @@ export async function getCourseData({
       filters.length > 0
         ? `Filters: ${filters.join(' AND ')}. The file holds only matching rows.`
         : 'No filters.',
+      ...notes,
       query.limit !== undefined &&
         `Limit: ${query.limit} rows${rows === query.limit ? ', so more rows may match' : ''}.`,
       truncated &&

@@ -8,6 +8,7 @@ import {
   type PrintFormQuestion,
   PrintFormQuestionSchema,
   QuestionSchema,
+  ZoneSchema,
 } from '../lib/db-types.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -15,6 +16,7 @@ const PrintFormQuestionWithQuestionSchema = z.object({
   print_form_question: PrintFormQuestionSchema,
   assessment_question: AssessmentQuestionSchema,
   question: QuestionSchema,
+  zone: ZoneSchema.nullable(),
 });
 
 export async function insertPrintFormQuestions({
