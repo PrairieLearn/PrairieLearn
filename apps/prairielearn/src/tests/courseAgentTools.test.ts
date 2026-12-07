@@ -343,12 +343,16 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       assert.equal(res.status, status, path);
       assert.include((await res.json()).message, message);
     }
+
+    const badFallback = await migrate([{ credit: 100 }], '2027-02-29T00:00:00');
+    assert.equal(badFallback.status, 400);
+    assert.include((await badFallback.json()).message, 'fallbackReleaseDate');
   });
 
   test('migrate_assessment_allow_access converts the rules as written', async function () {
     const url = `${locals.baseUrl}/course/1/course_agent/tools/migrate_assessment_allow_access`;
-    const migrate = (allowAccess: unknown) =>
-      post(url, owner, { allowAccess, fallbackReleaseDate: '2027-01-11T00:00:00' });
+    const migrate = (allowAccess: unknown, fallbackReleaseDate = '2027-01-11T00:00:00') =>
+      post(url, owner, { allowAccess, fallbackReleaseDate });
 
     const converted = await migrate([
       { uids: ['student@example.com'], credit: 100 },
@@ -392,6 +396,10 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       assert.equal(res.status, 400);
       assert.include((await res.json()).message, message);
     }
+
+    const badFallback = await migrate([{ credit: 100 }], '2027-02-29T00:00:00');
+    assert.equal(badFallback.status, 400);
+    assert.include((await badFallback.json()).message, 'fallbackReleaseDate');
   });
 
   test('the course agent reads only its conversation course data, as the user', async function () {

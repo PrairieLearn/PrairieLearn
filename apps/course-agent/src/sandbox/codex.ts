@@ -163,7 +163,7 @@ const ReportFeedbackArguments = z.strictObject({
 export type AgentFeedback = z.infer<typeof ReportFeedbackArguments>;
 
 /** Serves the course data tools; replies go to the model. */
-export interface CourseDataTools {
+export interface CourseTools {
   listCourseDatasets(): Promise<ToolReply>;
   getCourseData(request: CourseDataRequest): Promise<ToolReply>;
   migrateAssessmentAllowAccess(request: AllowAccessMigrationRequest): Promise<ToolReply>;
@@ -243,7 +243,7 @@ export class CodexAppServerClient {
 
   constructor(
     private sandbox: DurableObjectStub<CourseSandbox>,
-    private courseData: CourseDataTools,
+    private courseTools: CourseTools,
     /** Resolves a navigation target to the part the chat shows, failing with a message for the agent. */
     private resolveNavigation: (target: NavigationTarget) => Promise<NavigationPart>,
     /** Sends the agent's feedback to the PrairieLearn developers, returning its ID, or null if capped. */
@@ -400,18 +400,18 @@ export class CodexAppServerClient {
       case listCourseDatasetsTool.name: {
         const request = ListCourseDatasetsArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
-        return await replyWithError(() => this.courseData.listCourseDatasets());
+        return await replyWithError(() => this.courseTools.listCourseDatasets());
       }
       case courseDataTool.name: {
         const request = CourseDataArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
-        return await replyWithError(() => this.courseData.getCourseData(request.data));
+        return await replyWithError(() => this.courseTools.getCourseData(request.data));
       }
       case migrateAssessmentAllowAccessTool.name: {
         const request = AllowAccessMigrationArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
         return await replyWithError(() =>
-          this.courseData.migrateAssessmentAllowAccess(request.data),
+          this.courseTools.migrateAssessmentAllowAccess(request.data),
         );
       }
       case requestChangesTool.name: {

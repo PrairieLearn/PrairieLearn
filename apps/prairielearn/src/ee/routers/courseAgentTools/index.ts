@@ -52,7 +52,10 @@ const MigrationPostBodySchema = z.strictObject({
       }
     }),
   ),
-  fallbackReleaseDate: DatetimeLocalStringSchema,
+  fallbackReleaseDate: DatetimeLocalStringSchema.refine(
+    isValidRuleDate,
+    'must be a valid YYYY-MM-DDTHH:MM:SS date',
+  ),
 });
 
 router.use(
