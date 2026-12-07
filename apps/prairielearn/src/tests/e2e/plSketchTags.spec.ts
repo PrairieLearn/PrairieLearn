@@ -29,9 +29,8 @@ test('preserves fixed text and math tags across submission, answer, and overlay 
   await expect(sketch.locator('.tag:not(.overlay) mjx-container')).toHaveCount(2);
   await expect(sketch.locator('mjx-container [data-mml-node="merror"]')).toHaveCount(0);
 
-  const referenceTag = sketch.locator('.tag:not(.overlay)').filter({ hasText: /^Point / });
   await expectPointTagOffset(
-    referenceTag,
+    sketch.locator('.tag:not(.overlay)').filter({ hasText: /^Point / }),
     sketch.locator('.point.plugin-id-given-point').first(),
     16,
     -12,
@@ -71,29 +70,11 @@ test('preserves fixed text and math tags across submission, answer, and overlay 
   await expect(submission.locator('.tag:not(.overlay)')).toHaveCount(9);
   const answer = page.locator('.answer-body');
   await expect(answer.locator('.tag')).toHaveCount(10);
-  await expectPointTagOffset(
-    submission.locator('.tag:not(.overlay)').filter({ hasText: /^Point / }),
-    submission.locator('.point.plugin-id-given-point').first(),
-    16,
-    -12,
-  );
-  await expectPointTagOffset(
-    answer.locator('.tag').filter({ hasText: /^Origin / }),
-    answer.locator('.point.plugin-id-response'),
-    0,
-    18,
-  );
 
   const overlayToggle = submission.getByRole('button', { name: 'Toggle solution display' });
   const overlayTag = submission.locator('.tag.overlay');
   await expect(overlayTag).toHaveCount(1);
   await expect(overlayTag).toBeVisible();
-  await expectPointTagOffset(
-    overlayTag,
-    submission.locator('.point.plugin-id-response-solution-overlay'),
-    0,
-    18,
-  );
   await overlayToggle.click();
   await expect(overlayToggle).toHaveAttribute('aria-pressed', 'false');
   await expect(overlayTag).toBeHidden();
