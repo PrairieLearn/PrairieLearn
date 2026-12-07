@@ -433,6 +433,50 @@ test('retries the same admitted save after its successful response is lost', asy
   ).toBe(1);
 });
 
+test('keeps Save available while the server still reports time to choose', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id);
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  await page.getByPlaceholder('number (3 sig figs)', { exact: true }).fill('17');
+
+  const statusUrl = '**/trpc/examGrace.status?*';
+  await page.route(
+    statusUrl,
+    async (route) => {
+      await page.clock.fastForward(6_000);
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await setDate(page, baseURL, afterDeadline(25_000), 'Public');
+  const initialStatus = page.waitForResponse(statusUrl);
+  await page.clock.fastForward(61_000);
+  expect((await initialStatus).ok()).toBe(true);
+  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  const remaining = modal.getByRole('timer', { name: 'Saving time remaining' });
+  await expect(remaining).toHaveText(/^[45] seconds$/);
+  const checkedAgain = page.waitForResponse(statusUrl);
+  await page.clock.fastForward(6_000);
+  expect((await checkedAgain).ok()).toBe(true);
+  await expect(remaining).toHaveText(/^[45] seconds$/);
+  await page.clock.fastForward(2_000);
+  await expect(remaining).toHaveText(/^[23] seconds$/);
+  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  const submission = await queryRow(
+    sql.select_latest_submission,
+    { instance_question_id: exam.instanceQuestionId },
+    SubmissionSchema,
+  );
+  expect(submission).toMatchObject({ raw_submitted_answer: { c: '17' }, grace_period: true });
+});
+
 test('keeps the question editable after a deadline extension', async ({
   page,
   baseURL,

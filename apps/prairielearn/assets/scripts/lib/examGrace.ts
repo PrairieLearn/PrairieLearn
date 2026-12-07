@@ -32,7 +32,7 @@ export function initializeExamGrace(
     ...config.context,
     csrfToken: config.csrfToken,
   });
-  const serverClockOrigin = performance.now() - Date.parse(config.serverNow);
+  let serverClockOrigin = performance.now() - Date.parse(config.serverNow);
 
   rememberExamGraceToken(config.context);
 
@@ -150,7 +150,23 @@ export function initializeExamGrace(
     let admissionEnd: number | undefined;
     let checkingExpiry = false;
     let dismissed = false;
+    const initialStatus = new AbortController();
+    let timer: number;
+    const updateSavingTime = (
+      status: Awaited<ReturnType<typeof client.examGrace.status.query>>,
+    ) => {
+      // The server may have received a slow request just before answering it.
+      serverClockOrigin = performance.now() - Date.parse(status.serverNow);
+      const confirmedEnd = serverClockOrigin + Date.parse(status.clientEnd);
+      clientEnd = status.phase === 'grace' ? confirmedEnd : Math.min(clientEnd, confirmedEnd);
+      const canSave =
+        (admissionEnd ?? clientEnd) > performance.now() &&
+        (admissionEnd !== undefined || status.phase === 'grace');
+      saveButton.disabled = saving || !variantId || !canSave;
+      return canSave;
+    };
     const finishSavingPeriod = async () => {
+      initialStatus.abort();
       checkingExpiry = true;
       saveButton.disabled = true;
       try {
@@ -162,6 +178,11 @@ export function initializeExamGrace(
           { signal: AbortSignal.timeout(5_000) },
         );
         if (dismissed) return;
+        if (status.phase === 'grace' && updateSavingTime(status)) {
+          checkingExpiry = false;
+          tick();
+          return;
+        }
         if (status.phase === 'active') {
           const remainingMS =
             Date.parse(status.deadline) -
@@ -182,7 +203,7 @@ export function initializeExamGrace(
             onResume(remainingMS);
             return;
           }
-        } else if (!failed) {
+        } else if (status.phase !== 'grace' && !failed) {
           redirect();
           return;
         }
@@ -197,18 +218,19 @@ export function initializeExamGrace(
     };
     saveButton.disabled = !variantId;
     const tick = () => {
+      window.clearTimeout(timer);
       if (checkingExpiry || dismissed) return;
       const remaining = Math.max(0, (admissionEnd ?? clientEnd) - performance.now());
       countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
       if (remaining === 0 && !saving) {
-        window.clearInterval(timer);
         void finishSavingPeriod();
+      } else {
+        timer = window.setTimeout(tick, 250);
       }
     };
-    const timer = window.setInterval(tick, 250);
     discardButton.addEventListener('click', () => {
       dismissed = true;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       redirect();
     });
     saveButton.addEventListener('click', async () => {
@@ -237,7 +259,7 @@ export function initializeExamGrace(
             formData,
           });
         }
-        window.clearInterval(timer);
+        window.clearTimeout(timer);
         redirect();
       } catch (error) {
         if (!admitted) {
@@ -259,29 +281,18 @@ export function initializeExamGrace(
         tick();
       }
     });
-    const requestedAt = performance.now();
+    tick();
+    if (initialStatus.signal.aborted) return;
     void client.examGrace.status
-      .query({ token: config.context.token })
+      .query({ token: config.context.token }, { signal: initialStatus.signal })
       .then((status) => {
-        if (checkingExpiry || dismissed) return;
-        clientEnd = Math.min(
-          clientEnd,
-          performance.now() +
-            Math.max(
-              0,
-              Date.parse(status.clientEnd) -
-                Date.parse(status.serverNow) -
-                (performance.now() - requestedAt),
-            ),
-        );
-        saveButton.disabled =
-          saving || !variantId || (admissionEnd === undefined && status.phase !== 'grace');
+        if (initialStatus.signal.aborted || dismissed) return;
+        updateSavingTime(status);
         tick();
       })
       .catch(() => {
         // The local countdown and Save remain available when status cannot be refreshed.
       });
-    tick();
   };
 
   return { expire, refreshContext };
