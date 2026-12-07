@@ -120,6 +120,14 @@ const TimeLimitInputSchema = z
             : `The change ${change} does not take closing_time.`,
       });
     }
+    if (change === 'expire_now' && ctx.value.reopen_closed) {
+      ctx.issues.push({
+        code: 'custom',
+        input: ctx.value.reopen_closed,
+        path: ['reopen_closed'],
+        message: 'Cannot use reopen_closed with expire_now.',
+      });
+    }
   });
 
 type TimeLimitInput = z.infer<typeof TimeLimitInputSchema>;

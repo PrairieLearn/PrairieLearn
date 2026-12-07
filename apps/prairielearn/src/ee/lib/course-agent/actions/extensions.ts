@@ -40,10 +40,11 @@ const NameSchema = z
   .string()
   .trim()
   .min(1)
+  .max(1000)
   .describe('A name for the extension, unique in the course instance, such as "Makeup week".');
 
 const ExtensionIdSchema = IdSchema.describe(
-  'ID of the extension, from the extension_id column of the publishing_extension_students dataset.',
+  'ID of the extension, from the extension_id column of the publishing_extension_members dataset.',
 );
 
 function refuseLegacyPublishing(ctx: CourseInstanceActionContext) {
@@ -51,6 +52,15 @@ function refuseLegacyPublishing(ctx: CourseInstanceActionContext) {
     throw new HttpStatusError(
       400,
       'This course instance uses the older access rules, which have no extensions. Tell the instructor.',
+    );
+  }
+}
+
+function refuseUnpublished(ctx: CourseInstanceActionContext) {
+  if (!ctx.course_instance.publishing_start_date) {
+    throw new HttpStatusError(
+      400,
+      'This course instance is not published yet, so extensions have no effect. Publish it first.',
     );
   }
 }
@@ -80,7 +90,7 @@ async function selectExtension(ctx: CourseInstanceActionContext, id: string) {
   if (!extension) {
     throw new HttpStatusError(
       404,
-      `The course instance "${ctx.course_instance.short_name}" has no extension with ID ${id}. Find one in the publishing_extension_students dataset.`,
+      `The course instance "${ctx.course_instance.short_name}" has no extension with ID ${id}. Find one in the publishing_extension_members dataset.`,
     );
   }
   return extension;
@@ -126,9 +136,9 @@ const EditInputSchema = z
   .strictObject({
     ...COURSE_INSTANCE_INPUT,
     extension_id: ExtensionIdSchema,
-    name: NameSchema.optional().describe(
-      'A new name, unique in the course instance. Omit to keep it.',
-    ),
+    name: NameSchema.nullable()
+      .optional()
+      .describe('A new name, unique in the course instance, or null to clear it. Omit to keep it.'),
     end_date: EndDateSchema.optional().describe(
       "A new end of the students' access, as a local date and time in the course instance's timezone (its display_timezone), such as 2025-05-20T23:59, with no offset. Omit to keep it.",
     ),
@@ -153,9 +163,9 @@ type EditInput = z.infer<typeof EditInputSchema>;
 /** The edit as the card states it, such as `end May 20, 2025, 11:59 PM and cover 3 students`. */
 function describeEdit(input: EditInput) {
   const parts = [
-    input.name !== undefined && `be named "${input.name}"`,
+    input.name !== undefined && (input.name === null ? 'have no name' : `be named "${input.name}"`),
     input.end_date !== undefined && `end ${formatLocalDateTime(input.end_date)}`,
-    changesStudents(input) && `cover ${countStudents(input)}`,
+    changesStudents(input) && `cover only ${countStudents(input)}`,
   ].filter(Boolean);
   const last = parts.pop();
   return parts.length > 0 ? `${parts.join(', ')}${parts.length > 1 ? ',' : ''} and ${last}` : last;
@@ -179,6 +189,7 @@ export const extensionActions = {
     input: AddInputSchema,
     run: async ({ ctx, input }) => {
       refuseLegacyPublishing(ctx);
+      refuseUnpublished(ctx);
       checkEndDate(ctx, input.end_date);
       if (input.name !== undefined) await refuseTakenName(ctx, input.name);
       const enrollments = await selectStudents(ctx, input, { joinedOnly: true });
@@ -204,14 +215,17 @@ export const extensionActions = {
     run: async ({ ctx, input }) => {
       refuseLegacyPublishing(ctx);
       const extension = await selectExtension(ctx, input.extension_id);
-      if (input.name !== undefined) await refuseTakenName(ctx, input.name, extension);
+      if (input.end_date !== undefined) checkEndDate(ctx, input.end_date);
+      if (input.name !== undefined && input.name !== null) {
+        await refuseTakenName(ctx, input.name, extension);
+      }
       const current = await selectEnrollmentsForPublishingExtension({ extension });
       const desired = changesStudents(input)
         ? await selectStudents(ctx, input, { joinedOnly: true })
         : current;
       const updated = await updatePublishingExtension({
         extension,
-        name: input.name ?? extension.name,
+        name: input.name === undefined ? extension.name : input.name,
         endDate: input.end_date === undefined ? extension.end_date : endDate(ctx, input.end_date),
       });
       const desiredIds = new Set(desired.map(({ id }) => id));

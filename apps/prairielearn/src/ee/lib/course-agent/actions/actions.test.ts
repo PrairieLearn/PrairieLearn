@@ -173,6 +173,7 @@ it('adds, edits, and removes an extension, only for course Editors after the cou
       z.object({
         id: IdSchema,
         name: z.string().nullable(),
+        end_date: z.date(),
         enrollment_ids: z.array(IdSchema).nullable(),
       }),
     );
@@ -199,24 +200,44 @@ it('adds, edits, and removes an extension, only for course Editors after the cou
     ),
   });
   const [added] = await extensions();
-  expect(added).toMatchObject({
+  expect(added).toEqual({
+    id: expect.any(String),
     name: 'Makeup week',
+    end_date: new Date('2400-06-01T17:00:00.000Z'),
     enrollment_ids: [studentEnrollmentId, classmateEnrollmentId].sort(
       (a, b) => Number(a) - Number(b),
     ),
   });
 
   const extension_id = added.id;
+  expect(
+    COURSE_AGENT_ACTIONS.extensions_edit.describe({
+      course_instance_short_name: 'Sp15',
+      extension_id,
+      name: null,
+      enrollment_ids: [`0${classmateEnrollmentId}`, classmateEnrollmentId],
+    }),
+  ).toBe(`Change extension ${extension_id} in Sp15 to have no name and cover only 1 student`);
+  await expect(
+    run('extensions_edit', {
+      course_instance_short_name: 'Sp15',
+      extension_id,
+      end_date: '2400-05-01T12:00',
+    }),
+  ).rejects.toThrow('an extension must end later than that');
   await run('extensions_edit', {
     course_instance_short_name: 'Sp15',
     extension_id,
+    name: null,
     enrollment_ids: [classmateEnrollmentId],
   });
-  expect(await extensions()).toEqual([{ ...added, enrollment_ids: [classmateEnrollmentId] }]);
+  expect(await extensions()).toEqual([
+    { ...added, name: null, enrollment_ids: [classmateEnrollmentId] },
+  ]);
 
   await expect(
     run('extensions_remove', { course_instance_short_name: 'Sp15', extension_id }),
-  ).resolves.toEqual({ summary: 'Removed the extension "Makeup week", which covered 1 student.' });
+  ).resolves.toEqual({ summary: 'Removed the extension, which covered 1 student.' });
   expect(await extensions()).toEqual([]);
 });
 
@@ -270,7 +291,28 @@ it("changes the time limit on a student's attempt, and refuses one on another as
   expect(date_limit?.getTime()).toBeGreaterThan(Date.now() + 29 * 60_000);
   expect(date_limit?.getTime()).toBeLessThan(Date.now() + 31 * 60_000);
 
+  await expect(
+    run('assessment_instances_set_time_limit', {
+      ...input,
+      change: 'set_closing_time',
+      closing_time: '2400-06-01T15:30',
+    }),
+  ).resolves.toEqual({
+    summary: 'Changed the time limit on 1 attempt.',
+  });
+  expect((await attempt()).date_limit).toEqual(new Date('2400-06-01T20:30:00.000Z'));
+
   await execute(sql.close_attempt, { assessment_instance_id });
+  await expect(run('assessment_instances_set_time_limit', setRemaining)).rejects.toThrow(
+    'closed, so the change does nothing',
+  );
+  await expect(
+    run('assessment_instances_set_time_limit', {
+      ...input,
+      change: 'expire_now',
+      reopen_closed: true,
+    }),
+  ).rejects.toThrow('Cannot use reopen_closed with expire_now');
   await expect(
     run('assessment_instances_set_time_limit', {
       ...input,

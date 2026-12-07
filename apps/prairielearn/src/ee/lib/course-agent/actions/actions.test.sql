@@ -41,6 +41,7 @@ WHERE
 SELECT
   pe.id,
   pe.name,
+  pe.end_date,
   array_agg(
     pee.enrollment_id
     ORDER BY

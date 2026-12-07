@@ -142,8 +142,9 @@ export const ASSESSMENT_INPUT = {
 // shown to the course agent cannot express.
 export const LocalDateTimeSchema = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/, 'Use the form YYYY-MM-DDTHH:MM.')
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:[0-5]\d)?$/, 'Use the form YYYY-MM-DDTHH:MM.')
   .refine((value) => {
+    if (value.startsWith('0000-')) return false;
     try {
       Temporal.PlainDateTime.from(value, { overflow: 'reject' });
       return true;
@@ -154,9 +155,11 @@ export const LocalDateTimeSchema = z
 
 /** A `LocalDateTimeSchema` value as the card shows it, such as `May 20, 2025, 11:59 PM`. */
 export function formatLocalDateTime(value: string) {
-  return Temporal.PlainDateTime.from(value).toLocaleString('en-US', {
+  const dt = Temporal.PlainDateTime.from(value);
+  // Format via UTC so the host server's timezone/DST transitions never shift the civil time.
+  return dt.toZonedDateTime('UTC').toLocaleString('en-US', {
     dateStyle: 'medium',
-    timeStyle: 'short',
+    timeStyle: dt.second === 0 ? 'short' : 'medium',
   });
 }
 

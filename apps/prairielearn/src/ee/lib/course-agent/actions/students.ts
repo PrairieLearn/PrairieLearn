@@ -55,7 +55,10 @@ export const STUDENTS_NAMED_ONE_WAY = [
 
 /** How many students the input names, for the card, such as `3 students`. */
 export function countStudents(input: StudentsInput) {
-  return count(new Set(input.enrollment_ids ?? input.uids).size, 'student');
+  const n = input.enrollment_ids
+    ? canonicalIds(input.enrollment_ids).length
+    : new Set(input.uids).size;
+  return count(n, 'student');
 }
 
 const LabelInputSchema = z
@@ -100,7 +103,7 @@ export async function selectStudents(
     // Students are named as the request named them, so the agent sees no UID it was not given.
     throw new HttpStatusError(
       400,
-      `${count(pending.length, 'student')} in the request ${pending.length === 1 ? 'has' : 'have'} not accepted their invitation yet, so this cannot include them: ${listSome(pending.map((enrollment) => (input.uids ? (enrollment.pending_uid ?? enrollment.id) : enrollment.id)))}. Leave them out of the request.`,
+      `${count(pending.length, 'student')} in the request ${pending.length === 1 ? 'has' : 'have'} not joined the course instance, so this cannot include them: ${listSome(pending.map((enrollment) => (input.uids ? (enrollment.pending_uid ?? enrollment.id) : enrollment.id)))}. Leave them out of the request.`,
     );
   }
   return enrollments;

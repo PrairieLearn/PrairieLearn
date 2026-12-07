@@ -241,6 +241,43 @@ it('shows pending changes with their diff, and approved ones as decided while th
   });
 });
 
+it('shows action reviews with their sentence and falls back to null for unknown actions', async () => {
+  vi.mocked(getCourseAgentReview)
+    .mockResolvedValueOnce({
+      id: review.id,
+      kind: 'action',
+      action: 'issues_close',
+      input: { issue_ids: ['12', '012'] },
+      autoApproved: false,
+      running: false,
+      result: null,
+    })
+    .mockResolvedValueOnce({
+      id: review.id,
+      kind: 'action',
+      action: 'unknown_action',
+      input: {},
+      autoApproved: false,
+      running: false,
+      result: null,
+    });
+  expect(await getReview(course, conversation, review.id)).toMatchObject({
+    status: 'pending',
+    kind: 'action',
+    action: 'issues_close',
+    sentence: 'Close issue #12',
+    description: expect.any(String),
+  });
+  expect(await getReview(course, conversation, review.id)).toEqual({
+    status: 'pending',
+    kind: 'action',
+    action: 'unknown_action',
+    sentence: null,
+    description: null,
+    input: {},
+  });
+});
+
 it('reports a save whose sync failed afterward', () => {
   sequence.jobs[0] = {
     ...sequence.jobs[0],

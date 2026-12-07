@@ -84,11 +84,19 @@ INSERT INTO
 
 -- BLOCK select_assessment_instances_by_ids_for_assessment
 SELECT
-  *
+  ai.*
 FROM
-  assessment_instances
+  assessment_instances AS ai
+  LEFT JOIN teams AS t ON (
+    t.id = ai.team_id
+    AND t.deleted_at IS NULL
+  )
 WHERE
-  assessment_id = $assessment_id
-  AND id = ANY ($assessment_instance_ids::bigint[])
+  ai.assessment_id = $assessment_id
+  AND ai.id = ANY ($assessment_instance_ids::bigint[])
+  AND (
+    ai.team_id IS NULL
+    OR t.id IS NOT NULL
+  )
 ORDER BY
-  id;
+  ai.id;
