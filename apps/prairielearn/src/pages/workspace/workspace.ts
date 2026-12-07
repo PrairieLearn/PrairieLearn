@@ -8,7 +8,7 @@ import * as workspaceUtils from '@prairielearn/workspace-utils';
 
 import { config } from '../../lib/config.js';
 import { createExamGraceClientConfig } from '../../lib/exam-grace-client.js';
-import { selectVariantIdForWorkspace } from '../../models/workspace.js';
+import { incrementWorkspaceVersion, selectVariantIdForWorkspace } from '../../models/workspace.js';
 
 import { Workspace } from './workspace.html.js';
 
@@ -113,7 +113,7 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
             'uninitialized',
             'Resetting container',
           );
-          await sqldb.execute(sql.increment_workspace_version, { workspace_id });
+          await incrementWorkspaceVersion(workspace_id);
         });
         res.redirect(req.originalUrl);
       } else {

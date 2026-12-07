@@ -13,7 +13,7 @@ import { makeAssessmentInstance } from '../lib/assessment.js';
 import { WorkspaceSchema } from '../lib/db-types.js';
 import { ensureVariant } from '../lib/question-variant.js';
 import { startUnassignedWorkspaceSnapshotScheduler } from '../lib/workspace-exam-grace.js';
-import { getGradedFiles } from '../lib/workspace.js';
+import { WorkspaceSnapshotCaptureError, getGradedFiles } from '../lib/workspace.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import { selectCourseById } from '../models/course.js';
@@ -23,6 +23,7 @@ import {
   reconcileWorkspaceExamGraceSnapshots,
   selectOptionalWorkspaceExamGraceSnapshot,
 } from '../models/workspace-exam-grace-snapshot.js';
+import { incrementWorkspaceVersion } from '../models/workspace.js';
 
 import * as helperServer from './helperServer.js';
 import { getConfiguredUser } from './utils/auth.js';
@@ -156,9 +157,16 @@ describe('Workspace exam deadline capture', () => {
         );
         await sleep(Math.max(0, extendedDeadline.getTime() - Date.now() + 10));
         await writeFile(answerPath, 'Changes after the extended deadline');
+        const straddledDeadline = new Date(Date.now() + 2_000);
         const nextDeadline = new Date(Date.now() + 60_000);
+        await register(straddledDeadline);
         await register(nextDeadline);
-        await execute(sql.reset_workspace, { workspace_id: workspace.id });
+        // Record the early capture without racing the scheduler's 250 ms lead.
+        await execute(sql.mark_snapshot_captured, {
+          workspace_id: workspace.id,
+          deadline: straddledDeadline,
+        });
+        await incrementWorkspaceVersion(workspace.id);
         await register(extendedDeadline);
         await reconcileWorkspaceExamGraceSnapshots();
         expect(await readCapturedAnswer(workspace.id, extendedDeadline)).toBe(
@@ -181,6 +189,16 @@ describe('Workspace exam deadline capture', () => {
             deadline: nextDeadline,
           }),
         ).toMatchObject({ workspace_version: workspace.version + 1 });
+
+        await sleep(Math.max(0, straddledDeadline.getTime() - Date.now() + 10));
+        await incrementWorkspaceVersion(workspace.id);
+        await register(straddledDeadline);
+        await expect(getGradedFiles(workspace.id, { deadline: straddledDeadline })).rejects.toThrow(
+          WorkspaceSnapshotCaptureError,
+        );
+        expect(await readCapturedAnswer(workspace.id, deadline)).toBe(
+          'Work before the original deadline',
+        );
       } finally {
         await stopScheduler();
       }

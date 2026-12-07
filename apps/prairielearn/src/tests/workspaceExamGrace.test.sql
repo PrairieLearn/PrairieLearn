@@ -33,11 +33,10 @@ SET
 WHERE
   id = $assessment_instance_id;
 
--- BLOCK reset_workspace
-UPDATE workspaces
+-- BLOCK mark_snapshot_captured
+UPDATE workspace_exam_grace_snapshots
 SET
-  version = version + 1,
-  reset_at = now(),
-  state = 'uninitialized'
+  captured_at = clock_timestamp()
 WHERE
-  id = $workspace_id;
+  workspace_id = $workspace_id
+  AND deadline = $deadline;
