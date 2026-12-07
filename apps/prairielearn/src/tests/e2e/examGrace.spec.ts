@@ -12,6 +12,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { makeAssessmentInstance } from '../../lib/assessment.js';
 import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
+import { EXAM_GRACE_SERVER_DURATION_MS } from '../../lib/client/exam-grace.js';
 import { SubmissionSchema, type User } from '../../lib/db-types.js';
 import {
   selectAssessmentInstanceById,
@@ -335,7 +336,7 @@ test('offers to save when only a sketch has changed', async ({
   expect(submission.grace_period).toBe(true);
 });
 
-test('saves the frozen answer after the admission response is lost', async ({
+test('retries a stalled admission after the server cutoff and saves the frozen answer', async ({
   page,
   baseURL,
   courseInstance,
@@ -347,27 +348,38 @@ test('saves the frozen answer after the admission response is lost', async ({
   await page.goto(exam.questionUrl);
   const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
   await answer.fill('17');
-  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
-  await page.clock.fastForward(61_000);
+  const firstAttempt = 20_000;
+  await setDate(page, baseURL, afterDeadline(firstAttempt), 'Public');
+  await page.clock.fastForward(60_000 + firstAttempt);
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
   await expect(modal).toBeVisible();
+  const beginSave = '**/trpc/examGrace.beginSave';
   await page.route(
-    '**/trpc/examGrace.beginSave',
+    beginSave,
     async (route) => {
       expect((await route.fetch()).ok()).toBe(true);
-      await route.abort();
+      // The server committed the admission, but the browser never receives its response.
     },
     { times: 1 },
   );
+  const firstRequest = page.waitForRequest(beginSave);
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  const first = (await firstRequest).postDataJSON() as { json: { saveId: string } };
+  const retry = modal.getByRole('button', { name: 'Try again', exact: true });
+  await expect(retry).toBeEnabled({ timeout: 10_000 });
+  await expect(modal.getByRole('button', { name: 'Discard answers' })).toBeEnabled();
   await expect(modal.getByRole('alert')).toContainText('Your answers are still on this tab.');
   await expect(page).toHaveURL(exam.questionUrl);
   await answer.evaluate((input: HTMLInputElement) => {
     input.value = '99';
   });
-  await setDate(page, baseURL, afterDeadline(31_000), 'Public');
-  await page.clock.fastForward(30_000);
-  await modal.getByRole('button', { name: 'Try again', exact: true }).click();
+  const retryAt = EXAM_GRACE_SERVER_DURATION_MS + 1_000;
+  await setDate(page, baseURL, afterDeadline(retryAt), 'Public');
+  await page.clock.fastForward(retryAt - firstAttempt);
+  const retryRequest = page.waitForRequest(beginSave);
+  await retry.click();
+  const retried = (await retryRequest).postDataJSON() as { json: { saveId: string } };
+  expect(retried.json.saveId).toBe(first.json.saveId);
   await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
   const submission = await queryRow(
     sql.select_latest_submission,
