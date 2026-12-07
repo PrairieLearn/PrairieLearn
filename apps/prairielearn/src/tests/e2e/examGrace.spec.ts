@@ -493,7 +493,7 @@ test('keeps a confirmed extension when the next context refresh fails', async ({
   await page.route(
     contextUrl,
     async (route) => {
-      await expect(page.getByText('Time remaining: expired')).toBeVisible();
+      await expect(page.locator('.question-container')).toHaveJSProperty('inert', true);
       await route.continue();
     },
     { times: 1 },
