@@ -79,30 +79,16 @@ const QuestionBlockSizeOverrideSchema = z
     };
   });
 
+const BooleanQuerySchema = z.enum(['true', 'false']).transform((value) => value === 'true');
 const LayoutQuerySchema = z.strictObject({
   paper_size: z.enum(PAPER_SIZES),
-  include_honor_code: z
-    .enum(['true', 'false'])
-    .transform((value) => value === 'true')
-    .optional(),
-  grading_table: z
-    .enum(['true', 'false'])
-    .default('false')
-    .transform((value) => value === 'true'),
-  include_cover: z
-    .enum(['true', 'false'])
-    .default('true')
-    .transform((value) => value === 'true'),
+  include_honor_code: BooleanQuerySchema.optional(),
+  grading_table: BooleanQuerySchema.default(false),
+  include_cover: BooleanQuerySchema.default(true),
   identity_field: IdentityFieldsSchema,
   block_size: QuestionBlockSizeSchema.optional(),
-  show_question_points: z
-    .enum(['true', 'false'])
-    .default('true')
-    .transform((value) => value === 'true'),
-  show_question_titles: z
-    .enum(['true', 'false'])
-    .transform((value) => value === 'true')
-    .optional(),
+  show_question_points: BooleanQuerySchema.default(true),
+  show_question_titles: BooleanQuerySchema.optional(),
   question_block_size: z
     .union([QuestionBlockSizeOverrideSchema, QuestionBlockSizeOverrideSchema.array()])
     .transform((overrides) => (Array.isArray(overrides) ? overrides : [overrides]))
