@@ -136,6 +136,7 @@ let selected_rubric_items: number[] | undefined;
 
 async function submitGradeForm(
   method: 'rubric' | 'points' | 'percentage' = 'rubric',
+  extraRubricItemIds: string[] = [],
 ): Promise<Response> {
   const manualGradingIQPage = await (await fetch(manualGradingIQUrl)).text();
   const $manualGradingIQPage = cheerio.load(manualGradingIQPage);
@@ -156,6 +157,7 @@ async function submitGradeForm(
       assert(id);
       params.append('rubric_item_selected_manual', id);
     });
+  extraRubricItemIds.forEach((id) => params.append('rubric_item_selected_manual', id));
   if (method === 'percentage') params.append('use_score_perc', 'on');
   return await fetch(manualGradingIQUrl, {
     method: 'POST',
@@ -1255,6 +1257,26 @@ describe('Manual Grading', { timeout: 80_000, concurrent: false }, function () {
           selected_rubric_items = selectedBefore;
           assert.equal(response.status, 400);
           assert.equal(await selectManualPoints(), manualPointsBefore);
+        });
+
+        test('rejects a grade that selects a group', async () => {
+          const groupRow = (await selectRubricRows()).find((row) => row.description === 'Outer');
+          assert.isDefined(groupRow);
+          const response = await submitGradeForm('rubric', [groupRow.id]);
+          assert.equal(response.status, 400);
+          assert.equal(await selectManualPoints(), manualPointsBefore);
+        });
+
+        test('the grading panel offers only leaf items as choices', async () => {
+          const rows = await selectRubricRows();
+          const $page = cheerio.load(await (await fetch(manualGradingIQUrl)).text());
+          const choices = $page('form[name=manual-grading-form] .js-selectable-rubric-item')
+            .map((_, el) => $page(el).attr('value'))
+            .get();
+          assert.sameMembers(
+            choices,
+            rows.filter((row) => !row.is_group).map((row) => row.id),
+          );
         });
 
         test.each([
