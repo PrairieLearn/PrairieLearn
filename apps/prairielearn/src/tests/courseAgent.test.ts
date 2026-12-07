@@ -17,6 +17,7 @@ import {
   type UsageReport,
   emptyUsage,
 } from '@prairielearn/course-agent-types';
+import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { withResolvers } from '@prairielearn/utils';
 
@@ -41,6 +42,8 @@ import * as helperServer from './helperServer.js';
 import { getOrCreateUser, withUser } from './utils/auth.js';
 import { withConfig } from './utils/config.js';
 
+const sql = loadSqlEquiv(import.meta.url);
+
 const siteUrl = `http://localhost:${config.serverPort}`;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -61,7 +64,6 @@ function createConversation(user: User) {
     user_id: user.id,
     agent_conversation_id: crypto.randomUUID(),
     title: 'Test conversation',
-    approval_mode: 'approval_required',
   });
 }
 
@@ -280,6 +282,27 @@ describe('Course agent access and conversation privacy', () => {
     });
   });
 
+  test('does not count administrator access as course ownership', async () => {
+    const admin = await getOrCreateUser({
+      uid: 'agent-admin@example.com',
+      name: 'Agent Admin',
+      uin: 'agent-admin',
+    });
+    await execute(sql.insert_administrator, { user_id: admin.id });
+    await withUser(admin, async () => {
+      await expect(createClient(admin).courseAgent.list.query()).rejects.toMatchObject({
+        data: { code: 'FORBIDDEN' },
+      });
+      await insertCoursePermissionsByUserUid({
+        course_id: '1',
+        uid: admin.uid,
+        course_role: 'Owner',
+        authn_user_id: '1',
+      });
+      await createClient(admin).courseAgent.list.query();
+    });
+  });
+
   test('keeps conversations private to their creator, including other course owners', async () => {
     const own = await createConversation(owner);
     const other = await createConversation(otherOwner);
@@ -318,46 +341,20 @@ describe('Course agent access and conversation privacy', () => {
           approvalMode: 'always_approve',
         }),
       ).rejects.toMatchObject({ data: { code: 'NOT_FOUND' } });
-      expect(
-        await client.courseAgent.setApprovalMode.mutate({
-          conversationId: own.id,
-          approvalMode: 'always_approve',
-        }),
-      ).toMatchObject({ id: own.id, approval_mode: 'always_approve' });
+      expect(serviceRequests).toEqual([]);
+      await client.courseAgent.setApprovalMode.mutate({
+        conversationId: own.id,
+        approvalMode: 'always_approve',
+      });
       expect(await client.courseAgent.defaultApprovalMode.query()).toBe('always_approve');
     });
-    const stored = await Promise.all(
-      [own, other].map((conversation) =>
-        selectOptionalCourseAgentConversation({
-          id: conversation.id,
-          course_id: '1',
-          user_id: conversation.user_id,
-        }),
-      ),
-    );
-    expect(stored.map((conversation) => conversation?.approval_mode)).toEqual([
-      'always_approve',
-      'approval_required',
+    expect(serviceRequests).toEqual([
+      {
+        path: `/conversations/${own.agent_conversation_id}/approval-mode`,
+        body: { approvalMode: 'always_approve' },
+        authorization: 'Bearer test-token',
+      },
     ]);
-    expect(serviceRequests).toEqual([]);
-  });
-
-  test("answers an auto-approval request from the agent service with the conversation's mode", async () => {
-    const conversation = await createConversation(owner);
-    const requestAutoApproval = (token = 'test-token') =>
-      fetch(
-        `${siteUrl}/pl/api/course-agent/conversations/${conversation.agent_conversation_id}/reviews/${crypto.randomUUID()}/request-auto-approval`,
-        {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-          body: '{}',
-        },
-      );
-    expect((await requestAutoApproval('wrong')).status).toBe(401);
-    const response = await requestAutoApproval();
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ approved: false });
-    expect(serviceRequests).toEqual([]);
   });
 
   test('downloads a sent file, and displays an image preview', async () => {
@@ -417,6 +414,7 @@ describe('Course agent access and conversation privacy', () => {
           repository: 'PrairieLearn/test-course',
           branch: 'pilot-edits',
           pages: expect.arrayContaining([expect.objectContaining({ key: 'assessment.settings' })]),
+          approvalMode: 'always_approve',
         },
         authorization: 'Bearer test-token',
       },
@@ -426,10 +424,7 @@ describe('Course agent access and conversation privacy', () => {
       course_id: '1',
       user_id: owner.id,
     });
-    expect(stored).toMatchObject({
-      agent_conversation_id: serviceConversationId,
-      approval_mode: 'always_approve',
-    });
+    expect(stored).toMatchObject({ agent_conversation_id: serviceConversationId });
   });
 
   test('rejects unbound creation before calling the service or recording a conversation', async () => {

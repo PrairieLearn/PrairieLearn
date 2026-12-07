@@ -906,7 +906,7 @@ function checkAllowAccessRoles(rule: { role?: string }): string[] {
  * parse into a JavaScript `Date` object. If the supplied date is considered
  * invalid, `null` is returned.
  */
-function parseJsonDate(date: string): Date | null {
+export function parseJsonDate(date: string): Date | null {
   // This ensures we don't accept strings like "2024-04", which `parseISO`
   // would happily accept. We want folks to always be explicit about days/times.
   //

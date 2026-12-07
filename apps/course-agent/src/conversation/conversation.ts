@@ -5,11 +5,12 @@ import {
 } from '@cloudflare/ai-chat';
 import { MessageType } from '@cloudflare/ai-chat/types';
 import type { DirectoryBackupRecord } from '@cloudflare/sandbox';
-import type { Connection, ConnectionContext } from 'agents';
+import { type Connection, type ConnectionContext, callable } from 'agents';
 import { type UIMessage, createUIMessageStreamResponse, parseJsonEventStream } from 'ai';
 import { z } from 'zod';
 
 import {
+  type ApprovalMode,
   AutoApproveResponseSchema,
   type BlockedReason,
   type ConversationLifecycle,
@@ -20,6 +21,7 @@ import {
   type Review,
   type ReviewPart,
   type ReviewSnapshot,
+  SteerInputSchema,
   type Usage,
   UsageDecisionSchema,
   type UsageReport,
@@ -29,13 +31,15 @@ import {
   emptyUsage,
   isEmptyUsage,
   reviewTag,
+  steerTag,
 } from '@prairielearn/course-agent-types';
 
-import { logEvent, reportError } from '../monitoring.js';
-import { CodexAppServerClient, type TurnInput } from '../sandbox/codex.js';
+import { feedbackReporter, logEvent, reportError } from '../monitoring.js';
+import { type AgentFeedback, CodexAppServerClient, type TurnInput } from '../sandbox/codex.js';
 import type { CourseSource } from '../sandbox/sandbox.js';
 import { SandboxTurn } from '../sandbox/turn.js';
 
+import { migrateAssessmentAllowAccess } from './assessment-allow-access-migration.js';
 import {
   type Attachment,
   IMAGE_SIGNATURE_BYTES,
@@ -60,6 +64,7 @@ import {
   missedTurns,
   nextUserMessage,
   reviewResultMarker,
+  steerMarker,
   summarizeReview,
   turnMarker,
 } from './catch-up.js';
@@ -236,7 +241,14 @@ interface RecordData {
   title?: string | null;
   /** Pages the agent can open; absent in records saved before PrairieLearn sent a catalog. */
   pages?: PageCatalog;
+  /** When the current turn started; set by `setRecord`, absent in records saved before it. */
+  workingSince?: string | null;
+  /** Absent in records saved before the Durable Object held the mode; those ask first. */
+  approvalMode?: ApprovalMode;
 }
+
+/** The states of a turn under way, from starting the sandbox to the turn having stopped. */
+const WORKING_STATUSES = new Set(['starting', 'waiting_for_agent', 'stopping']);
 
 // Destruction is a private phase because the replacement checkpoint is committed
 // before container removal can be attempted.
@@ -264,7 +276,11 @@ interface ActiveTurn {
   deliveringReviewId: string | null;
   /** Set once the turn's provider requests are aborted, so no new one starts. */
   finishing: boolean;
+  feedbackSent: number;
 }
+
+const FEEDBACK_PER_TURN = 3;
+const FEEDBACK_PER_CONVERSATION = 10;
 
 const reviewFileKey = (reviewId: string, index: number) => `review-file:${reviewId}:${index}`;
 
@@ -277,11 +293,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   override initialState: ConversationState = {
     status: 'offline',
     deadlineAt: null,
+    workingSince: null,
     sandboxLost: false,
     reviewId: null,
     reviewAutoApproving: false,
     reviewWaitsForMessage: false,
     title: null,
+    approvalMode: 'approval_required',
   };
 
   private metering: MeteringState = {
@@ -306,6 +324,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   // Process connections and completion promises exist only in this DO instance.
   private active: ActiveTurn | null = null;
   private native: CodexAppServerClient | null = null;
+  /** Keeps the Sentry client that was in scope when the first turn started. */
+  private feedback: ReturnType<typeof feedbackReporter> | null = null;
   private recovering = false;
   /** Shared by every shutdown caller; delivery waits for it to finish. */
   private sandboxShutdown: Promise<void> | null = null;
@@ -363,6 +383,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         !!this.record.review && this.record.review.id === this.autoApprovingReviewId,
       reviewWaitsForMessage: !!this.record.review?.result && this.record.review.waitsForResume,
       title: this.record.title ?? null,
+      workingSince: this.record.workingSince ?? null,
+      approvalMode: this.approvalMode,
     };
     // The usage limit is shown once the sandbox is at rest; in-flight states still show progress.
     const retryAt = this.metering.limitedUntil;
@@ -380,7 +402,30 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * Save a complete private record before publishing its public projection. Saving a record that
    * is idle with a result to deliver schedules the delivery, so no release point has to.
    */
-  private setRecord(next: ConversationRecord) {
+  /**
+   * Caps what a looping or prompt-injected agent can send. The conversation's count is stored, so
+   * it survives the DO being evicted.
+   */
+  private reportFeedback(reporter: ReturnType<typeof feedbackReporter>, feedback: AgentFeedback) {
+    const sent = this.ctx.storage.kv.get<number>('feedback-sent') ?? 0;
+    const active = this.active;
+    if (!active || active.feedbackSent >= FEEDBACK_PER_TURN || sent >= FEEDBACK_PER_CONVERSATION) {
+      return null;
+    }
+    active.feedbackSent++;
+    this.ctx.storage.kv.put('feedback-sent', sent + 1);
+    return reporter.report(feedback);
+  }
+
+  private setRecord(record: ConversationRecord) {
+    // A turn keeps the time it started through each of its states; the next turn gets its own.
+    const working = WORKING_STATUSES.has(record.lifecycle.status);
+    const next = {
+      ...record,
+      workingSince: working
+        ? (this._record?.workingSince ?? record.workingSince ?? new Date().toISOString())
+        : null,
+    };
     this.ctx.storage.kv.put('conversation', next);
     this._record = next;
     this.setState(this.publicState);
@@ -441,7 +486,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * Set up conversation state and pin the course source and model.
    * The sandbox is created or restored when the first message arrives.
    */
-  initialize(config: CourseSource, pages?: PageCatalog) {
+  initialize(config: CourseSource, pages?: PageCatalog, approvalMode?: ApprovalMode) {
     if (this._record) throw new Error('Conversation is already initialized');
     // TODO: Define how existing sandboxes follow course repository/branch changes. Never
     // retarget an edited sandbox just because a reconnect supplies updated course labels.
@@ -459,7 +504,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       submittedMessageId: null,
       title: null,
       pages,
+      approvalMode,
     });
+  }
+
+  /** PrairieLearn sets the mode once it has checked that the instructor owns the conversation. */
+  setApprovalMode(approvalMode: ApprovalMode) {
+    this.setRecord({ ...this.record, approvalMode });
   }
 
   /**
@@ -719,14 +770,19 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     });
   }
 
+  private get approvalMode() {
+    return this.record.approvalMode ?? 'approval_required';
+  }
+
   /**
-   * Asks PrairieLearn to auto-approve a new review, which it does if the instructor chose
-   * auto-approve, and returns whether it did. Otherwise the review waits for the instructor.
+   * Under Always approve, has PrairieLearn approve a new review as the conversation's owner, and
+   * returns whether it did. The decision is this object's; PrairieLearn declines only if the owner
+   * can no longer use the course agent, and a review it declines waits for the instructor.
    */
-  private async requestAutoApproval(reviewId: string) {
+  private async autoApproveReview(reviewId: string) {
     try {
       const response = await this.postPlWebserver(
-        `conversations/${this.name}/reviews/${reviewId}/request-auto-approval`,
+        `conversations/${this.name}/reviews/${reviewId}/auto-approve`,
         {},
         AUTO_APPROVE_TIMEOUT_MS,
       );
@@ -734,7 +790,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return AutoApproveResponseSchema.parse(await response.json()).approved;
     } catch (error) {
       // PrairieLearn answers a review it doesn't approve with approved: false, so any failure is
-      // unexpected, such as a timeout or a Worker deployed ahead of PrairieLearn.
+      // unexpected, such as a timeout.
       this.reportError(error);
       logEvent('auto_approve_request_failed', {
         conversationId: this.name,
@@ -1004,6 +1060,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     if (!continuation && !message) throw new Error('Expected a new user message');
     const abandoned = lost && this.record.sandboxId === checkedSandboxId;
+    // A delivery has already claimed the conversation, so its turn started before the loss.
+    const workingSince = this.record.workingSince ?? null;
     if (abandoned) this.abandonLostSandbox();
     if (message && earlier.length === 0 && !this.record.title) {
       this.startTitle(sent[0]);
@@ -1058,20 +1116,25 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       sandboxLost: abandoned || (continuation && this.record.sandboxLost),
       sandboxId: startup ? crypto.randomUUID() : this.record.sandboxId,
       lifecycle: { status: startup ? 'starting' : 'waiting_for_agent' },
+      workingSince,
       threadMayBeBehind: startup || this.record.threadMayBeBehind,
       // Prompts are never resubmitted, even if this turn fails before Codex accepts it.
       submittedMessageId: message?.id ?? this.record.submittedMessageId ?? null,
       unsentMessageIds: [],
     });
     log('turn_started', { startup });
+    const feedback = (this.feedback ??= feedbackReporter(() => this.prairieLearnContext()));
     const native = (this.native ??= new CodexAppServerClient(
       this.sandbox,
       {
         listCourseDatasets: () => listCourseDatasets(this.prairieLearnContext()),
         getCourseData: (request) =>
           getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
+        migrateAssessmentAllowAccess: (request) =>
+          migrateAssessmentAllowAccess({ ...this.prairieLearnContext(), request }),
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
+      (report) => this.reportFeedback(feedback, report),
     ));
     let nativeThreadId = this.record.nativeThreadId;
     const executionId = crypto.randomUUID();
@@ -1158,6 +1221,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       shutdown: false,
       deliveringReviewId: reviewResultDelivery?.review.id ?? null,
       finishing: false,
+      feedbackSent: 0,
     };
     this.active = active;
     const abort = () => {
@@ -1181,6 +1245,38 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       })
       .finally(() => options.abortSignal?.removeEventListener('abort', abort));
     return createUIMessageStreamResponse({ stream: execution.stream });
+  }
+
+  /**
+   * RPC from the chat socket: add a message to the turn that is running, so staff do not wait
+   * for it to end. Returns false if no turn can take it, and the browser keeps the text then.
+   */
+  @callable()
+  async steer(body: unknown) {
+    const steer = SteerInputSchema.parse(body);
+    const native = this.native;
+    // A review awaiting its result refuses input here as it does between turns.
+    if (
+      !this.active ||
+      !native?.streaming ||
+      this.record.lifecycle.status !== 'waiting_for_agent' ||
+      this.record.review
+    ) {
+      return false;
+    }
+    const input = {
+      tag: steerTag(steer.id),
+      text: steer.text,
+      ...(steer.location ? { page: describePageLocation(steer.location) } : {}),
+    };
+    try {
+      await native.steer(input, steerMarker(steer));
+    } catch (error) {
+      // Codex refuses a message once the turn has ended; a failed connection ends the turn too.
+      logEvent('steer_refused', { conversationId: this.name, reason: String(error) });
+      return false;
+    }
+    return true;
   }
 
   /** Runs alongside sandbox startup, so the title adds no latency to the first turn. */
@@ -1415,7 +1511,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return { success: false, text: 'There are no course changes to review.' };
     }
     const id = crypto.randomUUID();
-    this.autoApprovingReviewId = id;
+    const autoApprove = this.approvalMode === 'always_approve';
+    if (autoApprove) this.autoApprovingReviewId = id;
     snapshot.additions.forEach((file, index) =>
       this.ctx.storage.kv.put(reviewFileKey(id, index), file.contents),
     );
@@ -1434,8 +1531,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // Chat history shows the review by ID; its contents and outcome stay out of history. It is
     // emitted with no await since the checks above, so the stream is still open to record it.
     this.native.emit({ type: 'data-review', id, data: { reviewId: id } satisfies ReviewPart });
-    await this.requestAutoApproval(id);
-    this.finishAutoApproving(id);
+    if (autoApprove) {
+      await this.autoApproveReview(id);
+      this.finishAutoApproving(id);
+    }
     return {
       success: true,
       text: 'Submitted the changes for instructor review; edits after this point are not part of it. The decision arrives in a later message. End your turn now with a brief summary of the submitted changes for staff, unless you already gave one, and make no further edits or tool calls.',
