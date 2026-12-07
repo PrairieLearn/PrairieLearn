@@ -15,7 +15,6 @@ export const BLOCK_SIZE_LABELS: Record<QuestionBlockSize, string> = {
 export function PaperLayoutCard({
   settings,
   settingsLocked,
-  assessmentShowQuestionTitles,
   mixedPaperSizes,
   canEditPrintForms,
   isPreviousForm,
@@ -24,7 +23,6 @@ export function PaperLayoutCard({
 }: {
   settings: PrintSettings;
   settingsLocked: boolean;
-  assessmentShowQuestionTitles: boolean;
   mixedPaperSizes: boolean;
   canEditPrintForms: boolean;
   isPreviousForm: boolean;
@@ -90,7 +88,7 @@ export function PaperLayoutCard({
           id="print-show-question-titles"
           className="mb-3"
           label="Show question titles"
-          defaultChecked={settings.showQuestionTitles ?? assessmentShowQuestionTitles}
+          defaultChecked={settings.showQuestionTitles}
           disabled={settingsLocked}
           {...register('showQuestionTitles', {
             onChange: (event: ChangeEvent<HTMLInputElement>) => {

@@ -17,6 +17,35 @@ import {
   preparePreview,
   test,
 } from './print-preparation-utils.js';
+import { createPrintableForm, savePrintSettings } from './utils.js';
+
+test('restores the assessment title setting when switching to an older print form', async ({
+  page,
+  courseInstance,
+}) => {
+  test.setTimeout(180_000);
+  await clearPrintPreparationState(courseInstance.id);
+  const tid = 'hw15-lockpoints';
+  const { printForm: hiddenForm } = await createPrintableForm(courseInstance, tid);
+  const { printForm: olderForm } = await createPrintableForm(courseInstance, tid);
+  await savePrintSettings(hiddenForm, { showQuestionTitles: false });
+  await savePrintSettings(olderForm, { showQuestionTitles: undefined });
+
+  await openPrintPreparation(page, courseInstance.id, tid);
+  await preparePreview(page);
+  const titles = page.getByRole('checkbox', { name: 'Show question titles' });
+  await expect(titles).not.toBeChecked();
+  await page.getByRole('button', { name: 'Form B1', exact: true }).click();
+  await expect(titles).toBeChecked();
+  await expect(downloadMenu(page)).toBeEnabled({ timeout: 120_000 });
+  const frame = page.frameLocator(ACTIVE_PREVIEW_FRAME_SELECTOR);
+  await expect(
+    frame.getByRole('heading', {
+      name: 'Question HW15.1 (1 point): Partial credit 1',
+      exact: true,
+    }),
+  ).toBeVisible();
+});
 
 test('persists question header choices in previews and Word exports', async ({
   page,
