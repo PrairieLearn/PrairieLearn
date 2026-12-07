@@ -42,12 +42,13 @@ export type ConversationState = ConversationLifecycle & {
    * result waits for the next message.
    */
   reviewId: string | null;
-  /** The agent service is asking PrairieLearn to approve that review under auto-approve. */
+  /** The agent service is asking PrairieLearn to approve that review under Always approve. */
   reviewAutoApproving: boolean;
   /** That review's result goes to the agent with the next message instead of a turn of its own. */
   reviewWaitsForMessage: boolean;
   /** Generated from the first message; PrairieLearn shows its own fallback until then. */
   title: string | null;
+  approvalMode: ApprovalMode;
 };
 
 export type BlockedReason = Extract<ConversationState, { status: 'blocked' }>['reason'];
@@ -84,12 +85,23 @@ export const PageCatalogSchema = z
 
 export type PageCatalog = z.infer<typeof PageCatalogSchema>;
 
+/**
+ * Whether the agent service asks the instructor before acting (`approval_required`) or acts at
+ * once (`always_approve`). Each conversation's mode is held by its Durable Object.
+ */
+export const ApprovalModeSchema = z.enum(['approval_required', 'always_approve']);
+
+export type ApprovalMode = z.infer<typeof ApprovalModeSchema>;
+
 export const CreateConversationInput = z.strictObject({
   repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
   branch: z.string().min(1).max(1024),
-  // Optional so the Worker can deploy before PrairieLearn starts sending it.
+  // Optional so the Worker can deploy before PrairieLearn starts sending them.
   pages: PageCatalogSchema.optional(),
+  approvalMode: ApprovalModeSchema.optional(),
 });
+
+export const SetApprovalModeInput = z.strictObject({ approvalMode: ApprovalModeSchema });
 
 // Leave room for base64 encoding within the Durable Object's 2 MB storage-entry limit.
 // TODO: Store review contents in R2 and stream them to PL instead of buffering whole reviews.
@@ -399,7 +411,10 @@ export const ReviewPartSchema = z.object({ reviewId: z.string() });
 
 export type ReviewPart = z.infer<typeof ReviewPartSchema>;
 
-/** Whether PrairieLearn approved a review for its owner because the conversation auto-approves. */
+/**
+ * Whether PrairieLearn approved a review for its owner, which the agent service asks for only when
+ * the conversation is set to Always approve.
+ */
 export const AutoApproveResponseSchema = z.strictObject({ approved: z.boolean() });
 
 export type AutoApproveResponse = z.infer<typeof AutoApproveResponseSchema>;

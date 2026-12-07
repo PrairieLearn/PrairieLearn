@@ -43,7 +43,7 @@ router.post(
 const AutoApproveParamsSchema = z.strictObject({ agentId: z.uuid(), reviewId: z.uuid() });
 
 router.post(
-  '/conversations/:agentId/reviews/:reviewId/request-auto-approval',
+  '/conversations/:agentId/reviews/:reviewId/auto-approve',
   asyncHandler(async (req, res) => {
     const params = parseRequestParams(req, AutoApproveParamsSchema);
     res.json(await autoApproveReview(params.agentId, params.reviewId));
