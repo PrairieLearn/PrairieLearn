@@ -1,6 +1,7 @@
 import base64
 import copy
 import json
+import math
 import random
 import re
 import string
@@ -428,6 +429,7 @@ def _check_tool(tool_tag: lxml.html.HtmlElement) -> SketchTool:
         "helper",
         "read-only",
         "group",
+        "tag-offset",
     ]
 
     # check that required parameters are there for all
@@ -533,6 +535,18 @@ def _check_tool(tool_tag: lxml.html.HtmlElement) -> SketchTool:
         ),
         "closed": defaults.get("closed"),
     }
+
+    tag_offset = pl.get_string_attrib(tool_tag, "tag-offset", None)
+    if tag_offset is not None:
+        try:
+            xoffset, yoffset = (float(value) for value in tag_offset.split(","))
+            if not (math.isfinite(xoffset) and math.isfinite(yoffset)):
+                raise ValueError("Offsets must be finite")
+        except ValueError as err:
+            raise ValueError(
+                f'Invalid tag-offset "{tag_offset}". Expected two finite numbers separated by a comma.'
+            ) from err
+        tool_params["tag"] = {"xoffset": xoffset, "yoffset": yoffset}
 
     if tool_params["readonly"] and tool_params["helper"]:
         raise ValueError('A tool cannot be set to be both a "helper" and "read-only".')
@@ -938,7 +952,7 @@ def _configure_display_tags(
         elif plugin["name"] != "axes":
             tool = cast(SketchTool, plugin)
             if tool["id"] in instructor_tools and _has_tags(state.get(tool["id"], [])):
-                tool["tag"] = TAG_DEFAULTS.copy()
+                tool["tag"] = {**TAG_DEFAULTS, **tool.get("tag", {})}
             else:
                 # A solution's tag presentation must not enable default tags on
                 # the student's original editable tool.
