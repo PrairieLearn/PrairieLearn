@@ -1086,9 +1086,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         html_params = {"id": random_id, "submission_name": name, **scoring_params}
     elif data["panel"] == "submission":
         html_params = {"id": random_id, "submission_name": random_id, **scoring_params}
-    elif config["initialstate"]:  # answer panel (has references or a solution)
+    elif params["solution_state"]:  # answer panel (has a solution)
         html_params = {"id": random_id, "submission_name": random_id, "read_only": True}
-    else:  # answer panel (no references or solution to display)
+    else:  # answer panel (no solution to display)
         html_params = {"no_answer": True}
 
     if not html_params.get("no_answer"):

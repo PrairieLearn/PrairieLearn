@@ -371,18 +371,26 @@ def test_generated_line_reference_uses_flat_client_state(
     assert line["spline"][-1] == [end["x"], end["y"]]
 
 
-def test_answer_without_solutions_keeps_fixed_references(
+@pytest.mark.parametrize("read_only", [False, True])
+def test_answer_without_solutions_does_not_render_reference_canvas(
+    read_only: bool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(Path(__file__).parent)
     element = lxml.html.fragment_fromstring(TAGGED_REFERENCE_HTML)
     element.remove(element.findall("pl-sketch-solution")[0])
+    if read_only:
+        element.set("read-only", "true")
+        element.findall("pl-sketch-tool")[0].set("read-only", "false")
     html = lxml.html.tostring(element, encoding="unicode")
     data = _make_question_data()
     data["panel"] = "answer"
     pl_sketch.prepare(html, data)
-    config = _render_config(html, data)
-    assert config["initialstate"] == data["params"]["graph"]["initial_state"]
+
+    rendered = pl_sketch.render(html, data)
+
+    assert "No answer to display." in rendered
+    assert "sketchresponse-data" not in rendered
 
 
 @pytest.mark.parametrize(
