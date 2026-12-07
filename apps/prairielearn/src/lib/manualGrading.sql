@@ -332,6 +332,21 @@ VALUES
 RETURNING
   id;
 
+-- BLOCK select_selected_group
+SELECT
+  description
+FROM
+  rubric_items
+WHERE
+  rubric_id = $rubric_id
+  AND deleted_at IS NULL
+  AND is_group
+  AND id = ANY ($rubric_item_ids::bigint[])
+ORDER BY
+  number
+LIMIT
+  1;
+
 -- BLOCK select_group_over_selection_limit
 SELECT
   g.description
