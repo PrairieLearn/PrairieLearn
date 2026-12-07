@@ -119,12 +119,13 @@ const graceSaveProcedure = graceProcedure.use(async ({ ctx, next }) => {
 });
 
 const beginSave = graceSaveProcedure
-  .input(z.object({ variantId: IdSchema }))
+  .input(z.object({ variantId: IdSchema, saveId: z.uuid().optional() }))
   .mutation(async ({ input, ctx }) =>
     action(() =>
       beginExamGraceSave({
         context: ctx.grace,
         variantId: input.variantId,
+        saveId: input.saveId,
         receivedAt: getRequestReceivedDate(ctx.locals),
         now: () => getCurrentRequestDate(ctx.locals),
       }),

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { type IncomingMessage, request } from 'node:http';
 
@@ -391,6 +392,35 @@ describe('Exam grace server', { concurrent: false }, () => {
           ).toHaveLength(1);
         }),
       );
+    });
+  });
+
+  test('recovers the same admission after the cutoff without renewing it', async () => {
+    await withExam(async (fixture) => {
+      const { token } = await client(fixture, start).context.query();
+      const saveId = randomUUID();
+      const input = { token, saveId, variantId: fixture.variantId };
+      const admission = await client(fixture, at(25_000)).beginSave.mutate(input);
+      expect(admission.id).toBe(saveId);
+      expect(await client(fixture, at(26_000)).beginSave.mutate(input)).toEqual(admission);
+      const afterCutoff = client(fixture, at(EXAM_GRACE_SERVER_DURATION_MS + 1_000));
+      expect(await afterCutoff.beginSave.mutate(input)).toEqual(admission);
+      await expect(
+        afterCutoff.beginSave.mutate({ ...input, saveId: randomUUID() }),
+      ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      await withExam(async (other) => {
+        const { token: otherToken } = await client(other, start).context.query();
+        await expect(
+          client(other, at(25_000)).beginSave.mutate({
+            token: otherToken,
+            saveId,
+            variantId: other.variantId,
+          }),
+        ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      });
+      await expect(
+        client(fixture, new Date(admission.expiresAt)).beginSave.mutate(input),
+      ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
     });
   });
 

@@ -21,6 +21,7 @@ VALUES
     $credit,
     $mode
   )
+ON CONFLICT (id) DO NOTHING
 RETURNING
   *;
 
