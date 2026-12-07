@@ -367,6 +367,32 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
     },
   );
 
+  test('preserves the draft and generation when saving reports a fatal parse issue', async () => {
+    await withConfig({ features: { 'unsaved-submissions-collection': true } }, async () => {
+      await capture(randomUUID());
+      const draft = await selectDraft();
+      const generation = await selectGeneration();
+      const questionModule = questionServers.getModule('Freeform');
+      const parse = questionModule.parse;
+      const parseSpy = vi.spyOn(questionModule, 'parse').mockImplementationOnce(async (...args) => {
+        const result = await parse(...args);
+        return {
+          ...result,
+          courseIssues: [Object.assign(new Error('Fatal parse issue'), { fatal: true })],
+        };
+      });
+      try {
+        const response = await helperClient.saveOrGrade(instanceQuestionUrl, { c: '5' }, 'save');
+        expect(response.status).toBe(200);
+        expect(await response.text()).toContain('Error parsing submission');
+        expect(await selectDraft()).toEqual(draft);
+        expect(await selectGeneration()).toBe(generation);
+      } finally {
+        parseSpy.mockRestore();
+      }
+    });
+  });
+
   test('gates recovery separately and restores through normal saving with current credit', async () => {
     await seedRecoverableDraft();
     const recoveryInput = await selectRecoveryInput();
