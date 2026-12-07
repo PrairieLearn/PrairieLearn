@@ -4,7 +4,7 @@ import { parseHTMLElement } from '@prairielearn/browser-utils';
 import { html } from '@prairielearn/html';
 
 import { skipNextFormConfirmation } from '../../../src/lib/client/confirm-on-unload.js';
-import { getExamGraceStorageKey } from '../../../src/lib/client/exam-grace.js';
+import { readExamGraceToken, rememberExamGraceToken } from '../../../src/lib/client/exam-grace.js';
 import {
   type AssessmentInstanceTrpcClientOptions,
   createAssessmentInstanceTrpcClient,
@@ -23,7 +23,7 @@ export function renderExamGracePendingTabs(container: HTMLElement, questions: st
 }
 
 export function initializeExamGraceStatus(
-  options: AssessmentInstanceTrpcClientOptions,
+  options: AssessmentInstanceTrpcClientOptions & { token?: string },
   {
     container,
     heading,
@@ -39,8 +39,7 @@ export function initializeExamGraceStatus(
   },
 ) {
   const client = createAssessmentInstanceTrpcClient(options);
-  const storageKey = getExamGraceStorageKey(options.assessmentInstanceId);
-  let token = sessionStorage.getItem(storageKey);
+  let token = options.token ?? readExamGraceToken(options.assessmentInstanceId);
   const message = container.querySelector<HTMLElement>('#exam-grace-message')!;
   const countdown = container.querySelector<HTMLElement>('#exam-grace-countdown')!;
   const countdownRow = container.querySelector<HTMLElement>('[data-grace-status-countdown]')!;
@@ -72,14 +71,17 @@ export function initializeExamGraceStatus(
   const remainingAt = (end: string, serverNow: string, startedAt: number) =>
     Math.max(0, Date.parse(end) - Date.parse(serverNow) - (performance.now() - startedAt));
 
+  const refreshToken = async () => {
+    const context = await client.examGrace.context.query();
+    rememberExamGraceToken(context);
+    return context.token;
+  };
   const refresh = async () => {
     clearTimers();
     retry.hidden = true;
     try {
       if (!token) {
-        const context = await client.examGrace.context.query();
-        token = context.token;
-        sessionStorage.setItem(storageKey, token);
+        token = await refreshToken();
       }
       const startedAt = performance.now();
       let status;
@@ -88,9 +90,7 @@ export function initializeExamGraceStatus(
       } catch (error) {
         if (!(error instanceof TRPCClientError) || error.data?.code !== 'FORBIDDEN') throw error;
         // A proctor may have restored access by extending the exam deadline.
-        const context = await client.examGrace.context.query();
-        token = context.token;
-        sessionStorage.setItem(storageKey, token);
+        token = await refreshToken();
         status = await client.examGrace.status.query({ token });
       }
       if (status.phase === 'active') {

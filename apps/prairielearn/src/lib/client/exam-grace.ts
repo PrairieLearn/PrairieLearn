@@ -20,8 +20,24 @@ export interface ExamGraceClientConfig {
   questionLabel?: string;
 }
 
-export function getExamGraceStorageKey(assessmentInstanceId: string): string {
+function getExamGraceStorageKey(assessmentInstanceId: string): string {
   return `exam-grace-token:${assessmentInstanceId}`;
+}
+
+export function readExamGraceToken(assessmentInstanceId: string): string | null {
+  try {
+    return sessionStorage.getItem(getExamGraceStorageKey(assessmentInstanceId));
+  } catch {
+    return null;
+  }
+}
+
+export function rememberExamGraceToken({ assessmentInstanceId, token }: ExamGraceClientContext) {
+  try {
+    sessionStorage.setItem(getExamGraceStorageKey(assessmentInstanceId), token);
+  } catch {
+    // This tab can still use its in-memory token when browser storage is unavailable.
+  }
 }
 
 export function getExamGraceOverviewUrl({

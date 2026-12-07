@@ -229,6 +229,13 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
   await setDate(page, baseURL, start, 'Public');
   await page.goto(exam.questionUrl);
   const cleanTab = await page.context().newPage();
+  await cleanTab.addInitScript(() => {
+    Object.defineProperty(window, 'sessionStorage', {
+      get() {
+        throw new DOMException('Storage is blocked', 'SecurityError');
+      },
+    });
+  });
   await cleanTab.goto(exam.overviewUrl);
   await page.getByPlaceholder('number (3 sig figs)', { exact: true }).fill('17');
 
@@ -241,10 +248,6 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
   await expect(cleanModal).toBeVisible();
   await expect(cleanModal.getByRole('listitem')).toHaveText('Question 1');
   await expect(modal.getByText('Save the unsaved work in these open tabs:')).not.toBeVisible();
-  await cleanTab.evaluate(
-    (assessmentInstanceId) => sessionStorage.removeItem(`exam-grace-token:${assessmentInstanceId}`),
-    exam.assessmentInstanceId,
-  );
   await cleanTab.goto(exam.overviewUrl);
   await expect(cleanTab).toHaveURL(`${exam.overviewUrl}/grace`);
   await expect(cleanTab.getByRole('heading', { name: 'Time limit expired' })).toBeVisible();

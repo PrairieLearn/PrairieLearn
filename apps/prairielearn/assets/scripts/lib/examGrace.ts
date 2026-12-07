@@ -9,7 +9,7 @@ import { Modal } from '../../../src/components/Modal.js';
 import {
   EXAM_GRACE_CLIENT_DURATION_MS,
   type ExamGraceClientConfig,
-  getExamGraceStorageKey,
+  rememberExamGraceToken,
 } from '../../../src/lib/client/exam-grace.js';
 import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessmentInstance/client.js';
 import type { ExamGraceError } from '../../../src/trpc/assessmentInstance/exam-grace.js';
@@ -40,17 +40,7 @@ export function initializeExamGrace(
   const questionLabel = config.questionLabel ?? 'This question';
   const serverClockOrigin = performance.now() - Date.parse(config.serverNow);
 
-  const rememberContext = () => {
-    try {
-      sessionStorage.setItem(
-        getExamGraceStorageKey(config.context.assessmentInstanceId),
-        config.context.token,
-      );
-    } catch {
-      // This tab can still use the token in config.context when storage is unavailable.
-    }
-  };
-  rememberContext();
+  rememberExamGraceToken(config.context);
 
   const fetchContext = async (signal = AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS)) => {
     try {
@@ -58,7 +48,7 @@ export function initializeExamGrace(
       const context = await client.examGrace.context.query(undefined, { signal });
       if (context.canSave) {
         Object.assign(config.context, context);
-        rememberContext();
+        rememberExamGraceToken(context);
       }
       return context;
     } catch {
