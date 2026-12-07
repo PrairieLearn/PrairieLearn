@@ -7,11 +7,11 @@ import { loadSqlEquiv, queryRows } from '@prairielearn/postgres';
 import { IdSchema, parseRequestQuery } from '@prairielearn/zod';
 
 import { PageLayout } from '../../components/PageLayout.js';
-import { PublicTopicSchema } from '../../lib/client/safe-db-types.js';
 import { features } from '../../lib/features/index.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 
 import { PublicHub } from './publicHub.html.js';
+import { HubQuestionSchema } from './publicHub.types.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 const router = Router();
@@ -23,15 +23,6 @@ const QuerySchema = z.object({
 });
 
 const SourceCourseSchema = z.object({ course_id: IdSchema, institution_id: IdSchema });
-const HubQuestionSchema = z.object({
-  id: IdSchema,
-  course_id: IdSchema,
-  title: z.string(),
-  course_short_name: z.string(),
-  institution_name: z.string(),
-  topic: PublicTopicSchema.nullable(),
-});
-export type HubQuestion = z.infer<typeof HubQuestionSchema>;
 
 router.get(
   '/',

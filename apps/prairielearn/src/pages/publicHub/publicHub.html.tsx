@@ -1,6 +1,6 @@
 import { TopicBadge } from '../../components/TopicBadge.js';
 
-import type { HubQuestion } from './publicHub.js';
+import type { HubQuestion } from './publicHub.types.js';
 
 export function PublicHub({
   questions,
@@ -60,7 +60,7 @@ export function PublicHub({
                 <h2 className="h5 mt-2 mb-1 text-break">{question.title}</h2>
               </a>
               <p className="small text-body-secondary mb-0">
-                {question.course_short_name} · {question.institution_name}
+                {question.course_name} · {question.institution_name}
               </p>
             </article>
           ))}

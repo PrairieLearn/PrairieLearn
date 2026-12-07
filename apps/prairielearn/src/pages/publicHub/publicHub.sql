@@ -35,7 +35,7 @@ SELECT
     c.title,
     c.sharing_name,
     'Example course'
-  ) AS course_short_name,
+  ) AS course_name,
   i.short_name AS institution_name,
   row_to_json(t) AS topic
 FROM
@@ -45,6 +45,11 @@ FROM
   LEFT JOIN topics AS t ON (t.id = q.topic_id)
 WHERE
   q.course_id = ANY ($course_ids::bigint[])
+  AND c.deleted_at IS NULL
+  AND (
+    nullif(c.sharing_name, '') IS NOT NULL
+    OR c.example_course
+  )
   AND q.deleted_at IS NULL
   AND q.draft IS FALSE
   AND (

@@ -6,6 +6,7 @@ import { features } from '../lib/features/index.js';
 import { EXAMPLE_COURSE_PATH, TEST_COURSE_PATH } from '../lib/paths.js';
 import { selectCourseByShortName, updateCourseSharingName } from '../models/course.js';
 import { selectQuestionByQid, updateQuestion } from '../models/question.js';
+import { selectUserByUid } from '../models/user.js';
 
 import { fetchCheerio } from './helperClient.js';
 import * as helperServer from './helperServer.js';
@@ -30,13 +31,26 @@ describe('Content Hub', () => {
   });
 
   it('gates the Home link and direct access with the same flag', async () => {
-    const home = await fetchCheerio(`${siteUrl}/pl`);
-    assert.isAbove(home.$(`a[href="${hubPath}"]`).length, 0);
-
     await features.disable('prairiehub');
     const disabledHome = await fetchCheerio(`${siteUrl}/pl`);
     assert.lengthOf(disabledHome.$(`a[href="${hubPath}"]`), 0);
     assert.equal((await fetch(hubUrl)).status, 404);
+
+    const user = await selectUserByUid('dev@example.com');
+    const context = { user_id: user.id };
+    await features.enable('prairiehub', context);
+    try {
+      const enabledHome = await fetchCheerio(`${siteUrl}/pl`);
+      assert.lengthOf(enabledHome.$(`a[href="${hubPath}"]`), 1);
+      assert.equal((await fetch(hubUrl)).status, 200);
+
+      const exam = { headers: { Cookie: 'pl_test_mode=Exam' } };
+      const examHome = await fetchCheerio(`${siteUrl}/pl`, exam);
+      assert.lengthOf(examHome.$(`a[href="${hubPath}"]`), 0);
+      assert.equal((await fetch(hubUrl, exam)).status, 403);
+    } finally {
+      await features.delete('prairiehub', context);
+    }
   });
 
   it('links both forms of public questions to their previews and omits sharing-set-only questions', async () => {
