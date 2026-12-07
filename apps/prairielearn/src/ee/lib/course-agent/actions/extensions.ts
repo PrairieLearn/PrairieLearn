@@ -173,13 +173,11 @@ export const extensionActions = {
     courseInstanceRole: 'Student Data Editor',
     courseRole: 'Editor',
     input: AddInputSchema,
-    resolve: async ({ ctx, input }) => {
+    run: async ({ ctx, input }) => {
       refuseLegacyPublishing(ctx);
       checkEndDate(ctx, input.end_date);
       if (input.name !== undefined) await refuseTakenName(ctx, input.name);
-      return await selectStudents(ctx, input, { joinedOnly: true });
-    },
-    run: async ({ ctx, input, targets: enrollments }) => {
+      const enrollments = await selectStudents(ctx, input, { joinedOnly: true });
       const extension = await createPublishingExtensionWithEnrollments({
         courseInstance: ctx.course_instance,
         name: input.name ?? null,
@@ -199,7 +197,7 @@ export const extensionActions = {
     courseInstanceRole: 'Student Data Editor',
     courseRole: 'Editor',
     input: EditInputSchema,
-    resolve: async ({ ctx, input }) => {
+    run: async ({ ctx, input }) => {
       refuseLegacyPublishing(ctx);
       const extension = await selectExtension(ctx, input.extension_id);
       if (input.name !== undefined) await refuseTakenName(ctx, input.name, extension);
@@ -207,9 +205,6 @@ export const extensionActions = {
       const desired = changesStudents(input)
         ? await selectStudents(ctx, input, { joinedOnly: true })
         : current;
-      return { extension, current, desired };
-    },
-    run: async ({ ctx, input, targets: { extension, current, desired } }) => {
       const updated = await updatePublishingExtension({
         extension,
         name: input.name ?? extension.name,
@@ -235,13 +230,10 @@ export const extensionActions = {
     courseInstanceRole: 'Student Data Editor',
     courseRole: 'Editor',
     input: z.strictObject({ ...COURSE_INSTANCE_INPUT, extension_id: ExtensionIdSchema }),
-    resolve: async ({ ctx, input }) => {
+    run: async ({ ctx, input }) => {
       refuseLegacyPublishing(ctx);
       const extension = await selectExtension(ctx, input.extension_id);
       const students = await selectEnrollmentsForPublishingExtension({ extension });
-      return { extension, students };
-    },
-    run: async ({ ctx, targets: { extension, students } }) => {
       await deletePublishingExtension({ extension, courseInstance: ctx.course_instance });
       return {
         summary: `Removed ${named(extension)}, which covered ${count(students.length, 'student')}.`,

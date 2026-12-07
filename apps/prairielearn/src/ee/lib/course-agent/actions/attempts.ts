@@ -146,7 +146,7 @@ export const attemptActions = {
     describe: describeTimeLimit,
     courseInstanceRole: 'Student Data Editor',
     input: TimeLimitInputSchema,
-    resolve: async ({ ctx, input }) => {
+    run: async ({ ctx, input }) => {
       const change = TIME_LIMIT_CHANGES[input.change];
       const attempts = await selectAttempts(ctx, input.assessment_instance_ids);
       // The update skips closed attempts unless reopening them, and attempts with no limit when
@@ -163,10 +163,6 @@ export const attemptActions = {
             : `${reopenable.length === 1 ? 'This attempt has' : 'These attempts have'} no time limit to add to or subtract from. Use set_remaining_minutes or set_total_minutes instead.`,
         );
       }
-      return { attempts, changing };
-    },
-    run: async ({ ctx, input, targets: { attempts, changing } }) => {
-      const change = TIME_LIMIT_CHANGES[input.change];
       await updateAssessmentInstancesTimeLimit({
         assessment_id: ctx.assessment.id,
         assessment_instance_ids: changing.map((attempt) => attempt.id),

@@ -528,7 +528,9 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
   });
 
   test('lists the actions the course agent can ask for', async function () {
-    const res = await fetch(`${locals.baseUrl}/course/1/course_agent/actions`, { headers: owner });
+    const res = await fetch(`${locals.baseUrl}/course/1/course_agent/tools/actions`, {
+      headers: owner,
+    });
     assert.equal(res.status, 200);
     const { actions } = await res.json();
     // IDs are JSON strings, including ones with a description, which is kept.
@@ -536,21 +538,13 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       type: 'string',
       pattern: '^\\d+$',
     });
-    assert.include(actions.issues_report.input.properties.variant_id.description, 'variants');
+    assert.include(actions.issues_report.input.properties.variant_id.description, 'variant');
   });
 
-  test('runs an action as the conversation owner, and explains a request it refuses', async function () {
-    const actionsUrl = `${locals.baseUrl}/course/1/course_agent/actions`;
+  test('runs an action as the conversation owner, and returns JSON on refusal or lost access', async function () {
+    const actionsUrl = `${locals.baseUrl}/course/1/course_agent/tools/actions`;
     const [variant] = await getRows(`${dataUrl}/variants`, owner, { select: ['id'] });
     const input = { variant_id: variant.id, description: 'Reported by the course agent.' };
-    const checkRefused = await post(`${actionsUrl}/issues_report/check`, owner, {
-      input: { variant_id: variant.id },
-    });
-    assert.equal(checkRefused.status, 400);
-    assert.include((await checkRefused.json()).message, 'description');
-    const checked = await post(`${actionsUrl}/issues_report/check`, owner, { input });
-    assert.equal(checked.status, 200);
-    assert.deepEqual(await checked.json(), {});
 
     const refused = await post(`${actionsUrl}/issues_report`, owner, {
       input: { variant_id: variant.id },
@@ -562,14 +556,24 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     const sessionOwner = await insertStaff('action-session-owner@example.com', 'Owner');
     await withUser(sessionOwner, async () => {
       const res = await post(
-        `${locals.baseUrl}/course/1/COURSE_AGENT/actions/issues_report`,
+        `${locals.baseUrl}/course/1/COURSE_AGENT/tools/actions/issues_report`,
         {},
-        {
-          input,
-        },
+        { input },
       );
       assert.equal(res.status, 401);
     });
+
+    // Losing course access returns JSON 403 rather than an HTML error page.
+    const revoked = await getOrCreateUser({
+      uid: 'action-revoked@example.com',
+      name: 'Revoked User',
+      uin: 'action-revoked',
+      email: 'action-revoked@example.com',
+    });
+    const revokedHeaders = await conversationHeaders(revoked.id);
+    const denied = await post(`${actionsUrl}/issues_report`, revokedHeaders, { input });
+    assert.equal(denied.status, 403);
+    assert.include((await denied.json()).message, 'course agent');
 
     const ran = await post(`${actionsUrl}/issues_report`, owner, { input });
     assert.equal(ran.status, 200);

@@ -741,9 +741,9 @@ export class CodexAppServerClient {
     this.emit({ type: 'data-tool', id, data: call });
   }
 
-  /** Whether chunks still reach the turn's SDK response. */
+  /** Whether chunks still reach the turn's SDK response and tool replies still reach Codex. */
   get streaming() {
-    return this.controller !== null;
+    return this.controller !== null && this.rpc !== null && !this.failure;
   }
 
   emit(chunk: UIMessageChunk) {

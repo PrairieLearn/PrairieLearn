@@ -103,15 +103,33 @@ it('reports an issue as the instructor', async () => {
   ]);
 });
 
-it('refuses input that does not parse, or an instructor without the role, with a message for the agent', async () => {
+it('refuses input that does not parse, missing targets, deleted questions, or missing roles', async () => {
   await expect(run('issues_report', { variant_id: variantId })).rejects.toThrow('description');
   await expect(
     run('issues_report', { variant_id: variantId, description: 'x' }, student),
   ).rejects.toThrow(CourseActionError);
-  // The check looks up what the action acts on, too.
+  await expect(run('issues_close', { issue_ids: ['999999999'] })).rejects.toThrow(
+    'no issue with ID 999999999',
+  );
+
+  // Student variants require Student Data Viewer in the variant's course instance.
+  const studentVariantId = await queryScalar(
+    sql.insert_student_variant,
+    { user_id: student.id },
+    IdSchema,
+  );
   await expect(
-    COURSE_AGENT_ACTIONS.issues_close.check(owner, '1', { issue_ids: ['999999999'] }),
-  ).rejects.toThrow('no issue with ID 999999999');
+    run('issues_report', { variant_id: studentVariantId, description: 'x' }, limited),
+  ).rejects.toThrow('Student Data Viewer');
+
+  await execute(sql.set_question_deleted_at, { deleted_at: new Date() });
+  try {
+    await expect(run('issues_report', { variant_id: variantId, description: 'x' })).rejects.toThrow(
+      'deleted question',
+    );
+  } finally {
+    await execute(sql.set_question_deleted_at, { deleted_at: null });
+  }
 });
 
 it('labels students by UID or by enrollment ID, only with student data access in that course instance', async () => {
@@ -120,9 +138,9 @@ it('labels students by UID or by enrollment ID, only with student data access in
   expect(COURSE_AGENT_ACTIONS.student_labels_add_students.describe(byUid)).toBe(
     'Add 1 student to the label "Section A" in Sp15',
   );
-  await expect(
-    COURSE_AGENT_ACTIONS.student_labels_add_students.check(limited, '1', byUid),
-  ).rejects.toThrow('Student Data Editor access in the course instance "Sp15"');
+  await expect(run('student_labels_add_students', byUid, limited)).rejects.toThrow(
+    'Student Data Editor access in the course instance "Sp15"',
+  );
   await expect(run('student_labels_add_students', byUid)).resolves.toEqual({
     summary: 'Added 1 student to the label "Section A".',
   });
@@ -174,12 +192,12 @@ it('adds, edits, and removes an extension, only for course Editors after the cou
     'Extend 2 students\' access to Sp15 until Jun 1, 2400, 12:00 PM, as "Makeup week"',
   );
   // The Publishing page needs course Editor access as well as Student Data Editor.
-  await expect(COURSE_AGENT_ACTIONS.extensions_add.check(assistant, '1', add)).rejects.toThrow(
+  await expect(run('extensions_add', add, assistant)).rejects.toThrow(
     'Editor access to the course',
   );
-  await expect(
-    COURSE_AGENT_ACTIONS.extensions_add.check(owner, '1', { ...add, end_date: '2400-05-01T12:00' }),
-  ).rejects.toThrow('an extension must end later than that');
+  await expect(run('extensions_add', { ...add, end_date: '2400-05-01T12:00' })).rejects.toThrow(
+    'an extension must end later than that',
+  );
 
   await expect(run('extensions_add', add)).resolves.toEqual({
     summary: expect.stringMatching(
@@ -238,13 +256,13 @@ it("changes the time limit on a student's attempt, and refuses one on another as
     'Give 1 attempt on hw1-automaticTestSuite 30 minutes from now',
   );
   await expect(
-    COURSE_AGENT_ACTIONS.assessment_instances_set_time_limit.check(owner, '1', {
+    run('assessment_instances_set_time_limit', {
       ...setRemaining,
       assessment_tid: 'exam1-automaticTestSuite',
     }),
   ).rejects.toThrow(`has no attempt with ID ${assessment_instance_id}`);
   await expect(
-    COURSE_AGENT_ACTIONS.assessment_instances_set_time_limit.check(owner, '1', {
+    run('assessment_instances_set_time_limit', {
       ...input,
       change: 'add_minutes',
       minutes: 10,

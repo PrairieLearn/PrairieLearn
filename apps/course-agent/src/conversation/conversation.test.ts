@@ -199,14 +199,10 @@ function stubFetch(handlers: {
   usage: () => Promise<Response>;
   apply?: () => Promise<Response>;
   applied?: () => Promise<Response>;
-  check?: () => Promise<Response>;
   model?: (options: RequestInit) => Promise<Response>;
 }) {
   const fetch = vi.fn(async (url: string | URL, options: RequestInit) => {
     if (String(url).endsWith('/usage')) return await handlers.usage();
-    if (String(url).endsWith('/check')) {
-      return await (handlers.check ?? (async () => Response.json({})))();
-    }
     if (String(url).endsWith('/changes')) {
       return await (
         handlers.apply ?? (async () => Response.json({ status: 'started', jobSequenceId: '7' }))
@@ -790,19 +786,15 @@ it("after Stop, sends an automatic approval with the next message but delivers t
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
 });
 
-/**
- * A running conversation in course 1, whose action runs PrairieLearn answers with `run`, and whose
- * checks it answers with `check`.
- */
+/** A running conversation in course 1, whose action runs PrairieLearn answers with `run`. */
 async function actionConversation(
   run: () => Promise<Response>,
-  { saved, check }: { saved?: Map<string, unknown>; check?: () => Promise<Response> } = {},
+  { saved }: { saved?: Map<string, unknown> } = {},
 ) {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
   const { fetch } = stubFetch({
     usage: async () => decision(),
-    check,
     model: async () => await run(),
   });
   const state = await runningConversation(saved);
@@ -820,10 +812,7 @@ async function actionConversation(
       ),
     runs: () =>
       fetch.mock.calls
-        .filter(
-          ([url]) =>
-            String(url).includes('/course_agent/actions/') && !String(url).endsWith('/check'),
-        )
+        .filter(([url]) => String(url).includes('/course_agent/tools/actions/'))
         .map(([url, options]) => ({ url: String(url), body: JSON.parse(options.body as string) })),
   };
 }
@@ -850,7 +839,7 @@ it('asks the instructor for an action, runs it once approved, and delivers what 
   });
   expect(runs()).toEqual([
     {
-      url: 'https://pl.test/pl/course/1/course_agent/actions/student_labels_add_students',
+      url: 'https://pl.test/pl/course/1/course_agent/tools/actions/student_labels_add_students',
       body: { input: labelRequest.input },
     },
   ]);
@@ -900,6 +889,17 @@ it('under Always approve, runs an action at once and replies with what happened'
     success: false,
     text: 'The action failed and changed nothing: The instructor needs Student Data Editor access.',
   });
+  // Non-JSON 4xx and 3xx redirects are still failed (changed nothing), never unknown.
+  answer = async () => new Response('<html>Forbidden</html>', { status: 403 });
+  expect(await request()).toEqual({
+    success: false,
+    text: 'The action failed and changed nothing: PrairieLearn rejected the action (403).',
+  });
+  answer = async () => new Response(null, { status: 302, headers: { Location: '/pl/login' } });
+  expect(await request()).toEqual({
+    success: false,
+    text: 'The action failed and changed nothing: Course actions are unavailable. Reload the PrairieLearn page.',
+  });
   answer = async () => {
     throw new Error('The operation timed out');
   };
@@ -907,29 +907,29 @@ it('under Always approve, runs an action at once and replies with what happened'
     success: false,
     text: expect.stringContaining('could not confirm whether the action ran'),
   });
-  expect(runs()).toHaveLength(3);
+  expect(runs()).toHaveLength(5);
   expect(conversation.state.reviewId).toBeNull();
 });
 
-it('refuses an action PrairieLearn will not run before asking the instructor', async () => {
-  let check = async () =>
-    Response.json({ message: 'The instructor needs Student Data Editor access.' }, { status: 400 });
+it('keeps an Always approve outcome for delivery if the turn stream dies mid-action', async () => {
+  const answer = Promise.withResolvers<Response>();
   const { conversation, request, reviewParts, runs } = await actionConversation(
-    async () => Response.json({ summary: labelSummary }),
-    { check: () => check() },
+    () => answer.promise,
   );
-  expect(await request()).toEqual({
-    success: false,
-    text: 'The instructor needs Student Data Editor access.',
+  conversation.setApprovalMode('always_approve');
+  const reply = request();
+  await vi.waitFor(() => expect(runs()).toHaveLength(1));
+  const [part] = reviewParts();
+
+  // Simulate the runner connection dropping mid-action before finishTurn runs.
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(false);
+  answer.resolve(Response.json({ summary: labelSummary }));
+  await reply;
+  expect(conversation.state.reviewId).toBe(part.reviewId);
+  expect(conversation.getReview(part.reviewId)).toMatchObject({
+    running: false,
+    result: { decision: 'approved', outcome: { status: 'succeeded', summary: labelSummary } },
   });
-  check = async () => new Response('Bad gateway', { status: 502 });
-  expect(await request()).toMatchObject({
-    success: false,
-    text: expect.stringContaining('could not check the action (502)'),
-  });
-  expect(conversation.state.reviewId).toBeNull();
-  expect(reviewParts()).toEqual([]);
-  expect(runs()).toEqual([]);
 });
 
 it('under Always approve, shows the card before the action runs, and delivers its outcome after Stop', async () => {

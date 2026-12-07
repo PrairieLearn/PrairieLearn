@@ -21,7 +21,7 @@ import {
   listSome,
 } from './action.js';
 
-/** The inputs that name students: enrollment IDs from course data, or UIDs from the instructor. */
+/** The inputs that name students: enrollment IDs or UIDs. */
 export const STUDENTS_INPUT = {
   // The Students page takes up to 1000 students at a time.
   enrollment_ids: z
@@ -29,16 +29,14 @@ export const STUDENTS_INPUT = {
     .min(1)
     .max(1000)
     .optional()
-    .describe(
-      'The students, as enrollment_id in the students dataset of course data. Give either this or uids.',
-    ),
+    .describe('Enrollment IDs of the students. Give either this or uids.'),
   uids: z
     .array(z.string().trim().min(1))
     .min(1)
     .max(1000)
     .optional()
     .describe(
-      'UIDs of the students, as the instructor gave them, such as student@example.edu. Course data does not include UIDs. Give either this or enrollment_ids.',
+      'UIDs of the students (for example, student@example.edu). Give either this or enrollment_ids.',
     ),
 };
 
@@ -85,8 +83,8 @@ async function selectLabel(ctx: CourseInstanceActionContext, name: string) {
 }
 
 /**
- * The course instance's enrollments for the students the input names; refused if one is not
- * there, or, with `joinedOnly`, if one has not accepted their invitation.
+ * The course instance's enrollments for the students the input names; refused if any is not
+ * there, or, with `joinedOnly`, if any has not accepted their invitation.
  */
 export async function selectStudents(
   ctx: CourseInstanceActionContext,
@@ -117,7 +115,7 @@ async function selectNamedEnrollments(ctx: CourseInstanceActionContext, input: S
     const missing = ids.filter((id) => !found.has(id));
     if (missing.length > 0) {
       throw new CourseActionError(
-        `The course instance "${ctx.course_instance.short_name}" has no student with enrollment_id ${listSome(missing)}. Use enrollment_id from the students dataset for this course instance.`,
+        `The course instance "${ctx.course_instance.short_name}" has no student with enrollment_id ${listSome(missing)}.`,
       );
     }
     return enrollments;
@@ -133,23 +131,10 @@ async function selectNamedEnrollments(ctx: CourseInstanceActionContext, input: S
   const missing = unique.filter((uid) => !found.has(uid));
   if (missing.length > 0) {
     throw new CourseActionError(
-      `The course instance "${ctx.course_instance.short_name}" has no student with UID ${listSome(missing)}. Check these UIDs with the instructor.`,
+      `The course instance "${ctx.course_instance.short_name}" has no student with UID ${listSome(missing)}.`,
     );
   }
   return rows.map((row) => row.enrollment);
-}
-
-async function selectLabelAndStudents({
-  ctx,
-  input,
-}: {
-  ctx: CourseInstanceActionContext;
-  input: z.infer<typeof LabelInputSchema>;
-}) {
-  return {
-    label: await selectLabel(ctx, input.label_name),
-    enrollments: await selectStudents(ctx, input),
-  };
 }
 
 export const studentActions = {
@@ -160,8 +145,9 @@ export const studentActions = {
       `Add ${countStudents(input)} to the label "${input.label_name}" in ${input.course_instance_short_name}`,
     courseInstanceRole: 'Student Data Editor',
     input: LabelInputSchema,
-    resolve: selectLabelAndStudents,
-    run: async ({ ctx, targets: { label, enrollments } }) => {
+    run: async ({ ctx, input }) => {
+      const label = await selectLabel(ctx, input.label_name);
+      const enrollments = await selectStudents(ctx, input);
       const added = await addLabelToEnrollments({
         enrollments,
         label,
@@ -179,8 +165,9 @@ export const studentActions = {
       `Remove ${countStudents(input)} from the label "${input.label_name}" in ${input.course_instance_short_name}`,
     courseInstanceRole: 'Student Data Editor',
     input: LabelInputSchema,
-    resolve: selectLabelAndStudents,
-    run: async ({ ctx, targets: { label, enrollments } }) => {
+    run: async ({ ctx, input }) => {
+      const label = await selectLabel(ctx, input.label_name);
+      const enrollments = await selectStudents(ctx, input);
       const removed = await removeLabelFromEnrollments({
         enrollments,
         label,

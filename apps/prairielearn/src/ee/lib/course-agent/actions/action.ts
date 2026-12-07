@@ -15,15 +15,15 @@ import { selectOptionalCourseInstanceByShortName } from '../../../../models/cour
 import { buildCourseAgentOwnerAuthz } from '../access.js';
 
 /**
- * A request the action cannot carry out as asked. The course agent is shown the message, so it
- * says what is wrong and what would be accepted.
+ * A request the action cannot carry out as asked. The caller surfaces the message to the model,
+ * so it explains what is wrong and what would be accepted.
  */
 export class CourseActionError extends Error {}
 
 /** Whom an action runs for, and where. */
 export interface CourseActionContext {
   course: Course;
-  /** The conversation's owner, whom the action runs as; it is logged as theirs. */
+  /** The user the action runs as; audit logs attribute the change to them. */
   user: User;
   /** Their permissions, as the course's pages get them. */
   authz_data: PageAuthzData;
@@ -40,37 +40,23 @@ export interface AssessmentActionContext extends CourseInstanceActionContext {
 }
 
 /** What a run did, in one sentence. */
-interface CourseActionOutcome {
+export interface CourseActionOutcome {
   summary: string;
 }
 
-interface CourseActionDefinition<
-  Schema extends z.ZodObject,
-  Context extends CourseActionContext,
-  Targets = undefined,
-> {
-  /** What the action does, in a sentence or two, for the course agent. */
+interface CourseActionDefinition<Schema extends z.ZodObject, Context extends CourseActionContext> {
+  /** What the action does, in a sentence or two, for the caller. */
   description: string;
   /** What this request does, in one plain sentence for the instructor's card, from the input alone. */
   describe: (input: z.infer<Schema>) => string;
   /** Every rule on the input that needs no lookup. */
   input: Schema;
   /**
-   * Looks up what the action acts on, refusing with `CourseActionError` a target that does not
-   * exist or that the instructor may not act on. It only reads, so it also runs when the request
-   * is checked, before anyone is asked to approve it.
-   */
-  resolve?: (args: { ctx: Context; input: z.infer<Schema> }) => Promise<Targets>;
-  /**
    * Carries the action out. Its caller holds a transaction, so throwing `CourseActionError`, or
    * anything else, leaves the course as it was; a run must only write to the database for that to
    * hold.
    */
-  run: (args: {
-    ctx: Context;
-    input: z.infer<Schema>;
-    targets: Targets;
-  }) => Promise<CourseActionOutcome>;
+  run: (args: { ctx: Context; input: z.infer<Schema> }) => Promise<CourseActionOutcome>;
 }
 
 export interface CourseAction {
@@ -78,22 +64,14 @@ export interface CourseAction {
   input: z.ZodObject;
   /** The card's sentence for this input, or null if the input does not parse. */
   describe: (input: unknown) => string | null;
-  /**
-   * Refuses, with `CourseActionError`, a request whose input does not parse, whose targets do not
-   * exist, or whose instructor lacks the role, before anyone is asked to approve it.
-   */
-  check: (user: User, course_id: string, input: unknown) => Promise<void>;
-  /** Checks the request again, then carries it out; the caller holds a transaction. */
+  /** Validates input and permissions, then runs; the caller holds a transaction. */
   run: (user: User, course_id: string, input: unknown) => Promise<CourseActionOutcome>;
 }
 
-const NO_COURSE_ACCESS =
-  'The instructor no longer has access to this course. Tell them, and do not retry.';
+const NO_COURSE_ACCESS = 'You do not have access to this course.';
 
 function missingRole(role: string, where: string) {
-  return new CourseActionError(
-    `The instructor needs ${role} access ${where} for this, which they do not have. Tell them, and do not retry. A course Owner can grant it on the Staff page.`,
-  );
+  return new CourseActionError(`This action requires ${role} access ${where}.`);
 }
 
 /** The first few of `items`, for a message. */
@@ -106,20 +84,11 @@ export function count(n: number, noun: string) {
   return `${n} ${noun}${n === 1 ? '' : 's'}`;
 }
 
-function build<Schema extends z.ZodObject, Context extends CourseActionContext, Targets>(
-  definition: CourseActionDefinition<Schema, Context, Targets>,
+function build<Schema extends z.ZodObject, Context extends CourseActionContext>(
+  definition: CourseActionDefinition<Schema, Context>,
   /** Finds where the action runs, with the user's roles there, and refuses if they lack the role. */
   locate: (user: User, course_id: string, input: z.infer<Schema>) => Promise<Context>,
 ): CourseAction {
-  const prepare = async (user: User, course_id: string, raw: unknown) => {
-    const parsed = definition.input.safeParse(raw);
-    // Zod's message says what is allowed, so the course agent can correct its request.
-    if (!parsed.success) throw new CourseActionError(z.prettifyError(parsed.error));
-    const ctx = await locate(user, course_id, parsed.data);
-    const input = parsed.data;
-    const targets = (await definition.resolve?.({ ctx, input })) as Targets;
-    return { ctx, input, targets };
-  };
   return {
     description: definition.description,
     input: definition.input,
@@ -127,18 +96,21 @@ function build<Schema extends z.ZodObject, Context extends CourseActionContext, 
       const parsed = definition.input.safeParse(raw);
       return parsed.success ? definition.describe(parsed.data) : null;
     },
-    check: async (user, course_id, raw) => {
-      await prepare(user, course_id, raw);
+    run: async (user, course_id, raw) => {
+      const parsed = definition.input.safeParse(raw);
+      // Zod's message says what is allowed, so the caller can correct its request.
+      if (!parsed.success) throw new CourseActionError(z.prettifyError(parsed.error));
+      const ctx = await locate(user, course_id, parsed.data);
+      return await definition.run({ ctx, input: parsed.data });
     },
-    run: async (user, course_id, raw) => await definition.run(await prepare(user, course_id, raw)),
   };
 }
 
 /** An action on the course itself, which needs `courseRole` or higher in the course. */
-export function action<Schema extends z.ZodObject, Targets = undefined>({
+export function action<Schema extends z.ZodObject>({
   courseRole,
   ...definition
-}: CourseActionDefinition<Schema, CourseActionContext, Targets> & {
+}: CourseActionDefinition<Schema, CourseActionContext> & {
   courseRole: CourseRole;
 }): CourseAction {
   return build(definition, async (user, course_id) => {
@@ -154,9 +126,7 @@ export const COURSE_INSTANCE_INPUT = {
   course_instance_short_name: z
     .string()
     .min(1)
-    .describe(
-      "The course instance's directory name under courseInstances/ in the course files, which is course_instance_short_name in course data.",
-    ),
+    .describe("The course instance's short name (its directory name under courseInstances/)."),
 };
 
 export const ASSESSMENT_INPUT = {
@@ -164,9 +134,7 @@ export const ASSESSMENT_INPUT = {
   assessment_tid: z
     .string()
     .min(1)
-    .describe(
-      "The assessment's directory within its course instance's assessments/ directory, which is assessment_tid in course data.",
-    ),
+    .describe("The assessment's TID (its directory within its course instance's assessments/)."),
 };
 
 // Written out rather than reusing DatetimeLocalStringSchema, whose transforms the JSON Schema
@@ -191,10 +159,6 @@ export function formatLocalDateTime(value: string) {
   });
 }
 
-// The input was validated against the action's own schema, which includes these.
-const CourseInstanceInputSchema = z.object(COURSE_INSTANCE_INPUT);
-const AssessmentInputSchema = z.object(ASSESSMENT_INPUT);
-
 interface CourseInstanceRoles {
   courseInstanceRole: InstructorCourseInstanceRole;
   /** A course role the action also needs, as some pages need both. */
@@ -213,9 +177,7 @@ async function locateCourseInstance(
     shortName,
   });
   if (!course_instance) {
-    throw new CourseActionError(
-      `This course has no course instance named "${shortName}". Use a directory name from courseInstances/ in the course files.`,
-    );
+    throw new CourseActionError(`This course has no course instance named "${shortName}".`);
   }
   const owner = await buildCourseAgentOwnerAuthz({
     user,
@@ -239,20 +201,17 @@ async function locateCourseInstance(
  */
 export function courseInstanceAction<
   Schema extends z.ZodObject<typeof COURSE_INSTANCE_INPUT & z.ZodRawShape>,
-  Targets = undefined,
 >({
   courseInstanceRole,
   courseRole,
   ...definition
-}: CourseActionDefinition<Schema, CourseInstanceActionContext, Targets> &
+}: CourseActionDefinition<Schema, CourseInstanceActionContext> &
   CourseInstanceRoles): CourseAction {
   return build(definition, (user, course_id, input) =>
-    locateCourseInstance(
-      user,
-      course_id,
-      CourseInstanceInputSchema.parse(input).course_instance_short_name,
-      { courseInstanceRole, courseRole },
-    ),
+    locateCourseInstance(user, course_id, String(input.course_instance_short_name), {
+      courseInstanceRole,
+      courseRole,
+    }),
   );
 }
 
@@ -262,26 +221,25 @@ export function courseInstanceAction<
  */
 export function assessmentAction<
   Schema extends z.ZodObject<typeof ASSESSMENT_INPUT & z.ZodRawShape>,
-  Targets = undefined,
 >({
   courseInstanceRole,
   courseRole,
   ...definition
-}: CourseActionDefinition<Schema, AssessmentActionContext, Targets> &
-  CourseInstanceRoles): CourseAction {
+}: CourseActionDefinition<Schema, AssessmentActionContext> & CourseInstanceRoles): CourseAction {
   return build(definition, async (user, course_id, input) => {
-    const { course_instance_short_name, assessment_tid } = AssessmentInputSchema.parse(input);
-    const ctx = await locateCourseInstance(user, course_id, course_instance_short_name, {
+    const shortName = String(input.course_instance_short_name);
+    const tid = String(input.assessment_tid);
+    const ctx = await locateCourseInstance(user, course_id, shortName, {
       courseInstanceRole,
       courseRole,
     });
     const assessment = await selectOptionalAssessmentByTid({
       course_instance_id: ctx.course_instance.id,
-      tid: assessment_tid,
+      tid,
     });
     if (!assessment) {
       throw new CourseActionError(
-        `The course instance "${course_instance_short_name}" has no assessment named "${assessment_tid}". Use a directory name from its assessments/ directory.`,
+        `The course instance "${shortName}" has no assessment named "${tid}".`,
       );
     }
     return { ...ctx, assessment };
