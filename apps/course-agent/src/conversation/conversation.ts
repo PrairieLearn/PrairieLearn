@@ -10,6 +10,7 @@ import { type UIMessage, createUIMessageStreamResponse, parseJsonEventStream } f
 import { z } from 'zod';
 
 import {
+  type ApprovalMode,
   AutoApproveResponseSchema,
   type BlockedReason,
   type ConversationLifecycle,
@@ -38,6 +39,7 @@ import { type AgentFeedback, CodexAppServerClient, type TurnInput } from '../san
 import type { CourseSource } from '../sandbox/sandbox.js';
 import { SandboxTurn } from '../sandbox/turn.js';
 
+import { migrateAssessmentAllowAccess } from './assessment-allow-access-migration.js';
 import {
   type Attachment,
   IMAGE_SIGNATURE_BYTES,
@@ -241,6 +243,8 @@ interface RecordData {
   pages?: PageCatalog;
   /** When the current turn started; set by `setRecord`, absent in records saved before it. */
   workingSince?: string | null;
+  /** Absent in records saved before the Durable Object held the mode; those ask first. */
+  approvalMode?: ApprovalMode;
 }
 
 /** The states of a turn under way, from starting the sandbox to the turn having stopped. */
@@ -295,6 +299,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     reviewAutoApproving: false,
     reviewWaitsForMessage: false,
     title: null,
+    approvalMode: 'approval_required',
   };
 
   private metering: MeteringState = {
@@ -379,6 +384,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       reviewWaitsForMessage: !!this.record.review?.result && this.record.review.waitsForResume,
       title: this.record.title ?? null,
       workingSince: this.record.workingSince ?? null,
+      approvalMode: this.approvalMode,
     };
     // The usage limit is shown once the sandbox is at rest; in-flight states still show progress.
     const retryAt = this.metering.limitedUntil;
@@ -480,7 +486,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * Set up conversation state and pin the course source and model.
    * The sandbox is created or restored when the first message arrives.
    */
-  initialize(config: CourseSource, pages?: PageCatalog) {
+  initialize(config: CourseSource, pages?: PageCatalog, approvalMode?: ApprovalMode) {
     if (this._record) throw new Error('Conversation is already initialized');
     // TODO: Define how existing sandboxes follow course repository/branch changes. Never
     // retarget an edited sandbox just because a reconnect supplies updated course labels.
@@ -498,7 +504,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       submittedMessageId: null,
       title: null,
       pages,
+      approvalMode,
     });
+  }
+
+  /** PrairieLearn sets the mode once it has checked that the instructor owns the conversation. */
+  setApprovalMode(approvalMode: ApprovalMode) {
+    this.setRecord({ ...this.record, approvalMode });
   }
 
   /**
@@ -758,14 +770,19 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     });
   }
 
+  private get approvalMode() {
+    return this.record.approvalMode ?? 'approval_required';
+  }
+
   /**
-   * Asks PrairieLearn to auto-approve a new review, which it does if the instructor chose
-   * auto-approve, and returns whether it did. Otherwise the review waits for the instructor.
+   * Under Always approve, has PrairieLearn approve a new review as the conversation's owner, and
+   * returns whether it did. The decision is this object's; PrairieLearn declines only if the owner
+   * can no longer use the course agent, and a review it declines waits for the instructor.
    */
-  private async requestAutoApproval(reviewId: string) {
+  private async autoApproveReview(reviewId: string) {
     try {
       const response = await this.postPlWebserver(
-        `conversations/${this.name}/reviews/${reviewId}/request-auto-approval`,
+        `conversations/${this.name}/reviews/${reviewId}/auto-approve`,
         {},
         AUTO_APPROVE_TIMEOUT_MS,
       );
@@ -773,7 +790,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return AutoApproveResponseSchema.parse(await response.json()).approved;
     } catch (error) {
       // PrairieLearn answers a review it doesn't approve with approved: false, so any failure is
-      // unexpected, such as a timeout or a Worker deployed ahead of PrairieLearn.
+      // unexpected, such as a timeout.
       this.reportError(error);
       logEvent('auto_approve_request_failed', {
         conversationId: this.name,
@@ -1113,6 +1130,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         listCourseDatasets: () => listCourseDatasets(this.prairieLearnContext()),
         getCourseData: (request) =>
           getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
+        migrateAssessmentAllowAccess: (request) =>
+          migrateAssessmentAllowAccess({ ...this.prairieLearnContext(), request }),
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
       (report) => this.reportFeedback(feedback, report),
@@ -1492,7 +1511,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return { success: false, text: 'There are no course changes to review.' };
     }
     const id = crypto.randomUUID();
-    this.autoApprovingReviewId = id;
+    const autoApprove = this.approvalMode === 'always_approve';
+    if (autoApprove) this.autoApprovingReviewId = id;
     snapshot.additions.forEach((file, index) =>
       this.ctx.storage.kv.put(reviewFileKey(id, index), file.contents),
     );
@@ -1511,8 +1531,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // Chat history shows the review by ID; its contents and outcome stay out of history. It is
     // emitted with no await since the checks above, so the stream is still open to record it.
     this.native.emit({ type: 'data-review', id, data: { reviewId: id } satisfies ReviewPart });
-    await this.requestAutoApproval(id);
-    this.finishAutoApproving(id);
+    if (autoApprove) {
+      await this.autoApproveReview(id);
+      this.finishAutoApproving(id);
+    }
     return {
       success: true,
       text: 'Submitted the changes for instructor review; edits after this point are not part of it. The decision arrives in a later message. End your turn now with a brief summary of the submitted changes for staff, unless you already gave one, and make no further edits or tool calls.',

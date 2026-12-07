@@ -2,6 +2,15 @@ import { z } from 'zod';
 
 export * from './usage.js';
 
+/*
+ * PrairieLearn and the course agent Worker deploy separately, and conversations that are active
+ * during a Worker deploy keep the old Durable Object code for hours, so each side must accept
+ * what the other side's previous and next releases send. Schemas for data that crosses between
+ * them therefore use `z.object`, which strips fields the reader does not know, and new fields are
+ * optional. Model tool arguments stay strict, because their JSON Schema tells the model which
+ * fields exist. See "Compatibility between releases" in apps/course-agent/CONTRACT.md.
+ */
+
 export type ConversationLifecycle =
   // No live container. The next message initializes a sandbox or restores the committed checkpoint.
   | { status: 'offline' }
@@ -42,12 +51,13 @@ export type ConversationState = ConversationLifecycle & {
    * result waits for the next message.
    */
   reviewId: string | null;
-  /** The agent service is asking PrairieLearn to approve that review under auto-approve. */
+  /** The agent service is asking PrairieLearn to approve that review under Always approve. */
   reviewAutoApproving: boolean;
   /** That review's result goes to the agent with the next message instead of a turn of its own. */
   reviewWaitsForMessage: boolean;
   /** Generated from the first message; PrairieLearn shows its own fallback until then. */
   title: string | null;
+  approvalMode: ApprovalMode;
 };
 
 export type BlockedReason = Extract<ConversationState, { status: 'blocked' }>['reason'];
@@ -66,12 +76,12 @@ export const COURSE_DIR = '/workspace/session/course';
  */
 export const PageCatalogSchema = z
   .array(
-    z.strictObject({
+    z.object({
       key: z.string().min(1).max(100),
       label: z.string().min(1).max(100),
       params: z
         .array(
-          z.strictObject({
+          z.object({
             name: z.string().min(1).max(50),
             description: z.string().min(1).max(300),
             required: z.boolean(),
@@ -84,12 +94,23 @@ export const PageCatalogSchema = z
 
 export type PageCatalog = z.infer<typeof PageCatalogSchema>;
 
-export const CreateConversationInput = z.strictObject({
+/**
+ * Whether the agent service asks the instructor before acting (`approval_required`) or acts at
+ * once (`always_approve`). Each conversation's mode is held by its Durable Object.
+ */
+export const ApprovalModeSchema = z.enum(['approval_required', 'always_approve']);
+
+export type ApprovalMode = z.infer<typeof ApprovalModeSchema>;
+
+export const CreateConversationInput = z.object({
   repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
   branch: z.string().min(1).max(1024),
-  // Optional so the Worker can deploy before PrairieLearn starts sending it.
+  // Optional so the Worker can deploy before PrairieLearn starts sending them.
   pages: PageCatalogSchema.optional(),
+  approvalMode: ApprovalModeSchema.optional(),
 });
+
+export const SetApprovalModeInput = z.object({ approvalMode: ApprovalModeSchema });
 
 // Leave room for base64 encoding within the Durable Object's 2 MB storage-entry limit.
 // TODO: Store review contents in R2 and stream them to PL instead of buffering whole reviews.
@@ -120,29 +141,41 @@ const ReviewContentsSchema = z.base64().max(4 * Math.ceil(MAX_REVIEW_FILE_BYTES 
 export const reviewTag = (reviewId: string) => `review:${reviewId}`;
 
 /**
+ * PrairieLearn's reply when it converts legacy `allowAccess` rules for the course agent.
+ * `accessControl` replaces `allowAccess`; it is null when the rules can't be converted
+ * automatically, and `errors` says why.
+ */
+export const AllowAccessMigrationResultSchema = z.object({
+  accessControl: z.array(z.record(z.string(), z.unknown())).nullable(),
+  errors: z.array(z.string()),
+  notes: z.array(z.string()),
+});
+export type AllowAccessMigrationResult = z.infer<typeof AllowAccessMigrationResultSchema>;
+
+/**
  * The save and sync outcomes are separate: files may be saved even if syncing fails. Both are
  * `unknown` when PrairieLearn lost the save job before it recorded how far it got, so the files
  * may or may not have been saved.
  */
 export const RequestChangesResultSchema = z
-  .strictObject({
+  .object({
     decision: z.enum(['approved', 'denied']),
     publication: z.discriminatedUnion('status', [
-      z.strictObject({ status: z.literal('not_attempted') }),
-      z.strictObject({ status: z.literal('saved_locally') }),
-      z.strictObject({
+      z.object({ status: z.literal('not_attempted') }),
+      z.object({ status: z.literal('saved_locally') }),
+      z.object({
         status: z.literal('conflict'),
         paths: z.array(ReviewPathSchema).min(1).max(100),
       }),
-      z.strictObject({ status: z.literal('published') }),
-      z.strictObject({ status: z.literal('failed'), error: z.string() }),
-      z.strictObject({ status: z.literal('unknown') }),
+      z.object({ status: z.literal('published') }),
+      z.object({ status: z.literal('failed'), error: z.string() }),
+      z.object({ status: z.literal('unknown') }),
     ]),
     sync: z.discriminatedUnion('status', [
-      z.strictObject({ status: z.literal('not_attempted') }),
-      z.strictObject({ status: z.literal('succeeded') }),
-      z.strictObject({ status: z.literal('failed'), error: z.string() }),
-      z.strictObject({ status: z.literal('unknown') }),
+      z.object({ status: z.literal('not_attempted') }),
+      z.object({ status: z.literal('succeeded') }),
+      z.object({ status: z.literal('failed'), error: z.string() }),
+      z.object({ status: z.literal('unknown') }),
     ]),
     /**
      * The instructor denied by sending a chat message. The agent receives the denial with that
@@ -179,23 +212,21 @@ export const RequestChangesResultSchema = z
 export type RequestChangesResult = z.infer<typeof RequestChangesResultSchema>;
 
 const ReviewFilesShape = {
-  additions: z
-    .array(z.strictObject({ path: ReviewPathSchema, contents: ReviewContentsSchema }))
-    .max(100),
-  deletions: z.array(z.strictObject({ path: ReviewPathSchema })).max(100),
+  additions: z.array(z.object({ path: ReviewPathSchema, contents: ReviewContentsSchema })).max(100),
+  deletions: z.array(z.object({ path: ReviewPathSchema })).max(100),
 };
 
 /** Captured file contents for instructor review, independent of the live sandbox. */
 export const ReviewSnapshotSchema = z
   .discriminatedUnion('type', [
-    z.strictObject({
+    z.object({
       ...ReviewFilesShape,
       type: z.literal('github'),
       repository: CreateConversationInput.shape.repository,
       branch: CreateConversationInput.shape.branch,
       baseCommit: z.string().regex(/^[0-9a-f]{40}$/),
     }),
-    z.strictObject({ ...ReviewFilesShape, type: z.literal('local') }),
+    z.object({ ...ReviewFilesShape, type: z.literal('local') }),
   ])
   .refine((snapshot) => {
     const paths = [...snapshot.additions, ...snapshot.deletions].map((file) => file.path);
@@ -212,7 +243,7 @@ export type ReviewSnapshot = z.infer<typeof ReviewSnapshotSchema>;
  * A review the agent requested and whose outcome it has not yet received. PrairieLearn owns the
  * decision and outcome; the agent service owns the snapshot and delivery to the agent.
  */
-export const ReviewSchema = z.strictObject({
+export const ReviewSchema = z.object({
   id: z.uuid(),
   snapshot: ReviewSnapshotSchema,
 });
@@ -312,7 +343,7 @@ export const INLINE_IMAGE_TYPES: readonly string[] = [
   'image/webp',
 ];
 
-export const UploadedAttachmentSchema = z.strictObject({ id: z.uuid() });
+export const UploadedAttachmentSchema = z.object({ id: z.uuid() });
 
 // Conversation and upload IDs are lowercase UUIDs that the Worker generates.
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -360,7 +391,7 @@ export const MAX_STEER_CHARS = 20_000;
  * that is running, so it has no reply of its own. The browser chooses the ID, which tags the
  * message in Codex and in chat history.
  */
-export const SteerInputSchema = z.strictObject({
+export const SteerInputSchema = z.object({
   id: z.uuid(),
   text: z.string().trim().min(1).max(MAX_STEER_CHARS),
   location: PageLocationSchema.optional(),
@@ -387,8 +418,11 @@ export const ReviewPartSchema = z.object({ reviewId: z.string() });
 
 export type ReviewPart = z.infer<typeof ReviewPartSchema>;
 
-/** Whether PrairieLearn approved a review for its owner because the conversation auto-approves. */
-export const AutoApproveResponseSchema = z.strictObject({ approved: z.boolean() });
+/**
+ * Whether PrairieLearn approved a review for its owner, which the agent service asks for only when
+ * the conversation is set to Always approve.
+ */
+export const AutoApproveResponseSchema = z.object({ approved: z.boolean() });
 
 export type AutoApproveResponse = z.infer<typeof AutoApproveResponseSchema>;
 

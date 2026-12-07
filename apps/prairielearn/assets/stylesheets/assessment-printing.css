@@ -253,6 +253,13 @@ body {
   padding-block-end: var(--assessment-print-question-spacing);
 }
 
+.printing-zone-title {
+  color: #111;
+  font-size: 14pt;
+  line-height: 1.2;
+  margin: 0 0 0.15in;
+}
+
 .printing-question[data-print-block-size='third'][data-print-can-span-pages='false'],
 .printing-question[data-print-block-size='half'][data-print-can-span-pages='false'],
 .printing-question[data-print-block-size='full'][data-print-can-span-pages='false'] {

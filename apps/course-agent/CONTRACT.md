@@ -6,6 +6,17 @@ This document describes implementation invariants for maintainers. For configura
 
 `SandboxTurn` is an in-memory execution helper in the Conversation DO. It owns one turn's setup, cancellation, and output stream. The Conversation DO retains the Codex adapter across normal turns, so finishing a reply does not restart the native process. `CourseSandbox` is a separate DO that owns the container and private process channel. Keeping execution in one helper avoids making the conversation's lifecycle depend on individual native protocol commands.
 
+## Compatibility between releases
+
+PrairieLearn and the Worker deploy separately, normally the Worker first, and a conversation that is active during a Worker deploy keeps the old Durable Object code for up to seven hours. Rolling back either side also pairs it with the other side's newer release. Each side must therefore work with the other side's previous and next releases:
+
+- Data that crosses between them uses `z.object` schemas, which strip fields the reader does not know. A new field is optional, and a field one side can't trust from an older release uses `.optional().catch(undefined)`. Model tool arguments stay strict, because their JSON Schema tells the model which fields exist, so the Worker's requests that carry them (`courseDataQuerySchema`, `NavigationTargetSchema`, and the `migrate_assessment_allow_access` body) still need PrairieLearn to accept a new field first.
+- Stripping is only safe for a field the reader may ignore. Removing or renaming a field, changing what one means, or adding one the reader must not ignore (such as a usage counter that is billed) needs the reader deployed first.
+- A side does not call a route or send a new kind of value (a new union variant, a larger limit) until the other side's deployed release accepts it. Gate the new behavior on something the other side sends, as the page catalog gates `offer_page`, or ship the receiving side in an earlier release.
+- A Worker route that calls a new Durable Object method must handle a Durable Object still running the previous release. A second Worker deploy within seven hours can leave an active Durable Object two releases behind, so don't ship the second half of a two-release change sooner than that.
+
+A change that cannot meet these says so in its pull request, with the order in which to deploy each side.
+
 ## State ownership
 
 The conversation's private `conversation` storage record is authoritative. It contains lifecycle, course source/model configuration, sandbox and native thread IDs, the latest committed checkpoint reference, the current deadline, and the review whose result the agent has not yet received. Updates synchronously save a replacement record before publishing status, `deadlineAt` (an ISO timestamp or `null`), `workingSince` (when the current turn started, an ISO timestamp, or `null` while no turn is under way), and the review ID to browsers through SDK state. SDK public state is a projection, republished on wake; it is not a second source of lifecycle decisions. Chat history displays reviews but holds none of their state.
@@ -75,6 +86,7 @@ The experimental protocol also registers a validated `item/tool/call` handler fo
 - `request_changes` answers as soon as the snapshot is saved.
 - `offer_page` answers once PrairieLearn resolves the page, or with an error the model can act on.
 - `list_course_datasets` and `get_course_data` answer with PrairieLearn's reply, or with an error the model can act on.
+- `migrate_assessment_allow_access` answers with PrairieLearn's reply, or with an error the model can act on.
 - `report_feedback` answers once the feedback is handed to Sentry.
 
 No native request waits on a person: Codex keeps pending tool calls only in memory and cancels them when a turn or process ends.
@@ -105,7 +117,7 @@ The agent asks staff for decisions or missing information with Codex's `request_
 
 ## Opening pages for the instructor
 
-PrairieLearn sends a page catalog (`PageCatalogSchema`) when it creates a conversation: the instructor navigation tabs a course owner always sees, each with its key (the same vocabulary as the page location), label, and params. PrairieLearn defines each param's name, description, and whether it is required, so a page that takes a new kind of name needs no Worker change. It travels in the JSON body for GitHub conversations and in the `X-PL-Pages` header for local ones, whose body is the course archive. `CreateConversationInput` is strict, so the Worker must deploy before a PrairieLearn that sends a catalog. A conversation created without one has no `offer_page` tool.
+PrairieLearn sends a page catalog (`PageCatalogSchema`) when it creates a conversation: the instructor navigation tabs a course owner always sees, each with its key (the same vocabulary as the page location), label, and params. PrairieLearn defines each param's name, description, and whether it is required, so a page that takes a new kind of name needs no Worker change. It travels in the JSON body for GitHub conversations and in the `X-PL-Pages` header for local ones, whose body is the course archive. A conversation created without one has no `offer_page` tool, so a Worker can be deployed before or after the PrairieLearn that sends it.
 
 `offer_page` is a native dynamic tool, registered when a thread starts, with the catalog's keys as its `page` enum and the catalog's params as its `params` object. The DO resolves a target with `POST /pl/api/v1/course/:course_id/agent_navigation`, authenticated with `PL_SERVICE_TOKEN` and the conversation's ID, so PrairieLearn looks the names up as the conversation's user. A page or name PrairieLearn does not know fails the tool call with PrairieLearn's message. Otherwise the DO emits a `data-navigation` part (`NavigationPartSchema`) carrying the resolved URL, label, and subtitle, which the chat shows as a link. The page changes only when the instructor follows it.
 
@@ -139,7 +151,7 @@ Chat history shows a review as a `data-review` part containing only its ID; the 
 
 ### Approval mode
 
-PrairieLearn owns each conversation's approval mode (`approval_required`, the default, or `always_approve`); the Worker does not know it exists. After recording a review, the DO asks PrairieLearn to auto-approve it through the service-authenticated `request-auto-approval` endpoint, in both modes. Under `always_approve`, PrairieLearn approves as the conversation's owner through the same decision path and checks as an instructor's approval, and records that it did so automatically. Any failure counts as not approved, so the review waits for the instructor. An automatic approval's result never continues a turn the instructor stopped; it goes to the agent with their next message.
+The Conversation DO owns each conversation's approval mode (`approval_required`, the default, or `always_approve`) in its private record and shows it in its public state, which the chat reads. PrairieLearn sends the mode the instructor chose when it creates the conversation (`approvalMode` in the create body, or the `X-PL-Approval-Mode` header for a local conversation) and when the instructor changes it (`PUT /conversations/:id/approval-mode`, after checking that they own the conversation); a record saved before the DO held the mode is `approval_required`. PrairieLearn keeps only the mode a user's new conversations in a course start in. Under `always_approve`, after recording a review the DO asks PrairieLearn to approve it through the service-authenticated `auto-approve` endpoint; under `approval_required` it asks nothing. PrairieLearn approves as the conversation's owner through the same decision path and checks as an instructor's approval, refusing if the owner can no longer use the course agent, and records that it did so automatically. Any failure counts as not approved, so the review waits for the instructor. An automatic approval's result never continues a turn the instructor stopped; it goes to the agent with their next message.
 
 ### Decision and saving
 

@@ -2,6 +2,7 @@ import type { UIMessage } from 'ai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import {
+  type ApprovalMode,
   type ConversationState,
   type RequestChangesResult,
   type UsageDecision,
@@ -37,6 +38,7 @@ vi.mock('@cloudflare/ai-chat', () => ({
       reviewAutoApproving: false,
       reviewWaitsForMessage: false,
       title: null,
+      approvalMode: 'approval_required',
     };
 
     constructor(
@@ -202,7 +204,7 @@ function stubFetch(handlers: {
 }) {
   const fetch = vi.fn(async (url: string | URL, options: RequestInit) => {
     if (String(url).endsWith('/usage')) return await handlers.usage();
-    if (String(url).endsWith('/request-auto-approval')) {
+    if (String(url).endsWith('/auto-approve')) {
       return await (handlers.review ?? (async () => Response.json({ approved: false })))();
     }
     return await (handlers.model ?? (async () => modelResponse()))(options);
@@ -535,10 +537,13 @@ const approvedResult = {
   sync: { status: 'succeeded' },
 } satisfies RequestChangesResult;
 
-it('shows each review in history before asking PrairieLearn to auto-approve it', async () => {
+it('under Always approve, shows each review in history before asking PrairieLearn to approve it', async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
-  const submit = async (answer: () => Promise<Response>) => {
+  const submit = async (
+    answer: () => Promise<Response>,
+    approvalMode: ApprovalMode = 'always_approve',
+  ) => {
     emit.mockClear();
     let seenWhileAsking: unknown;
     const { fetch } = stubFetch({
@@ -552,11 +557,10 @@ it('shows each review in history before asking PrairieLearn to auto-approve it',
       },
     });
     const { conversation } = await runningConversation();
+    conversation.setApprovalMode(approvalMode);
     const reply = await submitReview();
     const part = emit.mock.calls.map(([chunk]) => chunk).find((c) => c.type === 'data-review');
-    const reports = fetch.mock.calls.filter(([url]) =>
-      String(url).endsWith('/request-auto-approval'),
-    );
+    const reports = fetch.mock.calls.filter(([url]) => String(url).endsWith('/auto-approve'));
     return { conversation, reply, part, reports, seenWhileAsking };
   };
 
@@ -565,7 +569,7 @@ it('shows each review in history before asking PrairieLearn to auto-approve it',
   expect(approved.reports).toEqual([
     [
       new URL(
-        `https://pl.test/pl/api/course-agent/conversations/test-conversation/reviews/${reviewId}/request-auto-approval`,
+        `https://pl.test/pl/api/course-agent/conversations/test-conversation/reviews/${reviewId}/auto-approve`,
       ),
       expect.objectContaining({ method: 'POST', body: '{}' }),
     ],
@@ -584,6 +588,12 @@ it('shows each review in history before asking PrairieLearn to auto-approve it',
     expect(asked.conversation.state.reviewAutoApproving).toBe(false);
     expect(asked.reply).toEqual(approved.reply);
   }
+
+  // Under Ask first the review waits for the instructor without asking PrairieLearn.
+  const manual = await submit(async () => Response.json({ approved: true }), 'approval_required');
+  expect(manual.reports).toEqual([]);
+  expect(manual.part).toHaveProperty('data', { reviewId: manual.conversation.state.reviewId });
+  expect(manual.reply).toEqual(approved.reply);
 });
 
 it("after Stop, sends an automatic approval with the next message but delivers the instructor's decision", async () => {
