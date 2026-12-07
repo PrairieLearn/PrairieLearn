@@ -64,7 +64,6 @@ export function UsageLimitAlert({
     </Alert>
   );
 }
-
 /** The user's share of each course agent usage limit and when it resets. */
 export function UsageLimits({
   usage: { query, now },

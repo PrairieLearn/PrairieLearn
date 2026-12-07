@@ -6,11 +6,22 @@ This document describes implementation invariants for maintainers. For configura
 
 `SandboxTurn` is an in-memory execution helper in the Conversation DO. It owns one turn's setup, cancellation, and output stream. The Conversation DO retains the Codex adapter across normal turns, so finishing a reply does not restart the native process. `CourseSandbox` is a separate DO that owns the container and private process channel. Keeping execution in one helper avoids making the conversation's lifecycle depend on individual native protocol commands.
 
+## Compatibility between releases
+
+PrairieLearn and the Worker deploy separately, normally the Worker first, and a conversation that is active during a Worker deploy keeps the old Durable Object code for up to seven hours. Rolling back either side also pairs it with the other side's newer release. Each side must therefore work with the other side's previous and next releases:
+
+- Data that crosses between them uses `z.object` schemas, which strip fields the reader does not know. A new field is optional, and a field one side can't trust from an older release uses `.optional().catch(undefined)`. Model tool arguments stay strict, because their JSON Schema tells the model which fields exist, so the Worker's requests that carry them (`courseDataQuerySchema`, `NavigationTargetSchema`, and the `migrate_assessment_allow_access` body) still need PrairieLearn to accept a new field first.
+- Stripping is only safe for a field the reader may ignore. Removing or renaming a field, changing what one means, or adding one the reader must not ignore (such as a usage counter that is billed) needs the reader deployed first.
+- A side does not call a route or send a new kind of value (a new union variant, a larger limit) until the other side's deployed release accepts it. Gate the new behavior on something the other side sends, as the page catalog gates `offer_page`, or ship the receiving side in an earlier release.
+- A Worker route that calls a new Durable Object method must handle a Durable Object still running the previous release. A second Worker deploy within seven hours can leave an active Durable Object two releases behind, so don't ship the second half of a two-release change sooner than that.
+
+A change that cannot meet these says so in its pull request, with the order in which to deploy each side.
+
 ## State ownership
 
 The conversation's private `conversation` storage record is authoritative. It contains lifecycle, course source/model configuration, sandbox and native thread IDs, the latest committed checkpoint reference, the current deadline, and the review whose result the agent has not yet received. Updates synchronously save a replacement record before publishing status, `deadlineAt` (an ISO timestamp or `null`), `workingSince` (when the current turn started, an ISO timestamp, or `null` while no turn is under way), and the review ID to browsers through SDK state. SDK public state is a projection, republished on wake; it is not a second source of lifecycle decisions. Chat history displays reviews but holds none of their state.
 
-Each review fact has one owner. The DO owns the snapshot and whether the agent has received the result. PrairieLearn's `course_agent_reviews` table owns the decision, the editor job, and the result. The Codex thread is a cache of the conversation that the DO can resume, not a record the DO reconciles against.
+Each review fact has one owner. The DO owns the request, its snapshot, the decision, the result, and whether the agent has received it. PrairieLearn owns the editor job that saves approved changes. The Codex thread is a cache of the conversation that the DO can resume, not a record the DO reconciles against.
 
 Active execution handles and SDK completion promises exist only in memory. An unfinished turn cannot be reconstructed from those handles after a restart. Stable wake states are `offline`, `waiting_for_user`, and `blocked`; interrupted operations become blocked without resubmitting the prompt.
 
@@ -75,6 +86,7 @@ The experimental protocol also registers a validated `item/tool/call` handler fo
 - `request_changes` answers as soon as the snapshot is saved.
 - `offer_page` answers once PrairieLearn resolves the page, or with an error the model can act on.
 - `list_course_datasets` and `get_course_data` answer with PrairieLearn's reply, or with an error the model can act on.
+- `migrate_assessment_allow_access` answers with PrairieLearn's reply, or with an error the model can act on.
 - `report_feedback` answers once the feedback is handed to Sentry.
 
 No native request waits on a person: Codex keeps pending tool calls only in memory and cancels them when a turn or process ends.
@@ -105,7 +117,7 @@ The agent asks staff for decisions or missing information with Codex's `request_
 
 ## Opening pages for the instructor
 
-PrairieLearn sends a page catalog (`PageCatalogSchema`) when it creates a conversation: the instructor navigation tabs a course owner always sees, each with its key (the same vocabulary as the page location), label, and params. PrairieLearn defines each param's name, description, and whether it is required, so a page that takes a new kind of name needs no Worker change. It travels in the JSON body for GitHub conversations and in the `X-PL-Pages` header for local ones, whose body is the course archive. `CreateConversationInput` is strict, so the Worker must deploy before a PrairieLearn that sends a catalog. A conversation created without one has no `offer_page` tool.
+PrairieLearn sends a page catalog (`PageCatalogSchema`) when it creates a conversation: the instructor navigation tabs a course owner always sees, each with its key (the same vocabulary as the page location), label, and params. PrairieLearn defines each param's name, description, and whether it is required, so a page that takes a new kind of name needs no Worker change. It travels in the JSON body for GitHub conversations and in the `X-PL-Pages` header for local ones, whose body is the course archive. A conversation created without one has no `offer_page` tool, so a Worker can be deployed before or after the PrairieLearn that sends it.
 
 `offer_page` is a native dynamic tool, registered when a thread starts, with the catalog's keys as its `page` enum and the catalog's params as its `params` object. The DO resolves a target with `POST /pl/api/v1/course/:course_id/agent_navigation`, authenticated with `PL_SERVICE_TOKEN` and the conversation's ID, so PrairieLearn looks the names up as the conversation's user. A page or name PrairieLearn does not know fails the tool call with PrairieLearn's message. Otherwise the DO emits a `data-navigation` part (`NavigationPartSchema`) carrying the resolved URL, label, and subtitle, which the chat shows as a link. The page changes only when the instructor follows it.
 
@@ -127,11 +139,12 @@ A review is a snapshot of the agent's edits that an instructor approves or denie
 | -------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | Review ID, snapshot (paths, base commit, contents) | Conversation DO                             | Private record; file contents in separate durable entries                                |
 | Whether the agent has received the result          | Conversation DO                             | Private record (`review` is dropped once Codex accepts the delivery turn)                |
-| Decision, editor job, result, delivery bookkeeping | PrairieLearn                                | `course_agent_reviews`                                                                   |
+| Decision, result                                   | Conversation DO                             | A `review:<id>` durable entry, kept after delivery so the card can show it               |
+| Saving approved changes                            | PrairieLearn                                | The editor job, which the DO polls for the result                                        |
 | Diff shown to the instructor                       | PrairieLearn, computed on request           | Saved contents plus immutable Git objects in the course checkout; never the live sandbox |
 | Where each delivery turn began in chat history     | Conversation DO, written once Codex accepts | A `data-turn` part with a one-line summary, used only to catch up a restored thread      |
 
-Chat history shows a review as a `data-review` part containing only its ID; the card loads everything else from PrairieLearn, so history is never rewritten to record a decision or result.
+Chat history shows a review as a `data-review` part containing only its ID; the card loads everything else through PrairieLearn, which reads it from the DO, so history is never rewritten to record a decision or result. Decisions recorded before the DO owned them are read from PrairieLearn's `course_agent_reviews` table.
 
 ### Capture
 
@@ -139,11 +152,11 @@ Chat history shows a review as a `data-review` part containing only its ID; the 
 
 ### Approval mode
 
-PrairieLearn owns each conversation's approval mode (`approval_required`, the default, or `always_approve`); the Worker does not know it exists. After recording a review, the DO asks PrairieLearn to auto-approve it through the service-authenticated `request-auto-approval` endpoint, in both modes. Under `always_approve`, PrairieLearn approves as the conversation's owner through the same decision path and checks as an instructor's approval, and records that it did so automatically. Any failure counts as not approved, so the review waits for the instructor. An automatic approval's result never continues a turn the instructor stopped; it goes to the agent with their next message.
+The Conversation DO owns each conversation's approval mode (`approval_required`, the default, or `always_approve`) in its private record and shows it in its public state, which the chat reads. PrairieLearn sends the mode the instructor chose when it creates the conversation (`approvalMode` in the create body, or the `X-PL-Approval-Mode` header for a local conversation) and when the instructor changes it (`PUT /conversations/:id/approval-mode`, after checking that they own the conversation); a record saved before the DO held the mode is `approval_required`. PrairieLearn keeps only the mode a user's new conversations in a course start in. Under `always_approve`, after recording a review the DO approves it itself, through the same path as an instructor's approval, and records that it did so automatically; under `approval_required` it waits for the instructor. If PrairieLearn refuses to save, as when the owner can no longer use the course agent, the review waits for the instructor. An automatic approval's result never continues a turn the instructor stopped; it goes to the agent with their next message.
 
 ### Decision and saving
 
-The authenticated, CSRF-protected decision endpoint checks course edit permission and conversation ownership, then that the DO still has the review and that the course source, repository, and branch match the snapshot. The unique review key makes the first decision win; a repeated decision must match it. An approval prepares its editor job before recording the decision with the job's ID, so a losing concurrent approval stops its job before it runs. A denial records its result directly. A decision does not wait for the agent's turn to end. Diff failures keep the review pending with Deny available and Approve disabled.
+The authenticated, CSRF-protected decision endpoint checks conversation ownership and relays the decision to `POST /conversations/:id/reviews/:reviewId/decision`. The DO records the first decision; a repeated decision must match it. A denial records its result directly. An approval marks the review running, then posts `{ reviewId }` to PrairieLearn's service-authenticated `POST /pl/api/course-agent/conversations/:id/changes`. `GET /conversations/:id/reviews/:reviewId` includes the snapshot only while the review is pending so the card can build the diff without transferring file bytes while polling; PrairieLearn passes `?snapshot=running` when saving, and the DO serves the snapshot there only for changes marked running. PrairieLearn checks that the owner can still use the course agent and edit the course and that the course source, repository, and branch match the snapshot, then starts the editor job as the owner and answers `{ status: "started", jobSequenceId }`. A refusal, `{ status: "refused", message }`, leaves the review pending; manual approvals surface the message, while automatic approval refusals leave the review waiting for the instructor. A decision does not wait for the agent's turn to end. Diff failures keep the review pending with Deny available and Approve disabled.
 
 Approved files go through `MultiEditor` (upload and delete editors) and `Editor.executeWithServerJob()`, so saving uses the file editor's course lock, path validation, Git attributes and filters, and sync. With Git editing, a pre-write hook under the course lock checks every affected file against its reviewed original, including expected absence for new files, fetching and resetting to the remote branch first when the checkout lacks the reviewed base; push retries repeat the check after resetting to the fetched branch. A conflict rejects the whole proposal before any file is written. Unrelated upstream changes do not conflict.
 
@@ -151,9 +164,8 @@ Approved files go through `MultiEditor` (upload and delete editors) and `Editor.
 
 Invariants:
 
-- A result is recorded on the review row once, from the finished job (save and sync flags, conflict paths, and the last 16,000 characters of the log) or from the denial, before it is sent. A stopped job maps from the flags it recorded, like a failed one. A job that the abandoned-job sweeper ended never persisted its flags, so its result is `unknown`: the files may or may not have been saved, and the agent is told to check.
-- PrairieLearn sends the result as the POST body of the review's `outcome` endpoint and marks it delivered when the DO acknowledges it. Sending is retried by a cron sweep every minute and by Resume; if PrairieLearn stopped before recording an approval's result, the sweep rebuilds it from the finished job. The sweep stops at the first unreachable response, reports a result that has stayed undelivered for an hour to Sentry once, and after a week retires the result from the sweep with a log entry; Resume still sends a retired result. The Worker never asks PrairieLearn for a result.
-- The DO accepts a result keyed by review ID. A repeated identical result is acknowledged again, as is one for a review ID the DO does not hold: either the agent already received it or the ID was never valid, and PrairieLearn only sends IDs it read from the DO. A different result for the review the DO holds is refused with 409, which PrairieLearn treats as final.
+- The DO polls `GET /pl/api/course-agent/conversations/:id/changes/:jobSequenceId?type=` every two seconds, or every 30 after PrairieLearn did not answer, until the job finishes or polling stops on a 404 or after 30 minutes wall-clock elapsed (settling as `unknown` without cancelling PrairieLearn's job). PrairieLearn maps the finished job to the result: save and sync flags, conflict paths, and the last 16,000 characters of the log. A stopped job maps from the flags it recorded, like a failed one. A job that the abandoned-job sweeper ended never persisted its flags, so its result is `unknown`: the files may or may not have been saved, and the agent is told to check.
+- The schedule survives a restart, so polling continues. An approval PrairieLearn did not answer, or that the DO lost track of because it restarted before PrairieLearn named the job, is `unknown`, since PrairieLearn may have started the job.
 
 ### Delivery to the agent
 

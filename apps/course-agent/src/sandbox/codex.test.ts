@@ -14,12 +14,16 @@ import { SandboxTurn } from './turn.js';
 function runner({
   loseAcceptance = false,
   history = [] as unknown[],
-  courseData = {
+  courseTools = {
     listCourseDatasets: async (): Promise<ToolReply> => ({
       success: false,
       text: 'Not used in this test',
     }),
     getCourseData: async (_request: CourseDataRequest): Promise<ToolReply> => ({
+      success: false,
+      text: 'Not used in this test',
+    }),
+    migrateAssessmentAllowAccess: async (): Promise<ToolReply> => ({
       success: false,
       text: 'Not used in this test',
     }),
@@ -79,7 +83,7 @@ function runner({
   const feedback: AgentFeedback[] = [];
   const native = new CodexAppServerClient(
     sandbox,
-    courseData,
+    courseTools,
     async (target) => {
       if (target.page !== 'assessment.settings') throw new Error(`No page named "${target.page}".`);
       const { assessment } = target.params;
@@ -481,20 +485,22 @@ describe('course agent turns', () => {
   });
 
   it('offers the course data tools to new threads and returns their replies to the model', async () => {
-    const courseData = {
+    const courseTools = {
       listCourseDatasets: vi.fn(async () => ({ success: true, text: 'Course datasets' })),
       getCourseData: vi.fn(async ({ dataset }: CourseDataRequest) => {
         if (dataset === 'missing') throw new Error('404: Unknown dataset "missing"');
         return { success: true, text: `Wrote rows for ${dataset}` };
       }),
+      migrateAssessmentAllowAccess: vi.fn(async () => ({ success: true, text: 'Migrated' })),
     };
-    const { native, commands, emit } = runner({ courseData });
+    const { native, commands, emit } = runner({ courseTools });
     await native.connect();
     await native.thread(thread);
     expect(commands.find((command) => command.method === 'thread/start')?.params).toMatchObject({
       dynamicTools: [
         { name: 'list_course_datasets' },
         { name: 'get_course_data' },
+        { name: 'migrate_assessment_allow_access' },
         { name: 'offer_page' },
         { name: 'offer_reload' },
         { name: 'report_feedback' },
@@ -523,8 +529,8 @@ describe('course agent turns', () => {
     call(13, 'get_course_data', { filters: [] });
     const replies = () => commands.filter((command) => 'result' in command);
     await vi.waitFor(() => expect(replies()).toHaveLength(4));
-    expect(courseData.listCourseDatasets).toHaveBeenCalledOnce();
-    expect(courseData.getCourseData).toHaveBeenCalledWith({
+    expect(courseTools.listCourseDatasets).toHaveBeenCalledOnce();
+    expect(courseTools.getCourseData).toHaveBeenCalledWith({
       dataset: 'submissions',
       filters: [{ column: 'score', op: 'lt', value: 0.5 }],
       select: ['id'],
@@ -543,7 +549,7 @@ describe('course agent turns', () => {
       contentItems: [{ type: 'inputText', text: '404: Unknown dataset "missing"' }],
     });
     expect(byId[13]).toMatchObject({ success: false });
-    expect(courseData.getCourseData).toHaveBeenCalledTimes(2);
+    expect(courseTools.getCourseData).toHaveBeenCalledTimes(2);
   });
 
   it('passes on feedback the agent reports, turning away placeholders', async () => {
@@ -685,6 +691,7 @@ describe('course agent turns', () => {
         dynamicTools: [
           { name: 'list_course_datasets' },
           { name: 'get_course_data' },
+          { name: 'migrate_assessment_allow_access' },
           {
             name: 'offer_page',
             inputSchema: {

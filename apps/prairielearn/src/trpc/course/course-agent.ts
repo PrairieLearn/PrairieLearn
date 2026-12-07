@@ -2,19 +2,16 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
 import { CreateConversationInput } from '@prairielearn/course-agent-types';
-import { runInTransactionAsync } from '@prairielearn/postgres';
 import { run } from '@prairielearn/run';
 import { IdSchema } from '@prairielearn/zod';
 
 import { courseAgentEnabled } from '../../ee/lib/course-agent/access.js';
-import {
-  getReview,
-  postReviewDecision,
-  resumeConversation,
-} from '../../ee/lib/course-agent/apply-changes.js';
+import { getReview, postReviewDecision } from '../../ee/lib/course-agent/apply-changes.js';
 import {
   createCourseAgentConversation,
   createLocalCourseAgentConversation,
+  resumeCourseAgentConversation,
+  setCourseAgentApprovalMode,
 } from '../../ee/lib/course-agent/client.js';
 import { buildPageCatalog } from '../../ee/lib/course-agent/pages.js';
 import { formatCourseAgentConversationTitle } from '../../ee/lib/course-agent/title.js';
@@ -26,7 +23,6 @@ import {
   insertCourseAgentConversation,
   selectCourseAgentConversationsForUser,
   selectOptionalCourseAgentConversation,
-  updateCourseAgentConversationApprovalMode,
   updateCourseAgentConversationTitle,
 } from '../../ee/models/course-agent-conversation.js';
 import {
@@ -91,13 +87,7 @@ export const courseAgentRouter = t.router({
         user_id: ctx.locals.authn_user.id,
       });
       if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
-      return postReviewDecision({
-        ...input,
-        course: ctx.course,
-        conversation,
-        user: ctx.locals.user,
-        authzData: ctx.authz_data,
-      });
+      return postReviewDecision({ ...input, conversation });
     }),
   list: courseAgentProcedure.query(async ({ ctx }) => {
     const conversations = await selectCourseAgentConversationsForUser({
@@ -134,7 +124,7 @@ export const courseAgentRouter = t.router({
         user_id: ctx.locals.authn_user.id,
       });
       if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
-      return resumeConversation(conversation);
+      return resumeCourseAgentConversation(conversation.agent_conversation_id);
     }),
 
   // Record only conversations whose Cloudflare startup succeeded.
@@ -152,6 +142,7 @@ export const courseAgentRouter = t.router({
           return createLocalCourseAgentConversation(
             ctx.course.path,
             buildPageCatalog({ course: ctx.course, authz_data: ctx.authz_data }),
+            input.approvalMode,
           );
         } else {
           const repository = parseGithubRepository(ctx.course.repository ?? '');
@@ -174,6 +165,7 @@ export const courseAgentRouter = t.router({
           return createCourseAgentConversation({
             ...binding.data,
             pages: buildPageCatalog({ course: ctx.course, authz_data: ctx.authz_data }),
+            approvalMode: input.approvalMode,
           });
         }
       });
@@ -182,7 +174,6 @@ export const courseAgentRouter = t.router({
         user_id: ctx.locals.authn_user.id,
         agent_conversation_id: agentConversationId,
         title: formatCourseAgentConversationTitle(input.text),
-        approval_mode: input.approvalMode,
       });
       return StaffCourseAgentConversationSchema.parse(conversation);
     }),
@@ -199,6 +190,7 @@ export const courseAgentRouter = t.router({
     }),
 
   // Sets the conversation's mode, if one is given, and remembers the choice for new conversations.
+  // The conversation's agent service object holds its mode.
   setApprovalMode: courseAgentProcedure
     .input(
       z.object({
@@ -207,26 +199,19 @@ export const courseAgentRouter = t.router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      return await runInTransactionAsync(async () => {
-        const conversation = await run(async () => {
-          if (!input.conversationId) return null;
-          const conversation = await selectOptionalCourseAgentConversation({
-            id: input.conversationId,
-            course_id: ctx.course.id,
-            user_id: ctx.locals.authn_user.id,
-          });
-          if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
-          return await updateCourseAgentConversationApprovalMode({
-            conversation,
-            approval_mode: input.approvalMode,
-          });
-        });
-        await updateCourseAgentUserDefaultApprovalMode({
-          user_id: ctx.locals.authn_user.id,
+      if (input.conversationId) {
+        const conversation = await selectOptionalCourseAgentConversation({
+          id: input.conversationId,
           course_id: ctx.course.id,
-          default_approval_mode: input.approvalMode,
+          user_id: ctx.locals.authn_user.id,
         });
-        return conversation && StaffCourseAgentConversationSchema.parse(conversation);
+        if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
+        await setCourseAgentApprovalMode(conversation.agent_conversation_id, input.approvalMode);
+      }
+      await updateCourseAgentUserDefaultApprovalMode({
+        user_id: ctx.locals.authn_user.id,
+        course_id: ctx.course.id,
+        default_approval_mode: input.approvalMode,
       });
     }),
 

@@ -2,6 +2,7 @@ import type { UIMessage } from 'ai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import {
+  type ApprovalMode,
   type ConversationState,
   type RequestChangesResult,
   type UsageDecision,
@@ -37,6 +38,7 @@ vi.mock('@cloudflare/ai-chat', () => ({
       reviewAutoApproving: false,
       reviewWaitsForMessage: false,
       title: null,
+      approvalMode: 'approval_required',
     };
 
     constructor(
@@ -118,12 +120,6 @@ vi.mock('../sandbox/turn.js', () => ({
   ),
 }));
 
-const deniedResult = {
-  decision: 'denied',
-  publication: { status: 'not_attempted' },
-  sync: { status: 'not_attempted' },
-} satisfies RequestChangesResult;
-
 beforeEach(() => {
   vi.clearAllMocks();
   sdk.continuationCallback = () => Promise.resolve();
@@ -197,16 +193,28 @@ function modelResponse(inputTokens = 10_000, outputTokens = 2_000) {
   );
 }
 
-/** Route PrairieLearn usage reports, auto-approval requests, and provider requests, to handlers. */
+/**
+ * Route PrairieLearn usage reports, requests to save and poll changes, and provider requests, to
+ * handlers. By default PrairieLearn starts saving approved changes, and the save is published.
+ */
 function stubFetch(handlers: {
   usage: () => Promise<Response>;
-  review?: () => Promise<Response>;
+  apply?: () => Promise<Response>;
+  applied?: () => Promise<Response>;
   model?: (options: RequestInit) => Promise<Response>;
 }) {
   const fetch = vi.fn(async (url: string | URL, options: RequestInit) => {
     if (String(url).endsWith('/usage')) return await handlers.usage();
-    if (String(url).endsWith('/request-auto-approval')) {
-      return await (handlers.review ?? (async () => Response.json({ approved: false })))();
+    if (String(url).endsWith('/changes')) {
+      return await (
+        handlers.apply ?? (async () => Response.json({ status: 'started', jobSequenceId: '7' }))
+      )();
+    }
+    if (String(url).includes('/changes/')) {
+      return await (
+        handlers.applied ??
+        (async () => Response.json({ status: 'finished', result: approvedResult }))
+      )();
     }
     return await (handlers.model ?? (async () => modelResponse()))(options);
   });
@@ -351,6 +359,22 @@ it.each([
   expect(reports()[1].usage).toEqual(reportedUsage);
   expect(reports()[1]).toEqual(reports()[2]);
   expect(metering(state.saved)).toMatchObject({ pending: null });
+  await state.finish();
+});
+
+it('does not save a report that only asked for a decision for retry', async () => {
+  freezeTime();
+  const usage = vi
+    .fn()
+    .mockResolvedValueOnce(decision())
+    .mockImplementationOnce(async () => new Response(null, { status: 503 }))
+    .mockImplementation(async () => decision());
+  const { reports } = stubFetch({ usage });
+  const state = await runningConversation();
+  vi.setSystemTime('2026-10-27T03:11:01Z');
+  expect((await state.request()).status).toBe(503);
+  expect((await state.request()).status).toBe(200);
+  expect(reports()[1].reportId).not.toBe(reports()[2].reportId);
   await state.finish();
 });
 
@@ -560,74 +584,299 @@ const approvedResult = {
   sync: { status: 'succeeded' },
 } satisfies RequestChangesResult;
 
-it('shows each review in history before asking PrairieLearn to auto-approve it', async () => {
+it('under Always approve, shows each review in history before asking PrairieLearn to save it', async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
-  const submit = async (answer: () => Promise<Response>) => {
+  const submit = async (
+    answer: () => Promise<Response>,
+    approvalMode: ApprovalMode = 'always_approve',
+  ) => {
     emit.mockClear();
     let seenWhileAsking: unknown;
     const { fetch } = stubFetch({
       usage: async () => decision(),
-      review: async () => {
+      apply: async () => {
         seenWhileAsking = {
           parts: emit.mock.calls.filter(([chunk]) => chunk.type === 'data-review').length,
           autoApproving: conversation.state.reviewAutoApproving,
+          forCard: conversation.getReview(conversation.state.reviewId!),
+          forSave: conversation.getReview(conversation.state.reviewId!, { forSave: true }),
         };
         return await answer();
       },
     });
     const { conversation } = await runningConversation();
+    conversation.setApprovalMode(approvalMode);
     const reply = await submitReview();
     const part = emit.mock.calls.map(([chunk]) => chunk).find((c) => c.type === 'data-review');
-    const reports = fetch.mock.calls.filter(([url]) =>
-      String(url).endsWith('/request-auto-approval'),
-    );
-    return { conversation, reply, part, reports, seenWhileAsking };
+    const requests = fetch.mock.calls.filter(([url]) => String(url).endsWith('/changes'));
+    const review = conversation.getReview(conversation.state.reviewId!);
+    return { conversation, reply, part, requests, seenWhileAsking, review };
   };
 
-  const approved = await submit(async () => Response.json({ approved: true }));
+  const approved = await submit(async () =>
+    Response.json({ status: 'started', jobSequenceId: '7' }),
+  );
   const reviewId = approved.conversation.state.reviewId!;
-  expect(approved.reports).toEqual([
+  expect(approved.requests).toEqual([
     [
-      new URL(
-        `https://pl.test/pl/api/course-agent/conversations/test-conversation/reviews/${reviewId}/request-auto-approval`,
-      ),
-      expect.objectContaining({ method: 'POST', body: '{}' }),
+      new URL('https://pl.test/pl/api/course-agent/conversations/test-conversation/changes'),
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ reviewId }) }),
     ],
   ]);
-  expect(approved.seenWhileAsking).toEqual({ parts: 1, autoApproving: true });
+  // PrairieLearn fetches the snapshot of changes marked approved while it answers; UI polls omit it.
+  expect(approved.seenWhileAsking).toMatchObject({
+    parts: 1,
+    autoApproving: true,
+    forCard: { kind: 'changes', running: true, snapshot: null },
+    forSave: { kind: 'changes', running: true, snapshot: expect.any(Object) },
+  });
   expect(approved.part).toHaveProperty('data', { reviewId });
   expect(approved.conversation.state.reviewAutoApproving).toBe(false);
+  expect(approved.review).toMatchObject({ autoApproved: true, running: true, result: null });
+  expect(approved.conversation.schedule).toHaveBeenCalledWith(
+    2,
+    'pollAppliedChanges',
+    { reviewId, step: 0 },
+    { idempotent: true },
+  );
 
-  // A refused or failed request leaves the review waiting for the instructor, with the same reply.
-  for (const answer of [
-    async () => Response.json({ approved: false }),
-    async () => new Response(null, { status: 500 }),
-  ]) {
-    const asked = await submit(answer);
-    expect(asked.seenWhileAsking).toEqual({ parts: 1, autoApproving: true });
-    expect(asked.conversation.state.reviewAutoApproving).toBe(false);
-    expect(asked.reply).toEqual(approved.reply);
-  }
+  // A refusal or 4xx rejection leaves the review waiting for the instructor, with the same reply.
+  // A 5xx request may have started the save, so it may or may not have happened.
+  const refused = await submit(async () =>
+    Response.json({ status: 'refused', message: 'You can no longer edit this course.' }),
+  );
+  expect(refused.conversation.state.reviewAutoApproving).toBe(false);
+  expect(refused.review).toMatchObject({ autoApproved: false, running: false, result: null });
+  expect(refused.reply).toEqual(approved.reply);
+  const rejected = await submit(async () => new Response(null, { status: 409 }));
+  expect(rejected.conversation.state.reviewAutoApproving).toBe(false);
+  expect(rejected.review).toMatchObject({ autoApproved: false, running: false, result: null });
+  const failed = await submit(async () => new Response(null, { status: 500 }));
+  expect(failed.review).toMatchObject({
+    running: false,
+    result: { decision: 'approved', publication: { status: 'unknown' } },
+  });
+
+  // Under Ask first the review waits for the instructor without asking PrairieLearn.
+  const manual = await submit(
+    async () => Response.json({ status: 'started', jobSequenceId: '7' }),
+    'approval_required',
+  );
+  expect(manual.requests).toEqual([]);
+  expect(manual.part).toHaveProperty('data', { reviewId: manual.conversation.state.reviewId });
+  expect(manual.reply).toEqual(approved.reply);
+});
+
+it('polls a save until PrairieLearn finishes it, then delivers the result', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  let finished = false;
+  stubFetch({
+    usage: async () => decision(),
+    applied: async () =>
+      Response.json(
+        finished ? { status: 'finished', result: approvedResult } : { status: 'running' },
+      ),
+  });
+  const { conversation, finish } = await runningConversation();
+  await submitReview();
+  const reviewId = conversation.state.reviewId!;
+  await finish();
+  expect(await conversation.decideReview(reviewId, { decision: 'approved' })).toEqual({
+    decision: 'approved',
+  });
+  // A second click while it saves agrees with the first; a different decision is refused.
+  expect(await conversation.decideReview(reviewId, { decision: 'approved' })).toEqual({
+    decision: 'approved',
+  });
+  expect(await conversation.decideReview(reviewId, { decision: 'denied' })).toHaveProperty(
+    'conflict',
+  );
+  expect(
+    await conversation.decideReview(reviewId, { decision: 'denied', viaMessage: true }),
+  ).toEqual({
+    conflict:
+      'These changes were already approved, so your message was not sent. Send it again once the course agent continues.',
+  });
+  vi.mocked(conversation.schedule).mockClear();
+  await conversation.pollAppliedChanges({ reviewId, step: 0 });
+  expect(conversation.schedule).toHaveBeenCalledWith(
+    2,
+    'pollAppliedChanges',
+    { reviewId, step: 1 },
+    { idempotent: true },
+  );
+  // A replayed earlier step does not schedule a duplicate poll.
+  vi.mocked(conversation.schedule).mockClear();
+  await conversation.pollAppliedChanges({ reviewId, step: 0 });
+  expect(conversation.schedule).not.toHaveBeenCalled();
+  expect(conversation.getReview(reviewId)).toMatchObject({
+    running: true,
+    result: null,
+    snapshot: null,
+  });
+
+  finished = true;
+  vi.mocked(SandboxTurn).mockClear();
+  await conversation.pollAppliedChanges({ reviewId, step: 1 });
+  expect(conversation.getReview(reviewId)).toMatchObject({
+    running: false,
+    result: approvedResult,
+    snapshot: null,
+  });
+  await conversation.deliverWaitingResult();
+  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
+});
+
+it('serializes overlapping decisions while waiting for PrairieLearn to start a save', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  const gate = Promise.withResolvers<Response>();
+  stubFetch({
+    usage: async () => decision(),
+    apply: () => gate.promise,
+  });
+  const { conversation, finish } = await runningConversation();
+  await submitReview();
+  const reviewId = conversation.state.reviewId!;
+  await finish();
+
+  const first = conversation.decideReview(reviewId, { decision: 'approved' });
+  const second = conversation.decideReview(reviewId, { decision: 'denied' });
+  gate.resolve(
+    Response.json({ status: 'refused', message: 'You can no longer edit this course.' }),
+  );
+  expect(await first).toEqual({ conflict: 'You can no longer edit this course.' });
+  expect(await second).toEqual({ decision: 'denied' });
+  expect(conversation.getReview(reviewId)).toMatchObject({
+    running: false,
+    result: { decision: 'denied' },
+  });
+});
+
+it('retries polling failures until the 30-minute timeout settles unknown', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  freezeTime();
+  stubFetch({
+    usage: async () => decision(),
+    applied: async () => new Response(null, { status: 500 }),
+  });
+  const { conversation, finish } = await runningConversation();
+  await submitReview();
+  const reviewId = conversation.state.reviewId!;
+  await finish();
+  await conversation.decideReview(reviewId, { decision: 'approved' });
+  vi.mocked(conversation.schedule).mockClear();
+
+  await conversation.pollAppliedChanges({ reviewId, step: 0 });
+  expect(conversation.schedule).toHaveBeenLastCalledWith(
+    30,
+    'pollAppliedChanges',
+    { reviewId, step: 1 },
+    { idempotent: true },
+  );
+  expect(conversation.getReview(reviewId)).toMatchObject({ running: true, result: null });
+
+  vi.mocked(conversation.schedule).mockClear();
+  vi.setSystemTime(Date.now() + 30 * 60 * 1000);
+  await conversation.pollAppliedChanges({ reviewId, step: 1 });
+  expect(conversation.getReview(reviewId)).toMatchObject({
+    running: false,
+    result: { decision: 'approved', publication: { status: 'unknown' } },
+  });
+  expect(conversation.schedule).not.toHaveBeenCalledWith(
+    expect.any(Number),
+    'pollAppliedChanges',
+    expect.anything(),
+    expect.anything(),
+  );
+});
+
+it('rejects stale viaMessage retries once the denial is consumed by a message', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  stubFetch({ usage: async () => decision() });
+  const { conversation, finish } = await runningConversation();
+  await submitReview();
+  const reviewId = conversation.state.reviewId!;
+  await finish();
+  expect(
+    await conversation.decideReview(reviewId, { decision: 'denied', viaMessage: true }),
+  ).toEqual({ decision: 'denied' });
+  expect(
+    await conversation.decideReview(reviewId, { decision: 'denied', viaMessage: true }),
+  ).toEqual({ decision: 'denied' });
+  await conversation.persistMessages([
+    ...conversation.messages,
+    { id: 'after-deny', role: 'user', parts: [{ type: 'text', text: 'Do something else' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'after-deny' });
+  vi.mocked(SandboxTurn).mock.calls.at(-1)![2].onAccepted('turn-after-deny');
+  expect(
+    await conversation.decideReview(reviewId, { decision: 'denied', viaMessage: true }),
+  ).toHaveProperty('conflict');
+});
+
+it('recovers interrupted saves on restart and delivers unknown when no job was named', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  stubFetch({ usage: async () => decision(), apply: () => new Promise(() => {}) });
+  const { conversation, saved, finish } = await runningConversation();
+  await submitReview();
+  const reviewId = conversation.state.reviewId!;
+  await finish();
+  void conversation.decideReview(reviewId, { decision: 'approved' });
+
+  const restarted = fixture(saved).conversation;
+  await restarted.onStart();
+  expect(restarted.getReview(reviewId)).toMatchObject({
+    running: false,
+    result: { decision: 'approved', publication: { status: 'unknown' } },
+  });
+  vi.mocked(SandboxTurn).mockClear();
+  await restarted.deliverWaitingResult();
+  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
+  expect(vi.mocked(SandboxTurn).mock.calls[0][2].input.text).toContain('could not confirm');
+
+  // Restarting after a job is named re-arms polling idempotently at the current step.
+  stubFetch({ usage: async () => decision() });
+  const named = await runningConversation();
+  await submitReview();
+  const namedId = named.conversation.state.reviewId!;
+  await named.finish();
+  await named.conversation.decideReview(namedId, { decision: 'approved' });
+  const woken = fixture(named.saved).conversation;
+  await woken.onStart();
+  expect(woken.schedule).toHaveBeenCalledWith(
+    0,
+    'pollAppliedChanges',
+    { reviewId: namedId, step: 0 },
+    { idempotent: true },
+  );
 });
 
 it("after Stop, sends an automatic approval with the next message but delivers the instructor's decision", async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
-  const stopAfterReview = async () => {
-    stubFetch({ usage: async () => decision() });
-    const { conversation } = await runningConversation();
-    await submitReview();
-    const reviewId = conversation.state.reviewId!;
-    await vi.mocked(SandboxTurn).mock.results.at(-1)!.value.stop();
-    await sdk.completeResponse('initial');
-    await vi.waitFor(() => expect(conversation.state.status).toBe('waiting_for_user'));
-    vi.mocked(SandboxTurn).mockClear();
-    return { conversation, reviewId };
-  };
 
-  const auto = await stopAfterReview();
-  auto.conversation.recordReviewResult(auto.reviewId, { ...approvedResult, autoApproved: true });
+  // Under Always approve, Stop while PrairieLearn is starting the save keeps the result waiting.
+  const gate = Promise.withResolvers<Response>();
+  stubFetch({ usage: async () => decision(), apply: () => gate.promise });
+  const auto = await runningConversation();
+  auto.conversation.setApprovalMode('always_approve');
+  const submitting = submitReview();
+  await vi.waitFor(() => expect(auto.conversation.state.reviewId).not.toBeNull());
+  const autoReviewId = auto.conversation.state.reviewId!;
+  await vi.mocked(SandboxTurn).mock.results.at(-1)!.value.stop();
+  await sdk.completeResponse('initial');
+  await vi.waitFor(() => expect(auto.conversation.state.status).toBe('waiting_for_user'));
+  gate.resolve(Response.json({ status: 'started', jobSequenceId: '7' }));
+  await submitting;
+  vi.mocked(SandboxTurn).mockClear();
+
+  await auto.conversation.pollAppliedChanges({ reviewId: autoReviewId, step: 0 });
   await auto.conversation.deliverWaitingResult();
   // Delivery claims the conversation synchronously, so it would no longer wait for the user.
   expect(auto.conversation.state).toMatchObject({
@@ -646,8 +895,16 @@ it("after Stop, sends an automatic approval with the next message but delivers t
   options.onAccepted('next-turn');
   expect(auto.conversation.state.reviewId).toBeNull();
 
-  const manual = await stopAfterReview();
-  manual.conversation.recordReviewResult(manual.reviewId, approvedResult);
+  stubFetch({ usage: async () => decision() });
+  const manual = await runningConversation();
+  await submitReview();
+  const manualReviewId = manual.conversation.state.reviewId!;
+  await vi.mocked(SandboxTurn).mock.results.at(-1)!.value.stop();
+  await sdk.completeResponse('initial');
+  await vi.waitFor(() => expect(manual.conversation.state.status).toBe('waiting_for_user'));
+  vi.mocked(SandboxTurn).mockClear();
+  await manual.conversation.decideReview(manualReviewId, { decision: 'approved' });
+  await manual.conversation.pollAppliedChanges({ reviewId: manualReviewId, step: 0 });
   await manual.conversation.deliverWaitingResult();
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
 });
@@ -663,7 +920,8 @@ it("keeps a review delivery's start time when it replaces a lost sandbox", async
   await vi.mocked(SandboxTurn).mock.results.at(-1)!.value.stop();
   await sdk.completeResponse('initial');
   await vi.waitFor(() => expect(conversation.state.status).toBe('waiting_for_user'));
-  conversation.recordReviewResult(reviewId, approvedResult);
+  await conversation.decideReview(reviewId, { decision: 'approved' });
+  await conversation.pollAppliedChanges({ reviewId, step: 0 });
   vi.setSystemTime('2026-10-27T03:11:00Z');
   // The delivery finds the container gone after claiming the conversation.
   sandbox.isRunning.mockImplementation(async () => {
@@ -728,7 +986,9 @@ it('holds a review result while limited and delivers it with the next message on
   });
   const { conversation } = fixture(saved);
   await conversation.onStart();
-  expect(conversation.recordReviewResult('review', deniedResult)).toBe(true);
+  expect(await conversation.decideReview('review', { decision: 'denied' })).toEqual({
+    decision: 'denied',
+  });
   // While limited, delivery defers the result to the next user message rather than blocking.
   await conversation.deliverWaitingResult();
   expect(SandboxTurn).not.toHaveBeenCalled();
@@ -776,7 +1036,9 @@ it('runs a review delivery that races a new limit, and stops it at its first mod
   });
   const { conversation, sandbox } = fixture(saved);
   await conversation.onStart();
-  expect(conversation.recordReviewResult('review', deniedResult)).toBe(true);
+  expect(await conversation.decideReview('review', { decision: 'denied' })).toEqual({
+    decision: 'denied',
+  });
   // The delivery is allowed and claims the conversation, then the decision ages out and a new
   // limit applies before the first model request runs.
   const callback = Promise.withResolvers<undefined>();
