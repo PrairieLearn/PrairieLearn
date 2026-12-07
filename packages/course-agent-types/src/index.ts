@@ -337,7 +337,6 @@ export type AppliedChanges = z.infer<typeof AppliedChangesSchema>;
 
 /** The actions the agent can ask PrairieLearn to run, as its catalog endpoint lists them. */
 export const CourseActionCatalogSchema = z.object({
-  version: z.number(),
   actions: z.record(
     z.string(),
     z.object({

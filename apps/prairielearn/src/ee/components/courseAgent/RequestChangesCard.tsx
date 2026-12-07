@@ -87,7 +87,15 @@ export function RequestChangesCard({
   const saving = (!!decided && !decided.result) || approving;
   // A result that arrives while the card is open eases in; one loaded with history is just shown.
   const [sawUndecided, setSawUndecided] = useState(false);
-  if ((pending || saving || action?.status === 'pending') && !sawUndecided) setSawUndecided(true);
+  if (
+    (pending ||
+      saving ||
+      action?.status === 'pending' ||
+      (action?.status === 'decided' && !action.result)) &&
+    !sawUndecided
+  ) {
+    setSawUndecided(true);
+  }
   const autoApproveModal = (
     <AutoApproveModal
       show={confirmingAlways}
@@ -109,27 +117,39 @@ export function RequestChangesCard({
   if (name !== undefined) {
     return (
       <div className="card bg-body-tertiary">
-        <ActionReview
-          name={name}
-          description={action?.description ?? null}
-          input={action?.input ?? null}
-          decided={action?.status === 'decided' ? action : null}
-          running={approving}
-          entering={sawUndecided}
-          disabled={action?.status !== 'pending' || decision.isPending}
-          onDecision={decide}
-          onApproveAlways={() => setConfirmingAlways(true)}
-        >
-          {data?.status === 'unavailable' && (
-            <p className="mb-0">This request is no longer available.</p>
-          )}
-          {review.isError && (
-            <Button size="sm" variant="outline-secondary" onClick={() => void review.refetch()}>
-              Reload request
-            </Button>
-          )}
-          {failureAlert}
-        </ActionReview>
+        {action || approving ? (
+          <ActionReview
+            name={name}
+            description={action?.description ?? null}
+            input={action?.input ?? null}
+            decided={action?.status === 'decided' ? action : null}
+            running={approving}
+            entering={sawUndecided}
+            disabled={decision.isPending}
+            onDecision={decide}
+            onApproveAlways={() => setConfirmingAlways(true)}
+          >
+            {failureAlert}
+          </ActionReview>
+        ) : (
+          <CardBody>
+            {review.isPending && (
+              <p className="small text-body-secondary mb-0" role="status">
+                <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
+                Loading <code>{name}</code>…
+              </p>
+            )}
+            {data?.status === 'unavailable' && (
+              <p className="mb-0">This request is no longer available.</p>
+            )}
+            {review.isError && (
+              <Button size="sm" variant="outline-secondary" onClick={() => void review.refetch()}>
+                Reload request
+              </Button>
+            )}
+            {failureAlert}
+          </CardBody>
+        )}
         {autoApproveModal}
       </div>
     );

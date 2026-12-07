@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { loadSqlEquiv, queryRows, queryScalar } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryRows, queryScalar } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
 import type { User } from '../../../../lib/db-types.js';
@@ -18,7 +18,7 @@ import * as helperDb from '../../../../tests/helperDb.js';
 
 import { CourseActionError } from './action.js';
 
-import { COURSE_AGENT_ACTIONS, runCourseAction } from './index.js';
+import { runCourseAction } from './index.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -84,23 +84,41 @@ it('reports an issue as the instructor', async () => {
   ]);
 });
 
-it('refuses input that does not parse, or an instructor without the role, with a message for the agent', async () => {
+it('refuses input that does not parse, missing targets, deleted questions, or missing roles', async () => {
   await expect(run('issues_report', { variant_id: variantId })).rejects.toThrow('description');
   await expect(
     run('issues_report', { variant_id: variantId, description: 'x' }, student),
   ).rejects.toThrow(CourseActionError);
-  // The check looks up what the action acts on, too.
+  await expect(run('issues_close', { issue_ids: ['999999999'] })).rejects.toThrow(
+    'no issue with ID 999999999',
+  );
+
+  // Student variants require Student Data Viewer in the variant's course instance.
+  const studentVariantId = await queryScalar(
+    sql.insert_student_variant,
+    { user_id: student.id },
+    IdSchema,
+  );
   await expect(
-    COURSE_AGENT_ACTIONS.issues_close.check(owner, '1', { issue_ids: ['999999999'] }),
-  ).rejects.toThrow('no issue with ID 999999999');
+    run('issues_report', { variant_id: studentVariantId, description: 'x' }, limited),
+  ).rejects.toThrow('Student Data Viewer');
+
+  await execute(sql.set_question_deleted_at, { deleted_at: new Date() });
+  try {
+    await expect(run('issues_report', { variant_id: variantId, description: 'x' })).rejects.toThrow(
+      'deleted question',
+    );
+  } finally {
+    await execute(sql.set_question_deleted_at, { deleted_at: null });
+  }
 });
 
 it('labels students by UID or by enrollment ID, only with student data access in that course instance', async () => {
   const label = { course_instance_short_name: 'Sp15', label_name: 'Section A' };
   const byUid = { ...label, uids: [student.uid] };
-  await expect(
-    COURSE_AGENT_ACTIONS.student_labels_add_students.check(limited, '1', byUid),
-  ).rejects.toThrow('Student Data Editor access in the course instance "Sp15"');
+  await expect(run('student_labels_add_students', byUid, limited)).rejects.toThrow(
+    'Student Data Editor access in the course instance "Sp15"',
+  );
   await expect(run('student_labels_add_students', byUid)).resolves.toEqual({
     summary: 'Added 1 student to the label "Section A".',
   });
