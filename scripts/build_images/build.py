@@ -328,7 +328,6 @@ def build_images(
         base_image = BASE_IMAGE_MAPPING.get(image)
         base_image_built = base_image in image_digests
         base_image_digest = image_digests.get(base_image) if base_image else None
-        image_path = get_image_path(image)
         was_modified = not only_changed or any(
             check_path_modified(p) for p in get_image_watch_paths(image)
         )
