@@ -1,9 +1,12 @@
+import { TRPCClientError } from '@trpc/client';
+
 import { parseHTMLElement } from '@prairielearn/browser-utils';
 import { html } from '@prairielearn/html';
 
 import { Modal } from '../../../src/components/Modal.js';
 import { skipNextFormConfirmation } from '../../../src/lib/client/confirm-on-unload.js';
 import {
+  EXAM_GRACE_ADMISSION_DURATION_MS,
   EXAM_GRACE_CLIENT_DURATION_MS,
   type ExamGraceClientConfig,
   getExamGraceOverviewUrl,
@@ -147,7 +150,9 @@ export function initializeExamGrace(
     modal.show();
     let saving = false;
     let failed = false;
-    let admission: { id: string; end: number } | undefined;
+    const saveId = crypto.randomUUID();
+    let admitted = false;
+    let admissionEnd: number | undefined;
     let checkingExpiry = false;
     let dismissed = false;
     const finishSavingPeriod = async () => {
@@ -198,7 +203,7 @@ export function initializeExamGrace(
     saveButton.disabled = !variantId;
     const tick = () => {
       if (checkingExpiry || dismissed) return;
-      const remaining = Math.max(0, (admission?.end ?? clientEnd) - performance.now());
+      const remaining = Math.max(0, (admissionEnd ?? clientEnd) - performance.now());
       countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
       if (remaining === 0 && !saving) {
         window.clearInterval(timer);
@@ -212,35 +217,42 @@ export function initializeExamGrace(
       redirect();
     });
     saveButton.addEventListener('click', async () => {
-      if (saving || performance.now() >= (admission?.end ?? clientEnd) || !variantId) return;
+      if (saving || performance.now() >= (admissionEnd ?? clientEnd) || !variantId) return;
       saving = true;
       saveButton.disabled = true;
       discardButton.disabled = true;
       saveButton.textContent = 'Saving answers…';
       errorMessage.hidden = true;
       try {
-        if (!admission) {
+        if (!admitted) {
           const result = await client.examGrace.beginSave.mutate({
             token: config.context.token,
             variantId,
+            saveId,
           });
-          admission = {
-            id: result.id,
-            end: serverClockOrigin + Date.parse(result.expiresAt),
-          };
+          admitted = true;
+          admissionEnd = serverClockOrigin + Date.parse(result.expiresAt);
         }
         if (options.save) {
-          await options.save(admission.id);
+          await options.save(saveId);
         } else {
           await client.examGrace.save.mutate({
             token: config.context.token,
-            saveId: admission.id,
+            saveId,
             formData,
           });
         }
         window.clearInterval(timer);
         redirect();
-      } catch {
+      } catch (error) {
+        if (!admitted) {
+          // A lost response can hide an accepted save. Retry the same ID until its lifetime runs out.
+          if (error instanceof TRPCClientError && error.data) {
+            admissionEnd = undefined;
+          } else {
+            admissionEnd ??= performance.now() + EXAM_GRACE_ADMISSION_DURATION_MS;
+          }
+        }
         saving = false;
         failed = true;
         saveButton.disabled = false;
@@ -267,7 +279,8 @@ export function initializeExamGrace(
                 (performance.now() - requestedAt),
             ),
         );
-        saveButton.disabled = saving || !variantId || (!admission && status.phase !== 'grace');
+        saveButton.disabled =
+          saving || !variantId || (admissionEnd === undefined && status.phase !== 'grace');
         tick();
       })
       .catch(() => {

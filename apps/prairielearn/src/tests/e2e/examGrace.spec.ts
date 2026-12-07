@@ -339,7 +339,7 @@ test('offers to save when only a sketch has changed', async ({
   expect(submission.grace_period).toBe(true);
 });
 
-test('keeps the frozen answer available after admission fails', async ({
+test('saves the frozen answer after the admission response is lost', async ({
   page,
   baseURL,
   courseInstance,
@@ -355,13 +355,22 @@ test('keeps the frozen answer available after admission fails', async ({
   await page.clock.fastForward(61_000);
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
   await expect(modal).toBeVisible();
-  await page.route('**/trpc/examGrace.beginSave', (route) => route.abort(), { times: 1 });
+  await page.route(
+    '**/trpc/examGrace.beginSave',
+    async (route) => {
+      expect((await route.fetch()).ok()).toBe(true);
+      await route.abort();
+    },
+    { times: 1 },
+  );
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
   await expect(modal.getByRole('alert')).toContainText('Your answers are still on this tab.');
   await expect(page).toHaveURL(exam.questionUrl);
   await answer.evaluate((input: HTMLInputElement) => {
     input.value = '99';
   });
+  await setDate(page, baseURL, afterDeadline(31_000), 'Public');
+  await page.clock.fastForward(30_000);
   await modal.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
   const submission = await queryRow(
