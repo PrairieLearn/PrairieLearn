@@ -591,11 +591,7 @@ it('under Always approve, shows each review in history before asking PrairieLear
   expect(approved.part).toHaveProperty('data', { reviewId });
   expect(approved.conversation.state.reviewAutoApproving).toBe(false);
   expect(approved.review).toMatchObject({ autoApproved: true, running: true, result: null });
-  expect(approved.conversation.schedule).toHaveBeenCalledWith(2, 'pollAppliedChanges', {
-    reviewId,
-    startedAt: expect.any(Number),
-    failures: 0,
-  });
+  expect(approved.conversation.schedule).toHaveBeenCalledWith(2, 'pollAppliedChanges', reviewId);
 
   // A refusal or 4xx rejection leaves the review waiting for the instructor, with the same reply.
   // A 5xx request may have started the save, so it may or may not have happened.
@@ -657,11 +653,7 @@ it('polls a save until PrairieLearn finishes it, then delivers the result', asyn
   });
   vi.mocked(conversation.schedule).mockClear();
   await conversation.pollAppliedChanges(reviewId);
-  expect(conversation.schedule).toHaveBeenCalledWith(2, 'pollAppliedChanges', {
-    reviewId,
-    startedAt: expect.any(Number),
-    failures: 0,
-  });
+  expect(conversation.schedule).toHaveBeenCalledWith(2, 'pollAppliedChanges', reviewId);
   expect(conversation.getReview(reviewId)).toMatchObject({ running: true, result: null });
 
   finished = true;
@@ -701,13 +693,11 @@ it('serializes overlapping decisions while waiting for PrairieLearn to start a s
   });
 });
 
-it('backs off polling errors and settles unknown on 404 or timeout', async () => {
-  freezeTime();
+it('retries polling failures up to a cap and settles unknown on 404', async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
   const applied = vi
     .fn<() => Promise<Response>>()
-    .mockResolvedValueOnce(new Response(null, { status: 500 }))
     .mockResolvedValueOnce(new Response(null, { status: 500 }))
     .mockResolvedValueOnce(new Response(null, { status: 404 }));
   stubFetch({ usage: async () => decision(), applied });
@@ -716,22 +706,14 @@ it('backs off polling errors and settles unknown on 404 or timeout', async () =>
   const reviewId = conversation.state.reviewId!;
   await finish();
   await conversation.decideReview(reviewId, { decision: 'approved' });
-  const startedAt = Date.now();
   vi.mocked(conversation.schedule).mockClear();
 
-  await conversation.pollAppliedChanges({ reviewId, startedAt, failures: 0 });
-  expect(conversation.schedule).toHaveBeenLastCalledWith(15, 'pollAppliedChanges', {
-    reviewId,
-    startedAt,
-    failures: 1,
-  });
-  await conversation.pollAppliedChanges({ reviewId, startedAt, failures: 1 });
+  await conversation.pollAppliedChanges(reviewId);
   expect(conversation.schedule).toHaveBeenLastCalledWith(30, 'pollAppliedChanges', {
     reviewId,
-    startedAt,
-    failures: 2,
+    failures: 1,
   });
-  await conversation.pollAppliedChanges({ reviewId, startedAt, failures: 2 });
+  await conversation.pollAppliedChanges({ reviewId, failures: 1 });
   expect(conversation.getReview(reviewId)).toMatchObject({
     running: false,
     result: { decision: 'approved', publication: { status: 'unknown' } },

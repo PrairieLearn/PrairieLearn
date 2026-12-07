@@ -32,11 +32,7 @@ import { selectOptionalCourseAgentConversationByAgentId } from '../../models/cou
 import { selectOptionalCourseAgentReview } from '../../models/course-agent-review.js';
 
 import { courseAgentEnabled } from './access.js';
-import {
-  decideCourseAgentReview,
-  getCourseAgentReview,
-  resumeCourseAgentConversation,
-} from './client.js';
+import { decideCourseAgentReview, getCourseAgentReview } from './client.js';
 import { ReviewConflictSchema, checkReviewConflicts } from './review-conflicts.js';
 import { type ReviewDiffFile, createReviewDiff } from './review-diff.js';
 
@@ -342,8 +338,4 @@ export function getReviewJobResult(
     publication: { status: mode === 'github' ? 'published' : 'saved_locally' },
     sync: data.syncSucceeded ? { status: 'succeeded' } : { status: 'failed', error: diagnostics },
   };
-}
-
-export async function resumeConversation(conversation: CourseAgentConversation) {
-  return resumeCourseAgentConversation(conversation.agent_conversation_id);
 }

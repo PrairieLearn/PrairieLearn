@@ -112,14 +112,11 @@ const MAX_FLUSH_RETRY_SECONDS = 60 * 60;
 const MAX_PROVIDER_REQUESTS = 4;
 // Starting a save writes the job before PrairieLearn answers; the save itself runs in the job.
 const APPLY_CHANGES_TIMEOUT_MS = 30_000;
-// How often this object asks PrairieLearn whether a save has finished, how backoff starts and
-// caps when PrairieLearn does not answer, and when unreachable polling gives up.
+// How often this object asks PrairieLearn whether a save has finished, how long it waits after
+// PrairieLearn did not answer, and how many consecutive failures settle the save as unknown.
 const APPLIED_CHANGES_POLL_SECONDS = 2;
-const APPLIED_CHANGES_RETRY_SECONDS = 15;
-const MAX_APPLIED_CHANGES_RETRY_SECONDS = 5 * 60;
-const APPLIED_CHANGES_REPORT_FAILURE_COUNT = 3;
-// Past PrairieLearn's 1-hour abandoned-job sweep; an unreachable save after this settles unknown.
-const MAX_APPLIED_CHANGES_POLL_MS = 2 * 60 * 60 * 1000;
+const APPLIED_CHANGES_RETRY_SECONDS = 30;
+const MAX_APPLIED_CHANGES_POLL_FAILURES = 10;
 
 const OPENAI_API = 'https://api.openai.com';
 
@@ -367,8 +364,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private sandboxShutdown: Promise<void> | null = null;
   /** In memory because a restart ends the request, and the review then waits for the instructor. */
   private autoApprovingReviewId: string | null = null;
-  /** In-flight approval requests, so overlapping decisions wait for PrairieLearn's answer. */
-  private readonly applyingReviews = new Map<string, Promise<void>>();
+  /** In-flight approval request, so overlapping decisions wait for PrairieLearn's answer. */
+  private applyingReview: Promise<void> | null = null;
   private readonly uploadQuota = new UploadQuota(async () => {
     // The delimiter leaves out thumbnails, which are one level down and don't count.
     const { objects } = await this.env.CHECKPOINTS.list({
@@ -1665,9 +1662,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     { decision, viaMessage }: ReviewDecision,
     { autoApproved }: { autoApproved: boolean },
   ): Promise<{ decision: ReviewDecision['decision'] } | { conflict: string } | null> {
-    while (this.applyingReviews.has(reviewId)) {
-      await this.applyingReviews.get(reviewId);
-    }
+    while (this.applyingReview) await this.applyingReview;
     const stored = this.storedCourseChanges(reviewId);
     if (!stored) return null;
     const prior = this.priorDecision(stored, { decision, viaMessage });
@@ -1693,11 +1688,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
             ...current,
             jobSequenceId: started.jobSequenceId,
           });
-          await this.schedule(APPLIED_CHANGES_POLL_SECONDS, 'pollAppliedChanges', {
-            reviewId,
-            startedAt: Date.now(),
-            failures: 0,
-          });
+          await this.schedule(APPLIED_CHANGES_POLL_SECONDS, 'pollAppliedChanges', reviewId);
           return { decision };
         case 'refused':
           this.ctx.storage.kv.put(reviewKey(reviewId), {
@@ -1711,18 +1702,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           return { decision };
       }
     })();
-    const inFlight = apply
-      .then(
-        () => undefined,
-        () => undefined,
-      )
-      .finally(() => {
-        if (this.applyingReviews.get(reviewId) === inFlight) {
-          this.applyingReviews.delete(reviewId);
-        }
-      });
-    this.applyingReviews.set(reviewId, inFlight);
-    return await apply;
+    this.applyingReview = apply.then(
+      () => undefined,
+      () => undefined,
+    );
+    try {
+      return await apply;
+    } finally {
+      this.applyingReview = null;
+    }
   }
 
   /** Asks PrairieLearn to start saving approved changes, which it fetches with `getReview`. */
@@ -1733,20 +1721,17 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     | { status: 'refused'; message: string }
     | { status: 'unknown' }
   > {
-    let response: Response;
     try {
-      response = await this.fetchPlWebserver('changes', { reviewId }, APPLY_CHANGES_TIMEOUT_MS);
-    } catch (error) {
-      // PrairieLearn may have started the job before the answer was lost.
-      this.reportError(error);
-      return { status: 'unknown' };
-    }
-    if (response.status >= 400 && response.status < 500) {
-      // A 4xx rejected the request before starting a save job, so the changes remain pending.
-      this.reportError(new Error(`PrairieLearn rejected apply changes with ${response.status}`));
-      return { status: 'refused', message: 'Could not start saving the changes. Try again.' };
-    }
-    try {
+      const response = await this.fetchPlWebserver(
+        'changes',
+        { reviewId },
+        APPLY_CHANGES_TIMEOUT_MS,
+      );
+      if (response.status >= 400 && response.status < 500) {
+        // A 4xx rejected the request before starting a save job, so the changes remain pending.
+        this.reportError(new Error(`PrairieLearn rejected apply changes with ${response.status}`));
+        return { status: 'refused', message: 'Could not start saving the changes. Try again.' };
+      }
       if (response.status !== 200) throw new Error(`PrairieLearn answered ${response.status}`);
       return ApplyChangesResponseSchema.parse(await response.json());
     } catch (error) {
@@ -1757,17 +1742,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /** Scheduled: records the result of a save once PrairieLearn's job finishes. */
-  async pollAppliedChanges(
-    input: string | { reviewId: string; startedAt: number; failures: number },
-  ) {
-    const { reviewId, startedAt, failures } =
-      typeof input === 'string' ? { reviewId: input, startedAt: Date.now(), failures: 0 } : input;
+  async pollAppliedChanges(input: string | { reviewId: string; failures: number }) {
+    const { reviewId, failures } =
+      typeof input === 'string' ? { reviewId: input, failures: 0 } : input;
     const stored = this.storedCourseChanges(reviewId);
     const review = this.record.review;
     if (!stored?.running || !stored.jobSequenceId) return;
     if (review?.id !== reviewId) return;
-    let applied: z.infer<typeof AppliedChangesSchema> | null = null;
-    let failure: Error | null = null;
     try {
       const response = await this.fetchPlWebserver(
         `changes/${encodeURIComponent(stored.jobSequenceId)}?type=${review.snapshot.type}`,
@@ -1780,46 +1761,30 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         return;
       }
       if (response.status !== 200) throw new Error(`PrairieLearn answered ${response.status}`);
-      applied = AppliedChangesSchema.parse(await response.json());
+      const applied = AppliedChangesSchema.parse(await response.json());
+      if (applied.status === 'finished') {
+        this.recordCourseChangesResult(reviewId, applied.result);
+        return;
+      }
+      await this.schedule(APPLIED_CHANGES_POLL_SECONDS, 'pollAppliedChanges', reviewId);
     } catch (error) {
-      failure = error instanceof Error ? error : new Error(String(error));
-    }
-    if (applied?.status === 'finished') {
-      this.recordCourseChangesResult(reviewId, applied.result);
-      return;
-    }
-    if (applied) {
-      await this.schedule(APPLIED_CHANGES_POLL_SECONDS, 'pollAppliedChanges', {
+      const nextFailures = failures + 1;
+      if (nextFailures >= MAX_APPLIED_CHANGES_POLL_FAILURES) {
+        this.reportError(error);
+        this.recordCourseChangesResult(reviewId, UNKNOWN_SAVE);
+        return;
+      }
+      logEvent('poll_applied_changes_failed', {
+        conversationId: this.name,
         reviewId,
-        startedAt,
-        failures: 0,
+        failures: nextFailures,
+        error: error instanceof Error ? error.message : String(error),
       });
-      return;
+      await this.schedule(APPLIED_CHANGES_RETRY_SECONDS, 'pollAppliedChanges', {
+        reviewId,
+        failures: nextFailures,
+      });
     }
-    const nextFailures = failures + 1;
-    logEvent('poll_applied_changes_failed', {
-      conversationId: this.name,
-      reviewId,
-      failures: nextFailures,
-      error: failure?.message ?? 'unknown',
-    });
-    if (Date.now() - startedAt >= MAX_APPLIED_CHANGES_POLL_MS) {
-      this.reportError(failure ?? new Error(`Timed out polling save job ${stored.jobSequenceId}`));
-      this.recordCourseChangesResult(reviewId, UNKNOWN_SAVE);
-      return;
-    }
-    if (nextFailures === APPLIED_CHANGES_REPORT_FAILURE_COUNT) {
-      this.reportError(failure);
-    }
-    const retrySeconds = Math.min(
-      APPLIED_CHANGES_RETRY_SECONDS * 2 ** (nextFailures - 1),
-      MAX_APPLIED_CHANGES_RETRY_SECONDS,
-    );
-    await this.schedule(retrySeconds, 'pollAppliedChanges', {
-      reviewId,
-      startedAt,
-      failures: nextFailures,
-    });
   }
 
   /**

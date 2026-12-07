@@ -6,14 +6,11 @@ import { run } from '@prairielearn/run';
 import { IdSchema } from '@prairielearn/zod';
 
 import { courseAgentEnabled } from '../../ee/lib/course-agent/access.js';
-import {
-  getReview,
-  postReviewDecision,
-  resumeConversation,
-} from '../../ee/lib/course-agent/apply-changes.js';
+import { getReview, postReviewDecision } from '../../ee/lib/course-agent/apply-changes.js';
 import {
   createCourseAgentConversation,
   createLocalCourseAgentConversation,
+  resumeCourseAgentConversation,
   setCourseAgentApprovalMode,
 } from '../../ee/lib/course-agent/client.js';
 import { buildPageCatalog } from '../../ee/lib/course-agent/pages.js';
@@ -119,7 +116,7 @@ export const courseAgentRouter = t.router({
         user_id: ctx.locals.authn_user.id,
       });
       if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
-      return resumeConversation(conversation);
+      return resumeCourseAgentConversation(conversation.agent_conversation_id);
     }),
 
   // Record only conversations whose Cloudflare startup succeeded.
