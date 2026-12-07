@@ -35,7 +35,7 @@ router.get('/', (req, res) => {
   res.send(CATALOG);
 });
 
-const RunActionBodySchema = z.strictObject({ input: z.unknown() });
+const RunActionBodySchema = z.object({ input: z.unknown() });
 
 // The service checks a request before it asks the instructor, so a bad one is refused at once.
 router.post(

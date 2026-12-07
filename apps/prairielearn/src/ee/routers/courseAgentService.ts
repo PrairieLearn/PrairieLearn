@@ -56,7 +56,7 @@ router.post(
 
 const AppliedChangesRequestSchemas = {
   params: z.strictObject({ agentId: z.uuid(), jobSequenceId: IdSchema }),
-  query: z.strictObject({ type: z.enum(['local', 'github']) }),
+  query: z.object({ type: z.enum(['local', 'github']) }),
 };
 
 router.get(
