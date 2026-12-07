@@ -21,6 +21,7 @@ import { lockVariant } from '../models/variant.js';
 import * as questionServers from '../question-servers/index.js';
 
 import { ensureChunksForCourseAsync } from './chunks.js';
+import { config } from './config.js';
 import {
   AssessmentQuestionSchema,
   type Course,
@@ -603,10 +604,8 @@ export async function gradeVariant({
       return;
     }
 
-    // Serialize producers without a database transaction so the S3 payload's
-    // location commits before publication and local grader callbacks stay detached.
-    await externalGrader.withRecoveredGradingJobDispatchLock(grading_job.id, async () => {
-      const canDispatch = await sqldb.runInTransactionAsync(async () => {
+    await externalGrader.beginRecoveredGradingJob(grading_job.id, () =>
+      sqldb.runInTransactionAsync(async () => {
         const current = await selectSubmissionForGrading(
           variant.id,
           submission.id,
@@ -618,13 +617,11 @@ export async function gradeVariant({
           idsEqual(currentJob.id, grading_job.id) &&
           currentJob.graded_at === null &&
           currentJob.grading_request_canceled_at === null &&
-          currentJob.grading_submitted_at === null &&
-          currentJob.grading_received_at === null
+          (!config.externalGradingUseAws ||
+            (currentJob.grading_submitted_at === null && currentJob.grading_received_at === null))
         );
-      });
-      if (!canDispatch) return;
-      await externalGrader.beginGradingJob(grading_job.id, { waitForSubmission: true });
-    });
+      }),
+    );
   } else {
     const assessment_instance_id = await gradeInternalSubmission({
       submission,

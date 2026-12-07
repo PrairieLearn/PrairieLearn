@@ -20,6 +20,14 @@ SET
 WHERE
   id = $question_id;
 
+-- BLOCK mark_local_grading_job_started
+UPDATE grading_jobs
+SET
+  grading_submitted_at = now(),
+  grading_received_at = now()
+WHERE
+  id = $grading_job_id;
+
 -- BLOCK select_external_grading_location
 SELECT
   s3_bucket,

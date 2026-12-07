@@ -1,4 +1,5 @@
 import EventEmitter from 'events';
+import { randomUUID } from 'node:crypto';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -42,8 +43,13 @@ export class ExternalGraderLocal implements Grader {
       job_id: grading_job.id,
     };
 
-    const dir = getDevJobDirectory(grading_job.id);
-    const hostDir = getDevHostJobDirectory(grading_job.id);
+    // A container can outlive PrairieLearn and keep writing to its mounted directory during a retry.
+    const attemptId =
+      submission.recovered_from_user_id === null
+        ? grading_job.id
+        : `${grading_job.id}-${randomUUID()}`;
+    const dir = getDevJobDirectory(attemptId);
+    const hostDir = getDevHostJobDirectory(attemptId);
     const timeout = Math.min(
       question.external_grading_timeout ?? config.externalGradingDefaultTimeout,
       config.externalGradingMaximumTimeout,

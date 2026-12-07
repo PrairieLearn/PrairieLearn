@@ -17,6 +17,7 @@ import {
   selectOptionalUnsavedSubmissionMetadataForAssessment,
 } from '../models/unsaved-submission.js';
 
+import { config } from './config.js';
 import {
   type Course,
   CourseSchema,
@@ -146,7 +147,11 @@ export async function promoteUnsavedSubmission({
 
 /** Resume recovered answers and grading jobs interrupted before execution or dispatch completed. */
 export async function retryPendingRecoveredSubmissions(): Promise<void> {
-  const submissionIds = await queryScalars(sql.select_pending_recovered_submission_ids, IdSchema);
+  const submissionIds = await queryScalars(
+    sql.select_pending_recovered_submission_ids,
+    { use_local_external_grader: !config.externalGradingUseAws },
+    IdSchema,
+  );
   for (const submissionId of submissionIds) {
     try {
       const pending = await queryOptionalRow(

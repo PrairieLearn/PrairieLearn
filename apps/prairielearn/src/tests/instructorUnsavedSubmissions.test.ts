@@ -141,6 +141,24 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
     }))!;
   }
 
+  async function saveRecoveredGradingJob(draft: Awaited<ReturnType<typeof seedDraft>>) {
+    const { submission_id } = await grading.saveSubmission(
+      {
+        variant_id: variantId,
+        user_id: student.id,
+        auth_user_id: editor.id,
+        submitted_answer: { c: correctAnswer },
+        credit: 25,
+        mode: 'Public',
+      },
+      draft.variant,
+      draft.question,
+      await selectCourseById(draft.variant.course_id),
+      { draftUserId: student.id },
+    );
+    return await insertGradingJob({ submission_id, authn_user_id: editor.id });
+  }
+
   function previewUrl(id: string, revision: string, instanceId = assessmentInstanceId) {
     return `${siteUrl}/pl/course_instance/${courseInstanceId}/instructor/assessment_instance/${instanceId}/unsaved_submission/${id}?${new URLSearchParams({ revision })}`;
   }
@@ -803,24 +821,56 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
     },
   );
 
+  test('resumes an interrupted local grading job once, even with overlapping retries', async () => {
+    const draft = await seedDraft();
+    await withExternalGrading(draft, async () => {
+      await withConfig({ externalGradingUseAws: false }, async () => {
+        externalGrader.init();
+        const job = await saveRecoveredGradingJob(draft);
+        // A process that stopped before saving its result left these timestamps behind.
+        await execute(sql.mark_local_grading_job_started, { grading_job_id: job.id });
+        const request = new EventEmitter();
+        const dispatch = vi
+          .spyOn(ExternalGraderLocal.prototype, 'handleGradingRequest')
+          .mockImplementation(() => {
+            throw new Error('Grading job already running');
+          })
+          .mockReturnValueOnce(request);
+        let retryReturned = false;
+        const retry = autoFinishExams().then(() => {
+          retryReturned = true;
+        });
+        try {
+          await expect.poll(() => dispatch.mock.calls.map(([job]) => job.id)).toEqual([job.id]);
+          request.emit('submit');
+          await expect.poll(() => retryReturned).toBe(true);
+          await autoFinishExams();
+          expect(dispatch).toHaveBeenCalledOnce();
+        } finally {
+          request.emit('results', {
+            gradingId: job.id,
+            grading: { score: 1, feedback: { succeeded: true } },
+          });
+          await retry;
+        }
+        await expect
+          .poll(() => selectSubmissionById({ submission_id: job.submission_id }))
+          .toMatchObject({ score: 1 });
+        expect(
+          await queryRow(
+            sql.select_recovery_grading_counts,
+            { submission_id: job.submission_id },
+            z.object({ grading_job_count: z.number(), number_attempts: z.number() }),
+          ),
+        ).toEqual({ grading_job_count: 1, number_attempts: 1 });
+      });
+    });
+  });
+
   test('waits for a local error result before rejecting after a late submit', async () => {
     const draft = await seedDraft();
     await withExternalGrading(draft, async () => {
-      const { submission_id } = await grading.saveSubmission(
-        {
-          variant_id: variantId,
-          user_id: student.id,
-          auth_user_id: editor.id,
-          submitted_answer: { c: correctAnswer },
-          credit: 25,
-          mode: 'Public',
-        },
-        draft.variant,
-        draft.question,
-        await selectCourseById(draft.variant.course_id),
-        { draftUserId: student.id },
-      );
-      const job = await insertGradingJob({ submission_id, authn_user_id: editor.id });
+      const job = await saveRecoveredGradingJob(draft);
       await withConfig({ externalGradingUseAws: false }, async () => {
         externalGrader.init();
         const request = new EventEmitter();
@@ -842,11 +892,9 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
         );
 
         let settled = false;
-        const dispatch = externalGrader
-          .beginGradingJob(job.id, { waitForSubmission: true })
-          .finally(() => {
-            settled = true;
-          });
+        const dispatch = externalGrader.beginGradingJob(job.id).finally(() => {
+          settled = true;
+        });
         const error = new Error('Local grading failed before submission');
         const failure = dispatch.catch((err: unknown) => err);
         try {

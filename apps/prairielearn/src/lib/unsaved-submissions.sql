@@ -41,8 +41,14 @@ WHERE
           gj.grading_method = 'Internal'
           OR (
             gj.grading_method = 'External'
-            AND gj.grading_submitted_at IS NULL
-            AND gj.grading_received_at IS NULL
+            AND (
+              -- Only a queued job can finish after the submitting process exits.
+              $use_local_external_grader
+              OR (
+                gj.grading_submitted_at IS NULL
+                AND gj.grading_received_at IS NULL
+              )
+            )
           )
         )
     )

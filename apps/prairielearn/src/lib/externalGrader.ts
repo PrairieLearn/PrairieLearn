@@ -7,6 +7,7 @@ import * as error from '@prairielearn/error';
 import { logger } from '@prairielearn/logger';
 import * as sqldb from '@prairielearn/postgres';
 import * as Sentry from '@prairielearn/sentry';
+import { withResolvers } from '@prairielearn/utils';
 import { IdSchema } from '@prairielearn/zod';
 
 import { updateCourseInstanceUsagesForGradingJob } from '../models/course-instance-usages.js';
@@ -54,12 +55,13 @@ export async function closeRecoveredGradingJobLocks() {
   await recoveredDispatchPool.closeAsync();
 }
 
-export async function withRecoveredGradingJobDispatchLock(
+export async function beginRecoveredGradingJob(
   grading_job_id: string,
-  dispatch: () => Promise<void>,
+  canDispatch: () => Promise<boolean>,
 ) {
+  const localSubmit = withResolvers<undefined>();
   // A separate pool avoids holding a connection that dispatch needs for its writes.
-  await recoveredDispatchPool.runInTransactionAsync(async () => {
+  const finished = recoveredDispatchPool.runInTransactionAsync(async () => {
     const acquired = await recoveredDispatchPool.queryScalar(
       sql.try_lock_recovered_grading_job,
       { grading_job_id },
@@ -74,11 +76,18 @@ export async function withRecoveredGradingJobDispatchLock(
     }, 60_000);
     keepAlive.unref();
     try {
-      await dispatch();
+      if (await canDispatch()) {
+        await beginGradingJob(grading_job_id, {
+          onLocalSubmit: () => localSubmit.resolve(undefined),
+        });
+      }
     } finally {
       clearInterval(keepAlive);
     }
   });
+
+  // Local grading can outlive the request. Keep the lock until its result is saved.
+  await Promise.race([finished, localSubmit.promise]);
 }
 
 export function init(): void {
@@ -94,7 +103,7 @@ export function init(): void {
 
 export async function beginGradingJob(
   grading_job_id: string,
-  { waitForSubmission = false }: { waitForSubmission?: boolean } = {},
+  { onLocalSubmit }: { onLocalSubmit?: () => void } = {},
 ): Promise<void> {
   // This function should only be called for questions with a grading method of "External".
   assert(grader, 'External grader not initialized');
@@ -107,6 +116,8 @@ export async function beginGradingJob(
 
   logger.verbose(`Submitting external grading job ${grading_job.id}.`);
 
+  const recovered = submission.recovered_from_user_id !== null;
+  const waitForLocalResult = recovered && !config.externalGradingUseAws;
   const gradeRequest = grader.handleGradingRequest(
     grading_job,
     submission,
@@ -119,18 +130,19 @@ export async function beginGradingJob(
     gradeRequest.on('submit', () => {
       updateJobSubmissionTime(grading_job.id).then(
         () => {
-          if (!errorReceived) resolve();
+          if (errorReceived) return;
+          if (waitForLocalResult) onLocalSubmit?.();
+          else resolve();
         },
         (err) => {
           logger.error('Error updating job submission time', err);
           Sentry.captureException(err);
-          if (waitForSubmission && !errorReceived) reject(err);
+          if (recovered && config.externalGradingUseAws && !errorReceived) reject(err);
         },
       );
     });
     gradeRequest.on('received', (receivedTime: string) => {
-      // This event is only fired when running locally; this production, this
-      // is handled by the SQS queue.
+      // Locally the grader reports progress in process. AWS delivers it through SQS.
       updateJobReceivedTime(grading_job.id, receivedTime).catch((err) => {
         logger.error('Error updating job received time', err);
         Sentry.captureException(err);
@@ -140,27 +152,33 @@ export async function beginGradingJob(
       // This event will only be fired when running locally; in production,
       // external grader results wil be delivered via SQS.
       processGradingResult(gradingResult).then(
-        () => logger.verbose(`Successfully processed grading job ${grading_job.id}`),
-        (err) => logger.error(`Error processing grading job ${grading_job.id}`, err),
+        () => {
+          logger.verbose(`Successfully processed grading job ${grading_job.id}`);
+          resolve();
+        },
+        (err) => {
+          logger.error(`Error processing grading job ${grading_job.id}`, err);
+          reject(err);
+        },
       );
     });
     gradeRequest.on('error', (err: Error, context?: GradingRequestErrorContext) => {
       errorReceived = true;
-      if (waitForSubmission && config.externalGradingUseAws && context?.retryable !== false) {
+      if (recovered && config.externalGradingUseAws && context?.retryable !== false) {
         // Retry transient preparation failures and sends that may have reached the queue.
         logger.error(`Error submitting external grading job ${grading_job.id}`, err);
         Sentry.captureException(err);
         reject(err);
       } else {
         const processed = handleGraderError(grading_job.id, err);
-        if (waitForSubmission) {
+        if (recovered) {
           // Keep the dispatch lock until the error result is written, even if submit fires later.
           processed.then(() => reject(err), reject);
         }
       }
     });
 
-    if (!waitForSubmission) resolve();
+    if (!recovered) resolve();
   });
 }
 
