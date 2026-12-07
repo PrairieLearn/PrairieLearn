@@ -301,7 +301,7 @@ export function RubricSettings({
       return;
     }
     // Exported files don't record groups yet, so importing one would flatten the rubric.
-    if (rubricItems.some((it) => it.rubric_item.is_group)) {
+    if (rubricItems.some((it) => it.rubric_item.is_group || it.rubric_item.parent_id != null)) {
       setSettingsError("Rubrics with groups can't be exported yet.");
       return;
     }
