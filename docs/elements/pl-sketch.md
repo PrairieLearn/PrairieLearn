@@ -225,7 +225,7 @@ to avoid the left and right hand side of the vertical asymptote being connected.
 
 ### Fixed instructor tags
 
-`pl-sketch-initial` and `pl-sketch-solution` accept an optional `tag` string for every drawing tool. It labels the drawing on the canvas. The `label` attribute on `pl-sketch-tool` continues to name the toolbar button.
+`pl-sketch-initial` and `pl-sketch-solution` accept an optional `tag` string for every drawing tool. It labels the drawing on the canvas.
 
 A nonempty tag on an initial drawing requires a read-only tool or a read-only canvas; otherwise an authoring error is raised. Solutions are displayed read-only and may be tagged even when their tool is editable in the question panel. PrairieLearn leaves editable response tools without tag configuration, so student drawings do not receive default tags.
 
