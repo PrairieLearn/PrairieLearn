@@ -1,6 +1,35 @@
+import os
+from types import CodeType
 from typing import Any
 
 import prairielearn as pl
+
+# Compiling a controller from source takes a few milliseconds, and workers
+# start fresh for each request. The zygote pre-populates this with the core
+# element controllers so that forked workers inherit them.
+_compiled_file_cache: dict[str, tuple[tuple[int, int], CodeType]] = {}
+
+
+def compile_file(path: str | os.PathLike[str]) -> CodeType:
+    """Compile a Python file, reusing the cached result while the file is unchanged.
+
+    Returns:
+        The compiled code object.
+    """
+    path = os.fspath(path)
+    stat = os.stat(path)
+    file_version = (stat.st_mtime_ns, stat.st_size)
+    cached = _compiled_file_cache.get(path)
+    if cached is not None and cached[0] == file_version:
+        return cached[1]
+
+    with open(path, encoding="utf-8") as f:
+        # Use `compile` to associate filename with code object, so the
+        # filename appears in the traceback if there is an error:
+        # https://stackoverflow.com/a/437857
+        code = compile(f.read(), path, "exec")
+    _compiled_file_cache[path] = (file_version, code)
+    return code
 
 
 def safe_parse_int(int_str: str) -> int | float:

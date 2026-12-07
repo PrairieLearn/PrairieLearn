@@ -15,7 +15,7 @@ from prairielearn.internal.traverse import (
     traverse_and_execute,
     traverse_and_replace,
 )
-from prairielearn.internal.zygote_utils import get_module_function
+from prairielearn.internal.zygote_utils import compile_file, get_module_function
 
 PYTHON_PATH = pathlib.Path(__file__).parent.parent.parent.resolve()
 CORE_ELEMENTS_PATH = (PYTHON_PATH.parent / "elements").resolve()
@@ -129,14 +129,7 @@ def process(
             mod = mod_cache.get(element_controller_path)
             if mod is None:
                 mod = {"__file__": str(element_controller_path)}
-
-                with open(element_controller_path, encoding="utf-8") as inf:
-                    # Use `compile` to associate filename with code object, so the
-                    # filename appears in the traceback if there is an error:
-                    # https://stackoverflow.com/a/437857
-                    code = compile(inf.read(), element_controller_path, "exec")
-
-                exec(code, mod)
+                exec(compile_file(element_controller_path), mod)
                 mod_cache[element_controller_path] = mod
 
             method = get_module_function(mod, phase)
