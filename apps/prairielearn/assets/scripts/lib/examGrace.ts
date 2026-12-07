@@ -84,13 +84,8 @@ export function initializeExamGrace(
       onResume(remainingMS);
       return;
     }
-    const grantMatchesDeadline =
-      context?.deadline === config.context.deadline && context.source === config.context.source;
     let clientEnd = deadline + EXAM_GRACE_CLIENT_DURATION_MS;
-    if (
-      (!dirty && !options.forceSave) ||
-      (grantMatchesDeadline && clientEnd <= performance.now())
-    ) {
+    if (!dirty && !options.forceSave) {
       redirect();
       return;
     }
