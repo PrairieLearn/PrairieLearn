@@ -13,7 +13,6 @@ import {
   type AppliedChanges,
   type ApplyChangesResponse,
   type RequestChangesResult,
-  RequestChangesResultSchema,
   type ReviewSnapshot,
 } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
@@ -22,14 +21,13 @@ import * as Sentry from '@prairielearn/sentry';
 
 import { constructCourseOrInstanceContext } from '../../../lib/authz-data.js';
 import { config } from '../../../lib/config.js';
-import type { Course, CourseAgentConversation, CourseAgentReview } from '../../../lib/db-types.js';
+import type { Course, CourseAgentConversation } from '../../../lib/db-types.js';
 import { FileDeleteEditor, FileUploadEditor, MultiEditor } from '../../../lib/editors.js';
 import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { type ServerJobExecutor, getOptionalJobSequence } from '../../../lib/server-jobs.js';
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
 import { selectUserById } from '../../../models/user.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
-import { selectOptionalCourseAgentReview } from '../../models/course-agent-review.js';
 
 import { courseAgentEnabled } from './access.js';
 import { decideCourseAgentReview, getCourseAgentReview } from './client.js';
@@ -85,19 +83,6 @@ export async function getReview(
   conversation: CourseAgentConversation,
   reviewId: string,
 ) {
-  // Decided before the agent service recorded decisions itself.
-  const decided = await selectOptionalCourseAgentReview({
-    course_agent_conversation_id: conversation.id,
-    agent_review_id: reviewId,
-  });
-  if (decided) {
-    return {
-      status: 'decided' as const,
-      kind: 'changes' as const,
-      autoApproved: decided.auto_approved,
-      result: decided.result === null ? null : RequestChangesResultSchema.parse(decided.result),
-    };
-  }
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) return { status: 'unavailable' as const };
   // Approved changes show as decided while they save, with no result yet.
@@ -128,28 +113,6 @@ export async function getReview(
   return { status: 'pending' as const, kind: 'changes' as const, diff };
 }
 
-/** Repeated decisions must agree with the first; the unique review row makes the first win. */
-function matchDecision(
-  review: CourseAgentReview,
-  decision: 'approved' | 'denied',
-  viaMessage = false,
-) {
-  // The browser sends the message only after this succeeds, and only a denial via message
-  // leaves the agent waiting for it; after any other decision the agent is busy continuing.
-  if (viaMessage && !RequestChangesResultSchema.nullable().parse(review.result)?.viaMessage) {
-    throw new HttpStatusError(
-      409,
-      review.decision === 'approved'
-        ? 'These changes were already approved, so your message was not sent. Send it again once the course agent continues.'
-        : 'These changes were already denied, so your message was not sent. Send it again once the course agent continues.',
-    );
-  }
-  if (review.decision !== decision) {
-    throw new HttpStatusError(409, 'This review already has a different decision.');
-  }
-  return { decision };
-}
-
 /**
  * Relays the instructor's decision to the agent service, which records it and, for approved
  * changes, asks PrairieLearn to save them. The caller must have checked that they own the
@@ -167,11 +130,6 @@ export async function postReviewDecision({
   /** The browser sends a chat message once this denial is recorded, which delivers it. */
   viaMessage?: boolean;
 }) {
-  const existing = await selectOptionalCourseAgentReview({
-    course_agent_conversation_id: conversation.id,
-    agent_review_id: reviewId,
-  });
-  if (existing) return matchDecision(existing, decision, viaMessage);
   return await decideCourseAgentReview(conversation.agent_conversation_id, reviewId, {
     decision,
     ...(viaMessage ? { viaMessage: true as const } : {}),
