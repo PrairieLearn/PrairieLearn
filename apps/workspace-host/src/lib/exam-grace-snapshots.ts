@@ -94,7 +94,7 @@ export function startExamGraceSnapshotScheduler({
   let polling: Promise<void> | undefined;
   const timers = new Map<
     string,
-    { timer: NodeJS.Timeout; snapshot: z.infer<typeof SnapshotSchema> }
+    { timer: NodeJS.Timeout; started: boolean; snapshot: z.infer<typeof SnapshotSchema> }
   >();
   const captures = new Map<string, Promise<void>>();
 
@@ -199,14 +199,17 @@ export function startExamGraceSnapshotScheduler({
         },
       });
     } catch (error) {
-      logger.error(`Error capturing workspace ${snapshot.workspace_id} at exam deadline`, error);
-      Sentry.captureException(error);
-      await sqldb.execute(sql.fail_snapshot, {
+      // The workspace may have been reassigned while Docker was freezing it.
+      const failed = await sqldb.execute(sql.fail_snapshot, {
         snapshot_id: snapshot.id,
+        workspace_id: snapshot.workspace_id,
+        instance_id: instanceId,
         capture_error: error instanceof Error ? error.message : String(error),
       });
-    } finally {
-      timers.delete(snapshot.id);
+      if (failed) {
+        logger.error(`Error capturing workspace ${snapshot.workspace_id} at exam deadline`, error);
+        Sentry.captureException(error);
+      }
     }
   }
 
@@ -217,6 +220,13 @@ export function startExamGraceSnapshotScheduler({
         { instance_id: instanceId },
         SnapshotSchema,
       );
+      const pendingIds = new Set(snapshots.map((snapshot) => snapshot.id));
+      for (const [id, entry] of timers) {
+        if (!entry.started && !pendingIds.has(id)) {
+          clearTimeout(entry.timer);
+          timers.delete(id);
+        }
+      }
       for (const snapshot of snapshots) {
         if (stopped) break;
         const scheduled = timers.get(snapshot.id);
@@ -226,8 +236,10 @@ export function startExamGraceSnapshotScheduler({
         }
         const entry = {
           snapshot,
+          started: false,
           timer: setTimeout(
             () => {
+              entry.started = true;
               // Different deadlines for one workspace must not resume each
               // other's containers while either archive is still being written.
               const previous = captures.get(snapshot.workspace_id) ?? Promise.resolve();

@@ -8,6 +8,7 @@ import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import * as sqldb from '@prairielearn/postgres';
+import { withResolvers } from '@prairielearn/utils';
 import { extractZipArchive } from '@prairielearn/utils/zip';
 import {
   getWorkspaceExamGraceSnapshotPath,
@@ -261,6 +262,42 @@ describe('exam workspace snapshot scheduler', () => {
         'Work before the deadline',
       );
     });
+  });
+
+  it('leaves the snapshot pending when the workspace moves to another host during capture', async () => {
+    await postgres.resetDatabase();
+    await sqldb.execute(sql.insert_workspaces, { count: 1, deadline: new Date() });
+    const inspecting = withResolvers<undefined>();
+    const removed = withResolvers<undefined>();
+    const stop = startExamGraceSnapshotScheduler({
+      instanceId: 'snapshot-test',
+      docker: {
+        async listContainers() {
+          inspecting.resolve(undefined);
+          await removed.promise;
+          return [];
+        },
+        getContainer() {
+          throw new Error('The old host no longer has this container');
+        },
+      },
+    });
+    try {
+      await inspecting.promise;
+      await sqldb.execute(sql.reassign_workspace);
+    } finally {
+      removed.resolve(undefined);
+      await stop();
+    }
+    expect(
+      await sqldb.queryRow(
+        sql.select_snapshots,
+        z.object({
+          captured_at: z.date().nullable(),
+          capture_error: z.string().nullable(),
+        }),
+      ),
+    ).toEqual({ captured_at: null, capture_error: null });
   });
 
   it.each(['relaunch', 'resume'] as const)(

@@ -104,3 +104,22 @@ SET
   launch_uuid = 'different-launch'
 WHERE
   id = 1;
+
+-- BLOCK reassign_workspace
+WITH
+  new_host AS (
+    INSERT INTO
+      workspace_hosts (id, instance_id)
+    VALUES
+      (2, 'new-host')
+    RETURNING
+      id
+  )
+UPDATE workspaces
+SET
+  workspace_host_id = new_host.id,
+  launch_uuid = 'new-launch'
+FROM
+  new_host
+WHERE
+  workspaces.id = 1;

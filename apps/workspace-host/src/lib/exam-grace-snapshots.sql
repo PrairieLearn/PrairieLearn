@@ -59,9 +59,26 @@ WHERE
   id = $snapshot_id;
 
 -- BLOCK fail_snapshot
-UPDATE workspace_exam_grace_snapshots
+WITH
+  owned_workspace AS (
+    SELECT
+      w.id
+    FROM
+      workspaces w
+      JOIN workspace_hosts wh ON wh.id = w.workspace_host_id
+    WHERE
+      w.id = $workspace_id
+      AND wh.instance_id = $instance_id
+    FOR NO KEY UPDATE OF
+      w
+  )
+UPDATE workspace_exam_grace_snapshots s
 SET
   capture_error = $capture_error
+FROM
+  owned_workspace w
 WHERE
-  id = $snapshot_id
-  AND captured_at IS NULL;
+  s.id = $snapshot_id
+  AND s.workspace_id = w.id
+  AND s.captured_at IS NULL
+  AND s.capture_error IS NULL;
