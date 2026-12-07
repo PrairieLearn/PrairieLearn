@@ -1080,6 +1080,24 @@ export function replaceJsonKey(
   );
 }
 
+/**
+ * Converts legacy `allowAccess` rules to the `accessControl` list that replaces them, or null
+ * with the errors when they can't be converted automatically. Pass the rules as written: schema
+ * defaults change how some rules convert.
+ */
+export function migrateAllowAccessList(
+  allowAccess: AssessmentAccessRuleJson[],
+  fallbackReleaseDate: string,
+): { accessControl: AccessControlJsonInput[] | null; errors: string[]; notes: string[] } {
+  if (allowAccess.length === 0) return { accessControl: [], errors: [], notes: [] };
+  const { accessControl, errors, notes } = migrateAllowAccess(allowAccess, fallbackReleaseDate);
+  return {
+    accessControl: errors.length === 0 && accessControl ? [accessControl] : null,
+    errors,
+    notes,
+  };
+}
+
 /** Migrates assessment JSON from legacy allowAccess to modern accessControl format. */
 export function migrateAssessmentJson(
   jsonContent: string,
@@ -1089,16 +1107,10 @@ export function migrateAssessmentJson(
   const allowAccess = data.allowAccess as AssessmentAccessRuleJson[] | undefined;
   if (!Array.isArray(allowAccess)) return null;
 
-  if (allowAccess.length === 0) {
-    const migrated = replaceJsonKey(data, 'allowAccess', 'accessControl', []);
-    return { json: JSON.stringify(migrated), errors: [], notes: [] };
-  }
+  const { accessControl, errors, notes } = migrateAllowAccessList(allowAccess, fallbackReleaseDate);
+  if (accessControl === null) return null;
 
-  const { accessControl, errors, notes } = migrateAllowAccess(allowAccess, fallbackReleaseDate);
-
-  if (errors.length > 0 || accessControl == null) return null;
-
-  const migrated = replaceJsonKey(data, 'allowAccess', 'accessControl', [accessControl]);
+  const migrated = replaceJsonKey(data, 'allowAccess', 'accessControl', accessControl);
   return { json: JSON.stringify(migrated), errors, notes };
 }
 

@@ -6,7 +6,10 @@ import {
   Files,
   SandboxFileError,
 } from '@cloudflare/sandbox';
-import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
+// `this.ctx.exports` is a Sentry proxy, and Container methods reject proxied Fetchers, so the
+// loopback bindings handed to the container come from the module's own `exports`.
+// https://github.com/getsentry/sentry-javascript/issues/27091
+import { DurableObject, WorkerEntrypoint, exports as workerExports } from 'cloudflare:workers';
 import { z } from 'zod';
 
 import {
@@ -55,6 +58,39 @@ while :; do
   sleep 0.1
 done`;
 
+// Git checks out a large course's files about twice as fast to ext4 in an image file as to the
+// container's btrfs disk, and then the checkout is limited by the CPU (see PARALLEL_CHECKOUT). The
+// image holds the whole workspace because a checkpoint leaves out the contents of mounts inside it.
+// It is sparse and leaves 2 GiB of the disk free, so a full workspace gets ENOSPC rather than I/O
+// errors. Without NOCOW and direct I/O, writes are cached twice, which was slower and hung some
+// sandboxes. Prints `ext4`, or `disk` if the workspace is on the disk directly.
+const MOUNT_WORKSPACE_FILESYSTEM = `
+set -e
+workspace=$1
+image=/var/tmp/workspace.img
+reserve=$((2 * 1024 * 1024 * 1024))
+mkdir "$workspace"
+size=$(($(df --output=avail -B1 /var/tmp | tail -n 1) - reserve))
+device=
+if [ "$size" -ge "$reserve" ] &&
+  install -m 600 /dev/null "$image" &&
+  chattr +C "$image" &&
+  truncate -s "$size" "$image" &&
+  mkfs.ext4 -q -F -m 0 -E lazy_itable_init=1,lazy_journal_init=1 "$image" &&
+  device=$(losetup --find --show --direct-io=on "$image") &&
+  mount -o noatime,nosuid,nodev "$device" "$workspace"; then
+  rmdir "$workspace/lost+found"
+  echo ext4
+else
+  [ -z "$device" ] || losetup -d "$device" || true
+  rm -f "$image"
+  echo disk
+fi
+chown 1000:1000 "$workspace"`;
+
+// One checkout worker per vCPU. TAM 212's checkout took 5.6 s with one vCPU and 3.3 s with four.
+const PARALLEL_CHECKOUT = ['-c', 'checkout.workers=0'];
+
 /** Changes the agent can fix itself, as opposed to sandbox faults that need reporting. */
 class UnsupportedReviewError extends Error {}
 
@@ -88,9 +124,60 @@ async function githubReviewBase(git: (...args: string[]) => Promise<string>, bra
 export type CourseSource =
   | { type: 'github'; repository: string; branch: string }
   | { type: 'local'; archiveKey: string; directory: string };
-// The named types ctx.container.start() accepts; it rejects `basic`.
+
+/** How a new sandbox got its course files, and how long each step took. */
+type CourseFilesSource =
+  | { source: 'local' }
+  // `snapshotMs` is null when no snapshot was saved from this clone.
+  | { source: 'clone'; cloneMs: number; snapshotMs: number | null }
+  | { source: 'snapshot'; restoreMs: number; fetchMs: number; checkoutMs: number };
+
+// Saving and restoring each took about 4 seconds for a 370 MB repository in local testing. A
+// transfer that stalls must not hold up the conversation, which can start without a snapshot.
+const SNAPSHOT_TRANSFER_TIMEOUT_MS = 2 * 60 * 1000;
+// A snapshot older than this is replaced by a fresh clone. Otherwise each conversation would fetch
+// everything the branch gained since the first save, and the snapshot would keep files the course
+// has since deleted indefinitely. The `repository-snapshots/` lifecycle rule must be longer.
+const SNAPSHOT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+
+/** A course's snapshot record, as a new sandbox found it before restoring or cloning. */
+interface RepositorySnapshotLookup {
+  key: string;
+  /** Null when no snapshot has been saved. */
+  saved: { etag: string; uploaded: Date; backup: DirectoryBackupRecord } | null;
+}
+
+/**
+ * Where the record of a snapshot is stored. The archive library names each archive itself, so a
+ * new sandbox finds its archive through this record.
+ *
+ * A snapshot belongs to one course. Repository names can change hands: if another course's
+ * repository later took this name, a record found by name alone would hand that course this
+ * one's files. The repository name is used exactly as configured, because a snapshot's remote URL
+ * carries the spelling it was cloned with and the GitHub proxy accepts only the spelling of the
+ * conversation it serves.
+ */
+function repositorySnapshotKey(
+  courseId: string,
+  { repository, branch }: { repository: string; branch: string },
+) {
+  return `repository-snapshots/${courseId}/${repository}@${branch}.json`;
+}
+
+// The named types ctx.container.start() accepts (it rejects `basic`), or a custom size as JSON.
 // https://developers.cloudflare.com/containers/configuration/scheduling-policy/#choose-an-instance-size-at-runtime
-const InstanceTypeSchema = z.enum(['lite', 'standard-1', 'standard-2', 'standard-3', 'standard-4']);
+const InstanceSchema = z.union([
+  z.enum(['lite', 'standard-1', 'standard-2', 'standard-3', 'standard-4']),
+  z.strictObject({
+    vcpu: z.number().positive(),
+    memoryMib: z.number().int().positive(),
+    diskMb: z.number().int().positive(),
+  }),
+]);
+
+function parseInstance(value: string) {
+  return InstanceSchema.parse(value.startsWith('{') ? JSON.parse(value) : value);
+}
 
 // Cloudflare's maximum time a container can stay disconnected from its Durable Object.
 // AGENT_TURN_SECONDS + USER_IDLE_SECONDS must fit within it.
@@ -233,9 +320,18 @@ export class CourseSandbox extends DurableObject<Env> {
   }
 
   private get backups() {
-    return new DirectoryBackup(this.container, this.ctx.exports.DirectoryBackupGateway, {
+    return new DirectoryBackup(this.container, workerExports.DirectoryBackupGateway, {
       binding: 'CHECKPOINTS',
       prefix: 'checkpoints/',
+    });
+  }
+
+  // Kept apart from checkpoints, which belong to one conversation and are deleted with it.
+  // A branch's snapshot is shared by every conversation on that branch.
+  private get repositorySnapshots() {
+    return new DirectoryBackup(this.container, workerExports.DirectoryBackupGateway, {
+      binding: 'CHECKPOINTS',
+      prefix: 'repository-snapshots/',
     });
   }
 
@@ -259,7 +355,7 @@ export class CourseSandbox extends DurableObject<Env> {
     checkpoint: DirectoryBackupRecord | null,
   ) {
     if (this.container.running) throw new Error('Refusing to reinitialize a running sandbox');
-    const instance = InstanceTypeSchema.parse(this.env.SANDBOX_INSTANCE_TYPE);
+    const instance = parseInstance(this.env.SANDBOX_INSTANCE_TYPE);
     // The default `lite` (256 MiB) is too small for Codex and course tooling, and running out of
     // memory restarts the instance, losing unsaved edits.
     this.container.start({
@@ -271,7 +367,7 @@ export class CourseSandbox extends DurableObject<Env> {
     if (config.type !== 'local') {
       await this.container.interceptOutboundHttp(
         'repository.internal:80',
-        this.ctx.exports.CourseAgentGitHubOutbound({ props: { repository: config.repository } }),
+        workerExports.CourseAgentGitHubOutbound({ props: { repository: config.repository } }),
       );
     }
     if (checkpoint) {
@@ -295,6 +391,13 @@ export class CourseSandbox extends DurableObject<Env> {
       // addCourseFiles() locks a fresh workspace once its files are in place.
       await this.lockSession();
     } else {
+      const mounted = await this.exec(['sh', '-c', MOUNT_WORKSPACE_FILESYSTEM, 'sh', SESSION]);
+      // The sandbox still works on the disk, only with a slower start.
+      if (new TextDecoder().decode(mounted.stdout).trim() !== 'ext4') {
+        reportError(
+          new Error(`Workspace image unavailable: ${new TextDecoder().decode(mounted.stderr)}`),
+        );
+      }
       // Run as the agent so the workspace directories that -D creates belong to it.
       await this.exec(
         ['install', '-D', '-m', '0644', CODEX_CONFIG, `${SESSION}/home/.codex/config.toml`],
@@ -320,14 +423,19 @@ export class CourseSandbox extends DurableObject<Env> {
   async authorizeModel(config: { model: string; conversationId: string; executionId: string }) {
     await this.container.interceptOutboundHttp(
       'model.internal:80',
-      this.ctx.exports.CourseAgentModelOutbound({
+      workerExports.CourseAgentModelOutbound({
         props: { ...config, sandboxId: this.ctx.id.name },
       }),
     );
   }
 
-  /** Unpack the local snapshot or clone the repository into a freshly prepared workspace. */
-  async addCourseFiles(config: CourseSource) {
+  /**
+   * Unpack the local snapshot, or restore or clone the repository, into a freshly prepared
+   * workspace. Without a course ID, which an older PrairieLearn does not send, the repository is
+   * cloned and no snapshot is read or saved.
+   */
+  async addCourseFiles(config: CourseSource, courseId?: string): Promise<CourseFilesSource> {
+    let loaded: CourseFilesSource;
     if (config.type === 'local') {
       const archive = await this.env.CHECKPOINTS.get(config.archiveKey);
       if (!archive) throw new Error('The local course snapshot is missing');
@@ -372,28 +480,168 @@ export class CourseSandbox extends DurableObject<Env> {
         ['ln', '-s', `repository/${config.directory}`, `${SESSION}/course`],
         AGENT_USER,
       );
+      loaded = { source: 'local' };
     } else {
-      // Reviews only need the branch tip, and later fetches still work from a shallow clone.
-      // Full history made large course repositories take most of startup to clone.
-      // The agent's instructions say the clone is shallow and how to deepen it when a request
-      // needs history; keep them in step with this.
+      const lookup = courseId
+        ? await this.findRepositorySnapshot(repositorySnapshotKey(courseId, config))
+        : null;
+      const saved = lookup?.saved;
+      const restored =
+        saved && Date.now() - saved.uploaded.getTime() < SNAPSHOT_MAX_AGE_MS
+          ? await this.restoreRepository(config, saved.backup)
+          : null;
+      loaded = restored ?? (await this.cloneRepository(config, lookup));
+    }
+    await this.lockSession();
+    return loaded;
+  }
+
+  private async cloneRepository(
+    source: { repository: string; branch: string },
+    snapshotLookup: RepositorySnapshotLookup | null,
+  ): Promise<CourseFilesSource> {
+    const started = Date.now();
+    // Reviews only need the branch tip, and later fetches still work from a shallow clone.
+    // Full history made large course repositories take most of startup to clone.
+    // The agent's instructions say the clone is shallow and how to deepen it when a request
+    // needs history; keep them in step with this.
+    await this.exec(
+      [
+        'git',
+        ...PARALLEL_CHECKOUT,
+        'clone',
+        '--depth',
+        '1',
+        '--single-branch',
+        '--branch',
+        source.branch,
+        '--',
+        `http://repository.internal/${source.repository}.git`,
+        `${SESSION}/course`,
+      ],
+      AGENT_USER,
+    );
+    const cloneMs = Date.now() - started;
+    const snapshotMs = snapshotLookup ? await this.saveRepositorySnapshot(snapshotLookup) : null;
+    return { source: 'clone', cloneMs, snapshotMs };
+  }
+
+  /**
+   * Archive the Git directory of the clone just made, for the course's later sandboxes on this
+   * branch to restore. This must run before the agent does: only then does the directory hold nothing but
+   * what GitHub served. The working tree is left out because it is several times larger and a
+   * sandbox checks it out locally in seconds. Returns how long saving took, or null if it failed.
+   */
+  private async saveRepositorySnapshot({ key, saved }: RepositorySnapshotLookup) {
+    const started = Date.now();
+    try {
+      const snapshot = await this.repositorySnapshots.backup({
+        dir: `${SESSION}/course/.git`,
+        name: key,
+        signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
+      });
+      // The record is written only if it is still the one this sandbox found before cloning.
+      // When several sandboxes clone to replace the same record, the first one's snapshot stays:
+      // replacing it too would fail the restores already reading it.
+      const published = await this.env.CHECKPOINTS.put(key, JSON.stringify(snapshot), {
+        onlyIf: saved ? { etagMatches: saved.etag } : new Headers({ 'If-None-Match': '*' }),
+      });
+      if (!published) {
+        await this.repositorySnapshots.delete(snapshot);
+      } else if (saved) {
+        // A sandbox restoring the replaced archive fails that restore, clones, and then finds
+        // this record already replaced, so it keeps this snapshot.
+        await this.repositorySnapshots.delete(saved.backup);
+      }
+      return Date.now() - started;
+    } catch (error) {
+      // The clone is already in place, so the conversation can start without a snapshot.
+      reportError(error);
+      return null;
+    }
+  }
+
+  /**
+   * Read the snapshot record that the key names. Returns null if it cannot be read, so the
+   * sandbox clones without replacing a record it could not see.
+   */
+  private async findRepositorySnapshot(key: string): Promise<RepositorySnapshotLookup | null> {
+    try {
+      const record = await this.env.CHECKPOINTS.get(key);
+      return {
+        key,
+        saved: record && {
+          etag: record.etag,
+          uploaded: record.uploaded,
+          backup: await record.json<DirectoryBackupRecord>(),
+        },
+      };
+    } catch (error) {
+      reportError(error);
+      return null;
+    }
+  }
+
+  /**
+   * Restore a snapshot, then fetch and check out the branch tip, which downloads only what changed
+   * since the snapshot was saved. The result matches a fresh clone except that objects the branch
+   * no longer uses stay in the object store, and the reflog still names the snapshot's commit.
+   * Returns null when the caller should clone instead.
+   */
+  private async restoreRepository(
+    source: { repository: string; branch: string },
+    snapshot: DirectoryBackupRecord,
+  ): Promise<CourseFilesSource | null> {
+    const course = `${SESSION}/course`;
+    const { branch } = source;
+    try {
+      const started = Date.now();
+      await this.exec(['mkdir', course], AGENT_USER);
+      await this.repositorySnapshots.restore(snapshot, {
+        dir: `${course}/.git`,
+        signal: AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MS),
+      });
+      const restored = Date.now();
+      // An explicit refspec keeps a branch name that starts with `-` from being read as an option.
       await this.exec(
         [
           'git',
-          'clone',
+          '-C',
+          course,
+          'fetch',
           '--depth',
           '1',
-          '--single-branch',
-          '--branch',
-          config.branch,
-          '--',
-          `http://repository.internal/${config.repository}.git`,
-          `${SESSION}/course`,
+          'origin',
+          `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
         ],
         AGENT_USER,
       );
+      const fetched = Date.now();
+      await this.exec(
+        [
+          'git',
+          ...PARALLEL_CHECKOUT,
+          '-C',
+          course,
+          'reset',
+          '--hard',
+          `refs/remotes/origin/${branch}`,
+        ],
+        AGENT_USER,
+      );
+      return {
+        source: 'snapshot',
+        restoreMs: restored - started,
+        fetchMs: fetched - restored,
+        checkoutMs: Date.now() - fetched,
+      };
+    } catch (error) {
+      // A snapshot only saves time, so one that cannot be restored or fetched must not fail
+      // startup. Cloning still works without it, and a slow clone replaces it.
+      reportError(error);
+      await this.exec(['rm', '-rf', course]);
+      return null;
     }
-    await this.lockSession();
   }
 
   /**
