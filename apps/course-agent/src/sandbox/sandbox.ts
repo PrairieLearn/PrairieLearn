@@ -247,6 +247,7 @@ export class CourseAgentModelOutbound extends WorkerEntrypoint<
       model?: string;
       input?: { role?: string }[];
       tools?: unknown;
+      stream?: unknown;
       background?: unknown;
       service_tier?: unknown;
     };
