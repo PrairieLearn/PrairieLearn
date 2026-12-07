@@ -355,6 +355,7 @@ async function createPrintFormInternal({
       : inheritedSettings;
     const formSettings = {
       ...mappedSettings,
+      showQuestionTitles: mappedSettings.showQuestionTitles ?? defaultSettings.showQuestionTitles,
       paperSize: activeForms[0]?.settings.paperSize ?? mappedSettings.paperSize,
     };
     assertSettingsMatchQuestions(

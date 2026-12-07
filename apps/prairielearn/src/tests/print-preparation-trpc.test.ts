@@ -650,6 +650,31 @@ describe('print preparation', { timeout: 60_000 }, () => {
     }
   });
 
+  test.each([
+    { saved: undefined, expected: true },
+    { saved: false, expected: false },
+  ])(
+    'adding a form saves the effective title setting when the source has $saved',
+    async ({ saved, expected }) => {
+      const assessment = await selectAssessmentByTid({
+        course_instance_id: '1',
+        tid: 'hw15-lockpoints',
+      });
+      const api = client(assessment.id);
+      const source = await api.printForms.create.mutate();
+      const updated = await api.printForms.updateSettings.mutate({
+        printFormId: source.printFormId,
+        settings: { ...source.settings, showQuestionTitles: saved },
+        expectedSettings: source.settings,
+      });
+      const copy = await api.printForms.create.mutate({
+        sourcePrintFormId: source.printFormId,
+        settings: updated.settings,
+      });
+      expect(copy.settings.showQuestionTitles).toBe(expected);
+    },
+  );
+
   test('adding a form inherits question settings by question when the new form has different numbers', async () => {
     const assessment = await printAssessment();
     const api = client(assessment.id);
