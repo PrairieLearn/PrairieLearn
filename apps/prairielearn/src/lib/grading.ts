@@ -195,7 +195,7 @@ async function insertSubmission({
       if (clearUnsavedSubmissions) {
         await deleteUnsavedSubmissions({
           instance_question_id: variant.instance_question_id,
-          user_id: instructorRecovery?.draftUserId ?? (variant.team_id !== null ? null : user_id),
+          user_id: instructorRecovery?.draftUserId ?? user_id,
         });
       }
       const instanceQuestion = await sqldb.queryRow(
