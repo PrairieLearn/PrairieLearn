@@ -6,8 +6,9 @@ import { HttpStatusError } from '@prairielearn/error';
 import { callRow } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
+import { checkPlanGrantsForQuestion } from '../../ee/lib/billing/plan-grants.js';
 import { resolveModernAssessmentAccess } from '../../lib/assessment-access-control/authz.js';
-import { SprocAuthzAssessmentSchema } from '../../lib/db-types.js';
+import { type Question, SprocAuthzAssessmentSchema } from '../../lib/db-types.js';
 import { createExamGraceContext } from '../../lib/exam-grace-context.js';
 import {
   beginExamGraceSave,
@@ -16,6 +17,7 @@ import {
   saveExamGraceSubmission,
 } from '../../lib/exam-grace.js';
 import { features } from '../../lib/features/index.js';
+import { isEnterprise } from '../../lib/license.js';
 import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import { getCurrentRequestDate, getRequestReceivedDate } from '../../middlewares/date.js';
 import { hasCorrectAssessmentPassword } from '../../middlewares/studentAssessmentAccess.js';
@@ -105,16 +107,25 @@ const graceSaveProcedure = graceProcedure.use(async ({ ctx, next }) => {
     throw new TRPCError({ code: 'FORBIDDEN', message: 'This exam save is no longer available' });
   }
   requireAssessmentPassword(ctx.req, access.password);
-  return next();
+  return next({
+    ctx: {
+      grace: {
+        ...ctx.grace,
+        hasQuestionPlanGrants: async (question: Question) =>
+          !isEnterprise() || (await checkPlanGrantsForQuestion(ctx.locals, question)),
+      },
+    },
+  });
 });
 
 const beginSave = graceSaveProcedure
-  .input(z.object({ variantId: IdSchema }))
+  .input(z.object({ variantId: IdSchema, saveId: z.uuid().optional() }))
   .mutation(async ({ input, ctx }) =>
     action(() =>
       beginExamGraceSave({
         context: ctx.grace,
         variantId: input.variantId,
+        saveId: input.saveId,
         receivedAt: getRequestReceivedDate(ctx.locals),
         now: () => getCurrentRequestDate(ctx.locals),
       }),
