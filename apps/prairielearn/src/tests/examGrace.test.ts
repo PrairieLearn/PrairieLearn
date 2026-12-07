@@ -50,10 +50,17 @@ function cookie(date: Date, mode: 'Public' | 'Exam', password?: string) {
   return `pl_test_date=${date.toISOString()}; pl_test_mode=${mode}${passwordCookie}`;
 }
 
-async function createFixture(user: User, prairieTest = false) {
+async function createFixture(
+  user: User,
+  { prairieTest = false, workspace = false }: { prairieTest?: boolean; workspace?: boolean } = {},
+) {
   const assessment = await selectAssessmentByTid({
     course_instance_id: courseInstanceId,
-    tid: prairieTest ? 'exam1-automaticTestSuite' : 'exam21-afterCompleteTimeLimit',
+    tid: prairieTest
+      ? 'exam1-automaticTestSuite'
+      : workspace
+        ? 'exam23-printing'
+        : 'exam21-afterCompleteTimeLimit',
   });
   const mode: 'Exam' | 'Public' = prairieTest ? 'Exam' : 'Public';
   const assessmentInstanceId = await makeAssessmentInstance({
@@ -67,7 +74,7 @@ async function createFixture(user: User, prairieTest = false) {
   });
   const instanceQuestionId = await queryScalar(
     sql.select_instance_question,
-    { assessment_instance_id: assessmentInstanceId },
+    { assessment_instance_id: assessmentInstanceId, qid: workspace ? 'workspace' : 'addNumbers' },
     IdSchema,
   );
   const questionUrl = `${siteUrl}/pl/course_instance/${courseInstanceId}/instance_question/${instanceQuestionId}/`;
@@ -117,10 +124,13 @@ function client(
   }).examGrace;
 }
 
-async function withExam(callback: (fixture: Fixture) => Promise<void>) {
+async function withExam(
+  callback: (fixture: Fixture) => Promise<void>,
+  options: { workspace?: boolean } = {},
+) {
   const [user] = await generateAndEnrollUsers({ count: 1, course_instance_id: courseInstanceId });
   await withConfig({ features: { 'exam-grace-period': true } }, () =>
-    withUser(user, async () => callback(await createFixture(user))),
+    withUser(user, async () => callback(await createFixture(user, options))),
   );
 }
 
@@ -244,6 +254,34 @@ describe('Exam grace server', { concurrent: false }, () => {
         }),
       );
     });
+  });
+
+  test('enforces workspace plan grants at admission and on an already admitted save', async () => {
+    await withExam(
+      async (fixture) => {
+        const { token } = await client(fixture, start).context.query();
+        const grace = client(fixture, at(1_000));
+        const input = { token, variantId: fixture.variantId };
+        const { id: saveId } = await grace.beginSave.mutate(input);
+        await withConfig(
+          {
+            isEnterprise: true,
+            features: { 'exam-grace-period': true, 'enforce-plan-grants-for-questions': true },
+          },
+          async () => {
+            const forbidden = {
+              data: { code: 'FORBIDDEN' },
+              message: 'Access denied (plan grants missing)',
+            };
+            await expect(grace.beginSave.mutate(input)).rejects.toMatchObject(forbidden);
+            await expect(
+              grace.save.mutate({ token, saveId, formData: { __variant_id: fixture.variantId } }),
+            ).rejects.toMatchObject(forbidden);
+          },
+        );
+      },
+      { workspace: true },
+    );
   });
 
   test('rechecks the current assessment password when admitting and completing grace saves', async () => {
@@ -572,7 +610,7 @@ describe('Exam grace server', { concurrent: false }, () => {
               examUuid: exam1AutomaticTestSuite.examUuid,
             },
             async () => {
-              const fixture = await createFixture(user, true);
+              const fixture = await createFixture(user, { prairieTest: true });
               const { token } = await client(fixture, start).context.query();
               const grace = client(fixture, at(1_000), 'Public');
               const begin = () => grace.beginSave.mutate({ token, variantId: fixture.variantId });
@@ -635,7 +673,7 @@ describe('Exam grace server', { concurrent: false }, () => {
                 examUuid: exam1AutomaticTestSuite.examUuid,
               },
               async () => {
-                const fixture = await createFixture(user, true);
+                const fixture = await createFixture(user, { prairieTest: true });
                 const { token, source } = await client(fixture, start).context.query();
                 expect(source).toBe('prairietest');
                 const ordinary = await fetch(fixture.questionUrl, {

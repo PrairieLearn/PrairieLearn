@@ -30,6 +30,7 @@ import {
   AssessmentInstanceSchema,
   EnumQuestionAccessModeSchema,
   InstanceQuestionSchema,
+  type Question,
   QuestionSchema,
   VariantSchema,
 } from './db-types.js';
@@ -74,7 +75,11 @@ async function lockAssessmentInstanceForGraceSave(context: VerifiedExamGraceCont
   return instance;
 }
 
-async function selectGraceVariant(context: VerifiedExamGraceContext, variantId: string) {
+type ExamGraceSaveContext = VerifiedExamGraceContext & {
+  hasQuestionPlanGrants: (question: Question) => Promise<boolean>;
+};
+
+async function selectGraceVariant(context: ExamGraceSaveContext, variantId: string) {
   const row = await queryOptionalRow(
     sql.select_variant,
     { variant_id: variantId, assessment_instance_id: context.assessmentInstance.id },
@@ -90,6 +95,9 @@ async function selectGraceVariant(context: VerifiedExamGraceContext, variantId: 
     )
   ) {
     throw new HttpStatusError(403, 'This question is not accepting submissions');
+  }
+  if (!(await context.hasQuestionPlanGrants(row.question))) {
+    throw new HttpStatusError(403, 'Access denied (plan grants missing)');
   }
   if (context.assessment.team_work) {
     const config = await getGroupConfig(context.assessment.id);
@@ -114,7 +122,7 @@ export async function beginExamGraceSave({
   receivedAt,
   now,
 }: {
-  context: VerifiedExamGraceContext;
+  context: ExamGraceSaveContext;
   variantId: string;
   receivedAt: Date;
   now: () => Date;
@@ -156,7 +164,7 @@ export async function saveExamGraceSubmission({
   clientFingerprintId,
   course,
 }: {
-  context: VerifiedExamGraceContext;
+  context: ExamGraceSaveContext;
   saveId: string;
   formData: Record<string, string | string[]>;
   now: () => Date;

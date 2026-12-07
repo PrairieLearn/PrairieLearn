@@ -163,6 +163,7 @@ describe('Auto-finish exams', () => {
             source: 'assessment',
             reservationId: null,
             canSave: true,
+            hasQuestionPlanGrants: async () => true,
             credit: 100,
             mode: 'Public',
             userId: user.id,

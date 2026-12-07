@@ -7,7 +7,7 @@ FROM
   JOIN questions q ON q.id = aq.question_id
 WHERE
   iq.assessment_instance_id = $assessment_instance_id
-  AND q.qid = 'addNumbers';
+  AND q.qid = $qid;
 
 -- BLOCK select_latest_submission
 SELECT
