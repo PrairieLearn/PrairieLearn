@@ -191,7 +191,10 @@ function decision(value: UsageDecision = { status: 'allowed' }) {
 }
 
 function modelResponse(inputTokens = 10_000, outputTokens = 2_000) {
-  return Response.json({ usage: { input_tokens: inputTokens, output_tokens: outputTokens } });
+  return new Response(
+    `data: ${JSON.stringify({ type: 'response.completed', response: { usage: { input_tokens: inputTokens, output_tokens: outputTokens } } })}\n\n`,
+    { headers: { 'Content-Type': 'text/event-stream' } },
+  );
 }
 
 /** Route PrairieLearn usage reports, auto-approval requests, and provider requests, to handlers. */
@@ -524,6 +527,9 @@ it('restarts the idle time on Resume, so the sandbox stays for the refused messa
   const { deadline } = saved.get('conversation') as {
     deadline: Parameters<Conversation['onDeadline']>[0];
   };
+  // Advance time before Resume so the replacement idle deadline stays in the future when the
+  // earlier callback fires.
+  vi.setSystemTime('2026-10-27T03:11:30Z');
   const resumed = conversation.resume();
   vi.setSystemTime(Date.parse(deadline.at) + 1000);
   await conversation.onDeadline(deadline);

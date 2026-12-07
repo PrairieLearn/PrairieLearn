@@ -861,17 +861,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (!response.body) throw new Error('Provider returned no response body');
     // The caller gets the provider's bytes unchanged; a copy is read for the final usage.
     const [forwarded, metered] = response.body.tee();
-    const streamed = response.headers.get('Content-Type')?.includes('text/event-stream');
     void this.keepAliveWhile(async () => {
       try {
-        if (!streamed) {
-          const event = ModelEventSchema.parse({
-            type: 'response.completed',
-            response: await new Response(metered).json(),
-          });
-          finish(requestUsage(event));
-          return;
-        }
         const reader = parseJsonEventStream({
           stream: metered,
           schema: ModelEventSchema,
