@@ -393,6 +393,34 @@ def test_answer_without_solutions_does_not_render_reference_canvas(
     assert "sketchresponse-data" not in rendered
 
 
+@pytest.mark.parametrize("tool_type", ["spline", "free-draw", "polyline"])
+@pytest.mark.parametrize("read_only", [False, True])
+def test_overlapping_curves_only_reject_editable_tools(
+    tool_type: str,
+    read_only: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(Path(__file__).parent)
+    html = POINT_SKETCH_HTML.replace(
+        "</pl-sketch>",
+        f"""
+        <pl-sketch-tool id="curves" type="{tool_type}" read-only="{str(read_only).lower()}"></pl-sketch-tool>
+        <pl-sketch-initial tool-id="curves" coordinates="(-1,-1),(1,1)"></pl-sketch-initial>
+        <pl-sketch-initial tool-id="curves" coordinates="(-1,1),(1,-1)"></pl-sketch-initial>
+        </pl-sketch>
+        """,
+    )
+
+    data, submission, _ = _run_submission_lifecycle(html, "correct")
+
+    assert len(submission["gradeable"]["curves"]) == 2
+    if read_only:
+        assert "graph" not in data["format_errors"]
+        assert data["partial_scores"]["graph"]["score"] == 1
+    else:
+        assert 'Multiple "Function f(x)" lines' in data["format_errors"]["graph"]
+
+
 @pytest.mark.parametrize(
     ("test_type", "expected_score"),
     [
