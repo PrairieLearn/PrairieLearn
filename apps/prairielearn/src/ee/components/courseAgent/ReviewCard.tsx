@@ -29,7 +29,7 @@ function ReviewDiffLoadError() {
   );
 }
 
-export function RequestChangesCard({
+export function ReviewCard({
   conversationId,
   reviewId,
   action: actionName,
@@ -130,13 +130,13 @@ export function RequestChangesCard({
   if (name !== undefined) {
     return (
       <div className="card bg-body-tertiary">
-        {action || approving ? (
+        {action ? (
           <ActionReview
             name={name}
-            sentence={action?.sentence ?? null}
-            description={action?.description ?? null}
-            input={action?.input ?? null}
-            decided={action?.status === 'decided' ? action : null}
+            sentence={action.sentence}
+            description={action.description}
+            input={action.input}
+            decided={action.status === 'decided' ? action : null}
             running={approving}
             entering={sawUndecided}
             disabled={decision.isPending}
@@ -159,8 +159,9 @@ export function RequestChangesCard({
       </div>
     );
   }
-  // Once decided, the review no longer has a diff or choices, so the card shows only its progress.
-  const showActions = (!data || !!pending) && !autoApproving && !saving;
+  // Wait until the review loads before rendering file-change controls, since a fallback card
+  // created from lifecycle.reviewId does not yet know whether the review is changes or an action.
+  const showActions = !!pending && !autoApproving && !saving;
   const hasNotices = review.isError || !!pending?.diff.error || !!failure;
   return (
     <div className="card bg-body-tertiary">
@@ -168,9 +169,8 @@ export function RequestChangesCard({
         <ReviewActions
           disabled={actionsDisabled}
           canApprove={canApprove}
-          files={pending?.diff.files ?? null}
-          // Nothing to show until the review loads; a failed load offers to reload it instead.
-          onViewChanges={data ? () => setShowChanges(true) : null}
+          files={pending.diff.files}
+          onViewChanges={() => setShowChanges(true)}
           onDecision={decide}
           onApproveAlways={() => setConfirmingAlways(true)}
         >
@@ -183,8 +183,12 @@ export function RequestChangesCard({
             <ReviewResult result={decided.result} entering={sawUndecided} />
           ) : saving ? (
             <StatusLine className="course-agent-fade">Saving and syncing…</StatusLine>
+          ) : autoApproving ? (
+            <StatusLine>Approving automatically…</StatusLine>
           ) : (
-            autoApproving && <StatusLine>Approving automatically…</StatusLine>
+            review.isPending && (
+              <StatusLine className="small text-body-secondary">Loading…</StatusLine>
+            )
           )}
           {notices}
         </CardBody>

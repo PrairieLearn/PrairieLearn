@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { HttpStatusError } from '@prairielearn/error';
 import { IdSchema } from '@prairielearn/zod';
 
 import {
@@ -11,11 +12,12 @@ import {
   removeLabelFromEnrollments,
   selectStudentLabelsInCourseInstance,
 } from '../../../../models/student-label.js';
+import { MAX_LABEL_UIDS } from '../../../../pages/instructorStudentsLabels/instructorStudentsLabels.types.js';
 
 import {
   COURSE_INSTANCE_INPUT,
-  CourseActionError,
   type CourseInstanceActionContext,
+  canonicalIds,
   count,
   courseInstanceAction,
   listSome,
@@ -23,17 +25,17 @@ import {
 
 /** The inputs that name students: enrollment IDs or UIDs. */
 export const STUDENTS_INPUT = {
-  // The Students page takes up to 1000 students at a time.
+  // The Students page takes up to MAX_LABEL_UIDS students at a time.
   enrollment_ids: z
     .array(IdSchema)
     .min(1)
-    .max(1000)
+    .max(MAX_LABEL_UIDS)
     .optional()
     .describe('Enrollment IDs of the students. Give either this or uids.'),
   uids: z
     .array(z.string().trim().min(1))
     .min(1)
-    .max(1000)
+    .max(MAX_LABEL_UIDS)
     .optional()
     .describe(
       'UIDs of the students (for example, student@example.edu). Give either this or enrollment_ids.',
@@ -73,7 +75,8 @@ async function selectLabel(ctx: CourseInstanceActionContext, name: string) {
   const labels = await selectStudentLabelsInCourseInstance(ctx.course_instance);
   const label = labels.find((candidate) => candidate.name === name);
   if (!label) {
-    throw new CourseActionError(
+    throw new HttpStatusError(
+      404,
       labels.length > 0
         ? `The course instance "${ctx.course_instance.short_name}" has no student label named "${name}". Its labels are: ${labels.map((l) => `"${l.name}"`).join(', ')}.`
         : `The course instance "${ctx.course_instance.short_name}" has no student labels. Add one to "studentLabels" in its infoCourseInstance.json first.`,
@@ -95,7 +98,8 @@ export async function selectStudents(
   const pending = enrollments.filter((enrollment) => enrollment.user_id === null);
   if (joinedOnly && pending.length > 0) {
     // Students are named as the request named them, so the agent sees no UID it was not given.
-    throw new CourseActionError(
+    throw new HttpStatusError(
+      400,
       `${count(pending.length, 'student')} in the request ${pending.length === 1 ? 'has' : 'have'} not accepted their invitation yet, so this cannot include them: ${listSome(pending.map((enrollment) => (input.uids ? (enrollment.pending_uid ?? enrollment.id) : enrollment.id)))}. Leave them out of the request.`,
     );
   }
@@ -104,7 +108,7 @@ export async function selectStudents(
 
 async function selectNamedEnrollments(ctx: CourseInstanceActionContext, input: StudentsInput) {
   if (input.enrollment_ids) {
-    const ids = [...new Set(input.enrollment_ids)];
+    const ids = canonicalIds(input.enrollment_ids);
     const enrollments = await selectEnrollmentsByIdsInCourseInstance({
       ids,
       courseInstance: ctx.course_instance,
@@ -114,7 +118,8 @@ async function selectNamedEnrollments(ctx: CourseInstanceActionContext, input: S
     const found = new Set(enrollments.map((enrollment) => enrollment.id));
     const missing = ids.filter((id) => !found.has(id));
     if (missing.length > 0) {
-      throw new CourseActionError(
+      throw new HttpStatusError(
+        404,
         `The course instance "${ctx.course_instance.short_name}" has no student with enrollment_id ${listSome(missing)}.`,
       );
     }
@@ -130,7 +135,8 @@ async function selectNamedEnrollments(ctx: CourseInstanceActionContext, input: S
   const found = new Set(rows.map((row) => row.uid));
   const missing = unique.filter((uid) => !found.has(uid));
   if (missing.length > 0) {
-    throw new CourseActionError(
+    throw new HttpStatusError(
+      404,
       `The course instance "${ctx.course_instance.short_name}" has no student with UID ${listSome(missing)}.`,
     );
   }

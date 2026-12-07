@@ -40,12 +40,6 @@ export async function listCourseActions(context: PrairieLearnContext): Promise<T
   };
 }
 
-/** PrairieLearn's reason for refusing a request, from a `4xx { message }` answer, or null. */
-async function refusal(response: Response) {
-  const body = await response.json().catch(() => null);
-  return z.object({ message: z.string().min(1) }).safeParse(body).data?.message ?? null;
-}
-
 /**
  * Runs an approved action through `POST /pl/course/:course_id/course_agent/tools/actions/:action`,
  * as the conversation's owner. PrairieLearn runs it in a transaction, so a 3xx/4xx refusal changed
@@ -55,6 +49,7 @@ export async function runCourseAction(
   context: PrairieLearnContext,
   action: string,
   input: Record<string, unknown>,
+  onError?: (error: unknown) => void,
 ): Promise<CourseActionOutcome> {
   if (!context.courseId) return { status: 'failed', message: UNAVAILABLE };
   try {
@@ -74,17 +69,19 @@ export async function runCourseAction(
     );
     if (isRedirect(response)) return { status: 'failed', message: UNAVAILABLE };
     if (response.status >= 400 && response.status < 500) {
+      const message = await errorMessage(response);
       return {
         status: 'failed',
-        message:
-          (await refusal(response)) ?? `PrairieLearn rejected the action (${response.status}).`,
+        message: message || `PrairieLearn rejected the action (${response.status}).`,
       };
     }
-    const ran = z
-      .object({ summary: z.string() })
-      .safeParse(response.status === 200 ? await response.json().catch(() => null) : null);
-    return ran.success ? { status: 'succeeded', summary: ran.data.summary } : { status: 'unknown' };
-  } catch {
+    if (response.status !== 200) {
+      throw new Error(`PrairieLearn answered ${response.status} running action ${action}`);
+    }
+    const { summary } = z.object({ summary: z.string() }).parse(await response.json());
+    return { status: 'succeeded', summary };
+  } catch (error) {
+    onError?.(error);
     return { status: 'unknown' };
   }
 }

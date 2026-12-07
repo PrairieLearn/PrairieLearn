@@ -188,7 +188,10 @@ function decision(value: UsageDecision = { status: 'allowed' }) {
 }
 
 function modelResponse(inputTokens = 10_000, outputTokens = 2_000) {
-  return Response.json({ usage: { input_tokens: inputTokens, output_tokens: outputTokens } });
+  return new Response(
+    `data: ${JSON.stringify({ type: 'response.completed', response: { usage: { input_tokens: inputTokens, output_tokens: outputTokens } } })}\n\n`,
+    { headers: { 'Content-Type': 'text/event-stream' } },
+  );
 }
 
 /**
@@ -248,9 +251,9 @@ async function runningConversation(saved?: Map<string, unknown>) {
   return {
     ...state,
     /** Waits until the response is read and its usage recorded, as Codex's next request would. */
-    request: async () => {
+    request: async (body = '{}') => {
       const unreported = JSON.stringify(metering(state.saved)?.unreported ?? emptyUsage());
-      const response = await conversation.proxyModelRequest('{}', executionId);
+      const response = await conversation.proxyModelRequest(body, executionId);
       if (!response.ok) return response;
       const text = await response.text();
       await vi.waitFor(() => {
@@ -260,7 +263,7 @@ async function runningConversation(saved?: Map<string, unknown>) {
       });
       return new Response(text, { status: response.status, headers: response.headers });
     },
-    startRequest: () => conversation.proxyModelRequest('{}', executionId),
+    startRequest: (body = '{}') => conversation.proxyModelRequest(body, executionId),
     search: (operations: number) => conversation.proxySearchRequest('{}', operations, executionId),
     finish: async () => {
       sdk.finishTurn();
@@ -349,12 +352,30 @@ it.each([
     .mockImplementation(async () => decision());
   const { reports } = stubFetch({ usage });
   const state = await runningConversation();
+  expect((await state.request()).status).toBe(200);
   vi.setSystemTime('2026-10-27T03:11:01Z');
   // Codex retries the 503, and the retry resends the pending report unchanged.
   expect((await state.request()).status).toBe(503);
   expect((await state.request()).status).toBe(200);
+  expect(reports()[1].usage).toEqual(reportedUsage);
   expect(reports()[1]).toEqual(reports()[2]);
   expect(metering(state.saved)).toMatchObject({ pending: null, limitedUntil: null });
+  await state.finish();
+});
+
+it('does not save a report that only asked for a decision for retry', async () => {
+  freezeTime();
+  const usage = vi
+    .fn()
+    .mockResolvedValueOnce(decision())
+    .mockImplementationOnce(async () => new Response(null, { status: 503 }))
+    .mockImplementation(async () => decision());
+  const { reports } = stubFetch({ usage });
+  const state = await runningConversation();
+  vi.setSystemTime('2026-10-27T03:11:01Z');
+  expect((await state.request()).status).toBe(503);
+  expect((await state.request()).status).toBe(200);
+  expect(reports()[1].reportId).not.toBe(reports()[2].reportId);
   await state.finish();
 });
 
@@ -415,7 +436,7 @@ it('charges web search commands and refuses them as text once limited', async ()
   expect(metering(state.saved).unreported).toEqual(emptyUsage());
 });
 
-it('Stop aborts the running request and charges its estimate', async () => {
+it('Stop aborts the running request and charges its estimate, without output it never streamed', async () => {
   const { conversation, saved, sandbox } = fixture();
   const { reports } = stubFetch({
     usage: async () => decision(),
@@ -448,17 +469,16 @@ it('Stop aborts the running request and charges its estimate', async () => {
     );
   });
   await vi.waitFor(() => expect(reports()).toHaveLength(2));
-  expect(reports()[1].usage).toEqual({ ...emptyUsage(), inputTokens: 1, outputTokens: 16_000 });
+  expect(reports()[1].usage).toEqual({ ...emptyUsage(), inputTokens: 1 });
   expect(reportError).not.toHaveBeenCalled();
 });
 
-it('stops at the hourly limit, and Resume after the reset clears it without continuing', async () => {
+it('stops at the usage limit, and Resume clears it once PrairieLearn allows it, without continuing', async () => {
   freezeTime();
   const usage = vi
     .fn()
     .mockResolvedValueOnce(decision())
-    .mockResolvedValueOnce(decision({ status: 'limited', retryAt: expiresAt }))
-    .mockImplementation(async () => decision());
+    .mockImplementation(async () => decision({ status: 'limited', retryAt: expiresAt }));
   stubFetch({ usage });
   const state = await runningConversation();
   expect((await state.request()).status).toBe(200);
@@ -474,8 +494,10 @@ it('stops at the hourly limit, and Resume after the reset clears it without cont
     reason: 'usage_limit',
     retryAt: expiresAt,
   });
-  expect(await restored.resume()).toBe(false);
-  vi.setSystemTime('2026-10-27T04:01:00Z');
+  expect(await restored.resume()).toBe(true);
+  expect(restored.state).toMatchObject({ status: 'blocked', reason: 'usage_limit' });
+  // PrairieLearn can lift the limit before the saved reset time, such as after a limit increase.
+  usage.mockImplementation(async () => decision());
   const turns = vi.mocked(SandboxTurn).mock.calls.length;
   expect(await restored.resume()).toBe(true);
   expect(vi.mocked(SandboxTurn).mock.calls).toHaveLength(turns);
@@ -486,6 +508,71 @@ it('stops at the hourly limit, and Resume after the reset clears it without cont
   ]);
   await restored.onChatMessage(undefined, { requestId: 'continue' });
   expect(vi.mocked(SandboxTurn).mock.calls).toHaveLength(turns + 1);
+});
+
+it('restarts the idle time on Resume, so the sandbox stays for the refused message', async () => {
+  freezeTime();
+  const gate = Promise.withResolvers<Response>();
+  const usage = vi
+    .fn()
+    .mockResolvedValueOnce(decision())
+    .mockResolvedValueOnce(decision({ status: 'limited', retryAt: expiresAt }))
+    .mockReturnValueOnce(gate.promise)
+    .mockImplementation(async () => decision());
+  stubFetch({ usage });
+  const state = await runningConversation();
+  const { conversation, sandbox, saved } = state;
+  expect((await state.request()).status).toBe(200);
+  vi.setSystemTime('2026-10-27T03:11:01Z');
+  expect((await state.request()).status).toBe(429);
+  await state.finish();
+  await conversation.persistMessages([
+    ...conversation.messages,
+    { id: 'refused', role: 'user', parts: [{ type: 'text', text: 'Use SI units' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'refused' });
+  const turns = vi.mocked(SandboxTurn).mock.calls.length;
+
+  const { deadline } = saved.get('conversation') as {
+    deadline: Parameters<Conversation['onDeadline']>[0];
+  };
+  // Advance time before Resume so the replacement idle deadline stays in the future when the
+  // earlier callback fires.
+  vi.setSystemTime('2026-10-27T03:11:30Z');
+  const resumed = conversation.resume();
+  vi.setSystemTime(Date.parse(deadline.at) + 1000);
+  await conversation.onDeadline(deadline);
+  gate.resolve(decision());
+  expect(await resumed).toBe(true);
+  expect(sandbox.checkpoint).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledTimes(turns + 1));
+  expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.text).toBe('Use SI units');
+});
+
+it('decides Resume only after reporting all unsent usage', async () => {
+  freezeTime();
+  const usage = vi
+    .fn()
+    .mockResolvedValueOnce(decision())
+    .mockImplementation(async () => decision({ status: 'limited', retryAt: expiresAt }));
+  const { reports } = stubFetch({ usage });
+  const { saved } = fixture();
+  const pending: UsageReport = { reportId: 'retried', model: 'test', usage: reportedUsage };
+  saved.set('metering', {
+    unreported: { ...emptyUsage(), webSearchCalls: 3 },
+    pending,
+    limitedUntil: expiresAt,
+  } satisfies MeteringState);
+  const { conversation } = fixture(saved);
+  await conversation.onStart();
+  // The retried report is allowed, but the searches recorded after it reach the limit.
+  expect(await conversation.resume()).toBe(true);
+  expect(reports().map((report) => report.usage)).toEqual([
+    reportedUsage,
+    { ...emptyUsage(), webSearchCalls: 3 },
+  ]);
+  expect(metering(saved).limitedUntil).toBe(expiresAt);
+  expect(conversation.state).toMatchObject({ status: 'blocked', reason: 'usage_limit' });
 });
 
 it('refuses messages while limited, and Resume after the reset sends them', async () => {
@@ -870,17 +957,14 @@ it("after Stop, sends an automatic approval with the next message but delivers t
 });
 
 /** A running conversation in course 1, whose action runs PrairieLearn answers with `run`. */
-async function actionConversation(
-  run: () => Promise<Response>,
-  { saved }: { saved?: Map<string, unknown> } = {},
-) {
+async function actionConversation(run: () => Promise<Response>) {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
   const { fetch } = stubFetch({
     usage: async () => decision(),
     model: async () => await run(),
   });
-  const state = await runningConversation(saved);
+  const state = await runningConversation();
   const { conversation } = state;
   conversation['setRecord']({
     ...conversation['record'],
@@ -972,17 +1056,6 @@ it('under Always approve, runs an action at once and replies with what happened'
     success: false,
     text: 'The action failed and changed nothing: The instructor needs Student Data Editor access.',
   });
-  // Non-JSON 4xx and 3xx redirects are still failed (changed nothing), never unknown.
-  answer = async () => new Response('<html>Forbidden</html>', { status: 403 });
-  expect(await request()).toEqual({
-    success: false,
-    text: 'The action failed and changed nothing: PrairieLearn rejected the action (403).',
-  });
-  answer = async () => new Response(null, { status: 302, headers: { Location: '/pl/login' } });
-  expect(await request()).toEqual({
-    success: false,
-    text: 'The action failed and changed nothing: Course actions are unavailable. Reload the PrairieLearn page.',
-  });
   answer = async () => {
     throw new Error('The operation timed out');
   };
@@ -990,29 +1063,8 @@ it('under Always approve, runs an action at once and replies with what happened'
     success: false,
     text: expect.stringContaining('could not confirm whether the action ran'),
   });
-  expect(runs()).toHaveLength(5);
+  expect(runs()).toHaveLength(3);
   expect(conversation.state.reviewId).toBeNull();
-});
-
-it('keeps an Always approve outcome for delivery if the turn stream dies mid-action', async () => {
-  const answer = Promise.withResolvers<Response>();
-  const { conversation, request, reviewParts, runs } = await actionConversation(
-    () => answer.promise,
-  );
-  conversation.setApprovalMode('always_approve');
-  const reply = request();
-  await vi.waitFor(() => expect(runs()).toHaveLength(1));
-  const [part] = reviewParts();
-
-  // Simulate the runner connection dropping mid-action before finishTurn runs.
-  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(false);
-  answer.resolve(Response.json({ summary: labelSummary }));
-  await reply;
-  expect(conversation.state.reviewId).toBe(part.reviewId);
-  expect(conversation.getReview(part.reviewId)).toMatchObject({
-    running: false,
-    result: { decision: 'approved', outcome: { status: 'succeeded', summary: labelSummary } },
-  });
 });
 
 it('under Always approve, shows the card before the action runs, and delivers its outcome after Stop', async () => {
@@ -1032,7 +1084,7 @@ it('under Always approve, shows the card before the action runs, and delivers it
   });
   expect(await request()).toMatchObject({
     success: false,
-    text: expect.stringContaining('has not finished'),
+    text: expect.stringContaining('still in progress'),
   });
 
   await vi.mocked(SandboxTurn).mock.results.at(-1)!.value.stop();
@@ -1054,49 +1106,6 @@ it('under Always approve, shows the card before the action runs, and delivers it
   ]);
   await conversation.onChatMessage(undefined, { requestId: 'next' });
   expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.text).toContain(labelSummary);
-});
-
-it('delivers an action denied by message with that message, without running it', async () => {
-  const { conversation, request, runs, finish } = await actionConversation(async () =>
-    Response.json({ summary: labelSummary }),
-  );
-  await request();
-  const reviewId = conversation.state.reviewId!;
-  await finish();
-  expect(
-    await conversation.decideReview(reviewId, { decision: 'denied', viaMessage: true }),
-  ).toEqual({ decision: 'denied' });
-  expect(conversation.state.reviewId).toBeNull();
-  await conversation.persistMessages([
-    ...conversation.messages,
-    { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Use the other label' }] },
-  ]);
-  await conversation.onChatMessage(undefined, { requestId: 'next' });
-  const { text } = vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input;
-  expect(text).toContain('denied the action student_labels_add_students by sending this message');
-  expect(text).toContain('Use the other label');
-  expect(runs()).toEqual([]);
-});
-
-it('tells the agent an approved action may have run when the object restarted while running it', async () => {
-  const { conversation, request, finish, saved } = await actionConversation(
-    () => new Promise<Response>(() => {}),
-  );
-  await request();
-  const reviewId = conversation.state.reviewId!;
-  await finish();
-  void conversation.decideReview(reviewId, { decision: 'approved' });
-  await vi.waitFor(() => expect(conversation.getReview(reviewId)).toHaveProperty('running', true));
-
-  const restarted = fixture(saved).conversation;
-  await restarted.onStart();
-  expect(restarted.getReview(reviewId)).toMatchObject({
-    running: false,
-    result: { decision: 'approved', outcome: { status: 'unknown' } },
-  });
-  expect(await restarted.decideReview(reviewId, { decision: 'approved' })).toEqual({
-    decision: 'approved',
-  });
 });
 
 it("keeps a review delivery's start time when it replaces a lost sandbox", async () => {
@@ -1155,12 +1164,14 @@ it('adds a message to the running turn only while the agent works', async () => 
 
 it('saves a review result while limited and delivers it once Resume clears the limit', async () => {
   freezeTime();
-  stubFetch({ usage: async () => decision() });
+  const usage = vi.fn(async () => new Response(null, { status: 503 }));
+  stubFetch({ usage });
   const { saved } = fixture();
   saved.set('conversation', {
     ...(saved.get('conversation') as object),
     review: {
       id: 'review',
+      kind: 'changes',
       snapshot: {
         type: 'github',
         repository: 'PrairieLearn/course',
@@ -1187,8 +1198,11 @@ it('saves a review result while limited and delivers it once Resume clears the l
   await conversation.deliverWaitingResult();
   expect(SandboxTurn).not.toHaveBeenCalled();
   expect(conversation.state).toMatchObject({ status: 'blocked', reviewId: 'review' });
-  expect(await conversation.resume()).toBe(false);
+  // Even after the saved reset time, the limit stays until PrairieLearn can answer.
   vi.setSystemTime('2026-10-27T04:01:00Z');
+  await expect(conversation.resume()).rejects.toThrow('did not answer');
+  expect(metering(saved).limitedUntil).toBe(expiresAt);
+  usage.mockImplementation(async () => decision());
   expect(await conversation.resume()).toBe(true);
   expect(conversation.schedule).toHaveBeenLastCalledWith(
     0,
@@ -1211,6 +1225,7 @@ it('runs a review delivery that races a new limit, and stops it at its first mod
     ...(saved.get('conversation') as object),
     review: {
       id: 'review',
+      kind: 'changes',
       snapshot: {
         type: 'github',
         repository: 'PrairieLearn/course',
@@ -1267,12 +1282,70 @@ it('charges the estimate when final usage never arrives', async () => {
   await state.request();
   expect(metering(state.saved)).toMatchObject({
     limitedUntil: null,
-    unreported: { inputTokens: 1, outputTokens: 16_000 },
+    unreported: { inputTokens: 1, outputTokens: 1 },
   });
   // A restarted object schedules the unsent usage to be reported.
   const restored = fixture(state.saved).conversation;
   await restored.onStart();
   expect(restored.schedule).toHaveBeenCalledWith(0, 'flushUsage', undefined, { idempotent: true });
+});
+
+function controlledEventStream() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+  });
+  return {
+    response: (signal: AbortSignal) => {
+      signal.addEventListener('abort', () => controller.error(signal.reason));
+      return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
+    },
+    /** Sends an event and lets the Worker read it. */
+    send: async (value: unknown) => {
+      controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(value)}\n\n`));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
+    /** Ends the stream and lets the Worker read the end. */
+    close: async () => {
+      controller.close();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
+  };
+}
+
+it('estimates a cut-off request from its size, its generating time and what it streamed', async () => {
+  freezeTime();
+  const dropped = controlledEventStream();
+  const stalled = controlledEventStream();
+  const model = vi
+    .fn()
+    .mockImplementationOnce(async ({ signal }: RequestInit) => dropped.response(signal!))
+    .mockImplementationOnce(async ({ signal }: RequestInit) => stalled.response(signal!));
+  const { reports } = stubFetch({ usage: async () => decision(), model });
+  const state = await runningConversation();
+
+  const first = await state.startRequest('x'.repeat(2_000));
+  await dropped.send({ type: 'response.output_item.added', item: { type: 'reasoning' } });
+  await dropped.send({ type: 'response.reasoning_summary_text.delta', delta: 'y'.repeat(40_000) });
+  vi.setSystemTime('2026-10-27T03:10:03Z');
+  // Streamed output beyond what 3 seconds of generating would estimate sets the floor.
+  await dropped.send({ type: 'response.output_text.delta', delta: 'z'.repeat(4_000) });
+  await dropped.close();
+  await first.text();
+
+  // A stream that stalls stays open until the turn ends, which charges it up to the cap.
+  await state.startRequest('x'.repeat(2_000));
+  await stalled.send({ type: 'response.output_item.added', item: { type: 'reasoning' } });
+  vi.setSystemTime('2026-10-27T04:10:03Z');
+
+  await state.finish();
+  expect(reports().at(-1)?.usage).toEqual({
+    ...emptyUsage(),
+    inputTokens: 500 + 500,
+    outputTokens: 1_000 + 16_000,
+  });
 });
 
 it('reports usage recorded while a flush is in flight, even once that flush limits the turn', async () => {

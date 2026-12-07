@@ -58,7 +58,7 @@ import { ConversationStats } from './ConversationStats.js';
 import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
 import { PlanChecklist, planOf } from './Plan.js';
-import { RequestChangesCard } from './RequestChangesCard.js';
+import { ReviewCard } from './ReviewCard.js';
 import { ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
@@ -570,7 +570,18 @@ function Chat({
     throttle: 100,
     getInitialMessages: null,
   });
-  const resume = useMutation(trpc.courseAgent.resume.mutationOptions());
+  const resume = useMutation(
+    trpc.courseAgent.resume.mutationOptions({
+      // Resume asks PrairieLearn about the usage limits, which may have changed since they loaded.
+      // Cancel an in-flight initial fetch so TanStack Query does not reuse pre-Resume data.
+      onSettled: () => {
+        const queryKey = trpc.courseAgent.limits.queryKey();
+        void queryClient
+          .cancelQueries({ queryKey })
+          .then(() => queryClient.invalidateQueries({ queryKey }));
+      },
+    }),
+  );
   const resumeError = getAppError<CourseAgentError['Resume']>(resume.error);
   const pendingReview = lifecycle?.reviewId != null;
   const agentIdle = lifecycle?.status === 'offline' || lifecycle?.status === 'waiting_for_user';
@@ -864,7 +875,7 @@ function Chat({
             lifecycle?.reviewId &&
             lifecycle.reviewId !== hiddenReviewId &&
             !reviewInHistory(messages, lifecycle.reviewId) && (
-              <RequestChangesCard
+              <ReviewCard
                 conversationId={conversationId}
                 reviewId={lifecycle.reviewId}
                 autoApproving={autoApprovingReviewId === lifecycle.reviewId}
@@ -1201,7 +1212,7 @@ function Message({
   const renderCard = (card: Card) =>
     card.kind === 'review' ? (
       // One key per review, so the card keeps its state when the marker arrives.
-      <RequestChangesCard
+      <ReviewCard
         key={`review-${card.reviewId}`}
         conversationId={conversationId}
         reviewId={card.reviewId}

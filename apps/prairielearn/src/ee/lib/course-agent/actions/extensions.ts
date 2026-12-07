@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { HttpStatusError } from '@prairielearn/error';
 import { formatDateFriendly } from '@prairielearn/formatter';
 import { IdSchema } from '@prairielearn/zod';
 
@@ -18,7 +19,6 @@ import { plainDateTimeStringToDate } from '../../../../pages/instructorInstanceA
 
 import {
   COURSE_INSTANCE_INPUT,
-  CourseActionError,
   type CourseInstanceActionContext,
   LocalDateTimeSchema,
   count,
@@ -48,7 +48,8 @@ const ExtensionIdSchema = IdSchema.describe(
 
 function refuseLegacyPublishing(ctx: CourseInstanceActionContext) {
   if (!ctx.course_instance.modern_publishing) {
-    throw new CourseActionError(
+    throw new HttpStatusError(
+      400,
       'This course instance uses the older access rules, which have no extensions. Tell the instructor.',
     );
   }
@@ -64,7 +65,8 @@ async function refuseTakenName(
     courseInstance: ctx.course_instance,
   });
   if (existing && !(extension && idsEqual(existing.id, extension.id))) {
-    throw new CourseActionError(
+    throw new HttpStatusError(
+      409,
       `The course instance already has an extension named "${name}". Use another name.`,
     );
   }
@@ -76,7 +78,8 @@ async function selectExtension(ctx: CourseInstanceActionContext, id: string) {
     courseInstance: ctx.course_instance,
   });
   if (!extension) {
-    throw new CourseActionError(
+    throw new HttpStatusError(
+      404,
       `The course instance "${ctx.course_instance.short_name}" has no extension with ID ${id}. Find one in the publishing_extension_students dataset.`,
     );
   }
@@ -91,7 +94,8 @@ function endDate(ctx: CourseInstanceActionContext, value: string) {
 function checkEndDate(ctx: CourseInstanceActionContext, value: string) {
   const { publishing_end_date, display_timezone } = ctx.course_instance;
   if (publishing_end_date && endDate(ctx, value) <= publishing_end_date) {
-    throw new CourseActionError(
+    throw new HttpStatusError(
+      400,
       `The course instance is open to everyone until ${formatDateFriendly(publishing_end_date, display_timezone)}, so an extension must end later than that.`,
     );
   }

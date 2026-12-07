@@ -174,17 +174,13 @@ const CourseActionArguments = z.strictObject({
 });
 export type CourseActionRequest = z.infer<typeof CourseActionArguments>;
 
-/** Serves the course action tools; replies go to the model. */
-export interface CourseActionTools {
-  listCourseActions(): Promise<ToolReply>;
-  requestCourseAction(request: CourseActionRequest): Promise<ToolReply>;
-}
-
-/** Serves the course data tools; replies go to the model. */
+/** Serves the course data and action tools; replies go to the model. */
 export interface CourseTools {
   listCourseDatasets(): Promise<ToolReply>;
   getCourseData(request: CourseDataRequest): Promise<ToolReply>;
   migrateAssessmentAllowAccess(request: AllowAccessMigrationRequest): Promise<ToolReply>;
+  listCourseActions(): Promise<ToolReply>;
+  requestCourseAction(request: CourseActionRequest): Promise<ToolReply>;
 }
 /**
  * `request_user_input_async` completes an agent message whose text Codex never streams, so its
@@ -266,7 +262,6 @@ export class CodexAppServerClient {
     private resolveNavigation: (target: NavigationTarget) => Promise<NavigationPart>,
     /** Sends the agent's feedback to the PrairieLearn developers, returning its ID, or null if capped. */
     private sendFeedback: (feedback: AgentFeedback) => string | null,
-    private courseActions: CourseActionTools,
   ) {}
 
   beginTurn(messageId: string, onReview?: (call: DynamicToolCallParams) => Promise<ToolReply>) {
@@ -436,12 +431,12 @@ export class CodexAppServerClient {
       case listCourseActionsTool.name: {
         const request = ListCourseActionsArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
-        return await replyWithError(() => this.courseActions.listCourseActions());
+        return await replyWithError(() => this.courseTools.listCourseActions());
       }
       case requestCourseActionTool.name: {
         const request = CourseActionArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
-        return await replyWithError(() => this.courseActions.requestCourseAction(request.data));
+        return await replyWithError(() => this.courseTools.requestCourseAction(request.data));
       }
       case requestChangesTool.name: {
         // The tool is offered only when reviews are handled, so this call is a protocol error.

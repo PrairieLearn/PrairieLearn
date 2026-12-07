@@ -1,10 +1,11 @@
 import type { CourseActionCatalog } from '@prairielearn/course-agent-types';
+import { HttpStatusError } from '@prairielearn/error';
 import { runInTransactionAsync } from '@prairielearn/postgres';
 
 import type { User } from '../../../../lib/db-types.js';
 import { toJsonSchema } from '../json-schema.js';
 
-import { type CourseAction, CourseActionError } from './action.js';
+import type { CourseAction } from './action.js';
 import { attemptActions } from './attempts.js';
 import { extensionActions } from './extensions.js';
 import { issueActions } from './issues.js';
@@ -39,7 +40,8 @@ export async function runCourseAction(
   { user, course_id, input }: { user: User; course_id: string; input: unknown },
 ) {
   if (!Object.hasOwn(COURSE_AGENT_ACTIONS, name)) {
-    throw new CourseActionError(
+    throw new HttpStatusError(
+      404,
       `Unknown action "${name}". Actions: ${Object.keys(COURSE_AGENT_ACTIONS).join(', ')}.`,
     );
   }

@@ -553,7 +553,7 @@ export async function initExpress(): Promise<Express> {
   // service's tool requests, which use tokens rather than cookies.
   app.use(
     excludeRoutes(
-      ['/pl/api/', /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/],
+      ['/pl/api/', /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/i],
       (await import('./middlewares/csrfToken.js')).default,
     ),
   );

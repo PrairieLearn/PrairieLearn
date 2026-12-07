@@ -6,40 +6,46 @@ import {
   CodexAppServerClient,
   type CourseActionRequest,
   type CourseDataRequest,
+  type CourseTools,
   type ToolReply,
 } from './codex.js';
 import type { CourseSandbox } from './sandbox.js';
 import { SandboxTurn } from './turn.js';
 
 /** `history` lists thread items newest first, as thread/items/list returns them. */
+const unusedCourseTools: CourseTools = {
+  listCourseDatasets: async (): Promise<ToolReply> => ({
+    success: false,
+    text: 'Not used in this test',
+  }),
+  getCourseData: async (_request: CourseDataRequest): Promise<ToolReply> => ({
+    success: false,
+    text: 'Not used in this test',
+  }),
+  migrateAssessmentAllowAccess: async (): Promise<ToolReply> => ({
+    success: false,
+    text: 'Not used in this test',
+  }),
+  listCourseActions: async (): Promise<ToolReply> => ({
+    success: false,
+    text: 'Not used in this test',
+  }),
+  requestCourseAction: async (_request: CourseActionRequest): Promise<ToolReply> => ({
+    success: false,
+    text: 'Not used in this test',
+  }),
+};
+
 function runner({
   loseAcceptance = false,
   history = [] as unknown[],
-  courseActions = {
-    listCourseActions: async (): Promise<ToolReply> => ({
-      success: false,
-      text: 'Not used in this test',
-    }),
-    requestCourseAction: async (_request: CourseActionRequest): Promise<ToolReply> => ({
-      success: false,
-      text: 'Not used in this test',
-    }),
-  },
-  courseTools = {
-    listCourseDatasets: async (): Promise<ToolReply> => ({
-      success: false,
-      text: 'Not used in this test',
-    }),
-    getCourseData: async (_request: CourseDataRequest): Promise<ToolReply> => ({
-      success: false,
-      text: 'Not used in this test',
-    }),
-    migrateAssessmentAllowAccess: async (): Promise<ToolReply> => ({
-      success: false,
-      text: 'Not used in this test',
-    }),
-  },
+  courseTools,
   refuseSteer = false,
+}: {
+  loseAcceptance?: boolean;
+  history?: unknown[];
+  courseTools?: Partial<CourseTools>;
+  refuseSteer?: boolean;
 } = {}) {
   const commands: { id: number; method: string; params: unknown; result?: unknown }[] = [];
   const emit = (frame: unknown) =>
@@ -94,7 +100,7 @@ function runner({
   const feedback: AgentFeedback[] = [];
   const native = new CodexAppServerClient(
     sandbox,
-    courseTools,
+    { ...unusedCourseTools, ...courseTools },
     async (target) => {
       if (target.page !== 'assessment.settings') throw new Error(`No page named "${target.page}".`);
       const { assessment } = target.params;
@@ -106,7 +112,6 @@ function runner({
       };
     },
     (report) => `feedback-${feedback.push(report)}`,
-    courseActions,
   );
   return { sandbox, native, commands, emit, feedback, disconnect: () => socket.close() };
 }

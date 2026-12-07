@@ -123,7 +123,7 @@ export async function selectUserOwnsVariant({
 export async function selectAndAuthzVariant(options: {
   unsafe_variant_id: string;
   variant_course: Course;
-  question_id: string;
+  question_id?: string;
   course_instance_id?: string;
   /**
    * This parameter serves two purposes:
@@ -170,7 +170,7 @@ export async function selectAndAuthzVariant(options: {
   }
 
   if (variant == null) denyAccess();
-  if (!idsEqual(variant.question_id, question_id)) denyAccess();
+  if (question_id != null && !idsEqual(variant.question_id, question_id)) denyAccess();
   if (!idsEqual(variant.course_id, variant_course.id)) denyAccess();
 
   if (
@@ -272,11 +272,6 @@ export async function selectAndAuthzVariant(options: {
   }
 
   return variant;
-}
-
-/** The variant with this ID, or null. Callers check that the user may see it. */
-export async function selectOptionalVariantById(variant_id: string): Promise<Variant | null> {
-  return await queryOptionalRow(sql.select_variant_by_id, { variant_id }, VariantSchema);
 }
 
 /**

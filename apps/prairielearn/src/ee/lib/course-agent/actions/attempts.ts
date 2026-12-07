@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { HttpStatusError } from '@prairielearn/error';
 import { IdSchema } from '@prairielearn/zod';
 
 import { parseLocalDateTime } from '../../../../lib/timezones.js';
@@ -12,9 +13,9 @@ import {
 import {
   ASSESSMENT_INPUT,
   type AssessmentActionContext,
-  CourseActionError,
   LocalDateTimeSchema,
   assessmentAction,
+  canonicalIds,
   count,
   formatLocalDateTime,
   listSome,
@@ -22,7 +23,7 @@ import {
 
 /** The assessment's attempts with these IDs; refused if one belongs to another assessment. */
 async function selectAttempts(ctx: AssessmentActionContext, attemptIds: string[]) {
-  const ids = [...new Set(attemptIds)];
+  const ids = canonicalIds(attemptIds);
   const attempts = await selectAssessmentInstancesByIdsForAssessment({
     assessment_id: ctx.assessment.id,
     assessment_instance_ids: ids,
@@ -30,7 +31,8 @@ async function selectAttempts(ctx: AssessmentActionContext, attemptIds: string[]
   const found = new Set(attempts.map((attempt) => attempt.id));
   const missing = ids.filter((id) => !found.has(id));
   if (missing.length > 0) {
-    throw new CourseActionError(
+    throw new HttpStatusError(
+      404,
       `The assessment "${ctx.assessment.tid}" has no attempt with ID ${listSome(missing)}. Find attempt IDs in the assessment_instances dataset, filtered by assessment_tid.`,
     );
   }
@@ -124,7 +126,7 @@ type TimeLimitInput = z.infer<typeof TimeLimitInputSchema>;
 
 /** The change as the card states it, such as `Add 10 minutes to 2 attempts on exam1`. */
 function describeTimeLimit(input: TimeLimitInput) {
-  const n = new Set(input.assessment_instance_ids).size;
+  const n = canonicalIds(input.assessment_instance_ids).length;
   const attempts = `${count(n, 'attempt')} on ${input.assessment_tid}`;
   const minutes = count(input.minutes ?? 0, 'minute');
   const sentence = {
@@ -157,7 +159,8 @@ export const attemptActions = {
       );
       if (changing.length === 0) {
         const one = attempts.length === 1;
-        throw new CourseActionError(
+        throw new HttpStatusError(
+          400,
           reopenable.length === 0
             ? `${one ? 'This attempt is' : 'These attempts are'} closed, so the change does nothing. Set reopen_closed to reopen ${one ? 'it' : 'them'}.`
             : `${reopenable.length === 1 ? 'This attempt has' : 'These attempts have'} no time limit to add to or subtract from. Use set_remaining_minutes or set_total_minutes instead.`,
