@@ -22,6 +22,8 @@ import {
   resetQuestionFormState,
 } from './questionForm.js';
 
+const GRACE_ACCESS_TIMEOUT_MS = 5_000;
+
 export function initializeExamGrace(
   config: ExamGraceClientConfig,
   { onResume }: { onResume: (remainingMS: number) => void },
@@ -54,7 +56,7 @@ export function initializeExamGrace(
     try {
       // Leave time to use the existing grant if the request stalls at expiry.
       const context = await client.examGrace.context.query(undefined, {
-        signal: AbortSignal.timeout(5_000),
+        signal: AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS),
       });
       if (context.canSave) {
         Object.assign(config.context, context);
@@ -225,10 +227,14 @@ export function initializeExamGrace(
         recovery = (async () => {
           try {
             // Extending the deadline invalidates the old grant but can restore ordinary exam access.
-            const context = await client.examGrace.context.query();
+            const signal = AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS);
+            const context = await client.examGrace.context.query(undefined, { signal });
             if (!context.canSave) return false;
             const requestedAt = performance.now();
-            const status = await client.examGrace.status.query({ token: context.token });
+            const status = await client.examGrace.status.query(
+              { token: context.token },
+              { signal },
+            );
             const remainingMS =
               Date.parse(status.deadline) -
               Date.parse(status.serverNow) -
