@@ -251,7 +251,8 @@ export function initializeExamGrace(
       redirect();
     });
     saveButton.addEventListener('click', async () => {
-      if (saving || performance.now() >= (admissionEnd ?? clientEnd) || !variantId) return;
+      const requestedAt = performance.now();
+      if (saving || requestedAt >= (admissionEnd ?? clientEnd) || !variantId) return;
       saving = true;
       saveButton.disabled = true;
       discardButton.disabled = true;
@@ -259,11 +260,10 @@ export function initializeExamGrace(
       errorMessage.hidden = true;
       try {
         if (!admitted) {
-          const result = await client.examGrace.beginSave.mutate({
-            token: config.context.token,
-            variantId,
-            saveId,
-          });
+          const result = await client.examGrace.beginSave.mutate(
+            { token: config.context.token, variantId, saveId },
+            { signal: AbortSignal.timeout(5_000) },
+          );
           admitted = true;
           admissionEnd = serverClockOrigin + Date.parse(result.expiresAt);
         }
@@ -284,7 +284,7 @@ export function initializeExamGrace(
           if (error instanceof TRPCClientError && error.data) {
             admissionEnd = undefined;
           } else {
-            admissionEnd ??= performance.now() + EXAM_GRACE_ADMISSION_DURATION_MS;
+            admissionEnd ??= requestedAt + EXAM_GRACE_ADMISSION_DURATION_MS;
           }
         }
         saving = false;
