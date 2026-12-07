@@ -384,20 +384,31 @@ describe('Exam grace server', { concurrent: false }, () => {
     });
   });
 
-  test('rejects a timely request whose body completes after the admission window', async () => {
+  test.each([
+    {
+      timing: 'arrives before the deadline and finishes parsing during grace',
+      receivedAt: at(-1_000),
+      parsedAt: at(1_000),
+    },
+    {
+      timing: 'arrives during grace and finishes parsing after the saving window',
+      receivedAt: at(1_000),
+      parsedAt: at(62_000),
+    },
+  ])('rejects an admission request that $timing', async ({ receivedAt, parsedAt }) => {
     await withExam(async (fixture) => {
       const { token } = await client(fixture, start).context.query();
       vi.useFakeTimers({ toFake: ['Date'] });
       try {
-        vi.setSystemTime(at(1_000));
+        vi.setSystemTime(receivedAt);
         // The emulated request date is read only after body parsing finishes.
         const begin = await delayMutation(
           fixture,
           'beginSave',
           { token, variantId: fixture.variantId },
-          at(62_000),
+          parsedAt,
         );
-        vi.setSystemTime(at(62_000));
+        vi.setSystemTime(parsedAt);
         begin.release();
         expect((await begin.result).status).toBe(403);
       } finally {
