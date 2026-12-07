@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { HttpStatusError } from '@prairielearn/error';
+
 import {
   type CourseInstancePageAuthzData,
   CourseInstancePageAuthzDataSchema,
@@ -11,12 +13,6 @@ import {
 import type { Course, CourseInstance, User } from '../../../../lib/db-types.js';
 import { selectOptionalCourseInstanceByShortName } from '../../../../models/course-instances.js';
 import { buildCourseAgentOwnerAuthz } from '../access.js';
-
-/**
- * A request the action cannot carry out as asked. The caller surfaces the message to the model,
- * so it explains what is wrong and what would be accepted.
- */
-export class CourseActionError extends Error {}
 
 /** Whom an action runs for, and where. */
 export interface CourseActionContext {
@@ -33,8 +29,8 @@ export interface CourseInstanceActionContext extends CourseActionContext {
   authz_data: CourseInstancePageAuthzData;
 }
 
-/** What a run did, in one sentence. */
-export interface CourseActionOutcome {
+/** What a successful run returns, in one sentence. */
+export interface CourseActionResponse {
   summary: string;
 }
 
@@ -42,13 +38,13 @@ export interface CourseAction {
   description: string;
   input: z.ZodObject;
   /** Validates input and permissions, then runs; the caller holds a transaction. */
-  run: (user: User, course_id: string, input: unknown) => Promise<CourseActionOutcome>;
+  run: (user: User, course_id: string, input: unknown) => Promise<CourseActionResponse>;
 }
 
 const NO_COURSE_ACCESS = 'You do not have access to this course.';
 
 function missingRole(role: string, where: string) {
-  return new CourseActionError(`This action requires ${role} access ${where}.`);
+  return new HttpStatusError(403, `This action requires ${role} access ${where}.`);
 }
 
 /** The first few of `items`, for a message. */
@@ -61,10 +57,15 @@ export function count(n: number, noun: string) {
   return `${n} ${noun}${n === 1 ? '' : 's'}`;
 }
 
+/** Deduplicates positive integer IDs in Postgres's canonical decimal form (stripping leading zeros). */
+export function canonicalIds(ids: string[]) {
+  return [...new Set(ids.map((id) => BigInt(id).toString()))];
+}
+
 function parseInput<Schema extends z.ZodObject>(schema: Schema, raw: unknown): z.infer<Schema> {
   const parsed = schema.safeParse(raw);
   // Zod's message says what is allowed, so the caller can correct its request.
-  if (!parsed.success) throw new CourseActionError(z.prettifyError(parsed.error));
+  if (!parsed.success) throw new HttpStatusError(400, z.prettifyError(parsed.error));
   return parsed.data;
 }
 
@@ -78,7 +79,10 @@ export function action<Schema extends z.ZodObject>({
   description: string;
   courseRole: CourseRole;
   input: Schema;
-  run: (args: { ctx: CourseActionContext; input: z.infer<Schema> }) => Promise<CourseActionOutcome>;
+  run: (args: {
+    ctx: CourseActionContext;
+    input: z.infer<Schema>;
+  }) => Promise<CourseActionResponse>;
 }): CourseAction {
   return {
     description,
@@ -86,7 +90,7 @@ export function action<Schema extends z.ZodObject>({
     run: async (user, course_id, raw) => {
       const input = parseInput(schema, raw);
       const owner = await buildCourseAgentOwnerAuthz({ user, course_id });
-      if (!owner) throw new CourseActionError(NO_COURSE_ACCESS);
+      if (!owner) throw new HttpStatusError(403, NO_COURSE_ACCESS);
       if (!hasRole(owner.authz_data, [courseRole])) throw missingRole(courseRole, 'to the course');
       return await run({
         ctx: { course: owner.course, user, authz_data: owner.authz_data },
@@ -122,27 +126,30 @@ export function courseInstanceAction<
   run: (args: {
     ctx: CourseInstanceActionContext;
     input: z.infer<Schema>;
-  }) => Promise<CourseActionOutcome>;
+  }) => Promise<CourseActionResponse>;
 }): CourseAction {
   return {
     description,
     input: schema,
     run: async (user, course_id, raw) => {
       const input = parseInput(schema, raw);
+      if (!(await buildCourseAgentOwnerAuthz({ user, course_id }))) {
+        throw new HttpStatusError(403, NO_COURSE_ACCESS);
+      }
       const shortName = String(input.course_instance_short_name);
       const course_instance = await selectOptionalCourseInstanceByShortName({
         course: { id: course_id },
         shortName,
       });
       if (!course_instance) {
-        throw new CourseActionError(`This course has no course instance named "${shortName}".`);
+        throw new HttpStatusError(404, `This course has no course instance named "${shortName}".`);
       }
       const owner = await buildCourseAgentOwnerAuthz({
         user,
         course_id,
         course_instance_id: course_instance.id,
       });
-      if (!owner) throw new CourseActionError(NO_COURSE_ACCESS);
+      if (!owner) throw new HttpStatusError(403, NO_COURSE_ACCESS);
       const authz_data = CourseInstancePageAuthzDataSchema.parse(owner.authz_data);
       if (!hasRole(authz_data, [courseInstanceRole])) {
         throw missingRole(

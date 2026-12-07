@@ -870,17 +870,14 @@ it("after Stop, sends an automatic approval with the next message but delivers t
 });
 
 /** A running conversation in course 1, whose action runs PrairieLearn answers with `run`. */
-async function actionConversation(
-  run: () => Promise<Response>,
-  { saved }: { saved?: Map<string, unknown> } = {},
-) {
+async function actionConversation(run: () => Promise<Response>) {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
   const { fetch } = stubFetch({
     usage: async () => decision(),
     model: async () => await run(),
   });
-  const state = await runningConversation(saved);
+  const state = await runningConversation();
   const { conversation } = state;
   conversation['setRecord']({
     ...conversation['record'],
@@ -972,17 +969,6 @@ it('under Always approve, runs an action at once and replies with what happened'
     success: false,
     text: 'The action failed and changed nothing: The instructor needs Student Data Editor access.',
   });
-  // Non-JSON 4xx and 3xx redirects are still failed (changed nothing), never unknown.
-  answer = async () => new Response('<html>Forbidden</html>', { status: 403 });
-  expect(await request()).toEqual({
-    success: false,
-    text: 'The action failed and changed nothing: PrairieLearn rejected the action (403).',
-  });
-  answer = async () => new Response(null, { status: 302, headers: { Location: '/pl/login' } });
-  expect(await request()).toEqual({
-    success: false,
-    text: 'The action failed and changed nothing: Course actions are unavailable. Reload the PrairieLearn page.',
-  });
   answer = async () => {
     throw new Error('The operation timed out');
   };
@@ -990,29 +976,8 @@ it('under Always approve, runs an action at once and replies with what happened'
     success: false,
     text: expect.stringContaining('could not confirm whether the action ran'),
   });
-  expect(runs()).toHaveLength(5);
+  expect(runs()).toHaveLength(3);
   expect(conversation.state.reviewId).toBeNull();
-});
-
-it('keeps an Always approve outcome for delivery if the turn stream dies mid-action', async () => {
-  const answer = Promise.withResolvers<Response>();
-  const { conversation, request, reviewParts, runs } = await actionConversation(
-    () => answer.promise,
-  );
-  conversation.setApprovalMode('always_approve');
-  const reply = request();
-  await vi.waitFor(() => expect(runs()).toHaveLength(1));
-  const [part] = reviewParts();
-
-  // Simulate the runner connection dropping mid-action before finishTurn runs.
-  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(false);
-  answer.resolve(Response.json({ summary: labelSummary }));
-  await reply;
-  expect(conversation.state.reviewId).toBe(part.reviewId);
-  expect(conversation.getReview(part.reviewId)).toMatchObject({
-    running: false,
-    result: { decision: 'approved', outcome: { status: 'succeeded', summary: labelSummary } },
-  });
 });
 
 it('under Always approve, shows the card before the action runs, and delivers its outcome after Stop', async () => {
@@ -1032,7 +997,7 @@ it('under Always approve, shows the card before the action runs, and delivers it
   });
   expect(await request()).toMatchObject({
     success: false,
-    text: expect.stringContaining('has not finished'),
+    text: expect.stringContaining('still in progress'),
   });
 
   await vi.mocked(SandboxTurn).mock.results.at(-1)!.value.stop();
@@ -1054,49 +1019,6 @@ it('under Always approve, shows the card before the action runs, and delivers it
   ]);
   await conversation.onChatMessage(undefined, { requestId: 'next' });
   expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.text).toContain(labelSummary);
-});
-
-it('delivers an action denied by message with that message, without running it', async () => {
-  const { conversation, request, runs, finish } = await actionConversation(async () =>
-    Response.json({ summary: labelSummary }),
-  );
-  await request();
-  const reviewId = conversation.state.reviewId!;
-  await finish();
-  expect(
-    await conversation.decideReview(reviewId, { decision: 'denied', viaMessage: true }),
-  ).toEqual({ decision: 'denied' });
-  expect(conversation.state.reviewId).toBeNull();
-  await conversation.persistMessages([
-    ...conversation.messages,
-    { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Use the other label' }] },
-  ]);
-  await conversation.onChatMessage(undefined, { requestId: 'next' });
-  const { text } = vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input;
-  expect(text).toContain('denied the action student_labels_add_students by sending this message');
-  expect(text).toContain('Use the other label');
-  expect(runs()).toEqual([]);
-});
-
-it('tells the agent an approved action may have run when the object restarted while running it', async () => {
-  const { conversation, request, finish, saved } = await actionConversation(
-    () => new Promise<Response>(() => {}),
-  );
-  await request();
-  const reviewId = conversation.state.reviewId!;
-  await finish();
-  void conversation.decideReview(reviewId, { decision: 'approved' });
-  await vi.waitFor(() => expect(conversation.getReview(reviewId)).toHaveProperty('running', true));
-
-  const restarted = fixture(saved).conversation;
-  await restarted.onStart();
-  expect(restarted.getReview(reviewId)).toMatchObject({
-    running: false,
-    result: { decision: 'approved', outcome: { status: 'unknown' } },
-  });
-  expect(await restarted.decideReview(reviewId, { decision: 'approved' })).toEqual({
-    decision: 'approved',
-  });
 });
 
 it("keeps a review delivery's start time when it replaces a lost sandbox", async () => {
@@ -1161,6 +1083,7 @@ it('saves a review result while limited and delivers it once Resume clears the l
     ...(saved.get('conversation') as object),
     review: {
       id: 'review',
+      kind: 'changes',
       snapshot: {
         type: 'github',
         repository: 'PrairieLearn/course',
@@ -1211,6 +1134,7 @@ it('runs a review delivery that races a new limit, and stops it at its first mod
     ...(saved.get('conversation') as object),
     review: {
       id: 'review',
+      kind: 'changes',
       snapshot: {
         type: 'github',
         repository: 'PrairieLearn/course',

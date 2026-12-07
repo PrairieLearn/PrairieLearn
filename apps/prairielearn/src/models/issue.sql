@@ -1,7 +1,6 @@
 -- BLOCK select_issues_by_ids_in_course
 SELECT
-  i.id,
-  i.open
+  i.id
 FROM
   issues AS i
 WHERE

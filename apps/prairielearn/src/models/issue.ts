@@ -1,13 +1,16 @@
 import { z } from 'zod';
 
-import { loadSqlEquiv, queryOptionalScalar, queryRows, queryScalar } from '@prairielearn/postgres';
+import {
+  loadSqlEquiv,
+  queryOptionalScalar,
+  queryScalar,
+  queryScalars,
+} from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
-
-import { IssueSchema } from '../lib/db-types.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
-/** The course's own issues among `issue_ids`, in ID order. Issues caused by PrairieLearn are left out. */
+/** The course's own issue IDs among `issue_ids`, in ID order. Issues caused by PrairieLearn are left out. */
 export async function selectIssuesByIdsInCourse({
   course_id,
   issue_ids,
@@ -15,11 +18,7 @@ export async function selectIssuesByIdsInCourse({
   course_id: string;
   issue_ids: string[];
 }) {
-  return await queryRows(
-    sql.select_issues_by_ids_in_course,
-    { course_id, issue_ids },
-    IssueSchema.pick({ id: true, open: true }),
-  );
+  return await queryScalars(sql.select_issues_by_ids_in_course, { course_id, issue_ids }, IdSchema);
 }
 
 /**

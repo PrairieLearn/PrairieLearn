@@ -1,16 +1,16 @@
 import { z } from 'zod';
 
-import { AugmentedError } from '@prairielearn/error';
+import { AugmentedError, HttpStatusError } from '@prairielearn/error';
+import { run } from '@prairielearn/run';
 import { IdSchema } from '@prairielearn/zod';
 
-import { idsEqual } from '../../../../lib/id.js';
 import { insertReportedIssue } from '../../../../lib/issues.js';
 import { selectOptionalCourseInstanceById } from '../../../../models/course-instances.js';
 import { selectIssuesByIdsInCourse, updateIssuesOpen } from '../../../../models/issue.js';
 import { selectOptionalQuestionById } from '../../../../models/question.js';
-import { selectAndAuthzVariant, selectOptionalVariantById } from '../../../../models/variant.js';
+import { selectAndAuthzVariant } from '../../../../models/variant.js';
 
-import { type CourseActionContext, CourseActionError, action, count, listSome } from './action.js';
+import { type CourseActionContext, action, canonicalIds, count, listSome } from './action.js';
 
 const IssuesInputSchema = z.strictObject({
   issue_ids: z
@@ -20,16 +20,16 @@ const IssuesInputSchema = z.strictObject({
     .describe('IDs of the issues (their numbers on the Issues page, such as "12" for #12).'),
 });
 
-/** The course's issues among `issueIds`; refused if any is not the course's. */
-async function selectIssues(ctx: CourseActionContext, issueIds: string[]) {
-  const ids = [...new Set(issueIds)];
-  const issues = await selectIssuesByIdsInCourse({ course_id: ctx.course.id, issue_ids: ids });
-  const found = new Set(issues.map((issue) => issue.id));
+/** The course's issue IDs among `issueIds`; refused if any is not the course's. */
+async function selectIssueIds(ctx: CourseActionContext, issueIds: string[]) {
+  const ids = canonicalIds(issueIds);
+  const foundIds = await selectIssuesByIdsInCourse({ course_id: ctx.course.id, issue_ids: ids });
+  const found = new Set(foundIds);
   const missing = ids.filter((id) => !found.has(id));
   if (missing.length > 0) {
-    throw new CourseActionError(`This course has no issue with ID ${listSome(missing)}.`);
+    throw new HttpStatusError(404, `This course has no issue with ID ${listSome(missing)}.`);
   }
-  return issues;
+  return foundIds;
 }
 
 const ReportInputSchema = z.strictObject({
@@ -43,13 +43,37 @@ const ReportInputSchema = z.strictObject({
 
 /** The variant, question, and optional course instance if live and accessible to the user. */
 async function selectReportableVariant(ctx: CourseActionContext, variantId: string) {
-  const variant = await selectOptionalVariantById(variantId);
-  if (!variant || !idsEqual(variant.course_id, ctx.course.id)) {
-    throw new CourseActionError(`This course has no question variant with ID ${variantId}.`);
-  }
+  const variant = await run(async () => {
+    try {
+      // Without authz data, this checks access to a student's variant in its course instance,
+      // matching the question preview page.
+      return await selectAndAuthzVariant({
+        unsafe_variant_id: variantId,
+        variant_course: ctx.course,
+        authn_user: ctx.user,
+        user: ctx.user,
+        is_administrator: ctx.authz_data.is_administrator,
+      });
+    } catch (error) {
+      if (error instanceof AugmentedError && error.status === 403) {
+        if (error.message.includes('student data viewer')) {
+          throw new HttpStatusError(
+            403,
+            "This action requires Student Data Viewer access in this variant's course instance.",
+          );
+        }
+        throw new HttpStatusError(
+          403,
+          `This course has no accessible question variant with ID ${variantId}.`,
+        );
+      }
+      throw error;
+    }
+  });
   const question = await selectOptionalQuestionById(variant.question_id);
   if (question?.deleted_at !== null) {
-    throw new CourseActionError(
+    throw new HttpStatusError(
+      400,
       `Question variant ${variantId} belongs to a deleted question and cannot be reported on.`,
     );
   }
@@ -57,28 +81,10 @@ async function selectReportableVariant(ctx: CourseActionContext, variantId: stri
     ? await selectOptionalCourseInstanceById(variant.course_instance_id)
     : undefined;
   if (variant.course_instance_id && courseInstance?.deleted_at !== null) {
-    throw new CourseActionError(
+    throw new HttpStatusError(
+      400,
       `Question variant ${variantId} belongs to a deleted course instance and cannot be reported on.`,
     );
-  }
-  try {
-    // Without authz data, this checks access to a student's variant in its course instance,
-    // matching the question preview page.
-    await selectAndAuthzVariant({
-      unsafe_variant_id: variant.id,
-      variant_course: ctx.course,
-      question_id: variant.question_id,
-      authn_user: ctx.user,
-      user: ctx.user,
-      is_administrator: ctx.authz_data.is_administrator,
-    });
-  } catch (error) {
-    if (error instanceof AugmentedError && error.status === 403) {
-      throw new CourseActionError(
-        "This action requires Student Data Viewer access in this variant's course instance.",
-      );
-    }
-    throw error;
   }
   return { variant, question, courseInstance: courseInstance ?? undefined };
 }
@@ -90,14 +96,14 @@ export const issueActions = {
     courseRole: 'Editor',
     input: IssuesInputSchema,
     run: async ({ ctx, input }) => {
-      const issues = await selectIssues(ctx, input.issue_ids);
+      const issue_ids = await selectIssueIds(ctx, input.issue_ids);
       const closed = await updateIssuesOpen({
-        issue_ids: issues.map((issue) => issue.id),
+        issue_ids,
         open: false,
         course_id: ctx.course.id,
         authn_user_id: ctx.user.id,
       });
-      const unchanged = issues.length - closed;
+      const unchanged = issue_ids.length - closed;
       return {
         summary: `Closed ${count(closed, 'issue')}${unchanged > 0 ? `, and left ${unchanged} already closed` : ''}.`,
       };
@@ -109,14 +115,14 @@ export const issueActions = {
     courseRole: 'Editor',
     input: IssuesInputSchema,
     run: async ({ ctx, input }) => {
-      const issues = await selectIssues(ctx, input.issue_ids);
+      const issue_ids = await selectIssueIds(ctx, input.issue_ids);
       const reopened = await updateIssuesOpen({
-        issue_ids: issues.map((issue) => issue.id),
+        issue_ids,
         open: true,
         course_id: ctx.course.id,
         authn_user_id: ctx.user.id,
       });
-      const unchanged = issues.length - reopened;
+      const unchanged = issue_ids.length - reopened;
       return {
         summary: `Reopened ${count(reopened, 'issue')}${unchanged > 0 ? `, and left ${unchanged} already open` : ''}.`,
       };

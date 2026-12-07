@@ -43,15 +43,15 @@ export function historyBefore(history: UIMessage[], message: UIMessage | null) {
 }
 
 /** An action's result, with the action it is for. */
-export interface ActionOutcome {
+export interface NamedActionResult {
   action: string;
   result: CourseActionResult;
 }
 
 /** A result the agent has yet to receive: of file changes, or of an action. */
-export type ReviewOutcome = RequestChangesResult | ActionOutcome;
+export type ReviewOutcome = RequestChangesResult | NamedActionResult;
 
-function summarizeAction({ action, result }: ActionOutcome) {
+function summarizeAction({ action, result }: NamedActionResult) {
   if (result.decision === 'denied') return `The instructor denied the action ${action}.`;
   // Under Always approve no one decided, so this does not say who approved it.
   const approved = `The action ${action} was approved`;
@@ -178,7 +178,7 @@ export function describeReviewResult(outcome: ReviewOutcome, source: 'github' | 
   return parts.join('\n\n');
 }
 
-function describeActionResult(outcome: ActionOutcome) {
+function describeActionResult(outcome: NamedActionResult) {
   const parts = [summarizeAction(outcome)];
   const { result } = outcome;
   if (result.decision === 'denied') {
@@ -189,7 +189,7 @@ function describeActionResult(outcome: ActionOutcome) {
     parts.push(`PrairieLearn said:\n${result.outcome.message}`);
   } else if (result.outcome.status === 'unknown') {
     parts.push(
-      'Check course data for whether it took effect before asking for it again, and tell the instructor what you find.',
+      'The request may still be running or may have already finished. Check course data and tell the instructor what you find; do not ask to run it again unless you are sure it did not run and is safe to repeat.',
     );
   }
   return parts.join('\n\n');

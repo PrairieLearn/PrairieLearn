@@ -23,7 +23,6 @@ import {
 } from '../../../schemas/infoAssessment.js';
 import { parseJsonDate } from '../../../sync/course-db.js';
 import { buildCourseAgentOwnerAuthz, courseAgentEnabled } from '../../lib/course-agent/access.js';
-import { CourseActionError } from '../../lib/course-agent/actions/action.js';
 import { courseActionCatalog, runCourseAction } from '../../lib/course-agent/actions/index.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
 import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js';
@@ -183,10 +182,6 @@ router.use((_req, _res, next) => {
 router.use(((err, req, res, next) => {
   if (res.headersSent) {
     next(err);
-    return;
-  }
-  if (err instanceof CourseActionError) {
-    res.status(400).json({ message: err.message });
     return;
   }
   if (err instanceof HttpStatusError && err.status < 500) {

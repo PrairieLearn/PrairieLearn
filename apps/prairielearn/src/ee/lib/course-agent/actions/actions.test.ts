@@ -16,8 +16,6 @@ import {
 import * as helperCourse from '../../../../tests/helperCourse.js';
 import * as helperDb from '../../../../tests/helperDb.js';
 
-import { CourseActionError } from './action.js';
-
 import { runCourseAction } from './index.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -84,11 +82,10 @@ it('reports an issue as the instructor', async () => {
   ]);
 });
 
-it('refuses input that does not parse, missing targets, deleted questions, or missing roles', async () => {
-  await expect(run('issues_report', { variant_id: variantId })).rejects.toThrow('description');
+it('refuses missing targets, deleted questions, or missing roles', async () => {
   await expect(
     run('issues_report', { variant_id: variantId, description: 'x' }, student),
-  ).rejects.toThrow(CourseActionError);
+  ).rejects.toMatchObject({ status: 403 });
   await expect(run('issues_close', { issue_ids: ['999999999'] })).rejects.toThrow(
     'no issue with ID 999999999',
   );
@@ -127,9 +124,6 @@ it('labels students by UID or by enrollment ID, only with student data access in
   await expect(run('student_labels_remove_students', byEnrollment)).resolves.toEqual({
     summary: 'Removed 1 student from the label "Section A".',
   });
-  await expect(
-    run('student_labels_add_students', { ...byEnrollment, uids: [student.uid] }),
-  ).rejects.toThrow('either enrollment_ids or uids');
 });
 
 it('reopens closed issues once, leaving open ones as they are', async () => {

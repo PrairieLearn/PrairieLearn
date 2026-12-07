@@ -67,22 +67,19 @@ export async function buildCourseAgentOwnerAuthz({
   course_id: string;
   course_instance_id?: string | null;
 }) {
-  const { authzData, course, institution, courseInstance } = await constructCourseOrInstanceContext(
-    {
-      user,
-      course_id,
-      course_instance_id,
-      ip: null,
-      req_date: new Date(),
-      is_administrator: false,
-      overrides: { mode: 'Public' },
-    },
-  );
+  const { authzData, course, institution } = await constructCourseOrInstanceContext({
+    user,
+    course_id,
+    course_instance_id,
+    ip: null,
+    req_date: new Date(),
+    is_administrator: false,
+    overrides: { mode: 'Public' },
+  });
   if (!authzData) return null;
   return {
     course,
     institution,
-    courseInstance,
     authz_data: makePageAuthzData({ authzData, is_administrator: false }),
   };
 }
