@@ -61,7 +61,7 @@ WITH
     SELECT
       assessment_id,
       $user_id,
-      $user_id,
+      $user_id AS auth_user_id,
       1
     FROM
       target_aq
@@ -103,7 +103,7 @@ SELECT
   1,
   target_aq.course_instance_id,
   new_iq.id,
-  $user_id,
+  $user_id AS authn_user_id,
   $user_id,
   'seed',
   '{}',
