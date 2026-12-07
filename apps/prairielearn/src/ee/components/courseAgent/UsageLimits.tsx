@@ -13,11 +13,13 @@ export function formatResetInterval(milliseconds: number) {
 }
 
 /**
- * The user's usage limits from PrairieLearn, refreshed as the agent records usage, and the
- * current time for their countdowns. `reachedUntil` is when every reached limit has reset, or
- * null if none is reached; it is undefined until the limits load.
+ * The user's usage limits from PrairieLearn, and the current time for their countdowns.
+ * `reachedUntil` is when every reached limit has reset, or null if none is reached; it is
+ * undefined until the limits load.
  */
-export function useUsageLimits() {
+export function useUsageLimits({
+  refetchInterval = false,
+}: { refetchInterval?: number | false } = {}) {
   const trpc = useTRPC();
   const [now, setNow] = useState(Date.now);
   // Keep the countdowns current, and notice a reset soon after it passes.
@@ -25,16 +27,14 @@ export function useUsageLimits() {
     const timer = window.setInterval(() => setNow(Date.now()), 10_000);
     return () => window.clearInterval(timer);
   }, []);
-  // Usage is recorded every 30 seconds or so while the agent works.
   const query = useQuery({
     ...trpc.courseAgent.limits.queryOptions(),
-    refetchInterval: 30_000,
+    refetchInterval,
   });
   // Limits cached from before the user was blocked may predate the limit, so only a successful
   // fetch since this mounted decides whether one is reached; a failed one keeps the cached data.
   const reached = (query.isFetchedAfterMount && query.isSuccess ? query.data : undefined)?.flatMap(
-    ({ used, resetsAt }) =>
-      used >= 1 && resetsAt && resetsAt.getTime() > now ? [resetsAt.getTime()] : [],
+    ({ used, resetsAt }) => (used >= 1 && resetsAt.getTime() > now ? [resetsAt.getTime()] : []),
   );
   const reachedUntil = reached && (reached.length > 0 ? Math.max(...reached) : null);
   return { query, now, reachedUntil };
@@ -56,13 +56,13 @@ export function UsageLimits({
   return (
     <ul className={clsx('list-unstyled small', className)}>
       {query.data.map(({ window, used, resetsAt }) => {
-        const remaining = resetsAt ? resetsAt.getTime() - now : 0;
+        const remaining = resetsAt.getTime() - now;
         // A window that has ended resets in full, as PrairieLearn will see it on the next request.
         const percent = remaining > 0 ? Math.min(100, Math.floor(used * 100)) : 0;
         return (
           <li key={window}>
             {windowLabel[window]}: {percent}% used
-            {remaining > 0 && `, resets in ${formatResetInterval(remaining)}`}
+            {remaining > 0 && used > 0 && `, resets in ${formatResetInterval(remaining)}`}
           </li>
         );
       })}

@@ -777,13 +777,6 @@ export const CourseAgentUsageReportSchema = z.object({
 });
 export type CourseAgentUsageReport = z.infer<typeof CourseAgentUsageReportSchema>;
 
-export const CourseAgentUsageWindowSchema = z.object({
-  session_started_at: DateFromISOString,
-  user_id: IdSchema,
-  week_started_at: DateFromISOString,
-});
-export type CourseAgentUsageWindow = z.infer<typeof CourseAgentUsageWindowSchema>;
-
 export const CourseSchema = z.object({
   ai_grading_free_credit_redemptions_used: z.number(),
   announcement_color: z.string().nullable(),
@@ -1933,7 +1926,6 @@ export const TableNames = [
   'course_agent_conversations',
   'course_agent_reviews',
   'course_agent_usage_reports',
-  'course_agent_usage_windows',
   'course_agent_user_settings',
   'course_instance_access_rules',
   'course_instance_ai_grading_credentials',

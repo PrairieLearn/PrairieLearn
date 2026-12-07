@@ -937,7 +937,7 @@ it('estimates a cut-off request from its size, its generating time and what it s
   expect(reports().at(-1)?.usage).toEqual({
     ...emptyUsage(),
     inputTokens: 500 + 500,
-    outputTokens: 1_000 + 128_000,
+    outputTokens: 1_000 + 16_000,
   });
 });
 

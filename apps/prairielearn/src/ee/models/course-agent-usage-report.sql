@@ -29,9 +29,29 @@ VALUES
     $cost,
     $created_at
   )
-ON CONFLICT (course_agent_conversation_id, report_id) DO NOTHING
-RETURNING
-  id;
+ON CONFLICT (course_agent_conversation_id, report_id) DO NOTHING;
+
+-- BLOCK select_user_window_costs
+SELECT
+  coalesce(
+    sum(cost) FILTER (
+      WHERE
+        created_at >= $session_since
+    ),
+    0
+  ) AS session_cost,
+  coalesce(
+    sum(cost) FILTER (
+      WHERE
+        created_at >= $week_since
+    ),
+    0
+  ) AS week_cost
+FROM
+  course_agent_usage_reports
+WHERE
+  user_id = $user_id
+  AND created_at >= least($session_since, $week_since);
 
 -- BLOCK select_conversation_usage
 SELECT

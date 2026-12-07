@@ -86,6 +86,7 @@ function DeadlineCountdown({ deadlineAt }: { deadlineAt: string | null }) {
 
 /** Polls the limits only while the menu is open. */
 function UsageLimitsInStats() {
-  const usage = useUsageLimits();
+  // Usage is recorded every 30 seconds or so while the agent works.
+  const usage = useUsageLimits({ refetchInterval: 30_000 });
   return <UsageLimits usage={usage} className="mb-0" />;
 }

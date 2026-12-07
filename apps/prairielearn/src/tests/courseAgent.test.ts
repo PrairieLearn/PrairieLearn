@@ -9,7 +9,7 @@ import fs from 'fs-extra';
 import { io } from 'socket.io-client';
 import * as tar from 'tar';
 import { dir as temporaryDirectory } from 'tmp-promise';
-import { afterAll, assert, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import {
   PageCatalogSchema,
@@ -222,65 +222,90 @@ describe('Course agent access and conversation privacy', () => {
     expect(usage.cost).toBeCloseTo(0.03151, 8);
   });
 
-  test('limits spending per user in five-hour and weekly windows', async () => {
+  test('limits spending per user in fixed five-hour and weekly UTC windows', async () => {
     await withConfig(
       { courseAgentSessionLimitDollars: 50, courseAgentWeeklyLimitDollars: 100 },
       async () => {
         await execute(sql.delete_usage, { user_id: owner.id });
         const a = (await createConversation(owner)).agent_conversation_id;
         const b = (await createConversation(owner)).agent_conversation_id;
-        // gpt-6-luna output costs $0.50 per million tokens, so 80M tokens is $40.
-        expect(await decision(await report(a, usageReport(80_000_000)))).toEqual({
-          status: 'allowed',
-        });
-        expect(await decision(await report(b, usageReport(18_000_000)))).toEqual({
-          status: 'allowed',
-        });
-        const [session] = await selectCourseAgentUsageLimits(owner.id);
-        assert(session.resetsAt);
-        expect(await decision(await report(a, usageReport(2_000_000)))).toEqual({
-          status: 'limited',
-          retryAt: session.resetsAt.toISOString(),
-        });
-        expect(await decision(await report(b, usageReport()))).toMatchObject({
-          status: 'limited',
-        });
         const other = await createConversation(otherOwner);
-        expect(await decision(await report(other.agent_conversation_id, usageReport()))).toEqual({
-          status: 'allowed',
-        });
+        // 2026-12-06T23:00Z..2026-12-07T04:00Z is a 5-hour UTC window straddling Monday 00:00 UTC.
+        let nowMs = Date.UTC(2026, 11, 6, 23, 30, 0);
+        const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+        try {
+          // gpt-6-luna output costs $0.50 per million tokens, so 80M tokens is $40.
+          expect(await decision(await report(a, usageReport(80_000_000)))).toEqual({
+            status: 'allowed',
+          });
+          expect(await decision(await report(b, usageReport(18_000_000)))).toEqual({
+            status: 'allowed',
+          });
+          expect(await decision(await report(a, usageReport(2_000_000)))).toEqual({
+            status: 'limited',
+            retryAt: '2026-12-07T04:00:00.000Z',
+          });
+          expect(await decision(await report(b, usageReport()))).toMatchObject({
+            status: 'limited',
+          });
+          expect(await decision(await report(other.agent_conversation_id, usageReport()))).toEqual({
+            status: 'allowed',
+          });
 
-        // Five hours later the session resets in full, but its usage still counts this week.
-        await execute(sql.move_usage_back, { user_id: owner.id, hours: 5 });
-        expect(await decision(await report(a, usageReport()))).toEqual({ status: 'allowed' });
-        const [restarted, week] = await selectCourseAgentUsageLimits(owner.id);
-        expect(restarted).toEqual({ window: 'session', used: 0, resetsAt: expect.any(Date) });
-        assert(week.resetsAt);
-        expect(week.used).toBeCloseTo(0.5, 6);
-        // Reaching both limits waits for the later reset, the end of the week.
-        const last = usageReport(100_000_000);
-        expect(await decision(await report(a, last))).toEqual({
-          status: 'limited',
-          retryAt: week.resetsAt.toISOString(),
-        });
-        // The session counts only the $50 since it restarted; the week counts all $100.
-        const [reached, reachedWeek] = await selectCourseAgentUsageLimits(owner.id);
-        expect(reached.used).toBeCloseTo(1, 6);
-        expect(reachedWeek.used).toBeCloseTo(1, 6);
+          // Crossing Monday 00:00 UTC resets the week while the straddling 5-hour window stays limited.
+          nowMs = Date.UTC(2026, 11, 7, 0, 30, 0);
+          expect(await decision(await report(a, usageReport()))).toEqual({
+            status: 'limited',
+            retryAt: '2026-12-07T04:00:00.000Z',
+          });
+          expect(await selectCourseAgentUsageLimits(owner.id)).toEqual([
+            { window: 'session', used: 1, resetsAt: new Date('2026-12-07T04:00:00.000Z') },
+            { window: 'week', used: 0, resetsAt: new Date('2026-12-14T00:00:00.000Z') },
+          ]);
 
-        // A week later both windows have ended, so the next request starts both in full. A retry
-        // of a report already recorded is not a request, so it starts neither.
-        await execute(sql.move_usage_back, { user_id: owner.id, hours: 7 * 24 });
-        const ended = [
-          { window: 'session', used: 0, resetsAt: null },
-          { window: 'week', used: 0, resetsAt: null },
-        ];
-        expect(await decision(await report(a, last))).toEqual({ status: 'allowed' });
-        expect(await selectCourseAgentUsageLimits(owner.id)).toEqual(ended);
-        expect(await decision(await report(a, usageReport()))).toEqual({ status: 'allowed' });
-        const [newSession, newWeek] = await selectCourseAgentUsageLimits(owner.id);
-        expect(newSession.resetsAt).not.toBeNull();
-        expect(newWeek.resetsAt).not.toBeNull();
+          // At 04:00 UTC the 5-hour window resets in full.
+          nowMs = Date.UTC(2026, 11, 7, 4, 0, 0);
+          expect(await decision(await report(a, usageReport(100_000_000)))).toEqual({
+            status: 'limited',
+            retryAt: '2026-12-07T09:00:00.000Z',
+          });
+
+          // In the next 5-hour window, session resets while the week keeps the earlier $50.
+          nowMs = Date.UTC(2026, 11, 7, 9, 0, 0);
+          expect(await decision(await report(a, usageReport()))).toEqual({ status: 'allowed' });
+          const [restarted, week] = await selectCourseAgentUsageLimits(owner.id);
+          expect(restarted).toEqual({
+            window: 'session',
+            used: 0,
+            resetsAt: new Date('2026-12-07T14:00:00.000Z'),
+          });
+          expect(week.used).toBeCloseTo(0.5, 6);
+
+          // Reaching both limits waits for the later reset, next Monday at 00:00 UTC.
+          const last = usageReport(100_000_000);
+          expect(await decision(await report(a, last))).toEqual({
+            status: 'limited',
+            retryAt: '2026-12-14T00:00:00.000Z',
+          });
+          // Retrying the same report ID does not count it twice.
+          expect(await decision(await report(a, last))).toEqual({
+            status: 'limited',
+            retryAt: '2026-12-14T00:00:00.000Z',
+          });
+          const [reached, reachedWeek] = await selectCourseAgentUsageLimits(owner.id);
+          expect(reached.used).toBeCloseTo(1, 6);
+          expect(reachedWeek.used).toBeCloseTo(1, 6);
+
+          // Next Monday at 00:00 UTC both windows have reset.
+          nowMs = Date.UTC(2026, 11, 14, 0, 0, 0);
+          expect(await decision(await report(a, usageReport()))).toEqual({ status: 'allowed' });
+          expect(await selectCourseAgentUsageLimits(owner.id)).toEqual([
+            { window: 'session', used: 0, resetsAt: new Date('2026-12-14T01:00:00.000Z') },
+            { window: 'week', used: 0, resetsAt: new Date('2026-12-21T00:00:00.000Z') },
+          ]);
+        } finally {
+          nowSpy.mockRestore();
+        }
       },
     );
   });

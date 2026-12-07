@@ -662,9 +662,9 @@ export const ConfigSchema = z.object({
   aiQuestionGenerationRateLimitDollars: z.number().default(1),
   /**
    * The course agent's spending limits in US dollars, applied per user across courses and
-   * conversations. The session limit covers five hours and the weekly limit seven days; each
-   * starts with the user's first request after the previous one ended. Turn the agent off with
-   * its feature flag rather than a zero limit.
+   * conversations. The session limit covers fixed five-hour UTC windows and the weekly limit
+   * covers seven-day windows resetting Monday at 00:00 UTC. Turn the agent off with its feature
+   * flag rather than a zero limit.
    */
   courseAgentSessionLimitDollars: z.number().positive().default(2),
   courseAgentWeeklyLimitDollars: z.number().positive().default(10),

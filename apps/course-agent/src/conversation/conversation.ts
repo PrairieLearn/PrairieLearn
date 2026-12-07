@@ -93,9 +93,10 @@ export interface MeteringState {
 // Reasoning is not streamed, so the time covers it, while the output that was streamed sets a floor.
 const ESTIMATED_CHARACTERS_PER_TOKEN = 4;
 const ESTIMATED_OUTPUT_TOKENS_PER_SECOND = 100;
-// A stalled stream can stay open until the turn ends, so the estimate is capped near the most a
-// model request can output.
-const MAX_ESTIMATED_OUTPUT_TOKENS = 128_000;
+// A stalled stream can stay open until the turn ends, so cap the time-based estimate rather than
+// letting a provider hang exhaust the user's session limit. Streamed visible output can still
+// exceed this cap.
+const MAX_ESTIMATED_GENERATED_OUTPUT_TOKENS = 16_000;
 // Inline images inflate a request's size far beyond its tokens, so the input estimate is capped
 // near the model's context window.
 const MAX_ESTIMATED_INPUT_TOKENS = 400_000;
@@ -198,7 +199,10 @@ function estimateUsage(tally: ModelRequestTally): Usage {
       Math.ceil(tally.bodyLength / ESTIMATED_CHARACTERS_PER_TOKEN),
       MAX_ESTIMATED_INPUT_TOKENS,
     ),
-    outputTokens: Math.max(visibleTokens, Math.min(generatedTokens, MAX_ESTIMATED_OUTPUT_TOKENS)),
+    outputTokens: Math.max(
+      visibleTokens,
+      Math.min(generatedTokens, MAX_ESTIMATED_GENERATED_OUTPUT_TOKENS),
+    ),
   };
 }
 
@@ -735,8 +739,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         model: this.record.config.model,
         usage: this.metering.unreported,
       };
-      // A report without usage only asks for a decision. It is not saved for retry: a retry would
-      // ask after the user stopped, and could start a usage window they have not used.
+      // A report without usage only asks for a decision, so there is nothing to persist for retry.
       if (!isEmptyUsage(report.usage)) {
         this.saveMetering({ ...this.metering, pending: report, unreported: emptyUsage() });
       }
