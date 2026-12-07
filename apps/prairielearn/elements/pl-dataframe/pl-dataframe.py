@@ -2,7 +2,6 @@ import pprint
 from enum import Enum
 from typing import assert_never
 
-import chevron
 import lxml.html
 import pandas as pd
 import prairielearn as pl
@@ -192,4 +191,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         html_params["num_rows"], html_params["num_cols"] = frame.shape
 
     with open("pl-dataframe.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+        return pl.render_mustache(f, html_params).strip()

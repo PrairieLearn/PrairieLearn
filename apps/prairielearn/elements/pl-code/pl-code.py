@@ -5,7 +5,6 @@ from html import escape, unescape
 from textwrap import dedent
 from typing import Any
 
-import chevron
 import lxml.html
 import prairielearn as pl
 import pygments
@@ -365,4 +364,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     }
 
     with open("pl-code.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+        return pl.render_mustache(f, html_params).strip()

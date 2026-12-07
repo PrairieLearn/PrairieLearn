@@ -2,7 +2,6 @@ from enum import Enum
 from random import choice
 from typing import Any, assert_never
 
-import chevron
 import lxml.html
 import prairielearn as pl
 import unit_utils as uu
@@ -208,7 +207,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         editable = data["editable"]
 
         # Get info strings
-        info = chevron.render(
+        info = pl.render_mustache(
             template,
             {"format": True, "only_units": grading_mode is GradingMode.ONLY_UNITS},
         ).strip()
@@ -263,7 +262,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        return chevron.render(template, html_params).strip()
+        return pl.render_mustache(template, html_params).strip()
 
     elif data["panel"] == "submission":
         html_params = {
@@ -313,7 +312,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "missing_input", False
         )
 
-        return chevron.render(template, html_params).strip()
+        return pl.render_mustache(template, html_params).strip()
 
     elif data["panel"] == "answer":
         a_tru = data["correct_answers"].get(name, None)
@@ -332,7 +331,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             display.value: True,
         }
 
-        return chevron.render(template, html_params).strip()
+        return pl.render_mustache(template, html_params).strip()
 
     assert_never(data["panel"])
 

@@ -5,7 +5,6 @@ import math
 import random
 import warnings
 
-import chevron
 import defaults
 import elements
 import lxml.etree
@@ -211,7 +210,7 @@ def render_controls(template: str, elem: lxml.html.HtmlElement) -> str:
                 opts["placed_by_user"] = True
             if "type" not in opts:
                 opts["type"] = type_name
-            return chevron.render(
+            return pl.render_mustache(
                 template,
                 {
                     "render_button": True,
@@ -405,7 +404,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 score_type, score_value = pl.determine_score_params(score)
                 html_params[score_type] = score_value
 
-    return chevron.render(template, html_params).strip()
+    return pl.render_mustache(template, html_params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

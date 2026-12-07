@@ -1,6 +1,5 @@
 import math
 
-import chevron
 import lxml.html
 import prairielearn as pl
 
@@ -58,4 +57,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             hints_to_display.append(hint_dict)
 
     with open("pl-hidden-hints.mustache") as f:
-        return chevron.render(f, {"hints": hints_to_display}).strip()
+        return pl.render_mustache(f, {"hints": hints_to_display}).strip()

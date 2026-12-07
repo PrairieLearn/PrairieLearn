@@ -1,6 +1,5 @@
 from enum import Enum
 
-import chevron
 import lxml.html
 import numpy as np
 import prairielearn as pl
@@ -232,4 +231,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     }
 
     with open("pl-variable-output.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+        return pl.render_mustache(f, html_params).strip()

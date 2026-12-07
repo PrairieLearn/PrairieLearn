@@ -6,7 +6,6 @@ import re
 import string
 from typing import Any, Literal, NotRequired, TypedDict, cast
 
-import chevron
 import lxml.html
 import prairielearn as pl
 from pl_sketch_grading import grade_submission
@@ -985,7 +984,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         html_params["overlay_solution"] = json.dumps(overlay_displayed)
 
     with open("pl-sketch.mustache") as f:
-        return chevron.render(f, html_params).strip()
+        return pl.render_mustache(f, html_params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

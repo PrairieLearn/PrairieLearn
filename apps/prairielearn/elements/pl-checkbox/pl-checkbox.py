@@ -5,7 +5,6 @@ from enum import Enum
 from itertools import count
 from typing import Any, NamedTuple, assert_never, cast
 
-import chevron
 import lxml.html
 import prairielearn as pl
 
@@ -100,7 +99,7 @@ def generate_grading_text(
     }
 
     with open(CHECKBOX_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-        return chevron.render(f, grading_text_params).strip()
+        return pl.render_mustache(f, grading_text_params).strip()
 
 
 def generate_options_range_text(
@@ -624,7 +623,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             html_params[score_type] = score_value
 
         with open(CHECKBOX_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-            return chevron.render(f, html_params).strip()
+            return pl.render_mustache(f, html_params).strip()
 
     elif data["panel"] == "submission":
         blank_submission = False
@@ -683,7 +682,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 html_params[score_type] = score_value
 
             with open(CHECKBOX_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-                return chevron.render(f, html_params).strip()
+                return pl.render_mustache(f, html_params).strip()
         else:
             html_params = {
                 "submission": True,
@@ -692,7 +691,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 "inline": inline,
             }
             with open(CHECKBOX_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-                return chevron.render(f, html_params).strip()
+                return pl.render_mustache(f, html_params).strip()
 
     elif data["panel"] == "answer":
         if pl.get_boolean_attrib(
@@ -711,7 +710,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             ),
         }
         with open(CHECKBOX_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-            return chevron.render(f, html_params).strip()
+            return pl.render_mustache(f, html_params).strip()
 
     else:
         assert_never(data["panel"])

@@ -1,6 +1,5 @@
 import os
 
-import chevron
 import lxml.html
 import prairielearn as pl
 
@@ -42,6 +41,6 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     }
 
     with open("pl-prairiedraw-figure.mustache") as f:
-        html = chevron.render(f, html_params).strip()
+        html = pl.render_mustache(f, html_params).strip()
 
     return html

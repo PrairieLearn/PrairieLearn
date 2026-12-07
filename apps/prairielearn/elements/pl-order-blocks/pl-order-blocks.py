@@ -7,7 +7,6 @@ from collections import defaultdict
 from copy import deepcopy
 from typing import NotRequired, TypedDict, assert_never
 
-import chevron
 import lxml.html
 import prairielearn as pl
 from dag_checker import (
@@ -440,7 +439,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         html_params.update(score_params)
 
         with open("pl-order-blocks.mustache", encoding="utf-8") as f:
-            html = chevron.render(f, html_params)
+            html = pl.render_mustache(f, html_params)
         return html
 
     elif data["panel"] == "submission":
@@ -495,7 +494,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         html_params.update(score_params)
 
         with open("pl-order-blocks.mustache", encoding="utf-8") as f:
-            html = chevron.render(f, html_params)
+            html = pl.render_mustache(f, html_params)
         return html
 
     elif data["panel"] == "answer":
@@ -570,7 +569,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             ),
         }
         with open("pl-order-blocks.mustache", encoding="utf-8") as f:
-            html = chevron.render(f, html_params)
+            html = pl.render_mustache(f, html_params)
         return html
 
     else:

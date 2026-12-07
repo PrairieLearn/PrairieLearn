@@ -2,7 +2,6 @@ import random
 from enum import Enum
 from typing import assert_never
 
-import chevron
 import lxml.html
 import prairielearn as pl
 
@@ -147,7 +146,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         assert_never(data["panel"])
 
     with open("pl-dropdown.mustache", encoding="utf-8") as f:
-        html = chevron.render(f, html_params).strip()
+        html = pl.render_mustache(f, html_params).strip()
     return html
 
 

@@ -3,7 +3,6 @@ import json
 import re
 from pathlib import Path
 
-import chevron
 import lxml.html
 import prairielearn as pl
 from lxml.html import HtmlElement
@@ -179,7 +178,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     }
 
     with open("pl-excalidraw.mustache", encoding="utf-8") as template:
-        return chevron.render(template, render_data)
+        return pl.render_mustache(template, render_data)
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

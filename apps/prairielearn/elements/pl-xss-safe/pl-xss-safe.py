@@ -1,7 +1,6 @@
 import base64
 import os
 
-import chevron
 import lxml.html
 import prairielearn as pl
 
@@ -83,4 +82,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     }
 
     with open("pl-xss-safe.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+        return pl.render_mustache(f, html_params).strip()

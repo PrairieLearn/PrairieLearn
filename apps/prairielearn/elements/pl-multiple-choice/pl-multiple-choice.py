@@ -6,7 +6,6 @@ from collections import Counter
 from enum import Enum
 from typing import NamedTuple, assert_never
 
-import chevron
 import lxml.html
 import prairielearn as pl
 
@@ -599,7 +598,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             html_params[score_type] = score_value
 
         with open(MULTIPLE_CHOICE_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-            return chevron.render(f, html_params).strip()
+            return pl.render_mustache(f, html_params).strip()
 
     elif data["panel"] == "submission":
         parse_error = data["format_errors"].get(name, None)
@@ -635,7 +634,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 html_params["feedback"] = feedback
 
         with open(MULTIPLE_CHOICE_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-            return chevron.render(f, html_params).strip()
+            return pl.render_mustache(f, html_params).strip()
 
     elif data["panel"] == "answer":
         if not pl.get_boolean_attrib(
@@ -660,7 +659,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             ),
         }
         with open(MULTIPLE_CHOICE_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-            return chevron.render(f, html_params).strip()
+            return pl.render_mustache(f, html_params).strip()
 
     assert_never(data["panel"])
 

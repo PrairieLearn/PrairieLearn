@@ -4,7 +4,6 @@ from sys import get_int_max_str_digits
 from typing import assert_never
 
 import big_o_utils as bou
-import chevron
 import lxml.html
 import prairielearn as pl
 import prairielearn.sympy_utils as psu
@@ -192,7 +191,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     with open(BIG_O_INPUT_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
         template = f.read()
 
-    info = chevron.render(template, info_params).strip()
+    info = pl.render_mustache(template, info_params).strip()
 
     # First, prepare the parse error since this gets used in multiple panels
     parse_error: str | None = data["format_errors"].get(name)
@@ -215,7 +214,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         parse_error = None
     # Use the existing format text in the invalid popup and render it
     elif parse_error is not None:
-        parse_error += chevron.render(
+        parse_error += pl.render_mustache(
             template, {"format_error": True, "format_string": info}
         ).strip()
 
@@ -250,7 +249,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             score_type, score_value = pl.determine_score_params(score)
             html_params[score_type] = score_value
 
-        return chevron.render(template, html_params).strip()
+        return pl.render_mustache(template, html_params).strip()
 
     elif data["panel"] == "submission":
         # No need to escape the raw_submitted_answer,
@@ -274,7 +273,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 data["partial_scores"].get(name, {}).get("feedback")
             )
 
-        return chevron.render(template, html_params).strip()
+        return pl.render_mustache(template, html_params).strip()
 
     # Display the correct answer.
     elif data["panel"] == "answer":
@@ -294,7 +293,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             display.value: True,
         }
 
-        return chevron.render(template, html_params).strip()
+        return pl.render_mustache(template, html_params).strip()
 
     assert_never(data["panel"])
 

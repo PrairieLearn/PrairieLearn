@@ -1,4 +1,3 @@
-import chevron
 import lxml.html
 import prairielearn as pl
 from prairielearn.colors import PLColor
@@ -43,4 +42,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     }
 
     with open("pl-file-preview.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+        return pl.render_mustache(f, html_params).strip()

@@ -4,7 +4,6 @@ from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import Any, assert_never
 
-import chevron
 import lxml.html
 import numpy as np
 import prairielearn as pl
@@ -298,7 +297,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         if show_correct_answer:
             html_params["correct_answer"] = format_true_ans(element, data, name)
 
-        html_params["info"] = chevron.render(template, info_params).strip()
+        html_params["info"] = pl.render_mustache(template, info_params).strip()
 
         # Within mustache, the shortformat generates the placeholder that is used as a placeholder inside of the numeric entry.
         # Here we opt to not generate the value, hence the placeholder is empty.
@@ -312,7 +311,9 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             info_params["shortformat"] = pl.get_boolean_attrib(
                 element, "show-placeholder", SHOW_PLACEHOLDER_DEFAULT
             )
-            html_params["placeholder"] = chevron.render(template, info_params).strip()
+            html_params["placeholder"] = pl.render_mustache(
+                template, info_params
+            ).strip()
 
         # Determine the title of the popup based on what information is being shown
         html_params["popup_title"] = "Number" if show_help_text else "Correct Answer"
@@ -321,7 +322,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         if show_help_text:
             html_params["show_info"] = True
 
-        return chevron.render(template, html_params).strip()
+        return pl.render_mustache(template, html_params).strip()
 
     elif data["panel"] == "submission":
         parse_error = data["format_errors"].get(name, None)
@@ -369,7 +370,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
         html_params["feedback"] = partial_score.get("feedback", None)
 
-        return chevron.render(template, html_params).strip()
+        return pl.render_mustache(template, html_params).strip()
 
     elif data["panel"] == "answer":
         if show_correct_answer:
@@ -380,7 +381,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 "correct_answer": format_true_ans(element, data, name),
                 display.value: True,
             }
-            return chevron.render(template, html_params).strip()
+            return pl.render_mustache(template, html_params).strip()
         return ""
 
     assert_never(data["panel"])
@@ -398,7 +399,7 @@ def get_format_string(
         "format_error_message": message,
     }
     with open(NUMBER_INPUT_MUSTACHE_TEMPLATE_NAME, encoding="utf-8") as f:
-        return chevron.render(f, params).strip()
+        return pl.render_mustache(f, params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:

@@ -824,12 +824,34 @@ wheels = [
 ]
 
 [[package]]
+name = "more-itertools"
+version = "11.2.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/52/b8/c63995bebbb9ac9c059350e0fb8c82c2420c85aeca7d34e40aecf3df9281/more_itertools-11.2.1.tar.gz", hash = "sha256:cbf08fd0af284dc69718b9b76a8e6203df624d70209ea511e4219d350c856f63", size = 154133, upload-time = "2026-10-14T18:50:30.407Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5d/57/3c4b1c6f2e0cc29ba023802458ea3d2a996f87085559e4a5f2192d549532/more_itertools-11.2.1-py3-none-any.whl", hash = "sha256:35a7377edd1dd6608dcb2cdf534ded55ea32d49448875ad042cd3f879fb1ded0", size = 74405, upload-time = "2026-10-14T18:50:29.116Z" },
+]
+
+[[package]]
 name = "mpmath"
 version = "1.3.0"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e0/47/dd32fa426cc72114383ac549964eecb20ecfd886d1e5ccf5340b55b02f57/mpmath-1.3.0.tar.gz", hash = "sha256:7a28eb2a9774d00c7bc92411c19a89209d5da7c4c9a9e227be8330a23a25b91f", size = 508106, upload-time = "2023-03-07T16:47:11.061Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl", hash = "sha256:a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c", size = 536198, upload-time = "2023-03-07T16:47:09.197Z" },
+]
+
+[[package]]
+name = "mystace"
+version = "1.0.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "more-itertools" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/dc/5f/851b70cc27ea102c824888f820443150af47f287d098c5cbe85d6f16b6b3/mystace-1.0.1.tar.gz", hash = "sha256:16327365db587e10f443991f3db19783a0d1c64c9ee0e4605bef8ff1b70c5f3d", size = 65416, upload-time = "2025-12-19T02:54:29.468Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e7/1c/49f77d16fc4146c1e93bdbfacb7373d70565ef8352e8440a1cfab5d81b67/mystace-1.0.1-py3-none-any.whl", hash = "sha256:8abb5c72aab676798c8a96f1892b3c7e9f40ea5e63c4551981716be14f0cafb5", size = 12351, upload-time = "2025-12-19T02:54:30.371Z" },
 ]
 
 [[package]]
@@ -1054,6 +1076,7 @@ dependencies = [
     { name = "jsonschema" },
     { name = "lxml" },
     { name = "matplotlib" },
+    { name = "mystace" },
     { name = "networkx" },
     { name = "nltk" },
     { name = "numpy" },
@@ -1126,6 +1149,7 @@ requires-dist = [
     { name = "jsonschema", specifier = "==4.26.0" },
     { name = "lxml", specifier = "==6.1.3" },
     { name = "matplotlib", specifier = "==3.11.2" },
+    { name = "mystace", specifier = "==1.0.1" },
     { name = "networkx", specifier = "==3.7" },
     { name = "nltk", specifier = "==3.10.3" },
     { name = "numpy", specifier = "==2.4.6" },

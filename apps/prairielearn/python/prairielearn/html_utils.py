@@ -5,12 +5,14 @@ from prairielearn import ...
 ```
 """
 
+import functools
 import html
 import re
 from enum import Enum
-from typing import Any, overload
+from typing import Any, TextIO, overload
 
 import lxml.html
+import mystace
 
 from prairielearn.colors import PLColor
 from prairielearn.misc_utils import escape_unicode_string
@@ -29,6 +31,7 @@ __all__ = [
     "is_boolean_value",
     "is_float_value",
     "is_integer_value",
+    "render_mustache",
 ]
 
 # From https://gitlab.gnome.org/GNOME/libxml2/-/blob/4aa08c80b711ab296f6e6ecab24df8cf6d0be5fc/HTMLtree.c#L305-309
@@ -482,3 +485,29 @@ def escape_invalid_string(string: str) -> str:
         The sanitized user input wrapped in a code block.
     """
     return f'<code class="user-output-invalid">{html.escape(escape_unicode_string(string))}</code>'
+
+
+# Parsing dominates the cost of rendering a template, so we keep parsed
+# templates around. The zygote pre-populates this with the built-in element
+# templates so that forked workers inherit them.
+@functools.lru_cache(maxsize=256)
+def parse_mustache_template(template: str) -> mystace.MustacheRenderer:
+    """Parse a Mustache template, reusing a cached result for identical templates.
+
+    Returns:
+        A renderer for the template.
+    """
+    return mystace.MustacheRenderer.from_template(template)
+
+
+def render_mustache(template: str | TextIO, data: dict[str, Any]) -> str:
+    """Render a Mustache template, caching the parsed template.
+
+    This is a faster replacement for `chevron.render(template, data)`.
+
+    Returns:
+        The rendered template.
+    """
+    if not isinstance(template, str):
+        template = template.read()
+    return parse_mustache_template(template).render(data)

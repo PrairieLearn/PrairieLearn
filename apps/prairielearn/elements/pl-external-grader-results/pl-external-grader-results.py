@@ -1,7 +1,6 @@
 from typing import Any
 
 import ansi2html.style as ansi2html_style
-import chevron
 import lxml.html
 import prairielearn as pl
 from ansi2html import Ansi2HTMLConverter
@@ -189,4 +188,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         html_params["message"] = ansi_to_html(feedback.get("message", None))
 
     with open("pl-external-grader-results.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+        return pl.render_mustache(f, html_params).strip()

@@ -1,6 +1,5 @@
 from itertools import count
 
-import chevron
 import lxml.html
 import prairielearn as pl
 
@@ -144,4 +143,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     }
 
     with open("pl-overlay.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+        return pl.render_mustache(f, html_params).strip()

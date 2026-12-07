@@ -4,7 +4,6 @@ from enum import Enum
 from typing import assert_never
 from urllib.parse import quote
 
-import chevron
 import lxml.html
 import prairielearn as pl
 
@@ -143,4 +142,4 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         "has_alt": alt_text is not None,
     }
     with open("pl-figure.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+        return pl.render_mustache(f, html_params).strip()

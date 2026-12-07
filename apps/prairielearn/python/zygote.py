@@ -121,12 +121,23 @@ import pint
 import prairielearn
 import sklearn
 from _pygraphviz_compat import patch_pygraphviz
+from prairielearn.html_utils import parse_mustache_template
 
 mpl.use("PDF")
 patch_pygraphviz()
 
 # Construct initial unit registry to create initial cache file.
 prairielearn.get_unit_registry()
+
+# Parse the built-in element templates so that forked workers inherit them.
+_elements_dir = os.path.join(os.path.dirname(__file__), "..", "elements")
+for _element_dir in os.scandir(_elements_dir):
+    if not _element_dir.is_dir():
+        continue
+    for _entry in os.scandir(_element_dir.path):
+        if _entry.name.endswith(".mustache"):
+            with open(_entry.path, encoding="utf-8") as _f:
+                parse_mustache_template(_f.read())
 
 
 # We want to conditionally allow/block importing specific modules.

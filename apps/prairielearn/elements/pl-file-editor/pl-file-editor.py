@@ -3,7 +3,6 @@ import hashlib
 import html as stdlib_html
 import os
 
-import chevron
 import lxml.html
 import prairielearn as pl
 from text_unidecode import unidecode
@@ -174,7 +173,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         html_params["current_file_contents"] = html_params["original_file_contents"]
 
     with open("pl-file-editor.mustache", encoding="utf-8") as f:
-        return chevron.render(f, html_params).strip()
+        return pl.render_mustache(f, html_params).strip()
 
 
 def parse(element_html: str, data: pl.QuestionData) -> None:
