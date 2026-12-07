@@ -729,8 +729,6 @@ export type ClientFingerprint = z.infer<typeof ClientFingerprintSchema>;
 
 export const CourseAgentConversationSchema = z.object({
   agent_conversation_id: z.string(),
-  // The course agent service keeps each conversation's approval mode; this column is being dropped.
-  approval_mode: z.unknown(),
   course_id: IdSchema,
   created_at: DateFromISOString,
   id: IdSchema,
