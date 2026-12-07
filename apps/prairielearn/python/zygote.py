@@ -113,6 +113,7 @@ import html
 import math
 import random
 
+import ansi2html
 import chevron
 import lxml.html
 import matplotlib as mpl
@@ -120,6 +121,12 @@ import nltk
 import numpy as np
 import pint
 import prairielearn
+import pygments
+import pygments.formatters.html
+import pygments.lexers
+import pygments.style
+import pygments.styles
+import pygments_ansi_color
 import sklearn
 from _pygraphviz_compat import patch_pygraphviz
 
