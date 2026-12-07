@@ -5,7 +5,6 @@ import { pipeline } from 'node:stream/promises';
 import * as path from 'path';
 import * as util from 'util';
 
-import { S3ServiceException } from '@aws-sdk/client-s3';
 import * as async from 'async';
 import fs from 'fs-extra';
 import * as tar from 'tar';
@@ -21,7 +20,7 @@ import { getCourseCommitHash, getLockNameForCoursePath } from '../models/course.
 import * as courseDB from '../sync/course-db.js';
 import { type CourseData } from '../sync/course-db.js';
 
-import { downloadFromS3, getStorageErrorCause, uploadBodyToS3 } from './aws.js';
+import { downloadFromS3, isStorageObjectNotFound, uploadBodyToS3 } from './aws.js';
 import { chalk } from './chalk.js';
 import { config } from './config.js';
 import {
@@ -1082,14 +1081,7 @@ const ensureChunk = async (courseId: string, chunk: DatabaseChunk) => {
     await downloadFromS3(config.chunksS3Bucket, s3KeyForChunk(courseId, chunk.uuid), downloadPath);
   } catch (error) {
     // Missing keys can return 403 when bucket listing isn't permitted.
-    const cause = getStorageErrorCause(error);
-    if (
-      !(
-        cause instanceof S3ServiceException &&
-        (cause.$metadata.httpStatusCode === 404 || cause.name === 'AccessDenied')
-      ) &&
-      !(cause instanceof Error && 'code' in cause && cause.code === 'ENOENT')
-    ) {
+    if (!isStorageObjectNotFound(error, { allowAmbiguousS3Errors: true })) {
       throw error;
     }
     await downloadFromS3(config.chunksS3Bucket, `${chunk.uuid}.tar.gz`, downloadPath);

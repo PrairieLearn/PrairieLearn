@@ -4,7 +4,7 @@ import { buffer as streamToBuffer } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
 import * as path from 'path';
 
-import { S3 } from '@aws-sdk/client-s3';
+import { NoSuchKey, S3, S3ServiceException } from '@aws-sdk/client-s3';
 import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
 import { Upload } from '@aws-sdk/lib-storage';
 import debugfn from 'debug';
@@ -45,8 +45,25 @@ export function makeStorageDisk(bucket: string): Disk {
   );
 }
 
-export function getStorageErrorCause(error: unknown): unknown {
-  return error instanceof Error && error.cause instanceof Error ? error.cause : error;
+/**
+ * Checks whether a storage error indicates a missing object.
+ *
+ * When `allowAmbiguousS3Errors` is enabled, this also accepts S3 404 and
+ * AccessDenied errors. S3 can return AccessDenied for missing objects when
+ * ListBucket is not permitted, but it can also indicate a permissions problem.
+ */
+export function isStorageObjectNotFound(
+  error: unknown,
+  { allowAmbiguousS3Errors = false }: { allowAmbiguousS3Errors?: boolean } = {},
+): boolean {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+  return (
+    cause instanceof NoSuchKey ||
+    (cause instanceof Error && 'code' in cause && cause.code === 'ENOENT') ||
+    (allowAmbiguousS3Errors &&
+      cause instanceof S3ServiceException &&
+      (cause.$metadata.httpStatusCode === 404 || cause.name === 'AccessDenied'))
+  );
 }
 
 /**

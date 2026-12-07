@@ -4,11 +4,18 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 
+import { S3ServiceException } from '@aws-sdk/client-s3';
 import { describe, expect, it } from 'vitest';
 
 import { withConfig } from '../tests/utils/config.js';
 
-import { deleteFromS3, getFromS3, uploadBodyToS3, uploadToS3 } from './aws.js';
+import {
+  deleteFromS3,
+  getFromS3,
+  isStorageObjectNotFound,
+  uploadBodyToS3,
+  uploadToS3,
+} from './aws.js';
 import { REPOSITORY_ROOT_PATH } from './paths.js';
 import { getStoredWorkspaceLogs } from './workspace-logs-storage.js';
 
@@ -26,7 +33,9 @@ describe('local Flydrive storage', () => {
       expect((await getFromS3(bucket, key, true)).toString()).toBe('stream contents');
 
       await deleteFromS3(bucket, key);
-      await expect(getFromS3(bucket, key, true)).rejects.toMatchObject({ code: 'ENOENT' });
+      const missing = await getFromS3(bucket, key, true).catch((error: unknown) => error);
+      expect(missing).toMatchObject({ code: 'ENOENT' });
+      expect(isStorageObjectNotFound(missing)).toBe(true);
     } finally {
       await rm(path.join(REPOSITORY_ROOT_PATH, '.local', 'flydrive', bucket), {
         recursive: true,
@@ -82,6 +91,9 @@ describe('local Flydrive storage', () => {
         res.end(
           '<ListBucketResult><Name>logs</Name><Contents><Key>123/1/2026-11-30T22:51:01.160291726Z.log</Key><Size>5</Size><LastModified>2026-11-30T22:51:01.000Z</LastModified></Contents><IsTruncated>false</IsTruncated></ListBucketResult>',
         );
+      } else if (req.url?.includes('forbidden')) {
+        res.writeHead(403, { 'content-type': 'application/xml' });
+        res.end('<Error><Code>AccessDenied</Code><Message>Access denied</Message></Error>');
       } else if (req.url?.includes('missing')) {
         res.writeHead(404, { 'content-type': 'application/xml' });
         res.end('<Error><Code>NoSuchKey</Code><Message>Not found</Message></Error>');
@@ -107,9 +119,18 @@ describe('local Flydrive storage', () => {
           await uploadBodyToS3('logs', 'stream', Readable.from([Buffer.from('stream contents')]));
           expect((await getFromS3('logs', '123/1/first.log', true)).toString()).toBe('hello');
           expect(await getStoredWorkspaceLogs('logs', '123', 1)).toEqual(['hello']);
-          await expect(getFromS3('logs', 'missing', false)).rejects.toMatchObject({
-            cause: { name: 'NoSuchKey' },
-          });
+          const missing = await getFromS3('logs', 'missing', false).catch(
+            (error: unknown) => error,
+          );
+          expect(missing).toMatchObject({ cause: { name: 'NoSuchKey' } });
+          expect(isStorageObjectNotFound(missing)).toBe(true);
+
+          const forbidden = await getFromS3('logs', 'forbidden', false).catch(
+            (error: unknown) => error,
+          );
+          expect(forbidden).toMatchObject({ cause: { name: 'AccessDenied' } });
+          expect(isStorageObjectNotFound(forbidden)).toBe(false);
+          expect(isStorageObjectNotFound(forbidden, { allowAmbiguousS3Errors: true })).toBe(true);
         },
       );
       expect(uploads).toEqual(['buffer contents', 'stream contents']);
@@ -123,5 +144,22 @@ describe('local Flydrive storage', () => {
         server.close((error) => (error ? reject(error) : resolve())),
       );
     }
+  });
+
+  it('only treats ambiguous S3 errors as missing when requested', () => {
+    const notFound = new S3ServiceException({
+      name: 'NotFound',
+      $fault: 'client',
+      $metadata: { httpStatusCode: 404 },
+    });
+    const unavailable = new S3ServiceException({
+      name: 'ServiceUnavailable',
+      $fault: 'server',
+      $metadata: { httpStatusCode: 503 },
+    });
+    expect(isStorageObjectNotFound(notFound)).toBe(false);
+    expect(isStorageObjectNotFound(notFound, { allowAmbiguousS3Errors: true })).toBe(true);
+    expect(isStorageObjectNotFound(unavailable, { allowAmbiguousS3Errors: true })).toBe(false);
+    expect(isStorageObjectNotFound(new Error('unexpected'))).toBe(false);
   });
 });

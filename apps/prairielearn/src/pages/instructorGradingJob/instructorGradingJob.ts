@@ -1,12 +1,11 @@
 import { pipeline } from 'node:stream/promises';
 
-import { NoSuchKey } from '@aws-sdk/client-s3';
 import { Router } from 'express';
 
 import { HttpStatusError } from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
 
-import { getFromS3, getStorageErrorCause } from '../../lib/aws.js';
+import { getFromS3, isStorageObjectNotFound } from '../../lib/aws.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
 import { selectAndAuthzVariant } from '../../models/variant.js';
 
@@ -114,11 +113,7 @@ router.get(
       );
       return pipeline(object, res);
     } catch (err) {
-      const cause = getStorageErrorCause(err);
-      if (
-        cause instanceof NoSuchKey ||
-        (cause instanceof Error && 'code' in cause && cause.code === 'ENOENT')
-      ) {
+      if (isStorageObjectNotFound(err)) {
         res.status(404).send();
       } else {
         throw err;
