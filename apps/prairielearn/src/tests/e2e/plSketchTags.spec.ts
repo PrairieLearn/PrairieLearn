@@ -149,6 +149,7 @@ test('updates editable host-math tags and clears removed math content', async ({
     `/pl/course_instance/${courseInstance.id}/instructor/question/${question.id}/preview`,
   );
   await page.locator('.tag mjx-container').first().waitFor();
+  await page.clock.install();
   await page.addScriptTag({
     content: String.raw`
       const tagExample = document.createElement('div');
@@ -196,9 +197,13 @@ test('updates editable host-math tags and clears removed math content', async ({
       return typeset(elements);
     };
   });
+  // SketchResponse initializes its double-tap timer at construction. Let that
+  // window expire so the first click doesn't open a dialog that the second closes.
+  await page.clock.fastForward(1001);
   await tag.dblclick();
-  await page.getByRole('textbox').fill('Updated $y$');
-  await page.getByRole('textbox').press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Enter tag value' });
+  await dialog.getByRole('textbox').fill('Updated $y$');
+  await dialog.getByRole('button', { name: 'OK', exact: true }).click();
   await expect(tag).toContainText('Updated');
   await expect
     .poll(() => failures.some((message) => message.includes('Injected tag typesetting failure')))
