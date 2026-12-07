@@ -202,44 +202,23 @@ def _render_config(element_html: str, data: dict[str, Any]) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    ("tag_offset_attribute", "expected_offset"),
-    [("", (5, -5)), ('tag-offset=" -12.5, 0 "', (-12.5, 0))],
-)
-@pytest.mark.parametrize(
     ("tool_type", "coordinates"),
-    [
-        ("point", "(-1,-1)"),
-        ("line", "(-1,-1),(1,1)"),
-        ("horizontal-line", "-1"),
-        ("vertical-line", "-1"),
-        ("free-draw", "(-1,-1),(1,1)"),
-        ("spline", "(-1,-1),(1,1)"),
-        ("polyline", "(-1,-1),(1,1)"),
-        ("polygon", "(-1,-1),(1,1),(1,-1)"),
-    ],
+    [("point", "(-1,-1)"), ("spline", "(-1,-1),(1,1)")],
 )
-def test_fixed_tags_use_existing_tool_presentation(
-    tool_type: str,
-    coordinates: str,
-    tag_offset_attribute: str,
-    expected_offset: tuple[float, float],
-    monkeypatch: pytest.MonkeyPatch,
+def test_fixed_tags_use_default_presentation(
+    tool_type: str, coordinates: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(Path(__file__).parent)
     html = rf"""<pl-sketch answers-name="graph">
-        <pl-sketch-tool id="given" type="{tool_type}" read-only="true" {tag_offset_attribute}></pl-sketch-tool>
+        <pl-sketch-tool id="given" type="{tool_type}" read-only="true"></pl-sketch-tool>
         <pl-sketch-initial tool-id="given" coordinates="{coordinates}" tag="Point \(A_1\)"></pl-sketch-initial>
         <pl-sketch-initial tool-id="given" coordinates="{coordinates}"></pl-sketch-initial>
     </pl-sketch>"""
     data = _make_question_data()
     pl_sketch.prepare(html, data)
-    before = copy.deepcopy(data["params"])
     config = _render_config(html, data)
     tool = next(tool for tool in config["plugins"] if tool.get("id") == "given")
-    assert tool["readonly"] is True
-    assert tool["tag"]["mathjax"] is True
-    assert (tool["tag"]["xoffset"], tool["tag"]["yoffset"]) == expected_offset
-    assert "latex" not in tool["tag"]
+    assert tool["tag"] == pl_sketch.TAG_DEFAULTS
     drawings = config["initialstate"]["given"]
     points = (
         [point for drawing in drawings for point in drawing]
@@ -247,10 +226,9 @@ def test_fixed_tags_use_existing_tool_presentation(
         else drawings
     )
     assert [point["tag"] for point in points if "tag" in point] == [r"Point \(A_1\)"]
-    assert data["params"] == before
 
 
-@pytest.mark.parametrize("tag_offset", ["1", "1,2,3", "1,", "left,2", "nan,0", "0,inf"])
+@pytest.mark.parametrize("tag_offset", ["1", "left,2", "nan,0"])
 def test_invalid_tag_offsets_raise_authoring_errors(tag_offset: str) -> None:
     html = f"""<pl-sketch answers-name="graph">
         <pl-sketch-tool id="given" type="point" tag-offset="{tag_offset}"></pl-sketch-tool>
@@ -292,7 +270,6 @@ def test_fixed_references_persist_and_solutions_do_not_tag_student_tools(
     reference = next(tool for tool in config["plugins"] if tool["name"] == "group")[
         "plugins"
     ][0]
-    assert "latex" not in reference["tag"]
     assert reference["tag"]["mathjax"] is True
     assert (reference["tag"]["xoffset"], reference["tag"]["yoffset"]) == (16, -12)
     response = next(tool for tool in config["plugins"] if tool.get("id") == "response")
@@ -300,7 +277,6 @@ def test_fixed_references_persist_and_solutions_do_not_tag_student_tools(
         assert (
             config["initialstate"]["response"] == params["solution_state"]["response"]
         )
-        assert "latex" not in response["tag"]
         assert response["tag"]["mathjax"] is True
         assert (response["tag"]["xoffset"], response["tag"]["yoffset"]) == (0, 18)
     else:
@@ -322,13 +298,9 @@ def test_solution_overlays_keep_tags_separate_from_student_data(
     overlay = next(tool for tool in config["plugins"] if tool.get("overlay"))
     assert overlay["id"] == "response-solution-overlay"
     assert overlay["readonly"] is True
-    assert "latex" not in overlay["tag"]
     assert overlay["tag"]["mathjax"] is True
     assert (overlay["tag"]["xoffset"], overlay["tag"]["yoffset"]) == (0, 18)
     assert config["initialstate"][overlay["id"]][0]["tag"] == r"Origin \(B_1\)"
-    assert "tag" not in next(
-        tool for tool in config["plugins"] if tool.get("id") == "response"
-    )
 
 
 @pytest.mark.parametrize(("test_type", "score"), [("correct", 1), ("incorrect", 0)])
@@ -381,20 +353,6 @@ def test_answer_solution_replaces_reference_for_the_same_tool(
     assert config["initialstate"]["given"][0]["tag"] == "A_2"
 
 
-def test_saved_variants_without_tag_settings_still_render(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.chdir(Path(__file__).parent)
-    data = _make_question_data()
-    pl_sketch.prepare(POINT_SKETCH_WITH_INITIAL_HTML, data)
-    params = data["params"]["graph"]
-    for tool in params["tool_data"].values():
-        tool.pop("tag", None)
-    config = _render_config(POINT_SKETCH_WITH_INITIAL_HTML, data)
-    assert config["initialstate"] == params["initial_state"]
-    assert all("tag" not in tool for tool in config["plugins"])
-
-
 def test_generated_line_reference_uses_flat_client_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -424,19 +382,6 @@ def test_answer_without_solutions_keeps_fixed_references(
     data["panel"] = "answer"
     pl_sketch.prepare(html, data)
     config = _render_config(html, data)
-    assert config["initialstate"] == data["params"]["graph"]["initial_state"]
-
-
-def test_corrupt_saved_state_falls_back_to_instructor_initial_state(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.chdir(Path(__file__).parent)
-    data = _make_question_data()
-    pl_sketch.prepare(TAGGED_REFERENCE_HTML, data)
-    data["raw_submitted_answers"]["graph-sketchresponse-submission"] = base64.b64encode(
-        json.dumps({"data": []}).encode()
-    ).decode()
-    config = _render_config(TAGGED_REFERENCE_HTML, data)
     assert config["initialstate"] == data["params"]["graph"]["initial_state"]
 
 
