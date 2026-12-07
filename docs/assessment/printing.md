@@ -55,6 +55,10 @@ The default cover has spaces for **Name**, **Date**, **Student ID**, and **Secti
 - Select **Include honor code** to add the assessment's honor code, or the default honor code if the assessment does not have one.
 - Uncheck **Include default cover page** if you do not want this cover.
 
+### Customize cover instructions
+
+Select **Custom instructions** to edit the instructions on student copies. The text starts with the default instructions, including the assessment's instructions. You can use Markdown for formatting. Select **Save instructions**, then **Update preview** to apply your changes to the preview, PDF, and Word files. Clear the text to remove the instructions box entirely. Uncheck **Custom instructions** to use the default instructions again; your custom text is kept for later.
+
 ### Add your own cover pages
 
 Use **Custom cover pages (PDF)** to upload your own instructions or other pages for student copies. In each student copy, they appear in the listed order after the default cover and before the questions. If you turn off the default cover, your uploaded pages come first.
@@ -93,3 +97,9 @@ Choosing an individual file from **Download…** starts preparing it. For a comb
 Select **Download all forms PDF**. If students are enrolled in the course instance, the dialog tells you how many copies of each form to print to cover the class. The PDF contains one copy of each current form; print the complete file that many times to make an even set of forms. Download the answer keys separately and set them aside before distributing student copies.
 
 Always check the downloaded files before printing, including the cover pages and page breaks for every form.
+
+## Zone layout
+
+Under **Paper and layout**, select **Show zone titles** to print each zone's title before its first included question. Select **Start each zone on a new page** to separate zones with page breaks. Both options are off by default and save with the selected form. They apply to student copies and answer keys in the preview, PDFs, and Word files.
+
+Zones with no included questions do not add a title or a page. Questions keep the saved form's order, including any shuffled order; a zone's title appears again if the form returns to that zone.

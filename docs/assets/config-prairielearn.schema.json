@@ -311,10 +311,6 @@
       "default": 10,
       "type": "number"
     },
-    "cronIntervalCourseAgentReviewResultsSec": {
-      "default": 60,
-      "type": "number"
-    },
     "cronIntervalCleanTimeSeriesSec": {
       "default": 600,
       "type": "number"
@@ -1292,9 +1288,15 @@
       "default": 1,
       "type": "number"
     },
-    "courseAgentRateLimitDollars": {
-      "default": 50,
-      "type": "number"
+    "courseAgentSessionLimitDollars": {
+      "default": 2,
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "courseAgentWeeklyLimitDollars": {
+      "default": 10,
+      "type": "number",
+      "exclusiveMinimum": 0
     },
     "courseAgentWebSearchCallCostDollars": {
       "default": 0.01,

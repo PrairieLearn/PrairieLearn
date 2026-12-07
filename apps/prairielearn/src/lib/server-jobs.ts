@@ -10,6 +10,7 @@ import { logger } from '@prairielearn/logger';
 import {
   execute,
   loadSqlEquiv,
+  queryOptionalRow,
   queryRow,
   queryRows,
   queryScalars,
@@ -700,16 +701,10 @@ export async function errorAbandonedJobs() {
   }
 }
 
-export async function getJobSequence(
+function withJobSequenceTokens(
   job_sequence_id: string,
-  course_id: string | null,
-): Promise<JobSequenceWithTokens> {
-  const jobSequence = await queryRow(
-    sql.select_job_sequence_with_course_id_as_json,
-    { job_sequence_id, course_id },
-    JobSequenceWithJobsSchema,
-  );
-
+  jobSequence: z.infer<typeof JobSequenceWithJobsSchema>,
+): JobSequenceWithTokens {
   // Generate a token to authorize websocket requests for this job sequence.
   const jobSequenceTokenData = { jobSequenceId: job_sequence_id.toString() };
   return {
@@ -721,4 +716,29 @@ export async function getJobSequence(
       return { ...job, token: generateSignedToken(jobTokenData, config.secretKey) };
     }),
   };
+}
+
+export async function getOptionalJobSequence(
+  job_sequence_id: string,
+  course_id: string | null,
+): Promise<JobSequenceWithTokens | null> {
+  const jobSequence = await queryOptionalRow(
+    sql.select_job_sequence_with_course_id_as_json,
+    { job_sequence_id, course_id },
+    JobSequenceWithJobsSchema,
+  );
+  if (!jobSequence) return null;
+  return withJobSequenceTokens(job_sequence_id, jobSequence);
+}
+
+export async function getJobSequence(
+  job_sequence_id: string,
+  course_id: string | null,
+): Promise<JobSequenceWithTokens> {
+  const jobSequence = await queryRow(
+    sql.select_job_sequence_with_course_id_as_json,
+    { job_sequence_id, course_id },
+    JobSequenceWithJobsSchema,
+  );
+  return withJobSequenceTokens(job_sequence_id, jobSequence);
 }
