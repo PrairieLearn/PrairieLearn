@@ -307,20 +307,6 @@ function reviewOutcome(review: ReviewRecord): ReviewOutcome | null {
   return review.result;
 }
 
-/**
- * A review the agent asked for, kept after the agent receives its result so its card can show it.
- * The snapshot of file changes stays in the review slot, since it is dropped once the agent has
- * the result.
- */
-type StoredCourseChanges = Omit<ChangesReview, 'id' | 'snapshot'> & {
-  /** PrairieLearn's job saving approved changes, which this object polls until it finishes. */
-  jobSequenceId: string | null;
-  /** Epoch ms when the save started, to bound polling if PrairieLearn never finishes the job. */
-  startedAt?: number;
-  /** Next expected poll step, so replayed alarms from a reset cannot fork the poll loop. */
-  pollStep?: number;
-};
-
 interface RecordData {
   config: CourseSource & { model: string };
   courseContext: z.infer<typeof CourseContextSchema> | null;
