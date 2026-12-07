@@ -553,6 +553,17 @@ export async function validateRubricSelections(
   rubric_id: string,
   rubric_item_ids: string[],
 ): Promise<void> {
+  const selectedGroup = await sqldb.queryOptionalScalar(
+    sql.select_selected_group,
+    { rubric_id, rubric_item_ids },
+    z.string(),
+  );
+  if (selectedGroup != null) {
+    throw new error.HttpStatusError(
+      400,
+      `The rubric group "${selectedGroup}" is a heading and cannot be selected.`,
+    );
+  }
   const group = await sqldb.queryOptionalScalar(
     sql.select_group_over_selection_limit,
     { rubric_id, rubric_item_ids },
