@@ -35,6 +35,7 @@ const TokenDataSchema = z.object({
   courseInstanceId: IdSchema,
   userId: IdSchema,
   authnUserId: IdSchema,
+  issuedAt: z.iso.datetime(),
   deadline: z.iso.datetime(),
   source: z.enum(['assessment', 'prairietest']),
   canSave: z.boolean(),
@@ -65,6 +66,7 @@ type ExamGraceLocals = Pick<
 export interface VerifiedExamGraceContext {
   assessment: Assessment;
   assessmentInstance: AssessmentInstance;
+  issuedAt: Date;
   deadline: Date;
   source: ExamGraceSource;
   reservationId: string | null;
@@ -213,6 +215,7 @@ export async function createExamGraceContext(
       courseInstanceId: courseInstance.id,
       userId: locals.user.id,
       authnUserId: locals.authn_user.id,
+      issuedAt: locals.req_date.toISOString(),
       deadline: expiry.deadline.toISOString(),
       source: expiry.source,
       canSave,
@@ -303,6 +306,7 @@ export async function verifyExamGraceContext({
   const context = {
     assessment: current.assessment,
     assessmentInstance: current.assessment_instance,
+    issuedAt: new Date(data.issuedAt),
     deadline: new Date(data.deadline),
     source: data.source,
     reservationId: data.reservationId,

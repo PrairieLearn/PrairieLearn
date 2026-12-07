@@ -327,6 +327,7 @@ export async function finishExamGraceIfEnabled(
     context: {
       assessment: locals.assessment,
       assessmentInstance: locals.assessment_instance,
+      issuedAt: locals.req_date,
       deadline: expiry.deadline,
       canSave: false,
       source: expiry.source,

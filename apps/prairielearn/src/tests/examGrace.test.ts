@@ -245,40 +245,56 @@ describe('Exam grace server', { concurrent: false }, () => {
     });
   });
 
-  test('requires the current assessment password only for save-capable contexts', async () => {
+  test('rechecks the current assessment password when admitting and completing grace saves', async () => {
     await withExam(async (fixture) => {
-      const withPassword = (password: string) =>
-        client(fixture, start, fixture.mode, fixture.user, password);
-      try {
-        await execute(sql.set_assessment_password, {
+      const withPassword = (password: string, date = start) =>
+        client(fixture, date, fixture.mode, fixture.user, password);
+      const setPassword = (password: string | null) =>
+        execute(sql.set_assessment_password, {
           assessment_instance_id: fixture.assessmentInstanceId,
-          password: 'original-password',
+          password,
         });
+      try {
+        await setPassword('original-password');
         await expect(client(fixture, start).context.query()).rejects.toMatchObject({
           data: { code: 'FORBIDDEN' },
         });
-        expect((await withPassword('original-password').context.query()).canSave).toBe(true);
+        const { token } = await withPassword('original-password').context.query();
 
-        await execute(sql.set_assessment_password, {
-          assessment_instance_id: fixture.assessmentInstanceId,
-          password: 'updated-password',
-        });
+        await setPassword('updated-password');
         const blockedPage = await fetch(fixture.questionUrl, {
           redirect: 'manual',
           headers: { Cookie: cookie(start, fixture.mode, 'original-password') },
         });
         expect(blockedPage.status).toBe(302);
         expect(blockedPage.headers.get('location')).toBe('/pl/password');
-        await expect(withPassword('original-password').context.query()).rejects.toMatchObject({
-          data: { code: 'FORBIDDEN' },
+        const admission = { token, variantId: fixture.variantId };
+        await expect(
+          withPassword('original-password', at(1_000)).beginSave.mutate(admission),
+        ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+        const { id: saveId } = await withPassword('updated-password', at(1_000)).beginSave.mutate(
+          admission,
+        );
+
+        await setPassword('final-password');
+        const save = { token, saveId, formData: { __variant_id: fixture.variantId, c: '17' } };
+        await expect(
+          withPassword('updated-password', at(2_000)).save.mutate(save),
+        ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+        await withPassword('final-password', at(2_000)).save.mutate(save);
+
+        const completion = await client(fixture, at(2_000)).context.query();
+        expect(completion.canSave).toBe(false);
+        expect(
+          (await client(fixture, at(2_000)).status.query({ token: completion.token })).phase,
+        ).toBe('grace');
+        expect(
+          await client(fixture, at(60_001)).finish.mutate({ token: completion.token }),
+        ).toEqual({
+          status: 'finished',
         });
-        expect((await withPassword('updated-password').context.query()).canSave).toBe(true);
-        expect((await client(fixture, at(1_000)).context.query()).canSave).toBe(false);
       } finally {
-        await execute(sql.set_assessment_password, {
-          assessment_instance_id: fixture.assessmentInstanceId,
-          password: null,
-        });
+        await setPassword(null);
       }
     });
   });

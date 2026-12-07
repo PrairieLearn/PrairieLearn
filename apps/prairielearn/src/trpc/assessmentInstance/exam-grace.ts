@@ -1,9 +1,13 @@
 import { TRPCError } from '@trpc/server';
+import type { Request } from 'express';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
+import { callRow } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
+import { resolveModernAssessmentAccess } from '../../lib/assessment-access-control/authz.js';
+import { SprocAuthzAssessmentSchema } from '../../lib/db-types.js';
 import { createExamGraceContext } from '../../lib/exam-grace-context.js';
 import {
   beginExamGraceSave,
@@ -33,6 +37,15 @@ async function action<T>(callback: () => Promise<T>): Promise<T> {
   }
 }
 
+function requireAssessmentPassword(req: Request, password: string | null) {
+  if (!hasCorrectAssessmentPassword(req, password)) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: 'The current assessment password is required',
+    });
+  }
+}
+
 const context = t.procedure
   .use(async ({ ctx, next }) => {
     if (
@@ -52,14 +65,8 @@ const context = t.procedure
     action(async () => {
       const grant = await createExamGraceContext(ctx.assessmentInstanceLocals);
       if (!grant) throw new TRPCError({ code: 'FORBIDDEN', message: 'No timed exam is available' });
-      if (
-        grant.canSave &&
-        !hasCorrectAssessmentPassword(ctx.req, ctx.assessmentInstanceLocals.authz_result.password)
-      ) {
-        throw new TRPCError({
-          code: 'FORBIDDEN',
-          message: 'The current assessment password is required',
-        });
+      if (grant.canSave) {
+        requireAssessmentPassword(ctx.req, ctx.assessmentInstanceLocals.authz_result.password);
       }
       return grant;
     }),
@@ -74,7 +81,34 @@ const status = graceProcedure.query(async ({ ctx }) =>
   getExamGraceStatus(ctx.grace, getCurrentRequestDate(ctx.locals)),
 );
 
-const beginSave = graceProcedure
+const graceSaveProcedure = graceProcedure.use(async ({ ctx, next }) => {
+  if (!ctx.grace.canSave) {
+    throw new TRPCError({ code: 'FORBIDDEN', message: 'This exam save is no longer available' });
+  }
+  // The original access window can require a password even when the current window is read-only.
+  const { assessment, issuedAt, mode } = ctx.grace;
+  const authzData = { ...ctx.locals.authz_data, mode };
+  const access = assessment.modern_access_control
+    ? await resolveModernAssessmentAccess({
+        assessment,
+        userId: ctx.grace.userId,
+        courseInstance: ctx.courseInstance,
+        authzData,
+        reqDate: issuedAt,
+      })
+    : await callRow(
+        'authz_assessment',
+        [assessment.id, authzData, issuedAt],
+        SprocAuthzAssessmentSchema.pick({ active: true, password: true }),
+      );
+  if (!access.active) {
+    throw new TRPCError({ code: 'FORBIDDEN', message: 'This exam save is no longer available' });
+  }
+  requireAssessmentPassword(ctx.req, access.password);
+  return next();
+});
+
+const beginSave = graceSaveProcedure
   .input(z.object({ variantId: IdSchema }))
   .mutation(async ({ input, ctx }) =>
     action(() =>
@@ -87,7 +121,7 @@ const beginSave = graceProcedure
     ),
   );
 
-const save = graceProcedure
+const save = graceSaveProcedure
   .input(
     z.object({
       saveId: z.uuid(),
