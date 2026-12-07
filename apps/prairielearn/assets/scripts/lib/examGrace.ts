@@ -79,8 +79,8 @@ export function initializeExamGrace(config: ExamGraceClientConfig) {
     const question = form?.closest<HTMLElement>('.question-container');
     if (question) question.inert = true;
     // A refresh started before expiry may still deliver a save grant for an extended deadline.
-    await pendingRefresh;
-    const context = await refreshContext();
+    const pendingContext = await pendingRefresh;
+    const context = (await refreshContext()) ?? pendingContext;
     const deadline = serverClockOrigin + Date.parse(context?.deadline ?? config.context.deadline);
     const remainingMS = deadline - performance.now();
     if (context?.canSave && remainingMS > 0) {
