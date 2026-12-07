@@ -13,6 +13,13 @@ export async function upsertOauthRecord(
   await execute(sql.upsert_oauth_record, { ...record, payload: JSON.stringify(record.payload) });
 }
 
+/** Inserts a refresh token after removing any unconsumed sibling for the same grant. */
+export async function upsertRefreshToken(
+  record: Pick<OauthRecord, 'id' | 'payload' | 'grant_id' | 'uid' | 'user_id' | 'expires_at'>,
+) {
+  await execute(sql.upsert_refresh_token, { ...record, payload: JSON.stringify(record.payload) });
+}
+
 /** A record that has not expired. */
 export async function selectOptionalOauthRecord({
   model,
@@ -48,6 +55,17 @@ export async function consumeOauthRecord({
   reuse_grace_seconds: number;
 }) {
   return (await execute(sql.consume_oauth_record, { model, id, reuse_grace_seconds })) === 1;
+}
+
+/** Consumes a refresh token and immediately expires any older sibling token's grace window. */
+export async function consumeRefreshToken({
+  id,
+  reuse_grace_seconds,
+}: {
+  id: string;
+  reuse_grace_seconds: number;
+}) {
+  return (await execute(sql.consume_refresh_token, { id, reuse_grace_seconds })) === 1;
 }
 
 export async function deleteOauthRecord({ model, id }: { model: string; id: string }) {

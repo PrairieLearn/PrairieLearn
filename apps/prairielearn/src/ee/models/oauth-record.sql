@@ -27,6 +27,44 @@ SET
   user_id = excluded.user_id,
   expires_at = excluded.expires_at;
 
+-- BLOCK upsert_refresh_token
+WITH
+  deleted_superseded AS (
+    DELETE FROM oauth_records
+    WHERE
+      model = 'RefreshToken'
+      AND grant_id = $grant_id
+      AND consumed_at IS NULL
+      AND id <> $id
+  )
+INSERT INTO
+  oauth_records (
+    model,
+    id,
+    payload,
+    grant_id,
+    uid,
+    user_id,
+    expires_at
+  )
+VALUES
+  (
+    'RefreshToken',
+    $id,
+    $payload,
+    $grant_id,
+    $uid,
+    $user_id,
+    $expires_at
+  )
+ON CONFLICT (model, id) DO UPDATE
+SET
+  payload = excluded.payload,
+  grant_id = excluded.grant_id,
+  uid = excluded.uid,
+  user_id = excluded.user_id,
+  expires_at = excluded.expires_at;
+
 -- BLOCK select_oauth_record
 SELECT
   *
@@ -58,6 +96,45 @@ WHERE
     consumed_at IS NULL
     OR consumed_at > now() - make_interval(secs => $reuse_grace_seconds)
   );
+
+-- BLOCK consume_refresh_token
+WITH
+  consumed AS (
+    UPDATE oauth_records
+    SET
+      consumed_at = coalesce(consumed_at, now())
+    WHERE
+      model = 'RefreshToken'
+      AND id = $id
+      AND expires_at > now()
+      AND (
+        consumed_at IS NULL
+        OR consumed_at > now() - make_interval(secs => $reuse_grace_seconds)
+      )
+    RETURNING
+      id,
+      grant_id
+  ),
+  burned_older AS (
+    UPDATE oauth_records
+    SET
+      consumed_at = to_timestamp(1)
+    WHERE
+      model = 'RefreshToken'
+      AND grant_id IN (
+        SELECT
+          grant_id
+        FROM
+          consumed
+      )
+      AND id <> $id
+      AND consumed_at IS NOT NULL
+      AND consumed_at <> to_timestamp(1)
+  )
+SELECT
+  id
+FROM
+  consumed;
 
 -- BLOCK delete_oauth_record
 DELETE FROM oauth_records

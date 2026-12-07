@@ -472,13 +472,46 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     }
   });
 
-  test('a refresh token replaced moments ago still works', async function () {
+  test('a refresh token replaced moments ago works without forking the chain', async function () {
     const { client_id, tokens } = await connect();
-    assert.equal((await refresh(client_id, tokens.refresh_token)).status, 200);
-    // As when two of an agent's sessions refresh at once.
+    const first = await refresh(client_id, tokens.refresh_token);
+    assert.equal(first.status, 200);
+    const { refresh_token: supersededRefresh } = await first.json();
+
+    // As when a client drops the first response and retries with the same token.
     const again = await refresh(client_id, tokens.refresh_token);
     assert.equal(again.status, 200);
-    assert.notEqual(await mcpStatus((await again.json()).access_token), 401);
+    const { access_token: winnerAccess, refresh_token: winnerRefresh } = await again.json();
+    assert.notEqual(await mcpStatus(winnerAccess), 401);
+
+    // Only the latest issued token survives; the superseded token is invalid without revoking.
+    const forked = await refresh(client_id, supersededRefresh);
+    assert.equal(forked.status, 400);
+    assert.equal((await forked.json()).error, 'invalid_grant');
+
+    const winnerNext = await refresh(client_id, winnerRefresh);
+    assert.equal(winnerNext.status, 200);
+  });
+
+  test('using the new refresh token ends the previous token grace window immediately', async function () {
+    const { client_id, tokens } = await connect();
+    const second = await refresh(client_id, tokens.refresh_token);
+    assert.equal(second.status, 200);
+    const { refresh_token: rt2 } = await second.json();
+
+    const third = await refresh(client_id, rt2);
+    assert.equal(third.status, 200);
+    const { access_token: at3, refresh_token: rt3 } = await third.json();
+
+    // Once the client proves it received RT2 by using it, replaying RT1 revokes the grant immediately.
+    const replayed = await refresh(client_id, tokens.refresh_token);
+    assert.equal(replayed.status, 400);
+    assert.equal((await replayed.json()).error, 'invalid_grant');
+    assert.equal(await mcpStatus(at3), 401);
+
+    const afterRevoke = await refresh(client_id, rt3);
+    assert.equal(afterRevoke.status, 400);
+    assert.equal((await afterRevoke.json()).error, 'invalid_grant');
   });
 
   test('a refresh token reused after the grace period ends the connection', async function () {
