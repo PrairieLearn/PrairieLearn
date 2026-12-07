@@ -257,7 +257,7 @@ Fixed references persist in question and submission panels. When a solution is d
 
 Tags sit 5 pixels right and 5 pixels above the existing tool anchor: the first point for curves, polygons, points, and line segments, and the canvas midpoint along horizontal/vertical lines. A function split at discontinuities receives only one tag. Read-only reference curves may overlap on the same tool. Use separate tool IDs for overlapping editable functions to preserve the existing function-per-tool validation rules.
 
-For a runnable example combining all eight drawing types and a graded response, see the `sketchTags` example-course question.
+For a runnable example combining all eight drawing types and a graded response, see the [`element/sketchTags`](https://github.com/PrairieLearn/PrairieLearn/tree/master/exampleCourse/questions/element/sketchTags) example-course question.
 
 ## Defining grading criteria with `pl-sketch-grade`
 
