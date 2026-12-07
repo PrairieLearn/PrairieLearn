@@ -7,7 +7,7 @@ import {
   EXAM_GRACE_CLIENT_DURATION_MS,
   type ExamGraceClientConfig,
   getExamGraceOverviewUrl,
-  getExamGraceStorageKey,
+  rememberExamGraceToken,
 } from '../../../src/lib/client/exam-grace.js';
 import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessmentInstance/client.js';
 
@@ -31,17 +31,7 @@ export function initializeExamGrace(
   });
   const serverClockOrigin = performance.now() - Date.parse(config.serverNow);
 
-  const rememberContext = () => {
-    try {
-      sessionStorage.setItem(
-        getExamGraceStorageKey(config.context.assessmentInstanceId),
-        config.context.token,
-      );
-    } catch {
-      // This tab can still use the token in config.context when storage is unavailable.
-    }
-  };
-  rememberContext();
+  rememberExamGraceToken(config.context);
 
   const redirect = () => {
     skipNextFormConfirmation();
@@ -56,7 +46,7 @@ export function initializeExamGrace(
       });
       if (context.canSave) {
         Object.assign(config.context, context);
-        rememberContext();
+        rememberExamGraceToken(context);
       }
       return context;
     } catch {

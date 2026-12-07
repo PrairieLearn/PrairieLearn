@@ -2,7 +2,7 @@ import { TRPCClientError } from '@trpc/client';
 
 import { decodeData, onDocumentReady } from '@prairielearn/browser-utils';
 
-import { getExamGraceStorageKey } from '../../src/lib/client/exam-grace.js';
+import { readExamGraceToken, rememberExamGraceToken } from '../../src/lib/client/exam-grace.js';
 import {
   type AssessmentInstanceTrpcClientOptions,
   createAssessmentInstanceTrpcClient,
@@ -11,8 +11,7 @@ import {
 onDocumentReady(() => {
   const options = decodeData<AssessmentInstanceTrpcClientOptions>('exam-grace-overview-data');
   const client = createAssessmentInstanceTrpcClient(options);
-  const storageKey = getExamGraceStorageKey(options.assessmentInstanceId);
-  let token = sessionStorage.getItem(storageKey);
+  let token = readExamGraceToken(options.assessmentInstanceId);
   const heading = document.getElementById('exam-grace-heading')!;
   const message = document.getElementById('exam-grace-message')!;
   const countdown = document.getElementById('exam-grace-countdown')!;
@@ -34,15 +33,17 @@ onDocumentReady(() => {
   const remainingAt = (end: string, serverNow: string, startedAt: number) =>
     Math.max(0, Date.parse(end) - Date.parse(serverNow) - (performance.now() - startedAt));
 
+  const refreshToken = async () => {
+    const context = await client.examGrace.context.query();
+    rememberExamGraceToken(context);
+    return context.token;
+  };
+
   const refresh = async () => {
     clearTimers();
     retry.classList.add('d-none');
     try {
-      if (!token) {
-        const context = await client.examGrace.context.query();
-        token = context.token;
-        sessionStorage.setItem(storageKey, token);
-      }
+      token ??= await refreshToken();
       const startedAt = performance.now();
       let status;
       try {
@@ -52,9 +53,7 @@ onDocumentReady(() => {
           throw error;
         }
         // A proctor may have restored access by extending the exam deadline.
-        const context = await client.examGrace.context.query();
-        token = context.token;
-        sessionStorage.setItem(storageKey, token);
+        token = await refreshToken();
         status = await client.examGrace.status.query({ token });
       }
       if (status.phase === 'active') {
