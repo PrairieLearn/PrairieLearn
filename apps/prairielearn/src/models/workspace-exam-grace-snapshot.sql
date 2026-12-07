@@ -40,11 +40,16 @@ WITH
 INSERT INTO
   workspace_exam_grace_snapshots (workspace_id, workspace_version, deadline)
 SELECT DISTINCT
-  workspace_id,
-  workspace_version,
+  s.workspace_id,
+  s.workspace_version,
   date_trunc('milliseconds', $deadline::timestamptz, 'UTC')
 FROM
-  registered_sources
+  registered_sources s
+  JOIN workspaces w ON w.id = s.workspace_id
+WHERE
+  -- A request issued before expiry can finish registering after the workspace was reset.
+  w.reset_at IS NULL
+  OR w.reset_at <= $deadline
 ON CONFLICT (workspace_id, workspace_version, deadline) DO NOTHING;
 
 -- BLOCK reconcile_snapshots
@@ -53,6 +58,7 @@ WITH
     SELECT DISTINCT
       s.workspace_id,
       s.workspace_version,
+      w.reset_at,
       -- Match the precision used by JavaScript dates and snapshot archive names.
       date_trunc(
         'milliseconds',
@@ -103,6 +109,10 @@ FROM
   current_deadlines
 WHERE
   deadline IS NOT NULL
+  AND (
+    reset_at IS NULL
+    OR reset_at <= deadline
+  )
   AND deadline >= now() - interval '1 minute'
   AND deadline <= now() + interval '10 seconds'
   AND NOT EXISTS (
@@ -119,14 +129,19 @@ ON CONFLICT (workspace_id, workspace_version, deadline) DO NOTHING;
 
 -- BLOCK select_snapshot
 SELECT
-  *
+  s.*
 FROM
-  workspace_exam_grace_snapshots
+  workspace_exam_grace_snapshots s
+  JOIN workspaces w ON w.id = s.workspace_id
 WHERE
-  workspace_id = $workspace_id
-  AND deadline = $deadline
+  s.workspace_id = $workspace_id
+  AND s.deadline = $deadline
+  AND (
+    s.workspace_version = w.version
+    OR w.reset_at > s.deadline
+  )
 ORDER BY
-  workspace_version DESC
+  s.workspace_version DESC
 LIMIT
   1;
 

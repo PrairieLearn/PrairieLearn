@@ -2,7 +2,8 @@
 UPDATE workspaces AS w
 SET
   version = version + 1,
-  reset_at = now()
+  -- The reset may have waited on a deadline capture before acquiring the workspace lock.
+  reset_at = clock_timestamp()
 WHERE
   w.id = $workspace_id;
 

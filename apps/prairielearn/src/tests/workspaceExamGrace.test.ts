@@ -100,11 +100,13 @@ describe('Workspace exam deadline capture', () => {
         assessment_instance_id: assessmentInstanceId,
         deadline,
       });
-      await insertWorkspaceExamGraceSnapshots({
-        assessment_instance_id: assessmentInstanceId,
-        user_id: user.id,
-        deadline,
-      });
+      const register = (deadline: Date) =>
+        insertWorkspaceExamGraceSnapshots({
+          assessment_instance_id: assessmentInstanceId,
+          user_id: user.id,
+          deadline,
+        });
+      await register(deadline);
       const stopScheduler = startUnassignedWorkspaceSnapshotScheduler();
       try {
         await vi.waitFor(
@@ -137,11 +139,7 @@ describe('Workspace exam deadline capture', () => {
           deadline: extendedDeadline,
         });
         assert.isNotNull(extendedSnapshot);
-        await insertWorkspaceExamGraceSnapshots({
-          assessment_instance_id: assessmentInstanceId,
-          user_id: user.id,
-          deadline: extendedDeadline,
-        });
+        await register(extendedDeadline);
         await vi.waitFor(
           async () =>
             expect(
@@ -158,13 +156,31 @@ describe('Workspace exam deadline capture', () => {
         );
         await sleep(Math.max(0, extendedDeadline.getTime() - Date.now() + 10));
         await writeFile(answerPath, 'Changes after the extended deadline');
+        const nextDeadline = new Date(Date.now() + 60_000);
+        await register(nextDeadline);
         await execute(sql.reset_workspace, { workspace_id: workspace.id });
+        await register(extendedDeadline);
+        await reconcileWorkspaceExamGraceSnapshots();
         expect(await readCapturedAnswer(workspace.id, extendedDeadline)).toBe(
           'Changes after the original deadline',
         );
         expect(await readCapturedAnswer(workspace.id, deadline)).toBe(
           'Work before the original deadline',
         );
+
+        expect(
+          await selectOptionalWorkspaceExamGraceSnapshot({
+            workspace_id: workspace.id,
+            deadline: nextDeadline,
+          }),
+        ).toBeNull();
+        await register(nextDeadline);
+        expect(
+          await selectOptionalWorkspaceExamGraceSnapshot({
+            workspace_id: workspace.id,
+            deadline: nextDeadline,
+          }),
+        ).toMatchObject({ workspace_version: workspace.version + 1 });
       } finally {
         await stopScheduler();
       }
