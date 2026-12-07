@@ -181,11 +181,35 @@ conversations.put('/:id/approval-mode', async (c) => {
 
 conversations.get('/:id/reviews/:reviewId', async (c) => {
   const conversation = await getAgentByName(c.env.Conversation, c.req.param('id'));
-  return c.json(
-    await conversation.getReview(c.req.param('reviewId'), {
-      forSave: c.req.query('snapshot') === 'running',
-    }),
-  );
+  const found = await conversation.getReview(c.req.param('reviewId'), {
+    forSave: c.req.query('snapshot') === 'running',
+  });
+  if (!found) return c.json(null);
+  const object = found.snapshotKey ? await c.env.CHECKPOINTS.get(found.snapshotKey) : null;
+  if (!object) return c.json({ ...found.review, snapshot: null });
+  // Stream the R2 snapshot directly inside the JSON envelope without buffering it in Worker memory.
+  const encoder = new TextEncoder();
+  const prefix = encoder.encode(`${JSON.stringify(found.review).slice(0, -1)},"snapshot":`);
+  const suffix = encoder.encode('}');
+  const reader = object.body.getReader();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(prefix);
+    },
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) {
+        controller.enqueue(suffix);
+        controller.close();
+      } else {
+        controller.enqueue(value);
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(stream, { headers: { 'Content-Type': 'application/json' } });
 });
 
 // PrairieLearn relays the instructor's decision once it has checked they own the conversation.

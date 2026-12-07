@@ -228,7 +228,9 @@ function ReviewActions({
               : `${files.length.toLocaleString()} changed files`}
           </span>
         )}
-        {files?.some((file) => file.patch !== null) && <LineCounts {...{ additions, deletions }} />}
+        {files?.some((file) => file.patch !== null) && !files.some((file) => file.hidden) && (
+          <LineCounts {...{ additions, deletions }} />
+        )}
         <Button
           variant="link"
           size="sm"

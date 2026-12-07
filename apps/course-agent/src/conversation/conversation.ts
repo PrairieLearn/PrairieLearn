@@ -22,8 +22,6 @@ import {
   type RequestChangesResult,
   type ReviewDecision,
   type ReviewPart,
-  type ReviewSnapshot,
-  type ServiceReview,
   SteerInputSchema,
   type Usage,
   UsageDecisionSchema,
@@ -249,13 +247,6 @@ interface Deadline {
  */
 interface ReviewRecord {
   id: string;
-  /**
-   * File lists are empty; the paths and each addition's contents are in their own KV entries, which
-   * keeps the record small.
-   */
-  snapshot: ReviewSnapshot;
-  /** How many of the stored paths, which come first, are additions. */
-  additionCount: number;
   result: RequestChangesResult | null;
   /**
    * Keeps the result from being delivered in a turn of its own; it goes to the agent with the
@@ -350,10 +341,9 @@ interface ActiveTurn {
 const FEEDBACK_PER_TURN = 3;
 const FEEDBACK_PER_CONVERSATION = 10;
 
-const reviewFileKey = (reviewId: string, index: number) => `review-file:${reviewId}:${index}`;
-// The record is rewritten on every change, and a review can have tens of thousands of paths.
-const reviewPathsKey = (reviewId: string) => `review-paths:${reviewId}`;
 const reviewKey = (reviewId: string) => `review:${reviewId}`;
+export const reviewSnapshotKey = (conversationId: string, reviewId: string) =>
+  `reviews/${conversationId}/${reviewId}.json`;
 
 const DENIED: RequestChangesResult = {
   decision: 'denied',
@@ -1590,13 +1580,16 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       };
     }
     const turn = this.active;
-    let snapshot: ReviewSnapshot;
+    const id = crypto.randomUUID();
+    const key = reviewSnapshotKey(this.name, id);
     try {
-      const capture = await this.sandbox.captureReview(source);
-      if ('unsupported' in capture) {
-        return { success: false, text: `Could not submit the review: ${capture.unsupported}` };
+      const capture = await this.sandbox.captureReview(source, key);
+      if (capture.status === 'unsupported') {
+        return { success: false, text: `Could not submit the review: ${capture.message}` };
       }
-      snapshot = capture;
+      if (capture.status === 'empty') {
+        return { success: false, text: 'There are no course changes to review.' };
+      }
     } catch (error) {
       this.reportError(error);
       return {
@@ -1606,17 +1599,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     // Parallel calls can each pass the first check while capturing.
     if (this.record.review) {
+      await this.env.CHECKPOINTS.delete(key).catch(() => {});
       return { success: false, text: 'Another submission is already waiting for the instructor.' };
     }
     // A turn that stopped or failed during capture can no longer show the review, so it must not
     // record one.
     if (!turn || this.active !== turn || turn.stop || !this.native?.streaming) {
+      await this.env.CHECKPOINTS.delete(key).catch(() => {});
       return { success: false, text: 'The turn ended before the changes were submitted.' };
     }
-    if (snapshot.additions.length === 0 && snapshot.deletions.length === 0) {
-      return { success: false, text: 'There are no course changes to review.' };
-    }
-    const id = crypto.randomUUID();
     const autoApprove = this.approvalMode === 'always_approve';
     if (autoApprove) this.autoApprovingReviewId = id;
     this.ctx.storage.kv.put(reviewKey(id), {
@@ -1626,19 +1617,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       jobSequenceId: null,
       result: null,
     } satisfies StoredCourseChanges);
-    snapshot.additions.forEach((file, index) =>
-      this.ctx.storage.kv.put(reviewFileKey(id, index), file.contents),
-    );
-    this.ctx.storage.kv.put(
-      reviewPathsKey(id),
-      [...snapshot.additions, ...snapshot.deletions].map((file) => file.path),
-    );
     this.setRecord({
       ...this.record,
       review: {
         id,
-        snapshot: { ...snapshot, additions: [], deletions: [] },
-        additionCount: snapshot.additions.length,
         result: null,
         waitsForResume: false,
       },
@@ -1659,17 +1641,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     };
   }
 
-  private reviewFiles(review: ReviewRecord) {
-    const paths = this.ctx.storage.kv.get<string[]>(reviewPathsKey(review.id))!;
-    return {
-      additions: paths.slice(0, review.additionCount).map((path, index) => ({
-        path,
-        contents: this.ctx.storage.kv.get<string>(reviewFileKey(review.id, index))!,
-      })),
-      deletions: paths.slice(review.additionCount).map((path) => ({ path })),
-    };
-  }
-
   /** Automatic approval finished; a review PrairieLearn refused waits for the instructor. */
   private finishAutoApproving(reviewId: string) {
     if (this.autoApprovingReviewId !== reviewId) return;
@@ -1681,42 +1652,39 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private settleReview(reviewId: string) {
     const review = this.record.review;
     if (review?.id !== reviewId) return;
-    for (let index = 0; index < review.additionCount; index++) {
-      this.ctx.storage.kv.delete(reviewFileKey(review.id, index));
-    }
-    this.ctx.storage.kv.delete(reviewPathsKey(review.id));
+    void this.schedule(0, 'deleteReviewSnapshot', reviewSnapshotKey(this.name, review.id), {
+      retry: { maxAttempts: 3 },
+    }).catch((error: unknown) => this.reportError(error));
     this.setRecord({ ...this.record, review: null });
   }
 
   /** Before the agent continues, make saved local files the next review's baseline. */
   private async advanceLocalBaseline(review: ReviewRecord) {
     if (review.result?.publication.status !== 'saved_locally') return;
-    const { additions, deletions } = this.reviewFiles(review);
-    await this.sandbox.advanceLocalBaseline([
-      ...additions,
-      ...deletions.map((file) => ({ path: file.path, contents: null })),
-    ]);
+    await this.sandbox.advanceLocalBaseline(reviewSnapshotKey(this.name, review.id));
   }
 
   /**
    * The review remains available without restoring or waking a sandbox, for good. The snapshot of
-   * file changes is kept only until the agent receives their result: pending reads include it to
-   * render the diff, while `forSave` serves it only for changes marked running.
+   * file changes is kept in R2 only until the agent receives their result: pending reads include
+   * its R2 key to render the diff, while `forSave` serves it only for changes marked running. The
+   * route handler streams the R2 object directly to PrairieLearn without buffering it across RPC.
    */
   getReview(
     reviewId: string,
     { forSave = false }: { forSave?: boolean } = {},
-  ): ServiceReview | null {
+  ): { review: Omit<ChangesReview, 'snapshot'>; snapshotKey: string | null } | null {
     const changes = this.storedCourseChanges(reviewId);
     if (!changes) return null;
     const review = this.record.review;
     const includeSnapshot = forSave ? changes.running : !changes.running && !changes.result;
-    const snapshot =
-      includeSnapshot && review?.id === reviewId
-        ? { ...review.snapshot, ...this.reviewFiles(review) }
-        : null;
+    const snapshotKey =
+      includeSnapshot && review?.id === reviewId ? reviewSnapshotKey(this.name, reviewId) : null;
     const { autoApproved, running, result } = changes;
-    return { id: reviewId, kind: 'changes', snapshot, autoApproved, running, result };
+    return {
+      review: { id: reviewId, kind: 'changes', autoApproved, running, result },
+      snapshotKey,
+    };
   }
 
   /**
@@ -1875,7 +1843,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     };
     const stored = active();
     if (!stored) return;
-    const type = this.record.review!.snapshot.type;
+    const type = this.record.config.type;
 
     const scheduleNext = async (delaySeconds: number) => {
       const nextStep = step + 1;
@@ -2097,6 +2065,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
 
   async deleteLocalSource(archiveKey: string) {
     await this.env.CHECKPOINTS.delete(archiveKey);
+  }
+
+  async deleteReviewSnapshot(key: string) {
+    await this.env.CHECKPOINTS.delete(key);
   }
 
   /** A committed backup is required before discarding a sandbox containing edits. */

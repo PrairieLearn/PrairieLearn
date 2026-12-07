@@ -1,4 +1,4 @@
-import { type CodeViewItem, type FileDiffMetadata, parseDiffFromFile } from '@pierre/diffs';
+import type { CodeViewItem, FileDiffMetadata } from '@pierre/diffs';
 import { CodeView, type CodeViewHandle } from '@pierre/diffs/react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { filesize } from 'filesize';
@@ -19,6 +19,8 @@ import {
 } from './diffFiles.js';
 
 const WIDE_QUERY = '(min-width: 992px)';
+// Rendering tens of thousands of <option> elements in a native <select> freezes narrow viewports.
+const MAX_SELECT_FILES = 200;
 
 function subscribeWide(onChange: () => void) {
   const query = window.matchMedia(WIDE_QUERY);
@@ -44,6 +46,25 @@ function notice(file: ReviewDiffFile, diff: FileDiffMetadata | null) {
   return null;
 }
 
+/**
+ * Empty diff stub for binary and hidden files so CodeView renders their custom header without
+ * running `parseDiffFromFile` tens of thousands of times on mount.
+ */
+function emptyFileDiff(file: ReviewDiffFile): FileDiffMetadata {
+  return {
+    name: file.path,
+    type: CHANGES[file.change].type,
+    hunks: [],
+    splitLineCount: 0,
+    unifiedLineCount: 0,
+    isPartial: true,
+    deletionLines: [],
+    additionLines: [],
+    deletionCharacterCount: 0,
+    additionCharacterCount: 0,
+  };
+}
+
 export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
   const id = useId();
   const parsed = useMemo(() => files.map(parseFile), [files]);
@@ -60,6 +81,8 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
   const themeType = bootstrapThemeType();
   const additions = parsed.reduce((sum, file) => sum + file.additions, 0);
   const deletions = parsed.reduce((sum, file) => sum + file.deletions, 0);
+  const hasPatches = parsed.some(({ diff }) => diff !== null);
+  const hasHidden = files.some((file) => file.hidden);
   // Pierre shows added and deleted files in one column, so the toggle needs a modified file.
   const canSplit = parsed.some(
     ({ file, diff }) => file.change === 'modified' && diff && diff.hunks.length > 0,
@@ -71,14 +94,7 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
       parsed.map(({ file, diff }): CodeViewItem<undefined> => ({
         id: file.path,
         type: 'diff',
-        // Binary files and hidden deletions have no patch; their header explains why.
-        fileDiff: diff ?? {
-          ...parseDiffFromFile(
-            { name: file.path, contents: '' },
-            { name: file.path, contents: '' },
-          ),
-          type: CHANGES[file.change].type,
-        },
+        fileDiff: diff ?? emptyFileDiff(file),
       })),
     [parsed],
   );
@@ -103,10 +119,13 @@ export default function ReviewDiff({ files }: { files: ReviewDiffFile[] }) {
         <span>
           {files.length === 1 ? '1 file changed' : `${files.length.toLocaleString()} files changed`}
         </span>
-        {parsed.some(({ diff }) => diff) && (
-          <LineCounts additions={additions} deletions={deletions} />
+        {hasPatches && (
+          <>
+            <LineCounts additions={additions} deletions={deletions} />
+            {hasHidden && <span className="small text-muted">(shown files)</span>}
+          </>
         )}
-        {!wide && files.length > 1 && (
+        {!wide && files.length > 1 && files.length <= MAX_SELECT_FILES && (
           <Form.Select
             size="sm"
             className="w-auto mw-100"

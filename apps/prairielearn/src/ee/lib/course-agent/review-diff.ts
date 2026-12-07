@@ -18,10 +18,12 @@ import type { Course } from '../../../lib/db-types.js';
 import { getLockNameForCoursePath } from '../../../models/course.js';
 
 /**
- * Deleted files' contents are shown only when all of them fit, so a large deletion (such as a
- * vendored library) doesn't send megabytes of removed lines to the browser.
+ * Deleted files' contents are shown only when all of them fit these budgets, so a large deletion
+ * (such as a vendored library or thousands of small files) doesn't send megabytes of patches or
+ * thousands of parsed diffs to the browser.
  */
 export const MAX_REVIEW_DISPLAYED_DELETION_BYTES = 5 * 1024 * 1024;
+export const MAX_REVIEW_DISPLAYED_DELETION_FILES = 200;
 
 /** A file as it was before the review; `contents` is `null` when a deletion isn't shown. */
 export interface ReviewBaseFile {
@@ -103,7 +105,7 @@ export async function listReviewTree(course: Pick<Course, 'path'>, commit: strin
     if (!entry) continue;
     const tab = entry.indexOf('\t');
     const [mode, , sha, size] = entry.slice(0, tab).trim().split(/\s+/);
-    entries.set(entry.slice(tab + 1), { mode, sha, size: Number(size) });
+    entries.set(entry.slice(tab + 1), { mode, sha, size: size === '-' ? 0 : Number(size) });
   }
   return entries;
 }
@@ -191,10 +193,10 @@ async function readReviewBaseFiles(
   }
   if (total > MAX_REVIEW_BYTES) throw new HttpStatusError(400, 'Reviewed changes are too large.');
   const deleted = snapshot.deletions.reduce((sum, file) => sum + (sizes.get(file.path) ?? 0), 0);
-  const shown = [
-    ...snapshot.additions,
-    ...(deleted <= MAX_REVIEW_DISPLAYED_DELETION_BYTES ? snapshot.deletions : []),
-  ]
+  const showDeletions =
+    snapshot.deletions.length <= MAX_REVIEW_DISPLAYED_DELETION_FILES &&
+    deleted <= MAX_REVIEW_DISPLAYED_DELETION_BYTES;
+  const shown = [...snapshot.additions, ...(showDeletions ? snapshot.deletions : [])]
     .map((file) => file.path)
     .filter((file) => sizes.has(file));
   const contents = await base.read(shown);

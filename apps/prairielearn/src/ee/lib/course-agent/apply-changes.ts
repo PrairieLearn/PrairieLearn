@@ -143,22 +143,42 @@ export function createReviewEditor(
   const { course } = locals;
   const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
   const deletedPaths = snapshot.deletions.map((file) => file.path);
-  // A directory a file replaces is removed whole: its tracked files are among the deletions, and
-  // ignored files would otherwise keep it from being removed.
   const deletedDirectories = new Set<string>();
   for (const file of deletedPaths) {
     for (let dir = path.posix.dirname(file); dir !== '.'; dir = path.posix.dirname(dir)) {
       deletedDirectories.add(dir);
     }
   }
-  const replacedDirectories = snapshot.additions
-    .map((file) => file.path)
-    .filter((file) => deletedDirectories.has(file));
+  const replacedRoots = new Set(
+    snapshot.additions.map((file) => file.path).filter((file) => deletedDirectories.has(file)),
+  );
+  // Remove only the empty directories under a replaced root, deepest first, so unexpected or
+  // untracked local files aren't silently wiped.
+  const removeEmptyDirectories: string[] = [];
+  if (replacedRoots.size > 0) {
+    for (const dir of deletedDirectories) {
+      for (let ancestor = dir; ancestor !== '.'; ancestor = path.posix.dirname(ancestor)) {
+        if (replacedRoots.has(ancestor)) {
+          removeEmptyDirectories.push(dir);
+          break;
+        }
+      }
+    }
+    removeEmptyDirectories.sort((a, b) => b.split('/').length - a.split('/').length);
+  }
   return new MultiEditor({ locals, description }, [
-    ...[...deletedPaths, ...replacedDirectories].map(
-      (file) =>
-        new FileDeleteEditor({ locals, container, deletePath: path.join(course.path, file) }),
-    ),
+    ...(deletedPaths.length > 0
+      ? [
+          new FileDeleteEditor({
+            locals,
+            container,
+            deletePaths: deletedPaths.map((file) => path.join(course.path, file)),
+            removeEmptyDirectories: removeEmptyDirectories.map((dir) =>
+              path.join(course.path, dir),
+            ),
+          }),
+        ]
+      : []),
     new FileUploadEditor({
       locals,
       container,

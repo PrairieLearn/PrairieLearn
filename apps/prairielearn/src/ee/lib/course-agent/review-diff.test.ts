@@ -10,6 +10,7 @@ import type { ServerJob } from '../../../lib/server-jobs.js';
 import { checkReviewConflicts } from './review-conflicts.js';
 import {
   MAX_REVIEW_DISPLAYED_DELETION_BYTES,
+  MAX_REVIEW_DISPLAYED_DELETION_FILES,
   createReviewDiff,
   createReviewDiffFile,
 } from './review-diff.js';
@@ -127,6 +128,28 @@ describe('GitHub reviews', () => {
     });
   });
 
+  it('hides deletion contents when deleting more files than the display count limit', async () => {
+    const deletedCount = MAX_REVIEW_DISPLAYED_DELETION_FILES + 1;
+    const filesToCommit = Object.fromEntries(
+      Array.from({ length: deletedCount }, (_, i) => [`dir/${i}.txt`, { contents: 'x' }]),
+    );
+    const baseCommit = await commit(filesToCommit);
+    const course = { path: directory, repository: null, branch: 'main' };
+    const snapshot = {
+      type: 'github' as const,
+      repository: 'PrairieLearn/course',
+      branch: 'main',
+      baseCommit,
+      additions: [],
+      deletions: Object.keys(filesToCommit).map((file) => ({ path: file })),
+    };
+    const files = await createReviewDiff(course, snapshot);
+    expect(files).toHaveLength(deletedCount);
+    expect(files.every((file) => file.hidden && file.patch === null && file.bytes === 1)).toBe(
+      true,
+    );
+  });
+
   it('refuses to write through a file that became a symlink with the same blob ID', async () => {
     const baseCommit = await commit({ 'a.txt': { contents: 'target' } });
     const head = await commit({ 'a.txt': { contents: 'target', mode: '120000' } }, baseCommit);
@@ -144,5 +167,74 @@ describe('GitHub reviews', () => {
     await expect(checkReviewConflicts(course, snapshot, job)).rejects.toThrow(
       "Course files became symlinks or submodules since this proposal, and reviews can't write to them: a.txt.",
     );
+  });
+
+  it('detects conflicts and symlink ancestors across file/directory replacements', async () => {
+    const baseCommit = await commit({ 'dir/a.txt': { contents: 'a' } });
+    const head = await commit(
+      {
+        'dir/a.txt': { contents: 'a' },
+        'dir/b.txt': { contents: 'added upstream' },
+        link: { contents: '/outside', mode: '120000' },
+        existing: { contents: 'file upstream' },
+      },
+      baseCommit,
+    );
+    await git(['reset', '--hard', head]);
+    const course = { path: directory, repository: null, branch: 'main' };
+
+    // Replacing dir/ with a file must conflict on newly committed dir/b.txt instead of wiping it.
+    const replaceDirJob = { data: {} as Record<string, unknown> } as ServerJob;
+    await expect(
+      checkReviewConflicts(
+        course,
+        {
+          type: 'github',
+          repository: 'PrairieLearn/course',
+          branch: 'main',
+          baseCommit,
+          additions: [{ path: 'dir', contents: base64('now a file') }],
+          deletions: [{ path: 'dir/a.txt' }],
+        },
+        replaceDirJob,
+      ),
+    ).rejects.toThrow('Course files changed since this proposal: dir/b.txt.');
+    expect(replaceDirJob.data.courseAgentConflict).toEqual({ paths: ['dir/b.txt'] });
+
+    // Writing inside a path whose ancestor became a symlink must be refused.
+    const symlinkAncestorJob = { data: {} as Record<string, unknown> } as ServerJob;
+    await expect(
+      checkReviewConflicts(
+        course,
+        {
+          type: 'github',
+          repository: 'PrairieLearn/course',
+          branch: 'main',
+          baseCommit,
+          additions: [{ path: 'link/new.txt', contents: base64('evil') }],
+          deletions: [],
+        },
+        symlinkAncestorJob,
+      ),
+    ).rejects.toThrow(
+      "Course files became symlinks or submodules since this proposal, and reviews can't write to them: link.",
+    );
+
+    // Writing inside a path that became a regular file upstream must conflict on that file.
+    const fileAncestorJob = { data: {} as Record<string, unknown> } as ServerJob;
+    await expect(
+      checkReviewConflicts(
+        course,
+        {
+          type: 'github',
+          repository: 'PrairieLearn/course',
+          branch: 'main',
+          baseCommit,
+          additions: [{ path: 'existing/child.txt', contents: base64('child') }],
+          deletions: [],
+        },
+        fileAncestorJob,
+      ),
+    ).rejects.toThrow('Course files changed since this proposal: existing.');
   });
 });

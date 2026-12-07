@@ -1,5 +1,3 @@
-import { Buffer } from 'node:buffer';
-
 import { DirectoryBackup, type DirectoryBackupRecord, Files } from '@cloudflare/sandbox';
 // `this.ctx.exports` is a Sentry proxy, and Container methods reject proxied Fetchers, so the
 // loopback bindings handed to the container come from the module's own `exports`.
@@ -12,8 +10,6 @@ import {
   MAX_REVIEW_FILES,
   MAX_REVIEW_FILE_BYTES,
   MAX_REVIEW_PATH_BYTES,
-  type ReviewSnapshot,
-  ReviewSnapshotSchema,
 } from '@prairielearn/course-agent-types';
 
 import {
@@ -89,15 +85,16 @@ chown 1000:1000 "$workspace"`;
 const PARALLEL_CHECKOUT = ['-c', 'checkout.workers=0'];
 
 // Captures a review in one container command: per-file Git and file calls took about 200 ms each,
-// so a 30,000-file change took over an hour. Prints a JSON manifest, and writes the changed files'
-// contents back to back to the bundle path. Originals are only sized, and compared by blob ID.
-// Exit status 3 means the change is unsupported, with the reason on stderr. The DO passes the review
-// limits so that an oversized change stops early instead of being copied to the bundle.
+// so a 30,000-file change took over an hour. Prints the ReviewSnapshot JSON on stdout, or nothing
+// when there are no changes. Originals are only sized and compared by blob ID. Exit status 3 means
+// the change is unsupported, with the reason on stderr. The DO passes the review limits so an
+// oversized change stops early.
 const CAPTURE_REVIEW = `
-import hashlib, json, os, stat, subprocess, sys
+import base64, hashlib, json, os, stat, subprocess, sys
 
-course, base, bundle_path = sys.argv[1], sys.argv[2], sys.argv[3]
-max_file_bytes, max_files, max_bytes, max_path_bytes = map(int, sys.argv[4:8])
+course, base = sys.argv[1], sys.argv[2]
+max_file_bytes, max_files, max_bytes, max_path_bytes = map(int, sys.argv[3:7])
+meta = json.loads(sys.argv[7])
 os.chdir(course)
 
 def git(*args):
@@ -113,6 +110,15 @@ def git(*args):
 def unsupported(message):
     sys.stderr.write(message)
     sys.exit(3)
+
+def valid_path(path):
+    return (
+        1 <= len(path.encode('utf-16-le')) // 2 <= 1024
+        and not path.startswith('/')
+        and '\\\\' not in path
+        and all(ord(ch) >= 32 for ch in path)
+        and all(part not in ('', '.', '..') and part.lower() != '.git' for part in path.split('/'))
+    )
 
 def names(output):
     try:
@@ -133,76 +139,90 @@ if paths:
             continue
         metadata, _, name = entry.partition(b'\\t')
         mode, _, oid, size = metadata.split()
-        tree[name.decode('utf-8', 'surrogateescape')] = (mode, oid, int(size))
+        # Submodules (160000 commit) print '-' for size; they are rejected if touched below.
+        tree[name.decode('utf-8', 'surrogateescape')] = (mode, oid, int(size) if size != b'-' else 0)
 
 def base64_length(size):
     return 4 * -(-size // 3)
 
-files = []
-offset = 0
+additions = []
+deletions = []
 total = 0
 path_bytes = 0
-with open(bundle_path, 'wb') as bundle:
-    for path in paths:
-        original = tree.get(path)
-        # PL keeps an existing file's mode, so executable files can be edited and deleted.
-        if original and original[0] not in (b'100644', b'100755'):
-            unsupported(f'{path} is a symlink or submodule in the course repository, which reviews do not support.')
-        try:
-            info = os.lstat(path)
-        except (FileNotFoundError, NotADirectoryError):
-            info = None
-        # A directory that replaced a file deletes it; the directory's files are listed too.
-        if info and stat.S_ISDIR(info.st_mode):
-            info = None
-        contents = None
-        if info:
-            if not stat.S_ISREG(info.st_mode):
-                unsupported(f'{path} is not a regular file; reviews support only regular files.')
-            with open(path, 'rb') as file:
-                # Read up to one byte past the limit: the agent's tools may still be writing.
-                data = file.read(max_file_bytes + 1)
+for path in paths:
+    original = tree.get(path)
+    # PL keeps an existing file's mode, so executable files can be edited and deleted.
+    if original and original[0] not in (b'100644', b'100755'):
+        unsupported(f'{path} is a symlink or submodule in the course repository, which reviews do not support.')
+    try:
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        info = None
+    # A directory that replaced a file deletes it; the directory's files are listed too.
+    if info and stat.S_ISDIR(info.st_mode):
+        info = None
+    encoded = None
+    if info:
+        if not stat.S_ISREG(info.st_mode):
+            unsupported(f'{path} is not a regular file; reviews support only regular files.')
+        with open(path, 'rb') as file:
+            # Read up to one byte past the limit: the agent's tools may still be writing.
+            data = file.read(max_file_bytes + 1)
             if len(data) > max_file_bytes:
+                # A committed mode-only change on a >1 MiB file still shows up in git diff; skip if unchanged.
+                if original and info.st_size == original[2]:
+                    hasher = hashlib.sha1(b'blob %d\\0' % info.st_size)
+                    hasher.update(data)
+                    read = len(data)
+                    while chunk := file.read(65536):
+                        read += len(chunk)
+                        hasher.update(chunk)
+                    if read == info.st_size and hasher.hexdigest().encode() == original[1]:
+                        continue
                 unsupported(f'Review file is too large: {path}')
-            blob = hashlib.sha1(b'blob %d\\0' % len(data) + data).hexdigest().encode()
-            if original and original[1] == blob:
-                continue
-            # PL reads a modified file's original to display its diff. Deleted files can be any size.
-            if original and original[2] > max_file_bytes:
-                unsupported(f'Review file is too large: {path}')
-            bundle.write(data)
-            contents = {'offset': offset, 'size': len(data)}
-            offset += len(data)
-        elif not original:
+        blob = hashlib.sha1(b'blob %d\\0' % len(data) + data).hexdigest().encode()
+        if original and original[1] == blob:
             continue
-        # Deletions are not counted: PL shows deleted contents only when they fit its display budget.
-        if contents:
-            total += base64_length(contents['size'])
-            total += base64_length(original[2] if original else 0)
-        if total > max_bytes:
-            unsupported('Reviewed changes are too large')
-        path_bytes += len(path.encode())
-        if path_bytes > max_path_bytes:
-            unsupported(f'The changed file paths total more than {max_path_bytes} bytes; change fewer files in one review.')
-        if len(files) >= max_files:
-            unsupported(f'A review may change at most {max_files} files')
-        files.append({'path': path, 'contents': contents})
+        # PL reads a modified file's original to display its diff. Deleted files can be any size.
+        if original and original[2] > max_file_bytes:
+            unsupported(f'Review file is too large: {path}')
+        encoded = base64.b64encode(data).decode('ascii')
+    elif not original:
+        continue
+    if not valid_path(path):
+        unsupported('Changed file paths must use forward slashes and must not contain .git or control characters.')
+    # Deletions are not counted: PL shows deleted contents only when they fit its display budget.
+    if encoded is not None:
+        total += len(encoded)
+        total += base64_length(original[2] if original else 0)
+    if total > max_bytes:
+        unsupported('Reviewed changes are too large')
+    path_bytes += len(path.encode())
+    if path_bytes > max_path_bytes:
+        unsupported(f'The changed file paths total more than {max_path_bytes} bytes; change fewer files in one review.')
+    if len(additions) + len(deletions) >= max_files:
+        unsupported(f'A review may change at most {max_files} files')
+    if encoded is not None:
+        additions.append({'path': path, 'contents': encoded})
+    else:
+        deletions.append({'path': path})
 
-json.dump({'files': files}, sys.stdout)
+if additions or deletions:
+    json.dump({**meta, 'additions': additions, 'deletions': deletions}, sys.stdout, separators=(',', ':'))
 `;
 
 /**
  * Records approved contents on the local baseline ref in one container command, without
  * touching the agent's checkout or index. Arguments: the course directory, a scratch directory
- * holding files.json (paths with base64 contents, or null for a deletion), and the ref. Capture
- * ignores modes, so every file on the ref is 100644.
+ * holding snapshot.json (the ReviewSnapshot JSON from R2), and the ref. Capture ignores modes,
+ * so every file on the ref is 100644.
  */
 const ADVANCE_LOCAL_BASELINE = `
 import base64, json, os, subprocess, sys
 
 course, scratch, ref = sys.argv[1], sys.argv[2], sys.argv[3]
-with open(os.path.join(scratch, 'files.json')) as file:
-    files = json.load(file)
+with open(os.path.join(scratch, 'snapshot.json')) as file:
+    snapshot = json.load(file)
 env = {**os.environ, 'GIT_INDEX_FILE': os.path.join(scratch, 'index')}
 
 def git(*args, input=None):
@@ -219,7 +239,8 @@ def git(*args, input=None):
 prefix = git('rev-parse', '--show-prefix').decode().rstrip('\\n')
 toplevel = git('rev-parse', '--show-toplevel').decode().rstrip('\\n')
 git('read-tree', ref)
-additions = [file for file in files if file['contents'] is not None]
+additions = snapshot['additions']
+deletions = snapshot['deletions']
 blobs = []
 for index, addition in enumerate(additions):
     blobs.append(os.path.join(scratch, str(index)))
@@ -227,7 +248,7 @@ for index, addition in enumerate(additions):
         blob.write(base64.b64decode(addition['contents']))
 shas = git('hash-object', '-w', '--no-filters', '--stdin-paths', input='\\n'.join(blobs).encode()).split()
 # Deletions go first, so a file can replace a directory or the reverse.
-lines = [f"0 {'0' * 40}\\t{prefix + file['path']}" for file in files if file['contents'] is None]
+lines = [f"0 {'0' * 40}\\t{prefix + file['path']}" for file in deletions]
 for addition, sha in zip(additions, shas):
     lines.append(f"100644 {sha.decode()}\\t{prefix + addition['path']}")
 if lines:
@@ -236,17 +257,6 @@ tree = git('write-tree').decode().strip()
 commit = git('-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', ref, '-m', 'Saved by PrairieLearn')
 git('update-ref', ref, commit.decode().strip())
 `;
-
-const CaptureManifestSchema = z.object({
-  files: z.array(
-    z.object({
-      path: z.string(),
-      contents: z
-        .object({ offset: z.number().int().nonnegative(), size: z.number().int().nonnegative() })
-        .nullable(),
-    }),
-  ),
-});
 
 /** Changes the agent can fix itself, as opposed to sandbox faults that need reporting. */
 class UnsupportedReviewError extends Error {}
@@ -818,23 +828,29 @@ export class CourseSandbox extends DurableObject<Env> {
   }
 
   /**
-   * Capture changed-file contents; Conversation persists the returned snapshot. Changes outside
-   * the review limits are returned rather than thrown, because error classes don't survive RPC
-   * and only those should go back to the agent unreported.
+   * Capture changed-file contents directly to R2 at `reviewKey` so large snapshots never cross DO
+   * RPC or get parsed/re-serialized in Worker memory. Changes outside the review limits are
+   * returned rather than thrown, because error classes don't survive RPC and only those should go
+   * back to the agent unreported.
    */
-  async captureReview(source: CourseSource): Promise<ReviewSnapshot | { unsupported: string }> {
+  async captureReview(
+    source: CourseSource,
+    reviewKey: string,
+  ): Promise<
+    { status: 'saved' } | { status: 'empty' } | { status: 'unsupported'; message: string }
+  > {
     try {
-      return await this.snapshotChanges(source);
+      return await this.snapshotChanges(source, reviewKey);
     } catch (error) {
-      if (error instanceof UnsupportedReviewError) return { unsupported: error.message };
+      if (error instanceof UnsupportedReviewError) {
+        return { status: 'unsupported', message: error.message };
+      }
       throw error;
     }
   }
 
-  private async snapshotChanges(source: CourseSource) {
+  private async snapshotChanges(source: CourseSource, reviewKey: string) {
     const course = `${SESSION}/course`;
-    const files = new Files(this.container);
-    const options = { cwd: course, user: AGENT_UID_GID };
     const git = async (...args: string[]) => {
       const result = await this.exec(
         ['git', '--literal-pathspecs', '-c', 'safe.directory=*', '-C', course, ...args],
@@ -852,93 +868,55 @@ export class CourseSandbox extends DurableObject<Env> {
       source.type === 'local'
         ? (await git('rev-parse', '--verify', `${LOCAL_SAVED_REF}^{commit}`)).trim()
         : await githubReviewBase(git, source.branch);
-    // Concurrent captures must not read each other's bundles.
-    const bundlePath = `/tmp/course-agent-review-${crypto.randomUUID()}`;
-    let bundle: Buffer;
-    let manifest: z.infer<typeof CaptureManifestSchema>;
-    try {
-      let output;
-      try {
-        output = await this.exec(
-          [
-            // -I keeps the agent's working directory and site-packages off the module path.
-            'python3',
-            '-I',
-            '-c',
-            CAPTURE_REVIEW,
-            course,
-            baseCommit,
-            bundlePath,
-            String(MAX_REVIEW_FILE_BYTES),
-            String(MAX_REVIEW_FILES),
-            String(MAX_REVIEW_BYTES),
-            String(MAX_REVIEW_PATH_BYTES),
-          ],
-          AGENT_USER,
-        );
-      } catch (error) {
-        if (error instanceof SandboxCommandError && error.exitCode === 3) {
-          throw new UnsupportedReviewError(error.stderr);
-        }
-        throw error;
-      }
-      manifest = CaptureManifestSchema.parse(JSON.parse(new TextDecoder().decode(output.stdout)));
-      bundle = manifest.files.some((file) => file.contents)
-        ? Buffer.from(await (await files.readFile(bundlePath, options)).arrayBuffer())
-        : Buffer.alloc(0);
-    } finally {
-      // The script may have written part of the bundle before finding the change unsupported.
-      await this.exec(['rm', '-rf', bundlePath], AGENT_USER);
-    }
-    const expected = manifest.files.reduce((sum, file) => sum + (file.contents?.size ?? 0), 0);
-    if (bundle.length !== expected) {
-      throw new Error(`Review bundle has ${bundle.length} bytes; expected ${expected}`);
-    }
-    const additions: ReviewSnapshot['additions'] = [];
-    const deletions: ReviewSnapshot['deletions'] = [];
-    for (const file of manifest.files) {
-      if (file.contents === null) {
-        deletions.push({ path: file.path });
-      } else {
-        const { offset, size } = file.contents;
-        additions.push({
-          path: file.path,
-          contents: bundle.subarray(offset, offset + size).toString('base64'),
-        });
-      }
-    }
-    // The other limits are checked above; what remains is the agent's choice of file names.
-    const snapshot = ReviewSnapshotSchema.safeParse(
+    const meta =
       source.type === 'github'
-        ? {
-            type: 'github',
-            repository: source.repository,
-            branch: source.branch,
-            baseCommit,
-            additions,
-            deletions,
-          }
-        : { type: 'local', additions, deletions },
-    );
-    if (!snapshot.success) {
-      throw new UnsupportedReviewError(
-        'Changed file paths must use forward slashes and must not contain .git or control characters.',
+        ? { type: 'github', repository: source.repository, branch: source.branch, baseCommit }
+        : { type: 'local' };
+    let output;
+    try {
+      output = await this.exec(
+        [
+          // -I keeps the agent's working directory and site-packages off the module path.
+          'python3',
+          '-I',
+          '-c',
+          CAPTURE_REVIEW,
+          course,
+          baseCommit,
+          String(MAX_REVIEW_FILE_BYTES),
+          String(MAX_REVIEW_FILES),
+          String(MAX_REVIEW_BYTES),
+          String(MAX_REVIEW_PATH_BYTES),
+          JSON.stringify(meta),
+        ],
+        AGENT_USER,
       );
+    } catch (error) {
+      if (error instanceof SandboxCommandError && error.exitCode === 3) {
+        throw new UnsupportedReviewError(error.stderr);
+      }
+      throw error;
     }
-    return snapshot.data;
+    if (output.stdout.byteLength === 0) return { status: 'empty' as const };
+    await this.env.CHECKPOINTS.put(reviewKey, output.stdout, {
+      httpMetadata: { contentType: 'application/json' },
+    });
+    return { status: 'saved' as const };
   }
 
   /**
    * Record the approved bytes on the baseline ref without touching the agent's checkout.
-   * Stage the captured contents, not the working tree, which may have changed since capture.
+   * Stage the captured contents from R2, not the working tree, which may have changed since capture.
    */
-  async advanceLocalBaseline(files: { path: string; contents: string | null }[]) {
-    const scratch = '/tmp/course-agent-saved';
+  async advanceLocalBaseline(reviewKey: string) {
+    const object = await this.env.CHECKPOINTS.get(reviewKey);
+    if (!object) throw new Error(`Missing review snapshot at ${reviewKey}`);
+    const scratch = `/tmp/course-agent-saved-${crypto.randomUUID()}`;
     const storage = new Files(this.container);
     await this.exec(['mkdir', '-p', scratch], AGENT_USER);
     try {
       // The agent can create files in the scratch directory, so write as the agent's user.
-      await storage.writeFile(`${scratch}/files.json`, Buffer.from(JSON.stringify(files)), {
+      await storage.writeFile(`${scratch}/snapshot.json`, object.body, {
         user: AGENT_UID_GID,
       });
       await this.exec(
@@ -954,7 +932,7 @@ export class CourseSandbox extends DurableObject<Env> {
         AGENT_USER,
       );
     } finally {
-      await this.exec(['rm', '-rf', scratch]);
+      await this.exec(['rm', '-rf', scratch]).catch(() => {});
     }
   }
 
