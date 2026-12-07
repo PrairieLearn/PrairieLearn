@@ -9,7 +9,6 @@ const awsConfigProvider = makeAwsConfigProvider({
   getClientConfig: () => ({
     region: config.awsRegion,
   }),
-  getS3ClientConfig: () => ({}),
 });
 
 export const makeAwsClientConfig = awsConfigProvider.makeAwsClientConfig;

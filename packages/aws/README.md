@@ -60,6 +60,5 @@ const awsConfigProvider = makeAwsConfigProvider({
   getClientConfig: () => ({
     region: 'us-east-2',
   }),
-  getS3ClientConfig: () => ({}),
 });
 ```
