@@ -37,11 +37,7 @@ export function BlockedNotice({
   );
 }
 
-/**
- * PrairieLearn's current limits decide whether Resume can clear the limit, since it can lift a
- * limit before the conversation's saved reset time or keep it past that time when another limit
- * applies. Resume asks PrairieLearn again either way.
- */
+/** PrairieLearn can lift a limit before the saved reset time, or keep one past it. */
 function UsageLimitNotice({
   state,
   disabled,

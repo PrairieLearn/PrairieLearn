@@ -17,20 +17,15 @@ export async function lockCourseAgentUsageWindows(user_id: string) {
 export async function advanceCourseAgentUsageWindows({
   user_id,
   now,
-  session_seconds,
-  week_seconds,
 }: {
   user_id: string;
   now: Date;
-  session_seconds: number;
-  week_seconds: number;
 }) {
-  await execute(sql.advance_windows, { user_id, now, session_seconds, week_seconds });
+  await execute(sql.advance_windows, { user_id, now });
 }
 
 const CourseAgentUsageWindowCostSchema = z.object({
   name: z.enum(['session', 'week']),
-  /** Null when the window has ended, so the next request starts a new one. */
   resets_at: z.date().nullable(),
   cost: z.number(),
 });
@@ -39,17 +34,13 @@ const CourseAgentUsageWindowCostSchema = z.object({
 export async function selectCourseAgentUsageWindowCosts({
   user_id,
   now,
-  session_seconds,
-  week_seconds,
 }: {
   user_id: string;
   now: Date;
-  session_seconds: number;
-  week_seconds: number;
 }) {
   return await queryRows(
     sql.select_window_costs,
-    { user_id, now, session_seconds, week_seconds },
+    { user_id, now },
     CourseAgentUsageWindowCostSchema,
   );
 }

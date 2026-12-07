@@ -14,8 +14,6 @@ import {
   selectCourseAgentUsageWindowCosts,
 } from '../../models/course-agent-usage-window.js';
 
-const WINDOW_SECONDS = { session_seconds: 5 * 60 * 60, week_seconds: 7 * 24 * 60 * 60 };
-
 function priceUsage(report: UsageReport) {
   if (!Object.hasOwn(config.costPerMillionTokens, report.model)) {
     throw new HttpStatusError(400, 'The model has no configured price.');
@@ -44,7 +42,6 @@ export const CourseAgentUsageLimitSchema = z.object({
   /** Null when the window has not started or has ended, so the next request starts a full one. */
   resetsAt: z.date().nullable(),
 });
-export type CourseAgentUsageLimit = z.infer<typeof CourseAgentUsageLimitSchema>;
 
 const WINDOWS = ['session', 'week'] as const;
 
@@ -52,11 +49,8 @@ const WINDOWS = ['session', 'week'] as const;
  * The user's usage of each limit as of `now`. Reading does not start a window; one that has not
  * started or has ended counts as unused, since the next request starts a full one.
  */
-export async function selectCourseAgentUsageLimits(
-  user_id: string,
-  now = new Date(),
-): Promise<CourseAgentUsageLimit[]> {
-  const costs = await selectCourseAgentUsageWindowCosts({ user_id, now, ...WINDOW_SECONDS });
+export async function selectCourseAgentUsageLimits(user_id: string, now = new Date()) {
+  const costs = await selectCourseAgentUsageWindowCosts({ user_id, now });
   return WINDOWS.map((window) => {
     const row = costs.find((cost) => cost.name === window);
     if (!row?.resets_at) return { window, used: 0, resetsAt: null };
@@ -92,11 +86,7 @@ export async function recordCourseAgentUsageReport(
     // A window starts with new usage or a request for a decision, not with a retry of a report
     // that was already recorded, which could start a window hours before the user returns.
     if (recorded || cost === 0) {
-      await advanceCourseAgentUsageWindows({
-        user_id: conversation.user_id,
-        now,
-        ...WINDOW_SECONDS,
-      });
+      await advanceCourseAgentUsageWindows({ user_id: conversation.user_id, now });
     }
     return await selectCourseAgentUsageLimits(conversation.user_id, now);
   });

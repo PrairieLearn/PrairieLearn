@@ -89,20 +89,12 @@ export interface MeteringState {
 }
 
 // A provider request that ends without final usage, such as one cut off by Stop or a dropped
-// stream, reports none, and the provider keeps no record to look it up later. It is charged an
-// estimate: its input at the last completed request's tokens per character and cached share, and
-// output for as long as it was generating at that request's speed. Reasoning is not streamed, so
-// the time also covers it, while the output that was streamed sets a floor. OpenAI has not billed
-// such requests when we measured, but charging them keeps Stop from yielding output outside the
-// usage limits.
+// stream, reports none, so it is charged an estimate from its size and how long it was generating.
+// Reasoning is not streamed, so the time covers it, while the output that was streamed sets a floor.
 const ESTIMATED_CHARACTERS_PER_TOKEN = 4;
-// Generation speed for a cut-off request before any request in this object has measured one.
 const ESTIMATED_OUTPUT_TOKENS_PER_SECOND = 100;
-// Events read in a burst make a short request look far faster than the model generates, so only
-// requests that generated for longer than this measure the speed.
-const MIN_CALIBRATION_SECONDS = 1;
-// A stalled stream can stay open until the turn ends, so the time-based estimate is capped near
-// the most a model request can output.
+// A stalled stream can stay open until the turn ends, so the estimate is capped near the most a
+// model request can output.
 const MAX_ESTIMATED_OUTPUT_TOKENS = 128_000;
 // Inline images inflate a request's size far beyond its tokens, so the input estimate is capped
 // near the model's context window.
@@ -170,13 +162,6 @@ function requestUsage(event: z.infer<typeof ModelEventSchema>): Usage | null {
   });
 }
 
-/** Measured from this conversation's last completed model requests. */
-interface ModelCalibration {
-  tokensPerCharacter: number;
-  cachedShare: number;
-  outputTokensPerSecond: number | null;
-}
-
 /** A model request's size and what it streamed, for estimating it if it is cut off. */
 interface ModelRequestTally {
   /** The request body's length, without keeping the body itself while the response streams. */
@@ -199,31 +184,21 @@ function tallyModelEvent(event: z.infer<typeof ModelEventSchema>, tally: ModelRe
   }
 }
 
-function estimateUsage(tally: ModelRequestTally, calibration: ModelCalibration | null): Usage {
-  const inputTokens = Math.min(
-    Math.ceil(
-      tally.bodyLength * (calibration?.tokensPerCharacter ?? 1 / ESTIMATED_CHARACTERS_PER_TOKEN),
-    ),
-    MAX_ESTIMATED_INPUT_TOKENS,
-  );
+function estimateUsage(tally: ModelRequestTally): Usage {
   const visibleTokens = Math.ceil(tally.characters / ESTIMATED_CHARACTERS_PER_TOKEN);
   const generatedTokens =
     tally.generatingSince === null
       ? 0
       : Math.ceil(
-          ((Date.now() - tally.generatingSince) / 1000) *
-            (calibration?.outputTokensPerSecond ?? ESTIMATED_OUTPUT_TOKENS_PER_SECOND),
+          ((Date.now() - tally.generatingSince) / 1000) * ESTIMATED_OUTPUT_TOKENS_PER_SECOND,
         );
-  const outputTokens = Math.max(
-    visibleTokens,
-    Math.min(generatedTokens, MAX_ESTIMATED_OUTPUT_TOKENS),
-  );
   return {
     ...emptyUsage(),
-    inputTokens,
-    cachedInputTokens: Math.floor(inputTokens * (calibration?.cachedShare ?? 0)),
-    outputTokens,
-    reasoningTokens: outputTokens - visibleTokens,
+    inputTokens: Math.min(
+      Math.ceil(tally.bodyLength / ESTIMATED_CHARACTERS_PER_TOKEN),
+      MAX_ESTIMATED_INPUT_TOKENS,
+    ),
+    outputTokens: Math.max(visibleTokens, Math.min(generatedTokens, MAX_ESTIMATED_OUTPUT_TOKENS)),
   };
 }
 
@@ -374,8 +349,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * deploys make rare.
    */
   private readonly providerRequests = new Set<AbortController>();
-  /** Estimates a cut-off model request; in memory, so a restarted object starts uncalibrated. */
-  private modelCalibration: ModelCalibration | null = null;
 
   private _record: ConversationRecord | null = null;
   // Process connections and completion promises exist only in this DO instance.
@@ -885,17 +858,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (!response.body) throw new Error('Provider returned no response body');
     // The caller gets the provider's bytes unchanged; a copy is read for the final usage.
     const [forwarded, metered] = response.body.tee();
-    const isStream = response.headers.get('Content-Type')?.includes('text/event-stream');
+    const streamed = response.headers.get('Content-Type')?.includes('text/event-stream');
     void this.keepAliveWhile(async () => {
       try {
-        if (!isStream) {
+        if (!streamed) {
           const event = ModelEventSchema.parse({
             type: 'response.completed',
             response: await new Response(metered).json(),
           });
-          const usage = requestUsage(event);
-          if (usage) this.calibrate(usage, tally);
-          finish(usage);
+          finish(requestUsage(event));
           return;
         }
         const reader = parseJsonEventStream({
@@ -912,7 +883,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
             ['response.completed', 'response.incomplete', 'response.failed'].includes(event.type)
           ) {
             const usage = requestUsage(event);
-            if (usage) this.calibrate(usage, tally);
             // A failed response that reports no usage was not billed.
             const charged = usage ?? (event.type === 'response.failed' ? emptyUsage() : null);
             if (charged) finish(charged);
@@ -931,21 +901,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     headers.delete('Content-Length');
     headers.delete('Content-Encoding');
     return new Response(forwarded, { headers, status: response.status });
-  }
-
-  /** A response that was not streamed has no generating time, so it keeps the measured speed. */
-  private calibrate(usage: Usage, tally: ModelRequestTally) {
-    if (usage.inputTokens === 0) return;
-    const seconds =
-      tally.generatingSince === null ? 0 : (Date.now() - tally.generatingSince) / 1000;
-    this.modelCalibration = {
-      tokensPerCharacter: usage.inputTokens / tally.bodyLength,
-      cachedShare: usage.cachedInputTokens / usage.inputTokens,
-      outputTokensPerSecond:
-        seconds >= MIN_CALIBRATION_SECONDS && usage.outputTokens > 0
-          ? usage.outputTokens / seconds
-          : (this.modelCalibration?.outputTokensPerSecond ?? null),
-    };
   }
 
   private interruptForUsageLimit() {
@@ -983,9 +938,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       generatingSince: null,
     };
     const request =
-      admission === 'allowed'
-        ? this.startProviderRequest(() => estimateUsage(tally, this.modelCalibration))
-        : null;
+      admission === 'allowed' ? this.startProviderRequest(() => estimateUsage(tally)) : null;
     if (!request) {
       if (admission === 'limited') {
         return Response.json(

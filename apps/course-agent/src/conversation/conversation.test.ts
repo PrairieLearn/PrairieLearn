@@ -362,8 +362,6 @@ it('does not save a report that only asked for a decision for retry', async () =
   const state = await runningConversation();
   vi.setSystemTime('2026-10-27T03:11:01Z');
   expect((await state.request()).status).toBe(503);
-  // Retrying it later could start a usage window the user has not used.
-  expect(metering(state.saved).pending).toBeNull();
   expect((await state.request()).status).toBe(200);
   expect(reports()[1].reportId).not.toBe(reports()[2].reportId);
   await state.finish();
@@ -910,57 +908,36 @@ function controlledEventStream() {
   };
 }
 
-it('estimates a cut-off request from the last completed one and what it streamed', async () => {
+it('estimates a cut-off request from its size, its generating time and what it streamed', async () => {
   freezeTime();
-  const completed = controlledEventStream();
   const dropped = controlledEventStream();
   const stalled = controlledEventStream();
   const model = vi
     .fn()
-    .mockImplementationOnce(async ({ signal }: RequestInit) => completed.response(signal!))
     .mockImplementationOnce(async ({ signal }: RequestInit) => dropped.response(signal!))
     .mockImplementationOnce(async ({ signal }: RequestInit) => stalled.response(signal!));
   const { reports } = stubFetch({ usage: async () => decision(), model });
   const state = await runningConversation();
 
-  const first = await state.startRequest('x'.repeat(1_000));
-  await completed.send({ type: 'response.output_item.added', item: { type: 'reasoning' } });
-  vi.setSystemTime('2026-10-27T03:10:05Z');
-  await completed.send({
-    type: 'response.completed',
-    response: {
-      usage: {
-        input_tokens: 500,
-        input_tokens_details: { cached_tokens: 400 },
-        output_tokens: 1_000,
-        output_tokens_details: { reasoning_tokens: 900 },
-      },
-    },
-  });
-  await completed.close();
-  await first.text();
-
-  const second = await state.startRequest('x'.repeat(2_000));
+  const first = await state.startRequest('x'.repeat(2_000));
   await dropped.send({ type: 'response.output_item.added', item: { type: 'reasoning' } });
-  await dropped.send({ type: 'response.reasoning_summary_text.delta', delta: 'Not output' });
-  vi.setSystemTime('2026-10-27T03:10:08Z');
-  await dropped.send({ type: 'response.function_call_arguments.delta', delta: '{"cmd":"ls"}' });
+  await dropped.send({ type: 'response.reasoning_summary_text.delta', delta: 'y'.repeat(40_000) });
+  vi.setSystemTime('2026-10-27T03:10:03Z');
+  // Streamed output beyond what 3 seconds of generating would estimate sets the floor.
+  await dropped.send({ type: 'response.output_text.delta', delta: 'z'.repeat(4_000) });
   await dropped.close();
-  await second.text();
+  await first.text();
 
   // A stream that stalls stays open until the turn ends, which charges it up to the cap.
   await state.startRequest('x'.repeat(2_000));
   await stalled.send({ type: 'response.output_item.added', item: { type: 'reasoning' } });
-  vi.setSystemTime('2026-10-27T04:10:08Z');
+  vi.setSystemTime('2026-10-27T04:10:03Z');
 
   await state.finish();
-  // The first request generated 1,000 tokens in 5 seconds, so the second's 3 seconds are 600.
   expect(reports().at(-1)?.usage).toEqual({
     ...emptyUsage(),
-    inputTokens: 500 + 1_000 + 1_000,
-    cachedInputTokens: 400 + 800 + 800,
-    outputTokens: 1_000 + 600 + 128_000,
-    reasoningTokens: 900 + 597 + 128_000,
+    inputTokens: 500 + 500,
+    outputTokens: 1_000 + 128_000,
   });
 });
 

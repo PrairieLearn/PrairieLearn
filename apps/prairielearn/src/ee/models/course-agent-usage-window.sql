@@ -1,10 +1,9 @@
 -- BLOCK lock_windows
--- Creates the row on first use, with windows that have already ended (which stay so if the first
--- report is a retry of one recorded before this table existed), and locks it until the
+-- Creates the row on first use, with windows that have already ended, and locks it until the
 -- transaction ends. RETURNING reads the clock after the lock is taken, so a report that waited for
 -- the lock is dated after any window the other report started.
 INSERT INTO
-  course_agent_usage_windows AS w (user_id, session_started_at, week_started_at)
+  course_agent_usage_windows (user_id, session_started_at, week_started_at)
 VALUES
   ($user_id, '-infinity', '-infinity')
 ON CONFLICT (user_id) DO UPDATE
@@ -18,26 +17,22 @@ RETURNING
 UPDATE course_agent_usage_windows
 SET
   session_started_at = CASE
-    WHEN session_started_at + make_interval(secs => $session_seconds) <= $now THEN $now
+    WHEN session_started_at + interval '5 hours' <= $now THEN $now
     ELSE session_started_at
   END,
   week_started_at = CASE
-    WHEN week_started_at + make_interval(secs => $week_seconds) <= $now THEN $now
+    WHEN week_started_at + interval '7 days' <= $now THEN $now
     ELSE week_started_at
   END
 WHERE
-  user_id = $user_id
-  AND (
-    session_started_at + make_interval(secs => $session_seconds) <= $now
-    OR week_started_at + make_interval(secs => $week_seconds) <= $now
-  );
+  user_id = $user_id;
 
 -- BLOCK select_window_costs
 -- A window that has ended has no reset time, since the next request starts a new one.
 SELECT
   win.name,
   CASE
-    WHEN win.started_at + make_interval(secs => win.seconds) > $now THEN win.started_at + make_interval(secs => win.seconds)
+    WHEN win.started_at + win.length > $now THEN win.started_at + win.length
   END AS resets_at,
   coalesce(sum(r.cost), 0) AS cost
 FROM
@@ -47,14 +42,10 @@ FROM
       (
         'session',
         w.session_started_at,
-        $session_seconds::double precision
+        interval '5 hours'
       ),
-      (
-        'week',
-        w.week_started_at,
-        $week_seconds::double precision
-      )
-  ) AS win (name, started_at, seconds)
+      ('week', w.week_started_at, interval '7 days')
+  ) AS win (name, started_at, length)
   LEFT JOIN course_agent_usage_reports AS r ON (
     r.user_id = w.user_id
     AND r.created_at >= win.started_at
@@ -64,4 +55,4 @@ WHERE
 GROUP BY
   win.name,
   win.started_at,
-  win.seconds;
+  win.length;
