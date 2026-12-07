@@ -1,7 +1,18 @@
+import type { Locator } from '@playwright/test';
+
 import type {} from '../../lib/client/mathjax.js';
 import { selectQuestionByQid } from '../../models/question.js';
 
 import { expect, test } from './fixtures.js';
+
+async function expectPointTagOffset(tag: Locator, point: Locator, x: number, y: number) {
+  const position = await point.evaluate((element) => ({
+    x: Number(element.getAttribute('cx')),
+    y: Number(element.getAttribute('cy')),
+  }));
+  await expect(tag).toHaveAttribute('x', String(position.x + x));
+  await expect(tag).toHaveAttribute('y', String(position.y + y));
+}
 
 function mathItemCount(element: Element): number {
   return window.MathJax.startup.document.getMathItemsWithin([element]).length;
@@ -43,11 +54,19 @@ test('preserves fixed text and math tags across submission, answer, and overlay 
 
   await expect(sketch.getByText('Plain point', { exact: true })).toBeVisible();
   const referenceTag = sketch.locator('.tag:not(.overlay)').filter({ hasText: /^Point / });
-  const originalMath = await referenceTag.locator('mjx-container').elementHandle();
   await referenceTag.dblclick();
   await expect(page.getByRole('dialog', { name: 'Enter tag value' })).toHaveCount(0);
+  // Capture after interacting with the math label to isolate SketchResponse's redraws below.
+  const originalMath = await referenceTag.locator('mjx-container').elementHandle();
 
   const referencePoint = sketch.locator('.point.plugin-id-given-point').first();
+  await expectPointTagOffset(referenceTag, referencePoint, 16, -12);
+  await expectPointTagOffset(
+    sketch.locator('.tag:not(.overlay)').filter({ hasText: /^Plain point$/ }),
+    sketch.locator('.point.plugin-id-given-point').nth(2),
+    16,
+    -12,
+  );
   const referenceX = await referencePoint.getAttribute('cx');
   const referenceY = await referencePoint.getAttribute('cy');
   const referenceBox = (await referencePoint.boundingBox())!;
@@ -69,6 +88,7 @@ test('preserves fixed text and math tags across submission, answer, and overlay 
     .toBeCloseTo(400, 0);
   await expect(referencePoint).toHaveAttribute('cx', referenceX!);
   await expect(referencePoint).toHaveAttribute('cy', referenceY!);
+  await expectPointTagOffset(referenceTag, referencePoint, 16, -12);
 
   await sketch
     .locator('.si-toolbar > .item')
@@ -107,11 +127,29 @@ test('preserves fixed text and math tags across submission, answer, and overlay 
   await expect(submission.locator('.tag:not(.overlay)')).toHaveCount(9);
   const answer = page.locator('.answer-body');
   await expect(answer.locator('.tag')).toHaveCount(10);
+  await expectPointTagOffset(
+    submission.locator('.tag:not(.overlay)').filter({ hasText: /^Point / }),
+    submission.locator('.point.plugin-id-given-point').first(),
+    16,
+    -12,
+  );
+  await expectPointTagOffset(
+    answer.locator('.tag').filter({ hasText: /^Origin / }),
+    answer.locator('.point.plugin-id-response'),
+    0,
+    18,
+  );
 
   const overlayToggle = submission.getByRole('button', { name: 'Toggle solution display' });
   const overlayTag = submission.locator('.tag.overlay');
   await expect(overlayTag).toHaveCount(1);
   await expect(overlayTag).toBeVisible();
+  await expectPointTagOffset(
+    overlayTag,
+    submission.locator('.point.plugin-id-response-solution-overlay'),
+    0,
+    18,
+  );
   await overlayToggle.click();
   await expect(overlayToggle).toHaveAttribute('aria-pressed', 'false');
   await expect(overlayTag).toBeHidden();
@@ -135,6 +173,12 @@ test('preserves fixed text and math tags across submission, answer, and overlay 
   await expect(
     page.getByTestId('submission-with-feedback').first().locator('.tag:not(.overlay)'),
   ).toHaveCount(9);
+  await expectPointTagOffset(
+    submission.locator('.tag:not(.overlay)').filter({ hasText: /^Point / }),
+    submission.locator('.point.plugin-id-given-point').first(),
+    16,
+    -12,
+  );
 });
 
 test('updates editable host-math tags and clears removed math content', async ({

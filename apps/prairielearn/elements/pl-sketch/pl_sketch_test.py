@@ -202,6 +202,10 @@ def _render_config(element_html: str, data: dict[str, Any]) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
+    ("tag_offset_attribute", "expected_offset"),
+    [("", (5, -5)), ('tag-offset=" -12.5, 0 "', (-12.5, 0))],
+)
+@pytest.mark.parametrize(
     ("tool_type", "coordinates"),
     [
         ("point", "(-1,-1)"),
@@ -215,11 +219,15 @@ def _render_config(element_html: str, data: dict[str, Any]) -> dict[str, Any]:
     ],
 )
 def test_fixed_tags_use_existing_tool_presentation(
-    tool_type: str, coordinates: str, monkeypatch: pytest.MonkeyPatch
+    tool_type: str,
+    coordinates: str,
+    tag_offset_attribute: str,
+    expected_offset: tuple[float, float],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(Path(__file__).parent)
     html = rf"""<pl-sketch answers-name="graph">
-        <pl-sketch-tool id="given" type="{tool_type}" read-only="true"></pl-sketch-tool>
+        <pl-sketch-tool id="given" type="{tool_type}" read-only="true" {tag_offset_attribute}></pl-sketch-tool>
         <pl-sketch-initial tool-id="given" coordinates="{coordinates}" tag="Point \(A_1\)"></pl-sketch-initial>
         <pl-sketch-initial tool-id="given" coordinates="{coordinates}"></pl-sketch-initial>
     </pl-sketch>"""
@@ -230,6 +238,7 @@ def test_fixed_tags_use_existing_tool_presentation(
     tool = next(tool for tool in config["plugins"] if tool.get("id") == "given")
     assert tool["readonly"] is True
     assert tool["tag"]["mathjax"] is True
+    assert (tool["tag"]["xoffset"], tool["tag"]["yoffset"]) == expected_offset
     assert "latex" not in tool["tag"]
     drawings = config["initialstate"]["given"]
     points = (
@@ -241,9 +250,18 @@ def test_fixed_tags_use_existing_tool_presentation(
     assert data["params"] == before
 
 
+@pytest.mark.parametrize("tag_offset", ["1", "1,2,3", "1,", "left,2", "nan,0", "0,inf"])
+def test_invalid_tag_offsets_raise_authoring_errors(tag_offset: str) -> None:
+    html = f"""<pl-sketch answers-name="graph">
+        <pl-sketch-tool id="given" type="point" tag-offset="{tag_offset}"></pl-sketch-tool>
+    </pl-sketch>"""
+    with pytest.raises(ValueError, match="Invalid tag-offset"):
+        pl_sketch.prepare(html, _make_question_data())
+
+
 TAGGED_REFERENCE_HTML = r"""<pl-sketch answers-name="graph">
-    <pl-sketch-tool id="given" type="point" read-only="true" group="References"></pl-sketch-tool>
-    <pl-sketch-tool id="response" type="point"></pl-sketch-tool>
+    <pl-sketch-tool id="given" type="point" read-only="true" group="References" tag-offset="16,-12"></pl-sketch-tool>
+    <pl-sketch-tool id="response" type="point" tag-offset="0,18"></pl-sketch-tool>
     <pl-sketch-initial tool-id="given" coordinates="(-1,-1)" tag="Point \(A_1\)"></pl-sketch-initial>
     <pl-sketch-grade type="match" tool-id="response" x="1" y="1"></pl-sketch-grade>
     <pl-sketch-solution tool-id="response" coordinates="(1,1)" tag="Origin \(B_1\)"></pl-sketch-solution>
@@ -276,6 +294,7 @@ def test_fixed_references_persist_and_solutions_do_not_tag_student_tools(
     ][0]
     assert "latex" not in reference["tag"]
     assert reference["tag"]["mathjax"] is True
+    assert (reference["tag"]["xoffset"], reference["tag"]["yoffset"]) == (16, -12)
     response = next(tool for tool in config["plugins"] if tool.get("id") == "response")
     if panel == "answer":
         assert (
@@ -283,6 +302,7 @@ def test_fixed_references_persist_and_solutions_do_not_tag_student_tools(
         )
         assert "latex" not in response["tag"]
         assert response["tag"]["mathjax"] is True
+        assert (response["tag"]["xoffset"], response["tag"]["yoffset"]) == (0, 18)
     else:
         assert config["initialstate"]["response"] == [{"x": 20, "y": 30}]
         assert "tag" not in response
@@ -304,6 +324,7 @@ def test_solution_overlays_keep_tags_separate_from_student_data(
     assert overlay["readonly"] is True
     assert "latex" not in overlay["tag"]
     assert overlay["tag"]["mathjax"] is True
+    assert (overlay["tag"]["xoffset"], overlay["tag"]["yoffset"]) == (0, 18)
     assert config["initialstate"][overlay["id"]][0]["tag"] == r"Origin \(B_1\)"
     assert "tag" not in next(
         tool for tool in config["plugins"] if tool.get("id") == "response"
