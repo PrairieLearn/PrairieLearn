@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import { type IncomingMessage, request } from 'node:http';
@@ -266,6 +267,34 @@ describe('Exam grace server', { concurrent: false }, () => {
     });
   });
 
+  test('enforces workspace plan grants at admission and on an already admitted save', async () => {
+    await withExam(
+      async (fixture) => {
+        const { token } = await client(fixture, start).context.query();
+        const grace = client(fixture, at(1_000));
+        const input = { token, variantId: fixture.variantId };
+        const { id: saveId } = await grace.beginSave.mutate(input);
+        await withConfig(
+          {
+            isEnterprise: true,
+            features: { 'exam-grace-period': true, 'enforce-plan-grants-for-questions': true },
+          },
+          async () => {
+            const forbidden = {
+              data: { code: 'FORBIDDEN' },
+              message: 'Access denied (plan grants missing)',
+            };
+            await expect(grace.beginSave.mutate(input)).rejects.toMatchObject(forbidden);
+            await expect(
+              grace.save.mutate({ token, saveId, formData: { __variant_id: fixture.variantId } }),
+            ).rejects.toMatchObject(forbidden);
+          },
+        );
+      },
+      { workspace: true },
+    );
+  });
+
   test('rechecks the current assessment password when admitting and completing grace saves', async () => {
     await withExam(async (fixture) => {
       const withPassword = (password: string, date = start) =>
@@ -409,6 +438,35 @@ describe('Exam grace server', { concurrent: false }, () => {
       expect((await latestSubmission(fixture)).id).toBe(saved.submissionId);
       await expect(
         client(fixture, new Date(Date.parse(admission.expiresAt) + 1)).save.mutate(input),
+      ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+    });
+  });
+
+  test('recovers the same admission after the cutoff without renewing it', async () => {
+    await withExam(async (fixture) => {
+      const { token } = await client(fixture, start).context.query();
+      const saveId = randomUUID();
+      const input = { token, saveId, variantId: fixture.variantId };
+      const admission = await client(fixture, at(25_000)).beginSave.mutate(input);
+      expect(admission.id).toBe(saveId);
+      expect(await client(fixture, at(26_000)).beginSave.mutate(input)).toEqual(admission);
+      const afterCutoff = client(fixture, at(EXAM_GRACE_SERVER_DURATION_MS + 1_000));
+      expect(await afterCutoff.beginSave.mutate(input)).toEqual(admission);
+      await expect(
+        afterCutoff.beginSave.mutate({ ...input, saveId: randomUUID() }),
+      ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      await withExam(async (other) => {
+        const { token: otherToken } = await client(other, start).context.query();
+        await expect(
+          client(other, at(25_000)).beginSave.mutate({
+            token: otherToken,
+            saveId,
+            variantId: other.variantId,
+          }),
+        ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      });
+      await expect(
+        client(fixture, new Date(admission.expiresAt)).beginSave.mutate(input),
       ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
     });
   });

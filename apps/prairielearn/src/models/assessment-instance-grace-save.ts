@@ -1,12 +1,6 @@
 import { z } from 'zod';
 
-import {
-  execute,
-  loadSqlEquiv,
-  queryOptionalRow,
-  queryRow,
-  queryScalar,
-} from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryOptionalRow, queryScalar } from '@prairielearn/postgres';
 
 import {
   type AssessmentInstanceGraceSave,
@@ -18,8 +12,12 @@ const sql = loadSqlEquiv(import.meta.url);
 /** The caller must hold the assessment lock until the admission transaction commits. */
 export async function insertAssessmentInstanceGraceSave(
   graceSave: Omit<AssessmentInstanceGraceSave, 'submission_id'>,
-): Promise<AssessmentInstanceGraceSave> {
-  return await queryRow(sql.insert_grace_save, graceSave, AssessmentInstanceGraceSaveSchema);
+): Promise<AssessmentInstanceGraceSave | null> {
+  return await queryOptionalRow(
+    sql.insert_grace_save,
+    graceSave,
+    AssessmentInstanceGraceSaveSchema,
+  );
 }
 
 export async function selectOptionalAssessmentInstanceGraceSave(

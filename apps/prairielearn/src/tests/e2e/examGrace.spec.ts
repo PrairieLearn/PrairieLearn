@@ -415,7 +415,7 @@ test('offers to save when only a sketch has changed', async ({
   expect(submission.grace_period).toBe(true);
 });
 
-test('keeps the frozen answer available after admission fails', async ({
+test('saves the frozen answer after the admission response is lost', async ({
   page,
   baseURL,
   courseInstance,
@@ -431,16 +431,25 @@ test('keeps the frozen answer available after admission fails', async ({
   await page.clock.fastForward(61_000);
   const modal = page.getByRole('dialog');
   await expect(modal).toBeVisible();
-  await page.route('**/trpc/examGrace.beginSave', (route) => route.abort(), { times: 1 });
+  await page.route(
+    '**/trpc/examGrace.beginSave',
+    async (route) => {
+      expect((await route.fetch()).ok()).toBe(true);
+      await route.abort();
+    },
+    { times: 1 },
+  );
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
   await expect(modal.getByRole('alert')).toContainText('Your answers are still on this tab.');
   await expect(page).toHaveURL(exam.questionUrl);
   await answer.evaluate((input: HTMLInputElement) => {
     input.value = '99';
   });
+  await setDate(page, baseURL, afterDeadline(31_000), 'Public');
+  await page.clock.fastForward(30_000);
   await modal.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(page).toHaveURL(exam.questionUrl);
-  await expect(modal).toHaveAccessibleName('Answers saved');
+  await expect(modal).toHaveAccessibleName('Finishing your exam');
   const submission = await queryRow(
     sql.select_latest_submission,
     { instance_question_id: exam.instanceQuestionId },
@@ -675,16 +684,7 @@ test('resumes the current question when a proctor extends time after the expiry 
   await expect(modal).toBeVisible();
   expect((await initialStatus).ok()).toBe(true);
 
-  const assessmentInstance = await selectAssessmentInstanceById(exam.assessmentInstanceId);
-  await updateAssessmentInstancesTimeLimit({
-    assessment_id: assessmentInstance.assessment_id,
-    assessment_instance_ids: [exam.assessmentInstanceId],
-    base_time: 'exact_date',
-    time_add: 0,
-    exact_date: afterDeadline(60_000),
-    reopen_closed: false,
-    authn_user_id: student.id,
-  });
+  await extendExam(exam.assessmentInstanceId, student, afterDeadline(60_000));
   const rejectedSave = page.waitForResponse('**/trpc/examGrace.beginSave');
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
   expect((await rejectedSave).status()).toBe(403);
@@ -895,16 +895,7 @@ test('resumes an unsaved workspace editor after a proctor extends the expired ex
   await expect(workspaceFrame).toBeHidden();
   await expect(workspaceFrame).toHaveJSProperty('inert', true);
 
-  const assessmentInstance = await selectAssessmentInstanceById(exam.assessmentInstanceId);
-  await updateAssessmentInstancesTimeLimit({
-    assessment_id: assessmentInstance.assessment_id,
-    assessment_instance_ids: [exam.assessmentInstanceId],
-    base_time: 'exact_date',
-    time_add: 0,
-    exact_date: afterDeadline(60_000),
-    reopen_closed: false,
-    authn_user_id: student.id,
-  });
+  await extendExam(exam.assessmentInstanceId, student, afterDeadline(60_000));
   const rejectedSave = page.waitForResponse('**/trpc/examGrace.beginSave');
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
   expect((await rejectedSave).status()).toBe(403);

@@ -7,6 +7,7 @@ import { getAppError } from '@prairielearn/trpc/client';
 import { ExamGracePendingTabs, ExamGraceStatus } from '../../../src/components/ExamGraceStatus.js';
 import { Modal } from '../../../src/components/Modal.js';
 import {
+  EXAM_GRACE_ADMISSION_DURATION_MS,
   EXAM_GRACE_CLIENT_DURATION_MS,
   type ExamGraceClientConfig,
   rememberExamGraceToken,
@@ -86,8 +87,6 @@ export function initializeExamGrace(
       onResume(remainingMS);
       return;
     }
-    const grantMatchesDeadline =
-      context?.deadline === config.context.deadline && context.source === config.context.source;
     const formData: Record<string, string | string[]> = {};
     if (snapshot) {
       for (const key of new Set(snapshot.keys())) {
@@ -149,7 +148,9 @@ export function initializeExamGrace(
     let settled = false;
     let captureFailed = false;
     let failed = false;
-    let admission: { id: string; end: number } | undefined;
+    const saveId = crypto.randomUUID();
+    let admitted = false;
+    let admissionEnd: number | undefined;
     const showStatus = (outcome: 'saved' | 'discarded' | 'clean' | 'expired') => {
       settled = true;
       window.clearInterval(timer);
@@ -255,7 +256,7 @@ export function initializeExamGrace(
     saveButton.disabled = !variantId;
     const tick = () => {
       if (settled) return;
-      const remaining = Math.max(0, (admission?.end ?? clientEnd) - performance.now());
+      const remaining = Math.max(0, (admissionEnd ?? clientEnd) - performance.now());
       countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
       if (remaining === 0 && !saving && !recovery) {
         window.clearInterval(timer);
@@ -272,7 +273,7 @@ export function initializeExamGrace(
         recovery ||
         settled ||
         captureFailed ||
-        performance.now() >= (admission?.end ?? clientEnd) ||
+        performance.now() >= (admissionEnd ?? clientEnd) ||
         !variantId
       ) {
         return;
@@ -283,25 +284,24 @@ export function initializeExamGrace(
       saveButton.textContent = 'Saving answers…';
       errorMessage.hidden = true;
       try {
-        if (!admission) {
+        if (!admitted) {
           const result = await client.examGrace.beginSave.mutate({
             token: config.context.token,
             variantId,
+            saveId,
           });
-          admission = {
-            id: result.id,
-            end: serverClockOrigin + Date.parse(result.expiresAt),
-          };
+          admitted = true;
+          admissionEnd = serverClockOrigin + Date.parse(result.expiresAt);
         }
         if (workspaceOnly) {
           await client.examGrace.saveWorkspace.mutate({
             token: config.context.token,
-            saveId: admission.id,
+            saveId,
           });
         } else {
           await client.examGrace.save.mutate({
             token: config.context.token,
-            saveId: admission.id,
+            saveId,
             formData,
           });
         }
@@ -310,6 +310,14 @@ export function initializeExamGrace(
         showStatus('saved');
       } catch (err) {
         if (await resumeIfForbidden(err)) return;
+        if (!admitted) {
+          // A lost response can hide an accepted save. Retry the same ID until its lifetime runs out.
+          if (err instanceof TRPCClientError && err.data) {
+            admissionEnd = undefined;
+          } else {
+            admissionEnd ??= performance.now() + EXAM_GRACE_ADMISSION_DURATION_MS;
+          }
+        }
         saving = false;
         failed = true;
         const appError = getAppError<ExamGraceError['Save' | 'SaveWorkspace']>(err);
@@ -333,8 +341,8 @@ export function initializeExamGrace(
     });
     updateOtherTabs = () => renderExamGracePendingTabs(modalElement, tabs.getPendingQuestions());
     updateOtherTabs();
-    if ((!dirty && !workspaceOnly) || (grantMatchesDeadline && clientEnd <= performance.now())) {
-      showStatus(clientEnd <= performance.now() ? 'expired' : 'clean');
+    if (!dirty && !workspaceOnly) {
+      showStatus('clean');
       modal.show();
       return;
     }
@@ -356,7 +364,10 @@ export function initializeExamGrace(
             ),
         );
         saveButton.disabled =
-          saving || captureFailed || !variantId || (!admission && status.phase !== 'grace');
+          saving ||
+          captureFailed ||
+          !variantId ||
+          (admissionEnd === undefined && status.phase !== 'grace');
         tick();
       })
       .catch(async (error) => {

@@ -31,6 +31,7 @@ import {
   AssessmentInstanceSchema,
   EnumQuestionAccessModeSchema,
   InstanceQuestionSchema,
+  type Question,
   QuestionSchema,
   VariantSchema,
 } from './db-types.js';
@@ -75,7 +76,11 @@ async function lockAssessmentInstanceForGraceSave(context: VerifiedExamGraceCont
   return instance;
 }
 
-async function selectGraceVariant(context: VerifiedExamGraceContext, variantId: string) {
+type ExamGraceSaveContext = VerifiedExamGraceContext & {
+  hasQuestionPlanGrants: (question: Question) => Promise<boolean>;
+};
+
+async function selectGraceVariant(context: ExamGraceSaveContext, variantId: string) {
   const row = await queryOptionalRow(
     sql.select_variant,
     { variant_id: variantId, assessment_instance_id: context.assessmentInstance.id },
@@ -91,6 +96,9 @@ async function selectGraceVariant(context: VerifiedExamGraceContext, variantId: 
     )
   ) {
     throw new HttpStatusError(403, 'This question is not accepting submissions');
+  }
+  if (!(await context.hasQuestionPlanGrants(row.question))) {
+    throw new HttpStatusError(403, 'Access denied (plan grants missing)');
   }
   if (context.assessment.team_work) {
     const config = await getGroupConfig(context.assessment.id);
@@ -112,17 +120,20 @@ async function selectGraceVariant(context: VerifiedExamGraceContext, variantId: 
 export async function beginExamGraceSave({
   context,
   variantId,
+  saveId,
   receivedAt,
   now,
 }: {
-  context: VerifiedExamGraceContext;
+  context: ExamGraceSaveContext;
   variantId: string;
+  saveId?: string;
   receivedAt: Date;
   now: () => Date;
 }) {
   const admissionEnd = context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
   // An on-time request may finish parsing or acquire the assessment lock after the cutoff.
-  if (!context.canSave || receivedAt < context.deadline || receivedAt.getTime() >= admissionEnd) {
+  const canAdmit = receivedAt.getTime() < admissionEnd;
+  if (!context.canSave || receivedAt < context.deadline || (!canAdmit && !saveId)) {
     throw new HttpStatusError(403, 'The exam saving period is not available');
   }
   return await runInTransactionAsync(async () => {
@@ -131,26 +142,41 @@ export async function beginExamGraceSave({
       throw new HttpStatusError(403, 'The exam is no longer accepting submissions');
     }
     await selectGraceVariant(context, variantId);
+    const id = saveId ?? randomUUID();
+    const created = canAdmit
+      ? await insertAssessmentInstanceGraceSave({
+          id,
+          assessment_instance_id: instance.id,
+          variant_id: variantId,
+          user_id: context.userId,
+          deadline: context.deadline,
+          expires_at: new Date(now().getTime() + EXAM_GRACE_ADMISSION_DURATION_MS),
+          credit: context.credit,
+          mode: context.mode,
+        })
+      : null;
+    // A retry may recover the original admission after the cutoff without extending its expiry.
+    const save = created ?? (await selectOptionalAssessmentInstanceGraceSave(id));
+    if (
+      !save ||
+      !idsEqual(save.assessment_instance_id, instance.id) ||
+      !idsEqual(save.user_id, context.userId) ||
+      !idsEqual(save.variant_id, variantId) ||
+      save.deadline.getTime() !== context.deadline.getTime() ||
+      save.expires_at <= now()
+    ) {
+      throw new HttpStatusError(403, 'This exam save is no longer available');
+    }
     await deleteExpiredAssessmentInstanceGraceSaves({
       now: now(),
       assessment_instance_id: instance.id,
-    });
-    const save = await insertAssessmentInstanceGraceSave({
-      id: randomUUID(),
-      assessment_instance_id: instance.id,
-      variant_id: variantId,
-      user_id: context.userId,
-      deadline: context.deadline,
-      expires_at: new Date(now().getTime() + EXAM_GRACE_ADMISSION_DURATION_MS),
-      credit: context.credit,
-      mode: context.mode,
     });
     return { id: save.id, expiresAt: save.expires_at.toISOString() };
   });
 }
 
 interface ExamGraceSaveOptions {
-  context: VerifiedExamGraceContext;
+  context: ExamGraceSaveContext;
   saveId: string;
   now: () => Date;
   clientFingerprintId: string;
