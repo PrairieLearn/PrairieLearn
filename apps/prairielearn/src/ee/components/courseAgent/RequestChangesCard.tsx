@@ -87,15 +87,9 @@ export function RequestChangesCard({
   const saving = (!!decided && !decided.result) || approving;
   // A result that arrives while the card is open eases in; one loaded with history is just shown.
   const [sawUndecided, setSawUndecided] = useState(false);
-  if (
-    (pending ||
-      saving ||
-      action?.status === 'pending' ||
-      (action?.status === 'decided' && !action.result)) &&
-    !sawUndecided
-  ) {
-    setSawUndecided(true);
-  }
+  const undecided =
+    pending || saving || (action && !(action.status === 'decided' && action.result));
+  if (undecided && !sawUndecided) setSawUndecided(true);
   const autoApproveModal = (
     <AutoApproveModal
       show={confirmingAlways}
@@ -106,14 +100,33 @@ export function RequestChangesCard({
       }}
     />
   );
-  const failureAlert = failure && (
-    <AppErrorAlert
-      className="mb-0 w-100"
-      error={failure}
-      render={{ UNKNOWN: ({ message }) => message }}
-    />
-  );
   const name = action?.action ?? actionName;
+  const noun = name === undefined ? 'review' : 'request';
+  const notices = (
+    <>
+      {data?.status === 'unavailable' && (
+        <p className="mb-0">This {noun} is no longer available.</p>
+      )}
+      {/* A diff can fail transiently, for example while the course is locked by another save. */}
+      {(review.isError || pending?.diff.error) && (
+        <Button size="sm" variant="outline-secondary" onClick={() => void review.refetch()}>
+          Reload {noun}
+        </Button>
+      )}
+      {pending?.diff.error && (
+        <Alert variant="danger" className="mb-0 w-100">
+          {pending.diff.error}
+        </Alert>
+      )}
+      {failure && (
+        <AppErrorAlert
+          className="mb-0 w-100"
+          error={failure}
+          render={{ UNKNOWN: ({ message }) => message }}
+        />
+      )}
+    </>
+  );
   if (name !== undefined) {
     return (
       <div className="card bg-body-tertiary">
@@ -129,25 +142,16 @@ export function RequestChangesCard({
             onDecision={decide}
             onApproveAlways={() => setConfirmingAlways(true)}
           >
-            {failureAlert}
+            {notices}
           </ActionReview>
         ) : (
           <CardBody>
             {review.isPending && (
-              <p className="small text-body-secondary mb-0" role="status">
-                <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
+              <StatusLine className="small text-body-secondary">
                 Loading <code>{name}</code>…
-              </p>
+              </StatusLine>
             )}
-            {data?.status === 'unavailable' && (
-              <p className="mb-0">This request is no longer available.</p>
-            )}
-            {review.isError && (
-              <Button size="sm" variant="outline-secondary" onClick={() => void review.refetch()}>
-                Reload request
-              </Button>
-            )}
-            {failureAlert}
+            {notices}
           </CardBody>
         )}
         {autoApproveModal}
@@ -156,25 +160,6 @@ export function RequestChangesCard({
   }
   // Once decided, the review no longer has a diff or choices, so the card shows only its progress.
   const showActions = (!data || !!pending) && !autoApproving && !saving;
-  const notices = (
-    <>
-      {data?.status === 'unavailable' && (
-        <p className="mb-0">This review is no longer available.</p>
-      )}
-      {/* A diff can fail transiently, for example while the course is locked by another save. */}
-      {(review.isError || pending?.diff.error) && (
-        <Button size="sm" variant="outline-secondary" onClick={() => void review.refetch()}>
-          Reload review
-        </Button>
-      )}
-      {pending?.diff.error && (
-        <Alert variant="danger" className="mb-0 w-100">
-          {pending.diff.error}
-        </Alert>
-      )}
-      {failureAlert}
-    </>
-  );
   const hasNotices = review.isError || !!pending?.diff.error || !!failure;
   return (
     <div className="card bg-body-tertiary">
@@ -192,23 +177,13 @@ export function RequestChangesCard({
         </ReviewActions>
       ) : (
         <CardBody>
-          {decided?.autoApproved && (
-            <p className="small text-muted mb-0">
-              <i className="bi bi-shield-check me-1" aria-hidden="true" />
-              Approved automatically
-            </p>
-          )}
+          {decided?.autoApproved && <AutoApprovedNote />}
           {decided?.result ? (
             <ReviewResult result={decided.result} entering={sawUndecided} />
           ) : saving ? (
-            <SavingStatus />
+            <StatusLine className="course-agent-fade">Saving and syncing…</StatusLine>
           ) : (
-            autoApproving && (
-              <p className="mb-0" role="status">
-                <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
-                Approving automatically…
-              </p>
-            )
+            autoApproving && <StatusLine>Approving automatically…</StatusLine>
           )}
           {notices}
         </CardBody>
@@ -280,19 +255,11 @@ function ActionReview({
   if (decided || running) {
     return (
       <CardBody>
-        {decided?.autoApproved && (
-          <p className="small text-muted mb-0">
-            <i className="bi bi-shield-check me-1" aria-hidden="true" />
-            Approved automatically
-          </p>
-        )}
+        {decided?.autoApproved && <AutoApprovedNote />}
         {decided?.result ? (
           <ActionResultStatus name={code} result={decided.result} entering={entering} />
         ) : (
-          <p className="course-agent-fade mb-0" role="status">
-            <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
-            Running {code}…
-          </p>
+          <StatusLine className="course-agent-fade">Running {code}…</StatusLine>
         )}
         {inputDetails}
         {children}
@@ -310,7 +277,7 @@ function ActionReview({
         {inputDetails}
         {children}
       </CardBody>
-      <DecisionButtons
+      <CardDecisionButtons
         disabled={disabled}
         canApprove
         onDecision={onDecision}
@@ -364,22 +331,26 @@ function ActionResultStatus({
   );
 }
 
+interface DecisionButtonsProps {
+  disabled: boolean;
+  canApprove: boolean;
+  size?: 'sm';
+  onDecision: (decision: 'approved' | 'denied') => void;
+  onApproveAlways: () => void;
+}
+
 function DecisionButtons({
   disabled,
   canApprove,
+  size,
   onDecision,
   onApproveAlways,
-}: {
-  disabled: boolean;
-  canApprove: boolean;
-  onDecision: (decision: 'approved' | 'denied') => void;
-  onApproveAlways: () => void;
-}) {
+}: DecisionButtonsProps) {
   return (
-    <div className="d-flex flex-wrap justify-content-end gap-2 px-2 pb-2">
+    <>
       <Button
         variant="outline-danger"
-        size="sm"
+        size={size}
         disabled={disabled}
         onClick={() => onDecision('denied')}
       >
@@ -387,15 +358,23 @@ function DecisionButtons({
       </Button>
       <Button
         variant="outline-primary"
-        size="sm"
+        size={size}
         disabled={disabled || !canApprove}
         onClick={onApproveAlways}
       >
         Always approve
       </Button>
-      <Button size="sm" disabled={disabled || !canApprove} onClick={() => onDecision('approved')}>
+      <Button size={size} disabled={disabled || !canApprove} onClick={() => onDecision('approved')}>
         Approve
       </Button>
+    </>
+  );
+}
+
+function CardDecisionButtons(props: DecisionButtonsProps) {
+  return (
+    <div className="d-flex flex-wrap justify-content-end gap-2 px-2 pb-2">
+      <DecisionButtons size="sm" {...props} />
     </div>
   );
 }
@@ -404,11 +383,20 @@ function CardBody({ children }: { children: ReactNode }) {
   return <div className="card-body d-flex flex-column align-items-start gap-2 p-2">{children}</div>;
 }
 
-function SavingStatus() {
+function StatusLine({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <p className="course-agent-fade mb-0" role="status">
+    <p className={clsx('mb-0', className)} role="status">
       <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
-      Saving and syncing…
+      {children}
+    </p>
+  );
+}
+
+function AutoApprovedNote() {
+  return (
+    <p className="small text-muted mb-0">
+      <i className="bi bi-shield-check me-1" aria-hidden="true" />
+      Approved automatically
     </p>
   );
 }
@@ -457,7 +445,7 @@ function ReviewActions({
         </Button>
       </div>
       {children}
-      <DecisionButtons
+      <CardDecisionButtons
         disabled={disabled}
         canApprove={canApprove}
         onDecision={onDecision}
@@ -527,23 +515,12 @@ function ReviewChangesModal({
         {error}
       </Modal.Body>
       <Modal.Footer>
-        <Button
-          variant="outline-danger"
+        <DecisionButtons
           disabled={actionsDisabled}
-          onClick={() => onDecision('denied')}
-        >
-          Deny
-        </Button>
-        <Button
-          variant="outline-primary"
-          disabled={actionsDisabled || !canApprove}
-          onClick={onApproveAlways}
-        >
-          Always approve
-        </Button>
-        <Button disabled={actionsDisabled || !canApprove} onClick={() => onDecision('approved')}>
-          Approve
-        </Button>
+          canApprove={canApprove}
+          onDecision={onDecision}
+          onApproveAlways={onApproveAlways}
+        />
       </Modal.Footer>
     </Modal>
   );
