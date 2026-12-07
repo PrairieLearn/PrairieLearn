@@ -181,7 +181,11 @@ conversations.put('/:id/approval-mode', async (c) => {
 
 conversations.get('/:id/reviews/:reviewId', async (c) => {
   const conversation = await getAgentByName(c.env.Conversation, c.req.param('id'));
-  return c.json(await conversation.getReview(c.req.param('reviewId')));
+  return c.json(
+    await conversation.getReview(c.req.param('reviewId'), {
+      forSave: c.req.query('snapshot') === 'running',
+    }),
+  );
 });
 
 // PrairieLearn relays the instructor's decision once it has checked they own the conversation.
