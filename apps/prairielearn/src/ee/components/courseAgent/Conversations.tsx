@@ -614,7 +614,7 @@ function Chat({
     setAutoApprovingReviewId(lifecycle.reviewId);
   }
   const answeredReviewId = lifecycle?.reviewAutoApproving ? null : autoApprovingReviewId;
-  // PrairieLearn records the decision before the agent service stops asking, so refetch then. A
+  // The agent service records the decision before clearing reviewAutoApproving, so refetch then. A
   // first fetch still in flight started before the decision, and invalidating alone would reuse it.
   useEffect(() => {
     if (!answeredReviewId) return;
@@ -625,7 +625,9 @@ function Chat({
     void queryClient
       .cancelQueries({ queryKey })
       .then(() => queryClient.invalidateQueries({ queryKey }))
-      .finally(() => setAutoApprovingReviewId(null));
+      .finally(() =>
+        setAutoApprovingReviewId((current) => (current === answeredReviewId ? null : current)),
+      );
   }, [answeredReviewId, conversationId, queryClient, trpc]);
   const canStop = lifecycle?.status === 'starting' || lifecycle?.status === 'waiting_for_agent';
   // A message sent while the agent works joins the turn that is running, so it is not sent as a
@@ -1170,7 +1172,7 @@ function Message({
   arriving: boolean;
   conversationId: string;
   uploadsUrl: string;
-  /** A review PrairieLearn is deciding whether to approve under auto-approve. */
+  /** A review the agent service is approving automatically. */
   autoApprovingReviewId: string | null;
   onAlwaysApprove: () => void;
   /** A review requested by the running turn, whose card waits for the turn to end. */

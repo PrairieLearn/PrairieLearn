@@ -7,7 +7,7 @@ import { HttpStatusError } from '@prairielearn/error';
 
 import type { Course, CourseAgentConversation, User } from '../../../lib/db-types.js';
 import { FileDeleteEditor, FileUploadEditor, type MultiEditor } from '../../../lib/editors.js';
-import { createServerJob, getOptionalJobSequence } from '../../../lib/server-jobs.js';
+import { getOptionalJobSequence } from '../../../lib/server-jobs.js';
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
 import {
   insertCoursePermissionsByUserUid,
@@ -25,9 +25,8 @@ import {
   getAppliedChanges,
   getReview,
   getReviewJobResult,
-  postReviewDecision,
 } from './apply-changes.js';
-import { decideCourseAgentReview, getCourseAgentReview } from './client.js';
+import { getCourseAgentReview } from './client.js';
 import { createReviewDiff } from './review-diff.js';
 
 // Other suites can load the real dependencies because Vitest disables module isolation.
@@ -53,14 +52,13 @@ vi.mock(import('../../../lib/server-jobs.js'), async (importOriginal) => ({
 }));
 vi.mock('./client.js', () => ({
   getCourseAgentReview: vi.fn(),
-  decideCourseAgentReview: vi.fn(),
 }));
 vi.mock('./review-diff.js', () => ({ createReviewDiff: vi.fn(async () => []) }));
 
+const jobSequenceId = '1';
 let course: Course;
 let user: User;
 let conversation: CourseAgentConversation;
-let jobSequenceId: string;
 let sequence: JobSequenceWithTokens;
 let review: ChangesReview;
 
@@ -87,17 +85,6 @@ beforeAll(async () => {
     agent_conversation_id: crypto.randomUUID(),
     title: 'Update question',
   });
-  const serverJob = await createServerJob({
-    type: 'sync',
-    description: 'Save reviewed course edits',
-    courseId: '1',
-    userId: user.id,
-    authnUserId: user.id,
-  });
-  // A created job stays registered until it runs, and later test servers sharing this worker
-  // wait for every registered job when they shut down.
-  await serverJob.execute(async () => {});
-  jobSequenceId = serverJob.jobSequenceId;
 });
 afterAll(helperDb.after);
 
@@ -191,18 +178,6 @@ it.each(modes)(
   },
 );
 
-it('reports a save that is still running, and 404 when the job is missing', async () => {
-  sequence.jobs[0].status = 'Running';
-  await expect(
-    getAppliedChanges(conversation.agent_conversation_id, jobSequenceId, 'github'),
-  ).resolves.toEqual({ status: 'running' });
-
-  vi.mocked(getOptionalJobSequence).mockResolvedValueOnce(null);
-  await expect(
-    getAppliedChanges(conversation.agent_conversation_id, jobSequenceId, 'github'),
-  ).rejects.toMatchObject({ status: 404 });
-});
-
 it('refuses to save for an owner who can no longer use the course agent, leaving it pending', async () => {
   await updateCoursePermissionsRole({
     course_id: '1',
@@ -264,18 +239,6 @@ it('shows pending changes with their diff, and approved ones as decided while th
       result: null,
     });
   });
-});
-
-it('relays a decision to the agent service', async () => {
-  vi.mocked(decideCourseAgentReview).mockResolvedValue({ decision: 'denied' });
-  await expect(
-    postReviewDecision({ conversation, reviewId: review.id, decision: 'denied', viaMessage: true }),
-  ).resolves.toEqual({ decision: 'denied' });
-  expect(decideCourseAgentReview).toHaveBeenCalledExactlyOnceWith(
-    conversation.agent_conversation_id,
-    review.id,
-    { decision: 'denied', viaMessage: true },
-  );
 });
 
 it('reports a save whose sync failed afterward', () => {

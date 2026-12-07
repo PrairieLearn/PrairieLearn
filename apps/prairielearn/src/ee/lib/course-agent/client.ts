@@ -164,11 +164,18 @@ export async function setCourseAgentApprovalMode(
 }
 
 /** The service's record of a review, or null if it has none. */
-export async function getCourseAgentReview(agentConversationId: string, reviewId: string) {
+export async function getCourseAgentReview(
+  agentConversationId: string,
+  reviewId: string,
+  { forSave = false }: { forSave?: boolean } = {},
+) {
   const { url, headers } = buildCourseAgentServiceRequest(
-    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}`,
+    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}${forSave ? '?snapshot=running' : ''}`,
   );
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
+  const response = await fetch(url, {
+    headers,
+    signal: AbortSignal.timeout(forSave ? 15_000 : 30_000),
+  });
   if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the course agent review');
   return ServiceReviewSchema.nullable().parse(await response.json());
 }
@@ -189,8 +196,8 @@ export async function decideCourseAgentReview(
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify(decision),
-    // Starting a save job waits up to 30 seconds for PrairieLearn to answer.
-    signal: AbortSignal.timeout(45_000),
+    // Starting a save job waits up to 30 seconds for PrairieLearn, and overlapping decisions serialize.
+    signal: AbortSignal.timeout(60_000),
   });
   if (response.status === 404) {
     throw new error.HttpStatusError(409, 'This request is no longer pending.');

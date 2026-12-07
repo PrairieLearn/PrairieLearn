@@ -37,7 +37,7 @@ export function RequestChangesCard({
 }: {
   conversationId: string;
   reviewId: string;
-  /** PrairieLearn is deciding this review under auto-approve. */
+  /** This review is being approved automatically. */
   autoApproving: boolean;
   /** The instructor approved this review and turned on auto-approve for the conversation. */
   onAlwaysApprove: () => void;
@@ -141,7 +141,13 @@ export function RequestChangesCard({
           ) : (
             autoApproving && (
               <p className="mb-0" role="status">
-                <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
+                <Spinner
+                  as="span"
+                  animation="border"
+                  size="sm"
+                  className="me-2"
+                  aria-hidden="true"
+                />
                 Approving automatically…
               </p>
             )
@@ -185,7 +191,7 @@ function CardBody({ children }: { children: ReactNode }) {
 function SavingStatus() {
   return (
     <p className="course-agent-fade mb-0" role="status">
-      <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
+      <Spinner as="span" animation="border" size="sm" className="me-2" aria-hidden="true" />
       Saving and syncing…
     </p>
   );
