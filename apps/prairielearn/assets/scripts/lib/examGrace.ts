@@ -52,12 +52,10 @@ export function initializeExamGrace(
   };
   rememberContext();
 
-  const fetchContext = async () => {
+  const fetchContext = async (signal = AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS)) => {
     try {
       // Leave time to use the existing grant if the request stalls at expiry.
-      const context = await client.examGrace.context.query(undefined, {
-        signal: AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS),
-      });
+      const context = await client.examGrace.context.query(undefined, { signal });
       if (context.canSave) {
         Object.assign(config.context, context);
         rememberContext();
@@ -98,7 +96,7 @@ export function initializeExamGrace(
       onResume(remainingMS);
       return;
     }
-    let grantMatchesDeadline =
+    const grantMatchesDeadline =
       context?.deadline === config.context.deadline && context.source === config.context.source;
     const formData: Record<string, string | string[]> = {};
     if (snapshot) {
@@ -157,14 +155,13 @@ export function initializeExamGrace(
       keyboard: false,
     });
     let saving = false;
-    let recovery: Promise<boolean> | undefined;
-    let resumed = false;
-    let completed = false;
+    let recovery: Promise<'active' | 'ended' | 'unknown'> | undefined;
+    let settled = false;
     let captureFailed = false;
     let failed = false;
     let admission: { id: string; end: number } | undefined;
     const showStatus = (outcome: 'saved' | 'discarded' | 'clean' | 'expired') => {
-      completed = true;
+      settled = true;
       window.clearInterval(timer);
       tabs.setPendingQuestion(null);
       if (form) resetQuestionFormState(form);
@@ -197,56 +194,27 @@ export function initializeExamGrace(
       );
       updateOtherTabs = status.updatePendingQuestions;
     };
-    saveButton.disabled = !variantId;
-    const tick = () => {
-      if (resumed || completed) return;
-      const remaining = Math.max(0, (admission?.end ?? clientEnd) - performance.now());
-      countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
-      if (remaining === 0 && !saving && !recovery) {
-        window.clearInterval(timer);
-        tabs.setPendingQuestion(null);
-        if (captureFailed) return;
-        if (failed || !grantMatchesDeadline) {
-          saveButton.disabled = true;
-          errorMessage.hidden = false;
-          errorMessage.textContent = !failed
-            ? "We couldn't confirm the saving period. Your answers are still on this tab. Please contact your instructor or proctor."
-            : workspaceOnly
-              ? "The saving period has ended. We couldn't confirm that your workspace files were submitted. Please contact your instructor or proctor."
-              : "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor.";
-        } else {
-          showStatus('expired');
-        }
-      }
-    };
-    const timer = window.setInterval(tick, 250);
-    const resumeIfActive = async (error: unknown): Promise<boolean> => {
-      if (resumed || completed) return true;
-      if (!(error instanceof TRPCClientError) || error.data?.code !== 'FORBIDDEN') return false;
-      if (!recovery) {
-        recovery = (async () => {
-          try {
-            // Extending the deadline invalidates the old grant but can restore ordinary exam access.
-            const signal = AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS);
-            const context = await client.examGrace.context.query(undefined, { signal });
-            if (!context.canSave) return false;
-            const requestedAt = performance.now();
-            const status = await client.examGrace.status.query(
-              { token: context.token },
-              { signal },
-            );
-            const remainingMS =
-              Date.parse(status.deadline) -
-              Date.parse(status.serverNow) -
-              (performance.now() - requestedAt);
-            if (status.phase !== 'active' || remainingMS <= 0) return false;
-            // oxlint-disable-next-line typescript/no-unnecessary-condition -- The student can discard work while access is being refreshed.
-            if (completed) return true;
-            resumed = true;
-            window.clearInterval(timer);
-            Object.assign(config.context, context);
-            rememberContext();
+    const checkAccess = () => {
+      recovery ??= (async () => {
+        try {
+          // A deadline extension invalidates the old token and restores ordinary access.
+          const signal = AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS);
+          const current = await fetchContext(signal);
+          const requestedAt = performance.now();
+          const status = await client.examGrace.status.query(
+            { token: current?.token ?? config.context.token },
+            { signal },
+          );
+          if (status.phase !== 'active') return 'ended' as const;
+          const remainingMS =
+            Date.parse(status.deadline) -
+            Date.parse(status.serverNow) -
+            (performance.now() - requestedAt);
+          if (!current?.canSave || remainingMS <= 0) return 'unknown' as const;
+          if (!settled) {
+            settled = true;
             expired = false;
+            window.clearInterval(timer);
             tabs.setPendingQuestion(null);
             updateOtherTabs = () => {};
             if (question) question.inert = false;
@@ -262,17 +230,49 @@ export function initializeExamGrace(
             modalElement.addEventListener('shown.bs.modal', () => modal.hide(), { once: true });
             modal.hide();
             onResume(remainingMS);
-            return true;
-          } catch {
-            // Keep the captured answer available when current access cannot be confirmed.
-            return false;
           }
-        })().finally(() => {
-          recovery = undefined;
-        });
-      }
-      return await recovery;
+          return 'active' as const;
+        } catch {
+          return 'unknown' as const;
+        }
+      })().finally(() => {
+        recovery = undefined;
+      });
+      return recovery;
     };
+    const resumeIfForbidden = async (error: unknown) =>
+      error instanceof TRPCClientError &&
+      error.data?.code === 'FORBIDDEN' &&
+      (await checkAccess()) === 'active';
+    const finishSavingPeriod = async () => {
+      saveButton.disabled = true;
+      // Keep the draft until the server confirms the exam is still over.
+      const access = await checkAccess();
+      if (settled) return;
+      tabs.setPendingQuestion(null);
+      if (captureFailed) return;
+      if (access === 'ended' && !failed) {
+        showStatus('expired');
+        return;
+      }
+      errorMessage.hidden = false;
+      errorMessage.textContent = !failed
+        ? "We couldn't confirm the saving period. Your answers are still on this tab. Please contact your instructor or proctor."
+        : workspaceOnly
+          ? "The saving period has ended. We couldn't confirm that your workspace files were submitted. Please contact your instructor or proctor."
+          : "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor.";
+    };
+    saveButton.disabled = !variantId;
+    const tick = () => {
+      if (settled) return;
+      const remaining = Math.max(0, (admission?.end ?? clientEnd) - performance.now());
+      countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
+      if (remaining === 0 && !saving && !recovery) {
+        window.clearInterval(timer);
+        void finishSavingPeriod();
+      }
+    };
+    const timer = window.setInterval(tick, 250);
     discardButton.addEventListener('click', () => {
       showStatus('discarded');
     });
@@ -280,7 +280,7 @@ export function initializeExamGrace(
       if (
         saving ||
         recovery ||
-        resumed ||
+        settled ||
         captureFailed ||
         performance.now() >= (admission?.end ?? clientEnd) ||
         !variantId
@@ -316,10 +316,10 @@ export function initializeExamGrace(
           });
         }
         // oxlint-disable-next-line typescript/no-unnecessary-condition -- A concurrent status request can restore access while saving.
-        if (resumed) return;
+        if (settled) return;
         showStatus('saved');
       } catch (err) {
-        if (await resumeIfActive(err)) return;
+        if (await resumeIfForbidden(err)) return;
         saving = false;
         failed = true;
         const appError = getAppError<ExamGraceError['Save' | 'SaveWorkspace']>(err);
@@ -354,9 +354,7 @@ export function initializeExamGrace(
     void client.examGrace.status
       .query({ token: config.context.token })
       .then((status) => {
-        if (resumed || completed) return;
-        grantMatchesDeadline =
-          status.deadline === config.context.deadline && status.source === config.context.source;
+        if (settled || recovery) return;
         clientEnd = Math.min(
           clientEnd,
           performance.now() +
@@ -372,7 +370,7 @@ export function initializeExamGrace(
         tick();
       })
       .catch(async (error) => {
-        await resumeIfActive(error);
+        await resumeIfForbidden(error);
         // The local countdown and Save remain available when status cannot be refreshed.
       });
     tick();

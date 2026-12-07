@@ -69,6 +69,19 @@ async function setDate(page: Page, baseURL: string, date: Date, mode: 'Exam' | '
   ]);
 }
 
+async function extendExam(assessmentInstanceId: string, student: User, deadline: Date) {
+  const assessmentInstance = await selectAssessmentInstanceById(assessmentInstanceId);
+  await updateAssessmentInstancesTimeLimit({
+    assessment_id: assessmentInstance.assessment_id,
+    assessment_instance_ids: [assessmentInstance.id],
+    base_time: 'exact_date',
+    time_add: 0,
+    exact_date: deadline,
+    reopen_closed: false,
+    authn_user_id: student.id,
+  });
+}
+
 async function setupExam(
   student: User,
   courseInstanceId: string,
@@ -502,16 +515,7 @@ test('keeps the question editable after a deadline extension', async ({
   await page.goto(exam.questionUrl);
   const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
   await answer.fill('17');
-  const assessmentInstance = await selectAssessmentInstanceById(exam.assessmentInstanceId);
-  await updateAssessmentInstancesTimeLimit({
-    assessment_id: assessmentInstance.assessment_id,
-    assessment_instance_ids: [exam.assessmentInstanceId],
-    base_time: 'exact_date',
-    time_add: 0,
-    exact_date: afterDeadline(60_000),
-    reopen_closed: false,
-    authn_user_id: student.id,
-  });
+  await extendExam(exam.assessmentInstanceId, student, afterDeadline(60_000));
   await setDate(page, baseURL, afterDeadline(1_000), 'Public');
   const contextRefresh = page.waitForResponse('**/trpc/examGrace.context?*');
   await page.clock.fastForward(61_000);
@@ -550,16 +554,7 @@ test('keeps a confirmed extension when the next context refresh fails', async ({
   const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
   await answer.fill('17');
 
-  const assessmentInstance = await selectAssessmentInstanceById(exam.assessmentInstanceId);
-  await updateAssessmentInstancesTimeLimit({
-    assessment_id: assessmentInstance.assessment_id,
-    assessment_instance_ids: [exam.assessmentInstanceId],
-    base_time: 'exact_date',
-    time_add: 0,
-    exact_date: afterDeadline(70_000),
-    reopen_closed: false,
-    authn_user_id: student.id,
-  });
+  await extendExam(exam.assessmentInstanceId, student, afterDeadline(70_000));
   await setDate(page, baseURL, afterDeadline(1_000), 'Public');
 
   // The old countdown still has a short time left when it starts refreshing the grant.
@@ -595,6 +590,36 @@ test('keeps a confirmed extension when the next context refresh fails', async ({
 
   await expect(page.getByText('Time remaining: 1 min')).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Time limit expired' })).not.toBeVisible();
+  await expect(answer).toHaveValue('17');
+  await answer.fill('23');
+});
+
+test('restores the draft when time is extended while the student leaves the prompt open', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id);
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
+  await answer.fill('17');
+
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  const initialStatus = page.waitForResponse('**/trpc/examGrace.status?*');
+  await page.clock.fastForward(61_000);
+  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  await expect(modal).toBeVisible();
+  expect((await initialStatus).ok()).toBe(true);
+  await extendExam(exam.assessmentInstanceId, student, afterDeadline(60_000));
+  await setDate(page, baseURL, afterDeadline(31_000), 'Public');
+  await page.clock.fastForward(30_000);
+
+  await expect(modal).not.toBeVisible();
+  await expect(page).toHaveURL(exam.questionUrl);
+  await expect(page.getByText(/Time remaining:\s*[1-9]\d* sec/)).toBeVisible();
   await expect(answer).toHaveValue('17');
   await answer.fill('23');
 });
