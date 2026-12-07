@@ -299,13 +299,20 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     assert.include(first.approvalAlertText, "This agent's access will go to web-agent.example.");
     assert.include(first.approvalAlertText, 'App details come from web-agent.example.');
 
-    // A second authorize request in the same session still routes through approval.
+    // A second authorize request in the same session still routes through approval and
+    // replaces the earlier grant for this client.
     const second = await connect({
       browser,
       clientId: WEB_AGENT_CLIENT_ID,
       redirectUri: WEB_REDIRECT_URI,
     });
     assert.include(second.approvalAlertText, "This agent's access will go to web-agent.example.");
+    assert.equal(await mcpStatus(first.tokens.access_token), 401);
+    assert.notEqual(await mcpStatus(second.tokens.access_token), 401);
+
+    const settings = await fetch(`${siteUrl}/pl/settings`);
+    const $ = cheerio.load(await settings.text());
+    assert.equal($('.list-group-item:contains("Web agent (web-agent.example)")').length, 1);
   });
 
   test('client metadata scope values are stripped before validation', async function () {

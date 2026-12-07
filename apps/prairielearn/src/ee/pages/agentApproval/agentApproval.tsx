@@ -16,7 +16,10 @@ import {
   sanitizeClientName,
 } from '../../mcp/oauth/config.js';
 import { getOauthProvider } from '../../mcp/oauth/provider.js';
-import { updateOauthGrantClientName } from '../../models/oauth-record.js';
+import {
+  deleteOauthGrantsForUserAndClient,
+  updateOauthGrantClientName,
+} from '../../models/oauth-record.js';
 
 const router = Router();
 
@@ -174,6 +177,11 @@ router.post(
     await updateOauthGrantClientName({
       id: grantId,
       client_name: sanitizeClientName(client.clientName),
+    });
+    await deleteOauthGrantsForUserAndClient({
+      user_id: accountId,
+      client_id: clientId,
+      keep_grant_id: grantId,
     });
     await provider.interactionFinished(req, res, {
       // PrairieLearn's session says who the user is. The library keeps a session of its own, which

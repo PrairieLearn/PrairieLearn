@@ -84,6 +84,23 @@ export async function deleteExpiredOauthRecords() {
   await execute(sql.delete_expired_oauth_records, {});
 }
 
+/** Deletes other grants and tokens for the same user and client when re-approving. */
+export async function deleteOauthGrantsForUserAndClient({
+  user_id,
+  client_id,
+  keep_grant_id,
+}: {
+  user_id: string;
+  client_id: string;
+  keep_grant_id: string;
+}) {
+  await execute(sql.delete_oauth_grants_for_user_and_client, {
+    user_id,
+    client_id,
+    keep_grant_id,
+  });
+}
+
 /**
  * Deletes one of the user's grants and everything issued for it, which ends that connection at
  * once. Returns false if the user has no such grant.

@@ -105,6 +105,27 @@ DELETE FROM oauth_records
 WHERE
   expires_at < now();
 
+-- BLOCK delete_oauth_grants_for_user_and_client
+WITH
+  deleted_grants AS (
+    DELETE FROM oauth_records
+    WHERE
+      model = 'Grant'
+      AND user_id = $user_id
+      AND payload ->> 'clientId' = $client_id
+      AND id <> $keep_grant_id
+    RETURNING
+      id
+  )
+DELETE FROM oauth_records
+WHERE
+  grant_id IN (
+    SELECT
+      id
+    FROM
+      deleted_grants
+  );
+
 -- BLOCK delete_oauth_grant_for_user
 WITH
   deleted_grant AS (
