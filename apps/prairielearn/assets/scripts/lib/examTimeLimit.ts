@@ -66,6 +66,8 @@ export function initializeExamTimeLimitCountdown(
     initialServerRemainingMS: timeLimitData.serverRemainingMS,
     initialServerTimeLimitMS: timeLimitData.serverTimeLimitMS,
     serverUpdateURL: timeLimitData.serverUpdateURL,
+    // The grace handler freezes the question immediately and checks for deadline extensions itself.
+    confirmExpiryWithServer: !options.onExpire,
     signal: options.signal,
     onServerUpdate: options.onServerUpdate,
     onTimerOut: () => {

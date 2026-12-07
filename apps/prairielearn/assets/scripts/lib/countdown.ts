@@ -46,6 +46,7 @@ export function setupCountdown(options: {
   initialServerRemainingMS: number;
   initialServerTimeLimitMS: number;
   serverUpdateURL?: string;
+  confirmExpiryWithServer?: boolean;
   signal?: AbortSignal;
   onTimerOut?: () => void;
   onServerUpdate?: () => void;
@@ -62,7 +63,7 @@ export function setupCountdown(options: {
   let serverTimeLimitMS: number;
   let lastRemainingMS: number = options.initialServerRemainingMS;
   let clientStart: number;
-  let updateServerIfExpired = true;
+  let updateServerIfExpired = options.confirmExpiryWithServer ?? true;
   let nextCountdownDisplayTimeoutId: ReturnType<typeof setTimeout> | null = null;
   let serverUpdateIntervalId: ReturnType<typeof setInterval> | null = null;
 
