@@ -20,6 +20,15 @@ const IssuesInputSchema = z.strictObject({
     .describe('IDs of the issues, which are their numbers on the Issues page, such as 12 for #12.'),
 });
 
+/** The issues as the card names them, such as `issues #12 and #15`, or `40 issues`. */
+function describeIssues(issueIds: string[]) {
+  const ids = [...new Set(issueIds)];
+  if (ids.length > 5) return count(ids.length, 'issue');
+  const numbers = ids.map((id) => `#${id}`);
+  const last = numbers.pop();
+  return `${ids.length === 1 ? 'issue' : 'issues'} ${numbers.length > 0 ? `${numbers.join(', ')} and ` : ''}${last}`;
+}
+
 /** The course's issues among `issueIds`; refused if one is not the course's. */
 async function selectIssues(ctx: CourseActionContext, issueIds: string[]) {
   const ids = [...new Set(issueIds)];
@@ -79,6 +88,7 @@ export const issueActions = {
   issues_close: action({
     description:
       'Close open issues, as on the Issues page. Issues that are already closed are left as they are.',
+    describe: (input) => `Close ${describeIssues(input.issue_ids)}`,
     courseRole: 'Editor',
     input: IssuesInputSchema,
     resolve: async ({ ctx, input }) => await selectIssues(ctx, input.issue_ids),
@@ -98,6 +108,7 @@ export const issueActions = {
   issues_reopen: action({
     description:
       'Reopen closed issues, as on the Issues page. Issues that are already open are left as they are.',
+    describe: (input) => `Reopen ${describeIssues(input.issue_ids)}`,
     courseRole: 'Editor',
     input: IssuesInputSchema,
     resolve: async ({ ctx, input }) => await selectIssues(ctx, input.issue_ids),
@@ -117,6 +128,7 @@ export const issueActions = {
   issues_report: action({
     description:
       'Report an issue on a question version, as the "Report an issue" button does. A version that belongs to a student needs Student Data Viewer access to its course instance.',
+    describe: (input) => `Report an issue on question version ${input.variant_id}`,
     courseRole: 'Previewer',
     input: ReportInputSchema,
     resolve: async ({ ctx, input }) => await selectReportableVariant(ctx, input.variant_id),
