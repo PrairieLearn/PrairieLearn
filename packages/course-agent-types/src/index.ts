@@ -132,6 +132,18 @@ const ReviewContentsSchema = z.base64().max(4 * Math.ceil(MAX_REVIEW_FILE_BYTES 
 export const reviewTag = (reviewId: string) => `review:${reviewId}`;
 
 /**
+ * PrairieLearn's reply when it converts legacy `allowAccess` rules for the course agent.
+ * `accessControl` replaces `allowAccess`; it is null when the rules can't be converted
+ * automatically, and `errors` says why.
+ */
+export const AllowAccessMigrationResultSchema = z.object({
+  accessControl: z.array(z.record(z.string(), z.unknown())).nullable(),
+  errors: z.array(z.string()),
+  notes: z.array(z.string()),
+});
+export type AllowAccessMigrationResult = z.infer<typeof AllowAccessMigrationResultSchema>;
+
+/**
  * The save and sync outcomes are separate: files may be saved even if syncing fails. Both are
  * `unknown` when PrairieLearn lost the save job before it recorded how far it got, so the files
  * may or may not have been saved.

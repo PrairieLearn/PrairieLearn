@@ -136,7 +136,7 @@ const STUDENT_DATA_DATASETS = Object.entries(COURSE_DATA_DATASETS)
   .filter(([, dataset]) => isStudentData(dataset))
   .map(([name]) => name);
 
-describe('course agent course data', { timeout: 60_000, concurrent: false }, function () {
+describe('course agent tools', { timeout: 60_000, concurrent: false }, function () {
   let dataUrl: string;
   let owner: Record<string, string>;
   // The exam attempt below is in Sp15.
@@ -191,7 +191,7 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
   });
 
   test('every dataset returns rows that match its schema exactly', async function () {
-    dataUrl = `${locals.baseUrl}/course/1/course_agent/data`;
+    dataUrl = `${locals.baseUrl}/course/1/course_agent/tools/get_course_data`;
     owner = await staffHeaders('owner@example.com', 'Owner', [sp15Id]);
     // The graded submission gives the attempt and submission datasets their rows; the rest need
     // rows of their own.
@@ -344,6 +344,59 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     }
   });
 
+  test('migrate_assessment_allow_access converts the rules as written', async function () {
+    const url = `${locals.baseUrl}/course/1/course_agent/tools/migrate_assessment_allow_access`;
+    const migrate = (allowAccess: unknown, fallbackReleaseDate = '2027-01-11T00:00:00') =>
+      post(url, owner, { allowAccess, fallbackReleaseDate });
+
+    const converted = await migrate([
+      { uids: ['student@example.com'], credit: 100 },
+      { credit: 100, endDate: '2027-02-01T23:59:59' },
+    ]);
+    assert.equal(converted.status, 200);
+    const result = await converted.json();
+    assert.deepEqual(result.accessControl, [
+      {
+        dateControl: {
+          release: { date: '2027-01-11T00:00:00' },
+          due: { date: '2027-02-01T23:59:59' },
+        },
+      },
+    ]);
+    assert.include(result.notes.join('\n'), 'UID-based rules');
+
+    // The schema's defaults would let this convert to a rule that grants no access.
+    const modeOnly = await (await migrate([{ mode: 'Exam' }])).json();
+    assert.isNull(modeOnly.accessControl);
+    assert.deepEqual(modeOnly.errors, ['Mode-only access rules are not supported.']);
+
+    for (const [rules, message] of [
+      [[{ credit: 100, enddate: '2027-02-01T23:59:59' }], 'enddate'],
+      [
+        [
+          { credit: 100, endDate: 'invalid' },
+          { active: false, endDate: 'zzzz' },
+        ],
+        'endDate',
+      ],
+      [
+        [
+          { credit: 100, endDate: '2027-02-01T24:00:00' },
+          { active: false, endDate: '2027-03-01T23:59:59' },
+        ],
+        'endDate',
+      ],
+    ] as const) {
+      const res = await migrate(rules);
+      assert.equal(res.status, 400);
+      assert.include((await res.json()).message, message);
+    }
+
+    const badFallback = await migrate([{ credit: 100 }], '2027-02-29T00:00:00');
+    assert.equal(badFallback.status, 400);
+    assert.include((await badFallback.json()).message, 'fallbackReleaseDate');
+  });
+
   test('the course agent reads only its conversation course data, as the user', async function () {
     const editor = await staffHeaders('editor@example.com', 'Editor');
     const body = { select: ['id'] };
@@ -352,7 +405,10 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
 
     assert.isNotEmpty(await getRows(`${dataUrl}/questions`, owner, body));
     assert.equal(
-      await status(owner, `${locals.baseUrl}/course/2/course_agent/data/questions`),
+      await status(
+        owner,
+        `${locals.baseUrl}/course/2/course_agent/tools/get_course_data/questions`,
+      ),
       403,
     );
     assert.equal(await status(editor), 403);
@@ -368,7 +424,7 @@ describe('course agent course data', { timeout: 60_000, concurrent: false }, fun
     // A browser session can't reach the route through a path the service check doesn't match.
     const sessionOwner = await insertStaff('session-owner@example.com', 'Owner');
     await withUser(sessionOwner, async () => {
-      const res = await fetch(`${locals.baseUrl}/course/1/COURSE_AGENT/data`);
+      const res = await fetch(`${locals.baseUrl}/course/1/COURSE_AGENT/tools/list_course_datasets`);
       assert.equal(res.status, 401);
     });
   });

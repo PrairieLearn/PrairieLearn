@@ -75,6 +75,7 @@ The experimental protocol also registers a validated `item/tool/call` handler fo
 - `request_changes` answers as soon as the snapshot is saved.
 - `offer_page` answers once PrairieLearn resolves the page, or with an error the model can act on.
 - `list_course_datasets` and `get_course_data` answer with PrairieLearn's reply, or with an error the model can act on.
+- `migrate_assessment_allow_access` answers with PrairieLearn's reply, or with an error the model can act on.
 - `report_feedback` answers once the feedback is handed to Sentry.
 
 No native request waits on a person: Codex keeps pending tool calls only in memory and cancels them when a turn or process ends.

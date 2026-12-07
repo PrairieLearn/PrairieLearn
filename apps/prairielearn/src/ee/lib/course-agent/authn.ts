@@ -59,11 +59,11 @@ export async function authenticateCourseAgentRequest({
 }
 
 /**
- * Authenticates a request the course agent service makes to read course data for a conversation,
- * in the same way as its API requests. The conversation must belong to the requested course, so a
+ * Authenticates a request the course agent service makes to a tool route for a conversation, in
+ * the same way as its API requests. The conversation must belong to the requested course, so a
  * model in the sandbox cannot reach other courses' data.
  */
-export async function authenticateCourseAgentDataRequest({
+export async function authenticateCourseAgentToolRequest({
   authorization,
   conversationId,
   courseId,
@@ -78,7 +78,7 @@ export async function authenticateCourseAgentDataRequest({
   const conversation = await selectOptionalConversation(conversationId);
   if (!conversation) return { status: 403, error: 'Invalid course agent conversation' };
   if (conversation.course_id !== courseId) {
-    return { status: 403, error: 'The course agent may only read its own course data' };
+    return { status: 403, error: 'The course agent may only use its own course' };
   }
   return await selectConversationUser(conversation.user_id);
 }
