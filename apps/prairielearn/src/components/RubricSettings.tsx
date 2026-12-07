@@ -35,6 +35,11 @@ import { useStickyTableHead } from '../lib/client/sticky-table-head.js';
 import { verticalBoundaryCollision } from '../lib/client/vertical-boundary-collision.js';
 import { EnumRubricItemSelectionRuleSchema, type RubricItem } from '../lib/db-types.js';
 import type { RenderedRubricItem, RubricData } from '../lib/manualGrading.types.js';
+import {
+  assignKeyBindings,
+  customKeyBindingErrors,
+  normalizeKeyBinding,
+} from '../lib/rubric-key-bindings.js';
 import { RUBRIC_MAX_DEPTH } from '../lib/rubric-tree.js';
 
 import {
@@ -88,6 +93,8 @@ const ExportedRubricItemSchema = z.object({
     .optional(),
   is_group: z.boolean().optional(),
   selection_rule: EnumRubricItemSelectionRuleSchema.nullable().optional(),
+  /** Only custom keys are exported. */
+  key_binding: z.string().nullable().optional(),
 });
 
 const ExportedRubricDataSchema = z.object({
@@ -113,7 +120,8 @@ function rubricItemEquals(a: RubricItemData['rubric_item'], b: RubricItemData['r
     (a.grader_note ?? '') === (b.grader_note ?? '') &&
     a.always_show_to_students === b.always_show_to_students &&
     a.is_group === b.is_group &&
-    a.selection_rule === b.selection_rule
+    a.selection_rule === b.selection_rule &&
+    a.key_binding === b.key_binding
   );
 }
 
@@ -125,6 +133,11 @@ function toEditorRows(
   const depths = depthsFromParents(items.map((item) => item.rubric_item));
   return items.map((item, i) => ({
     ...item,
+    // The editor holds only custom keys; automatic ones are recomputed as rows move.
+    rubric_item: {
+      ...item.rubric_item,
+      key_binding: item.rubric_item.key_binding_is_custom ? item.rubric_item.key_binding : null,
+    },
     depth: depths[i],
     unique_key: `rubric-item-${item.rubric_item.id}`,
     disagreement_count:
@@ -141,6 +154,7 @@ function newRubricRow(depth: number, isGroup: boolean): RubricItemData {
       explanation: null,
       grader_note: null,
       key_binding: null,
+      key_binding_is_custom: false,
       points: isGroup ? 0 : 1,
       is_group: isGroup,
       selection_rule: null,
@@ -394,7 +408,17 @@ export function RubricSettings({
       return next;
     });
   const guides = treeGuides(displayRows);
-  const columnCount = hasCourseInstancePermissionEdit ? 8 : 7;
+  const customKeys = rubricItems.map((it) =>
+    it.rubric_item.is_group ? null : it.rubric_item.key_binding,
+  );
+  const keyErrors = customKeyBindingErrors(customKeys);
+  const automaticKeys = assignKeyBindings(
+    rubricItems.map((it, idx) => ({
+      isGroup: it.rubric_item.is_group,
+      customKey: keyErrors[idx] == null ? customKeys[idx] : null,
+    })),
+  );
+  const columnCount = hasCourseInstancePermissionEdit ? 9 : 8;
 
   // Dragging moves a row (with its contents) up and down, and dragging it
   // sideways by one indent moves it into or out of a group. The rows around
@@ -563,6 +587,7 @@ export function RubricSettings({
         depth: it.depth,
         is_group: it.rubric_item.is_group,
         selection_rule: it.rubric_item.selection_rule,
+        key_binding: it.rubric_item.key_binding,
       })),
     };
 
@@ -649,7 +674,8 @@ export function RubricSettings({
           description: rubricItem.description,
           explanation: rubricItem.explanation,
           grader_note: rubricItem.grader_note,
-          key_binding: null,
+          key_binding: normalizeKeyBinding(rubricItem.key_binding),
+          key_binding_is_custom: false,
           points: roundPoints(rubricItem.points * scaleFactor),
           is_group: rubricItem.is_group ?? false,
           selection_rule: rubricItem.selection_rule ?? null,
@@ -755,6 +781,7 @@ export function RubricSettings({
           depth: it.depth,
           is_group: it.rubric_item.is_group,
           selection_rule: it.rubric_item.selection_rule,
+          key_binding: it.rubric_item.key_binding,
         })),
         tag_for_manual_grading: tagForGrading,
       };
@@ -1188,6 +1215,13 @@ export function RubricSettings({
                         />
                       )}
                     </td>
+                    <td className="text-nowrap" style={{ width: '1px' }}>
+                      Key
+                      <TooltipIconButton
+                        label="More information about keyboard shortcuts"
+                        title="The key that selects the item while grading. Leave blank to use the next free digit, shown in gray."
+                      />
+                    </td>
                     <td style={{ width: '1px' }}>Description</td>
                     <td>Detailed explanation</td>
                     <td>Grader note</td>
@@ -1295,6 +1329,7 @@ export function RubricSettings({
                             submissionCount={aiGradingStats?.submission_rubric_count ?? 0}
                             hasCourseInstancePermissionEdit={hasCourseInstancePermissionEdit}
                             ruleDisabled={it.rubric_item.is_group && hasSubgroup(rubricItems, idx)}
+                            keyBinding={{ automatic: automaticKeys[idx], error: keyErrors[idx] }}
                             deleteRow={() => requestDeleteRow(idx)}
                             updateRubricItem={(patch) => updateRubricItem(idx, patch)}
                             onHandleKeyDown={(event) => onDragHandleKeyDown(it.unique_key, event)}
@@ -1534,6 +1569,65 @@ export function RubricSettings({
 }
 
 /**
+ * The key that selects an item while grading. Blank uses the automatic key,
+ * shown as the placeholder.
+ */
+function KeyBindingInput({
+  customKey,
+  automaticKey,
+  error,
+  disabled,
+  onChange,
+}: {
+  customKey: string | null;
+  automaticKey: string | null;
+  error: string | null;
+  disabled: boolean;
+  onChange: (key: string | null) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const errorId = useId();
+  // Use native validity too, so saving and exporting stop at an invalid key
+  // the same way they stop at other invalid fields.
+  useEffect(() => {
+    inputRef.current?.setCustomValidity(error ?? '');
+  }, [error]);
+  return (
+    <div className="position-relative">
+      <input
+        ref={inputRef}
+        type="text"
+        className={clsx(
+          'form-control text-center rubric-key-input',
+          customKey && 'fw-semibold',
+          error && 'is-invalid',
+        )}
+        // Bootstrap's invalid icon would cover the key in such a narrow box.
+        style={{ width: '3rem', paddingInline: '0.25rem', backgroundImage: 'none' }}
+        maxLength={1}
+        value={customKey?.toUpperCase() ?? ''}
+        placeholder={automaticKey?.toUpperCase() ?? '–'}
+        title={automaticKey ? undefined : 'No free digit is left. Choose a key for this item.'}
+        aria-label="Keyboard shortcut"
+        aria-invalid={error ? true : undefined}
+        aria-errormessage={error ? errorId : undefined}
+        disabled={disabled}
+        onChange={(e) => onChange(normalizeKeyBinding(e.currentTarget.value))}
+      />
+      {error && (
+        <div
+          id={errorId}
+          className="invalid-tooltip"
+          style={{ width: 'max-content', maxWidth: '16rem' }}
+        >
+          {error}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * A small icon button after a label, with a tooltip. Without `onClick` it only
  * explains the label.
  */
@@ -1617,6 +1711,7 @@ function RubricRow({
   submissionCount,
   ruleDisabled,
   deleteRow,
+  keyBinding,
   updateRubricItem,
   hasCourseInstancePermissionEdit,
 }: {
@@ -1640,6 +1735,8 @@ function RubricRow({
   submissionCount: number;
   ruleDisabled: boolean;
   deleteRow: () => void;
+  /** The key the item gets if it has no custom key, and what's wrong with its custom key. */
+  keyBinding: { automatic: string | null; error: string | null };
   updateRubricItem: (patch: Partial<RubricItemData['rubric_item']>) => void;
   hasCourseInstancePermissionEdit: boolean;
 }) {
@@ -1800,12 +1897,24 @@ function RubricRow({
       </td>
 
       <td className="align-middle">
+        {!isGroup && (
+          <KeyBindingInput
+            customKey={item.rubric_item.key_binding}
+            automaticKey={keyBinding.automatic}
+            error={keyBinding.error}
+            disabled={!hasCourseInstancePermissionEdit}
+            onChange={(key_binding) => updateRubricItem({ key_binding })}
+          />
+        )}
+      </td>
+
+      <td className="align-middle">
         <div className="d-flex align-items-center gap-2" style={{ paddingLeft: `${depth}rem` }}>
           <input
             type="text"
             className={clsx('form-control', isGroup && 'fw-semibold rubric-group-name-input')}
             maxLength={100}
-            style={{ width: '18rem' }}
+            style={{ width: '15rem' }}
             value={item.rubric_item.description}
             placeholder={groupNameLabel}
             aria-label={groupNameLabel ?? 'Description'}
