@@ -57,10 +57,10 @@ test('persists question header choices in previews and Word exports', async ({
   const assessmentFile = `${testCoursePath}/courseInstances/Sp15/assessments/exam20-assessmentTools/infoAssessment.json`;
   const original = await fs.readFile(assessmentFile, 'utf8');
   try {
-    await fs.writeFile(
-      assessmentFile,
-      JSON.stringify({ ...JSON.parse(original), showQuestionTitles: true }),
-    );
+    const assessmentInfo = JSON.parse(original);
+    assessmentInfo.showQuestionTitles = true;
+    Object.assign(assessmentInfo.zones[0].questions[0], { autoPoints: 0.1, manualPoints: 0.2 });
+    await fs.writeFile(assessmentFile, JSON.stringify(assessmentInfo));
     await syncCourse(testCoursePath);
     const assessment = await openPrintPreparation(page, courseInstance.id);
     await preparePreview(page);
@@ -70,7 +70,7 @@ test('persists question header choices in previews and Word exports', async ({
     await expect(points).toBeChecked();
     await expect(titles).toBeChecked();
     await expect(
-      frame.getByRole('heading', { name: 'Question 1 (10 points): Add two numbers', exact: true }),
+      frame.getByRole('heading', { name: 'Question 1 (0.3 points): Add two numbers', exact: true }),
     ).toBeVisible();
 
     await points.uncheck();
@@ -110,7 +110,7 @@ test('persists question header choices in previews and Word exports', async ({
     await page.getByRole('button', { name: 'Update preview', exact: true }).click();
     await expect(downloadMenu(page)).toBeEnabled({ timeout: 120_000 });
     await expect(
-      frame.getByRole('heading', { name: 'Question 1 (10 points): Add two numbers', exact: true }),
+      frame.getByRole('heading', { name: 'Question 1 (0.3 points): Add two numbers', exact: true }),
     ).toBeVisible();
     const shownDownload = await downloadPreparedFile(
       page,
@@ -125,7 +125,7 @@ test('persists question header choices in previews and Word exports', async ({
       shownWord('w\\:p')
         .toArray()
         .map((p) => shownWord(p).find('w\\:t').text()),
-    ).toContain('Question 1 (10 points): Add two numbers');
+    ).toContain('Question 1 (0.3 points): Add two numbers');
   } finally {
     await fs.writeFile(assessmentFile, original);
     await syncCourse(testCoursePath);

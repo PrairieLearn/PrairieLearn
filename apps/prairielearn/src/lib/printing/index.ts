@@ -11,6 +11,7 @@ import { QuestionContainer } from '../../components/QuestionContainer.js';
 import { selectPrintFormQuestions } from '../../models/print-form-question.js';
 import { getPrintFormUrl } from '../client/url.js';
 import { config } from '../config.js';
+import { formatPoints } from '../format.js';
 import { FatalQuestionRenderError, getAndRenderVariant } from '../question-render.js';
 import type { ResLocalsForPage } from '../res-locals.js';
 
@@ -370,6 +371,7 @@ async function renderPrintFormQuestionsUnbounded(
 
       extraHeaderHtmls.push(extraHeadersHtml);
 
+      const points = printableQuestion.print_form_question.max_points;
       const questionHtml = QuestionContainer({
         resLocals: {
           ...renderLocals,
@@ -384,11 +386,9 @@ async function renderPrintFormQuestionsUnbounded(
           issues: [],
         },
         questionContext: 'student_exam',
-        questionNumber: `${printableQuestion.print_form_question.question_number}${
-          showQuestionPoints
-            ? ` (${printableQuestion.print_form_question.max_points} ${printableQuestion.print_form_question.max_points === 1 ? 'point' : 'points'})`
-            : ''
-        }`,
+        questionNumber: showQuestionPoints
+          ? `${base.questionNumber} (${formatPoints(points)} ${points === 1 ? 'point' : 'points'})`
+          : base.questionNumber,
         showFooter: false,
       }).toString();
 
@@ -406,7 +406,7 @@ async function renderPrintFormQuestionsUnbounded(
         `.toString(),
       });
       questionResults.push({ ...base, status: 'rendered' });
-      maxPoints += printableQuestion.print_form_question.max_points;
+      maxPoints += points;
     } catch (error) {
       if (!(error instanceof FatalQuestionRenderError)) throw error;
       questionResults.push({
