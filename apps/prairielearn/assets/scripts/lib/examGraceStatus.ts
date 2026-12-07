@@ -4,7 +4,11 @@ import { parseHTMLElement } from '@prairielearn/browser-utils';
 import { html } from '@prairielearn/html';
 
 import { skipNextFormConfirmation } from '../../../src/lib/client/confirm-on-unload.js';
-import { readExamGraceToken, rememberExamGraceToken } from '../../../src/lib/client/exam-grace.js';
+import {
+  type ExamGraceClientContext,
+  readExamGraceToken,
+  rememberExamGraceToken,
+} from '../../../src/lib/client/exam-grace.js';
 import {
   type AssessmentInstanceTrpcClientOptions,
   createAssessmentInstanceTrpcClient,
@@ -28,12 +32,14 @@ export function initializeExamGraceStatus(
     container,
     heading,
     tabs,
+    onActive,
     graceHeading = 'Time limit expired',
     graceMessage = 'Your exam time has ended.',
   }: {
     container: HTMLElement;
     heading: HTMLElement;
     tabs: ReturnType<typeof initializeExamGraceTabs>;
+    onActive?: (context: ExamGraceClientContext, remainingMS: number) => void;
     graceHeading?: string;
     graceMessage?: string;
   },
@@ -71,30 +77,51 @@ export function initializeExamGraceStatus(
   const remainingAt = (end: string, serverNow: string, startedAt: number) =>
     Math.max(0, Date.parse(end) - Date.parse(serverNow) - (performance.now() - startedAt));
 
-  const refreshToken = async () => {
+  const refreshContext = async () => {
     const context = await client.examGrace.context.query();
     rememberExamGraceToken(context);
-    return context.token;
+    return context;
+  };
+  const showRetry = () => {
+    heading.textContent = 'Unable to check your exam';
+    message.textContent = 'The connection was interrupted. Please try again.';
+    countdownRow.hidden = true;
+    retry.hidden = false;
   };
   const refresh = async () => {
     clearTimers();
     retry.hidden = true;
     try {
+      let context: ExamGraceClientContext | undefined;
       if (!token) {
-        token = await refreshToken();
+        context = await refreshContext();
+        token = context.token;
       }
-      const startedAt = performance.now();
+      let startedAt = performance.now();
       let status;
       try {
         status = await client.examGrace.status.query({ token });
       } catch (error) {
         if (!(error instanceof TRPCClientError) || error.data?.code !== 'FORBIDDEN') throw error;
         // A proctor may have restored access by extending the exam deadline.
-        token = await refreshToken();
+        context = await refreshContext();
+        token = context.token;
+        startedAt = performance.now();
         status = await client.examGrace.status.query({ token });
       }
       if (status.phase === 'active') {
-        navigate(ordinaryOverview);
+        if (!onActive) {
+          navigate(ordinaryOverview);
+          return;
+        }
+        context ??= await refreshContext();
+        const remainingMS = remainingAt(status.deadline, status.serverNow, startedAt);
+        if (context.canSave && context.deadline === status.deadline && remainingMS > 0) {
+          onActive(context, remainingMS);
+        } else {
+          showRetry();
+        }
+        return;
       } else if (status.phase === 'grace') {
         heading.textContent = graceHeading;
         message.textContent = graceMessage;
@@ -132,10 +159,7 @@ export function initializeExamGraceStatus(
         unavailable();
         return;
       }
-      heading.textContent = 'Unable to check your exam';
-      message.textContent = 'The connection was interrupted. Please try again.';
-      countdownRow.hidden = true;
-      retry.hidden = false;
+      showRetry();
     }
   };
   retry.addEventListener('click', () => void refresh());

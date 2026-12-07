@@ -915,66 +915,76 @@ test('freezes an expired workspace and offers deadline files from clean tabs', a
   expect(workspaceSaveIds[1]).toBe(workspaceSaveIds[0]);
 });
 
-test('resumes an unsaved workspace editor after a proctor extends the expired exam', async ({
-  page,
-  baseURL,
-  courseInstance,
-  student,
-}, testInfo) => {
-  const exam = await setupExam(student, courseInstance.id, {
-    assessmentTid: 'exam23-printing',
-    qid: 'workspace',
-  });
-  await page.clock.install({ time: start });
-  await setDate(page, baseURL, start, 'Public');
-  await page.goto(exam.questionUrl);
-  const workspaceId = await queryScalar(
-    sql.select_workspace_id,
-    { instance_question_id: exam.instanceQuestionId },
-    IdSchema,
-  );
-  await execute(sql.mark_workspace_running, { workspace_id: workspaceId });
-  await page.route(`**/workspace/${workspaceId}/container/**`, (route) =>
-    route.fulfill({
-      contentType: 'text/html',
-      body: '<textarea aria-label="Workspace editor"></textarea>',
-    }),
-  );
-  await page.goto(`/pl/workspace/${workspaceId}`);
-  const workspaceFrame = page.getByTitle('Workspace', { exact: true });
-  const editor = page
-    .frameLocator('iframe[title="Workspace"]')
-    .getByRole('textbox', { name: 'Workspace editor' });
-  await editor.fill('Unsaved workspace draft');
-  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
-  const initialStatus = page.waitForResponse('**/trpc/examGrace.status?*');
-  await page.clock.fastForward(61_000);
-  const modal = page.getByRole('dialog');
-  await expect(modal).toBeVisible();
-  expect((await initialStatus).ok()).toBe(true);
-  await expect(workspaceFrame).toBeHidden();
-  await expect(workspaceFrame).toHaveJSProperty('inert', true);
+for (const hasGradedFiles of [true, false]) {
+  test(`resumes an unsaved workspace editor after a proctor extends the expired exam (${hasGradedFiles ? 'with' : 'without'} graded files)`, async ({
+    page,
+    baseURL,
+    courseInstance,
+    student,
+  }, testInfo) => {
+    const exam = await setupExam(student, courseInstance.id, {
+      assessmentTid: 'exam23-printing',
+      qid: hasGradedFiles ? 'workspace' : 'variantAccess',
+    });
+    await page.clock.install({ time: start });
+    await setDate(page, baseURL, start, 'Public');
+    await page.goto(exam.questionUrl);
+    const workspaceId = await queryScalar(
+      sql.select_workspace_id,
+      { instance_question_id: exam.instanceQuestionId },
+      IdSchema,
+    );
+    await execute(sql.mark_workspace_running, { workspace_id: workspaceId });
+    await page.route(`**/workspace/${workspaceId}/container/**`, (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: '<textarea aria-label="Workspace editor"></textarea>',
+      }),
+    );
+    await page.goto(`/pl/workspace/${workspaceId}`);
+    const workspaceFrame = page.getByTitle('Workspace', { exact: true });
+    const editor = page
+      .frameLocator('iframe[title="Workspace"]')
+      .getByRole('textbox', { name: 'Workspace editor' });
+    await editor.fill('Unsaved workspace draft');
+    await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+    const initialStatus = page.waitForResponse('**/trpc/examGrace.status?*');
+    await page.clock.fastForward(61_000);
+    const modal = page.getByRole('dialog');
+    await expect(modal).toBeVisible();
+    expect((await initialStatus).ok()).toBe(true);
+    await expect(workspaceFrame).toBeHidden();
+    await expect(workspaceFrame).toHaveJSProperty('inert', true);
 
-  await extendExam(exam.assessmentInstanceId, student, afterDeadline(60_000));
-  const rejectedSave = page.waitForResponse('**/trpc/examGrace.beginSave');
-  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  expect((await rejectedSave).status()).toBe(403);
-  await expect(modal).not.toBeVisible();
-  await expect(page).toHaveURL(`/pl/workspace/${workspaceId}`);
-  await expect(workspaceFrame).toBeVisible();
-  await expect(workspaceFrame).toHaveJSProperty('inert', false);
-  await expect(editor).toHaveValue('Unsaved workspace draft');
-  await editor.fill('Continued workspace draft');
-  await expect(editor).toHaveValue('Continued workspace draft');
-  await expect(page.locator('#countdownDisplay')).toHaveText(/^[1-9]\d* sec$/);
-  await page.screenshot({
-    path: testInfo.outputPath('workspace-resumed-after-extension.png'),
-    animations: 'disabled',
-  });
+    await extendExam(exam.assessmentInstanceId, student, afterDeadline(60_000));
+    if (hasGradedFiles) {
+      const rejectedSave = page.waitForResponse('**/trpc/examGrace.beginSave');
+      await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+      expect((await rejectedSave).status()).toBe(403);
+    } else {
+      await expect(
+        modal.getByText('This workspace has no files configured for grading.'),
+      ).toBeVisible();
+      await setDate(page, baseURL, afterDeadline(31_000), 'Public');
+      await page.clock.fastForward(30_000);
+    }
+    await expect(modal).not.toBeVisible();
+    await expect(page).toHaveURL(`/pl/workspace/${workspaceId}`);
+    await expect(workspaceFrame).toBeVisible();
+    await expect(workspaceFrame).toHaveJSProperty('inert', false);
+    await expect(editor).toHaveValue('Unsaved workspace draft');
+    await editor.fill('Continued workspace draft');
+    await expect(editor).toHaveValue('Continued workspace draft');
+    await expect(page.locator('#countdownDisplay')).toHaveText(/^[1-9]\d* sec$/);
+    await page.screenshot({
+      path: testInfo.outputPath('workspace-resumed-after-extension.png'),
+      animations: 'disabled',
+    });
 
-  await setDate(page, baseURL, afterDeadline(61_000), 'Public');
-  await page.clock.fastForward(60_000);
-  await expect(modal).toBeVisible();
-  await expect(workspaceFrame).toBeHidden();
-  await expect(workspaceFrame).toHaveJSProperty('inert', true);
-});
+    await setDate(page, baseURL, afterDeadline(61_000), 'Public');
+    await page.clock.fastForward(hasGradedFiles ? 60_000 : 30_000);
+    await expect(modal).toBeVisible();
+    await expect(workspaceFrame).toBeHidden();
+    await expect(workspaceFrame).toHaveJSProperty('inert', true);
+  });
+}

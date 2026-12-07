@@ -168,7 +168,28 @@ export function initializeExamGrace(
       saveButton.disabled = saving || captureFailed || !variantId || !canSave;
       return canSave;
     };
+    const resume = (remainingMS: number) => {
+      settled = true;
+      expired = false;
+      window.clearTimeout(timer);
+      tabs.setPendingQuestion(null);
+      updateOtherTabs = () => {};
+      if (question) question.inert = false;
+      modalElement.addEventListener(
+        'hidden.bs.modal',
+        () => {
+          modal.dispose();
+          modalElement.remove();
+        },
+        { once: true },
+      );
+      // Recovery can finish while the modal's opening transition is still running.
+      modalElement.addEventListener('shown.bs.modal', () => modal.hide(), { once: true });
+      modal.hide();
+      onResume(remainingMS);
+    };
     const showStatus = (outcome: 'saved' | 'discarded' | 'clean' | 'expired') => {
+      const ungradedWorkspace = outcome === 'clean' && options.variantId !== undefined;
       settled = true;
       window.clearTimeout(timer);
       tabs.setPendingQuestion(null);
@@ -182,6 +203,12 @@ export function initializeExamGrace(
           container: content,
           heading: modalElement.querySelector<HTMLElement>('.modal-title')!,
           tabs,
+          onActive: ungradedWorkspace
+            ? (context, remainingMS) => {
+                Object.assign(config.context, context);
+                resume(remainingMS);
+              }
+            : undefined,
           graceHeading:
             outcome === 'saved'
               ? 'Answers saved'
@@ -195,9 +222,11 @@ export function initializeExamGrace(
                 : `Your answers for ${questionLabel} were saved.`
               : outcome === 'discarded'
                 ? `Unsaved work for ${questionLabel} was discarded.`
-                : outcome === 'clean'
-                  ? 'There are no unsaved answers on this tab.'
-                  : 'The saving period has ended. Unsaved work on this tab was not submitted.',
+                : ungradedWorkspace
+                  ? 'This workspace has no files configured for grading.'
+                  : outcome === 'clean'
+                    ? 'There are no unsaved answers on this tab.'
+                    : 'The saving period has ended. Unsaved work on this tab was not submitted.',
         },
       );
       updateOtherTabs = status.updatePendingQuestions;
@@ -214,34 +243,16 @@ export function initializeExamGrace(
             { token: current?.token ?? config.context.token },
             { signal },
           );
-          if (!settled && status.phase === 'grace' && updateSavingTime(status))
+          if (!settled && status.phase === 'grace' && updateSavingTime(status)) {
             return 'grace' as const;
+          }
           if (status.phase !== 'active') return 'ended' as const;
           const remainingMS =
             Date.parse(status.deadline) -
             Date.parse(status.serverNow) -
             (performance.now() - requestedAt);
           if (!current?.canSave || remainingMS <= 0) return 'unknown' as const;
-          if (!settled) {
-            settled = true;
-            expired = false;
-            window.clearTimeout(timer);
-            tabs.setPendingQuestion(null);
-            updateOtherTabs = () => {};
-            if (question) question.inert = false;
-            modalElement.addEventListener(
-              'hidden.bs.modal',
-              () => {
-                modal.dispose();
-                modalElement.remove();
-              },
-              { once: true },
-            );
-            // Recovery can finish while the modal's opening transition is still running.
-            modalElement.addEventListener('shown.bs.modal', () => modal.hide(), { once: true });
-            modal.hide();
-            onResume(remainingMS);
-          }
+          if (!settled) resume(remainingMS);
           return 'active' as const;
         } catch {
           return 'unknown' as const;
