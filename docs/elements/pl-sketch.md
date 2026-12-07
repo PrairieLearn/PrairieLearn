@@ -63,7 +63,7 @@ A more complete example combining multiple tools, initial drawings, and several 
 | `width`            | integer | 800      | Maximum display width of the canvas in pixels. Graphs shrink to fit their container if necessary.                                                                                                         |
 | `height`           | integer | 450      | Display height of the canvas in pixels at its configured width. Graphs shrink to fit their container if necessary, preserving the original aspect ratio.                                                  |
 | `read-only`        | boolean | false    | If set to `true`, the graph is not editable and the top toolbar is removed. This setting can be used in combination with `pl-sketch-initial` (see below) to render drawings as static question materials. |
-| `overlay-solution` | boolean | true     | If set to `true`, the sample solution (defined via `pl-sketch-solution` tags) is overlaid with student submissions once the question's answer is revealed to allow an easier comparison.                  |
+| `overlay-solution` | boolean | true     | If set to `true`, the sample solution (defined via `pl-sketch-solution` elements) is overlaid with student submissions once the question's answer is revealed to allow an easier comparison.              |
 | `enforce-bounds`   | boolean | false    | If set to `true`, objects cannot be dragged past the edges of the canvas.                                                                                                                                 |
 | `allow-blank`      | boolean | false    | Allows the graph to be graded even if it is empty. If the initial canvas is not empty and is submitted without changes, it is not considered blank and always treated as a valid submission.              |
 
@@ -84,25 +84,25 @@ Tools are rendered in order of definition. This means that, for example, points 
 
 _Note that all attributes other than `type` and `id` are optional, but default values (other than `read-only` and `helper`, which are `false` by default) depend on the tool type. Each tool type's default settings are listed separately below._
 
-| Parameter              | Type                                                                         | Available for tool types                                | Description                                                                                                                                                                                                |
-| ---------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `type`                 | string                                                                       | -                                                       | Type of the tool (see below)                                                                                                                                                                               |
-| `id`                   | string                                                                       | All                                                     | Unique name of the tool that is referenced in `pl-sketch-grade` and `pl-sketch-initial` elements.                                                                                                          |
-| `label`                | string                                                                       | All                                                     | Label for the tool in the toolbar.                                                                                                                                                                         |
-| `read-only`            | boolean                                                                      | All                                                     | If set to `true`, students cannot use this tool and it does not appear in the toolbar. It is only available when the initial state of the canvas is defined.                                               |
-| `limit`                | integer                                                                      | All                                                     | The maximum number of drawings that can be created with this tool. Note that the limit does not affect the number of possible segments for splines or polylines.                                           |
-| `helper`               | boolean                                                                      | All                                                     | If set to `true`, the tool is displayed in a separate dropdown list of "helper" tools that are only meant to support students in the drawing process.                                                      |
-| `group`                | string                                                                       | All                                                     | Label of a group that the tool belongs to. All tools assigned to the same group label will appear in the same dropdown in the toolbar.                                                                     |
-| `color`                | string                                                                       | All                                                     | Drawing color for the tool.                                                                                                                                                                                |
-| `tag-offset`           | string                                                                       | All                                                     | Shared horizontal and vertical offsets for this tool's drawing tags, as two comma-separated finite numbers in canvas pixels. Defaults to `"5,-5"`. Positive values move tags right and down, respectively. |
-| `dash-style`           | string: `"solid"`, `"dashed"`, `"longdashed"`, `"dotted"`, or `"dashdotted"` | line, horizontal-line, vertical-line, polyline, polygon | Dash style of the drawn lines.                                                                                                                                                                             |
-| `direction-constraint` | string: `"none"`, `"horizontal"` or `"vertical"`                             | line                                                    | Constraint of the direction in which lines can be drawn.                                                                                                                                                   |
-| `length-constraint`    | float                                                                        | line                                                    | If not `0`, the maximum length of drawn lines (in the internal coordinate system of the canvas.)                                                                                                           |
-| `arrowhead`            | integer                                                                      | line                                                    | If not `0`, the size (in pixels) of an arrowhead that is automatically inserted on the terminal end of the line.                                                                                           |
-| `size`                 | integer                                                                      | point                                                   | Diameter of drawn points (in pixels).                                                                                                                                                                      |
-| `hollow`               | boolean                                                                      | point                                                   | Whether points are drawn hollow (`true`) or filled (`false`).                                                                                                                                              |
-| `fill-color`           | string                                                                       | polygon                                                 | Fill color for drawn polygons.                                                                                                                                                                             |
-| `opacity`              | float                                                                        | polygon                                                 | Fill opacity (between 0 to 1) of drawn polygons.                                                                                                                                                           |
+| Parameter              | Type                                                                         | Available for tool types                                | Description                                                                                                                                                                                                    |
+| ---------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`                 | string                                                                       | -                                                       | Type of the tool (see below)                                                                                                                                                                                   |
+| `id`                   | string                                                                       | All                                                     | Unique name of the tool that is referenced in `pl-sketch-grade` and `pl-sketch-initial` elements.                                                                                                              |
+| `label`                | string                                                                       | All                                                     | Label for the tool in the toolbar.                                                                                                                                                                             |
+| `read-only`            | boolean                                                                      | All                                                     | If set to `true`, students cannot use this tool and it does not appear in the toolbar. It is only available when the initial state of the canvas is defined.                                                   |
+| `limit`                | integer                                                                      | All                                                     | The maximum number of drawings that can be created with this tool. Note that the limit does not affect the number of possible segments for splines or polylines.                                               |
+| `helper`               | boolean                                                                      | All                                                     | If set to `true`, the tool is displayed in a separate dropdown list of "helper" tools that are only meant to support students in the drawing process.                                                          |
+| `group`                | string                                                                       | All                                                     | Label of a group that the tool belongs to. All tools assigned to the same group label will appear in the same dropdown in the toolbar.                                                                         |
+| `color`                | string                                                                       | All                                                     | Drawing color for the tool.                                                                                                                                                                                    |
+| `label-offset`         | string                                                                       | All                                                     | Shared horizontal and vertical offsets for this tool's drawing labels, as two comma-separated finite numbers in canvas pixels. Defaults to `"5,-5"`. Positive values move labels right and down, respectively. |
+| `dash-style`           | string: `"solid"`, `"dashed"`, `"longdashed"`, `"dotted"`, or `"dashdotted"` | line, horizontal-line, vertical-line, polyline, polygon | Dash style of the drawn lines.                                                                                                                                                                                 |
+| `direction-constraint` | string: `"none"`, `"horizontal"` or `"vertical"`                             | line                                                    | Constraint of the direction in which lines can be drawn.                                                                                                                                                       |
+| `length-constraint`    | float                                                                        | line                                                    | If not `0`, the maximum length of drawn lines (in the internal coordinate system of the canvas.)                                                                                                               |
+| `arrowhead`            | integer                                                                      | line                                                    | If not `0`, the size (in pixels) of an arrowhead that is automatically inserted on the terminal end of the line.                                                                                               |
+| `size`                 | integer                                                                      | point                                                   | Diameter of drawn points (in pixels).                                                                                                                                                                          |
+| `hollow`               | boolean                                                                      | point                                                   | Whether points are drawn hollow (`true`) or filled (`false`).                                                                                                                                                  |
+| `fill-color`           | string                                                                       | polygon                                                 | Fill color for drawn polygons.                                                                                                                                                                                 |
+| `opacity`              | float                                                                        | polygon                                                 | Fill opacity (between 0 to 1) of drawn polygons.                                                                                                                                                               |
 
 The element supports the following tool types with the default settings listed below:
 
@@ -200,9 +200,9 @@ The following attributes apply to both initial and solution drawings:
 | `coordinates` | string | -       | Comma-separated list of coordinates (e.g., `-4.5`, `(1,2)`, or `(1,2),(3,4)`) to be used for the drawing. See below for details.                                                                                                                                      |
 | `function`    | string | -       | Symbolic function definition (see below) to be used to draw a `spline` or `free-draw` object. Only one of `coordinates` and `function` can be used.                                                                                                                   |
 | `x-range`     | string | `","`   | Interval for which the function definition should be plotted as a comma-separated pair of numbers, e.g. `"-3,1.5"`. Only applicable if `function` is used. Start and/or end of the range can be blank (e.g., `"-3,"` or `",-3"`) to extend to the edge of the canvas. |
-| `tag`         | string | `""`    | Annotation on this drawing. Tagged initial drawings require a read-only tool or canvas; solution drawings are read-only.                                                                                                                                              |
+| `label`       | string | `""`    | Label on this drawing. Labeled initial drawings require a read-only tool or canvas; solution drawings are read-only.                                                                                                                                                  |
 
-Note that the expected number and interpretation of coordinates depends on the type of tool that is referenced. The `vertical-line` and `horizontal-line` tools only require a single coordinate (`x` or `y`). The `point` tool expects a comma-separated coordinate pair `(x,y)`, while `line` needs 2 pairs (`(x1,y1),(x2,y2)`), and complex line tools or `polygon` need 2 or more coordinate pairs that represent the points connected by the line. Multiple tags can reference the same tool to create independent drawings (e.g., multiple points or disconnected lines).
+Note that the expected number and interpretation of coordinates depends on the type of tool that is referenced. The `vertical-line` and `horizontal-line` tools only require a single coordinate (`x` or `y`). The `point` tool expects a comma-separated coordinate pair `(x,y)`, while `line` needs 2 pairs (`(x1,y1),(x2,y2)`), and complex line tools or `polygon` need 2 or more coordinate pairs that represent the points connected by the line. Multiple elements can reference the same tool to create independent drawings (e.g., multiple points or disconnected lines).
 
 ### Rendering symbolic functions with `pl-sketch-initial` and `pl-sketch-solution`
 
@@ -223,31 +223,29 @@ should be defined as:
 
 to avoid the left and right hand side of the vertical asymptote being connected.
 
-### Fixed instructor tags
+### Fixed instructor labels
 
-Use `tag` on `pl-sketch-initial` or `pl-sketch-solution` to label a drawing with text or MathJax, such as `tag="Reference \(f(x)\)"`. Tagged initial drawings require a read-only tool or canvas; solution drawings are always read-only. Set `tag-offset="x,y"` on `pl-sketch-tool` to adjust the position of all tags on that tool in canvas pixels.
+Use `label` on `pl-sketch-initial` or `pl-sketch-solution` to label a drawing with text or MathJax, such as `label="Reference \(f(x)\)"`. Labeled initial drawings require a read-only tool or canvas; solution drawings are always read-only. Set `label-offset="x,y"` on `pl-sketch-tool` to adjust the position of all labels on that tool in canvas pixels.
 
 ```html
 <pl-sketch answers-name="graph" x-range="-2,2" y-range="-2,2">
-  <pl-sketch-tool id="given" type="spline" read-only="true" tag-offset="10,0"></pl-sketch-tool>
+  <pl-sketch-tool id="given" type="spline" read-only="true" label-offset="10,0"></pl-sketch-tool>
   <pl-sketch-tool id="response" type="point" color="red"></pl-sketch-tool>
   <pl-sketch-initial
     tool-id="given"
     function="x"
     x-range="-1,1"
-    tag="Reference \(f(x)\)"
+    label="Reference \(f(x)\)"
   ></pl-sketch-initial>
   <pl-sketch-grade type="match" tool-id="response" x="0" y="0"></pl-sketch-grade>
   <pl-sketch-grade type="count" tool-id="response" count="1"></pl-sketch-grade>
   <pl-sketch-solution
     tool-id="response"
     coordinates="(0,0)"
-    tag="Origin \(O\)"
+    label="Origin \(O\)"
   ></pl-sketch-solution>
 </pl-sketch>
 ```
-
-For a runnable example combining all eight drawing types and a graded response, see the [`element/sketchTags`](https://github.com/PrairieLearn/PrairieLearn/tree/master/exampleCourse/questions/element/sketchTags) example-course question.
 
 ## Defining grading criteria with `pl-sketch-grade`
 
@@ -405,7 +403,7 @@ Some grading checks above allow symbolic function definitions to be used as refe
 
 If the `xy-flip` attribute is set to `true` for a grading criterion, the provided function `function` is treated as a curve `x = f(y)`. This special purpose flag can be useful for grading vertically defined curves, such as `x = y**2`, but should be used with caution as it also changes the semantics of the grading check it is set for. Most importantly, if `xy-flip` is `true`, `less-than` and `greater-than` should be interpreted as "left of" and "right of" respectively, and refer to x-coordinates rather than y-coordinates. The attribute `y-range` should be used instead of `x-range`, and the attribute `y` of the `less-than` and `greater-than` criteria is not supported. The `function` attribute should also be defined with respect to `y` as the input variable.
 
-For example, a tag with attributes `xy-flip="true" type="less-than" function="y**2"` can be used test if the student's submitted drawing is left of the curve `x = y**2`. See the example course for more examples.
+For example, a grading criterion with attributes `xy-flip="true" type="less-than" function="y**2"` can be used test if the student's submitted drawing is left of the curve `x = y**2`. See the example course for more examples.
 
 ### Optional grading stages
 
@@ -413,7 +411,7 @@ By default, all grading criteria are treated as entirely independent. However, i
 
 If any grading criterion with a lower stage number than another criterion fails, the one with the higher stage number automatically fails as well. Any remaining criteria without an assigned stage are always checked and do not need to pass for any staged checks.
 
-Note that all criteria are still considered when determining achievable points, unless they are defined with `weight="0"`. For the previous example, the `defined-in` tag could be assigned `stage="1"` and `undefined-in` tag could be assigned `stage="2"`, so that students do not receive any points unless they define the function in the correct range.
+Note that all criteria are still considered when determining achievable points, unless they are defined with `weight="0"`. For the previous example, the `defined-in` criterion could be assigned `stage="1"` and `undefined-in` criterion could be assigned `stage="2"`, so that students do not receive any points unless they define the function in the correct range.
 
 ## Accessibility
 
