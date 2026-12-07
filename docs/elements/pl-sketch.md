@@ -255,7 +255,7 @@ Set `tag-offset="x,y"` on `pl-sketch-tool` to adjust tag placement. Both values 
 
 Fixed references persist in question and submission panels. When a solution is defined, the answer panel displays it alongside the fixed references; an explicit solution for the same tool replaces that tool's reference state. Without a solution, the answer panel shows "No answer to display." Solution overlays toggle annotations together with their geometry.
 
-Tags sit 5 pixels right and 5 pixels above the existing tool anchor: the first point for curves, polygons, points, and line segments, and the canvas midpoint along horizontal/vertical lines. A function split at discontinuities receives only one tag. Use separate tool IDs for overlapping functions to preserve the existing function-per-tool validation rules.
+Tags sit 5 pixels right and 5 pixels above the existing tool anchor: the first point for curves, polygons, points, and line segments, and the canvas midpoint along horizontal/vertical lines. A function split at discontinuities receives only one tag. Read-only reference curves may overlap on the same tool. Use separate tool IDs for overlapping editable functions to preserve the existing function-per-tool validation rules.
 
 For a runnable example combining all eight drawing types and a graded response, see the `sketchTags` example-course question.
 

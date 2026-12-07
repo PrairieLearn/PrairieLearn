@@ -1182,7 +1182,7 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
             return
 
     # validate that polygons have <= 30 vertices
-    # validate that spline-type objects with the same toolid don't overlap each other more than 15 px
+    # validate that editable spline-type objects with the same toolid don't overlap each other more than 5 px
     # TODO: Consider moving the second check into the grader since it might be useful to make it configurable for
     # each grading criterion. Arguably, drawing a non-function when a function is requested is an incorrect answer
     # and does not need to be flagged as invalid.
@@ -1211,6 +1211,7 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
                     break
         elif (
             tool_data[toolid]["name"] in spline_based_tool_names
+            and not tool_data[toolid]["readonly"]
             and tool_data[toolid]["id"] not in no_overlap_check
         ):
             if len(gradeable[toolid]) == 1:
