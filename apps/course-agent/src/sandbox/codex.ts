@@ -97,6 +97,17 @@ const CourseDataArguments = CourseDataQuerySchema.extend({
   dataset: z.string().describe('Dataset to download, from list_course_datasets.'),
 });
 export type CourseDataRequest = z.infer<typeof CourseDataArguments>;
+const AllowAccessMigrationArguments = z.strictObject({
+  allowAccess: z
+    .array(z.record(z.string(), z.unknown()))
+    .describe("The assessment's allowAccess rules, as in its infoAssessment.json."),
+  fallbackReleaseDate: z
+    .string()
+    .describe(
+      'Release date for rules with no start date, as YYYY-MM-DDTHH:MM:SS in the course timezone: the start of the term the rules were written for.',
+    ),
+});
+export type AllowAccessMigrationRequest = z.infer<typeof AllowAccessMigrationArguments>;
 
 /**
  * Filler that agents send instead of a real report, from Sentry's `submit_feedback_to_sentry_team`
@@ -152,9 +163,10 @@ const ReportFeedbackArguments = z.strictObject({
 export type AgentFeedback = z.infer<typeof ReportFeedbackArguments>;
 
 /** Serves the course data tools; replies go to the model. */
-export interface CourseDataTools {
+export interface CourseTools {
   listCourseDatasets(): Promise<ToolReply>;
   getCourseData(request: CourseDataRequest): Promise<ToolReply>;
+  migrateAssessmentAllowAccess(request: AllowAccessMigrationRequest): Promise<ToolReply>;
 }
 /**
  * `request_user_input_async` completes an agent message whose text Codex never streams, so its
@@ -231,7 +243,7 @@ export class CodexAppServerClient {
 
   constructor(
     private sandbox: DurableObjectStub<CourseSandbox>,
-    private courseData: CourseDataTools,
+    private courseTools: CourseTools,
     /** Resolves a navigation target to the part the chat shows, failing with a message for the agent. */
     private resolveNavigation: (target: NavigationTarget) => Promise<NavigationPart>,
     /** Sends the agent's feedback to the PrairieLearn developers, returning its ID, or null if capped. */
@@ -388,12 +400,19 @@ export class CodexAppServerClient {
       case listCourseDatasetsTool.name: {
         const request = ListCourseDatasetsArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
-        return await replyWithError(() => this.courseData.listCourseDatasets());
+        return await replyWithError(() => this.courseTools.listCourseDatasets());
       }
       case courseDataTool.name: {
         const request = CourseDataArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
-        return await replyWithError(() => this.courseData.getCourseData(request.data));
+        return await replyWithError(() => this.courseTools.getCourseData(request.data));
+      }
+      case migrateAssessmentAllowAccessTool.name: {
+        const request = AllowAccessMigrationArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() =>
+          this.courseTools.migrateAssessmentAllowAccess(request.data),
+        );
       }
       case requestChangesTool.name: {
         // The tool is offered only when reviews are handled, so this call is a protocol error.
@@ -512,6 +531,7 @@ export class CodexAppServerClient {
               ...(this.onReview ? [requestChangesTool] : []),
               listCourseDatasetsTool,
               courseDataTool,
+              migrateAssessmentAllowAccessTool,
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
               reportFeedbackTool,
@@ -775,6 +795,14 @@ const courseDataTool = {
   description:
     "Download the selected columns of one dataset of this course's PrairieLearn data as a JSONL file in the sandbox, optionally filtered, sorted, and limited. To narrow results to a course instance, assessment, or question, filter by course_instance_short_name, assessment_tid, or qid, the directory names in the course files; there is no need to look up IDs first. The reply gives the file's path and row count, and says if the file does not hold every matching row.",
   inputSchema: toolInputSchema(CourseDataArguments),
+} satisfies DynamicToolSpec;
+
+const migrateAssessmentAllowAccessTool = {
+  type: 'function',
+  name: 'migrate_assessment_allow_access',
+  description:
+    "Convert an assessment's legacy allowAccess rules to accessControl with PrairieLearn's converter, as its \"Migrate to modern format\" button does, rather than by hand. Returns the accessControl list to put in place of allowAccess, with the converter's notes, or the reasons it can't convert. To move an assessment to another term, convert first, then move all of its dates.",
+  inputSchema: toolInputSchema(AllowAccessMigrationArguments),
 } satisfies DynamicToolSpec;
 
 const requestChangesTool = {

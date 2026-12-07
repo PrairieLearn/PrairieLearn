@@ -2,11 +2,21 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import { type ErrorRequestHandler, Router } from 'express';
+import { z } from 'zod';
 
+import type { AllowAccessMigrationResult } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
+import { DatetimeLocalStringSchema } from '@prairielearn/zod';
 
+import { migrateAllowAccessList } from '../../../lib/assessment-access-control/migration.js';
 import { CoursePageAuthzDataSchema } from '../../../lib/authz-data-lib.js';
 import { typedAsyncHandler } from '../../../lib/res-locals.js';
+import { parseLocalDateTime } from '../../../lib/timezones.js';
+import {
+  type AssessmentAccessRuleJson,
+  AssessmentAccessRuleJsonSchema,
+} from '../../../schemas/infoAssessment.js';
+import { parseJsonDate } from '../../../sync/course-db.js';
 import { courseAgentEnabled } from '../../lib/course-agent/access.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
 import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js';
@@ -14,6 +24,39 @@ import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js
 const router = Router({ mergeParams: true });
 
 const SCHEMA = courseDataSchema();
+
+/** Whether sync accepts an `allowAccess` rule date. The converter throws on some it rejects. */
+function isValidRuleDate(date: string) {
+  if (!parseJsonDate(date)) return false;
+  try {
+    // Sync parses in the course timezone; any zone rejects the same strings, such as hour 24.
+    parseLocalDateTime(date, 'UTC');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const MigrationPostBodySchema = z.strictObject({
+  allowAccess: z.array(
+    AssessmentAccessRuleJsonSchema.superRefine((rule, ctx) => {
+      for (const key of ['startDate', 'endDate'] as const) {
+        const date = rule[key];
+        if (date && !isValidRuleDate(date)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'must be a valid YYYY-MM-DDTHH:MM:SS date',
+          });
+        }
+      }
+    }),
+  ),
+  fallbackReleaseDate: DatetimeLocalStringSchema.refine(
+    isValidRuleDate,
+    'must be a valid YYYY-MM-DDTHH:MM:SS date',
+  ),
+});
 
 router.use(
   typedAsyncHandler<'course'>(async (req, res, next) => {
@@ -24,13 +67,33 @@ router.use(
   }),
 );
 
-router.get('/', (req, res) => {
-  res.send(SCHEMA);
+router.get('/list_course_datasets', (req, res) => {
+  res.json(SCHEMA);
 });
+
+// Converts the rules in the request; course files are unchanged.
+router.post(
+  '/migrate_assessment_allow_access',
+  typedAsyncHandler<'course'>(async (req, res) => {
+    // Unlike parseRequestBody's generic message, Zod's says which rule or field is wrong, so the
+    // agent can correct its request.
+    const body = MigrationPostBodySchema.safeParse(req.body);
+    if (!body.success) throw new HttpStatusError(400, z.prettifyError(body.error));
+    // The converter gets the rules as sent, as the access page's migrate button does: the
+    // schema's defaults would change how some rules convert.
+    const allowAccess: AssessmentAccessRuleJson[] = req.body.allowAccess;
+    res.json(
+      migrateAllowAccessList(
+        allowAccess,
+        body.data.fallbackReleaseDate,
+      ) satisfies AllowAccessMigrationResult,
+    );
+  }),
+);
 
 // A POST because the request is a JSON document; it only reads data.
 router.post(
-  '/:dataset',
+  '/get_course_data/:dataset',
   typedAsyncHandler<'course'>(async (req, res) => {
     const { notes, rows, timeout, close } = await openCourseDatasetRows({
       course: res.locals.course,
@@ -73,7 +136,7 @@ router.use(((err, req, res, next) => {
     return;
   }
   if (err instanceof HttpStatusError && err.status < 500) {
-    res.status(err.status).send({ message: err.message });
+    res.status(err.status).json({ message: err.message });
     return;
   }
   next(err);

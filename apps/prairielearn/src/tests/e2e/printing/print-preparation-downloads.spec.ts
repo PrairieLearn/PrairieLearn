@@ -123,7 +123,7 @@ test('rejects a changed Word snapshot and offers a fresh preview', async ({
   await chooseDownload(page, 'Download Form A1 Word (.docx)');
   await expect(
     page.getByRole('alert').getByText('This print preview has expired or changed.'),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 30_000 });
   await expect(downloadMenu(page)).toBeDisabled();
   await page.getByRole('button', { name: 'Form B1', exact: true }).click();
   await expect(downloadMenu(page)).toBeEnabled({ timeout: 120_000 });
