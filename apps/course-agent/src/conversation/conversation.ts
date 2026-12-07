@@ -33,8 +33,8 @@ import {
   steerTag,
 } from '@prairielearn/course-agent-types';
 
-import { logEvent, reportError } from '../monitoring.js';
-import { CodexAppServerClient, type TurnInput } from '../sandbox/codex.js';
+import { feedbackReporter, logEvent, reportError } from '../monitoring.js';
+import { type AgentFeedback, CodexAppServerClient, type TurnInput } from '../sandbox/codex.js';
 import type { CourseSource } from '../sandbox/sandbox.js';
 import { SandboxTurn } from '../sandbox/turn.js';
 
@@ -272,7 +272,11 @@ interface ActiveTurn {
   deliveringReviewId: string | null;
   /** Set once the turn's provider requests are aborted, so no new one starts. */
   finishing: boolean;
+  feedbackSent: number;
 }
+
+const FEEDBACK_PER_TURN = 3;
+const FEEDBACK_PER_CONVERSATION = 10;
 
 const reviewFileKey = (reviewId: string, index: number) => `review-file:${reviewId}:${index}`;
 
@@ -315,6 +319,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   // Process connections and completion promises exist only in this DO instance.
   private active: ActiveTurn | null = null;
   private native: CodexAppServerClient | null = null;
+  /** Keeps the Sentry client that was in scope when the first turn started. */
+  private feedback: ReturnType<typeof feedbackReporter> | null = null;
   private recovering = false;
   /** Shared by every shutdown caller; delivery waits for it to finish. */
   private sandboxShutdown: Promise<void> | null = null;
@@ -390,6 +396,21 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * Save a complete private record before publishing its public projection. Saving a record that
    * is idle with a result to deliver schedules the delivery, so no release point has to.
    */
+  /**
+   * Caps what a looping or prompt-injected agent can send. The conversation's count is stored, so
+   * it survives the DO being evicted.
+   */
+  private reportFeedback(reporter: ReturnType<typeof feedbackReporter>, feedback: AgentFeedback) {
+    const sent = this.ctx.storage.kv.get<number>('feedback-sent') ?? 0;
+    const active = this.active;
+    if (!active || active.feedbackSent >= FEEDBACK_PER_TURN || sent >= FEEDBACK_PER_CONVERSATION) {
+      return null;
+    }
+    active.feedbackSent++;
+    this.ctx.storage.kv.put('feedback-sent', sent + 1);
+    return reporter.report(feedback);
+  }
+
   private setRecord(record: ConversationRecord) {
     // A turn keeps the time it started through each of its states; the next turn gets its own.
     const working = WORKING_STATUSES.has(record.lifecycle.status);
@@ -1085,6 +1106,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       unsentMessageIds: [],
     });
     log('turn_started', { startup });
+    const feedback = (this.feedback ??= feedbackReporter(() => this.prairieLearnContext()));
     const native = (this.native ??= new CodexAppServerClient(
       this.sandbox,
       {
@@ -1093,6 +1115,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
+      (report) => this.reportFeedback(feedback, report),
     ));
     let nativeThreadId = this.record.nativeThreadId;
     const executionId = crypto.randomUUID();
@@ -1179,6 +1202,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       shutdown: false,
       deliveringReviewId: reviewResultDelivery?.review.id ?? null,
       finishing: false,
+      feedbackSent: 0,
     };
     this.active = active;
     const abort = () => {

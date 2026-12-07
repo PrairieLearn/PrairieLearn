@@ -5,6 +5,7 @@ export interface MeasuredPrintQuestion {
   label?: string;
   naturalHeight: number;
   blockSize: QuestionBlockSize;
+  breakBefore?: boolean;
 }
 
 interface PlannedPrintQuestion extends MeasuredPrintQuestion {
@@ -66,6 +67,7 @@ export function planPrintQuestionPages({
     const plannedQuestion = { ...question, reservedHeight, canSpanPages };
     if (
       currentPage == null ||
+      question.breakBefore ||
       canSpanPages ||
       currentPage.reservedHeight + reservedHeight - pageHeight > FIT_TOLERANCE_PX
     ) {
