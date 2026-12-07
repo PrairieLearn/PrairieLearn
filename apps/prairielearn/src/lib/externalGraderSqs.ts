@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
-import { PassThrough } from 'stream';
+import { PassThrough } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import fs from 'fs-extra';
@@ -51,13 +52,10 @@ export class ExternalGraderSqs implements Grader {
         const tarball = tar.create({ gzip: true, cwd: dir }, ['.']);
 
         const passthrough = new PassThrough();
-        tarball.pipe(passthrough);
-
-        await uploadStreamToS3(
-          config.externalGradingS3Bucket,
-          `${s3RootKey}/job.tar.gz`,
-          passthrough,
-        );
+        await Promise.all([
+          pipeline(tarball, passthrough),
+          uploadStreamToS3(config.externalGradingS3Bucket, `${s3RootKey}/job.tar.gz`, passthrough),
+        ]);
 
         // Store S3 info for this job
         await sqldb.execute(sql.update_s3_info, {

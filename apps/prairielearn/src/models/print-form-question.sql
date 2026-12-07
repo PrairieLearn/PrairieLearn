@@ -48,11 +48,14 @@ RETURNING
 SELECT
   to_jsonb(pfq.*) AS print_form_question,
   to_jsonb(aq.*) AS assessment_question,
-  to_jsonb(q.*) AS question
+  to_jsonb(q.*) AS question,
+  to_jsonb(z.*) AS zone
 FROM
   print_form_questions AS pfq
   JOIN assessment_questions AS aq ON aq.id = pfq.assessment_question_id
   JOIN questions AS q ON q.id = aq.question_id
+  LEFT JOIN alternative_groups AS ag ON ag.id = aq.alternative_group_id
+  LEFT JOIN zones AS z ON z.id = ag.zone_id
 WHERE
   pfq.print_form_id = $print_form_id
 ORDER BY
@@ -62,11 +65,14 @@ ORDER BY
 SELECT
   to_jsonb(pfq.*) AS print_form_question,
   to_jsonb(aq.*) AS assessment_question,
-  to_jsonb(q.*) AS question
+  to_jsonb(q.*) AS question,
+  to_jsonb(z.*) AS zone
 FROM
   print_form_questions AS pfq
   JOIN assessment_questions AS aq ON aq.id = pfq.assessment_question_id
   JOIN questions AS q ON q.id = aq.question_id
+  LEFT JOIN alternative_groups AS ag ON ag.id = aq.alternative_group_id
+  LEFT JOIN zones AS z ON z.id = ag.zone_id
 WHERE
   pfq.print_form_id = $print_form_id
   AND pfq.id = $print_form_question_id;

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import {
+  type AutoApproveResponse,
   type RequestChangesResult,
   RequestChangesResultSchema,
   type Review,
@@ -19,6 +20,7 @@ import { HttpStatusError } from '@prairielearn/error';
 import { logger } from '@prairielearn/logger';
 import * as Sentry from '@prairielearn/sentry';
 
+import { constructCourseOrInstanceContext } from '../../../lib/authz-data.js';
 import { config } from '../../../lib/config.js';
 import type {
   Course,
@@ -31,6 +33,8 @@ import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { type ServerJobExecutor, getJobSequence } from '../../../lib/server-jobs.js';
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
 import { selectCourseById } from '../../../models/course.js';
+import { selectUserById } from '../../../models/user.js';
+import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
 import {
   expireUndeliveredCourseAgentReviews,
   insertCourseAgentReview,
@@ -41,6 +45,7 @@ import {
   updateCourseAgentReviewStuckReported,
 } from '../../models/course-agent-review.js';
 
+import { courseAgentEnabled } from './access.js';
 import {
   deliverCourseAgentReviewResult,
   getCourseAgentReview,
@@ -116,6 +121,7 @@ export async function getReview(
   if (decided) {
     return {
       status: 'decided' as const,
+      autoApproved: decided.auto_approved,
       result: decided.result === null ? null : RequestChangesResultSchema.parse(decided.result),
     };
   }
@@ -186,6 +192,7 @@ export async function postReviewDecision({
   reviewId,
   decision,
   viaMessage = false,
+  autoApproved = false,
 }: {
   course: Pick<Course, 'id'>;
   conversation: CourseAgentConversation;
@@ -195,6 +202,8 @@ export async function postReviewDecision({
   decision: 'approved' | 'denied';
   /** The browser sends a chat message once this denial is recorded, which delivers it. */
   viaMessage?: boolean;
+  /** PrairieLearn is approving for the owner because the conversation auto-approves. */
+  autoApproved?: boolean;
 }) {
   const key = { course_agent_conversation_id: conversation.id, agent_review_id: reviewId };
   const existing = await selectOptionalCourseAgentReview(key);
@@ -250,6 +259,7 @@ export async function postReviewDecision({
   const row = await insertCourseAgentReview({
     ...key,
     decision,
+    auto_approved: autoApproved,
     job_sequence_id: serverJob.jobSequenceId,
     result: null,
   });
@@ -262,6 +272,60 @@ export async function postReviewDecision({
   }
   void applyChanges(editor, serverJob, course, conversation, row, review);
   return { decision };
+}
+
+/**
+ * Approves a review the agent just submitted in a conversation set to Always approve, which the
+ * agent service holds. If the owner can still use the course agent in the course, the review is
+ * approved as theirs, with the same checks and saving as when they click "Approve".
+ */
+export async function autoApproveReview(
+  agentConversationId: string,
+  reviewId: string,
+): Promise<AutoApproveResponse> {
+  const conversation = await selectOptionalCourseAgentConversationByAgentId(agentConversationId);
+  if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
+  const user = await selectUserById(conversation.user_id);
+  const { authzData, course, institution } = await constructCourseOrInstanceContext({
+    user,
+    course_id: conversation.course_id,
+    course_instance_id: null,
+    ip: null,
+    req_date: new Date(),
+    // Administrator access never applies to the course agent.
+    is_administrator: false,
+    // There is no request, so no IP address to derive exam mode from.
+    overrides: { mode: 'Public' },
+  });
+  if (
+    !authzData ||
+    !(await courseAgentEnabled({
+      course,
+      institution,
+      authn_user: user,
+      authn_is_administrator: false,
+      authz_data: {
+        has_course_permission_own: authzData.has_course_permission_own,
+        authn_has_course_permission_own: authzData.has_course_permission_own,
+        is_institution_administrator: authzData.is_institution_administrator,
+      },
+    }))
+  ) {
+    return { approved: false };
+  }
+  await postReviewDecision({
+    course,
+    conversation,
+    user,
+    authzData: {
+      has_course_permission_edit: authzData.has_course_permission_edit,
+      authn_user: user,
+    },
+    reviewId,
+    decision: 'approved',
+    autoApproved: true,
+  });
+  return { approved: true };
 }
 
 async function applyChanges(
@@ -325,7 +389,7 @@ async function deliverResult(
     await deliverCourseAgentReviewResult(
       conversation.agent_conversation_id,
       row.agent_review_id,
-      result,
+      row.auto_approved ? { ...result, autoApproved: true } : result,
     );
     await updateCourseAgentReviewDelivered(row.id);
     return true;

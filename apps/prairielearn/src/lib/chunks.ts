@@ -799,8 +799,7 @@ async function createAndUploadChunks(
         cwd: chunkDirectory,
         onWriteEntry(entry) {
           if (entry.type === 'File') {
-            assert(entry.stat);
-            sizeUncompressed += entry.stat.size;
+            sizeUncompressed += entry.size;
           }
         },
       },
