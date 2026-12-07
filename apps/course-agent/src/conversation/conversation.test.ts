@@ -347,7 +347,7 @@ it.each([
   expect((await state.request()).status).toBe(200);
   expect(reports()[1].usage).toEqual(reportedUsage);
   expect(reports()[1]).toEqual(reports()[2]);
-  expect(metering(state.saved)).toMatchObject({ pending: null, limitedUntil: null });
+  expect(metering(state.saved)).toMatchObject({ pending: null });
   await state.finish();
 });
 
@@ -461,7 +461,7 @@ it('Stop aborts the running request and charges its estimate, without output it 
   expect(reportError).not.toHaveBeenCalled();
 });
 
-it('stops at the usage limit, and Resume clears it once PrairieLearn allows it, without continuing', async () => {
+it('stops at the usage limit and allows the next message once PrairieLearn lifts it', async () => {
   freezeTime();
   const usage = vi
     .fn()
@@ -475,66 +475,36 @@ it('stops at the usage limit, and Resume clears it once PrairieLearn allows it, 
   expect((await state.request()).status).toBe(429);
   expect(vi.mocked(SandboxTurn).mock.results.at(-1)!.value.stop).toHaveBeenCalledOnce();
   await state.finish();
-  const restored = fixture(state.saved).conversation;
-  await restored.onStart();
-  expect(restored.state).toMatchObject({
-    status: 'blocked',
-    reason: 'usage_limit',
-    retryAt: expiresAt,
+  expect(state.conversation.state).toMatchObject({
+    status: 'waiting_for_user',
+    usageLimitedUntil: expiresAt,
   });
-  expect(await restored.resume()).toBe(true);
-  expect(restored.state).toMatchObject({ status: 'blocked', reason: 'usage_limit' });
+  expect(await state.conversation.resume()).toBe(false);
+
+  // While PrairieLearn still applies the limit, a raced message is refused before starting a turn.
+  const turns = vi.mocked(SandboxTurn).mock.calls.length;
+  await state.conversation.persistMessages([
+    ...state.conversation.messages,
+    { id: 'refused', role: 'user', parts: [{ type: 'text', text: 'Too early' }] },
+  ]);
+  await expect(
+    state.conversation.onChatMessage(undefined, { requestId: 'refused' }),
+  ).rejects.toThrow('usage limit');
+  expect(vi.mocked(SandboxTurn).mock.calls).toHaveLength(turns);
+
   // PrairieLearn can lift the limit before the saved reset time, such as after a limit increase.
   usage.mockImplementation(async () => decision());
-  const turns = vi.mocked(SandboxTurn).mock.calls.length;
-  expect(await restored.resume()).toBe(true);
-  expect(vi.mocked(SandboxTurn).mock.calls).toHaveLength(turns);
-  expect(restored.state.status).toBe('waiting_for_user');
-  await restored.persistMessages([
-    ...restored.messages,
+  await state.conversation.persistMessages([
+    ...state.conversation.messages,
     { id: 'continue', role: 'user', parts: [{ type: 'text', text: 'Continue' }] },
   ]);
-  await restored.onChatMessage(undefined, { requestId: 'continue' });
+  await state.conversation.onChatMessage(undefined, { requestId: 'continue' });
   expect(vi.mocked(SandboxTurn).mock.calls).toHaveLength(turns + 1);
+  expect(state.conversation.state.usageLimitedUntil).toBeNull();
+  expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.text).toBe('Continue');
 });
 
-it('restarts the idle time on Resume, so the sandbox stays for the refused message', async () => {
-  freezeTime();
-  const gate = Promise.withResolvers<Response>();
-  const usage = vi
-    .fn()
-    .mockResolvedValueOnce(decision())
-    .mockResolvedValueOnce(decision({ status: 'limited', retryAt: expiresAt }))
-    .mockReturnValueOnce(gate.promise)
-    .mockImplementation(async () => decision());
-  stubFetch({ usage });
-  const state = await runningConversation();
-  const { conversation, sandbox, saved } = state;
-  expect((await state.request()).status).toBe(200);
-  vi.setSystemTime('2026-10-27T03:11:01Z');
-  expect((await state.request()).status).toBe(429);
-  await state.finish();
-  await conversation.persistMessages([
-    ...conversation.messages,
-    { id: 'refused', role: 'user', parts: [{ type: 'text', text: 'Use SI units' }] },
-  ]);
-  await conversation.onChatMessage(undefined, { requestId: 'refused' });
-  const turns = vi.mocked(SandboxTurn).mock.calls.length;
-
-  const { deadline } = saved.get('conversation') as {
-    deadline: Parameters<Conversation['onDeadline']>[0];
-  };
-  const resumed = conversation.resume();
-  vi.setSystemTime(Date.parse(deadline.at) + 1000);
-  await conversation.onDeadline(deadline);
-  gate.resolve(decision());
-  expect(await resumed).toBe(true);
-  expect(sandbox.checkpoint).not.toHaveBeenCalled();
-  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledTimes(turns + 1));
-  expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.text).toBe('Use SI units');
-});
-
-it('decides Resume only after reporting all unsent usage', async () => {
+it('decides a new turn only after reporting all unsent usage', async () => {
   freezeTime();
   const usage = vi
     .fn()
@@ -546,56 +516,27 @@ it('decides Resume only after reporting all unsent usage', async () => {
   saved.set('metering', {
     unreported: { ...emptyUsage(), webSearchCalls: 3 },
     pending,
-    limitedUntil: expiresAt,
   } satisfies MeteringState);
-  const { conversation } = fixture(saved);
+  const { conversation, sandbox } = fixture(saved);
   await conversation.onStart();
+  await conversation.persistMessages([
+    { id: 'first', role: 'user', parts: [{ type: 'text', text: 'Edit this question' }] },
+  ]);
   // The retried report is allowed, but the searches recorded after it reach the limit.
-  expect(await conversation.resume()).toBe(true);
+  await expect(conversation.onChatMessage(undefined, { requestId: 'first' })).rejects.toThrow(
+    'usage limit',
+  );
   expect(reports().map((report) => report.usage)).toEqual([
     reportedUsage,
     { ...emptyUsage(), webSearchCalls: 3 },
   ]);
-  expect(metering(saved).limitedUntil).toBe(expiresAt);
-  expect(conversation.state).toMatchObject({ status: 'blocked', reason: 'usage_limit' });
-});
-
-it('refuses messages while limited, and Resume after the reset sends them', async () => {
-  freezeTime();
-  const usage = vi
-    .fn()
-    .mockResolvedValueOnce(decision({ status: 'limited', retryAt: expiresAt }))
-    .mockImplementation(async () => decision());
-  stubFetch({ usage });
-  const { conversation, sandbox } = fixture();
-  await conversation.onStart();
-  for (const [id, text] of [
-    ['first', 'Edit this question'],
-    ['second', 'Use SI units'],
-  ]) {
-    await conversation.persistMessages([
-      ...conversation.messages,
-      { id, role: 'user', parts: [{ type: 'text', text }] },
-    ]);
-    await conversation.onChatMessage(undefined, { requestId: id });
-  }
   expect(SandboxTurn).not.toHaveBeenCalled();
   expect(sandbox.prepare).not.toHaveBeenCalled();
   expect(generateTitle).not.toHaveBeenCalled();
   expect(conversation.state).toMatchObject({
-    status: 'blocked',
-    reason: 'usage_limit',
-    retryAt: expiresAt,
+    status: 'offline',
+    usageLimitedUntil: expiresAt,
   });
-  vi.setSystemTime('2026-10-27T04:01:00Z');
-  expect(await conversation.resume()).toBe(true);
-  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
-  const { input } = vi.mocked(SandboxTurn).mock.calls[0][2];
-  expect(input.text).toBe('Edit this question\n\nUse SI units');
-  expect(input.catchUp).toBeUndefined();
-  expect(generateTitle).toHaveBeenCalledWith(
-    expect.objectContaining({ message: 'Edit this question' }),
-  );
 });
 
 /** Submits a review from the running turn, as the agent's `request_changes` call does. */
@@ -761,9 +702,9 @@ it('adds a message to the running turn only while the agent works', async () => 
   expect(steer).toHaveBeenCalledOnce();
 });
 
-it('saves a review result while limited and delivers it once Resume clears the limit', async () => {
+it('holds a review result while limited and delivers it with the next message once allowed', async () => {
   freezeTime();
-  const usage = vi.fn(async () => new Response(null, { status: 503 }));
+  const usage = vi.fn(async () => decision({ status: 'limited', retryAt: expiresAt }));
   stubFetch({ usage });
   const { saved } = fixture();
   saved.set('conversation', {
@@ -782,40 +723,37 @@ it('saves a review result while limited and delivers it once Resume clears the l
       waitsForResume: false,
     },
   });
-  saved.set('metering', {
-    unreported: emptyUsage(),
-    pending: null,
-    limitedUntil: expiresAt,
-  } satisfies MeteringState);
   const { conversation } = fixture(saved);
   await conversation.onStart();
   expect(conversation.recordReviewResult('review', deniedResult)).toBe(true);
-  // Delivery runs as a scheduled callback; while limited it starts no turn.
+  // While limited, delivery defers the result to the next user message rather than blocking.
   await conversation.deliverWaitingResult();
   expect(SandboxTurn).not.toHaveBeenCalled();
-  expect(conversation.state).toMatchObject({ status: 'blocked', reviewId: 'review' });
-  // Even after the saved reset time, the limit stays until PrairieLearn can answer.
-  vi.setSystemTime('2026-10-27T04:01:00Z');
-  await expect(conversation.resume()).rejects.toThrow('did not answer');
-  expect(metering(saved).limitedUntil).toBe(expiresAt);
+  expect(conversation.state).toMatchObject({
+    status: 'offline',
+    reviewId: 'review',
+    reviewWaitsForMessage: true,
+    usageLimitedUntil: expiresAt,
+  });
   usage.mockImplementation(async () => decision());
-  expect(await conversation.resume()).toBe(true);
-  expect(conversation.schedule).toHaveBeenLastCalledWith(
-    0,
-    'deliverWaitingResult',
-    undefined,
-    expect.anything(),
-  );
-  await conversation.deliverWaitingResult();
+  await conversation.persistMessages([
+    { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Try another approach' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'next' });
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
   const options = vi.mocked(SandboxTurn).mock.calls[0][2];
   expect(options.input.text).toContain('The instructor denied the submitted changes.');
-  expect(metering(saved)).toMatchObject({ pending: null, limitedUntil: null });
+  expect(options.input.text).toContain('Try another approach');
+  expect(conversation.state.usageLimitedUntil).toBeNull();
 });
 
 it('runs a review delivery that races a new limit, and stops it at its first model request', async () => {
   freezeTime();
-  stubFetch({ usage: async () => decision({ status: 'limited', retryAt: expiresAt }) });
+  const usage = vi
+    .fn()
+    .mockResolvedValueOnce(decision())
+    .mockImplementation(async () => decision({ status: 'limited', retryAt: expiresAt }));
+  stubFetch({ usage });
   const { saved } = fixture();
   saved.set('conversation', {
     ...(saved.get('conversation') as object),
@@ -833,21 +771,14 @@ it('runs a review delivery that races a new limit, and stops it at its first mod
       waitsForResume: false,
     },
   });
-  saved.set('metering', {
-    unreported: reportedUsage,
-    pending: null,
-    limitedUntil: null,
-  } satisfies MeteringState);
   const { conversation, sandbox } = fixture(saved);
   await conversation.onStart();
   expect(conversation.recordReviewResult('review', deniedResult)).toBe(true);
-  // The delivery claims the conversation, then a report comes back limited before the SDK calls
-  // back with the continuation.
+  // The delivery is allowed and claims the conversation, then the decision ages out and a new
+  // limit applies before the first model request runs.
   const callback = Promise.withResolvers<undefined>();
   sdk.continuationCallback = () => callback.promise;
   await conversation.deliverWaitingResult();
-  await conversation.flushUsage();
-  expect(metering(saved).limitedUntil).toBe(expiresAt);
   callback.resolve(undefined);
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
   const options = vi.mocked(SandboxTurn).mock.calls[0][2];
@@ -855,11 +786,15 @@ it('runs a review delivery that races a new limit, and stops it at its first mod
   options.onThread('native-thread');
   options.onReady();
   options.onAccepted('native-turn');
+  vi.setSystemTime('2026-10-27T03:11:01Z');
   const { executionId } = sandbox.authorizeModel.mock.calls.at(-1)![0];
   expect((await conversation.proxyModelRequest('{}', executionId)).status).toBe(429);
   await sdk.completeResponse('continuation');
   await vi.waitFor(() =>
-    expect(conversation.state).toMatchObject({ status: 'blocked', reason: 'usage_limit' }),
+    expect(conversation.state).toMatchObject({
+      status: 'waiting_for_user',
+      usageLimitedUntil: expiresAt,
+    }),
   );
 });
 
@@ -874,7 +809,6 @@ it('charges the estimate when final usage never arrives', async () => {
   const state = await runningConversation();
   await state.request();
   expect(metering(state.saved)).toMatchObject({
-    limitedUntil: null,
     unreported: { inputTokens: 1, outputTokens: 1 },
   });
   // A restarted object schedules the unsent usage to be reported.
@@ -948,7 +882,7 @@ it('reports usage recorded while a flush is in flight, even once that flush limi
     .fn()
     .mockResolvedValueOnce(decision())
     .mockReturnValueOnce(gate.promise)
-    .mockImplementation(async () => decision());
+    .mockImplementation(async () => decision({ status: 'limited', retryAt: expiresAt }));
   const { reports } = stubFetch({ usage });
   const state = await runningConversation();
   expect((await state.request()).status).toBe(200);
@@ -966,8 +900,8 @@ it('reports usage recorded while a flush is in flight, even once that flush limi
   expect(metering(state.saved)).toMatchObject({
     pending: null,
     unreported: emptyUsage(),
-    limitedUntil: expiresAt,
   });
+  expect(state.conversation.state.usageLimitedUntil).toBe(expiresAt);
 });
 
 it('retries the turn-end report with backoff when PrairieLearn is unreachable', async () => {
