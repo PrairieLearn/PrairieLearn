@@ -14,6 +14,7 @@ import {
   type ApplyChangesResponse,
   type RequestChangesResult,
   type ReviewSnapshot,
+  type ServiceReview,
 } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import { logger } from '@prairielearn/logger';
@@ -150,7 +151,14 @@ export async function applyReviewedChanges(
 ): Promise<ApplyChangesResponse> {
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentConversationId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
-  const review = await getCourseAgentReview(agentConversationId, reviewId);
+  let review: ServiceReview | null;
+  try {
+    review = await getCourseAgentReview(agentConversationId, reviewId, { forSave: true });
+  } catch (error) {
+    logger.error('Could not load reviewed changes to save', error);
+    Sentry.captureException(error);
+    return refused('Could not load the changes. Try again.');
+  }
   // The service marks changes approved before it asks for them to be saved.
   if (review?.kind !== 'changes' || !review.running || !review.snapshot) {
     throw new HttpStatusError(409, 'These changes are not approved.');
@@ -255,7 +263,7 @@ export async function getAppliedChanges(
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentConversationId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
   const sequence = await getOptionalJobSequence(jobSequenceId, conversation.course_id);
-  if (!sequence || sequence.jobs.length === 0) {
+  if (!sequence || sequence.authn_user_id !== conversation.user_id || sequence.jobs.length === 0) {
     throw new HttpStatusError(404, 'Save job not found.');
   }
   const { status } = sequence.jobs[0];
