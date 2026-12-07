@@ -45,7 +45,7 @@ describe('Workspace exam deadline capture', () => {
   beforeAll(helperServer.before());
   afterAll(helperServer.after);
 
-  test('captures unassigned workspaces automatically and retains each deadline archive after later edits', async () => {
+  test('captures unassigned workspaces automatically and retains each deadline archive after later edits and a reset', async () => {
     const courseInstance = await selectCourseInstanceById('1');
     const course = await selectCourseById(courseInstance.course_id);
     const user = await getConfiguredUser();
@@ -112,7 +112,6 @@ describe('Workspace exam deadline capture', () => {
             expect(
               await selectOptionalWorkspaceExamGraceSnapshot({
                 workspace_id: workspace.id,
-                workspace_version: workspace.version,
                 deadline,
               }),
             ).toMatchObject({ captured_at: expect.any(Date), capture_error: null }),
@@ -135,7 +134,6 @@ describe('Workspace exam deadline capture', () => {
         await reconcileWorkspaceExamGraceSnapshots();
         const extendedSnapshot = await selectOptionalWorkspaceExamGraceSnapshot({
           workspace_id: workspace.id,
-          workspace_version: workspace.version,
           deadline: extendedDeadline,
         });
         assert.isNotNull(extendedSnapshot);
@@ -149,7 +147,6 @@ describe('Workspace exam deadline capture', () => {
             expect(
               await selectOptionalWorkspaceExamGraceSnapshot({
                 workspace_id: workspace.id,
-                workspace_version: workspace.version,
                 deadline: extendedDeadline,
               }),
             ).toMatchObject({
@@ -161,6 +158,7 @@ describe('Workspace exam deadline capture', () => {
         );
         await sleep(Math.max(0, extendedDeadline.getTime() - Date.now() + 10));
         await writeFile(answerPath, 'Changes after the extended deadline');
+        await execute(sql.reset_workspace, { workspace_id: workspace.id });
         expect(await readCapturedAnswer(workspace.id, extendedDeadline)).toBe(
           'Changes after the original deadline',
         );

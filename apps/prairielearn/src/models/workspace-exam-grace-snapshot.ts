@@ -35,16 +35,14 @@ export async function hasWorkspaceExamGraceSource(workspace_id: string): Promise
 
 export async function selectOptionalWorkspaceExamGraceSnapshot({
   workspace_id,
-  workspace_version,
   deadline,
 }: {
   workspace_id: string;
-  workspace_version: number;
   deadline: Date;
 }) {
   return await queryOptionalRow(
     sql.select_snapshot,
-    { workspace_id, workspace_version, deadline },
+    { workspace_id, deadline },
     WorkspaceExamGraceSnapshotSchema,
   );
 }

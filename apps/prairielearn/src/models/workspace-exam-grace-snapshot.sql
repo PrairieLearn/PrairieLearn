@@ -124,8 +124,11 @@ FROM
   workspace_exam_grace_snapshots
 WHERE
   workspace_id = $workspace_id
-  AND workspace_version = $workspace_version
-  AND deadline = $deadline;
+  AND deadline = $deadline
+ORDER BY
+  workspace_version DESC
+LIMIT
+  1;
 
 -- BLOCK has_source
 SELECT

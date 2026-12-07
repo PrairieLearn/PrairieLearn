@@ -743,13 +743,9 @@ export async function getGradedFiles(
   workspace_id: string,
   options: { deadline?: Date } = {},
 ): Promise<string | null> {
-  let zipPath: string | null = null;
-  const workspace = await sqldb.queryRow(sql.select_workspace, { workspace_id }, WorkspaceSchema);
-
   if (options.deadline) {
     const snapshot = await selectOptionalWorkspaceExamGraceSnapshot({
       workspace_id,
-      workspace_version: workspace.version,
       deadline: options.deadline,
     });
     if (!snapshot?.captured_at) {
@@ -761,8 +757,8 @@ export async function getGradedFiles(
     const snapshotPath = workspaceUtils.getWorkspaceExamGraceSnapshotPath(
       config.workspaceHomeDirRoot,
       workspace_id,
-      workspace.version,
-      options.deadline,
+      snapshot.workspace_version,
+      snapshot.deadline,
     );
     const zipPath = await tmp.tmpName({ postfix: '.zip' });
     try {
@@ -775,6 +771,7 @@ export async function getGradedFiles(
     }
   }
 
+  const workspace = await sqldb.queryRow(sql.select_workspace, { workspace_id }, WorkspaceSchema);
   if (workspace.state === 'uninitialized') {
     // there are no files yet
     return null;
@@ -787,6 +784,7 @@ export async function getGradedFiles(
     );
   }
 
+  let zipPath: string | null = null;
   if (workspace.state === 'running') {
     // Attempt to get the files directly from the host.
     try {

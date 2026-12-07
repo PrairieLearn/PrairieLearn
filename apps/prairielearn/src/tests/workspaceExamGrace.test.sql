@@ -32,3 +32,12 @@ SET
   date_limit = $deadline::timestamptz + interval '456 microseconds'
 WHERE
   id = $assessment_instance_id;
+
+-- BLOCK reset_workspace
+UPDATE workspaces
+SET
+  version = version + 1,
+  reset_at = now(),
+  state = 'uninitialized'
+WHERE
+  id = $workspace_id;
