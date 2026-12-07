@@ -1,0 +1,157 @@
+import { afterAll, assert, beforeAll, beforeEach, describe, it } from 'vitest';
+
+import { config } from '../lib/config.js';
+import type { Course } from '../lib/db-types.js';
+import { features } from '../lib/features/index.js';
+import { EXAMPLE_COURSE_PATH, TEST_COURSE_PATH } from '../lib/paths.js';
+import { selectCourseByShortName, updateCourseSharingName } from '../models/course.js';
+import { selectQuestionByQid, updateQuestion } from '../models/question.js';
+
+import { fetchCheerio } from './helperClient.js';
+import * as helperServer from './helperServer.js';
+
+const siteUrl = `http://localhost:${config.serverPort}`;
+const hubPath = '/pl/public/hub';
+const hubUrl = siteUrl + hubPath;
+
+describe('Content Hub', () => {
+  let course: Course;
+
+  beforeAll(async () => {
+    await helperServer.before([TEST_COURSE_PATH, EXAMPLE_COURSE_PATH])();
+    course = await selectCourseByShortName('QA 101');
+    await updateCourseSharingName({ course_id: course.id, sharing_name: 'hub-test' });
+  });
+  afterAll(helperServer.after);
+
+  beforeEach(async () => {
+    await features.enable('prairiehub');
+    await features.enable('question-sharing', { institution_id: course.institution_id });
+  });
+
+  it('gates the Home link and direct access with the same flag', async () => {
+    const home = await fetchCheerio(`${siteUrl}/pl`);
+    assert.isAbove(home.$(`a[href="${hubPath}"]`).length, 0);
+
+    await features.disable('prairiehub');
+    const disabledHome = await fetchCheerio(`${siteUrl}/pl`);
+    assert.lengthOf(disabledHome.$(`a[href="${hubPath}"]`), 0);
+    assert.equal((await fetch(hubUrl)).status, 404);
+  });
+
+  it('links both forms of public questions to their previews and omits sharing-set-only questions', async () => {
+    for (const [qid, visible] of [
+      ['questionPreferences', true],
+      ['partialCredit1', true],
+      ['addNumbers', false],
+    ] as const) {
+      const question = await selectQuestionByQid({ course_id: course.id, qid });
+      const hub = await fetchCheerio(`${hubUrl}?${new URLSearchParams({ q: question.title! })}`);
+      assert.equal(hub.status, 200);
+      const href = `/pl/public/course/${course.id}/question/${question.id}/preview`;
+      assert.equal(hub.$(`a[href="${href}"]`).length > 0, visible, qid);
+    }
+  });
+
+  it('keeps the title search when paging across courses', async () => {
+    const first = await fetchCheerio(`${hubUrl}?q=e`);
+    const next = first.$('a[rel="next"]').attr('href');
+    assert.isDefined(next);
+    const url = new URL(next, hubUrl);
+    assert.equal(url.searchParams.get('q'), 'e');
+    const second = await fetchCheerio(url);
+    assert.equal(second.status, 200);
+    const firstLinks = first
+      .$('article a')
+      .map((_, a) => first.$(a).attr('href'))
+      .get();
+    const secondLinks = second
+      .$('article a')
+      .map((_, a) => second.$(a).attr('href'))
+      .get();
+    assert.isNotEmpty(secondLinks);
+    assert.isEmpty(firstLinks.filter((link) => secondLinks.includes(link)));
+    assert.lengthOf(second.$('a[rel="prev"]'), 1);
+  });
+
+  it('searches titles case-insensitively and opens a matching preview', async () => {
+    const hub = await fetchCheerio(`${hubUrl}?q=PARTIAL+credit+1`);
+    assert.equal(hub.status, 200);
+    assert.include(hub.$('main').text(), 'Partial credit 1');
+    assert.notInclude(hub.$('main').text(), 'Question with preferences');
+
+    const link = hub.$('a[href$="/preview"]').first().attr('href');
+    assert.isDefined(link);
+    const preview = await fetchCheerio(new URL(link, siteUrl));
+    assert.equal(preview.status, 200);
+    assert.include(preview.$('body').text(), 'What percentage score would you like');
+
+    const empty = await fetchCheerio(`${hubUrl}?q=missing-hub-question`);
+    assert.equal(empty.status, 200);
+    assert.lengthOf(empty.$('a[href$="/preview"]'), 0);
+  });
+
+  it('honors a source course disabling sharing even when the institution enables it', async () => {
+    const context = { institution_id: course.institution_id, course_id: course.id };
+    await features.disable('question-sharing', context);
+    try {
+      const hub = await fetchCheerio(hubUrl);
+      assert.equal(hub.status, 200);
+      assert.lengthOf(hub.$(`a[href^="/pl/public/course/${course.id}/question/"]`), 0);
+      assert.isAbove(hub.$('a[href$="/preview"]').length, 0);
+    } finally {
+      await features.delete('question-sharing', context);
+    }
+  });
+
+  it('omits workspace questions when public workspace previews are disabled', async () => {
+    const context = { institution_id: course.institution_id, course_id: course.id };
+    const question = await selectQuestionByQid({ course_id: course.id, qid: 'variantAccess' });
+    const href = `/pl/public/course/${course.id}/question/${question.id}/preview`;
+    const searchUrl = `${hubUrl}?${new URLSearchParams({ q: question.title! })}`;
+    const hub = await fetchCheerio(searchUrl);
+    assert.isAbove(hub.$(`a[href="${href}"]`).length, 0);
+    await features.enable('disable-public-workspaces', context);
+    try {
+      const filtered = await fetchCheerio(searchUrl);
+      assert.equal(filtered.status, 200);
+      assert.lengthOf(filtered.$(`a[href="${href}"]`), 0);
+    } finally {
+      await features.delete('disable-public-workspaces', context);
+    }
+  });
+
+  it('removes a question when it is unshared or deleted', async () => {
+    const question = await selectQuestionByQid({ course_id: course.id, qid: 'orderBlocks' });
+    const href = `/pl/public/course/${course.id}/question/${question.id}/preview`;
+    const searchUrl = `${hubUrl}?${new URLSearchParams({ q: question.title! })}`;
+    const original = await fetchCheerio(searchUrl);
+    assert.lengthOf(original.$(`a[href="${href}"]`), 1);
+    try {
+      await updateQuestion({
+        question_id: question.id,
+        patch: { share_publicly: false, share_source_publicly: false },
+      });
+      const unshared = await fetchCheerio(searchUrl);
+      assert.equal(unshared.status, 200);
+      assert.lengthOf(unshared.$(`a[href="${href}"]`), 0);
+
+      await updateQuestion({
+        question_id: question.id,
+        patch: { share_publicly: true, share_source_publicly: true, deleted_at: new Date() },
+      });
+      const deleted = await fetchCheerio(searchUrl);
+      assert.equal(deleted.status, 200);
+      assert.lengthOf(deleted.$(`a[href="${href}"]`), 0);
+    } finally {
+      await updateQuestion({
+        question_id: question.id,
+        patch: {
+          share_publicly: question.share_publicly,
+          share_source_publicly: question.share_source_publicly,
+          deleted_at: question.deleted_at,
+        },
+      });
+    }
+  });
+});

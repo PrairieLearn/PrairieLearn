@@ -1933,6 +1933,8 @@ export async function initExpress(): Promise<Express> {
   // Prevent access to public pages when in exam mode.
   app.use('/pl/public', (await import('./middlewares/forbidAccessInExamMode.js')).default);
 
+  app.use('/pl/public/hub', (await import('./pages/publicHub/publicHub.js')).default);
+
   app.use('/pl/public/course/:course_id(\\d+)', [
     function (req: Request, res: Response, next: NextFunction) {
       res.locals.navbarType = 'public';
