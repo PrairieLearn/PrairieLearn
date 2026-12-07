@@ -75,6 +75,7 @@ The experimental protocol also registers a validated `item/tool/call` handler fo
 - `request_changes` answers as soon as the snapshot is saved.
 - `offer_page` answers once PrairieLearn resolves the page, or with an error the model can act on.
 - `list_course_datasets` and `get_course_data` answer with PrairieLearn's reply, or with an error the model can act on.
+- `list_course_actions` answers with PrairieLearn's catalog. `request_course_action` answers once the instructor is asked, or under Always approve once the action has run; see [Actions](#actions).
 - `migrate_assessment_allow_access` answers with PrairieLearn's reply, or with an error the model can act on.
 - `report_feedback` answers once the feedback is handed to Sentry.
 
@@ -94,7 +95,7 @@ Each Codex tool call (a command, a file change, or any other tool: MCP and dynam
 
 Codex's `update_plan` tool, enabled in its config, reports the agent's plan in `turn/plan/updated` with the whole plan each time. The Worker shows it as a `data-plan` part matching `PlanPartSchema`, with ID `plan:<Codex turn ID>`, replaced on every update and capped at 30 steps of 200 characters. A status the Worker does not know shows as pending. When the turn ends, the Worker replaces the part with an empty plan, because a later turn can continue the same message. The chat pins a plan with steps above the message box while the agent works. History keeps the part but does not show it.
 
-History keeps a bounded copy: command text up to 2,000 characters, output up to 4,000 (its start and end), arguments up to 1,000, each diff up to 4,000, and 50 files per change. Paths in the course checkout are stored relative to the course root. Once a message's tool calls exceed 300,000 characters, later calls in it keep their labels but no output, diffs, or arguments, so the message stays well within a Durable Object row; Codex's own thread keeps the full record. A successful `request_changes` call has no part, because its review card shows it; a failed one does, so the instructor sees why. Catch-up omits tool calls except a one-line list of the files each completed change touched.
+History keeps a bounded copy: command text up to 2,000 characters, output up to 4,000 (its start and end), arguments up to 1,000, each diff up to 4,000, and 50 files per change. Paths in the course checkout are stored relative to the course root. Once a message's tool calls exceed 300,000 characters, later calls in it keep their labels but no output, diffs, or arguments, so the message stays well within a Durable Object row; Codex's own thread keeps the full record. A successful `request_changes` or `request_course_action` call has no part, because its review card shows it; a failed one does, so the instructor sees why. An action that runs under Always approve and fails has both: its card shows the outcome, and the failed call shows the reply. Catch-up omits tool calls except a one-line list of the files each completed change touched.
 
 ## Page location
 
@@ -165,6 +166,22 @@ Invariants:
 - The turn carries `clientUserMessageId = review:<id>`. If an earlier attempt's acceptance was lost, the thread's latest user message already has that ID and the input is not submitted again. A thread started for the delivery turn cannot contain an earlier attempt and is not checked, because Codex cannot list a thread's history before its first message.
 - Once Codex accepts the turn (or reports the earlier acceptance), the DO writes the `data-turn` marker and drops the snapshot, so new messages are admitted, including a fresh review in the same turn. A delivery that fails before acceptance leaves no marker.
 - A delivery turn that ends before acceptance, because it failed or was stopped, marks the result as waiting for the instructor, as does Stop while a review waits; a wake, turn end, or automatic recovery does not repeat it. The instructor's next message is admitted and carries the result: the DO puts it before their message in that turn's input, writes a `data-review-result` marker once Codex accepts the turn, and drops the snapshot. Like Codex's own interrupt handling, nothing continues the agent until the instructor acts, and the review card shows no Resume. A failure also blocks the conversation, and its banner's Resume repairs the sandbox and then delivers the result in its own turn.
+
+### Actions
+
+An action is a change outside the course files, such as closing an issue or adding students to a student label. PrairieLearn defines the actions (`ee/lib/course-agent/actions/`): each has a description, an input schema, the roles it needs, and a run that calls the function the matching PrairieLearn page calls. As for file changes, the DO keeps the request and decision, decides whether to ask, and has PrairieLearn run it.
+
+| Fact                                 | Owner           | Held in                                                                                                 |
+| ------------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------- |
+| Catalog, input rules, roles, the run | PrairieLearn    | The action registry; `GET` and `POST /pl/course/:course_id/course_agent/actions[/:action[/check]]`      |
+| Request, decision, outcome           | Conversation DO | A `review:<id>` durable entry, kept after delivery so the card can show it                              |
+| Whether the agent has received it    | Conversation DO | The `review` slot, `{ kind: "action", id, action, result }`, delivered and dropped like a file review's |
+
+- **Listing:** `list_course_actions` reads the catalog with the service token and the conversation header.
+- **Requesting:** `request_course_action({ action, input })` is refused while the slot holds a review. The DO first posts `{ input }` to the action's `/check` route, which checks the input, its targets, and the owner's access as the run does, without changing anything, and answers `200`. A request PrairieLearn refuses, or any other answer, including a redirect, fails the tool call and never asks the instructor. The DO then saves the request, fills the slot, and emits a `data-review` part with the review ID and the action's name. Under Ask first it tells the agent to end its turn. Under Always approve it runs the action, saved as running first, and replies with what happened; the reply settles the slot, unless the turn stopped during the run, when the slot delivers the outcome as for an Ask first action. Either way the browser can show the card from the slot if history lost the part.
+- **Deciding:** PrairieLearn's decision endpoint checks conversation ownership and relays the decision to the DO, as for file changes. A repeated decision must match the first. A denial records its result; a denial by message settles the slot and is delivered with the message, as for file changes. An approval marks the request running, then runs it.
+- **Running:** the DO posts `{ input }` to PrairieLearn's run route as the conversation's owner, with no administrator access. PrairieLearn checks the input, that the owner can still use the course agent, and their roles, with student data roles looked up in the course instance the input names, then runs the action in one transaction. `200 { summary }` is `succeeded`; a `4xx { message }` changed nothing and is `failed`, with the message for the agent; anything else, including no answer, is `unknown`, and the agent is told to check before asking again. A DO that restarts while a run is marked running records it as `unknown`, since it may have happened.
+- **Delivery:** the result goes to the agent as a file review's does, in a turn of its own or with the instructor's next message.
 
 ### Subsequent edits
 

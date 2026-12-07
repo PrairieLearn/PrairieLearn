@@ -21,6 +21,7 @@ import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { withResolvers } from '@prairielearn/utils';
 
+import { COURSE_AGENT_ACTIONS } from '../ee/lib/course-agent/actions/index.js';
 import { buildPageCatalog } from '../ee/lib/course-agent/pages.js';
 import {
   insertCourseAgentConversation,
@@ -71,6 +72,18 @@ function historyUrl(conversationId: string) {
   return `${siteUrl}/pl/course/1/course_agent/conversations/${conversationId}/get-messages`;
 }
 
+function actionRequest(id: string) {
+  return {
+    id,
+    kind: 'action',
+    action: 'issues_report',
+    input: { variant_id: '1', description: 'The figure does not load.' },
+    autoApproved: false,
+    running: false,
+    result: null,
+  };
+}
+
 describe('Course agent access and conversation privacy', () => {
   let serviceConversationId = crypto.randomUUID();
   const serviceRequests: { path: string; body: unknown; authorization: string | undefined }[] = [];
@@ -95,6 +108,15 @@ describe('Course agent access and conversation privacy', () => {
       return;
     }
     response.setHeader('Content-Type', 'application/json');
+    // The service keeps action requests, and answers a decision on one with that decision.
+    if (/\/reviews\/[^/]+$/.test(request.url!)) {
+      response.end(JSON.stringify(actionRequest(request.url!.split('/').at(-1)!)));
+      return;
+    }
+    if (request.url!.endsWith('/decision')) {
+      response.end(JSON.stringify({ decision: JSON.parse(body).decision }));
+      return;
+    }
     const creating = request.url === '/conversations' || request.url === '/conversations/local';
     response.statusCode = creating ? 201 : 200;
     response.end(JSON.stringify(creating ? { id: serviceConversationId } : { recovered: true }));
@@ -355,6 +377,35 @@ describe('Course agent access and conversation privacy', () => {
         authorization: 'Bearer test-token',
       },
     ]);
+  });
+
+  test("relays a decision on the owner's action request to the agent service", async () => {
+    const conversation = await createConversation(owner);
+    const reviewId = crypto.randomUUID();
+    await withUser(owner, async () => {
+      const client = createClient(owner);
+      expect(
+        await client.courseAgent.getReview.query({ conversationId: conversation.id, reviewId }),
+      ).toEqual({
+        status: 'pending',
+        kind: 'action',
+        action: 'issues_report',
+        description: COURSE_AGENT_ACTIONS.issues_report.description,
+        input: { variant_id: '1', description: 'The figure does not load.' },
+      });
+      expect(
+        await client.courseAgent.postReviewDecision.mutate({
+          conversationId: conversation.id,
+          reviewId,
+          decision: 'denied',
+          viaMessage: true,
+        }),
+      ).toEqual({ decision: 'denied' });
+    });
+    expect(serviceRequests.at(-1)).toMatchObject({
+      path: `/conversations/${conversation.agent_conversation_id}/reviews/${reviewId}/decision`,
+      body: { decision: 'denied', viaMessage: true },
+    });
   });
 
   test('downloads a sent file, and displays an image preview', async () => {

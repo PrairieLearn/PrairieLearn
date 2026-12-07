@@ -163,7 +163,7 @@ export async function setCourseAgentApprovalMode(
   }
 }
 
-/** The service's record of a review, or null if it has none. */
+/** The service's record of a review, file changes or an action request, or null if it has none. */
 export async function getCourseAgentReview(agentConversationId: string, reviewId: string) {
   const { url, headers } = buildCourseAgentServiceRequest(
     `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}`,
@@ -175,7 +175,8 @@ export async function getCourseAgentReview(agentConversationId: string, reviewId
 
 /**
  * Relays the instructor's decision on a review; the caller must have checked that they own the
- * conversation. The service starts saving approved changes before it answers.
+ * conversation. The service runs an approved action, or starts saving approved changes, before it
+ * answers.
  */
 export async function decideCourseAgentReview(
   agentConversationId: string,
@@ -189,8 +190,8 @@ export async function decideCourseAgentReview(
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify(decision),
-    // Starting a save job waits up to 30 seconds for PrairieLearn to answer.
-    signal: AbortSignal.timeout(45_000),
+    // The service waits up to a minute for PrairieLearn to run an action.
+    signal: AbortSignal.timeout(90_000),
   });
   if (response.status === 404) {
     throw new error.HttpStatusError(409, 'This request is no longer pending.');

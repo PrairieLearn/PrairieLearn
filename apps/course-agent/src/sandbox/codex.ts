@@ -74,12 +74,12 @@ const ItemEvent = z.object({
   item: z.looseObject({ id: z.string(), type: z.string() }),
 });
 /**
- * `request_changes` shows as a review card, and an offered page or reload as its own part; only a
- * failed call needs a tool entry.
+ * `request_changes` and `request_course_action` show as a review card, and an offered page or reload
+ * as its own part; only a failed call needs a tool entry.
  */
 const CardToolItem = z.object({
   type: z.literal('dynamicToolCall'),
-  tool: z.enum(['request_changes', 'offer_page', 'offer_reload']),
+  tool: z.enum(['request_changes', 'request_course_action', 'offer_page', 'offer_reload']),
   success: z.boolean().nullable(),
 });
 /** A dynamic tool call from Codex; each tool validates its own arguments. */
@@ -161,6 +161,24 @@ const ReportFeedbackArguments = z.strictObject({
     ),
 });
 export type AgentFeedback = z.infer<typeof ReportFeedbackArguments>;
+
+const ListCourseActionsArguments = z.strictObject({});
+const CourseActionArguments = z.strictObject({
+  action: z
+    .string()
+    .regex(/^[a-z][a-z0-9_]{0,99}$/)
+    .describe('Action to ask for, from list_course_actions.'),
+  input: z
+    .record(z.string(), z.unknown())
+    .describe("The action's input, as list_course_actions describes it."),
+});
+export type CourseActionRequest = z.infer<typeof CourseActionArguments>;
+
+/** Serves the course action tools; replies go to the model. */
+export interface CourseActionTools {
+  listCourseActions(): Promise<ToolReply>;
+  requestCourseAction(request: CourseActionRequest): Promise<ToolReply>;
+}
 
 /** Serves the course data tools; replies go to the model. */
 export interface CourseTools {
@@ -248,6 +266,7 @@ export class CodexAppServerClient {
     private resolveNavigation: (target: NavigationTarget) => Promise<NavigationPart>,
     /** Sends the agent's feedback to the PrairieLearn developers, returning its ID, or null if capped. */
     private sendFeedback: (feedback: AgentFeedback) => string | null,
+    private courseActions: CourseActionTools,
   ) {}
 
   beginTurn(messageId: string, onReview?: (call: DynamicToolCallParams) => Promise<ToolReply>) {
@@ -414,6 +433,16 @@ export class CodexAppServerClient {
           this.courseTools.migrateAssessmentAllowAccess(request.data),
         );
       }
+      case listCourseActionsTool.name: {
+        const request = ListCourseActionsArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() => this.courseActions.listCourseActions());
+      }
+      case requestCourseActionTool.name: {
+        const request = CourseActionArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() => this.courseActions.requestCourseAction(request.data));
+      }
       case requestChangesTool.name: {
         // The tool is offered only when reviews are handled, so this call is a protocol error.
         if (!this.onReview) throw new Error('Review handling is not configured');
@@ -532,6 +561,8 @@ export class CodexAppServerClient {
               listCourseDatasetsTool,
               courseDataTool,
               migrateAssessmentAllowAccessTool,
+              listCourseActionsTool,
+              requestCourseActionTool,
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
               reportFeedbackTool,
@@ -803,6 +834,22 @@ const migrateAssessmentAllowAccessTool = {
   description:
     "Convert an assessment's legacy allowAccess rules to accessControl with PrairieLearn's converter, as its \"Migrate to modern format\" button does, rather than by hand. Returns the accessControl list to put in place of allowAccess, with the converter's notes, or the reasons it can't convert. To move an assessment to another term, convert first, then move all of its dates.",
   inputSchema: toolInputSchema(AllowAccessMigrationArguments),
+} satisfies DynamicToolSpec;
+
+const listCourseActionsTool = {
+  type: 'function',
+  name: 'list_course_actions',
+  description:
+    'List the actions request_course_action can ask for, which change things in PrairieLearn that course files do not hold, such as reporting or closing an issue, or adding students to a student label. Each entry says what the action does and what input it takes. Listing them needs no approval.',
+  inputSchema: toolInputSchema(ListCourseActionsArguments),
+} satisfies DynamicToolSpec;
+
+const requestCourseActionTool = {
+  type: 'function',
+  name: 'request_course_action',
+  description:
+    'Ask PrairieLearn to run one action from list_course_actions as the instructor. First say in your message what you are about to change. The instructor may have to approve it: the reply says what happened if it ran, or that they were asked, in which case end your turn and the outcome arrives in a later message. Never say a change happened unless a reply says so.',
+  inputSchema: toolInputSchema(CourseActionArguments),
 } satisfies DynamicToolSpec;
 
 const requestChangesTool = {

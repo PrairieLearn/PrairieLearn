@@ -258,7 +258,7 @@ describe('denial by message', () => {
       },
     ];
     expect(missedTurns(denial, undefined)).toEqual([
-      'PrairieLearn: The instructor denied the submitted changes by sending this message.',
+      'PrairieLearn: The instructor denied the pending request by sending this message.',
       'Staff: Use three midterms',
       'You: Switching to three midterms.',
     ]);

@@ -104,6 +104,8 @@ The Worker serves both tools from PrairieLearn's internal tool routes (`/pl/cour
 
 `migrate_assessment_allow_access` converts an assessment's legacy `allowAccess` rules to `accessControl` with PrairieLearn's converter, the one behind the **Migrate to modern format** button. The Worker sends the rules the model gives it, with the model's fallback release date, to `/pl/course/:course_id/course_agent/tools/migrate_assessment_allow_access`, which is authenticated and authorized like the course data tools and changes no course files. The model gets the `accessControl` array with the converter's notes, or the converter's errors when the rules can't be converted, and edits `infoAssessment.json` itself.
 
+For changes outside the course files, such as closing an issue or adding students to a student label, the agent lists PrairieLearn's actions with `list_course_actions` and asks for one with `request_course_action`. Unless the conversation is set to always approve, the chat shows a card asking the instructor, and the action runs, as the conversation's owner, once they approve it. The Worker serves both tools from PrairieLearn's internal actions route (`/pl/course/:course_id/course_agent/actions`), authenticated the same way. See [Actions](CONTRACT.md#actions).
+
 ## Requests to PrairieLearn
 
 The Worker calls PrairieLearn's API at the origin in `PL_SERVICE_URL` to resolve the pages the agent offers to open (`/pl/api/v1/course/:course_id/agent_navigation`). It authenticates with `PL_SERVICE_TOKEN` and names the conversation, and PrairieLearn applies that conversation's user's permissions, only for the conversation's course. The container itself never calls PrairieLearn.

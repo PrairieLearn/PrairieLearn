@@ -38,10 +38,12 @@ export default asyncHandler(async (req, res, next) => {
     return;
   }
 
-  // The course agent service calls its tool routes with its own credentials, so these requests
-  // have no session. The path matches where server.ts mounts the tools router, ignoring case as
-  // Express does, so a session can't reach the router through a variant this skips.
-  const courseAgentTools = /^\/pl\/course\/(\d+)\/course_agent\/tools(?:\/|$)/i.exec(req.path);
+  // The course agent service calls its tool and action routes with its own credentials, so these
+  // requests have no session. The path matches where server.ts mounts those routers, ignoring case
+  // as Express does, so a session can't reach them through a variant this skips.
+  const courseAgentTools = /^\/pl\/course\/(\d+)\/course_agent\/(?:tools|actions)(?:\/|$)/i.exec(
+    req.path,
+  );
   if (courseAgentTools && isEnterprise()) {
     const { authenticateCourseAgentToolRequest } = await import('../ee/lib/course-agent/authn.js');
     const agent = await authenticateCourseAgentToolRequest({

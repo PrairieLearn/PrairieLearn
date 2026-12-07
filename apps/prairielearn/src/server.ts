@@ -550,10 +550,10 @@ export async function initExpress(): Promise<Express> {
   );
 
   // Set and check `res.locals.__csrf_token`. We exclude API routes and the course agent
-  // service's tool requests, which use tokens rather than cookies.
+  // service's tool and action requests, which use tokens rather than cookies.
   app.use(
     excludeRoutes(
-      ['/pl/api/', /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/],
+      ['/pl/api/', /^\/pl\/course\/\d+\/course_agent\/(?:tools|actions)(?:\/|$)/],
       (await import('./middlewares/csrfToken.js')).default,
     ),
   );
@@ -801,6 +801,11 @@ export async function initExpress(): Promise<Express> {
     app.use(
       '/pl/course/:course_id(\\d+)/course_agent/tools',
       (await import('./ee/routers/courseAgentTools/index.js')).default,
+    );
+    // The course agent service's actions, authenticated like its tool requests.
+    app.use(
+      '/pl/course/:course_id(\\d+)/course_agent/actions',
+      (await import('./ee/routers/courseAgentActions.js')).default,
     );
     app.use(
       '/pl/course/:course_id(\\d+)/course_agent',

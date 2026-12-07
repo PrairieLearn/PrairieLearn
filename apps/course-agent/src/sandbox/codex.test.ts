@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   type AgentFeedback,
   CodexAppServerClient,
+  type CourseActionRequest,
   type CourseDataRequest,
   type ToolReply,
 } from './codex.js';
@@ -14,6 +15,16 @@ import { SandboxTurn } from './turn.js';
 function runner({
   loseAcceptance = false,
   history = [] as unknown[],
+  courseActions = {
+    listCourseActions: async (): Promise<ToolReply> => ({
+      success: false,
+      text: 'Not used in this test',
+    }),
+    requestCourseAction: async (_request: CourseActionRequest): Promise<ToolReply> => ({
+      success: false,
+      text: 'Not used in this test',
+    }),
+  },
   courseTools = {
     listCourseDatasets: async (): Promise<ToolReply> => ({
       success: false,
@@ -95,6 +106,7 @@ function runner({
       };
     },
     (report) => `feedback-${feedback.push(report)}`,
+    courseActions,
   );
   return { sandbox, native, commands, emit, feedback, disconnect: () => socket.close() };
 }
@@ -501,6 +513,8 @@ describe('course agent turns', () => {
         { name: 'list_course_datasets' },
         { name: 'get_course_data' },
         { name: 'migrate_assessment_allow_access' },
+        { name: 'list_course_actions' },
+        { name: 'request_course_action' },
         { name: 'offer_page' },
         { name: 'offer_reload' },
         { name: 'report_feedback' },
@@ -692,6 +706,8 @@ describe('course agent turns', () => {
           { name: 'list_course_datasets' },
           { name: 'get_course_data' },
           { name: 'migrate_assessment_allow_access' },
+          { name: 'list_course_actions' },
+          { name: 'request_course_action' },
           {
             name: 'offer_page',
             inputSchema: {
