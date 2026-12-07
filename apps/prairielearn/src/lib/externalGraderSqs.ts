@@ -10,7 +10,7 @@ import { logger } from '@prairielearn/logger';
 import * as sqldb from '@prairielearn/postgres';
 import * as Sentry from '@prairielearn/sentry';
 
-import { makeAwsClientConfig, uploadStreamToS3 } from './aws.js';
+import { makeAwsClientConfig, uploadBodyToS3 } from './aws.js';
 import { type Config, config as globalConfig } from './config.js';
 import {
   type Course,
@@ -54,7 +54,7 @@ export class ExternalGraderSqs implements Grader {
         const passthrough = new PassThrough();
         await Promise.all([
           pipeline(tarball, passthrough),
-          uploadStreamToS3(config.externalGradingS3Bucket, `${s3RootKey}/job.tar.gz`, passthrough),
+          uploadBodyToS3(config.externalGradingS3Bucket, `${s3RootKey}/job.tar.gz`, passthrough),
         ]);
 
         // Store S3 info for this job

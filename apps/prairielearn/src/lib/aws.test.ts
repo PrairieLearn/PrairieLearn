@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 
 import { describe, expect, it } from 'vitest';
 
 import { withConfig } from '../tests/utils/config.js';
 
-import { deleteFromS3, getFromS3, uploadToS3 } from './aws.js';
+import { deleteFromS3, getFromS3, uploadBodyToS3, uploadToS3 } from './aws.js';
 import { REPOSITORY_ROOT_PATH } from './paths.js';
 import { getStoredWorkspaceLogs } from './workspace-logs-storage.js';
 
@@ -20,6 +21,9 @@ describe('local Flydrive storage', () => {
     try {
       await uploadToS3(bucket, key, null, false, contents);
       expect(await getFromS3(bucket, key, true)).toEqual(contents);
+
+      await uploadBodyToS3(bucket, key, Readable.from(['stream contents']));
+      expect((await getFromS3(bucket, key, true)).toString()).toBe('stream contents');
 
       await deleteFromS3(bucket, key);
       await expect(getFromS3(bucket, key, true)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -62,9 +66,18 @@ describe('local Flydrive storage', () => {
 
   it('uses the S3 driver for production reads and workspace log listings', async () => {
     const requests: string[] = [];
+    const uploads: string[] = [];
     const server = createServer((req, res) => {
       requests.push(req.url ?? '');
-      if (req.url?.includes('list-type=2')) {
+      if (req.method === 'PUT') {
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(chunk));
+        req.on('end', () => {
+          uploads.push(Buffer.concat(chunks).toString());
+          res.setHeader('etag', '"test"');
+          res.end();
+        });
+      } else if (req.url?.includes('list-type=2')) {
         res.setHeader('content-type', 'application/xml');
         res.end(
           '<ListBucketResult><Name>logs</Name><Contents><Key>123/1/2026-11-30T22:51:01.160291726Z.log</Key><Size>5</Size><LastModified>2026-11-30T22:51:01.000Z</LastModified></Contents><IsTruncated>false</IsTruncated></ListBucketResult>',
@@ -90,6 +103,8 @@ describe('local Flydrive storage', () => {
           },
         },
         async () => {
+          await uploadToS3('logs', 'buffer', null, false, Buffer.from('buffer contents'));
+          await uploadBodyToS3('logs', 'stream', Readable.from([Buffer.from('stream contents')]));
           expect((await getFromS3('logs', '123/1/first.log', true)).toString()).toBe('hello');
           expect(await getStoredWorkspaceLogs('logs', '123', 1)).toEqual(['hello']);
           await expect(getFromS3('logs', 'missing', false)).rejects.toMatchObject({
@@ -97,6 +112,7 @@ describe('local Flydrive storage', () => {
           });
         },
       );
+      expect(uploads).toEqual(['buffer contents', 'stream contents']);
       const listing = requests.find((request) => request.includes('list-type=2'));
       expect(new URL(listing!, 'http://localhost').searchParams.get('prefix')).toBe('123/1/');
       expect(requests.some((request) => decodeURIComponent(request).includes('T22:51:01'))).toBe(

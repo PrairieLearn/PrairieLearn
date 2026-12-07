@@ -79,29 +79,28 @@ export async function uploadToS3(
     }
   }
 
-  if (!config.runningInEc2) {
-    if (typeof body === 'string' || Buffer.isBuffer(body)) {
-      await makeLocalStorageDisk(s3Bucket).put(s3Path, body);
+  await uploadBodyToS3(s3Bucket, s3Path, body);
+  if (config.runningInEc2) {
+    if (localPath) {
+      logger.verbose(`Uploaded localPath=${localPath} to s3://${s3Bucket}/${s3Path}`);
     } else {
-      await uploadStreamToS3(s3Bucket, s3Path, body);
+      logger.verbose(`Uploaded buffer to s3://${s3Bucket}/${s3Path}`);
     }
-    return;
-  }
-
-  await new Upload({
-    client: new S3(makeS3ClientConfig()),
-    params: { Bucket: s3Bucket, Key: s3Path, Body: body },
-  }).done();
-  if (localPath) {
-    logger.verbose(`Uploaded localPath=${localPath} to s3://${s3Bucket}/${s3Path}`);
-  } else {
-    logger.verbose(`Uploaded buffer to s3://${s3Bucket}/${s3Path}`);
   }
 }
 
-export async function uploadStreamToS3(bucket: string, key: string, body: Readable): Promise<void> {
+export async function uploadBodyToS3(
+  bucket: string,
+  key: string,
+  body: Readable | string | Buffer,
+): Promise<void> {
   if (!config.runningInEc2) {
-    await makeLocalStorageDisk(bucket).putStream(key, body);
+    const disk = makeLocalStorageDisk(bucket);
+    if (typeof body === 'string' || Buffer.isBuffer(body)) {
+      await disk.put(key, body);
+    } else {
+      await disk.putStream(key, body);
+    }
     return;
   }
 

@@ -21,7 +21,7 @@ import { getCourseCommitHash, getLockNameForCoursePath } from '../models/course.
 import * as courseDB from '../sync/course-db.js';
 import { type CourseData } from '../sync/course-db.js';
 
-import { downloadFromS3, getStorageErrorCause, uploadStreamToS3 } from './aws.js';
+import { downloadFromS3, getStorageErrorCause, uploadBodyToS3 } from './aws.js';
 import { chalk } from './chalk.js';
 import { config } from './config.js';
 import {
@@ -812,11 +812,7 @@ async function createAndUploadChunks(
         callback(null, data);
       },
     });
-    const upload = uploadStreamToS3(
-      config.chunksS3Bucket,
-      s3KeyForChunk(courseId, chunkUuid),
-      body,
-    );
+    const upload = uploadBodyToS3(config.chunksS3Bucket, s3KeyForChunk(courseId, chunkUuid), body);
     await Promise.all([pipeline(tarball, body), upload]);
 
     generatedChunks.push({ ...chunk, uuid: chunkUuid, sizeCompressed, sizeUncompressed });
