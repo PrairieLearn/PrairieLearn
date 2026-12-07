@@ -7,6 +7,11 @@ web_search = "live"
 # directory that has no AGENTS.md.
 project_doc_fallback_filenames = ["CLAUDE.md"]
 
+# Codex's own plan tool, which the chat shows above the message box. The course agent's
+# instructions ask it to keep the plan current, since staff watch it.
+[tools.update_plan]
+enabled = true
+
 [model_providers.prairielearn]
 name = "PrairieLearn"
 base_url = "http://model.internal/v1"
@@ -51,6 +56,11 @@ remote_plugin = false
 shell_snapshot = false
 skill_mcp_dependency_install = false
 tool_suggest = false
+
+# Sub-agents. `multi_agent = false` above is only a fallback: a model that declares its own
+# multi-agent runtime gets sub-agent tools unless they are turned off here.
+[agents]
+enabled = false
 
 # Codex's bundled skills (image generation, skill installation, OpenAI docs, ...) don't apply to
 # course work or can't run in the offline sandbox. PrairieLearn's skills are in /etc/codex/skills.

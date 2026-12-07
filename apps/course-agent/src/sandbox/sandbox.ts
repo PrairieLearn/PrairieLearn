@@ -58,6 +58,39 @@ while :; do
   sleep 0.1
 done`;
 
+// Git checks out a large course's files about twice as fast to ext4 in an image file as to the
+// container's btrfs disk, and then the checkout is limited by the CPU (see PARALLEL_CHECKOUT). The
+// image holds the whole workspace because a checkpoint leaves out the contents of mounts inside it.
+// It is sparse and leaves 2 GiB of the disk free, so a full workspace gets ENOSPC rather than I/O
+// errors. Without NOCOW and direct I/O, writes are cached twice, which was slower and hung some
+// sandboxes. Prints `ext4`, or `disk` if the workspace is on the disk directly.
+const MOUNT_WORKSPACE_FILESYSTEM = `
+set -e
+workspace=$1
+image=/var/tmp/workspace.img
+reserve=$((2 * 1024 * 1024 * 1024))
+mkdir "$workspace"
+size=$(($(df --output=avail -B1 /var/tmp | tail -n 1) - reserve))
+device=
+if [ "$size" -ge "$reserve" ] &&
+  install -m 600 /dev/null "$image" &&
+  chattr +C "$image" &&
+  truncate -s "$size" "$image" &&
+  mkfs.ext4 -q -F -m 0 -E lazy_itable_init=1,lazy_journal_init=1 "$image" &&
+  device=$(losetup --find --show --direct-io=on "$image") &&
+  mount -o noatime,nosuid,nodev "$device" "$workspace"; then
+  rmdir "$workspace/lost+found"
+  echo ext4
+else
+  [ -z "$device" ] || losetup -d "$device" || true
+  rm -f "$image"
+  echo disk
+fi
+chown 1000:1000 "$workspace"`;
+
+// One checkout worker per vCPU. TAM 212's checkout took 5.6 s with one vCPU and 3.3 s with four.
+const PARALLEL_CHECKOUT = ['-c', 'checkout.workers=0'];
+
 /** Changes the agent can fix itself, as opposed to sandbox faults that need reporting. */
 class UnsupportedReviewError extends Error {}
 
@@ -131,9 +164,20 @@ function repositorySnapshotKey(
   return `repository-snapshots/${courseId}/${repository}@${branch}.json`;
 }
 
-// The named types ctx.container.start() accepts; it rejects `basic`.
+// The named types ctx.container.start() accepts (it rejects `basic`), or a custom size as JSON.
 // https://developers.cloudflare.com/containers/configuration/scheduling-policy/#choose-an-instance-size-at-runtime
-const InstanceTypeSchema = z.enum(['lite', 'standard-1', 'standard-2', 'standard-3', 'standard-4']);
+const InstanceSchema = z.union([
+  z.enum(['lite', 'standard-1', 'standard-2', 'standard-3', 'standard-4']),
+  z.strictObject({
+    vcpu: z.number().positive(),
+    memoryMib: z.number().int().positive(),
+    diskMb: z.number().int().positive(),
+  }),
+]);
+
+function parseInstance(value: string) {
+  return InstanceSchema.parse(value.startsWith('{') ? JSON.parse(value) : value);
+}
 
 // Cloudflare's maximum time a container can stay disconnected from its Durable Object.
 // AGENT_TURN_SECONDS + USER_IDLE_SECONDS must fit within it.
@@ -203,6 +247,7 @@ export class CourseAgentModelOutbound extends WorkerEntrypoint<
       model?: string;
       input?: { role?: string }[];
       tools?: unknown;
+      stream?: unknown;
       background?: unknown;
       service_tier?: unknown;
     };
@@ -311,7 +356,7 @@ export class CourseSandbox extends DurableObject<Env> {
     checkpoint: DirectoryBackupRecord | null,
   ) {
     if (this.container.running) throw new Error('Refusing to reinitialize a running sandbox');
-    const instance = InstanceTypeSchema.parse(this.env.SANDBOX_INSTANCE_TYPE);
+    const instance = parseInstance(this.env.SANDBOX_INSTANCE_TYPE);
     // The default `lite` (256 MiB) is too small for Codex and course tooling, and running out of
     // memory restarts the instance, losing unsaved edits.
     this.container.start({
@@ -347,6 +392,13 @@ export class CourseSandbox extends DurableObject<Env> {
       // addCourseFiles() locks a fresh workspace once its files are in place.
       await this.lockSession();
     } else {
+      const mounted = await this.exec(['sh', '-c', MOUNT_WORKSPACE_FILESYSTEM, 'sh', SESSION]);
+      // The sandbox still works on the disk, only with a slower start.
+      if (new TextDecoder().decode(mounted.stdout).trim() !== 'ext4') {
+        reportError(
+          new Error(`Workspace image unavailable: ${new TextDecoder().decode(mounted.stderr)}`),
+        );
+      }
       // Run as the agent so the workspace directories that -D creates belong to it.
       await this.exec(
         ['install', '-D', '-m', '0644', CODEX_CONFIG, `${SESSION}/home/.codex/config.toml`],
@@ -457,6 +509,7 @@ export class CourseSandbox extends DurableObject<Env> {
     await this.exec(
       [
         'git',
+        ...PARALLEL_CHECKOUT,
         'clone',
         '--depth',
         '1',
@@ -566,7 +619,15 @@ export class CourseSandbox extends DurableObject<Env> {
       );
       const fetched = Date.now();
       await this.exec(
-        ['git', '-C', course, 'reset', '--hard', `refs/remotes/origin/${branch}`],
+        [
+          'git',
+          ...PARALLEL_CHECKOUT,
+          '-C',
+          course,
+          'reset',
+          '--hard',
+          `refs/remotes/origin/${branch}`,
+        ],
         AGENT_USER,
       );
       return {

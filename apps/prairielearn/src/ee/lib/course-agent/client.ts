@@ -9,9 +9,10 @@ import { dir as temporaryDirectory } from 'tmp-promise';
 import { z } from 'zod';
 
 import {
+  type ApprovalMode,
   type PageCatalog,
-  type RequestChangesResult,
-  ReviewSchema,
+  type ReviewDecision,
+  ServiceReviewSchema,
 } from '@prairielearn/course-agent-types';
 import * as error from '@prairielearn/error';
 
@@ -39,6 +40,7 @@ export async function createCourseAgentConversation(binding: {
   repository: string;
   branch: string;
   pages: PageCatalog;
+  approvalMode: ApprovalMode;
 }): Promise<string> {
   return createConversation('conversations', JSON.stringify(binding), 'application/json');
 }
@@ -47,6 +49,7 @@ export async function createCourseAgentConversation(binding: {
 export async function createLocalCourseAgentConversation(
   coursePath: string,
   pages: PageCatalog,
+  approvalMode: ApprovalMode,
 ): Promise<string> {
   assert(config.devMode, 'Local course agent initialization is only available in development');
   const temporary = await temporaryDirectory({ unsafeCleanup: true });
@@ -95,6 +98,7 @@ export async function createLocalCourseAgentConversation(
       'X-PL-Course-Directory': encodeURIComponent(directory),
       // The body is the archive, so the catalog travels in a header.
       'X-PL-Pages': encodeURIComponent(JSON.stringify(pages)),
+      'X-PL-Approval-Mode': approvalMode,
     });
   } finally {
     await temporary.cleanup();
@@ -137,42 +141,68 @@ export async function resumeCourseAgentConversation(agentConversationId: string)
         : 'Could not recover the course agent.',
     );
   }
-  return z.strictObject({ recovered: z.literal(true) }).parse(await response.json());
+  return z.object({ recovered: z.literal(true) }).parse(await response.json());
 }
 
-/** The review and its snapshot, or null once the agent has received its result. */
-export async function getCourseAgentReview(agentConversationId: string, reviewId: string) {
-  const { url, headers } = buildCourseAgentServiceRequest(
-    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}`,
-  );
-  // The result sweep fetches reviews one at a time, so one stalled response must not hold it.
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
-  if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the course agent review');
-  return ReviewSchema.nullable().parse(await response.json());
-}
-
-/** Repeats are harmless: the service keys results by review ID. */
-export async function deliverCourseAgentReviewResult(
+/** The caller must have checked that the instructor owns the conversation. */
+export async function setCourseAgentApprovalMode(
   agentConversationId: string,
-  reviewId: string,
-  result: RequestChangesResult,
+  approvalMode: ApprovalMode,
 ) {
   const { url, headers } = buildCourseAgentServiceRequest(
-    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}/outcome`,
+    `conversations/${encodeURIComponent(agentConversationId)}/approval-mode`,
+  );
+  const response = await fetch(url, {
+    method: 'PUT',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ approvalMode }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) {
+    throw new error.HttpStatusError(502, 'Could not change the course agent approval mode.');
+  }
+}
+
+/** The service's record of a review, or null if it has none. */
+export async function getCourseAgentReview(
+  agentConversationId: string,
+  reviewId: string,
+  { forSave = false }: { forSave?: boolean } = {},
+) {
+  const { url, headers } = buildCourseAgentServiceRequest(
+    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}${forSave ? '?snapshot=running' : ''}`,
+  );
+  const response = await fetch(url, {
+    headers,
+    signal: AbortSignal.timeout(forSave ? 15_000 : 30_000),
+  });
+  if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the course agent review');
+  return ServiceReviewSchema.nullable().parse(await response.json());
+}
+
+/**
+ * Relays the instructor's decision on a review; the caller must have checked that they own the
+ * conversation. The service starts saving approved changes before it answers.
+ */
+export async function decideCourseAgentReview(
+  agentConversationId: string,
+  reviewId: string,
+  decision: ReviewDecision,
+) {
+  const { url, headers } = buildCourseAgentServiceRequest(
+    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}/decision`,
   );
   const response = await fetch(url, {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify(result),
-    // The agent records the result and continues in the background, so this returns promptly.
-    signal: AbortSignal.timeout(30_000),
+    body: JSON.stringify(decision),
+    // Starting a save job waits up to 30 seconds for PrairieLearn, and overlapping decisions serialize.
+    signal: AbortSignal.timeout(60_000),
   });
-  if (!response.ok) {
-    // 409 means the service already has a different result for this review.
-    throw new error.HttpStatusError(
-      response.status === 409 ? 409 : 502,
-      'Could not deliver the review result.',
-    );
+  if (response.status === 404) {
+    throw new error.HttpStatusError(409, 'This request is no longer pending.');
   }
-  z.strictObject({ outcomeRecorded: z.literal(true) }).parse(await response.json());
+  if (response.status === 409) throw new error.HttpStatusError(409, await response.text());
+  if (!response.ok) throw new error.HttpStatusError(502, 'Could not record the decision.');
+  return z.object({ decision: z.enum(['approved', 'denied']) }).parse(await response.json());
 }
