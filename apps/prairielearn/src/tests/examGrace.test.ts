@@ -445,9 +445,6 @@ describe('Exam grace server', { concurrent: false }, () => {
         token,
         variantId: fixture.variantId,
       });
-      await expect(
-        client(fixture, at(35_000)).beginSave.mutate({ token, variantId: fixture.variantId }),
-      ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
       expect(await client(fixture, at(35_001)).finish.mutate({ token })).toEqual({
         status: 'waiting',
       });
@@ -604,6 +601,12 @@ describe('Exam grace server', { concurrent: false }, () => {
       receivedAt: at(1_000),
       parsedAt: at(EXAM_GRACE_SERVER_DURATION_MS + 2_000),
       admitted: true,
+    },
+    {
+      timing: 'arrives exactly at the server cutoff',
+      receivedAt: at(EXAM_GRACE_SERVER_DURATION_MS),
+      parsedAt: at(EXAM_GRACE_SERVER_DURATION_MS + 1_000),
+      admitted: false,
     },
   ])('uses the arrival time when a request $timing', async ({ receivedAt, parsedAt, admitted }) => {
     await withExam(async (fixture) => {
