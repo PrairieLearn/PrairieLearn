@@ -207,7 +207,7 @@ def test_fixed_curve_tags_use_default_presentation(
     monkeypatch.chdir(Path(__file__).parent)
     html = r"""<pl-sketch answers-name="graph">
         <pl-sketch-tool id="given" type="spline" read-only="true"></pl-sketch-tool>
-        <pl-sketch-initial tool-id="given" coordinates="(-1,-1),(1,1)" tag="Point \(A_1\)"></pl-sketch-initial>
+        <pl-sketch-initial tool-id="given" coordinates="(-1,-1),(1,1)" label="Point \(A_1\)"></pl-sketch-initial>
         <pl-sketch-initial tool-id="given" coordinates="(-1,-1),(1,1)"></pl-sketch-initial>
     </pl-sketch>"""
     data = _make_question_data()
@@ -219,21 +219,21 @@ def test_fixed_curve_tags_use_default_presentation(
     assert [point["tag"] for point in points if "tag" in point] == [r"Point \(A_1\)"]
 
 
-@pytest.mark.parametrize("tag_offset", ["1", "left,2", "nan,0"])
-def test_invalid_tag_offsets_raise_authoring_errors(tag_offset: str) -> None:
+@pytest.mark.parametrize("label_offset", ["1", "left,2", "nan,0"])
+def test_invalid_label_offsets_raise_authoring_errors(label_offset: str) -> None:
     html = f"""<pl-sketch answers-name="graph">
-        <pl-sketch-tool id="given" type="point" tag-offset="{tag_offset}"></pl-sketch-tool>
+        <pl-sketch-tool id="given" type="point" label-offset="{label_offset}"></pl-sketch-tool>
     </pl-sketch>"""
-    with pytest.raises(ValueError, match="Invalid tag-offset"):
+    with pytest.raises(ValueError, match="Invalid label-offset"):
         pl_sketch.prepare(html, _make_question_data())
 
 
 TAGGED_REFERENCE_HTML = r"""<pl-sketch answers-name="graph">
-    <pl-sketch-tool id="given" type="point" read-only="true" group="References" tag-offset="16,-12"></pl-sketch-tool>
-    <pl-sketch-tool id="response" type="point" tag-offset="0,18"></pl-sketch-tool>
-    <pl-sketch-initial tool-id="given" coordinates="(-1,-1)" tag="Point \(A_1\)"></pl-sketch-initial>
+    <pl-sketch-tool id="given" type="point" read-only="true" group="References" label-offset="16,-12"></pl-sketch-tool>
+    <pl-sketch-tool id="response" type="point" label-offset="0,18"></pl-sketch-tool>
+    <pl-sketch-initial tool-id="given" coordinates="(-1,-1)" label="Point \(A_1\)"></pl-sketch-initial>
     <pl-sketch-grade type="match" tool-id="response" x="1" y="1"></pl-sketch-grade>
-    <pl-sketch-solution tool-id="response" coordinates="(1,1)" tag="Origin \(B_1\)"></pl-sketch-solution>
+    <pl-sketch-solution tool-id="response" coordinates="(1,1)" label="Origin \(B_1\)"></pl-sketch-solution>
 </pl-sketch>"""
 
 
@@ -313,7 +313,7 @@ def test_generated_answers_preserve_reference_tags_without_solution_annotations(
 def test_tagged_initial_requires_readonly_but_accepts_readonly_canvas() -> None:
     html = """<pl-sketch answers-name="graph">
         <pl-sketch-tool id="curve" type="spline"></pl-sketch-tool>
-        <pl-sketch-initial tool-id="curve" function="x" tag="f(x)"></pl-sketch-initial>
+        <pl-sketch-initial tool-id="curve" function="x" label="f(x)"></pl-sketch-initial>
     </pl-sketch>"""
     with pytest.raises(ValueError, match="requires a read-only tool or canvas"):
         pl_sketch.prepare(html, _make_question_data())
@@ -331,7 +331,7 @@ def test_answer_solution_replaces_reference_for_the_same_tool(
     monkeypatch.chdir(Path(__file__).parent)
     html = TAGGED_REFERENCE_HTML.replace(
         "</pl-sketch>",
-        '<pl-sketch-solution tool-id="given" coordinates="(0,0)" tag="A_2"></pl-sketch-solution></pl-sketch>',
+        '<pl-sketch-solution tool-id="given" coordinates="(0,0)" label="A_2"></pl-sketch-solution></pl-sketch>',
     )
     data = _make_question_data()
     data["panel"] = "answer"

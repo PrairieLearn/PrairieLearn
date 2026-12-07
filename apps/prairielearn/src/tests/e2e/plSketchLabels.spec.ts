@@ -4,7 +4,7 @@ import { selectQuestionByQid } from '../../models/question.js';
 
 import { expect, test } from './fixtures.js';
 
-async function expectPointTagOffset(tag: Locator, point: Locator, x: number, y: number) {
+async function expectPointLabelOffset(tag: Locator, point: Locator, x: number, y: number) {
   const position = await point.evaluate((element) => ({
     x: Number(element.getAttribute('cx')),
     y: Number(element.getAttribute('cy')),
@@ -13,12 +13,12 @@ async function expectPointTagOffset(tag: Locator, point: Locator, x: number, y: 
   await expect(tag).toHaveAttribute('y', String(position.y + y));
 }
 
-test('preserves fixed text and math tags across submission, answer, and overlay views', async ({
+test('preserves fixed text and math labels across submission, answer, and overlay views', async ({
   page,
   courseInstance,
 }) => {
   const question = await selectQuestionByQid({
-    qid: 'sketchTags',
+    qid: 'sketchLabels',
     course_id: courseInstance.course_id,
   });
   await page.goto(
@@ -29,7 +29,7 @@ test('preserves fixed text and math tags across submission, answer, and overlay 
   await expect(sketch.locator('.tag:not(.overlay) mjx-container')).toHaveCount(2);
   await expect(sketch.locator('mjx-container [data-mml-node="merror"]')).toHaveCount(0);
 
-  await expectPointTagOffset(
+  await expectPointLabelOffset(
     sketch.locator('.tag:not(.overlay)').filter({ hasText: /^Point / }),
     sketch.locator('.point.plugin-id-given-point').first(),
     16,
@@ -50,13 +50,13 @@ test('preserves fixed text and math tags across submission, answer, and overlay 
   const requestPromise = page.waitForRequest(
     (request) =>
       request.method() === 'POST' &&
-      request.postData()?.includes('tags-sketchresponse-submission') === true,
+      request.postData()?.includes('labels-sketchresponse-submission') === true,
   );
   await page.getByRole('button', { name: /Save & Grade/ }).click();
   const request = await requestPromise;
   const form = request.postDataJSON() as Record<string, string>;
   const saved = JSON.parse(
-    Buffer.from(form['tags-sketchresponse-submission'], 'base64').toString(),
+    Buffer.from(form['labels-sketchresponse-submission'], 'base64').toString(),
   ) as {
     data: Record<string, { tag?: string }[]>;
     gradeable: Record<string, { tag?: string }[]>;
@@ -83,10 +83,10 @@ test('preserves fixed text and math tags across submission, answer, and overlay 
     laterTag.setAttribute('class', 'overlay');
     laterTag.setAttribute('x', '50');
     laterTag.setAttribute('y', '50');
-    laterTag.textContent = 'Later solution annotation';
+    laterTag.textContent = 'Later solution label';
     element.parentElement!.append(laterTag);
   });
-  const laterTag = submission.getByText('Later solution annotation', { exact: true });
+  const laterTag = submission.getByText('Later solution label', { exact: true });
   await expect(laterTag).toBeHidden();
   await overlayToggle.click();
   await expect(overlayToggle).toHaveAttribute('aria-pressed', 'true');

@@ -283,7 +283,7 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
                 read_only or tool_data[initial["toolid"]]["readonly"]
             ):
                 raise ValueError(
-                    "A tag on pl-sketch-initial requires a read-only tool or canvas. "
+                    "A label on pl-sketch-initial requires a read-only tool or canvas. "
                     'Set read-only="true" on the tool or pl-sketch element.'
                 )
             initials.append(initial)
@@ -429,7 +429,7 @@ def _check_tool(tool_tag: lxml.html.HtmlElement) -> SketchTool:
         "helper",
         "read-only",
         "group",
-        "tag-offset",
+        "label-offset",
     ]
 
     # check that required parameters are there for all
@@ -536,15 +536,15 @@ def _check_tool(tool_tag: lxml.html.HtmlElement) -> SketchTool:
         "closed": defaults.get("closed"),
     }
 
-    tag_offset = pl.get_string_attrib(tool_tag, "tag-offset", None)
-    if tag_offset is not None:
+    label_offset = pl.get_string_attrib(tool_tag, "label-offset", None)
+    if label_offset is not None:
         try:
-            xoffset, yoffset = (float(value) for value in tag_offset.split(","))
+            xoffset, yoffset = (float(value) for value in label_offset.split(","))
             if not (math.isfinite(xoffset) and math.isfinite(yoffset)):
                 raise ValueError("Offsets must be finite")
         except ValueError as err:
             raise ValueError(
-                f'Invalid tag-offset "{tag_offset}". Expected two finite numbers separated by a comma.'
+                f'Invalid label-offset "{label_offset}". Expected two finite numbers separated by a comma.'
             ) from err
         tool_params["tag"] = {"xoffset": xoffset, "yoffset": yoffset}
 
@@ -892,9 +892,9 @@ def _check_drawing(
         "fun": drawing_fun,
         "xrange": drawing_xrange,
     }
-    tag = pl.get_string_attrib(drawing_tag, "tag", "")
-    if tag:
-        drawing["tag"] = tag
+    label = pl.get_string_attrib(drawing_tag, "label", "")
+    if label:
+        drawing["tag"] = label
     return drawing
 
 
