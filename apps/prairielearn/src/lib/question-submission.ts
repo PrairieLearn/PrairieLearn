@@ -23,6 +23,9 @@ export function parseSubmissionBody(body: Record<string, any>, questionType: Que
     } catch {
       throw new HttpStatusError(400, 'JSON parse failed on body.postData');
     }
+    if (postData === null || typeof postData !== 'object' || Array.isArray(postData)) {
+      throw new HttpStatusError(400, 'Expected an object in body.postData');
+    }
     variant_id = postData.variant ? postData.variant.id : null;
     submitted_answer = postData.submittedAnswer;
   }

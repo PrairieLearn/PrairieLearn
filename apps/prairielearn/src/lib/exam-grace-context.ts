@@ -35,6 +35,7 @@ const TokenDataSchema = z.object({
   courseInstanceId: IdSchema,
   userId: IdSchema,
   authnUserId: IdSchema,
+  issuedAt: z.iso.datetime(),
   deadline: z.iso.datetime(),
   source: z.enum(['assessment', 'prairietest']),
   canSave: z.boolean(),
@@ -65,8 +66,10 @@ type ExamGraceLocals = Pick<
 export interface VerifiedExamGraceContext {
   assessment: Assessment;
   assessmentInstance: AssessmentInstance;
+  issuedAt: Date;
   deadline: Date;
   source: ExamGraceSource;
+  reservationId: string | null;
   canSave: boolean;
   credit: number | null;
   mode: EnumMode;
@@ -235,6 +238,7 @@ export async function createExamGraceContext(
       courseInstanceId: courseInstance.id,
       userId: locals.user.id,
       authnUserId: locals.authn_user.id,
+      issuedAt: locals.req_date.toISOString(),
       deadline: expiry.deadline.toISOString(),
       source: expiry.source,
       canSave,
@@ -252,6 +256,32 @@ export async function createExamGraceContext(
     assessmentInstanceId: assessmentInstance.id,
     courseInstanceId: courseInstance.id,
   };
+}
+
+export async function isExamGraceDeadlineCurrent(context: VerifiedExamGraceContext) {
+  let reservation: z.infer<typeof ReservationSchema> | null = null;
+  if (context.reservationId !== null) {
+    reservation = await queryOptionalRow(
+      sql.select_optional_reservation,
+      {
+        assessment_id: context.assessmentInstance.assessment_id,
+        user_id: context.userId,
+        reservation_id: context.reservationId,
+        exam_access_end: null,
+        max_access_end: null,
+        reference_date: null,
+      },
+      ReservationSchema,
+    );
+    if (!reservation || reservation.access_start > context.deadline) return false;
+  }
+  const expiry = effectiveDeadline(
+    context.assessmentInstance.date_limit,
+    reservation?.access_end ?? null,
+  );
+  return (
+    expiry?.source === context.source && expiry.deadline.getTime() === context.deadline.getTime()
+  );
 }
 
 /** Checks this capability against current ownership and the current exam deadline. */
@@ -293,43 +323,18 @@ export async function verifyExamGraceContext({
     return null;
   }
 
-  const reservation =
-    data.reservationId === null
-      ? null
-      : await queryOptionalRow(
-          sql.select_optional_reservation,
-          {
-            assessment_id: current.assessment.id,
-            user_id: user.id,
-            reservation_id: data.reservationId,
-            exam_access_end: null,
-            max_access_end: null,
-            reference_date: null,
-          },
-          ReservationSchema,
-        );
-  if (data.reservationId !== null && reservation === null) return null;
-  const expiry = effectiveDeadline(
-    current.assessment_instance.date_limit,
-    reservation?.access_end ?? null,
-  );
-  if (
-    !expiry ||
-    expiry.deadline.toISOString() !== data.deadline ||
-    expiry.source !== data.source ||
-    (reservation !== null && reservation.access_start > expiry.deadline)
-  ) {
-    return null;
-  }
-  return {
+  const context = {
     assessment: current.assessment,
     assessmentInstance: current.assessment_instance,
-    deadline: expiry.deadline,
-    source: expiry.source,
+    issuedAt: new Date(data.issuedAt),
+    deadline: new Date(data.deadline),
+    source: data.source,
+    reservationId: data.reservationId,
     canSave: data.canSave,
     credit: data.credit,
     mode: data.mode,
     userId: user.id,
     authnUserId: authnUser.id,
   };
+  return (await isExamGraceDeadlineCurrent(context)) ? context : null;
 }

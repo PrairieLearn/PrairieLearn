@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
 import {
+  execute,
   loadSqlEquiv,
   queryOptionalRow,
   queryRow,
@@ -32,7 +33,11 @@ import {
   QuestionSchema,
   VariantSchema,
 } from './db-types.js';
-import { type VerifiedExamGraceContext, resolveExamGraceDeadline } from './exam-grace-context.js';
+import {
+  type VerifiedExamGraceContext,
+  isExamGraceDeadlineCurrent,
+  resolveExamGraceDeadline,
+} from './exam-grace-context.js';
 import { features } from './features/index.js';
 import { saveSubmission } from './grading.js';
 import { getGroupConfig, getGroupInfo, getQuestionGroupPermissions } from './groups.js';
@@ -55,6 +60,18 @@ async function lockAssessmentInstance(assessmentInstanceId: string) {
     { assessment_instance_id: assessmentInstanceId },
     AssessmentInstanceSchema,
   );
+}
+
+async function lockAssessmentInstanceForGraceSave(context: VerifiedExamGraceContext) {
+  const instance = await lockAssessmentInstance(context.assessmentInstance.id);
+  if (context.reservationId !== null) {
+    // A proctor may change the reservation independently of the assessment instance.
+    await execute(sql.lock_reservation, { reservation_id: context.reservationId });
+  }
+  if (!(await isExamGraceDeadlineCurrent({ ...context, assessmentInstance: instance }))) {
+    throw new HttpStatusError(403, 'The exam deadline has changed');
+  }
+  return instance;
 }
 
 async function selectGraceVariant(context: VerifiedExamGraceContext, variantId: string) {
@@ -107,12 +124,8 @@ export async function beginExamGraceSave({
     throw new HttpStatusError(403, 'The exam saving period is not available');
   }
   return await runInTransactionAsync(async () => {
-    const instance = await lockAssessmentInstance(context.assessmentInstance.id);
-    if (
-      !instance.open ||
-      (context.source === 'assessment' &&
-        instance.date_limit?.getTime() !== context.deadline.getTime())
-    ) {
+    const instance = await lockAssessmentInstanceForGraceSave(context);
+    if (!instance.open) {
       throw new HttpStatusError(403, 'The exam is no longer accepting submissions');
     }
     await selectGraceVariant(context, variantId);
@@ -149,7 +162,7 @@ export async function saveExamGraceSubmission({
   context: VerifiedExamGraceContext;
   saveId: string;
   formData: Record<string, string | string[]>;
-  now: Date;
+  now: () => Date;
   clientFingerprintId: string;
   course: Parameters<typeof saveSubmission>[3];
 }) {
@@ -157,16 +170,14 @@ export async function saveExamGraceSubmission({
     throw new HttpStatusError(403, 'This exam save is no longer available');
   }
   return await runInTransactionAsync(async () => {
-    const instance = await lockAssessmentInstance(context.assessmentInstance.id);
+    const instance = await lockAssessmentInstanceForGraceSave(context);
     const admission = await selectOptionalAssessmentInstanceGraceSave(saveId);
     if (
       !admission ||
       !idsEqual(admission.assessment_instance_id, instance.id) ||
       !idsEqual(admission.user_id, context.userId) ||
-      admission.expires_at <= now ||
-      admission.deadline.getTime() !== context.deadline.getTime() ||
-      (context.source === 'assessment' &&
-        instance.date_limit?.getTime() !== context.deadline.getTime())
+      admission.expires_at <= now() ||
+      admission.deadline.getTime() !== context.deadline.getTime()
     ) {
       throw new HttpStatusError(403, 'This exam save is no longer available');
     }
@@ -323,9 +334,11 @@ export async function finishExamGraceIfEnabled(
     context: {
       assessment: locals.assessment,
       assessmentInstance: locals.assessment_instance,
+      issuedAt: locals.req_date,
       deadline: expiry.deadline,
       canSave: false,
       source: expiry.source,
+      reservationId: expiry.reservationId,
       credit: locals.authz_result.credit,
       mode: locals.authz_data.mode,
       userId: locals.user.id,
