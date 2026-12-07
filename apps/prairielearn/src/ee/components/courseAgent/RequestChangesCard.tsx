@@ -61,7 +61,7 @@ export function RequestChangesCard({
   const decision = useMutation({
     ...trpc.courseAgent.postReviewDecision.mutationOptions(),
     retry: false,
-    onSuccess: invalidate,
+    onSettled: invalidate,
   });
   const data = review.data;
   const failure =

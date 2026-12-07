@@ -25,7 +25,7 @@ import { config } from '../../../lib/config.js';
 import type { Course, CourseAgentConversation, CourseAgentReview } from '../../../lib/db-types.js';
 import { FileDeleteEditor, FileUploadEditor, MultiEditor } from '../../../lib/editors.js';
 import { parseGithubRepository } from '../../../lib/github-utils.js';
-import { type ServerJobExecutor, getJobSequence } from '../../../lib/server-jobs.js';
+import { type ServerJobExecutor, getOptionalJobSequence } from '../../../lib/server-jobs.js';
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
 import { selectUserById } from '../../../models/user.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
@@ -300,7 +300,10 @@ export async function getAppliedChanges(
 ): Promise<AppliedChanges> {
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentConversationId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
-  const sequence = await getJobSequence(jobSequenceId, conversation.course_id);
+  const sequence = await getOptionalJobSequence(jobSequenceId, conversation.course_id);
+  if (!sequence || sequence.jobs.length === 0) {
+    throw new HttpStatusError(404, 'Save job not found.');
+  }
   const { status } = sequence.jobs[0];
   if (status === 'Running' || status === 'Stopping') return { status: 'running' };
   return { status: 'finished', result: getReviewJobResult(sequence, mode) };

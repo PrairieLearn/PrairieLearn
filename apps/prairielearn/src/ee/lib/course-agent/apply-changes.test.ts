@@ -7,7 +7,7 @@ import { HttpStatusError } from '@prairielearn/error';
 
 import type { Course, CourseAgentConversation, User } from '../../../lib/db-types.js';
 import { FileDeleteEditor, FileUploadEditor, type MultiEditor } from '../../../lib/editors.js';
-import { createServerJob, getJobSequence } from '../../../lib/server-jobs.js';
+import { createServerJob, getOptionalJobSequence } from '../../../lib/server-jobs.js';
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
 import {
   insertCoursePermissionsByUserUid,
@@ -49,12 +49,11 @@ vi.mock('../../../lib/editors.js', () => ({
 }));
 vi.mock(import('../../../lib/server-jobs.js'), async (importOriginal) => ({
   ...(await importOriginal()),
-  getJobSequence: vi.fn(),
+  getOptionalJobSequence: vi.fn(),
 }));
 vi.mock('./client.js', () => ({
   getCourseAgentReview: vi.fn(),
   decideCourseAgentReview: vi.fn(),
-  resumeCourseAgentConversation: vi.fn(),
 }));
 vi.mock('./review-diff.js', () => ({ createReviewDiff: vi.fn(async () => []) }));
 
@@ -132,7 +131,7 @@ beforeEach(() => {
   executeEditor.mockImplementation(async () => {
     sequence.jobs[0].data = { saveSucceeded: true, syncSucceeded: true };
   });
-  vi.mocked(getJobSequence).mockResolvedValue(sequence);
+  vi.mocked(getOptionalJobSequence).mockResolvedValue(sequence);
   prepareJob.mockResolvedValue({
     jobSequenceId: sequence.id,
     execute: vi.fn(),
@@ -192,11 +191,16 @@ it.each(modes)(
   },
 );
 
-it('reports a save that is still running', async () => {
+it('reports a save that is still running, and 404 when the job is missing', async () => {
   sequence.jobs[0].status = 'Running';
   await expect(
     getAppliedChanges(conversation.agent_conversation_id, jobSequenceId, 'github'),
   ).resolves.toEqual({ status: 'running' });
+
+  vi.mocked(getOptionalJobSequence).mockResolvedValueOnce(null);
+  await expect(
+    getAppliedChanges(conversation.agent_conversation_id, jobSequenceId, 'github'),
+  ).rejects.toMatchObject({ status: 404 });
 });
 
 it('refuses to save for an owner who can no longer use the course agent, leaving it pending', async () => {

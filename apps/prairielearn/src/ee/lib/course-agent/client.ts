@@ -189,13 +189,13 @@ export async function decideCourseAgentReview(
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify(decision),
-    // The service waits up to a minute for PrairieLearn to run an action.
-    signal: AbortSignal.timeout(90_000),
+    // Starting a save job waits up to 30 seconds for PrairieLearn to answer.
+    signal: AbortSignal.timeout(45_000),
   });
   if (response.status === 404) {
     throw new error.HttpStatusError(409, 'This request is no longer pending.');
   }
   if (response.status === 409) throw new error.HttpStatusError(409, await response.text());
   if (!response.ok) throw new error.HttpStatusError(502, 'Could not record the decision.');
-  return z.strictObject({ decision: z.enum(['approved', 'denied']) }).parse(await response.json());
+  return z.object({ decision: z.enum(['approved', 'denied']) }).parse(await response.json());
 }

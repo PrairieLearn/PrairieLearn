@@ -232,7 +232,7 @@ export type ReviewSnapshot = z.infer<typeof ReviewSnapshotSchema>;
  * and asks PrairieLearn to save approved changes; the snapshot is kept until the agent receives
  * the result.
  */
-export const ChangesReviewSchema = z.strictObject({
+export const ChangesReviewSchema = z.object({
   id: z.uuid(),
   kind: z.literal('changes'),
   snapshot: ReviewSnapshotSchema.nullable(),
@@ -269,15 +269,15 @@ export const ApplyChangesInput = z.strictObject({ reviewId: z.uuid() });
  * the course; a refused request is still pending.
  */
 export const ApplyChangesResponseSchema = z.discriminatedUnion('status', [
-  z.strictObject({ status: z.literal('started'), jobSequenceId: z.string() }),
-  z.strictObject({ status: z.literal('refused'), message: z.string().min(1) }),
+  z.object({ status: z.literal('started'), jobSequenceId: z.string() }),
+  z.object({ status: z.literal('refused'), message: z.string().min(1) }),
 ]);
 
 export type ApplyChangesResponse = z.infer<typeof ApplyChangesResponseSchema>;
 
 export const AppliedChangesSchema = z.discriminatedUnion('status', [
-  z.strictObject({ status: z.literal('running') }),
-  z.strictObject({ status: z.literal('finished'), result: RequestChangesResultSchema }),
+  z.object({ status: z.literal('running') }),
+  z.object({ status: z.literal('finished'), result: RequestChangesResultSchema }),
 ]);
 
 export type AppliedChanges = z.infer<typeof AppliedChangesSchema>;
@@ -444,7 +444,7 @@ export type SteerPart = z.infer<typeof SteerPartSchema>;
 
 /**
  * A `data-review` part, which shows a review in chat history by ID. The card loads the review's
- * state, including whether PrairieLearn approved it automatically, from PrairieLearn.
+ * state, including whether it was approved automatically, from PrairieLearn.
  */
 export const ReviewPartSchema = z.object({ reviewId: z.string() });
 
