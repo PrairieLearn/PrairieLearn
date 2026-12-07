@@ -40,7 +40,7 @@ export function RequestChangesCard({
   reviewId: string;
   /** For an action request, the action's name, known before the request loads. */
   action?: string;
-  /** PrairieLearn is deciding this review under auto-approve. */
+  /** This review is being approved automatically. */
   autoApproving: boolean;
   /** The instructor approved this review and turned on auto-approve for the conversation. */
   onAlwaysApprove: () => void;
@@ -386,7 +386,7 @@ function CardBody({ children }: { children: ReactNode }) {
 function StatusLine({ className, children }: { className?: string; children: ReactNode }) {
   return (
     <p className={clsx('mb-0', className)} role="status">
-      <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
+      <Spinner as="span" animation="border" size="sm" className="me-2" aria-hidden="true" />
       {children}
     </p>
   );
