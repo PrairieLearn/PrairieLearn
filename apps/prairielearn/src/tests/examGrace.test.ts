@@ -398,7 +398,7 @@ describe('Exam grace server', { concurrent: false }, () => {
   test('retries a completed save without duplicating it or delaying finalization', async () => {
     await withExam(async (fixture) => {
       const { token } = await client(fixture, start).context.query();
-      const admission = await client(fixture, at(1_000)).beginSave.mutate({
+      const admission = await client(fixture, at(20_000)).beginSave.mutate({
         token,
         variantId: fixture.variantId,
       });
@@ -407,7 +407,7 @@ describe('Exam grace server', { concurrent: false }, () => {
         saveId: admission.id,
         formData: { __variant_id: fixture.variantId, c: '17' },
       };
-      const saved = await client(fixture, at(2_000)).save.mutate(input);
+      const saved = await client(fixture, at(21_000)).save.mutate(input);
       expect(await client(fixture, at(31_000)).save.mutate(input)).toEqual(saved);
       expect(await client(fixture, at(60_001)).finish.mutate({ token })).toEqual({
         status: 'finished',
