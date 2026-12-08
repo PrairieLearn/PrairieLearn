@@ -132,7 +132,12 @@ export function initializeExamGraceStatus(
         };
         tick();
         interval = window.setInterval(tick, 250);
-        timeout = window.setTimeout(() => void refresh(), Math.max(0, end - performance.now()));
+        const remaining = Math.max(0, end - performance.now());
+        // An ungraded workspace has no Save action that could discover a short extension.
+        timeout = window.setTimeout(
+          () => void refresh(),
+          onActive ? Math.min(remaining, 2000) : remaining,
+        );
       } else if (status.source === 'prairietest') {
         unavailable();
       } else if (status.phase === 'finished') {

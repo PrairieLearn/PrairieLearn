@@ -959,7 +959,8 @@ for (const hasGradedFiles of [true, false]) {
     await expect(workspaceFrame).toBeHidden();
     await expect(workspaceFrame).toHaveJSProperty('inert', true);
 
-    await extendExam(exam.assessmentInstanceId, student, afterDeadline(60_000));
+    const extensionMS = hasGradedFiles ? 60_000 : 10_000;
+    await extendExam(exam.assessmentInstanceId, student, afterDeadline(extensionMS));
     if (hasGradedFiles) {
       const rejectedSave = page.waitForResponse('**/trpc/examGrace.beginSave');
       await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
@@ -968,8 +969,8 @@ for (const hasGradedFiles of [true, false]) {
       await expect(
         modal.getByText('This workspace has no files configured for grading.'),
       ).toBeVisible();
-      await setDate(page, baseURL, afterDeadline(31_000), 'Public');
-      await page.clock.fastForward(30_000);
+      await setDate(page, baseURL, afterDeadline(3_000), 'Public');
+      await page.clock.fastForward(2_000);
     }
     await expect(modal).not.toBeVisible();
     await expect(page).toHaveURL(`/pl/workspace/${workspaceId}`);
@@ -984,8 +985,8 @@ for (const hasGradedFiles of [true, false]) {
       animations: 'disabled',
     });
 
-    await setDate(page, baseURL, afterDeadline(61_000), 'Public');
-    await page.clock.fastForward(hasGradedFiles ? 60_000 : 30_000);
+    await setDate(page, baseURL, afterDeadline(extensionMS + 1_000), 'Public');
+    await page.clock.fastForward(extensionMS);
     await expect(modal).toBeVisible();
     await expect(workspaceFrame).toBeHidden();
     await expect(workspaceFrame).toHaveJSProperty('inert', true);
