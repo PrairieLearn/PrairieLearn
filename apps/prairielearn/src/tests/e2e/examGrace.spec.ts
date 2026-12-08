@@ -1052,7 +1052,8 @@ test('unloads the workspace editor at expiry and offers the latest saved files o
     "couldn't confirm that your workspace files were submitted",
   );
   await expect(workspaceModal.getByRole('button', { name: 'Try again' })).toBeEnabled();
-  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(120_000));
+  // Playwright's clock keeps the elapsed test time across the workspace reload.
+  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(300_000));
   await setDate(page, baseURL, afterDeadline(63_000), 'Public');
   await workspaceTab.clock.fastForward(62_000);
   await expect(workspaceModal).not.toBeVisible();
