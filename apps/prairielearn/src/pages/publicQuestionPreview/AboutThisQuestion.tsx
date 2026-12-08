@@ -17,32 +17,59 @@ export function AboutThisQuestion({
   const code = course.short_name?.trim();
   const { copy, link } = details.reuseOptions;
   return renderHtml(
-    <details className="border-bottom px-3 py-2">
-      <summary>About this question</summary>
-      <dl className="row mt-2 mb-0">
-        <dt className="col-sm-3">Topic</dt>
-        <dd className="col-sm-9">
-          {details.topic ? <TopicBadge topic={details.topic} /> : 'No topic assigned'}
-        </dd>
-        <dt className="col-sm-3">Tags</dt>
-        <dd className="col-sm-9">
-          {details.tags.length ? <TagBadgeList tags={details.tags} /> : 'No tags'}
-        </dd>
-        <dt className="col-sm-3">Source course</dt>
-        <dd className="col-sm-9">
-          {title && code && title !== code
-            ? `${title} (${code})`
-            : title || code || course.sharing_name || 'Example course'}
-        </dd>
-        <dt className="col-sm-3">Institution</dt>
-        <dd className="col-sm-9">{details.institution_name}</dd>
-        <dt className="col-sm-3">Reuse options</dt>
-        <dd className="col-sm-9 mb-0">
-          {copy && <div>Copy an editable version into your course.</div>}
-          {link && <div>Link to the original question from your course.</div>}
-          {!copy && !link && 'Preview only'}
-        </dd>
-      </dl>
+    <details>
+      <summary id="about-this-question" className="card-header rounded-0">
+        About this question
+      </summary>
+      <div className="card-body table-responsive border-bottom">
+        <table
+          className="table table-sm table-borderless two-column-description mb-0"
+          aria-labelledby="about-this-question"
+        >
+          <tbody>
+            <tr>
+              <th scope="row">Topic</th>
+              <td>
+                {details.topic ? (
+                  <TopicBadge topic={details.topic} />
+                ) : (
+                  <span className="text-muted">No topic assigned</span>
+                )}
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Tags</th>
+              <td>
+                {details.tags.length ? (
+                  <TagBadgeList tags={details.tags} />
+                ) : (
+                  <span className="text-muted">No tags</span>
+                )}
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Source course</th>
+              <td>
+                {title && code && title !== code
+                  ? `${title} (${code})`
+                  : title || code || course.sharing_name || 'Example course'}
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Institution</th>
+              <td>{details.institution_name}</td>
+            </tr>
+            <tr>
+              <th scope="row">Reuse options</th>
+              <td>
+                {copy && <div>Copy an editable version into your course.</div>}
+                {link && <div>Link to the original question from your course.</div>}
+                {!copy && !link && 'Preview only'}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </details>,
   );
 }
