@@ -352,7 +352,12 @@ export function initializeExamGrace(
         if (settled) return;
         showStatus('saved');
       } catch (err) {
+        // A recovery on this tab may already have restored the editor while this save was pending.
+        // oxlint-disable-next-line typescript/no-unnecessary-condition -- An asynchronous handler can settle the prompt.
+        if (settled) return;
         if (await resumeIfForbidden(err)) return;
+        // oxlint-disable-next-line typescript/no-unnecessary-condition -- The access check above is asynchronous.
+        if (settled) return;
         if (!admitted) {
           // A lost response can hide an accepted save. Retry the same ID until its lifetime runs out.
           if (err instanceof TRPCClientError && err.data) {
