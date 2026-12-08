@@ -82,6 +82,45 @@ export async function captureExamGraceSnapshot({
   }
 }
 
+interface WorkspaceLaunch { id: string; version: number; launch_uuid: string | null }
+
+async function stopPausedWorkspace(workspace: WorkspaceLaunch, instanceId: string) {
+  // The host prunes stopped workspaces. Never stop a replacement launch or another host's workspace.
+  await sqldb.runInTransactionAsync(async () => {
+    const current = await sqldb.queryOptionalScalar(
+      sql.lock_current_launch,
+      {
+        workspace_id: workspace.id,
+        version: workspace.version,
+        launch_uuid: workspace.launch_uuid,
+        instance_id: instanceId,
+      },
+      z.coerce.string(),
+    );
+    if (current) {
+      await updateWorkspaceState(
+        current,
+        'stopped',
+        'The workspace could not resume. Please relaunch it.',
+      );
+    }
+  });
+}
+
+export async function resumeWorkspaceAfterHostRestart(
+  container: Parameters<typeof unpauseWorkspaceContainer>[0],
+  workspace: WorkspaceLaunch,
+  instanceId: string,
+) {
+  try {
+    await unpauseWorkspaceContainer(container);
+  } catch (err) {
+    logger.error(`Error resuming workspace ${workspace.id} after host restart`, err);
+    Sentry.captureException(err);
+    await stopPausedWorkspace(workspace, instanceId);
+  }
+}
+
 export async function startExamGraceSnapshotScheduler({
   instanceId,
   docker,
@@ -137,29 +176,6 @@ export async function startExamGraceSnapshotScheduler({
     );
   }
 
-  async function stopPausedWorkspace(snapshot: z.infer<typeof SnapshotSchema>) {
-    // The host prunes stopped workspaces. Never stop a replacement launch or another host's workspace.
-    await sqldb.runInTransactionAsync(async () => {
-      const current = await sqldb.queryOptionalScalar(
-        sql.lock_current_launch,
-        {
-          workspace_id: snapshot.workspace_id,
-          version: snapshot.workspace_version,
-          launch_uuid: snapshot.launch_uuid,
-          instance_id: instanceId,
-        },
-        z.coerce.string(),
-      );
-      if (current) {
-        await updateWorkspaceState(
-          current,
-          'stopped',
-          'The workspace could not resume. Please relaunch it.',
-        );
-      }
-    });
-  }
-
   async function capture(snapshot: z.infer<typeof SnapshotSchema>) {
     try {
       if (snapshot.workspace_version !== snapshot.current_version) {
@@ -201,7 +217,15 @@ export async function startExamGraceSnapshotScheduler({
               unpauseWorkspaceContainer(
                 container,
                 info.Names.includes(`/workspace-${snapshot.launch_uuid}`)
-                  ? () => stopPausedWorkspace(snapshot)
+                  ? () =>
+                      stopPausedWorkspace(
+                        {
+                          id: snapshot.workspace_id,
+                          version: snapshot.workspace_version,
+                          launch_uuid: snapshot.launch_uuid,
+                        },
+                        instanceId,
+                      )
                   : undefined,
               ),
           })),

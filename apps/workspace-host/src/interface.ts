@@ -31,8 +31,11 @@ import * as workspaceUtils from '@prairielearn/workspace-utils';
 
 import { makeAwsClientConfig, makeS3ClientConfig } from './lib/aws.js';
 import { config, loadConfig } from './lib/config.js';
-import { parseDockerLogs, unpauseWorkspaceContainer } from './lib/docker.js';
-import { startExamGraceSnapshotScheduler } from './lib/exam-grace-snapshots.js';
+import { parseDockerLogs } from './lib/docker.js';
+import {
+  resumeWorkspaceAfterHostRestart,
+  startExamGraceSnapshotScheduler,
+} from './lib/exam-grace-snapshots.js';
 import { APP_ROOT_PATH, REPOSITORY_ROOT_PATH } from './lib/paths.js';
 import * as socketServer from './lib/socket-server.js';
 
@@ -330,7 +333,11 @@ async
             container.Names.includes(`/workspace-${workspace.launch_uuid}`) &&
             container.State === 'paused'
           ) {
-            await unpauseWorkspaceContainer(docker.getContainer(container.Id));
+            await resumeWorkspaceAfterHostRestart(
+              docker.getContainer(container.Id),
+              workspace,
+              workspace_server_settings.instance_id!,
+            );
           }
           continue;
         }

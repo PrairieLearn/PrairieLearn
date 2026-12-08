@@ -9,10 +9,13 @@ import { z } from 'zod';
 import * as sqldb from '@prairielearn/postgres';
 import { withResolvers } from '@prairielearn/utils';
 import { extractZipArchive } from '@prairielearn/utils/zip';
-import { getWorkspaceExamGraceSnapshotPath } from '@prairielearn/workspace-utils';
+import * as workspaceUtils from '@prairielearn/workspace-utils';
 
 import { config } from '../lib/config.js';
-import { startExamGraceSnapshotScheduler } from '../lib/exam-grace-snapshots.js';
+import {
+  resumeWorkspaceAfterHostRestart,
+  startExamGraceSnapshotScheduler,
+} from '../lib/exam-grace-snapshots.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
@@ -27,6 +30,25 @@ describe('exam workspace snapshot scheduler', () => {
     await sqldb.execute(sql.create_tables);
   });
   afterAll(async () => postgres.dropDatabase());
+
+  it('recovers one failed restart without stopping a replacement launch', async () => {
+    await postgres.resetDatabase();
+    await sqldb.execute(sql.insert_workspaces, { count: 1, deadline: new Date() });
+    using stop = vi.spyOn(workspaceUtils, 'updateWorkspaceState').mockResolvedValue(undefined);
+    const container = {
+      unpause: async () => {
+        throw new Error('Docker unavailable');
+      },
+      inspect: async () => ({ State: { Paused: true } }),
+    };
+    const workspace = { id: '1', version: 1, launch_uuid: 'launch-1' };
+    await resumeWorkspaceAfterHostRestart(container, workspace, 'snapshot-test');
+    expect(stop).toHaveBeenCalledWith('1', 'stopped', expect.any(String));
+
+    await sqldb.execute(sql.change_launch_uuid);
+    await resumeWorkspaceAfterHostRestart(container, workspace, 'snapshot-test');
+    expect(stop).toHaveBeenCalledOnce();
+  });
 
   async function withBlockedCaptures(
     count: number,
@@ -135,7 +157,7 @@ describe('exam workspace snapshot scheduler', () => {
       });
       const extractedPath = path.join(root, 'extracted');
       await extractZipArchive({
-        archivePath: getWorkspaceExamGraceSnapshotPath(root, '3', 1, deadline),
+        archivePath: workspaceUtils.getWorkspaceExamGraceSnapshotPath(root, '3', 1, deadline),
         destinationDir: extractedPath,
         maxEntries: 10,
         maxExtractedBytes: 1024,
