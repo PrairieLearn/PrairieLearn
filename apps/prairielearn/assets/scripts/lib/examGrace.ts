@@ -192,6 +192,9 @@ export function initializeExamGrace(
     };
     const showStatus = (outcome: 'saved' | 'discarded' | 'clean' | 'expired') => {
       const ungradedWorkspace = outcome === 'clean' && options.variantId !== undefined;
+      const savedMessage = workspaceOnly
+        ? `Workspace files for ${questionLabel} were saved.`
+        : `Your answers for ${questionLabel} were saved.`;
       settled = true;
       window.clearTimeout(timer);
       tabs.setPendingQuestion(null);
@@ -217,18 +220,15 @@ export function initializeExamGrace(
               : outcome === 'discarded'
                 ? 'Answers discarded'
                 : 'Time limit expired',
+          savedMessage: outcome === 'saved' ? savedMessage : undefined,
           graceMessage:
-            outcome === 'saved'
-              ? workspaceOnly
-                ? `Workspace files for ${questionLabel} were saved.`
-                : `Your answers for ${questionLabel} were saved.`
-              : outcome === 'discarded'
-                ? `Unsaved work for ${questionLabel} was discarded.`
-                : ungradedWorkspace
-                  ? 'This workspace has no files configured for grading.'
-                  : outcome === 'clean'
-                    ? 'There are no unsaved answers on this tab.'
-                    : 'The saving period has ended. Unsaved work on this tab was not submitted.',
+            outcome === 'discarded'
+              ? `Unsaved work for ${questionLabel} was discarded.`
+              : ungradedWorkspace
+                ? 'This workspace has no files configured for grading.'
+                : outcome === 'clean'
+                  ? 'There are no unsaved answers on this tab.'
+                  : 'The saving period has ended. Unsaved work on this tab was not submitted.',
         },
       );
       updateOtherTabs = status.updatePendingQuestions;

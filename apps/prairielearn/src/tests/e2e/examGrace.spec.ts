@@ -464,6 +464,7 @@ test('retries a stalled admission after the server cutoff and saves the frozen a
   const retried = (await retryRequest).postDataJSON() as { json: { saveId: string } };
   expect(retried.json.saveId).toBe(first.json.saveId);
   await expect(modal).toHaveAccessibleName('Finishing your exam');
+  await expect(modal.getByRole('status')).toContainText(/Your answers for .+ were saved/);
   const submission = await queryRow(
     sql.select_latest_submission,
     { instance_question_id: exam.instanceQuestionId },

@@ -33,6 +33,7 @@ export function initializeExamGraceStatus(
     heading,
     tabs,
     onActive,
+    savedMessage,
     graceHeading = 'Time limit expired',
     graceMessage = 'Your exam time has ended.',
   }: {
@@ -42,6 +43,7 @@ export function initializeExamGraceStatus(
     onActive?: (context: ExamGraceClientContext, remainingMS: number) => void;
     graceHeading?: string;
     graceMessage?: string;
+    savedMessage?: string;
   },
 ) {
   const client = createAssessmentInstanceTrpcClient(options);
@@ -124,7 +126,7 @@ export function initializeExamGraceStatus(
         return;
       } else if (status.phase === 'grace') {
         heading.textContent = graceHeading;
-        message.textContent = graceMessage;
+        message.textContent = savedMessage ?? graceMessage;
         countdownRow.hidden = false;
         const end = performance.now() + remainingAt(status.clientEnd, status.serverNow, startedAt);
         const tick = () => {
@@ -144,7 +146,9 @@ export function initializeExamGraceStatus(
         navigate(`${ordinaryOverview}?timeLimitExpired=true`);
       } else {
         heading.textContent = 'Finishing your exam';
-        message.textContent = 'Please wait while your saved answers are finalized.';
+        message.textContent = [savedMessage, 'Please wait while your saved answers are finalized.']
+          .filter(Boolean)
+          .join(' ');
         countdownRow.hidden = true;
         const remaining = remainingAt(status.serverEnd, status.serverNow, startedAt);
         if (remaining > 0) {
