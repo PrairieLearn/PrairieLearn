@@ -31,5 +31,5 @@ onDocumentReady(() => {
       },
     );
   }
-  startCountdown(data.serverRemainingMS);
+  startCountdown(controller.serverClock.remainingEditingMS(data.examGrace.context.deadline));
 });

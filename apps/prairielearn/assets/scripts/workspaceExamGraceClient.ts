@@ -44,5 +44,5 @@ onDocumentReady(() => {
       },
     );
   }
-  startCountdown(data.serverRemainingMS);
+  startCountdown(controller.serverClock.remainingEditingMS(config.context.deadline));
 });

@@ -691,15 +691,22 @@ test('keeps the question editable after a deadline extension', async ({
   await page.goto(exam.questionUrl);
   const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
   await answer.fill('17');
+  // A conservative local timer can reach zero before the server deadline.
+  await setDate(page, baseURL, afterDeadline(-8_000), 'Public');
+  const earlyCheck = page.waitForResponse('**/trpc/examGrace.context?*');
+  await page.clock.fastForward(61_000);
+  expect((await earlyCheck).ok()).toBe(true);
+  await expect(page.getByText(/Time remaining:\s*[78] sec/)).toBeVisible();
+  await answer.fill('19');
   await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(60_000));
   await setDate(page, baseURL, afterDeadline(1_000), 'Public');
   const contextRefresh = page.waitForResponse('**/trpc/examGrace.context?*');
-  await page.clock.fastForward(61_000);
+  await page.clock.fastForward(9_000);
   expect((await contextRefresh).ok()).toBe(true);
   await expect(page.getByText(/Time remaining:\s*[1-9]\d* sec/)).toBeVisible();
   await expect(page).toHaveURL(exam.questionUrl);
   await expect(page.getByRole('dialog', { name: 'Time limit expired' })).not.toBeVisible();
-  await expect(answer).toHaveValue('17');
+  await expect(answer).toHaveValue('19');
   await answer.fill('23');
 
   await setDate(page, baseURL, afterDeadline(61_000), 'Public');
@@ -717,7 +724,7 @@ test('keeps the question editable after a deadline extension', async ({
   expect(submission).toMatchObject({ raw_submitted_answer: { c: '23' }, grace_period: true });
 });
 
-test('freezes the answer at the deadline when the timer response is delayed', async ({
+test('freezes the answer at the sampled deadline after a delayed page and timer response', async ({
   page,
   baseURL,
   courseInstance,
@@ -726,11 +733,21 @@ test('freezes the answer at the deadline when the timer response is delayed', as
   const exam = await setupExam(student, courseInstance.id, { timeLimitMin: 2 });
   await page.clock.install({ time: start });
   await setDate(page, baseURL, start, 'Public');
+  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(65_000));
+  await page.route(
+    '**/examGraceClient-*.js',
+    async (route) => {
+      await page.clock.fastForward(8_000);
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await page.goto(exam.questionUrl);
+  await expect(page.getByText('Time remaining: 1 min')).toBeVisible();
   const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
   await answer.fill('17');
-  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(10_000));
-  await setDate(page, baseURL, deadline, 'Public');
+  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(18_000));
+  await setDate(page, baseURL, afterDeadline(8_000), 'Public');
   await page.route(
     '**/time_remaining',
     async (route) => {
@@ -743,7 +760,7 @@ test('freezes the answer at the deadline when the timer response is delayed', as
   await page.clock.fastForward(60_000);
   await expect(page.getByText(/Time remaining:\s*[12] sec/)).toBeVisible();
 
-  await setDate(page, baseURL, afterDeadline(11_000), 'Public');
+  await setDate(page, baseURL, afterDeadline(19_000), 'Public');
   await page.clock.fastForward(3_000);
   await expect(page.getByRole('dialog', { name: 'Time limit expired' })).toBeVisible();
   await page.keyboard.type('99');
