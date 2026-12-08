@@ -219,6 +219,10 @@ WHERE
 -- BLOCK select_assessments_referencing_questions
 SELECT DISTINCT
   a.id AS assessment_id,
+  (
+    NULLIF(a.sync_errors, '') IS NOT NULL
+    OR NULLIF(a.sync_warnings, '') IS NOT NULL
+  ) AS has_sync_diagnostics,
   aset.abbreviation || a.number AS assessment_label,
   aset.color AS assessment_color,
   aset.abbreviation AS assessment_set_abbreviation,

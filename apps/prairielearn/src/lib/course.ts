@@ -20,7 +20,6 @@ import { syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 import * as courseDB from '../sync/course-db.js';
 import * as infofile from '../sync/infofile.js';
-import { type QuestionRenameScope } from '../sync/questionRenameSync.js';
 import {
   getQuestionSyncPlan,
   syncQuestionMetadata,
@@ -82,7 +81,6 @@ export async function syncCourseFromDisk({
   job,
   preparedCourseData,
   editedPaths = [],
-  renameScope,
   forceFull = false,
   fromWorkingTree = false,
 }: {
@@ -92,7 +90,6 @@ export async function syncCourseFromDisk({
   job: ServerJob;
   preparedCourseData?: PreparedCourseData;
   editedPaths?: string[];
-  renameScope?: QuestionRenameScope | null;
   forceFull?: boolean;
   fromWorkingTree?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
@@ -137,7 +134,6 @@ export async function syncCourseFromDisk({
             oldHash: startGitHash,
             newHash: endGitHash,
             editedPaths,
-            renameScope,
           }),
         )
       : null;

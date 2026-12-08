@@ -19,7 +19,7 @@ import { getCourseCommitHash, selectCourseById } from '../models/course.js';
 import { selectQuestionByQid } from '../models/question.js';
 import { selectUserById } from '../models/user.js';
 import * as courseDB from '../sync/course-db.js';
-import { verifyQuestionRename } from '../sync/questionRenameSync.js';
+import { getQuestionSyncPlan } from '../sync/questionSync.js';
 
 import { type CourseRepoFixture, createCourseRepoFixture } from './helperCourse.js';
 import * as helperServer from './helperServer.js';
@@ -326,6 +326,41 @@ describe('question QID sync with real Git and a course subdirectory', () => {
     },
   );
 
+  it('refreshes assessment warnings that name the old QID', async () => {
+    const assessmentDir = path.join(fixture.courseOriginDir, 'courseInstances/Fa18/assessments');
+    const template = await fs.readJson(path.join(assessmentDir, 'HW1/infoAssessment.json'));
+    const warningDir = path.join(assessmentDir, 'warning');
+    await fs.outputJson(path.join(warningDir, 'infoAssessment.json'), {
+      ...template,
+      uuid: randomUUID(),
+      number: '4',
+      zones: [{ questions: [{ alternatives: [{ id: qid, points: 10, maxPoints: 5 }] }] }],
+    });
+    const gitOptions = { cwd: fixture.courseOriginDir };
+    await execa('git', ['add', '.'], gitOptions);
+    await execa('git', ['commit', '-m', 'Add assessment with a points warning'], gitOptions);
+    await sync();
+    try {
+      const before = await captureDatabaseSnapshot();
+      const assessment = before.assessments.find((a) => a.tid === 'warning')!;
+      assert.isNull(assessment.sync_errors);
+      assert.include(
+        assessment.sync_warnings!,
+        `Question "${qid}": "points" (10) should not exceed`,
+      );
+
+      const oldQid = qid;
+      await rename('title');
+      const after = await captureDatabaseSnapshot();
+      const renamed = after.assessments.find((a) => a.id === assessment.id)!;
+      assert.equal(renamed.sync_warnings, assessment.sync_warnings!.replace(oldQid, qid));
+    } finally {
+      await execa('git', ['rm', '-r', warningDir], gitOptions);
+      await execa('git', ['commit', '-m', 'Remove assessment with a points warning'], gitOptions);
+      await sync();
+    }
+  });
+
   it('uses full sync to repair an assessment that only referenced the destination QID', async () => {
     const destination = qid === 'test/question' ? 'renamed/nested/question' : 'test/question';
     const original = await fs.readJson(
@@ -381,12 +416,28 @@ describe('question QID sync with real Git and a course subdirectory', () => {
     assertSnapshotsMatch(after, await captureDatabaseSnapshot());
   });
 
-  it('rejects a copy that keeps the original question directory', async () => {
+  it('rejects a rename that leaves files in the original question directory', async () => {
     const checkout = path.join(fixture.baseDir, 'copy-check');
     await execa('git', ['clone', path.dirname(fixture.courseLiveDir), checkout]);
     const directory = path.join(checkout, 'course');
     const { stdout: oldHash } = await execa('git', ['rev-parse', 'HEAD'], { cwd: directory });
-    await fs.copy(path.join(directory, 'questions', qid), path.join(directory, 'questions/copied'));
+    const course = { ...(await selectCourseById('1')), path: directory };
+    const user = await selectUserById('1');
+    const question = await selectQuestionByQid({ course_id: course.id, qid });
+    const editor = new QuestionRenameEditor({
+      locals: {
+        course,
+        user,
+        question,
+        authz_data: { has_course_permission_edit: true, authn_user: user },
+      },
+      qid_new: 'copied',
+    });
+    await editor.write();
+    await fs.copy(
+      path.join(directory, 'questions/copied/question.html'),
+      path.join(directory, 'questions', qid, 'question.html'),
+    );
     await execa('git', ['add', '.'], { cwd: directory });
     await execa(
       'git',
@@ -397,26 +448,12 @@ describe('question QID sync with real Git and a course subdirectory', () => {
         'user.email=test@example.com',
         'commit',
         '-m',
-        'Copy question',
+        'Leave content behind after a question rename',
       ],
       { cwd: directory },
     );
     const { stdout: newHash } = await execa('git', ['rev-parse', 'HEAD'], { cwd: directory });
-    assert.isNull(
-      await verifyQuestionRename({
-        coursePath: directory,
-        oldHash,
-        newHash,
-        scope: {
-          kind: 'rename',
-          qid,
-          newQid: 'copied',
-          uuid: (await selectQuestionByQid({ course_id: '1', qid })).uuid!,
-          relativeFilePath: path.join('questions', qid, 'info.json'),
-          assessmentPaths: [],
-        },
-      }),
-    );
+    assert.isNull(await getQuestionSyncPlan({ course, oldHash, newHash }));
   });
   it('uses full sync to recover an assessment JSON repair accumulated before a rename', async () => {
     const assessmentPath = 'courseInstances/Fa18/assessments/HW1/infoAssessment.json';

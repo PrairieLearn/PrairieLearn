@@ -200,6 +200,7 @@ export async function selectAssessmentToolDefaults({ assessment_id }: { assessme
 
 const AssessmentReferencingQuestionsSchema = z.object({
   assessment_id: IdSchema,
+  has_sync_diagnostics: z.boolean(),
   assessment_label: z.string(),
   assessment_color: AssessmentSetSchema.shape.color,
   assessment_set_abbreviation: AssessmentSetSchema.shape.abbreviation,
