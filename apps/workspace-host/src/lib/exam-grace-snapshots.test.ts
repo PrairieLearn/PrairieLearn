@@ -45,11 +45,11 @@ describe('exam workspace snapshots', () => {
           },
         },
       ],
-      capture: () => writeSnapshot(directory.path),
-      now: () => {
+      capture: async () => {
         assert.isTrue(paused);
-        return new Date(deadline.getTime() - 1);
+        await writeSnapshot(directory.path);
       },
+      now: () => new Date(deadline.getTime() - 1),
     });
 
     assert.isFalse(paused);
@@ -87,29 +87,28 @@ describe('exam workspace snapshots', () => {
     }
   });
 
-  it('resumes the container without publishing files when the pause finishes too late', async () => {
-    await using directory = await mkdtempDisposable(path.join(os.tmpdir(), 'exam-snapshot-'));
-    let paused = false;
-    await expect(
-      captureExamGraceSnapshot({
-        deadline,
-        containers: [
-          {
-            pause: async () => {
-              paused = true;
-            },
-            unpause: async () => {
-              paused = false;
-            },
-          },
-        ],
-        capture: () => writeSnapshot(directory.path),
-        now: () => new Date(deadline.getTime() + 1),
-      }),
-    ).rejects.toThrow('before the exam deadline');
-    assert.isFalse(paused);
-    assert.isEmpty(await fs.readdir(directory.path));
-  });
+  it.each(['before', 'during'] as const)(
+    'rejects a capture when the deadline passes %s the Docker pause',
+    async (when) => {
+      let time = new Date(deadline.getTime() + (when === 'before' ? 1 : -1));
+      const pause = vi.fn(async () => {
+        time = new Date(deadline.getTime() + 1);
+      });
+      const unpause = vi.fn(async () => {});
+      const capture = vi.fn(async () => {});
+      await expect(
+        captureExamGraceSnapshot({
+          deadline,
+          containers: [{ pause, unpause }],
+          capture,
+          now: () => time,
+        }),
+      ).rejects.toThrow('before the exam deadline');
+      expect(pause).toHaveBeenCalledTimes(when === 'before' ? 0 : 1);
+      expect(unpause).toHaveBeenCalledTimes(when === 'before' ? 0 : 1);
+      expect(capture).not.toHaveBeenCalled();
+    },
+  );
 
   it('resumes the container and leaves no partial archive after collection fails', async () => {
     await using directory = await mkdtempDisposable(path.join(os.tmpdir(), 'exam-snapshot-'));
@@ -157,6 +156,7 @@ describe('exam workspace snapshots', () => {
           },
         ],
         capture: () => writeSnapshot(directory.path),
+        now: () => deadline,
       }),
     ).rejects.toThrow('Docker connection lost');
     assert.isFalse(paused);

@@ -53,17 +53,22 @@ export async function captureExamGraceSnapshot({
   capture: (capturedAt: Date) => Promise<void>;
   now?: () => Date;
 }): Promise<Date> {
+  const checkDeadline = () => {
+    const time = now();
+    if (time > deadline) {
+      throw new Error('Workspace files could not be captured before the exam deadline.');
+    }
+    return time;
+  };
   const paused: PausableContainer[] = [];
   try {
     for (const container of containers) {
+      checkDeadline();
       // A lost Docker response can report failure after the pause took effect.
       paused.push(container);
       await container.pause();
     }
-    const capturedAt = now();
-    if (capturedAt > deadline) {
-      throw new Error('Workspace files could not be captured before the exam deadline.');
-    }
+    const capturedAt = checkDeadline();
     await capture(capturedAt);
     // An early archive is only final if no writer can resume before its deadline.
     const remaining = deadline.getTime() - now().getTime();
@@ -82,7 +87,11 @@ export async function captureExamGraceSnapshot({
   }
 }
 
-interface WorkspaceLaunch { id: string; version: number; launch_uuid: string | null }
+interface WorkspaceLaunch {
+  id: string;
+  version: number;
+  launch_uuid: string | null;
+}
 
 async function stopPausedWorkspace(workspace: WorkspaceLaunch, instanceId: string) {
   // The host prunes stopped workspaces. Never stop a replacement launch or another host's workspace.
