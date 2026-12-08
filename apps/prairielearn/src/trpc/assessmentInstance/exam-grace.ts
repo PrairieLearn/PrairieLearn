@@ -17,6 +17,7 @@ import {
 } from '../../lib/exam-grace.js';
 import { features } from '../../lib/features/index.js';
 import { isEnterprise } from '../../lib/license.js';
+import { SubmissionFormatError } from '../../lib/workspace.js';
 import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import { getCurrentRequestDate, getRequestReceivedDate } from '../../middlewares/date.js';
 import { hasCorrectAssessmentPassword } from '../../middlewares/studentAssessmentAccess.js';
@@ -27,6 +28,9 @@ async function action<T>(callback: () => Promise<T>): Promise<T> {
   try {
     return await callback();
   } catch (err) {
+    if (err instanceof SubmissionFormatError) {
+      throw new TRPCError({ code: 'BAD_REQUEST', message: err.message, cause: err });
+    }
     if (err instanceof HttpStatusError) {
       throw new TRPCError({
         code: err.status === 400 ? 'BAD_REQUEST' : err.status === 404 ? 'NOT_FOUND' : 'FORBIDDEN',
