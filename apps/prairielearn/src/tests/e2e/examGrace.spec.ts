@@ -8,6 +8,7 @@ import {
   queryRow,
   queryScalar,
 } from '@prairielearn/postgres';
+import { withResolvers } from '@prairielearn/utils';
 import { IdSchema } from '@prairielearn/zod';
 
 import { makeAssessmentInstance } from '../../lib/assessment.js';
@@ -629,6 +630,56 @@ test('freezes the answer at the deadline when the timer response is delayed', as
   await expect(page.getByRole('dialog', { name: 'Time limit expired' })).toBeVisible();
   await page.keyboard.type('99');
   await expect(answer).toHaveValue('17');
+});
+
+test('ignores an earlier timer poll that arrives after an extended deadline and grant', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id, { timeLimitMin: 3 });
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
+  await answer.fill('17');
+
+  const sampled = withResolvers<undefined>();
+  const release = withResolvers<undefined>();
+  await page.route(
+    '**/time_remaining',
+    async (route) => {
+      const response = await route.fetch();
+      sampled.resolve(undefined);
+      await release.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await setDate(page, baseURL, deadline, 'Public');
+  await page.clock.fastForward(60_000);
+  await sampled.promise;
+
+  await extendExam(exam.assessmentInstanceId, student, afterDeadline(240_000));
+  await setDate(page, baseURL, afterDeadline(60_000), 'Public');
+  await page.clock.fastForward(60_000);
+  await expect(page.getByText(/Time remaining:\s*[23] min/)).toBeVisible();
+  const oldResponse = page.waitForResponse('**/time_remaining');
+  release.resolve(undefined);
+  await oldResponse;
+
+  // No subsequent refresh can replace a stale grant before the student tries to save.
+  await page.route('**/trpc/examGrace.context?*', (route) => route.abort());
+  await page.route('**/time_remaining', (route) => route.abort());
+  await setDate(page, baseURL, afterDeadline(121_000), 'Public');
+  await page.clock.fastForward(61_000);
+  await answer.fill('23');
+  await setDate(page, baseURL, afterDeadline(241_000), 'Public');
+  await page.clock.fastForward(120_000);
+  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
 });
 
 test('saves at a short extended deadline when a separate grant refresh is unavailable', async ({

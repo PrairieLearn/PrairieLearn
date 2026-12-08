@@ -52,12 +52,17 @@ export function initializeExamGrace(
     }
     return context;
   };
+  let latestTimerContext: ExamGraceClientContext | null = null;
   const fetchContext = async (lastGrant?: ExamGraceClientContext | null) => {
+    const timerContextAtStart = latestTimerContext;
     try {
       // Leave time to use the existing grant if the request stalls at expiry.
       const context = await client.examGrace.context.query(undefined, examGraceRequestOptions());
+      // An inline grant received since this request began supersedes this fallback refresh.
+      if (latestTimerContext !== timerContextAtStart) return latestTimerContext;
       return rememberContext(context);
     } catch (error) {
+      if (latestTimerContext !== timerContextAtStart) return latestTimerContext;
       if (!lastGrant?.canSave || (error instanceof TRPCClientError && error.data)) return null;
       // A lost refresh response may hide either an extension or a subsequent closure.
       // Confirm the earlier grant is still active before reopening the editor.
@@ -71,7 +76,10 @@ export function initializeExamGrace(
   };
   let pendingRefresh: ReturnType<typeof fetchContext> | undefined;
   const refreshContext = (fromTimer?: ExamGraceClientContext | null) => {
-    if (fromTimer != null) return Promise.resolve(rememberContext(fromTimer));
+    if (fromTimer != null) {
+      latestTimerContext = rememberContext(fromTimer);
+      return Promise.resolve(latestTimerContext);
+    }
     pendingRefresh ??= fetchContext().finally(() => {
       pendingRefresh = undefined;
     });

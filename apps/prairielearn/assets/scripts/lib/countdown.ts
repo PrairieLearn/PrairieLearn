@@ -31,6 +31,8 @@ export function setupCountdown<T extends CountdownUpdate>(options: {
   let serverTimeLimitMS: number;
   let lastRemainingMS: number = options.initialServerRemainingMS;
   let clientStart: number;
+  let monotonicStart: number;
+  let lastSample: { serverNow?: string; requestedAt: number } | undefined;
   let updateServerIfExpired = options.confirmExpiryWithServer ?? true;
   let nextCountdownDisplayTimeoutId: ReturnType<typeof setTimeout> | null = null;
   let serverUpdateIntervalId: ReturnType<typeof setInterval> | null = null;
@@ -60,6 +62,7 @@ export function setupCountdown<T extends CountdownUpdate>(options: {
     serverRemainingMS = data.serverRemainingMS - sampleAgeMS;
     serverTimeLimitMS = data.serverTimeLimitMS;
     clientStart = Date.now();
+    monotonicStart = performance.now();
 
     if (serverRemainingMS <= 0) {
       options.onTimerOut?.();
@@ -67,6 +70,15 @@ export function setupCountdown<T extends CountdownUpdate>(options: {
     } else {
       displayCountdown();
     }
+  }
+
+  function getRemainingMS() {
+    // Wall time also advances through sleep on platforms where performance.now() pauses.
+    const elapsed = Math.max(
+      Date.now() - clientStart,
+      options.serverClock ? performance.now() - monotonicStart : 0,
+    );
+    return Math.max(0, serverRemainingMS - elapsed);
   }
 
   function updateServerRemainingMS() {
@@ -81,6 +93,15 @@ export function setupCountdown<T extends CountdownUpdate>(options: {
           if (options.signal?.aborted) return;
           let sampleAgeMS = 0;
           if (options.serverClock) {
+            // Polls may overlap. Compare server samples before replacing the timer or its grant.
+            if (lastSample) {
+              const older =
+                data.serverNow && lastSample.serverNow && data.serverNow !== lastSample.serverNow
+                  ? data.serverNow < lastSample.serverNow
+                  : requestedAt < lastSample.requestedAt;
+              if (older) return;
+            }
+            lastSample = { serverNow: data.serverNow, requestedAt };
             const sampledAt = data.serverNow
               ? options.serverClock.observeSample(data.serverNow, requestedAt)
               : requestedAt;
@@ -94,7 +115,7 @@ export function setupCountdown<T extends CountdownUpdate>(options: {
           if (err.name === 'AbortError') return;
 
           console.error('Error retrieving remaining time', err);
-          const remainingMS = Math.max(0, serverRemainingMS - (Date.now() - clientStart));
+          const remainingMS = getRemainingMS();
           options.onServerUpdateFail?.(remainingMS);
           if (remainingMS <= 0) {
             updateServerIfExpired = false;
@@ -108,7 +129,7 @@ export function setupCountdown<T extends CountdownUpdate>(options: {
     if (options.signal?.aborted) return;
     if (!countdownProgressBar || !countdownDisplay) return;
 
-    const remainingMS = Math.max(0, serverRemainingMS - (Date.now() - clientStart));
+    const remainingMS = getRemainingMS();
     const remainingSec = Math.floor(remainingMS / 1000);
     const remainingMin = Math.floor(remainingSec / 60);
     const perc = 100 - Math.max(0, Math.min(100, (remainingMS / serverTimeLimitMS) * 100));
