@@ -35,6 +35,7 @@ import {
 } from '../lib/db-types.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
+import { selectOptionalGradingJobById } from '../models/grading-job.js';
 import {
   deleteUnsavedSubmissions,
   selectOptionalUnsavedSubmission,
@@ -437,7 +438,16 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
     });
   });
 
-  test('retains the draft and course issue after a fatal restore parse so the student can retry', async () => {
+  test('keeps the pending grade and draft when a restore hits a fatal parse error', async () => {
+    await helperClient.saveOrGrade(instanceQuestionUrl, { c: '5' }, 'save');
+    const latestSubmission = () =>
+      queryRow(sql.select_latest_submission, { variant_id: variantId }, SubmissionSchema);
+    const submission = await latestSubmission();
+    const gradingJobId = await queryScalar(
+      sql.request_external_grade,
+      { submission_id: submission.id },
+      IdSchema,
+    );
     await seedRecoverableDraft();
     const recoveryInput = await selectRecoveryInput();
     const draft = await selectDraft();
@@ -459,9 +469,13 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
         parse.mockRestore();
       }
       expect(await selectDraft()).toEqual(draft);
-      expect(
-        await queryRow(sql.select_latest_submission, { variant_id: variantId }, SubmissionSchema),
-      ).toMatchObject({ broken: true, raw_submitted_answer: { c: '17' } });
+      expect(await latestSubmission()).toMatchObject({
+        id: submission.id,
+        grading_requested_at: expect.any(Date),
+      });
+      expect(await selectOptionalGradingJobById(gradingJobId)).toMatchObject({
+        grading_request_canceled_at: null,
+      });
       expect(await queryScalar(sql.count_parse_issues, { variant_id: variantId }, z.number())).toBe(
         1,
       );
@@ -470,9 +484,13 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
       ).toHaveLength(1);
       await createClient().unsavedSubmissions.restore.mutate(recoveryInput);
       expect(await selectDraft()).toBeNull();
-      expect(
-        await queryRow(sql.select_latest_submission, { variant_id: variantId }, SubmissionSchema),
-      ).toMatchObject({ broken: false, submitted_answer: { c: 17 } });
+      expect(await latestSubmission()).toMatchObject({
+        broken: false,
+        submitted_answer: { c: 17 },
+      });
+      expect(await selectOptionalGradingJobById(gradingJobId)).toMatchObject({
+        grading_request_canceled_at: expect.any(Date),
+      });
     });
   });
 

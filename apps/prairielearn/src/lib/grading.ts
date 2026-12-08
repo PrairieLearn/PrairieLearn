@@ -68,7 +68,17 @@ type SubmissionDataForSaving = Pick<Submission, 'variant_id' | 'auth_user_id'> &
     user_id: string;
   };
 
-async function insertSubmission({
+type InstructorRecovery = { draftUserId: string };
+
+type ParsedSubmission = SubmissionDataForSaving &
+  questionServers.ParseResultData & {
+    broken: boolean;
+    clearUnsavedSubmissions: boolean;
+    instructorRecovery?: InstructorRecovery;
+    question: Question;
+  };
+
+export async function insertParsedSubmission({
   submitted_answer,
   raw_submitted_answer,
   format_errors,
@@ -82,31 +92,11 @@ async function insertSubmission({
   variant_id,
   user_id,
   auth_user_id,
-  recovered_from_user_id,
   client_fingerprint_id,
   clearUnsavedSubmissions,
   instructorRecovery,
   question,
-}: {
-  submitted_answer: Record<string, any> | null;
-  raw_submitted_answer: Record<string, any> | null;
-  format_errors: Record<string, any> | null;
-  gradable: boolean | null;
-  broken: boolean | null;
-  params: Record<string, any> | null;
-  true_answer: Record<string, any> | null;
-  feedback: Record<string, any> | null;
-  credit?: number | null;
-  mode?: Submission['mode'];
-  variant_id: string;
-  user_id: string;
-  auth_user_id: string | null;
-  recovered_from_user_id: string | null;
-  client_fingerprint_id?: string | null;
-  clearUnsavedSubmissions: boolean;
-  instructorRecovery?: { draftUserId: string };
-  question: Question;
-}): Promise<{ submission_id: string; variant: Variant }> {
+}: ParsedSubmission): Promise<{ submission_id: string; variant: Variant }> {
   return await sqldb.runInTransactionAsync(async () => {
     await lockVariant({ variant_id });
 
@@ -166,7 +156,7 @@ async function insertSubmission({
         variant_id,
         instance_question_id: variant.instance_question_id,
         auth_user_id,
-        recovered_from_user_id,
+        recovered_from_user_id: instructorRecovery?.draftUserId ?? null,
         raw_submitted_answer,
         submitted_answer,
         format_errors,
@@ -216,23 +206,14 @@ async function insertSubmission({
   });
 }
 
-/**
- * Save a new submission to a variant into the database.
- *
- * @param submissionData - The submission to save (should not have an id property yet).
- * @param variant - The variant to submit to.
- * @param question - The question for the variant.
- * @param variant_course - The course for the variant.
- * @param instructorRecovery - Author of an instructor-promoted draft, which may belong to a closed attempt.
- * @returns submission_id
- */
-export async function saveSubmission(
+/** Parse an answer and record any course issues before inserting the submission. */
+export async function parseSubmission(
   submissionData: SubmissionDataForSaving,
   variant: Variant,
   question: Question,
   variant_course: Course,
-  instructorRecovery?: { draftUserId: string },
-): Promise<{ submission_id: string; variant: Variant; broken: boolean }> {
+  instructorRecovery?: InstructorRecovery,
+): Promise<ParsedSubmission> {
   const featureContext = {
     institution_id: variant_course.institution_id,
     course_id: variant_course.id,
@@ -324,17 +305,33 @@ export async function saveSubmission(
 
   const hasFatalIssue = courseIssues.some((issue) => issue.fatal);
 
-  const result = await insertSubmission({
+  return {
     ...submission,
     ...data,
-    recovered_from_user_id: instructorRecovery?.draftUserId ?? null,
     gradable: !!data.gradable && !hasFatalIssue,
     broken: hasFatalIssue,
     clearUnsavedSubmissions: clearUnsavedSubmissions && !hasFatalIssue,
     instructorRecovery,
     question,
-  });
-  return { ...result, broken: hasFatalIssue };
+  };
+}
+
+export async function saveSubmission(
+  submissionData: SubmissionDataForSaving,
+  variant: Variant,
+  question: Question,
+  variant_course: Course,
+  instructorRecovery?: InstructorRecovery,
+) {
+  const parsed = await parseSubmission(
+    submissionData,
+    variant,
+    question,
+    variant_course,
+    instructorRecovery,
+  );
+  const result = await insertParsedSubmission(parsed);
+  return { ...result, broken: parsed.broken };
 }
 
 async function selectSubmissionForGrading(
