@@ -175,6 +175,13 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
       await expect(
         page.getByRole('heading', { name: 'Save your work on other tabs' }),
       ).toBeVisible();
+      await page.addInitScript(() => {
+        Object.defineProperty(window, 'sessionStorage', {
+          get() {
+            throw new DOMException('Storage is blocked', 'SecurityError');
+          },
+        });
+      });
       await page.goto(exam.overviewUrl);
       await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
       await expect(
@@ -202,7 +209,6 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
         page.getByRole('heading', { name: 'Assessment is no longer available' }),
       ).toBeVisible();
       expect((await selectAssessmentInstanceById(exam.assessmentInstanceId)).open).toBe(true);
-      await page.evaluate(() => sessionStorage.clear());
       await page.goto(exam.overviewUrl);
       await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
       await expect(
