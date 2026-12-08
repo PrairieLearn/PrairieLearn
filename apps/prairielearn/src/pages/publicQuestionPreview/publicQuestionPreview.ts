@@ -113,6 +113,15 @@ router.get(
       authn_user: res.locals.authn_user,
       question: res.locals.question,
     });
+    const { course, question } = res.locals;
+    const showCopyReference =
+      question.share_publicly &&
+      !question.draft &&
+      !course.example_course &&
+      !!course.sharing_name?.trim() &&
+      !!question.qid &&
+      (await features.enabled('prairiehub', { user_id: res.locals.authn_user.id }));
+
     res.send(
       PublicQuestionPreview({
         independentScrolling: await features.enabled('question-hosting-update', {
@@ -122,6 +131,7 @@ router.get(
         }),
         resLocals: res.locals,
         questionCopyTargets,
+        showCopyReference,
       }),
     );
   }),

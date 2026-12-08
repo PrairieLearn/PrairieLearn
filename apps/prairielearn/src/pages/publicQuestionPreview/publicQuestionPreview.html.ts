@@ -12,10 +12,12 @@ export function PublicQuestionPreview({
   resLocals,
   independentScrolling,
   questionCopyTargets,
+  showCopyReference,
 }: {
   independentScrolling: boolean;
   resLocals: UntypedResLocals;
   questionCopyTargets: CopyTarget[] | null;
+  showCopyReference: boolean;
 }) {
   return PageLayout({
     resLocals,
@@ -80,6 +82,7 @@ export function PublicQuestionPreview({
             question: resLocals.question,
             variant: resLocals.variant,
             questionContext: 'public',
+            showCopyReference,
             authz_data: resLocals.authz_data,
             csrfToken: resLocals.__csrf_token,
           })}
