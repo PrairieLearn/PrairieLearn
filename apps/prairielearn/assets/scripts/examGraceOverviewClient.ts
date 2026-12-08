@@ -32,8 +32,8 @@ onDocumentReady(() => {
   };
   const unavailable = () => {
     clearTimers();
-    heading.textContent = 'Assessment is no longer available';
-    message.textContent = 'Your exam session has ended. You can close this tab.';
+    heading.textContent = 'Exam unavailable';
+    message.textContent = 'This tab no longer has access to the exam. You can close it.';
     countdown.textContent = '';
   };
   const remainingAt = (end: string, serverNow: string, startedAt: number) =>

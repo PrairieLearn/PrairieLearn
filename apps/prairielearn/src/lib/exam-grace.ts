@@ -121,14 +121,12 @@ export async function beginExamGraceSave({
   context,
   variantId,
   saveId,
-  previousSaveId,
   receivedAt,
   now,
 }: {
   context: ExamGraceSaveContext;
   variantId: string;
   saveId?: string;
-  previousSaveId?: string;
   receivedAt: Date;
   now: () => Date;
 }) {
@@ -145,43 +143,20 @@ export async function beginExamGraceSave({
     }
     const { variant } = await selectGraceVariant(context, variantId);
     const id = saveId ?? randomUUID();
-    // With a new deadline, first settle any ambiguous submission of the same frozen answer.
-    // The instance lock also prevents an old completion racing this decision.
-    const existing = previousSaveId ? await selectOptionalAssessmentInstanceGraceSave(id) : null;
-    if (previousSaveId && !existing) {
-      const previous = await selectOptionalAssessmentInstanceGraceSave(previousSaveId);
-      if (
-        !previous ||
-        !idsEqual(previous.assessment_instance_id, instance.id) ||
-        !idsEqual(previous.user_id, context.userId) ||
-        !idsEqual(previous.variant_id, variant.id) ||
-        previous.deadline.getTime() === context.deadline.getTime()
-      ) {
-        throw new HttpStatusError(403, 'The earlier exam save could not be confirmed');
-      }
-      if (previous.submission_id !== null) {
-        return {
-          id: previous.id,
-          expiresAt: previous.expires_at.toISOString(),
-          submissionId: previous.submission_id,
-        };
-      }
-    }
-    const created =
-      canAdmit && !existing
-        ? await insertAssessmentInstanceGraceSave({
-            id,
-            assessment_instance_id: instance.id,
-            variant_id: variant.id,
-            user_id: context.userId,
-            deadline: context.deadline,
-            expires_at: new Date(now().getTime() + EXAM_GRACE_ADMISSION_DURATION_MS),
-            credit: context.credit,
-            mode: context.mode,
-          })
-        : null;
+    const created = canAdmit
+      ? await insertAssessmentInstanceGraceSave({
+          id,
+          assessment_instance_id: instance.id,
+          variant_id: variant.id,
+          user_id: context.userId,
+          deadline: context.deadline,
+          expires_at: new Date(now().getTime() + EXAM_GRACE_ADMISSION_DURATION_MS),
+          credit: context.credit,
+          mode: context.mode,
+        })
+      : null;
     // A retry may recover the original admission after the cutoff without extending its expiry.
-    const save = existing ?? created ?? (await selectOptionalAssessmentInstanceGraceSave(id));
+    const save = created ?? (await selectOptionalAssessmentInstanceGraceSave(id));
     if (
       !save ||
       !idsEqual(save.assessment_instance_id, instance.id) ||
@@ -277,10 +252,7 @@ export async function saveExamGraceSubmission({
   });
 }
 
-export async function getExamGraceStatus(
-  context: Pick<VerifiedExamGraceContext, 'assessmentInstance' | 'deadline' | 'source'>,
-  now: Date,
-) {
+export async function getExamGraceStatus(context: VerifiedExamGraceContext, now: Date) {
   const clientEnd = context.deadline.getTime() + EXAM_GRACE_CLIENT_DURATION_MS;
   const serverEnd = context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
   const pending = await hasActiveAssessmentInstanceGraceSaves({
