@@ -1,10 +1,9 @@
 export const EXAM_GRACE_CLIENT_DURATION_MS = 30_000;
 export const EXAM_GRACE_SERVER_DURATION_MS = 60_000;
-export const EXAM_GRACE_ADMISSION_DURATION_MS = 60_000;
 
 /** Allow time to retry a lost response without interrupting an upload that is still making progress. */
-export async function waitForExamGraceSave(save: Promise<void>, admissionEnd: number) {
-  const remaining = Math.max(0, admissionEnd - performance.now());
+export async function waitForExamGraceSave(save: Promise<void>, serverEnd: number) {
+  const remaining = Math.max(0, serverEnd - performance.now());
   const wait = remaining > 5_000 ? remaining - 5_000 : remaining;
   let timer: number | undefined;
   try {

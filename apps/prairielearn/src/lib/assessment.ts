@@ -7,7 +7,6 @@ import { formatDate, formatInterval } from '@prairielearn/formatter';
 import * as sqldb from '@prairielearn/postgres';
 import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 
-import { hasActiveAssessmentInstanceGraceSaves } from '../models/assessment-instance-grace-save.js';
 import { selectAssessmentInfoForJob } from '../models/assessment.js';
 
 import {
@@ -324,11 +323,7 @@ export async function gradeAssessmentInstance({
       if (close) {
         if (
           respectExamGracePeriod &&
-          ((await hasActiveAssessmentInstanceGraceSaves({
-            assessment_instance_id,
-            now: new Date(),
-          })) ||
-            (await shouldDeferExamAutoFinish({ assessmentInstance, now: new Date() })))
+          (await shouldDeferExamAutoFinish({ assessmentInstance, now: new Date() }))
         ) {
           return false;
         }

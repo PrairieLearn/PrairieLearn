@@ -1,4 +1,10 @@
-import { loadSqlEquiv, queryOptionalRow, queryRow, queryScalar } from '@prairielearn/postgres';
+import {
+  loadSqlEquiv,
+  queryOptionalRow,
+  queryOptionalScalar,
+  queryRow,
+  queryScalar,
+} from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
 import { SubmissionSchema } from '../lib/db-types.js';
@@ -28,4 +34,13 @@ export async function selectSubmissionById({ submission_id }: { submission_id: s
 
 export async function selectOptionalSubmissionById({ submission_id }: { submission_id: string }) {
   return await queryOptionalRow(sql.select_submission, { submission_id }, SubmissionSchema);
+}
+
+export async function selectOptionalSubmissionIdForGraceSave(params: {
+  assessment_instance_id: string;
+  variant_id: string;
+  auth_user_id: string;
+  grace_save_id: string;
+}) {
+  return await queryOptionalScalar(sql.select_submission_id_for_grace_save, params, IdSchema);
 }
