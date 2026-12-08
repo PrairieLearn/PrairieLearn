@@ -120,6 +120,9 @@ import nltk
 import numpy as np
 import pint
 import prairielearn
+
+# Unlike the other packages here, `pygments` loads its submodules lazily, so
+# the ones `pl-code` uses must be imported explicitly.
 import pygments
 import pygments.formatters.html
 import pygments.lexers
