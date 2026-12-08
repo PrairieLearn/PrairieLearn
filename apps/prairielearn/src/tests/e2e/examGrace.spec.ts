@@ -804,6 +804,56 @@ test('restores the draft when time is extended while the student leaves the prom
   await answer.fill('23');
 });
 
+test('keeps an extended exam open after an earlier successful save response arrives', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id);
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
+  await answer.fill('17');
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  await page.clock.fastForward(61_000);
+  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  const saved = withResolvers<undefined>();
+  const release = withResolvers<undefined>();
+  const saveUrl = '**/trpc/examGrace.save';
+  await page.route(
+    saveUrl,
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      saved.resolve(undefined);
+      await release.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await saved.promise;
+
+  await extendExam(exam.assessmentInstanceId, student, afterDeadline(150_000));
+  await setDate(page, baseURL, afterDeadline(57_000), 'Public');
+  await page.clock.fastForward(56_000);
+  await expect(modal.getByRole('button', { name: 'Try again' })).toBeEnabled();
+  await setDate(page, baseURL, afterDeadline(63_000), 'Public');
+  await page.clock.fastForward(6_000);
+  await expect(modal).not.toBeVisible();
+  await answer.fill('23');
+
+  const delayedResponse = page.waitForResponse(saveUrl);
+  release.resolve(undefined);
+  await (await delayedResponse).finished();
+  await setDate(page, baseURL, afterDeadline(151_000), 'Public');
+  await page.clock.fastForward(88_000);
+  await expect(modal).toBeVisible();
+  await expect(answer).toHaveValue('23');
+});
+
 test('restores an unsaved answer when the student checks again after waking offline', async ({
   page,
   baseURL,

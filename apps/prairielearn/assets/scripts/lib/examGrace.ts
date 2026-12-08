@@ -219,6 +219,7 @@ export function initializeExamGrace(
             Date.parse(status.serverNow) -
             (performance.now() - requestedAt);
           if (current?.canSave && remainingMS > 0) {
+            dismissed = true;
             if (question) question.inert = false;
             modalElement.addEventListener(
               'hidden.bs.modal',
