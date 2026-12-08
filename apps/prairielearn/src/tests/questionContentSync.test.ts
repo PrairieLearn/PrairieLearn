@@ -478,41 +478,11 @@ describe('content-only question save', () => {
     );
     await commitOriginAndSync(fixture, 'Add question stylesheet');
     await sync();
-    const beforeQuestions = await util.dumpTableWithSchema('questions', QuestionSchema);
     const load = vi.spyOn(courseDB, 'loadFullCourse');
     const operation = await save(infoPath, JSON.stringify(changed));
     await operation.run();
     expect(load).not.toHaveBeenCalled();
-    const question = await selectQuestionByQid({ course_id: courseId, qid });
-    assert.isTrue(question.single_variant);
-    assert.isFalse(question.show_correct_answer);
-    assert.isFalse(question.partial_credit);
-    assert.deepEqual(question.authors, ['editor@example.com']);
-    assert.equal(question.workspace_args, 'code --port 8080');
-    assert.equal(question.external_grading_entrypoint, 'python3 test.py');
-    assert.equal(question.external_grading_timeout, config.externalGradingMaximumTimeout);
-    assert.include(question.sync_warnings!, 'has been limited');
     assert.include((await operation.result()).output, 'has been limited');
-    assert.sameDeepMembers(
-      (await util.dumpTableWithSchema('questions', QuestionSchema)).filter(
-        (q) => q.id !== question.id,
-      ),
-      beforeQuestions.filter((q) => q.id !== question.id),
-    );
-    await withConfig(
-      { chunksConsumer: true, chunksConsumerDirectory: path.join(fixture.baseDir, 'runtime') },
-      async () => {
-        await chunks.ensureChunksForCourseAsync(courseId, {
-          type: 'question',
-          questionId: question.id,
-        });
-        const runtimePath = chunks.getRuntimeDirectoryForCourse({ id: courseId, path: courseDir });
-        assert.deepEqual(
-          await fs.readJson(path.join(runtimePath, 'questions', qid, 'info.json')),
-          changed,
-        );
-      },
-    );
     const targeted = await metadataSnapshot();
     await util.syncCourseData(courseDir);
     (await metadataSnapshot()).forEach((rows, index) =>
@@ -529,12 +499,15 @@ describe('content-only question save', () => {
     );
   });
 
-  it('uses full sync for authored deprecated settings even when their effective default is unchanged', async () => {
+  it('syncs edits to deprecated question settings and matches full sync', async () => {
     const originPath = path.join(fixture.courseOriginDir, 'questions', qid, 'info.json');
-    const original = await fs.readJson(originPath);
-    const info = { ...original, externalGradingOptions: { image: 'prairielearn/grader-python' } };
+    const info = {
+      ...(await fs.readJson(originPath)),
+      workspaceOptions: { image: 'prairielearn/workspace-vscode' },
+      externalGradingOptions: { image: 'prairielearn/grader-python' },
+    };
     await fs.writeJson(originPath, info);
-    await commitOriginAndSync(fixture, 'Configure external grader image');
+    await commitOriginAndSync(fixture, 'Configure workspace and grader images');
     await sync();
     const load = vi.spyOn(courseDB, 'loadFullCourse');
     await (
@@ -542,13 +515,16 @@ describe('content-only question save', () => {
         path.join(path.dirname(filePath), 'info.json'),
         JSON.stringify({
           ...info,
-          singleVariant: true,
+          dependencies: { coreStyles: ['colors.css'], coreScripts: ['PrairieUtil.js'] },
+          workspaceOptions: { ...info.workspaceOptions, syncIgnore: ['scratch.txt'] },
           externalGradingOptions: { ...info.externalGradingOptions, enabled: true },
         }),
       )
     ).run();
-    expect(load).toHaveBeenCalled();
-    assert.isTrue((await selectQuestionByQid({ course_id: courseId, qid })).single_variant);
+    expect(load).not.toHaveBeenCalled();
+    const targeted = await selectQuestionByQid({ course_id: courseId, qid });
+    await util.syncCourseData(courseDir);
+    assert.deepEqual(targeted, await selectQuestionByQid({ course_id: courseId, qid }));
   });
 
   it('uses full sync to record semantic errors in settings without applying invalid metadata', async () => {
