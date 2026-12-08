@@ -57,18 +57,29 @@ describe('unpauseWorkspaceContainer', () => {
     },
   );
 
-  it('hands a persistently paused container to recovery once retries are exhausted', async () => {
-    const container = {
-      unpause: vi.fn(async () => {
-        throw new Error('Docker unavailable');
-      }),
-      inspect: async () => ({ State: { Paused: true } }),
-    };
-    const recover = vi.fn(async () => {});
-    await expect(unpauseWorkspaceContainer(container, recover)).rejects.toThrow(
-      'Docker unavailable',
-    );
-    expect(container.unpause).toHaveBeenCalledTimes(3);
-    expect(recover).toHaveBeenCalledOnce();
-  });
+  it.each(['paused', 'unknown'] as const)(
+    'recovers when the final Docker inspection reports %s after unpause retries fail',
+    async (state) => {
+      const paused = { State: { Paused: true } };
+      const inspect = vi.fn(async () => paused);
+      if (state === 'unknown') {
+        inspect
+          .mockResolvedValueOnce(paused)
+          .mockResolvedValueOnce(paused)
+          .mockRejectedValueOnce(new Error('Docker inspection failed'));
+      }
+      const container = {
+        unpause: vi.fn(async () => {
+          throw new Error('Docker unavailable');
+        }),
+        inspect,
+      };
+      const recover = vi.fn(async () => {});
+      await expect(unpauseWorkspaceContainer(container, recover)).rejects.toThrow(
+        state === 'unknown' ? 'Docker inspection failed' : 'Docker unavailable',
+      );
+      expect(container.unpause).toHaveBeenCalledTimes(3);
+      expect(recover).toHaveBeenCalledOnce();
+    },
+  );
 });

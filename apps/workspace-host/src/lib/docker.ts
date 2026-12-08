@@ -43,7 +43,7 @@ export async function unpauseWorkspaceContainer(
     unpause(options: { abortSignal: AbortSignal }): Promise<unknown>;
     inspect(options: { abortSignal: AbortSignal }): Promise<{ State: { Paused: boolean } }>;
   },
-  onStillPaused?: () => Promise<void>,
+  onResumeFailure?: () => Promise<void>,
 ) {
   const requestOptions = () => ({ abortSignal: AbortSignal.timeout(5_000) });
   const isPaused = () =>
@@ -67,8 +67,11 @@ export async function unpauseWorkspaceContainer(
       lastError = err;
     }
   }
-  if (await isPaused()) {
-    await onStillPaused?.();
-    throw lastError;
+  try {
+    if (!(await isPaused())) return;
+  } catch (err) {
+    lastError = err;
   }
+  await onResumeFailure?.();
+  throw lastError;
 }
