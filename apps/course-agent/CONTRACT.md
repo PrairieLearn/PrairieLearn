@@ -144,7 +144,7 @@ A review is a snapshot of the agent's edits that an instructor approves or denie
 | Diff shown to the instructor                       | PrairieLearn, computed on request           | Saved contents plus immutable Git objects in the course checkout; never the live sandbox |
 | Where each delivery turn began in chat history     | Conversation DO, written once Codex accepts | A `data-turn` part with a one-line summary, used only to catch up a restored thread      |
 
-Chat history shows a review as a `data-review` part containing only its ID; the card loads everything else through PrairieLearn, which reads it from the DO, so history is never rewritten to record a decision or result. Decisions recorded before the DO owned them are read from PrairieLearn's `course_agent_reviews` table.
+Chat history shows a review as a `data-review` part containing only its ID; the card loads everything else through PrairieLearn, which reads it from the DO, so history is never rewritten to record a decision or result.
 
 ### Capture
 

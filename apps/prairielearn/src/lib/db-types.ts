@@ -55,9 +55,6 @@ export type EnumChunkType = z.infer<typeof EnumChunkTypeSchema>;
 export const EnumCourseAgentApprovalModeSchema = z.enum(['approval_required', 'always_approve']);
 export type EnumCourseAgentApprovalMode = z.infer<typeof EnumCourseAgentApprovalModeSchema>;
 
-export const EnumCourseAgentReviewDecisionSchema = z.enum(['approved', 'denied']);
-export type EnumCourseAgentReviewDecision = z.infer<typeof EnumCourseAgentReviewDecisionSchema>;
-
 export const EnumCourseRoleSchema = z.enum(['None', 'Previewer', 'Viewer', 'Editor', 'Owner']);
 export type EnumCourseRole = z.infer<typeof EnumCourseRoleSchema>;
 
@@ -738,21 +735,6 @@ export const CourseAgentConversationSchema = z.object({
   user_id: IdSchema,
 });
 export type CourseAgentConversation = z.infer<typeof CourseAgentConversationSchema>;
-
-export const CourseAgentReviewSchema = z.object({
-  agent_review_id: z.string(),
-  auto_approved: z.boolean(),
-  course_agent_conversation_id: IdSchema,
-  created_at: DateFromISOString,
-  decision: EnumCourseAgentReviewDecisionSchema,
-  delivery_expired_at: DateFromISOString.nullable(),
-  id: IdSchema,
-  job_sequence_id: IdSchema.nullable(),
-  result: z.unknown(),
-  result_delivered_at: DateFromISOString.nullable(),
-  stuck_delivery_reported_at: DateFromISOString.nullable(),
-});
-export type CourseAgentReview = z.infer<typeof CourseAgentReviewSchema>;
 
 export const CourseAgentUserSettingsSchema = z.object({
   course_id: IdSchema,
@@ -1968,7 +1950,6 @@ export const TableNames = [
   'chunks',
   'client_fingerprints',
   'course_agent_conversations',
-  'course_agent_reviews',
   'course_agent_usage_reports',
   'course_agent_user_settings',
   'course_instance_access_rules',

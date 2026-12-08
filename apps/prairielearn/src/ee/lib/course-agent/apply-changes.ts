@@ -13,7 +13,6 @@ import {
   type AppliedChanges,
   type ApplyChangesResponse,
   type RequestChangesResult,
-  RequestChangesResultSchema,
   type ReviewSnapshot,
   type ServiceReview,
 } from '@prairielearn/course-agent-types';
@@ -30,7 +29,6 @@ import { type ServerJobExecutor, getOptionalJobSequence } from '../../../lib/ser
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
 import { selectUserById } from '../../../models/user.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
-import { selectOptionalCourseAgentReview } from '../../models/course-agent-review.js';
 
 import { courseAgentEnabled } from './access.js';
 import { decideCourseAgentReview, getCourseAgentReview } from './client.js';
@@ -86,19 +84,6 @@ export async function getReview(
   conversation: CourseAgentConversation,
   reviewId: string,
 ) {
-  // Decided before the agent service recorded decisions itself.
-  const decided = await selectOptionalCourseAgentReview({
-    course_agent_conversation_id: conversation.id,
-    agent_review_id: reviewId,
-  });
-  if (decided) {
-    return {
-      status: 'decided' as const,
-      kind: 'changes' as const,
-      autoApproved: decided.auto_approved,
-      result: decided.result === null ? null : RequestChangesResultSchema.parse(decided.result),
-    };
-  }
   const review = await getCourseAgentReview(conversation.agent_conversation_id, reviewId);
   if (!review) return { status: 'unavailable' as const };
   // Approved changes show as decided while they save, with no result yet.
