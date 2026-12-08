@@ -197,7 +197,8 @@ export async function decideCourseAgentReview(
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify(decision),
-    // The service waits up to a minute for PrairieLearn to run an action.
+    // The service waits up to 60s for PrairieLearn to run an action; wait longer here so we get
+    // its answer rather than timing out first.
     signal: AbortSignal.timeout(90_000),
   });
   if (response.status === 404) {

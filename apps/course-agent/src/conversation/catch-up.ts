@@ -12,6 +12,7 @@ import {
   UserMessageMetadataSchema,
   steerTag,
 } from '@prairielearn/course-agent-types';
+import { assertNever } from '@prairielearn/utils';
 
 import { attachmentOf, attachmentPath } from './attachments.js';
 
@@ -51,7 +52,7 @@ export interface NamedActionResult {
 /** A result the agent has yet to receive: of file changes, or of an action. */
 export type ReviewOutcome = RequestChangesResult | NamedActionResult;
 
-function summarizeAction({ action, result }: NamedActionResult) {
+function summarizeAction({ action, result }: NamedActionResult): string {
   if (result.decision === 'denied') return `The instructor denied the action ${action}.`;
   // Under Always approve no one decided, so this does not say who approved it.
   const approved = `The action ${action} was approved`;
@@ -60,8 +61,10 @@ function summarizeAction({ action, result }: NamedActionResult) {
       return `${approved}, and it ran: ${result.outcome.summary}`;
     case 'failed':
       return `${approved}, but it failed and changed nothing.`;
-    default:
+    case 'unknown':
       return `${approved}, but PrairieLearn could not confirm whether it ran.`;
+    default:
+      return assertNever(result.outcome);
   }
 }
 

@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
-import { z } from 'zod';
 
-import { execute, loadSqlEquiv, queryRows, queryScalar } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryScalar } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
 import type { User } from '../../../../lib/db-types.js';
+import { insertIssue } from '../../../../lib/issues.js';
 import {
   insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
@@ -25,14 +25,7 @@ let owner: User;
 let limited: User;
 let student: User;
 let studentEnrollmentId: string;
-let variantId: string;
-
-const issues = (variant_id: string) =>
-  queryRows(
-    sql.select_issues,
-    { variant_id },
-    z.object({ student_message: z.string(), manually_reported: z.boolean(), user_id: IdSchema }),
-  );
+let issueId: string;
 
 beforeAll(async () => {
   await helperDb.before();
@@ -66,48 +59,31 @@ beforeAll(async () => {
 afterAll(helperDb.after);
 
 beforeEach(async () => {
-  variantId = await queryScalar(sql.insert_preview_variant, { user_id: owner.id }, IdSchema);
+  const variantId = await queryScalar(sql.insert_preview_variant, { user_id: owner.id }, IdSchema);
+  issueId = await insertIssue({
+    variantId,
+    studentMessage: 'Test issue',
+    instructorMessage: 'instructor-reported issue',
+    manuallyReported: true,
+    courseCaused: true,
+    courseData: {},
+    systemData: {},
+    userId: owner.id,
+    authnUserId: owner.id,
+  });
 });
 
 function run(name: string, input: unknown, user = owner) {
   return runCourseAction(name, { user, course_id: '1', input });
 }
 
-it('reports an issue as the instructor', async () => {
-  await expect(
-    run('issues_report', { variant_id: variantId, description: 'The figure does not load.' }),
-  ).resolves.toEqual({ summary: expect.stringMatching(/^Reported issue #\d+ on addNumbers\.$/) });
-  expect(await issues(variantId)).toEqual([
-    { student_message: 'The figure does not load.', manually_reported: true, user_id: owner.id },
-  ]);
-});
-
-it('refuses missing targets, deleted questions, or missing roles', async () => {
-  await expect(
-    run('issues_report', { variant_id: variantId, description: 'x' }, student),
-  ).rejects.toMatchObject({ status: 403 });
+it('refuses missing targets or missing roles', async () => {
+  await expect(run('issues_close', { issue_ids: [issueId] }, student)).rejects.toMatchObject({
+    status: 403,
+  });
   await expect(run('issues_close', { issue_ids: ['999999999'] })).rejects.toThrow(
     'no issue with ID 999999999',
   );
-
-  // Student variants require Student Data Viewer in the variant's course instance.
-  const studentVariantId = await queryScalar(
-    sql.insert_student_variant,
-    { user_id: student.id },
-    IdSchema,
-  );
-  await expect(
-    run('issues_report', { variant_id: studentVariantId, description: 'x' }, limited),
-  ).rejects.toThrow('Student Data Viewer');
-
-  await execute(sql.set_question_deleted_at, { deleted_at: new Date() });
-  try {
-    await expect(run('issues_report', { variant_id: variantId, description: 'x' })).rejects.toThrow(
-      'deleted question',
-    );
-  } finally {
-    await execute(sql.set_question_deleted_at, { deleted_at: null });
-  }
 });
 
 it('labels students by UID or by enrollment ID, only with student data access in that course instance', async () => {
@@ -126,9 +102,7 @@ it('labels students by UID or by enrollment ID, only with student data access in
   });
 });
 
-it('reopens closed issues once, leaving open ones as they are', async () => {
-  const report = await run('issues_report', { variant_id: variantId, description: 'Reopen me.' });
-  const issueId = z.string().parse(/#(\d+)/.exec(report.summary)?.[1]);
+it('closes and reopens issues once, leaving already-matching ones as they are', async () => {
   await expect(run('issues_close', { issue_ids: [issueId] })).resolves.toEqual({
     summary: 'Closed 1 issue.',
   });

@@ -107,7 +107,7 @@ async function selectStudents(
   return rows.map((row) => row.enrollment);
 }
 
-export const studentActions = {
+export const studentLabelActions = {
   student_labels_add_students: courseInstanceAction({
     description:
       'Add students to an existing student label, as the Students page does. Labels themselves are defined in the course files.',

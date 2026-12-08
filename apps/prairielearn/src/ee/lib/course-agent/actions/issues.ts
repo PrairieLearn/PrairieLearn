@@ -1,14 +1,9 @@
 import { z } from 'zod';
 
-import { AugmentedError, HttpStatusError } from '@prairielearn/error';
-import { run } from '@prairielearn/run';
+import { HttpStatusError } from '@prairielearn/error';
 import { IdSchema } from '@prairielearn/zod';
 
-import { insertReportedIssue } from '../../../../lib/issues.js';
-import { selectOptionalCourseInstanceById } from '../../../../models/course-instances.js';
 import { selectIssuesByIdsInCourse, updateIssuesOpen } from '../../../../models/issue.js';
-import { selectOptionalQuestionById } from '../../../../models/question.js';
-import { selectAndAuthzVariant } from '../../../../models/variant.js';
 
 import { type CourseActionContext, action, canonicalIds, count, listSome } from './action.js';
 
@@ -32,63 +27,6 @@ async function selectIssueIds(ctx: CourseActionContext, issueIds: string[]) {
   return foundIds;
 }
 
-const ReportInputSchema = z.strictObject({
-  variant_id: IdSchema.describe('ID of the question variant the issue is about.'),
-  description: z
-    .string()
-    .min(1)
-    .max(1000)
-    .describe('Description of what is wrong, shown in the reported issue.'),
-});
-
-/** The variant, question, and optional course instance if live and accessible to the user. */
-async function selectReportableVariant(ctx: CourseActionContext, variantId: string) {
-  const variant = await run(async () => {
-    try {
-      // Without authz data, this checks access to a student's variant in its course instance,
-      // matching the question preview page.
-      return await selectAndAuthzVariant({
-        unsafe_variant_id: variantId,
-        variant_course: ctx.course,
-        authn_user: ctx.user,
-        user: ctx.user,
-        is_administrator: ctx.authz_data.is_administrator,
-      });
-    } catch (error) {
-      if (error instanceof AugmentedError && error.status === 403) {
-        if (error.message.includes('student data viewer')) {
-          throw new HttpStatusError(
-            403,
-            "This action requires Student Data Viewer access in this variant's course instance.",
-          );
-        }
-        throw new HttpStatusError(
-          403,
-          `This course has no accessible question variant with ID ${variantId}.`,
-        );
-      }
-      throw error;
-    }
-  });
-  const question = await selectOptionalQuestionById(variant.question_id);
-  if (question?.deleted_at !== null) {
-    throw new HttpStatusError(
-      400,
-      `Question variant ${variantId} belongs to a deleted question and cannot be reported on.`,
-    );
-  }
-  const courseInstance = variant.course_instance_id
-    ? await selectOptionalCourseInstanceById(variant.course_instance_id)
-    : undefined;
-  if (variant.course_instance_id && courseInstance?.deleted_at !== null) {
-    throw new HttpStatusError(
-      400,
-      `Question variant ${variantId} belongs to a deleted course instance and cannot be reported on.`,
-    );
-  }
-  return { variant, question, courseInstance: courseInstance ?? undefined };
-}
-
 export const issueActions = {
   issues_close: action({
     description:
@@ -97,7 +35,7 @@ export const issueActions = {
     input: IssuesInputSchema,
     run: async ({ ctx, input }) => {
       const issue_ids = await selectIssueIds(ctx, input.issue_ids);
-      const closed = await updateIssuesOpen({
+      const { updatedCount: closed } = await updateIssuesOpen({
         issue_ids,
         open: false,
         course_id: ctx.course.id,
@@ -116,7 +54,7 @@ export const issueActions = {
     input: IssuesInputSchema,
     run: async ({ ctx, input }) => {
       const issue_ids = await selectIssueIds(ctx, input.issue_ids);
-      const reopened = await updateIssuesOpen({
+      const { updatedCount: reopened } = await updateIssuesOpen({
         issue_ids,
         open: true,
         course_id: ctx.course.id,
@@ -126,31 +64,6 @@ export const issueActions = {
       return {
         summary: `Reopened ${count(reopened, 'issue')}${unchanged > 0 ? `, and left ${unchanged} already open` : ''}.`,
       };
-    },
-  }),
-  issues_report: action({
-    description:
-      'Report an issue on a question variant, as the "Report an issue" button does. A variant belonging to a student requires Student Data Viewer access to its course instance.',
-    courseRole: 'Previewer',
-    input: ReportInputSchema,
-    run: async ({ ctx, input }) => {
-      const { variant, question, courseInstance } = await selectReportableVariant(
-        ctx,
-        input.variant_id,
-      );
-      const issueId = await insertReportedIssue({
-        variant,
-        description: input.description,
-        reportedBy: 'instructor',
-        courseData: {
-          question,
-          course_instance: courseInstance,
-          course: ctx.course,
-        },
-        userId: ctx.user.id,
-        authnUserId: ctx.user.id,
-      });
-      return { summary: `Reported issue #${issueId} on ${question.qid}.` };
     },
   }),
 };
