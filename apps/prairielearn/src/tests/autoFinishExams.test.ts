@@ -80,7 +80,7 @@ describe('Auto-finish exams', () => {
     { name: 'without a native time limit', nativeOffset: null },
     { name: 'with a later native time limit', nativeOffset: 120_000 },
   ])(
-    'leaves an idle PrairieTest-controlled exam open after the save window $name',
+    'auto-closes an idle PrairieTest exam when its save window ends $name',
     async ({ nativeOffset }) => {
       await withConfig({ features: { 'exam-grace-period': true } }, async () => {
         const deadline = new Date(Date.now() - 1_000);
@@ -102,7 +102,7 @@ describe('Auto-finish exams', () => {
               vi.useFakeTimers({ toFake: ['Date'] });
               vi.setSystemTime(new Date(deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS));
               await autoFinishExams.run();
-              expect((await selectAssessmentInstanceById(assessmentInstanceId)).open).toBe(true);
+              expect((await selectAssessmentInstanceById(assessmentInstanceId)).open).toBe(false);
             } finally {
               vi.useRealTimers();
             }

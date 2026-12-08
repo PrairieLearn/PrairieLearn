@@ -276,7 +276,7 @@ export async function closeAssessmentInstance({
  * @param params.authn_user_id - The current authenticated user.
  * @param params.requireOpen - Whether to enforce that the assessment instance is open before grading.
  * @param params.close - Whether to close the assessment instance after grading.
- * @param params.respectExamGracePeriod - Whether to defer automatic finishing to PrairieTest or until the exam saving window ends.
+ * @param params.respectExamGracePeriod - Whether to defer automatic finishing during the exam saving window.
  * @param params.ignoreGradeRateLimit - Whether to ignore grade rate limits.
  * @param params.ignoreRealTimeGradingDisabled - Whether to ignore real-time grading disabled checks.
  * @param params.client_fingerprint_id - The client fingerprint ID.
