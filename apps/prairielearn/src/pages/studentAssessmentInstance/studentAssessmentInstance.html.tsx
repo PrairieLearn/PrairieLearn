@@ -348,7 +348,7 @@ export function StudentAssessmentInstance({
           ${
             resLocals.assessment_instance.open && resLocals.assessment_instance_remaining_ms
               ? html`
-                  <div class="alert alert-secondary mt-4" role="alert">
+                  <div id="examCountdown" class="alert alert-secondary mt-4" role="alert">
                     <div class="row">
                       <div class="col-md-2 col-sm-12 col-xs-12">
                         <div id="countdownProgress"></div>

@@ -17,6 +17,7 @@ import { getExamGraceOverviewUrl } from '../../lib/client/exam-grace.js';
 import type { File } from '../../lib/db-types.js';
 import { createExamGraceClientConfig } from '../../lib/exam-grace-client.js';
 import {
+  canUseOrdinaryExamOverview,
   resolveExamGraceDeadline,
   selectOptionalExamGraceInstance,
 } from '../../lib/exam-grace-context.js';
@@ -35,7 +36,9 @@ import { idsEqual } from '../../lib/id.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
 import clientFingerprint from '../../middlewares/clientFingerprint.js';
 import logPageView from '../../middlewares/logPageView.js';
-import selectAndAuthzAssessmentInstance from '../../middlewares/selectAndAuthzAssessmentInstance.js';
+import selectAndAuthzAssessmentInstance, {
+  selectOptionalAuthorizedAssessmentInstance,
+} from '../../middlewares/selectAndAuthzAssessmentInstance.js';
 import studentAssessmentAccess from '../../middlewares/studentAssessmentAccess.js';
 import { selectAssessmentInstanceById } from '../../models/assessment-instance.js';
 import { computeNextAllowedGradingTimeMs } from '../../models/instance-question.js';
@@ -52,34 +55,43 @@ router.get(
   '/',
   typedAsyncHandler<'course-instance'>(async (req, res, next) => {
     const params = parseRequestParams(req, ParamsSchema);
-    if (!(await features.enabledFromLocals('exam-grace-period', res.locals))) return next();
-    const current = await selectOptionalExamGraceInstance({
-      assessmentInstanceId: params.assessment_instance_id,
-      courseId: res.locals.course.id,
-      courseInstanceId: res.locals.course_instance.id,
-      userId: res.locals.user.id,
-    });
-    if (current?.assessment.type !== 'Exam' || !current.assessment_instance.open) return next();
-    const expiry = await resolveExamGraceDeadline({
-      assessmentId: current.assessment.id,
-      assessmentInstance: current.assessment_instance,
-      userId: res.locals.user.id,
-      examAccessEnd: null,
-    });
-    if (expiry !== null && expiry.deadline <= res.locals.req_date) {
-      res.redirect(
-        getExamGraceOverviewUrl({
-          courseInstanceId: res.locals.course_instance.id,
-          assessmentInstanceId: current.assessment_instance.id,
-        }),
-      );
-      return;
+    const instance = await selectOptionalAuthorizedAssessmentInstance(req, res);
+    if (instance) {
+      Object.assign(res.locals, instance);
+      if (canUseOrdinaryExamOverview(instance)) return next();
     }
+    if (await features.enabledFromLocals('exam-grace-period', res.locals)) {
+      // After a PrairieTest reservation ends, ordinary access can no longer find it.
+      const current =
+        instance ??
+        (await selectOptionalExamGraceInstance({
+          assessmentInstanceId: params.assessment_instance_id,
+          courseId: res.locals.course.id,
+          courseInstanceId: res.locals.course_instance.id,
+          userId: res.locals.user.id,
+        }));
+      if (current?.assessment.type === 'Exam' && current.assessment_instance.open) {
+        const expiry = await resolveExamGraceDeadline({
+          assessmentId: current.assessment.id,
+          assessmentInstance: current.assessment_instance,
+          userId: res.locals.user.id,
+          examAccessEnd: instance?.authz_result.exam_access_end ?? null,
+        });
+        if (expiry && expiry.deadline <= res.locals.req_date) {
+          res.redirect(
+            getExamGraceOverviewUrl({
+              courseInstanceId: res.locals.course_instance.id,
+              assessmentInstanceId: current.assessment_instance.id,
+            }),
+          );
+          return;
+        }
+      }
+    }
+    if (!instance) throw new HttpStatusError(403, 'Access denied');
     next();
   }),
 );
-router.use(selectAndAuthzAssessmentInstance);
-router.use(studentAssessmentAccess);
 
 async function ensureUpToDate(locals: ResLocalsForPage<'assessment-instance'>) {
   const updated = await updateAssessmentInstance(
@@ -168,6 +180,8 @@ async function processDeleteFile(req: Request, res: Response) {
 
 router.post(
   '/',
+  selectAndAuthzAssessmentInstance,
+  studentAssessmentAccess,
   asyncHandler(async function (req, res, next) {
     if (
       !res.locals.authz_result.authorized_edit &&
@@ -272,6 +286,7 @@ router.post(
 
 router.get(
   '/',
+  studentAssessmentAccess,
   // We only handle fingerprints on the GET handler. The POST handler won't log
   // page views, and we only want to track fingerprint changes when we'll also
   // have a corresponding page view event to show in the logs.

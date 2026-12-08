@@ -23,7 +23,7 @@ router.get(
       JSON.stringify({
         ...(includeGrant
           ? {
-              examGrace: context === 'untimed' ? null : context,
+              examGrace: context,
               serverNow: res.locals.req_date.toISOString(),
             }
           : {}),

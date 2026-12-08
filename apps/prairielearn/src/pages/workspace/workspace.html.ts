@@ -119,7 +119,7 @@ export function Workspace({
             <ul class="navbar-nav ms-auto">
               ${
                 resLocals.assessment?.type === 'Exam' && resLocals.assessment_instance_remaining_ms
-                  ? html` <li class="nav-item ms-2 my-1">
+                  ? html` <li id="examCountdown" class="nav-item ms-2 my-1">
                       <div id="countdownProgress"></div>
                       <div class="text-white small">
                         Time remaining: <span id="countdownDisplay"></span>
