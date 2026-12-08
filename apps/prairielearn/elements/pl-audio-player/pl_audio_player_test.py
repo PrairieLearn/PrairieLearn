@@ -182,6 +182,10 @@ def test_local_file_rejects_symlink_escape(
             "at least 1",
         ),
         (
+            '<pl-audio-player file-name="clip.wav" max-plays="2" allow-seeking="true" player-name="prompt"></pl-audio-player>',
+            'allow-seeking="true" cannot be combined with max-plays',
+        ),
+        (
             '<pl-audio-player url="ftp://media.example.test/clip.mp3" player-name="prompt"></pl-audio-player>',
             "absolute HTTP",
         ),

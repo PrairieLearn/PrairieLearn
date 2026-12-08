@@ -45,7 +45,7 @@ To allow two playback sessions with pausing and resuming, but no seeking:
 | Attribute       | Type    | Default                 | Description                                                                                                                                                                                    |
 | --------------- | ------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `allow-pause`   | boolean | true                    | Allow pausing and resuming within an ongoing play.                                                                                                                                             |
-| `allow-seeking` | boolean | See description         | Allow moving to another position in the audio. Defaults to true, or false when `max-plays` is set.                                                                                             |
+| `allow-seeking` | boolean | See description         | Allow moving to another position in the audio. Defaults to true, or false when `max-plays` is set. Cannot be true when `max-plays` is set.                                                     |
 | `directory`     | string  | `"clientFilesQuestion"` | The client-files directory containing `file-name`: `"clientFilesQuestion"` or `"clientFilesCourse"` (see [client and server files](../clientServerFiles.md)).                                  |
 | `file-name`     | string  | —                       | Path to an existing audio file relative to the selected `directory`. Cannot be combined with `url`.                                                                                            |
 | `label`         | string  | —                       | Plain-text label displayed above the player and used as its accessible name. Give players distinct, descriptive labels when a question includes multiple recordings. Empty labels are ignored. |
@@ -119,7 +119,7 @@ The player displays a loading placeholder until its controls and playback limits
 
 A play is counted when the browser reports that audio is actually playing. A loading failure before playback starts does not use a play. Pausing and resuming stays within the same session; playing again after the audio ends starts another session. Likewise, seeking does not use another play when seeking is enabled.
 
-Seeking is allowed by default for unlimited playback and disabled when `max-plays` is set. Set `allow-seeking="true"` or `allow-seeking="false"` to override this behavior.
+Seeking is allowed by default for unlimited playback; set `allow-seeking="false"` to disable it. When `max-plays` is set, seeking is disabled and `allow-seeking="true"` is rejected.
 
 Limited players include a test-sound button that plays three tones at increasing volume without using a play. This lets students check their audio before starting the recording. Limited players always show the number of plays remaining.
 

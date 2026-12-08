@@ -134,7 +134,10 @@ afterEach(() => {
 
 describe('pl-audio-player', () => {
   it('jumps five seconds and clamps to the recording boundaries without starting playback', async () => {
-    const player = createPlayer({ config: { allowSeeking: true }, duration: Number.NaN });
+    const player = createPlayer({
+      config: { allowSeeking: true, maxPlays: null },
+      duration: Number.NaN,
+    });
     await player.initialize();
     const backward = player.container.querySelector<HTMLButtonElement>(
       '.pl-audio-player-skip-backward',

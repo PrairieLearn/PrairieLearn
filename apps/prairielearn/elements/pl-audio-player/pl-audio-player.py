@@ -112,7 +112,9 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
     player_name = pl.get_string_attrib(element, "player-name")
     pl.check_answers_names(data, _playback_count_name(player_name))
     # validate the attributes needed to render
-    _ = _max_plays(element)
+    max_plays = _max_plays(element)
+    if max_plays is not None and pl.get_boolean_attrib(element, "allow-seeking", False):
+        raise ValueError('allow-seeking="true" cannot be combined with max-plays.')
     _ = _audio_source(element, data, directory)
 
 
