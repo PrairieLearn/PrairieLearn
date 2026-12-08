@@ -345,7 +345,7 @@ async
       });
     },
     async () => {
-      startExamGraceSnapshotScheduler({
+      await startExamGraceSnapshotScheduler({
         instanceId: workspace_server_settings.instance_id!,
         docker,
       });

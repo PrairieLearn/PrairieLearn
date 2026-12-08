@@ -1,7 +1,6 @@
 import fs, { mkdtempDisposable } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 
 import type Docker from 'dockerode';
 import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -43,7 +42,8 @@ describe('exam workspace snapshot scheduler', () => {
     await using directory = await mkdtempDisposable(path.join(os.tmpdir(), 'exam-scheduler-'));
     const previousRoot = config.workspaceHostHomeDirRoot;
     config.workspaceHostHomeDirRoot = directory.path;
-    const deadline = new Date(Date.now() + 1_500);
+    const start = new Date();
+    const deadline = new Date(start.getTime() + 1_500);
     await sqldb.execute(sql.insert_workspaces, { count, deadline });
     const states = Array.from({ length: count }, (_, index) => ({
       id: String(index + 1),
@@ -76,22 +76,22 @@ describe('exam workspace snapshot scheduler', () => {
         };
       },
     };
-    const queryCount = sqldb.defaultPool.queryCount;
-    const stop = startExamGraceSnapshotScheduler({ instanceId: 'snapshot-test', docker });
+    vi.useFakeTimers({ now: start, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const stop = await startExamGraceSnapshotScheduler({ instanceId: 'snapshot-test', docker });
     const clients: sqldb.PoolClient[] = [];
     const release = () => clients.splice(0).forEach((client) => client.release());
     try {
-      await vi.waitFor(() => expect(sqldb.defaultPool.queryCount).toBeGreaterThan(queryCount));
-      // Let the arming poll finish, then occupy both connections until after
-      // the deadline. Freezing must not need either of those connections.
+      // The initial poll has armed every deadline. Occupy the pool before allowing a freeze.
       clients.push(...(await Promise.all([sqldb.getClientAsync(), sqldb.getClientAsync()])));
       await sqldb.queryWithClientAsync(clients[0]!, sql.finish_launch, {});
-      await sleep(Math.max(0, deadline.getTime() - Date.now() + 10));
+      await vi.advanceTimersByTimeAsync(deadline.getTime() - Date.now() - 1);
       expect(states.every(({ paused }) => paused)).toBe(true);
+      await vi.advanceTimersByTimeAsync(2);
       await test({ root: directory.path, deadline, states, client: clients[0]!, release });
     } finally {
       release();
       await stop();
+      vi.useRealTimers();
       config.workspaceHostHomeDirRoot = previousRoot;
     }
   }
@@ -130,7 +130,7 @@ describe('exam workspace snapshot scheduler', () => {
     await sqldb.execute(sql.insert_workspaces, { count: 1, deadline: new Date() });
     const inspecting = withResolvers<undefined>();
     const removed = withResolvers<undefined>();
-    const stop = startExamGraceSnapshotScheduler({
+    const stop = await startExamGraceSnapshotScheduler({
       instanceId: 'snapshot-test',
       docker: {
         async listContainers() {

@@ -82,7 +82,7 @@ export async function captureExamGraceSnapshot({
   }
 }
 
-export function startExamGraceSnapshotScheduler({
+export async function startExamGraceSnapshotScheduler({
   instanceId,
   docker,
 }: {
@@ -311,7 +311,7 @@ export function startExamGraceSnapshotScheduler({
   function queuePoll() {
     polling = poll();
   }
-  queuePoll();
+  await poll();
 
   return async () => {
     stopped = true;
