@@ -90,9 +90,9 @@
     "brotli": 2188
   },
   "scripts/instructorFileEditorHtmlMustacheLinterClient.ts": {
-    "raw": 396067,
-    "gzip": 113746,
-    "brotli": 98625
+    "raw": 396429,
+    "gzip": 113859,
+    "brotli": 98730
   },
   "scripts/instructorGradingJobClient.ts": {
     "raw": 772,
