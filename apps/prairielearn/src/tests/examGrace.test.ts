@@ -400,7 +400,10 @@ describe('Exam grace server', { concurrent: false }, () => {
       const { token } = await client(fixture, start).context.query();
       const saveId = randomUUID();
       const input = { token, saveId, variantId: fixture.variantId };
-      const admission = await client(fixture, at(25_000)).beginSave.mutate(input);
+      const admission = await client(fixture, at(25_000)).beginSave.mutate({
+        ...input,
+        variantId: `0${fixture.variantId}`,
+      });
       expect(admission.id).toBe(saveId);
       expect(await client(fixture, at(26_000)).beginSave.mutate(input)).toEqual(admission);
       const afterCutoff = client(fixture, at(EXAM_GRACE_SERVER_DURATION_MS + 1_000));

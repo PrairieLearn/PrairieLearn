@@ -140,13 +140,13 @@ export async function beginExamGraceSave({
     if (!instance.open) {
       throw new HttpStatusError(403, 'The exam is no longer accepting submissions');
     }
-    await selectGraceVariant(context, variantId);
+    const { variant } = await selectGraceVariant(context, variantId);
     const id = saveId ?? randomUUID();
     const created = canAdmit
       ? await insertAssessmentInstanceGraceSave({
           id,
           assessment_instance_id: instance.id,
-          variant_id: variantId,
+          variant_id: variant.id,
           user_id: context.userId,
           deadline: context.deadline,
           expires_at: new Date(now().getTime() + EXAM_GRACE_ADMISSION_DURATION_MS),
@@ -160,7 +160,7 @@ export async function beginExamGraceSave({
       !save ||
       !idsEqual(save.assessment_instance_id, instance.id) ||
       !idsEqual(save.user_id, context.userId) ||
-      !idsEqual(save.variant_id, variantId) ||
+      !idsEqual(save.variant_id, variant.id) ||
       save.deadline.getTime() !== context.deadline.getTime() ||
       save.expires_at <= now()
     ) {
