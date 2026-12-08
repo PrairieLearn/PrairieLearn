@@ -42,7 +42,8 @@ async function readCapturedAnswer(workspaceId: string, deadline: Date) {
   }
 }
 
-describe('Workspace exam deadline capture', () => {
+// The scheduler and PostgreSQL use real time across three successive deadlines.
+describe('Workspace exam deadline capture', { timeout: 20_000 }, () => {
   beforeAll(helperServer.before());
   afterAll(helperServer.after);
 
