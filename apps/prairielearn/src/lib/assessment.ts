@@ -7,7 +7,6 @@ import { formatDate, formatInterval } from '@prairielearn/formatter';
 import * as sqldb from '@prairielearn/postgres';
 import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 
-import { hasActiveAssessmentInstanceGraceSaves } from '../models/assessment-instance-grace-save.js';
 import { selectAssessmentInfoForJob } from '../models/assessment.js';
 
 import {
@@ -277,7 +276,7 @@ export async function closeAssessmentInstance({
  * @param params.authn_user_id - The current authenticated user.
  * @param params.requireOpen - Whether to enforce that the assessment instance is open before grading.
  * @param params.close - Whether to close the assessment instance after grading.
- * @param params.respectExamGracePeriod - Whether to respect PrairieTest control, the grace window, and active grace saves before finishing.
+ * @param params.respectExamGracePeriod - Whether to defer automatic finishing to PrairieTest or until the exam saving window ends.
  * @param params.ignoreGradeRateLimit - Whether to ignore grade rate limits.
  * @param params.ignoreRealTimeGradingDisabled - Whether to ignore real-time grading disabled checks.
  * @param params.client_fingerprint_id - The client fingerprint ID.
@@ -324,11 +323,7 @@ export async function gradeAssessmentInstance({
       if (close) {
         if (
           respectExamGracePeriod &&
-          ((await hasActiveAssessmentInstanceGraceSaves({
-            assessment_instance_id,
-            now: new Date(),
-          })) ||
-            (await shouldDeferExamAutoFinish({ assessmentInstance, now: new Date() })))
+          (await shouldDeferExamAutoFinish({ assessmentInstance, now: new Date() }))
         ) {
           return false;
         }

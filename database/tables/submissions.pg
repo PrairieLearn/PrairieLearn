@@ -8,7 +8,7 @@ columns
     duration: interval default '00:00:00'::interval
     feedback: jsonb
     format_errors: jsonb
-    grace_period: boolean not null default false
+    grace_save_id: uuid
     gradable: boolean default true
     graded_at: timestamp with time zone
     grading_requested_at: timestamp with time zone
@@ -40,5 +40,4 @@ foreign-key constraints
     submissions_variant_id_fkey: FOREIGN KEY (variant_id) REFERENCES variants(id) ON UPDATE CASCADE ON DELETE CASCADE
 
 referenced by
-    assessment_instance_grace_saves: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON UPDATE CASCADE ON DELETE CASCADE
     grading_jobs: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON UPDATE CASCADE ON DELETE CASCADE

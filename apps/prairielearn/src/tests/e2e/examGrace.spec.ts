@@ -204,7 +204,7 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
       expect(submission).toMatchObject({
         raw_submitted_answer: { c: '17' },
         submitted_answer: { c: 17 },
-        grace_period: true,
+        grace_save_id: expect.any(String),
         graded_at: null,
       });
 
@@ -381,63 +381,10 @@ test('offers to save when only a sketch has changed', async ({
     ).toString(),
   ) as { data: { point: { x: number; y: number }[] } };
   expect(saved.data.point).toEqual([expect.objectContaining(expectedPoint)]);
-  expect(submission.grace_period).toBe(true);
+  expect(submission.grace_save_id).not.toBeNull();
 });
 
-test('retries a stalled admission after the server cutoff and saves the frozen answer', async ({
-  page,
-  baseURL,
-  courseInstance,
-  student,
-}) => {
-  const exam = await setupExam(student, courseInstance.id);
-  await page.clock.install({ time: start });
-  await setDate(page, baseURL, start, 'Public');
-  await page.goto(exam.questionUrl);
-  const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
-  await answer.fill('17');
-  const firstAttempt = 20_000;
-  await setDate(page, baseURL, afterDeadline(firstAttempt), 'Public');
-  await page.clock.fastForward(60_000 + firstAttempt);
-  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
-  await expect(modal).toBeVisible();
-  const beginSave = '**/trpc/examGrace.beginSave';
-  await page.route(
-    beginSave,
-    async (route) => {
-      expect((await route.fetch()).ok()).toBe(true);
-      // The server committed the admission, but the browser never receives its response.
-    },
-    { times: 1 },
-  );
-  const firstRequest = page.waitForRequest(beginSave);
-  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  const first = (await firstRequest).postDataJSON() as { json: { saveId: string } };
-  const retry = modal.getByRole('button', { name: 'Try again', exact: true });
-  await expect(retry).toBeEnabled({ timeout: 10_000 });
-  await expect(modal.getByRole('button', { name: 'Discard answers' })).toBeEnabled();
-  await expect(modal.getByRole('alert')).toContainText('Your answers are still on this tab.');
-  await expect(page).toHaveURL(exam.questionUrl);
-  await answer.evaluate((input: HTMLInputElement) => {
-    input.value = '99';
-  });
-  const retryAt = EXAM_GRACE_SERVER_DURATION_MS + 1_000;
-  await setDate(page, baseURL, afterDeadline(retryAt), 'Public');
-  await page.clock.fastForward(retryAt - firstAttempt);
-  const retryRequest = page.waitForRequest(beginSave);
-  await retry.click();
-  const retried = (await retryRequest).postDataJSON() as { json: { saveId: string } };
-  expect(retried.json.saveId).toBe(first.json.saveId);
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
-  const submission = await queryRow(
-    sql.select_latest_submission,
-    { instance_question_id: exam.instanceQuestionId },
-    SubmissionSchema,
-  );
-  expect(submission).toMatchObject({ raw_submitted_answer: { c: '17' }, grace_period: true });
-});
-
-test('retries the same admitted save when its successful response stalls', async ({
+test('retries the same frozen answer after the decision window when its successful response stalls', async ({
   page,
   baseURL,
   courseInstance,
@@ -447,9 +394,10 @@ test('retries the same admitted save when its successful response stalls', async
   await page.clock.install({ time: start });
   await setDate(page, baseURL, start, 'Public');
   await page.goto(exam.questionUrl);
-  await page.getByPlaceholder('number (3 sig figs)', { exact: true }).fill('17');
-  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
-  await page.clock.fastForward(61_000);
+  const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
+  await answer.fill('17');
+  await setDate(page, baseURL, afterDeadline(28_000), 'Public');
+  await page.clock.fastForward(88_000);
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
   await expect(modal).toBeVisible();
   await page.route(
@@ -465,7 +413,7 @@ test('retries the same admitted save when its successful response stalls', async
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
   const firstSave = (await firstSaveRequest).postDataJSON() as { json: { saveId: string } };
   await setDate(page, baseURL, afterDeadline(57_000), 'Public');
-  await page.clock.fastForward(56_000);
+  await page.clock.fastForward(29_000);
   await expect(modal.getByRole('alert')).toBeVisible();
   await expect(modal.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled();
   await page.screenshot({
@@ -474,6 +422,10 @@ test('retries the same admitted save when its successful response stalls', async
   });
 
   await expect(modal).toBeVisible();
+  // Elements can still change their DOM; a retry sends the answer the student chose to save.
+  await answer.evaluate((input: HTMLInputElement) => {
+    input.value = '99';
+  });
   const retriedSaveRequest = page.waitForRequest('**/trpc/examGrace.save');
   await modal.getByRole('button', { name: 'Try again', exact: true }).click();
   const retriedSave = (await retriedSaveRequest).postDataJSON() as { json: { saveId: string } };
@@ -484,7 +436,10 @@ test('retries the same admitted save when its successful response stalls', async
     { instance_question_id: exam.instanceQuestionId },
     SubmissionSchema,
   );
-  expect(submission).toMatchObject({ raw_submitted_answer: { c: '17' }, grace_period: true });
+  expect(submission).toMatchObject({
+    raw_submitted_answer: { c: '17' },
+    grace_save_id: firstSave.json.saveId,
+  });
   expect(
     await queryScalar(
       sql.count_submissions,
@@ -590,7 +545,10 @@ test('keeps Save available while the server still reports time to choose', async
     { instance_question_id: exam.instanceQuestionId },
     SubmissionSchema,
   );
-  expect(submission).toMatchObject({ raw_submitted_answer: { c: '17' }, grace_period: true });
+  expect(submission).toMatchObject({
+    raw_submitted_answer: { c: '17' },
+    grace_save_id: expect.any(String),
+  });
 });
 
 test('does not restart the save countdown when a grace response arrives after its cutoff', async ({
@@ -672,7 +630,10 @@ test('keeps the question editable after a deadline extension', async ({
     { instance_question_id: exam.instanceQuestionId },
     SubmissionSchema,
   );
-  expect(submission).toMatchObject({ raw_submitted_answer: { c: '23' }, grace_period: true });
+  expect(submission).toMatchObject({
+    raw_submitted_answer: { c: '23' },
+    grace_save_id: expect.any(String),
+  });
 });
 
 test('freezes the answer at the sampled deadline after a delayed page and timer response', async ({
@@ -804,7 +765,10 @@ test('saves at a short extended deadline when a separate grant refresh is unavai
     { instance_question_id: exam.instanceQuestionId },
     SubmissionSchema,
   );
-  expect(submission).toMatchObject({ raw_submitted_answer: { c: '17' }, grace_period: true });
+  expect(submission).toMatchObject({
+    raw_submitted_answer: { c: '17' },
+    grace_save_id: expect.any(String),
+  });
 });
 
 test('keeps a confirmed extension when the next context refresh fails', async ({
@@ -1019,7 +983,7 @@ test('offers to save when the only edit removes a previously submitted file', as
   );
   expect(submission.raw_submitted_answer).toEqual({ [fileFieldName!]: '[]' });
   expect(submission.submitted_answer?._files ?? []).toEqual([]);
-  expect(submission.grace_period).toBe(true);
+  expect(submission.grace_save_id).not.toBeNull();
 });
 
 test('unloads the workspace editor at expiry and offers the latest saved files on both tabs', async ({

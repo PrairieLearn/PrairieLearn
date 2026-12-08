@@ -11,14 +11,12 @@ import { resolveModernAssessmentAccess } from '../../lib/assessment-access-contr
 import { type Question, SprocAuthzAssessmentSchema } from '../../lib/db-types.js';
 import { createExamGraceContext } from '../../lib/exam-grace-context.js';
 import {
-  beginExamGraceSave,
   finishExamGracePeriod,
   getExamGraceStatus,
   saveExamGraceSubmission,
 } from '../../lib/exam-grace.js';
 import { features } from '../../lib/features/index.js';
 import { isEnterprise } from '../../lib/license.js';
-import { SubmissionFormatError } from '../../lib/workspace.js';
 import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import { getCurrentRequestDate, getRequestReceivedDate } from '../../middlewares/date.js';
 import { hasCorrectAssessmentPassword } from '../../middlewares/studentAssessmentAccess.js';
@@ -29,9 +27,6 @@ async function action<T>(callback: () => Promise<T>): Promise<T> {
   try {
     return await callback();
   } catch (err) {
-    if (err instanceof SubmissionFormatError) {
-      throw new TRPCError({ code: 'BAD_REQUEST', message: err.message, cause: err });
-    }
     if (err instanceof HttpStatusError) {
       throw new TRPCError({
         code: err.status === 400 ? 'BAD_REQUEST' : err.status === 404 ? 'NOT_FOUND' : 'FORBIDDEN',
@@ -83,7 +78,7 @@ const graceProcedure = t.procedure
   .input(z.object({ token: z.string() }))
   .use(requireExamGraceCapability);
 
-const status = graceProcedure.query(async ({ ctx }) =>
+const status = graceProcedure.query(({ ctx }) =>
   getExamGraceStatus(ctx.grace, getCurrentRequestDate(ctx.locals)),
 );
 
@@ -122,23 +117,10 @@ const graceSaveProcedure = graceProcedure.use(async ({ ctx, next }) => {
   });
 });
 
-const beginSave = graceSaveProcedure
-  .input(z.object({ variantId: IdSchema, saveId: z.uuid().optional() }))
-  .mutation(async ({ input, ctx }) =>
-    action(() =>
-      beginExamGraceSave({
-        context: ctx.grace,
-        variantId: input.variantId,
-        saveId: input.saveId,
-        receivedAt: getRequestReceivedDate(ctx.locals),
-        now: () => getCurrentRequestDate(ctx.locals),
-      }),
-    ),
-  );
-
 const save = graceSaveProcedure
   .input(
     z.object({
+      variantId: IdSchema,
       saveId: z.uuid(),
       // A workspace tab has no question form. Preserve the latest submitted form answer.
       formData: z.record(z.string(), z.union([z.string(), z.array(z.string())])).nullable(),
@@ -149,9 +131,10 @@ const save = graceSaveProcedure
       const clientFingerprintId = await getClientFingerprintId(ctx.req, ctx.res);
       return await saveExamGraceSubmission({
         context: ctx.grace,
+        variantId: input.variantId,
         saveId: input.saveId,
         formData: input.formData,
-        now: () => getCurrentRequestDate(ctx.locals),
+        receivedAt: getRequestReceivedDate(ctx.locals),
         clientFingerprintId,
         course: ctx.course,
       });
@@ -169,4 +152,4 @@ const finish = graceProcedure.mutation(async ({ ctx }) =>
   }),
 );
 
-export const examGraceRouter = t.router({ context, status, beginSave, save, finish });
+export const examGraceRouter = t.router({ context, status, save, finish });

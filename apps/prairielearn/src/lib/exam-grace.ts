@@ -1,5 +1,3 @@
-import { randomUUID } from 'node:crypto';
-
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
@@ -13,17 +11,12 @@ import {
 
 import { getCurrentRequestDate } from '../middlewares/date.js';
 import {
-  completeAssessmentInstanceGraceSave,
-  deleteExpiredAssessmentInstanceGraceSaves,
-  hasActiveAssessmentInstanceGraceSaves,
-  insertAssessmentInstanceGraceSave,
-  selectOptionalAssessmentInstanceGraceSave,
-} from '../models/assessment-instance-grace-save.js';
-import { selectOptionalLatestSubmissionRawAnswer } from '../models/submission.js';
+  selectOptionalLatestSubmissionRawAnswer,
+  selectOptionalSubmissionIdForGraceSave,
+} from '../models/submission.js';
 
 import { closeAssessmentInstance, gradeAssessmentInstance } from './assessment.js';
 import {
-  EXAM_GRACE_ADMISSION_DURATION_MS,
   EXAM_GRACE_CLIENT_DURATION_MS,
   EXAM_GRACE_SERVER_DURATION_MS,
 } from './client/exam-grace.js';
@@ -117,100 +110,45 @@ async function selectGraceVariant(context: ExamGraceSaveContext, variantId: stri
   return row;
 }
 
-export async function beginExamGraceSave({
+export async function saveExamGraceSubmission({
   context,
   variantId,
   saveId,
-  receivedAt,
-  now,
-}: {
-  context: ExamGraceSaveContext;
-  variantId: string;
-  saveId?: string;
-  receivedAt: Date;
-  now: () => Date;
-}) {
-  const admissionEnd = context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
-  // An on-time request may finish parsing or acquire the assessment lock after the cutoff.
-  const canAdmit = receivedAt.getTime() < admissionEnd;
-  if (!context.canSave || receivedAt < context.deadline || (!canAdmit && !saveId)) {
-    throw new HttpStatusError(403, 'The exam saving period is not available');
-  }
-  return await runInTransactionAsync(async () => {
-    const instance = await lockAssessmentInstanceForExamGrace(context);
-    if (!instance.open) {
-      throw new HttpStatusError(403, 'The exam is no longer accepting submissions');
-    }
-    const { variant } = await selectGraceVariant(context, variantId);
-    const id = saveId ?? randomUUID();
-    const created = canAdmit
-      ? await insertAssessmentInstanceGraceSave({
-          id,
-          assessment_instance_id: instance.id,
-          variant_id: variant.id,
-          user_id: context.userId,
-          deadline: context.deadline,
-          expires_at: new Date(now().getTime() + EXAM_GRACE_ADMISSION_DURATION_MS),
-          credit: context.credit,
-          mode: context.mode,
-        })
-      : null;
-    // A retry may recover the original admission after the cutoff without extending its expiry.
-    const save = created ?? (await selectOptionalAssessmentInstanceGraceSave(id));
-    if (
-      !save ||
-      !idsEqual(save.assessment_instance_id, instance.id) ||
-      !idsEqual(save.user_id, context.userId) ||
-      !idsEqual(save.variant_id, variant.id) ||
-      save.deadline.getTime() !== context.deadline.getTime() ||
-      save.expires_at <= now()
-    ) {
-      throw new HttpStatusError(403, 'This exam save is no longer available');
-    }
-    await deleteExpiredAssessmentInstanceGraceSaves({
-      now: now(),
-      assessment_instance_id: instance.id,
-    });
-    return { id: save.id, expiresAt: save.expires_at.toISOString() };
-  });
-}
-
-export async function saveExamGraceSubmission({
-  context,
-  saveId,
   formData,
-  now,
+  receivedAt,
   clientFingerprintId,
   course,
 }: {
   context: ExamGraceSaveContext;
+  variantId: string;
   saveId: string;
   formData: Record<string, string | string[]> | null;
-  now: () => Date;
+  receivedAt: Date;
   clientFingerprintId: string;
   course: Parameters<typeof saveSubmission>[3];
 }) {
-  if (!context.canSave) {
+  if (!context.canSave || receivedAt < context.deadline) {
     throw new HttpStatusError(403, 'This exam save is no longer available');
   }
   return await runInTransactionAsync(async () => {
     const instance = await lockAssessmentInstanceForExamGrace(context);
-    const admission = await selectOptionalAssessmentInstanceGraceSave(saveId);
+    // Finish and every save on this exam take the same lock, including retries.
+    const previous = await selectOptionalSubmissionIdForGraceSave({
+      assessment_instance_id: instance.id,
+      variant_id: variantId,
+      auth_user_id: context.authnUserId,
+      grace_save_id: saveId,
+    });
+    if (previous !== null) return { submissionId: previous };
+
+    // An on-time upload can finish parsing after the cutoff while the exam is still open.
     if (
-      !admission ||
-      !idsEqual(admission.assessment_instance_id, instance.id) ||
-      !idsEqual(admission.user_id, context.userId) ||
-      admission.expires_at <= now() ||
-      admission.deadline.getTime() !== context.deadline.getTime()
+      !instance.open ||
+      receivedAt.getTime() >= context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS
     ) {
-      throw new HttpStatusError(403, 'This exam save is no longer available');
+      throw new HttpStatusError(403, 'This exam is no longer accepting submissions');
     }
-    // A retry may follow a committed save whose response never reached the student.
-    if (admission.submission_id !== null) return { submissionId: admission.submission_id };
-    if (!instance.open) {
-      throw new HttpStatusError(403, 'This exam save is no longer available');
-    }
-    const { variant, question } = await selectGraceVariant(context, admission.variant_id);
+    const { variant, question } = await selectGraceVariant(context, variantId);
     let submittedAnswer: Parameters<typeof saveSubmission>[0]['submitted_answer'];
     if (formData === null) {
       if (
@@ -225,7 +163,10 @@ export async function saveExamGraceSubmission({
     } else {
       const parsed = parseSubmissionBody(formData, question.type);
       if (!parsed.variant_id || !idsEqual(parsed.variant_id, variant.id)) {
-        throw new HttpStatusError(400, 'The submitted variant does not match the admitted save');
+        throw new HttpStatusError(
+          400,
+          'The submitted variant does not match the requested variant',
+        );
       }
       submittedAnswer = parsed.submitted_answer;
     }
@@ -235,30 +176,22 @@ export async function saveExamGraceSubmission({
         user_id: context.userId,
         auth_user_id: context.authnUserId,
         submitted_answer: submittedAnswer,
-        credit: admission.credit,
-        mode: admission.mode,
+        credit: context.credit,
+        mode: context.mode,
         client_fingerprint_id: clientFingerprintId,
-        grace_period: true,
+        grace_save_id: saveId,
       },
       variant,
       question,
       course,
     );
-    await completeAssessmentInstanceGraceSave({
-      id: admission.id,
-      submission_id: result.submission_id,
-    });
     return { submissionId: result.submission_id };
   });
 }
 
-export async function getExamGraceStatus(context: VerifiedExamGraceContext, now: Date) {
+export function getExamGraceStatus(context: VerifiedExamGraceContext, now: Date) {
   const clientEnd = context.deadline.getTime() + EXAM_GRACE_CLIENT_DURATION_MS;
   const serverEnd = context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
-  const pending = await hasActiveAssessmentInstanceGraceSaves({
-    assessment_instance_id: context.assessmentInstance.id,
-    now,
-  });
   return {
     serverNow: now.toISOString(),
     deadline: context.deadline.toISOString(),
@@ -274,7 +207,6 @@ export async function getExamGraceStatus(context: VerifiedExamGraceContext, now:
           : context.source === 'prairietest'
             ? ('expired' as const)
             : ('finishing' as const),
-    readyToFinish: now.getTime() >= serverEnd && !pending,
   };
 }
 
@@ -293,18 +225,6 @@ export async function finishExamGracePeriod({
     const processingNow = now();
     if (!instance.open) return instance.grading_needed;
     if (processingNow.getTime() < context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS) {
-      return null;
-    }
-    await deleteExpiredAssessmentInstanceGraceSaves({
-      now: processingNow,
-      assessment_instance_id: instance.id,
-    });
-    if (
-      await hasActiveAssessmentInstanceGraceSaves({
-        assessment_instance_id: instance.id,
-        now: processingNow,
-      })
-    ) {
       return null;
     }
     await closeAssessmentInstance({

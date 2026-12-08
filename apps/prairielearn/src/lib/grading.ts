@@ -54,7 +54,7 @@ const VariantForSubmissionSchema = VariantSchema.extend({
 });
 
 type SubmissionDataForSaving = Pick<Submission, 'variant_id' | 'auth_user_id'> &
-  Pick<Partial<Submission>, 'credit' | 'mode' | 'client_fingerprint_id' | 'grace_period'> & {
+  Pick<Partial<Submission>, 'credit' | 'mode' | 'client_fingerprint_id' | 'grace_save_id'> & {
     submitted_answer: NonNullable<Submission['submitted_answer']>;
     user_id: string;
   };
@@ -74,7 +74,7 @@ async function insertSubmission({
   user_id,
   auth_user_id,
   client_fingerprint_id,
-  grace_period,
+  grace_save_id,
   question,
 }: {
   submitted_answer: Record<string, any> | null;
@@ -91,7 +91,7 @@ async function insertSubmission({
   user_id: string;
   auth_user_id: string | null;
   client_fingerprint_id?: string | null;
-  grace_period: boolean;
+  grace_save_id: string | null;
   question: Question;
 }): Promise<{ submission_id: string; variant: Variant }> {
   return await sqldb.runInTransactionAsync(async () => {
@@ -154,7 +154,7 @@ async function insertSubmission({
         gradable,
         broken,
         client_fingerprint_id,
-        grace_period,
+        grace_save_id,
       },
       IdSchema,
     );
@@ -217,7 +217,7 @@ export async function saveSubmission(
     // if we have a workspace and any files to be graded, get the files
     if (workspace_id != null && question.workspace_graded_files?.length) {
       try {
-        if (submission.grace_period && Array.isArray(submission.submitted_answer._files)) {
+        if (submission.grace_save_id && Array.isArray(submission.submitted_answer._files)) {
           submission.submitted_answer._files = submission.submitted_answer._files.filter(
             (file) => file.source !== 'workspace',
           );
@@ -248,7 +248,7 @@ export async function saveSubmission(
           await fs.promises.unlink(zipPath);
         }
       } catch (err) {
-        if (err instanceof workspaceHelper.SubmissionFormatError && !submission.grace_period) {
+        if (err instanceof workspaceHelper.SubmissionFormatError && !submission.grace_save_id) {
           ((submission.format_errors ??= {})._files ??= []).push(err.message);
         } else {
           throw err;
@@ -289,7 +289,7 @@ export async function saveSubmission(
     ...data,
     gradable: !!data.gradable && !hasFatalIssue,
     broken: hasFatalIssue,
-    grace_period: submissionData.grace_period ?? false,
+    grace_save_id: submissionData.grace_save_id ?? null,
     question,
   });
 }

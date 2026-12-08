@@ -34,6 +34,14 @@ ORDER BY
 LIMIT
   1;
 
+-- BLOCK count_submissions
+SELECT
+  count(*)::integer
+FROM
+  submissions
+WHERE
+  variant_id = $variant_id;
+
 -- BLOCK set_pt_reservation_end
 UPDATE pt_reservations r
 SET
@@ -145,15 +153,6 @@ SET
   modern_access_control = TRUE
 WHERE
   id = $assessment_id;
-
--- BLOCK lock_assessment_instance
-SELECT
-  id
-FROM
-  assessment_instances
-WHERE
-  id = $assessment_instance_id
-FOR NO KEY UPDATE;
 
 -- BLOCK is_blocking_other_transaction
 -- The holding transaction's pg_stat_activity snapshot can predate the waiting connection.

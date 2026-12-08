@@ -6,6 +6,27 @@ FROM
 WHERE
   id = $submission_id;
 
+-- BLOCK select_submission
+SELECT
+  *
+FROM
+  submissions
+WHERE
+  id = $submission_id;
+
+-- BLOCK select_submission_id_for_grace_save
+SELECT
+  s.id
+FROM
+  submissions AS s
+  JOIN variants AS v ON v.id = s.variant_id
+  JOIN instance_questions AS iq ON iq.id = v.instance_question_id
+WHERE
+  iq.assessment_instance_id = $assessment_instance_id
+  AND s.variant_id = $variant_id
+  AND s.auth_user_id = $auth_user_id
+  AND s.grace_save_id = $grace_save_id;
+
 -- BLOCK select_latest_submission_raw_answer
 SELECT
   raw_submitted_answer
@@ -17,11 +38,3 @@ ORDER BY
   id DESC
 LIMIT
   1;
-
--- BLOCK select_submission
-SELECT
-  *
-FROM
-  submissions
-WHERE
-  id = $submission_id;
