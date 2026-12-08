@@ -361,14 +361,23 @@ describe('print preparation', { timeout: 60_000 }, () => {
   });
 
   test('revises a locked question selection without changing the saved form', async () => {
-    const assessment = await printAssessment();
+    const assessment = await selectAssessmentByTid({
+      course_instance_id: '1',
+      tid: 'hw12-sharing',
+    });
     const api = client(assessment.id);
     const settings = {
       ...DEFAULT_PRINT_SETTINGS,
-      questionSizes: { '2': 'half' as const },
-      excludedQuestions: ['1'],
+      showQuestionTitles: undefined,
+      questionSizes: { 'HW12.2': 'half' as const },
+      excludedQuestions: ['HW12.1'],
     };
-    const original = await api.printForms.create.mutate({ settings });
+    const original = await api.printForms.create.mutate();
+    await api.printForms.updateSettings.mutate({
+      printFormId: original.printFormId,
+      expectedSettings: original.settings,
+      settings,
+    });
     const originalQuestions = await selectPrintFormQuestions(original.printFormId);
     await lockPrintFormQuestionSelections({
       assessmentId: assessment.id,
@@ -385,13 +394,17 @@ describe('print preparation', { timeout: 60_000 }, () => {
 
     const revised = await api.printForms.reviseSelection.mutate({
       printFormId: original.printFormId,
-      questionNumber: '1',
+      questionNumber: 'HW12.1',
       included: true,
     });
     expect(revised.printFormId).not.toBe(original.printFormId);
     expect(printFormLabelBase(revised.label)).toBe(printFormLabelBase(original.label));
     expect(revised.label).not.toBe(original.label);
-    expect(revised.settings).toEqual({ ...settings, excludedQuestions: [] });
+    expect(revised.settings).toEqual({
+      ...settings,
+      showQuestionTitles: true,
+      excludedQuestions: [],
+    });
 
     const revisedQuestions = await selectPrintFormQuestions(revised.printFormId);
     const savedQuestionData = (rows: Awaited<ReturnType<typeof selectPrintFormQuestions>>) =>
@@ -425,16 +438,16 @@ describe('print preparation', { timeout: 60_000 }, () => {
       await randomValues(original.printFormId),
     );
     expect(await selectPrintFormQuestions(original.printFormId)).toEqual(originalQuestions);
-    expect(
-      (await selectOptionalPrintForm({
-        printFormId: original.printFormId,
-        assessmentId: assessment.id,
-      }))!.archived_at,
-    ).not.toBeNull();
+    const archived = await selectOptionalPrintForm({
+      printFormId: original.printFormId,
+      assessmentId: assessment.id,
+    });
+    expect(archived!.archived_at).not.toBeNull();
+    expect(archived!.settings).toEqual(settings);
     await expect(
       api.printForms.reviseSelection.mutate({
         printFormId: original.printFormId,
-        questionNumber: '1',
+        questionNumber: 'HW12.1',
         included: true,
       }),
     ).rejects.toMatchObject({ data: { code: 'NOT_FOUND' } });
@@ -445,10 +458,16 @@ describe('print preparation', { timeout: 60_000 }, () => {
     const api = client(assessment.id);
     const originalSettings = {
       ...DEFAULT_PRINT_SETTINGS,
+      showQuestionTitles: undefined,
       blockSize: 'half' as const,
       excludedQuestions: ['1'],
     };
-    const first = await api.printForms.create.mutate({ settings: originalSettings });
+    const first = await api.printForms.create.mutate();
+    await api.printForms.updateSettings.mutate({
+      printFormId: first.printFormId,
+      expectedSettings: first.settings,
+      settings: originalSettings,
+    });
     const second = await api.printForms.create.mutate();
     await lockPrintFormQuestionSelections({
       assessmentId: assessment.id,
@@ -495,13 +514,16 @@ describe('print preparation', { timeout: 60_000 }, () => {
     const replacement = changed.replacements[0];
     expect(replacement.oldPrintFormId).toBe(first.printFormId);
     expect(replacement.label).toBe(`${printFormLabelBase(first.label)}2`);
-    expect(replacement.settings).toEqual({ ...originalSettings, paperSize: 'A4' });
+    expect(replacement.settings).toEqual({
+      ...originalSettings,
+      showQuestionTitles: false,
+      paperSize: 'A4',
+    });
 
     const forms = await api.printForms.list.query();
-    expect(forms.find((form) => form.id === first.printFormId)).toMatchObject({
-      archived_at: expect.any(Date),
-      settings: originalSettings,
-    });
+    const archived = forms.find((form) => form.id === first.printFormId)!;
+    expect(archived.archived_at).not.toBeNull();
+    expect(archived.settings).toEqual(originalSettings);
     expect(forms.find((form) => form.id === second.printFormId)).toMatchObject({
       archived_at: null,
       settings: { ...DEFAULT_PRINT_SETTINGS, paperSize: 'A4' },
