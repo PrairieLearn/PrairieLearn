@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+
 /**
  * Converts Docker's custom multiplexed stream format into a normal string.
  * This essentially entails removing each 8-byte header.
@@ -33,4 +35,40 @@ export function parseDockerLogs(buffer: Buffer): Buffer {
   }
 
   return Buffer.concat(outputChunks);
+}
+
+/** An unpause may take effect even if Docker loses the response. */
+export async function unpauseWorkspaceContainer(
+  container: {
+    unpause(options: { abortSignal: AbortSignal }): Promise<unknown>;
+    inspect(options: { abortSignal: AbortSignal }): Promise<{ State: { Paused: boolean } }>;
+  },
+  onStillPaused?: () => Promise<void>,
+) {
+  const requestOptions = () => ({ abortSignal: AbortSignal.timeout(5_000) });
+  const isPaused = () =>
+    container.inspect(requestOptions()).then(
+      ({ State }) => State.Paused,
+      (err) => {
+        if (err.statusCode === 404) return false;
+        throw err;
+      },
+    );
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      if (attempt > 0) {
+        await sleep(100);
+        if (!(await isPaused())) return;
+      }
+      await container.unpause(requestOptions());
+      return;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  if (await isPaused()) {
+    await onStillPaused?.();
+    throw lastError;
+  }
 }

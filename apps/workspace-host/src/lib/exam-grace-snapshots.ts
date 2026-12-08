@@ -8,10 +8,12 @@ import * as sqldb from '@prairielearn/postgres';
 import * as Sentry from '@prairielearn/sentry';
 import {
   getWorkspaceExamGraceSnapshotPath,
+  updateWorkspaceState,
   writeWorkspaceGradedFilesSnapshot,
 } from '@prairielearn/workspace-utils';
 
 import { config } from './config.js';
+import { unpauseWorkspaceContainer } from './docker.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
@@ -122,6 +124,29 @@ export function startExamGraceSnapshotScheduler({
     );
   }
 
+  async function stopPausedWorkspace(snapshot: z.infer<typeof SnapshotSchema>) {
+    // The host prunes stopped workspaces. Never stop a replacement launch or another host's workspace.
+    await sqldb.runInTransactionAsync(async () => {
+      const current = await sqldb.queryOptionalScalar(
+        sql.lock_current_launch,
+        {
+          workspace_id: snapshot.workspace_id,
+          version: snapshot.workspace_version,
+          launch_uuid: snapshot.launch_uuid,
+          instance_id: instanceId,
+        },
+        z.coerce.string(),
+      );
+      if (current) {
+        await updateWorkspaceState(
+          current,
+          'stopped',
+          'The workspace could not resume. Please relaunch it.',
+        );
+      }
+    });
+  }
+
   async function capture(snapshot: z.infer<typeof SnapshotSchema>) {
     try {
       if (snapshot.workspace_version !== snapshot.current_version) {
@@ -151,7 +176,16 @@ export function startExamGraceSnapshotScheduler({
         deadline: snapshot.deadline,
         containers: containers
           .filter(({ state }) => state.Running && !state.Paused)
-          .map(({ container }) => container),
+          .map(({ info, container }) => ({
+            pause: () => container.pause(),
+            unpause: () =>
+              unpauseWorkspaceContainer(
+                container,
+                info.Names.includes(`/workspace-${snapshot.launch_uuid}`)
+                  ? () => stopPausedWorkspace(snapshot)
+                  : undefined,
+              ),
+          })),
         capture: async (capturedAt) => {
           await sqldb.runInTransactionAsync(async () => {
             // Startup locks the workspace first; keep that order when coordinating a capture.

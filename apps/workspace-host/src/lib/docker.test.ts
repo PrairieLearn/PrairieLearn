@@ -1,6 +1,6 @@
-import { assert, describe, it } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 
-import { parseDockerLogs } from './docker.js';
+import { parseDockerLogs, unpauseWorkspaceContainer } from './docker.js';
 
 // See "Stream format" docs on the Docker ContainerAttach API:
 // https://docs.docker.com/engine/api/v1.41/#tag/Container/operation/ContainerAttach
@@ -36,5 +36,39 @@ describe('parseDockerLogs', () => {
     input.write('hello', 8);
     input.writeUInt32BE(1, 13);
     assert.deepEqual(parseDockerLogs(input).toString(), 'hello');
+  });
+});
+
+describe('unpauseWorkspaceContainer', () => {
+  it.each([true, false])(
+    'checks whether Docker applied an unpause after a lost response (paused=%s)',
+    async (paused) => {
+      const container = {
+        unpause: vi
+          .fn<() => Promise<void>>()
+          .mockRejectedValueOnce(new Error('Lost response'))
+          .mockResolvedValue(undefined),
+        inspect: async () => ({ State: { Paused: paused } }),
+      };
+      const recover = vi.fn(async () => {});
+      await unpauseWorkspaceContainer(container, recover);
+      expect(container.unpause).toHaveBeenCalledTimes(paused ? 2 : 1);
+      expect(recover).not.toHaveBeenCalled();
+    },
+  );
+
+  it('hands a persistently paused container to recovery once retries are exhausted', async () => {
+    const container = {
+      unpause: vi.fn(async () => {
+        throw new Error('Docker unavailable');
+      }),
+      inspect: async () => ({ State: { Paused: true } }),
+    };
+    const recover = vi.fn(async () => {});
+    await expect(unpauseWorkspaceContainer(container, recover)).rejects.toThrow(
+      'Docker unavailable',
+    );
+    expect(container.unpause).toHaveBeenCalledTimes(3);
+    expect(recover).toHaveBeenCalledOnce();
   });
 });

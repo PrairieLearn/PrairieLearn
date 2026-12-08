@@ -26,6 +26,21 @@ WHERE
   id = $workspace_id
 FOR NO KEY UPDATE;
 
+-- BLOCK lock_current_launch
+SELECT
+  w.id
+FROM
+  workspaces w
+  JOIN workspace_hosts wh ON wh.id = w.workspace_host_id
+WHERE
+  w.id = $workspace_id
+  AND w.version = $version
+  AND w.launch_uuid = $launch_uuid
+  AND wh.instance_id = $instance_id
+  AND w.state IN ('running', 'launching')
+FOR NO KEY UPDATE OF
+  w;
+
 -- BLOCK select_and_lock_snapshot
 SELECT
   s.id,
