@@ -5,6 +5,7 @@ import {
   type ApprovalMode,
   type ConversationState,
   type RequestChangesResult,
+  ReviewPartSchema,
   type UsageDecision,
   type UsageReport,
   emptyUsage,
@@ -743,7 +744,7 @@ it('polls a save until PrairieLearn finishes it, then delivers the result', asyn
     await conversation.decideReview(reviewId, { decision: 'denied', viaMessage: true }),
   ).toEqual({
     conflict:
-      'These changes were already approved, so your message was not sent. Send it again once the course agent continues.',
+      'This review was already approved, so your message was not sent. Send it again once the course agent continues.',
   });
   vi.mocked(conversation.schedule).mockClear();
   await conversation.pollAppliedChanges({ reviewId, step: 0 });
@@ -955,6 +956,184 @@ it("after Stop, sends an automatic approval with the next message but delivers t
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
 });
 
+/** A running conversation in course 1, whose action runs PrairieLearn answers with `run`. */
+async function actionConversation(run: () => Promise<Response>) {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  const emit = vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  const { fetch } = stubFetch({
+    usage: async () => decision(),
+    model: async () => await run(),
+  });
+  const state = await runningConversation();
+  const { conversation } = state;
+  conversation['setRecord']({
+    ...conversation['record'],
+    courseContext: { courseId: '1', courseTitle: 'Course', courseShortName: 'C' },
+  });
+  return {
+    ...state,
+    request: () => conversation['requestCourseAction'](labelRequest),
+    reviewParts: () =>
+      emit.mock.calls.flatMap(([chunk]) =>
+        chunk.type === 'data-review' ? [ReviewPartSchema.parse(chunk.data)] : [],
+      ),
+    resultMarkers: () =>
+      emit.mock.calls.flatMap(([chunk]) =>
+        chunk.type === 'data-review-result' ? [chunk.data] : [],
+      ),
+    runs: () =>
+      fetch.mock.calls
+        .filter(([url]) => String(url).includes('/course_agent/tools/actions/'))
+        .map(([url, options]) => ({ url: String(url), body: JSON.parse(options.body as string) })),
+  };
+}
+
+const labelRequest = { action: 'student_labels_add_students', input: { uids: ['a@example.com'] } };
+const labelSummary = 'Added 1 student to the label "Extra time".';
+
+it('asks the instructor for an action, runs it once approved, and delivers what happened', async () => {
+  const { conversation, request, reviewParts, runs, finish } = await actionConversation(async () =>
+    Response.json({ summary: labelSummary }),
+  );
+  expect(await request()).toMatchObject({
+    success: true,
+    text: expect.stringContaining('End your turn'),
+  });
+  const reviewId = conversation.state.reviewId!;
+  expect(reviewParts()).toEqual([{ reviewId, action: 'student_labels_add_students' }]);
+  expect(await request()).toMatchObject({ success: false });
+  expect(runs()).toEqual([]);
+  await finish();
+
+  expect(await conversation.decideReview(reviewId, { decision: 'approved' })).toEqual({
+    decision: 'approved',
+  });
+  expect(runs()).toEqual([
+    {
+      url: 'https://pl.test/pl/course/1/course_agent/tools/actions/student_labels_add_students',
+      body: { input: labelRequest.input },
+    },
+  ]);
+  // Repeats agree with the first decision and never run it again.
+  expect(await conversation.decideReview(reviewId, { decision: 'approved' })).toEqual({
+    decision: 'approved',
+  });
+  expect(await conversation.decideReview(reviewId, { decision: 'denied' })).toHaveProperty(
+    'conflict',
+  );
+  expect(runs()).toHaveLength(1);
+
+  await conversation.deliverWaitingResult();
+  await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledTimes(2));
+  const options = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
+  expect(options.input.text).toContain(labelSummary);
+  await options.prepare();
+  options.onAccepted('delivery-turn');
+  expect(conversation.state.reviewId).toBeNull();
+  // The card still shows the request and what happened once the agent has the result.
+  expect(conversation.getReview(reviewId)).toEqual({
+    id: reviewId,
+    kind: 'action',
+    ...labelRequest,
+    autoApproved: false,
+    running: false,
+    result: { decision: 'approved', outcome: { status: 'succeeded', summary: labelSummary } },
+  });
+});
+
+it('under Always approve, runs an action at once and replies with what happened', async () => {
+  let answer = async () => Response.json({ summary: labelSummary });
+  const { conversation, request, reviewParts, resultMarkers, runs } = await actionConversation(() =>
+    answer(),
+  );
+  conversation.setApprovalMode('always_approve');
+
+  expect(await request()).toEqual({ success: true, text: labelSummary });
+  expect(conversation.state.reviewId).toBeNull();
+  const [part] = reviewParts();
+  expect(conversation.getReview(part.reviewId)).toMatchObject({
+    autoApproved: true,
+    result: { decision: 'approved', outcome: { status: 'succeeded' } },
+  });
+  expect(resultMarkers()).toMatchObject([{ reviewId: part.reviewId, inline: true }]);
+
+  answer = async () =>
+    Response.json({ message: 'The instructor needs Student Data Editor access.' }, { status: 400 });
+  expect(await request()).toEqual({
+    success: false,
+    text: 'The action failed and changed nothing: The instructor needs Student Data Editor access.',
+  });
+  answer = async () => {
+    throw new Error('The operation timed out');
+  };
+  expect(await request()).toMatchObject({
+    success: false,
+    text: expect.stringContaining('could not confirm whether the action ran'),
+  });
+  expect(runs()).toHaveLength(3);
+  expect(conversation.state.reviewId).toBeNull();
+});
+
+it('under Always approve, shows the card before the action runs, and delivers its outcome after Stop', async () => {
+  const answer = Promise.withResolvers<Response>();
+  const { conversation, request, reviewParts, runs } = await actionConversation(
+    () => answer.promise,
+  );
+  conversation.setApprovalMode('always_approve');
+  const reply = request();
+  await vi.waitFor(() => expect(runs()).toHaveLength(1));
+  const [part] = reviewParts();
+  expect(conversation.state.reviewId).toBe(part.reviewId);
+  expect(conversation.getReview(part.reviewId)).toMatchObject({
+    autoApproved: true,
+    running: true,
+    result: null,
+  });
+  expect(await request()).toMatchObject({
+    success: false,
+    text: expect.stringContaining('still in progress'),
+  });
+
+  await vi.mocked(SandboxTurn).mock.results.at(-1)!.value.stop();
+  await sdk.completeResponse('initial');
+  answer.resolve(Response.json({ summary: labelSummary }));
+  await reply;
+  expect(conversation.getReview(part.reviewId)).toMatchObject({
+    running: false,
+    result: { decision: 'approved', outcome: { status: 'succeeded', summary: labelSummary } },
+  });
+  await vi.waitFor(() => expect(conversation.state.status).toBe('waiting_for_user'));
+  expect(conversation.state).toMatchObject({
+    reviewId: part.reviewId,
+    reviewWaitsForMessage: true,
+  });
+  await conversation.persistMessages([
+    ...conversation.messages,
+    { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Did it work?' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'next' });
+  expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.text).toContain(labelSummary);
+});
+
+it('records an interrupted action as unknown when the object restarts while it runs', async () => {
+  const answer = Promise.withResolvers<Response>();
+  const { conversation, request, reviewParts, runs, saved } = await actionConversation(
+    () => answer.promise,
+  );
+  conversation.setApprovalMode('always_approve');
+  void request();
+  await vi.waitFor(() => expect(runs()).toHaveLength(1));
+  const [part] = reviewParts();
+
+  const restored = fixture(saved).conversation;
+  await restored.onStart();
+  expect(restored.getReview(part.reviewId)).toMatchObject({
+    running: false,
+    result: { decision: 'approved', outcome: { status: 'unknown' } },
+  });
+  expect(restored.state.reviewId).toBe(part.reviewId);
+});
+
 it("keeps a review delivery's start time when it replaces a lost sandbox", async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
@@ -1018,6 +1197,7 @@ it('saves a review result while limited and delivers it once Resume clears the l
     ...(saved.get('conversation') as object),
     review: {
       id: 'review',
+      kind: 'changes',
       snapshot: {
         type: 'github',
         repository: 'PrairieLearn/course',
@@ -1071,6 +1251,7 @@ it('runs a review delivery that races a new limit, and stops it at its first mod
     ...(saved.get('conversation') as object),
     review: {
       id: 'review',
+      kind: 'changes',
       snapshot: {
         type: 'github',
         repository: 'PrairieLearn/course',

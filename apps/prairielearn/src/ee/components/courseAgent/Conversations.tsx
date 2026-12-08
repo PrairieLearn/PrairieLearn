@@ -58,7 +58,7 @@ import { ConversationStats } from './ConversationStats.js';
 import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
 import { PlanChecklist, planOf } from './Plan.js';
-import { RequestChangesCard } from './RequestChangesCard.js';
+import { ReviewCard } from './ReviewCard.js';
 import { ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
@@ -605,7 +605,9 @@ function Chat({
     pendingReview &&
     agentIdle &&
     (review.data?.status === 'pending' ||
-      (review.data?.status === 'decided' && review.data.result?.viaMessage === true));
+      (review.data?.status === 'decided' &&
+        review.data.result?.decision === 'denied' &&
+        review.data.result.viaMessage === true));
   const deny = useMutation({
     ...trpc.courseAgent.postReviewDecision.mutationOptions(),
     retry: false,
@@ -873,7 +875,7 @@ function Chat({
             lifecycle?.reviewId &&
             lifecycle.reviewId !== hiddenReviewId &&
             !reviewInHistory(messages, lifecycle.reviewId) && (
-              <RequestChangesCard
+              <ReviewCard
                 conversationId={conversationId}
                 reviewId={lifecycle.reviewId}
                 autoApproving={autoApprovingReviewId === lifecycle.reviewId}
@@ -952,7 +954,7 @@ function Chat({
         disabled={!connected || !(readyToSend || replyDenies || canSteer) || deny.isPending}
         placeholder={
           replyDenies
-            ? 'Explain what to change…'
+            ? 'Explain what to do instead…'
             : inputRequestOpen
               ? 'Reply to the agent, or ask something else…'
               : undefined
@@ -1210,10 +1212,11 @@ function Message({
   const renderCard = (card: Card) =>
     card.kind === 'review' ? (
       // One key per review, so the card keeps its state when the marker arrives.
-      <RequestChangesCard
+      <ReviewCard
         key={`review-${card.reviewId}`}
         conversationId={conversationId}
         reviewId={card.reviewId}
+        action={card.action}
         autoApproving={autoApprovingReviewId === card.reviewId}
         onAlwaysApprove={onAlwaysApprove}
       />
@@ -1280,8 +1283,8 @@ function Message({
       endSteps();
       rendered.push(<ReloadCard key={key} />);
     } else if (part.type === 'data-review') {
-      const { reviewId } = ReviewPartSchema.parse(part.data);
-      if (reviewId !== hiddenReviewId) cards.push({ kind: 'review', reviewId });
+      const { reviewId, action } = ReviewPartSchema.parse(part.data);
+      if (reviewId !== hiddenReviewId) cards.push({ kind: 'review', reviewId, action });
     } else if (part.type === 'data-input-request') {
       const request = InputRequestPartSchema.safeParse(part.data).data;
       if (request) cards.push({ kind: 'input', key, request });

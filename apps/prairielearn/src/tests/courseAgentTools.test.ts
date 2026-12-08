@@ -526,4 +526,57 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     assert.equal((await post(`${dataUrl}/submissions`, headers, body)).status, 403);
   });
+
+  test('lists the actions the course agent can ask for', async function () {
+    const res = await fetch(`${locals.baseUrl}/course/1/course_agent/tools/actions`, {
+      headers: owner,
+    });
+    assert.equal(res.status, 200);
+    const { actions } = await res.json();
+    // IDs are JSON strings, and descriptions on their fields are kept.
+    assert.deepInclude(actions.issues_close.input.properties.issue_ids.items, {
+      type: 'string',
+      pattern: '^\\d+$',
+    });
+    assert.include(actions.issues_close.input.properties.issue_ids.description, 'Issues page');
+  });
+
+  test('runs an action as the conversation owner, and returns JSON on refusal or lost access', async function () {
+    const actionsUrl = `${locals.baseUrl}/course/1/course_agent/tools/actions`;
+    const [issue] = await getRows(`${dataUrl}/issues`, owner, { select: ['id'] });
+    const input = { issue_ids: [issue.id] };
+
+    const refused = await post(`${actionsUrl}/issues_close`, owner, {
+      input: { issue_ids: [] },
+    });
+    assert.equal(refused.status, 400);
+    assert.include((await refused.json()).message, 'issue_ids');
+
+    // A browser session can't run an action, even through a path the service check doesn't match.
+    const sessionOwner = await insertStaff('action-session-owner@example.com', 'Owner');
+    await withUser(sessionOwner, async () => {
+      const res = await post(
+        `${locals.baseUrl}/course/1/COURSE_AGENT/tools/actions/issues_close`,
+        {},
+        { input },
+      );
+      assert.equal(res.status, 401);
+    });
+
+    // Losing course access returns JSON 403 rather than an HTML error page.
+    const revoked = await getOrCreateUser({
+      uid: 'action-revoked@example.com',
+      name: 'Revoked User',
+      uin: 'action-revoked',
+      email: 'action-revoked@example.com',
+    });
+    const revokedHeaders = await conversationHeaders(revoked.id);
+    const denied = await post(`${actionsUrl}/issues_close`, revokedHeaders, { input });
+    assert.equal(denied.status, 403);
+    assert.include((await denied.json()).message, 'course agent');
+
+    const ran = await post(`${actionsUrl}/issues_close`, owner, { input });
+    assert.equal(ran.status, 200);
+    assert.equal((await ran.json()).summary, 'Closed 1 issue.');
+  });
 });

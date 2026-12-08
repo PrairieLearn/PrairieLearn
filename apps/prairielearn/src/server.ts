@@ -553,7 +553,7 @@ export async function initExpress(): Promise<Express> {
   // service's tool requests, which use tokens rather than cookies.
   app.use(
     excludeRoutes(
-      ['/pl/api/', /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/],
+      ['/pl/api/', /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/i],
       (await import('./middlewares/csrfToken.js')).default,
     ),
   );
@@ -775,6 +775,16 @@ export async function initExpress(): Promise<Express> {
     (await import('./middlewares/authzHasCoursePreviewOrInstanceView.js')).default,
   );
 
+  // The routes behind the course agent's tools run before the instructor page chain below so authz
+  // failures return JSON rather than an HTML page and skip navbar issue/task counts.
+  // middlewares/authn.ts authenticates them with the service token and conversation header.
+  if (isEnterprise()) {
+    app.use(
+      '/pl/course/:course_id(\\d+)/course_agent/tools',
+      (await import('./ee/routers/courseAgentTools/index.js')).default,
+    );
+  }
+
   // all pages under /pl/course require authorization
   app.use('/pl/course/:course_id(\\d+)', [
     (await import('./middlewares/forbidAccessInExamMode.js')).default,
@@ -796,11 +806,6 @@ export async function initExpress(): Promise<Express> {
     app.use(
       '/pl/course/:course_id(\\d+)/course_agent/file',
       (await import('./ee/routers/courseAgentFile.js')).default,
-    );
-    // The routes behind the course agent's tools; middlewares/authn.ts authenticates them.
-    app.use(
-      '/pl/course/:course_id(\\d+)/course_agent/tools',
-      (await import('./ee/routers/courseAgentTools/index.js')).default,
     );
     app.use(
       '/pl/course/:course_id(\\d+)/course_agent',
