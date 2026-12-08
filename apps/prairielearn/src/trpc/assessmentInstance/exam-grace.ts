@@ -11,7 +11,6 @@ import { resolveModernAssessmentAccess } from '../../lib/assessment-access-contr
 import { type Question, SprocAuthzAssessmentSchema } from '../../lib/db-types.js';
 import { createExamGraceContext } from '../../lib/exam-grace-context.js';
 import {
-  beginExamGraceSave,
   finishExamGracePeriod,
   getExamGraceStatus,
   saveExamGraceSubmission,
@@ -79,7 +78,7 @@ const graceProcedure = t.procedure
   .input(z.object({ token: z.string() }))
   .use(requireExamGraceCapability);
 
-const status = graceProcedure.query(async ({ ctx }) =>
+const status = graceProcedure.query(({ ctx }) =>
   getExamGraceStatus(ctx.grace, getCurrentRequestDate(ctx.locals)),
 );
 
@@ -118,23 +117,10 @@ const graceSaveProcedure = graceProcedure.use(async ({ ctx, next }) => {
   });
 });
 
-const beginSave = graceSaveProcedure
-  .input(z.object({ variantId: IdSchema, saveId: z.uuid().optional() }))
-  .mutation(async ({ input, ctx }) =>
-    action(() =>
-      beginExamGraceSave({
-        context: ctx.grace,
-        variantId: input.variantId,
-        saveId: input.saveId,
-        receivedAt: getRequestReceivedDate(ctx.locals),
-        now: () => getCurrentRequestDate(ctx.locals),
-      }),
-    ),
-  );
-
 const save = graceSaveProcedure
   .input(
     z.object({
+      variantId: IdSchema,
       saveId: z.uuid(),
       formData: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
     }),
@@ -144,9 +130,10 @@ const save = graceSaveProcedure
       const clientFingerprintId = await getClientFingerprintId(ctx.req, ctx.res);
       return await saveExamGraceSubmission({
         context: ctx.grace,
+        variantId: input.variantId,
         saveId: input.saveId,
         formData: input.formData,
-        now: () => getCurrentRequestDate(ctx.locals),
+        receivedAt: getRequestReceivedDate(ctx.locals),
         clientFingerprintId,
         course: ctx.course,
       });
@@ -164,4 +151,4 @@ const finish = graceProcedure.mutation(async ({ ctx }) =>
   }),
 );
 
-export const examGraceRouter = t.router({ context, status, beginSave, save, finish });
+export const examGraceRouter = t.router({ context, status, save, finish });
