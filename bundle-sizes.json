@@ -2460,9 +2460,9 @@
     "brotli": 423662
   },
   "scripts/esm-bundles/hydrated-components/AssessmentQuestionsEditor.ts": {
-    "raw": 1925852,
-    "gzip": 545333,
-    "brotli": 448322
+    "raw": 1925918,
+    "gzip": 545376,
+    "brotli": 448303
   },
   "scripts/esm-bundles/hydrated-components/AssessmentSetsPage.ts": {
     "raw": 1458546,
