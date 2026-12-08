@@ -8,7 +8,7 @@ import { assetPath, nodeModulesAssetPath } from '../../lib/assets.js';
 import type { CopyTarget } from '../../lib/copy-content.js';
 import type { UntypedResLocals } from '../../lib/res-locals.types.js';
 
-import { AboutThisQuestionModal } from './AboutThisQuestion.js';
+import { AboutThisQuestion } from './AboutThisQuestion.js';
 import type { PublicQuestionDetails } from './publicQuestionPreview.js';
 
 export function PublicQuestionPreview({
@@ -22,37 +22,6 @@ export function PublicQuestionPreview({
   questionCopyTargets: CopyTarget[] | null;
   details?: PublicQuestionDetails;
 }) {
-  const headerActions = details
-    ? html`
-        <div class="d-flex flex-grow-1 align-items-center gap-2">
-          <button
-            type="button"
-            class="btn btn-sm btn-link text-white"
-            aria-label="About this question"
-            title="About this question"
-            aria-haspopup="dialog"
-            data-bs-toggle="modal"
-            data-bs-target="#aboutThisQuestionModal"
-          >
-            <i class="bi bi-info-circle" aria-hidden="true"></i>
-          </button>
-          ${
-            details.reuseOptions.copy || details.reuseOptions.link
-              ? html`
-                  <button
-                    type="button"
-                    class="btn btn-sm btn-outline-light text-nowrap ms-auto"
-                    data-bs-toggle="modal"
-                    data-bs-target="#copyQuestionModal"
-                  >
-                    Add to course
-                  </button>
-                `
-              : ''
-          }
-        </div>
-      `
-    : undefined;
   return PageLayout({
     resLocals,
     pageTitle: resLocals.question.qid,
@@ -95,7 +64,7 @@ export function PublicQuestionPreview({
           ${independentScrolling ? html`role="region" aria-label="Question" tabindex="0"` : ''}
         >
           ${details ? html`<p class="small text-muted mb-2">Student preview</p>` : ''}
-          ${QuestionContainer({ resLocals, questionContext: 'public', questionCopyTargets, headerActions, reuseOptions: details?.reuseOptions })}
+          ${QuestionContainer({ resLocals, questionContext: 'public', questionCopyTargets, questionDetails: details && AboutThisQuestion({ course: resLocals.course, details }), reuseOptions: details?.reuseOptions })}
         </div>
         <div
           class="col-lg-3 col-sm-12 question-page-sidebar"
@@ -127,7 +96,6 @@ export function PublicQuestionPreview({
           })}
         </div>
       </div>
-      ${details ? AboutThisQuestionModal({ course: resLocals.course, details }) : ''}
     `,
   });
 }

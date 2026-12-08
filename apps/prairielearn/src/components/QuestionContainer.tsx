@@ -46,7 +46,7 @@ export function QuestionContainer({
   aiGradingPreviewUrl,
   renderSubmissionSearchParams,
   questionCopyTargets = null,
-  headerActions,
+  questionDetails,
   reuseOptions,
   aiGradingInfo,
 }: {
@@ -59,7 +59,7 @@ export function QuestionContainer({
   aiGradingPreviewUrl?: string;
   renderSubmissionSearchParams?: URLSearchParams;
   questionCopyTargets?: CopyTarget[] | null;
-  headerActions?: HtmlValue;
+  questionDetails?: HtmlValue;
   reuseOptions?: QuestionReuseOptions;
   aiGradingInfo?: InstanceQuestionAIGradingInfo;
 }) {
@@ -113,12 +113,20 @@ export function QuestionContainer({
                   showFooter,
                   manualGradingPreviewUrl,
                   aiGradingPreviewUrl,
-                  questionCopyTargets: reuseOptions ? null : questionCopyTargets,
-                  headerActions,
+                  questionCopyTargets,
+                  reuseOptions,
+                  questionDetails,
                 })}
               </form>
             `
-          : QuestionPanel({ resLocals, showFooter, questionContext, questionNumber, headerActions })
+          : QuestionPanel({
+              resLocals,
+              showFooter,
+              questionContext,
+              questionNumber,
+              questionDetails,
+              reuseOptions,
+            })
       }
       ${
         // The AI grader omits a blank answer, so the preview omits the card entirely.
@@ -963,7 +971,8 @@ function QuestionPanel({
   manualGradingPreviewUrl,
   aiGradingPreviewUrl,
   questionCopyTargets,
-  headerActions,
+  questionDetails,
+  reuseOptions,
 }: {
   resLocals: UntypedResLocals;
   questionContext: QuestionContext;
@@ -973,17 +982,20 @@ function QuestionPanel({
   manualGradingPreviewUrl?: string;
   aiGradingPreviewUrl?: string;
   questionCopyTargets?: CopyTarget[] | null;
-  headerActions?: HtmlValue;
+  questionDetails?: HtmlValue;
+  reuseOptions?: QuestionReuseOptions;
 }) {
   const { question, questionHtml, course, instance_question_info } = resLocals;
   // Show even when questionCopyTargets is empty.
   // We'll show a CTA to request a course if the user isn't an editor of any course.
 
-  const showCopyQuestionButton =
-    question.type === 'Freeform' &&
-    questionCopyTargets != null &&
-    (course.template_course || (question.share_source_publicly && questionContext === 'public')) &&
-    questionContext !== 'manual_grading';
+  const showCourseAction = reuseOptions
+    ? reuseOptions.copy || reuseOptions.link
+    : question.type === 'Freeform' &&
+      questionCopyTargets != null &&
+      (course.template_course ||
+        (question.share_source_publicly && questionContext === 'public')) &&
+      questionContext !== 'manual_grading';
 
   return html`
     <div class="card mb-3 question-block">
@@ -1000,21 +1012,24 @@ function QuestionPanel({
                 : false,
           })}
         </h1>
-        ${headerActions}
         <div class="ms-auto d-flex flex-row gap-1">
           <div class="btn-group">
             ${
-              showCopyQuestionButton
+              showCourseAction
                 ? html`
                     <button
-                      class="btn btn-sm btn-outline-light"
+                      class="btn btn-sm btn-outline-light text-nowrap"
                       type="button"
-                      aria-label="Copy question"
+                      aria-label="${reuseOptions ? 'Add to course' : 'Copy question'}"
                       data-bs-toggle="modal"
                       data-bs-target="#copyQuestionModal"
                     >
-                      <i class="fa fa-clone" aria-hidden="true"></i>
-                      <span class="d-none d-sm-inline">Copy question</span>
+                      ${
+                        reuseOptions
+                          ? 'Add to course'
+                          : html`<i class="fa fa-clone" aria-hidden="true"></i>
+                              <span class="d-none d-sm-inline">Copy question</span>`
+                      }
                     </button>
                   `
                 : ''
@@ -1062,6 +1077,7 @@ function QuestionPanel({
           </div>
         </div>
       </div>
+      ${questionDetails}
       <div class="card-body overflow-x-auto question-body">
         ${
           questionRenderContext === 'ai_grading'
