@@ -2,7 +2,6 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { omit, pick } from 'es-toolkit';
-import { get } from 'es-toolkit/compat';
 import { execa } from 'execa';
 import fs from 'fs-extra';
 import { z } from 'zod';
@@ -50,21 +49,6 @@ const questionSettingsFields = [
   'workspaceOptions',
   'externalGradingOptions',
 ] as const satisfies readonly (keyof QuestionJson)[];
-
-const deprecatedSettingPaths = [
-  'dependencies.coreStyles',
-  'dependencies.coreScripts',
-  'workspaceOptions.syncIgnore',
-  'externalGradingOptions.enabled',
-] as const;
-
-function fieldsOutsideQuestionSettings(data: Record<string, unknown>) {
-  return {
-    fields: omit(data, questionSettingsFields),
-    // Compare authored values so parsing defaults cannot hide deprecated-field edits.
-    deprecatedSettings: deprecatedSettingPaths.map((field) => get(data, field)),
-  };
-}
 
 interface QuestionCatalogSync {
   tagsChanged: boolean;
@@ -175,8 +159,8 @@ async function getQuestionMetadataChange(
   const { title: _newTitle, tags: _newTags, topic: newTopic, ...newRemainingFields } = loaded.data;
   if (
     !isDeepStrictEqual(
-      fieldsOutsideQuestionSettings(oldRemainingFields),
-      fieldsOutsideQuestionSettings(newRemainingFields),
+      omit(oldRemainingFields, questionSettingsFields),
+      omit(newRemainingFields, questionSettingsFields),
     )
   ) {
     return null;
