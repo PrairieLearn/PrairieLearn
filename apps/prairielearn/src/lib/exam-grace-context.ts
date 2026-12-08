@@ -158,8 +158,7 @@ export async function shouldDeferExamAutoFinish({
       userId: context.user_id,
       examAccessEnd: null,
     });
-    // PrairieTest controls when its exams end, even after the grace window for saving has passed.
-    if (expiry && (expiry.source === 'prairietest' || isWithinWindow(expiry.deadline))) return true;
+    if (expiry && isWithinWindow(expiry.deadline)) return true;
   }
   return false;
 }
