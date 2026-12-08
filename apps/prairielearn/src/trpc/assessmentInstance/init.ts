@@ -31,9 +31,9 @@ export function createContext({ req, res }: CreateExpressContextOptions) {
   };
 }
 
-export type AssessmentInstanceTrpcContext = ReturnType<typeof createContext>;
+type TRPCContext = ReturnType<typeof createContext>;
 
-export const t = initTRPC.context<AssessmentInstanceTrpcContext>().create({
+export const t = initTRPC.context<TRPCContext>().create({
   transformer: superjson,
   errorFormatter: appErrorFormatter,
 });
@@ -51,12 +51,16 @@ export const requireAssessmentInstanceAccess = t.middleware(async ({ ctx, next }
   return next({ ctx: { assessmentInstanceLocals } });
 });
 
-export async function requireVerifiedExamGraceContext(
-  ctx: AssessmentInstanceTrpcContext,
-  token: string,
-) {
+// This middleware requires the procedure's input parser to validate the token first.
+export const requireExamGraceCapability: TRPCMiddlewareFunction<
+  TRPCContext,
+  object,
+  object,
+  { grace: VerifiedExamGraceContext },
+  { token: string }
+> = async ({ input, ctx, next }) => {
   const grace = await verifyExamGraceContext({
-    token,
+    token: input.token,
     assessmentInstanceId: ctx.assessmentInstanceId,
     course: ctx.course,
     courseInstance: ctx.courseInstance,
@@ -69,17 +73,5 @@ export async function requireVerifiedExamGraceContext(
       message: 'This exam saving period is no longer available',
     });
   }
-  return grace;
-}
-
-// This middleware requires the procedure's input parser to validate the token first.
-export const requireExamGraceCapability: TRPCMiddlewareFunction<
-  AssessmentInstanceTrpcContext,
-  object,
-  object,
-  { grace: VerifiedExamGraceContext },
-  { token: string }
-> = async ({ input, ctx, next }) => {
-  const grace = await requireVerifiedExamGraceContext(ctx, input.token);
   return next({ ctx: { grace } });
 };

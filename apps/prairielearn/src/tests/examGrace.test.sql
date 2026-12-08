@@ -119,14 +119,6 @@ VALUES
     $exam_uuid
   );
 
--- BLOCK set_legacy_pt_password
-UPDATE assessment_access_rules
-SET
-  password = $password
-WHERE
-  assessment_id = $assessment_id
-  AND number = 10001;
-
 -- BLOCK restore_modern_pt_rule
 WITH
   deleted_rule AS (

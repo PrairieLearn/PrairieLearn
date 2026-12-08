@@ -176,18 +176,6 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
       await expect(
         page.getByRole('heading', { name: 'Save your work on other tabs' }),
       ).toBeVisible();
-      await page.addInitScript(() => {
-        Object.defineProperty(window, 'sessionStorage', {
-          get() {
-            throw new DOMException('Storage is blocked', 'SecurityError');
-          },
-        });
-      });
-      await page.goto(exam.overviewUrl);
-      await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
-      await expect(
-        page.getByRole('heading', { name: 'Save your work on other tabs' }),
-      ).toBeVisible();
       await expect(page.getByRole('timer', { name: 'Saving time remaining' })).toHaveText(
         /^[1-9]\d* seconds$/,
       );
@@ -195,6 +183,19 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
         path: testInfo.outputPath('prairietest-saving-overview.png'),
         animations: 'disabled',
       });
+      const tokenless = await page.context().newPage();
+      await tokenless.addInitScript(() => {
+        Object.defineProperty(window, 'sessionStorage', {
+          get() {
+            throw new DOMException('Storage is blocked', 'SecurityError');
+          },
+        });
+      });
+      await tokenless.goto(exam.overviewUrl);
+      await expect(tokenless).toHaveURL(`${exam.overviewUrl}/grace`);
+      await expect(tokenless.getByRole('heading', { name: 'Exam unavailable' })).toBeVisible();
+      await expect(tokenless.getByRole('timer', { name: 'Saving time remaining' })).toBeEmpty();
+      await tokenless.close();
       const submission = await queryRow(
         sql.select_latest_submission,
         { instance_question_id: exam.instanceQuestionId },
@@ -209,15 +210,11 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
 
       await setDate(page, baseURL, afterDeadline(31_000), 'Public');
       await page.clock.fastForward(30_000);
-      await expect(
-        page.getByRole('heading', { name: 'Assessment is no longer available' }),
-      ).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Exam unavailable' })).toBeVisible();
       expect((await selectAssessmentInstanceById(exam.assessmentInstanceId)).open).toBe(true);
       await page.goto(exam.overviewUrl);
       await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
-      await expect(
-        page.getByRole('heading', { name: 'Assessment is no longer available' }),
-      ).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Exam unavailable' })).toBeVisible();
       await page.screenshot({
         path: testInfo.outputPath('prairietest-expired-overview.png'),
         animations: 'disabled',

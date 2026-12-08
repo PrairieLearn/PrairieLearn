@@ -197,10 +197,10 @@ export async function selectOptionalExamGraceInstance({
   );
 }
 
-/** Preserves existing save permission or permits an expired native exam to finish. */
+/** Returns the exam grant, or distinguishes an accessible untimed exam from one without access. */
 export async function createExamGraceContext(
   locals: ExamGraceLocals,
-): Promise<ExamGraceClientContext | null> {
+): Promise<ExamGraceClientContext | 'untimed' | null> {
   const {
     course,
     course_instance: courseInstance,
@@ -222,7 +222,7 @@ export async function createExamGraceContext(
     userId: locals.user.id,
     examAccessEnd: authzResult.exam_access_end,
   });
-  if (!expiry) return null;
+  if (!expiry) return authzResult.active ? 'untimed' : null;
   const canSave = expiry.deadline > locals.req_date;
   if (canSave ? !authzResult.active : expiry.source !== 'assessment') return null;
   if (authzResult.exam_access_end !== null && expiry.reservationId === null) return null;

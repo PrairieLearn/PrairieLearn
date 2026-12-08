@@ -9,7 +9,7 @@ export async function createExamGraceClientConfig(
   locals: Parameters<typeof createExamGraceContext>[0],
 ): Promise<ExamGraceClientConfig | null> {
   const context = await createExamGraceContext(locals);
-  if (!context?.canSave) return null;
+  if (!context || context === 'untimed' || !context.canSave) return null;
   return {
     context,
     serverNow: locals.req_date.toISOString(),

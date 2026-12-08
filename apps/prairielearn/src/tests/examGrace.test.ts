@@ -4,7 +4,7 @@ import { type IncomingMessage, request } from 'node:http';
 
 import { createTRPCClient, httpLink } from '@trpc/client';
 import superjson from 'superjson';
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, assert, beforeAll, describe, expect, test, vi } from 'vitest';
 import { z } from 'zod';
 
 import {
@@ -125,6 +125,12 @@ function client(
   }).examGrace;
 }
 
+async function getTimedContext(grace: ReturnType<typeof client>) {
+  const context = await grace.context.query();
+  assert.isNotNull(context);
+  return context;
+}
+
 async function withExam(
   callback: (fixture: Fixture) => Promise<void>,
   options: { workspace?: boolean } = {},
@@ -210,7 +216,7 @@ describe('Exam grace server', { concurrent: false }, () => {
           data: { code: 'FORBIDDEN' },
         });
       });
-      const { token } = await client(fixture, start).context.query();
+      const { token } = await getTimedContext(client(fixture, start));
       await expect(
         client(fixture, at(1_000)).status.query({ token: `${token}x` }),
       ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
@@ -229,8 +235,7 @@ describe('Exam grace server', { concurrent: false }, () => {
         date_limit: null,
       });
       const untimed = client(fixture, at(1_000));
-      expect(await untimed.status.query()).toEqual({ phase: 'untimed' });
-      await expect(untimed.context.query()).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      expect(await untimed.context.query()).toBeNull();
       await expect(
         untimed.beginSave.mutate({ token, variantId: fixture.variantId }),
       ).rejects.toMatchObject({
@@ -238,7 +243,7 @@ describe('Exam grace server', { concurrent: false }, () => {
       });
       await withUser(otherUser, async () => {
         await expect(
-          client(fixture, at(1_000), 'Public', otherUser).status.query(),
+          client(fixture, at(1_000), 'Public', otherUser).context.query(),
         ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
       });
     });
@@ -262,7 +267,7 @@ describe('Exam grace server', { concurrent: false }, () => {
 
           await features.enable('exam-grace-period', { user_id: fixture.user.id });
           try {
-            const { token, canSave } = await impersonating(start).context.query();
+            const { token, canSave } = await getTimedContext(impersonating(start));
             expect(canSave).toBe(true);
             await expect(
               impersonating(at(1_000)).beginSave.mutate({ token, variantId: fixture.variantId }),
@@ -278,7 +283,7 @@ describe('Exam grace server', { concurrent: false }, () => {
   test('enforces workspace plan grants at admission and on an already admitted save', async () => {
     await withExam(
       async (fixture) => {
-        const { token } = await client(fixture, start).context.query();
+        const { token } = await getTimedContext(client(fixture, start));
         const grace = client(fixture, at(1_000));
         const input = { token, variantId: fixture.variantId };
         const { id: saveId } = await grace.beginSave.mutate(input);
@@ -317,7 +322,7 @@ describe('Exam grace server', { concurrent: false }, () => {
         await expect(client(fixture, start).context.query()).rejects.toMatchObject({
           data: { code: 'FORBIDDEN' },
         });
-        const { token } = await withPassword('original-password').context.query();
+        const { token } = await getTimedContext(withPassword('original-password'));
 
         await setPassword('updated-password');
         const blockedPage = await fetch(fixture.questionUrl, {
@@ -341,7 +346,7 @@ describe('Exam grace server', { concurrent: false }, () => {
         ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
         await withPassword('final-password', at(2_000)).save.mutate(save);
 
-        const completion = await client(fixture, at(2_000)).context.query();
+        const completion = await getTimedContext(client(fixture, at(2_000)));
         expect(completion.canSave).toBe(false);
         expect(
           (await client(fixture, at(2_000)).status.query({ token: completion.token })).phase,
@@ -360,7 +365,7 @@ describe('Exam grace server', { concurrent: false }, () => {
   test('keeps ordinary expiry restrictions and saves grace answers with their original credit without grading', async () => {
     const instructor = await getConfiguredUser();
     await withExam(async (fixture) => {
-      const { token } = await client(fixture, start).context.query();
+      const { token } = await getTimedContext(client(fixture, start));
       const ordinary = await fetch(fixture.questionUrl, {
         method: 'POST',
         headers: { Cookie: cookie(at(1_000), fixture.mode) },
@@ -415,7 +420,7 @@ describe('Exam grace server', { concurrent: false }, () => {
 
   test('retries a completed save without duplicating it or delaying finalization', async () => {
     await withExam(async (fixture) => {
-      const { token } = await client(fixture, start).context.query();
+      const { token } = await getTimedContext(client(fixture, start));
       const admission = await client(fixture, at(20_000)).beginSave.mutate({
         token,
         variantId: fixture.variantId,
@@ -440,7 +445,7 @@ describe('Exam grace server', { concurrent: false }, () => {
 
   test('recovers the same admission after the cutoff without renewing it', async () => {
     await withExam(async (fixture) => {
-      const { token } = await client(fixture, start).context.query();
+      const { token } = await getTimedContext(client(fixture, start));
       const saveId = randomUUID();
       const input = { token, saveId, variantId: fixture.variantId };
       const admission = await client(fixture, at(25_000)).beginSave.mutate({
@@ -455,7 +460,7 @@ describe('Exam grace server', { concurrent: false }, () => {
         afterCutoff.beginSave.mutate({ ...input, saveId: randomUUID() }),
       ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
       await withExam(async (other) => {
-        const { token: otherToken } = await client(other, start).context.query();
+        const { token: otherToken } = await getTimedContext(client(other, start));
         await expect(
           client(other, at(25_000)).beginSave.mutate({
             token: otherToken,
@@ -472,13 +477,13 @@ describe('Exam grace server', { concurrent: false }, () => {
 
   test('bounds save permission and lets abandoned saves expire before finalizing', async () => {
     await withExam(async (fixture) => {
-      const { token, canSave } = await client(fixture, start).context.query();
+      const { token, canSave } = await getTimedContext(client(fixture, start));
       expect(canSave).toBe(true);
       await expect(
         client(fixture, at(-1)).beginSave.mutate({ token, variantId: fixture.variantId }),
       ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
       const grace = client(fixture, at(1_000));
-      const completion = await grace.context.query();
+      const completion = await getTimedContext(grace);
       expect(completion.canSave).toBe(false);
       expect(await grace.status.query({ token: completion.token })).toMatchObject({
         phase: 'grace',
@@ -530,7 +535,7 @@ describe('Exam grace server', { concurrent: false }, () => {
     },
   ])('uses the arrival time when a request $timing', async ({ receivedAt, parsedAt, admitted }) => {
     await withExam(async (fixture) => {
-      const { token } = await client(fixture, start).context.query();
+      const { token } = await getTimedContext(client(fixture, start));
       vi.useFakeTimers({ toFake: ['Date'] });
       try {
         vi.setSystemTime(receivedAt);
@@ -557,7 +562,7 @@ describe('Exam grace server', { concurrent: false }, () => {
 
   test('rejects a save whose admission expires while waiting for the assessment lock', async () => {
     await withExam(async (fixture) => {
-      const { token } = await client(fixture, start).context.query();
+      const { token } = await getTimedContext(client(fixture, start));
       const grace = client(fixture, at(1_000));
       const { id, expiresAt } = await grace.beginSave.mutate({
         token,
@@ -594,7 +599,7 @@ describe('Exam grace server', { concurrent: false }, () => {
 
   test('keeps a delayed admitted upload ahead of finalization after the server cutoff', async () => {
     await withExam(async (fixture) => {
-      const { token } = await client(fixture, start).context.query();
+      const { token } = await getTimedContext(client(fixture, start));
       const { id: saveId } = await client(fixture, at(50_000)).beginSave.mutate({
         token,
         variantId: fixture.variantId,
@@ -622,7 +627,7 @@ describe('Exam grace server', { concurrent: false }, () => {
 
   test('does not reopen an exam that the student finished manually', async () => {
     await withExam(async (fixture) => {
-      const { token } = await client(fixture, start).context.query();
+      const { token } = await getTimedContext(client(fixture, start));
       const finished = await finishViaForm(fixture, start, 'finish');
       expect(finished.status).toBe(302);
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
@@ -701,9 +706,9 @@ describe('Exam grace server', { concurrent: false }, () => {
                 procedure === 'finish' ? at(61_000) : at(1_000),
                 'Public',
               );
-              const { token, source } = await (
-                procedure === 'finish' ? grace : client(fixture, start)
-              ).context.query();
+              const { token, source } = await getTimedContext(
+                procedure === 'finish' ? grace : client(fixture, start),
+              );
               expect(source).toBe(procedure === 'finish' ? 'assessment' : 'prairietest');
               const begin = () => grace.beginSave.mutate({ token, variantId: fixture.variantId });
               const saveId = procedure === 'save' ? (await begin()).id : null;
@@ -744,8 +749,8 @@ describe('Exam grace server', { concurrent: false }, () => {
   test.each(['modern', 'legacy'] as const)(
     'allows bounded PrairieTest recovery after ordinary access ends (%s)',
     async (accessModel) => {
-      const [user, other] = await generateAndEnrollUsers({
-        count: 2,
+      const [user] = await generateAndEnrollUsers({
+        count: 1,
         course_instance_id: courseInstanceId,
       });
       const assessment = await selectAssessmentByTid({
@@ -775,35 +780,19 @@ describe('Exam grace server', { concurrent: false }, () => {
                   date: start,
                   date_limit: null,
                 });
-                const { token, source } = await client(fixture, start).context.query();
+                const { token, source } = await getTimedContext(client(fixture, start));
                 expect(source).toBe('prairietest');
                 const ordinary = await fetch(fixture.questionUrl, {
                   headers: { Cookie: cookie(at(1_000), 'Public') },
                 });
                 expect(ordinary.status).toBe(403);
                 const grace = client(fixture, at(1_000), 'Public');
-                await expect(grace.status.query()).resolves.toMatchObject({
+                await expect(grace.context.query()).rejects.toMatchObject({
+                  data: { code: 'FORBIDDEN' },
+                });
+                await expect(grace.status.query({ token })).resolves.toMatchObject({
                   phase: 'grace',
                   source: 'prairietest',
-                });
-                const expectForbidden = (request: Promise<unknown>) =>
-                  expect(request).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
-                await withUser(other, async () => {
-                  await expectForbidden(client(fixture, at(1_000), 'Public', other).status.query());
-                });
-                if (accessModel === 'legacy') {
-                  await execute(sql.set_legacy_pt_password, {
-                    assessment_id: assessment.id,
-                    password: 'exam-password',
-                  });
-                  await expectForbidden(grace.status.query());
-                }
-                await expect(
-                  client(fixture, at(1_000), 'Public', user, 'exam-password').status.query(),
-                ).resolves.toMatchObject({ phase: 'grace' });
-                await execute(sql.set_legacy_pt_password, {
-                  assessment_id: assessment.id,
-                  password: null,
                 });
                 const { id } = await grace.beginSave.mutate({
                   token,
@@ -827,7 +816,7 @@ describe('Exam grace server', { concurrent: false }, () => {
                 await expect(grace.status.query({ token })).rejects.toMatchObject({
                   data: { code: 'FORBIDDEN' },
                 });
-                const extendedContext = await client(fixture, at(1_000)).context.query();
+                const extendedContext = await getTimedContext(client(fixture, at(1_000)));
                 expect(extendedContext.deadline).toBe(at(120_000).toISOString());
                 if (accessModel === 'legacy') return;
                 await execute(sql.set_assessment_instance_dates, {

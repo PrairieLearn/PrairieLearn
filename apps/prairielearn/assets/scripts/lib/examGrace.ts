@@ -61,6 +61,7 @@ export function initializeExamGrace(
       const context = await client.examGrace.context.query(undefined, examGraceRequestOptions());
       // An inline grant received since this request began supersedes this fallback refresh.
       if (latestTimerContext !== timerContextAtStart) return latestTimerContext;
+      if (!context) return null;
       if (context.canSave) serverClock.observeSample(context.serverNow, requestedAt);
       return rememberContext(context);
     } catch (error) {
@@ -182,10 +183,7 @@ export function initializeExamGrace(
     const initialStatus = new AbortController();
     let timer: number;
     const updateSavingTime = (
-      status: Exclude<
-        Awaited<ReturnType<typeof client.examGrace.status.query>>,
-        { phase: 'untimed' }
-      >,
+      status: Awaited<ReturnType<typeof client.examGrace.status.query>>,
       requestedAt: number,
     ) => {
       serverClock.observeSample(status.serverNow, requestedAt);
@@ -368,7 +366,7 @@ export function initializeExamGrace(
     void client.examGrace.status
       .query({ token: config.context.token }, examGraceRequestOptions(initialStatus.signal))
       .then((status) => {
-        if (initialStatus.signal.aborted || finished || status.phase === 'untimed') return;
+        if (initialStatus.signal.aborted || finished) return;
         if (status.phase === 'active' && status.deadline !== saveDeadline) {
           void finishSavingPeriod();
           return;

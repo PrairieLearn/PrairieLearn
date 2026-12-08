@@ -1,9 +1,6 @@
 import { TRPCClientError } from '@trpc/client';
 
-import {
-  type ExamGraceClientContext,
-  rememberExamGraceToken,
-} from '../../../src/lib/client/exam-grace.js';
+import { rememberExamGraceToken } from '../../../src/lib/client/exam-grace.js';
 import type { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessmentInstance/client.js';
 
 export function examGraceRequestOptions(signal?: AbortSignal) {
@@ -22,27 +19,20 @@ export function createExamGraceStatusRequests(
   let token = initialToken;
   const refreshContext = async () => {
     const context = await client.examGrace.context.query(undefined, examGraceRequestOptions());
-    token = context.token;
-    rememberExamGraceToken(context);
+    token = context?.token ?? null;
+    if (context) rememberExamGraceToken(context);
     return context;
   };
-  const readStatus = async (token?: string, context?: ExamGraceClientContext) => {
+  const readStatus = async (token: string) => {
     const startedAt = performance.now();
-    const status = await client.examGrace.status.query(
-      token === undefined ? undefined : { token },
-      examGraceRequestOptions(),
-    );
-    return { status, startedAt, context };
+    const status = await client.examGrace.status.query({ token }, examGraceRequestOptions());
+    return { status, startedAt };
   };
   const loadFresh = async () => {
-    let context;
-    try {
-      context = await refreshContext();
-    } catch (error) {
-      if (!isExamGraceForbidden(error)) throw error;
-      return await readStatus();
-    }
-    return await readStatus(context.token, context);
+    const context = await refreshContext();
+    return context
+      ? await readStatus(context.token)
+      : { status: { phase: 'untimed' as const }, startedAt: performance.now() };
   };
   const load = async () => {
     if (token) {
@@ -56,7 +46,8 @@ export function createExamGraceStatusRequests(
     return await loadFresh();
   };
   const finish = async () => {
-    const finishToken = token ?? (await refreshContext()).token;
+    const finishToken = token ?? (await refreshContext())?.token;
+    if (!finishToken) return { status: 'untimed' as const };
     try {
       return await client.examGrace.finish.mutate(
         { token: finishToken },
@@ -71,8 +62,8 @@ export function createExamGraceStatusRequests(
         return { status: 'waiting' as const };
       }
       if (current.status.phase !== 'active') throw error;
-      return { status: 'active' as const, current };
+      return { status: 'active' as const };
     }
   };
-  return { load, refreshContext, finish };
+  return { load, finish };
 }

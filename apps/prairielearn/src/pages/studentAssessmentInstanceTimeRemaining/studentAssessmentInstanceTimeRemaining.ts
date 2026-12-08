@@ -18,11 +18,12 @@ router.get(
     // Deliver the grant and its timer together, even for extensions shorter than one polling interval.
     const includeGrant = req.get('X-Exam-Grace') === '1';
     if (includeGrant) res.set('Cache-Control', 'private, no-store');
+    const context = includeGrant ? await createExamGraceContext(res.locals) : null;
     res.send(
       JSON.stringify({
         ...(includeGrant
           ? {
-              examGrace: await createExamGraceContext(res.locals),
+              examGrace: context === 'untimed' ? null : context,
               serverNow: res.locals.req_date.toISOString(),
             }
           : {}),
