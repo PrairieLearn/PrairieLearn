@@ -1264,10 +1264,14 @@ test('retries a rejected workspace submission under the extended deadline', asyn
   );
   const modal = page.getByRole('dialog');
   const rejection = page.waitForResponse(saveUrl);
+  const recovered = page.waitForResponse(statusUrl);
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
   const rejected = await rejection;
   expect(rejected.status()).toBe(403);
   const original = rejected.request().postDataJSON() as { json: { saveId: string } };
+  expect(await (await recovered).json()).toMatchObject({
+    result: { data: { json: { phase: 'grace', deadline: extended.toISOString() } } },
+  });
 
   const workspaceId = await queryScalar(
     sql.select_workspace_id,
