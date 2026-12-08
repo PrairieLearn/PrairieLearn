@@ -12,6 +12,7 @@ import {
   type ExamGraceClientConfig,
   type ExamGraceClientContext,
   rememberExamGraceToken,
+  waitForExamGraceSave,
 } from '../../../src/lib/client/exam-grace.js';
 import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessmentInstance/client.js';
 import type { ExamGraceError } from '../../../src/trpc/assessmentInstance/exam-grace.js';
@@ -51,16 +52,23 @@ export function initializeExamGrace(
     }
     return context;
   };
-  const fetchContext = async () => {
+  const fetchContext = async (lastGrant?: ExamGraceClientContext | null) => {
     try {
       // Leave time to use the existing grant if the request stalls at expiry.
       const context = await client.examGrace.context.query(undefined, {
         signal: AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS),
       });
       return rememberContext(context);
-    } catch {
-      // Expiry can revoke ordinary access while an already-issued grant remains usable.
-      return null;
+    } catch (error) {
+      if (!lastGrant?.canSave || (error instanceof TRPCClientError && error.data)) return null;
+      // A lost refresh response may hide either an extension or a subsequent closure.
+      // Confirm the earlier grant is still active before reopening the editor.
+      const status = await client.examGrace.status
+        .query({ token: lastGrant.token }, { signal: AbortSignal.timeout(5_000) })
+        .catch(() => null);
+      return status?.phase === 'active' && status.deadline === lastGrant.deadline
+        ? lastGrant
+        : null;
     }
   };
   let pendingRefresh: ReturnType<typeof fetchContext> | undefined;
@@ -83,9 +91,8 @@ export function initializeExamGrace(
     const workspaceOnly = !!options.hasWorkspaceFiles && !dirty;
     const question = form?.closest<HTMLElement>('.question-container');
     if (question) question.inert = true;
-    // Finish any refresh started by the old countdown before checking the deadline at expiry.
-    const pendingContext = await pendingRefresh;
-    const context = (await refreshContext()) ?? pendingContext;
+    // A refresh started before expiry may still deliver a save grant for an extended deadline.
+    const context = await fetchContext(await pendingRefresh);
     const deadline = serverClockOrigin + Date.parse(context?.deadline ?? config.context.deadline);
     const remainingMS = deadline - performance.now();
     if (context?.canSave && remainingMS > 0) {
@@ -167,9 +174,16 @@ export function initializeExamGrace(
     let timer: number;
     const updateSavingTime = (
       status: Awaited<ReturnType<typeof client.examGrace.status.query>>,
+      requestedAt: number,
     ) => {
-      // The server may have received a slow request just before answering it.
-      serverClockOrigin = performance.now() - Date.parse(status.serverNow);
+      // The server sampled its clock between request and response. Keep the previous estimate
+      // within those bounds so time spent waiting for the response doesn't extend the countdown.
+      const serverNow = Date.parse(status.serverNow);
+      const sampledAt = Math.min(
+        performance.now(),
+        Math.max(requestedAt, serverClockOrigin + serverNow),
+      );
+      serverClockOrigin = sampledAt - serverNow;
       saveDeadline = status.deadline;
       const confirmedEnd = serverClockOrigin + Date.parse(status.clientEnd);
       clientEnd = status.phase === 'grace' ? confirmedEnd : Math.min(clientEnd, confirmedEnd);
@@ -253,7 +267,7 @@ export function initializeExamGrace(
             { token: current?.token ?? config.context.token },
             { signal: AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS) },
           );
-          if (!settled && status.phase === 'grace' && updateSavingTime(status)) {
+          if (!settled && status.phase === 'grace' && updateSavingTime(status, requestedAt)) {
             return 'grace' as const;
           }
           if (status.phase !== 'active') return 'ended' as const;
@@ -273,6 +287,7 @@ export function initializeExamGrace(
       return recovery;
     };
     const resumeIfForbidden = async (error: unknown) =>
+      !settled &&
       error instanceof TRPCClientError &&
       error.data?.code === 'FORBIDDEN' &&
       (await checkAccess()) === 'active';
@@ -346,27 +361,19 @@ export function initializeExamGrace(
           admitted = true;
           admissionEnd = serverClockOrigin + Date.parse(result.expiresAt);
         }
-        if (workspaceOnly) {
-          await client.examGrace.saveWorkspace.mutate({
-            token: config.context.token,
-            saveId,
-          });
-        } else {
-          await client.examGrace.save.mutate({
-            token: config.context.token,
-            saveId,
-            formData,
-          });
-        }
-        // oxlint-disable-next-line typescript/no-unnecessary-condition -- A concurrent status request can restore access while saving.
-        if (settled) return;
-        showStatus('saved');
+        const input = { token: config.context.token, saveId };
+        const save = workspaceOnly
+          ? client.examGrace.saveWorkspace.mutate(input)
+          : client.examGrace.save.mutate({ ...input, formData });
+        await waitForExamGraceSave(
+          save.then(() => {
+            if (!settled) showStatus('saved');
+          }),
+          admissionEnd ?? clientEnd,
+        );
       } catch (err) {
-        // A recovery on this tab may already have restored the editor while this save was pending.
-        // oxlint-disable-next-line typescript/no-unnecessary-condition -- An asynchronous handler can settle the prompt.
-        if (settled) return;
         if (await resumeIfForbidden(err)) return;
-        // oxlint-disable-next-line typescript/no-unnecessary-condition -- The access check above is asynchronous.
+        // oxlint-disable-next-line typescript/no-unnecessary-condition -- A concurrent status check or late save may have settled the prompt.
         if (settled) return;
         if (!admitted) {
           // A lost response can hide an accepted save. Retry the same ID until its lifetime runs out.
@@ -408,11 +415,12 @@ export function initializeExamGrace(
     modal.show();
     tick();
     if (initialStatus.signal.aborted) return;
+    const requestedAt = performance.now();
     void client.examGrace.status
       .query({ token: config.context.token }, { signal: initialStatus.signal })
       .then((status) => {
         if (initialStatus.signal.aborted || settled) return;
-        updateSavingTime(status);
+        updateSavingTime(status, requestedAt);
         tick();
       })
       .catch(async (error) => {
