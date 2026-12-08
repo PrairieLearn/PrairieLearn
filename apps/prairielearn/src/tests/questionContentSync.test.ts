@@ -21,27 +21,15 @@ import { b64EncodeUnicode } from '../lib/base64-util.js';
 import * as chunks from '../lib/chunks.js';
 import { config } from '../lib/config.js';
 import { pullAndUpdateCourse } from '../lib/course.js';
-import {
-  AssessmentQuestionSchema,
-  AssessmentSchema,
-  ChunkSchema,
-  QuestionSchema,
-  type User,
-} from '../lib/db-types.js';
+import { AssessmentSchema, ChunkSchema, QuestionSchema, type User } from '../lib/db-types.js';
 import { getOriginalHash } from '../lib/editorUtil.js';
 import { FileModifyEditor, classifyEditOutcome } from '../lib/editors.js';
 import { features } from '../lib/features/index.js';
 import { selectJobsByJobSequenceId } from '../lib/server-jobs.js';
-import { selectAssessmentQuestionByQuestionId } from '../models/assessment-question.js';
 import * as courseModel from '../models/course.js';
 import { getCourseCommitHash, selectCourseById, updateCourseColumn } from '../models/course.js';
-import {
-  selectOptionalQuestionByQid,
-  selectQuestionByQid,
-  updateQuestion,
-} from '../models/question.js';
+import { selectOptionalQuestionByQid, selectQuestionByQid } from '../models/question.js';
 import { selectOrInsertUserByUid } from '../models/user.js';
-import { assessmentDependenciesRequireFullSync } from '../sync/assessmentDependencies.js';
 import * as courseDB from '../sync/course-db.js';
 import * as questionContent from '../sync/questionContent.js';
 
@@ -150,7 +138,9 @@ describe('content-only question save', () => {
 
         const course = await selectCourseById(courseId);
         const context = { course_id: courseId, institution_id: course.institution_id };
+        assert.isNull(course.sync_state);
         await features.enable('partial-course-sync', context);
+        await sync();
         load.mockClear();
         await (await save(filePath, '<p>Enabled</p>')).run();
         expect(load).not.toHaveBeenCalled();
@@ -161,6 +151,7 @@ describe('content-only question save', () => {
         await (await save(filePath, '<p>Disabled again</p>')).run();
         expect(load).toHaveBeenCalledOnce();
         expect(partial).not.toHaveBeenCalled();
+        assert.isNull((await selectCourseById(courseId)).sync_state);
         assert.equal(await fs.readFile(filePath, 'utf8'), '<p>Disabled again</p>');
         assert.equal(
           (await selectCourseById(courseId)).commit_hash,
@@ -170,26 +161,35 @@ describe('content-only question save', () => {
     );
   });
 
-  it('establishes the sync configuration and reprocesses version changes without Git changes', async () => {
-    await courseModel.updateCourseSyncConfiguration(courseId, null);
-    const load = vi.spyOn(courseDB, 'loadFullCourse');
-    await sync();
-    expect(load).toHaveBeenCalledOnce();
-    const initial = await selectCourseById(courseId);
-    assert.isNotNull(initial.sync_configuration);
-    load.mockClear();
+  it('seeds a missing fingerprint and reprocesses older versions without rebuilding existing chunks', async () => {
+    const before = await selectCourseById(courseId);
+    const state = before.sync_state!;
+    const beforeChunks = await chunks.selectChunksForCourse(courseId);
+    const saveUnchangedFile = async () => await (await save(filePath, originContents)).run();
 
-    await courseModel.updateCourseSyncConfiguration(courseId, {
-      ...initial.sync_configuration,
+    await courseModel.publishCourseSyncState(courseId, before.commit_hash!, null);
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+    await saveUnchangedFile();
+    expect(load).toHaveBeenCalledOnce();
+    assert.deepEqual((await selectCourseById(courseId)).sync_state, state);
+    assert.deepEqual(await chunks.selectChunksForCourse(courseId), beforeChunks);
+
+    await courseModel.publishCourseSyncState(courseId, before.commit_hash!, {
+      ...state.fingerprint,
       version: 0,
     });
-    await sync();
+    load.mockClear();
+    await saveUnchangedFile();
     expect(load).toHaveBeenCalledOnce();
     const refreshed = await selectCourseById(courseId);
-    assert.equal(refreshed.commit_hash, initial.commit_hash);
-    assert.deepEqual(refreshed.sync_configuration, initial.sync_configuration);
+    assert.equal(refreshed.commit_hash, before.commit_hash);
+    assert.deepEqual(refreshed.sync_state, state);
+
     await util.syncCourseData(courseDir);
-    assert.isNull((await selectCourseById(courseId)).sync_configuration);
+    assert.deepEqual((await selectCourseById(courseId)).sync_state, {
+      ...state,
+      incomplete: true,
+    });
   });
 
   it('revalidates sharing on feature changes and keeps recorded JSON errors without repeatedly doing full sync', async () => {
@@ -212,12 +212,12 @@ describe('content-only question save', () => {
           const question = await selectQuestionByQid({ course_id: courseId, qid });
           assert.include(question.sync_errors!, 'sharing is not enabled');
           const processed = await selectCourseById(courseId);
-          assert.deepEqual(processed.sync_configuration?.features, {
+          assert.deepEqual(processed.sync_state?.fingerprint.features, {
             'question-sharing': false,
             'consume-public-questions': false,
           });
           load.mockClear();
-          await sync();
+          await (await save()).run();
           expect(load).not.toHaveBeenCalled();
           assert.deepEqual(await selectQuestionByQid({ course_id: courseId, qid }), question);
         });
@@ -258,8 +258,6 @@ describe('content-only question save', () => {
     config.chunksConsumerDirectory = path.join(fixture.baseDir, 'runtime');
     const before = await chunks.selectChunksForCourse(courseId);
     const question = await selectQuestionByQid({ course_id: courseId, qid });
-    const targeted = vi.spyOn(chunks, 'prepareQuestionContentChunks');
-    const full = vi.spyOn(chunks, 'prepareChunksForCourse');
     const load = vi.spyOn(courseDB, 'loadFullCourse');
     const plan = vi.spyOn(questionContent, 'getQuestionContentPlan');
     const metadataBefore = await util.dumpTableWithSchema('questions', QuestionSchema);
@@ -279,17 +277,6 @@ describe('content-only question save', () => {
     expect(plan).toHaveBeenCalledTimes(1);
     assert.equal(await fs.readFile(filePath, 'utf8'), '<p>Updated</p>');
     expect(load).not.toHaveBeenCalled();
-    expect(targeted).toHaveBeenCalledExactlyOnceWith({
-      coursePath: courseDir,
-      courseId,
-      qids: [qid],
-    });
-    expect((await targeted.mock.results[0].value).changes).toEqual({
-      updatedChunks: [{ type: 'question', questionName: qid }],
-      deletedChunks: [],
-      replacedChunkIds: [before.find((chunk) => chunk.question_id === question.id)!.id],
-    });
-    expect(full).not.toHaveBeenCalled();
     assert.deepEqual(await util.dumpTableWithSchema('questions', QuestionSchema), metadataBefore);
     assert.equal(classifyEditOutcome((await operation.result()).data), 'success');
     assert.equal(
@@ -590,7 +577,7 @@ describe('content-only question save', () => {
     );
   });
 
-  it('replans supported changes from another question after push recovery', async () => {
+  it('uses full sync for incoming content changes during push recovery', async () => {
     const beforeChunks = await chunks.selectChunksForCourse(courseId);
     const remote = path.join(fixture.courseDevDir, 'questions', util.QUESTION_ID, 'question.html');
     await fs.writeFile(remote, '<p>Remote content</p>');
@@ -601,13 +588,17 @@ describe('content-only question save', () => {
     const upload = vi.spyOn(chunks, 'prepareQuestionContentChunks');
     const operation = await save();
     await operation.run();
-    expect(load).not.toHaveBeenCalled();
-    expect(upload).toHaveBeenCalledOnce();
-    expect(upload.mock.calls[0][0].qids).toEqual(expect.arrayContaining([qid, util.QUESTION_ID]));
-    assert.lengthOf(await chunks.selectChunksForCourse(courseId), beforeChunks.length);
+    expect(load).toHaveBeenCalledOnce();
+    expect(upload).not.toHaveBeenCalled();
+    const afterChunks = await chunks.selectChunksForCourse(courseId);
+    assert.lengthOf(afterChunks, beforeChunks.length);
+    assert.lengthOf(
+      afterChunks.filter(({ uuid }) => !beforeChunks.some((before) => before.uuid === uuid)),
+      2,
+    );
   });
 
-  async function prepareSharedAssessment({ available = true, splitPoints = false } = {}) {
+  async function prepareSharedAssessment() {
     await features.enable('question-sharing');
     const sourceData = util.getCourseData();
     sourceData.courseInstances = {};
@@ -615,7 +606,7 @@ describe('content-only question save', () => {
       shared: {
         ...sourceData.questions[util.QUESTION_ID],
         uuid: randomUUID(),
-        sharePublicly: available,
+        sharePublicly: true,
         preferences: { mode: { type: 'string', enum: ['a', 'b'], default: 'a' } },
       },
     };
@@ -638,7 +629,7 @@ describe('content-only question save', () => {
         {
           questions: [
             {
-              ...(splitPoints ? { autoPoints: 7, manualPoints: 3 } : { points: 10 }),
+              points: 10,
               alternatives: [
                 { id: util.QUESTION_ID },
                 { id: '@source/shared', preferences: { mode: 'a' } },
@@ -665,7 +656,6 @@ describe('content-only question save', () => {
         mode: { type: 'string', enum: ['b'], default: 'b' },
       };
       await util.overwriteAndSyncCourseData(sourceData, sourceDir);
-      assert.isTrue(await assessmentDependenciesRequireFullSync(beforeCourse));
       assert.deepEqual(
         await util.dumpTableWithSchema('assessments', AssessmentSchema),
         beforeAssessments,
@@ -689,125 +679,7 @@ describe('content-only question save', () => {
     });
   });
 
-  it.each([true, false])(
-    'reconciles an unavailable import with sharing validation enabled=%s',
-    async (checkSharingOnSync) => {
-      await withConfig({ checkSharingOnSync }, async () => {
-        const { sourceId } = await prepareSharedAssessment({ available: false });
-        const previousError = (await util.dumpTableWithSchema('assessments', AssessmentSchema))[0]
-          .sync_errors;
-        if (checkSharingOnSync) assert.isNotNull(previousError);
-        else assert.isNull(previousError);
-        const source = await selectQuestionByQid({ course_id: sourceId, qid: 'shared' });
-        assert.isFalse(
-          (await util.dumpTableWithSchema('assessment_questions', AssessmentQuestionSchema)).some(
-            (aq) => aq.question_id === source.id && aq.deleted_at === null,
-          ),
-        );
-        await updateQuestion({ question_id: source.id, patch: { share_publicly: true } });
-        const load = vi.spyOn(courseDB, 'loadFullCourse');
-        await sync();
-        expect(load).toHaveBeenCalledOnce();
-        assert.isNull(
-          (await util.dumpTableWithSchema('assessments', AssessmentSchema))[0].sync_errors,
-        );
-        assert.isTrue(
-          (await util.dumpTableWithSchema('assessment_questions', AssessmentQuestionSchema)).some(
-            (aq) => aq.question_id === source.id && aq.deleted_at === null,
-          ),
-        );
-      });
-    },
-  );
-
-  it('keeps partial sync when imported preferences stay compatible after their default changes', async () => {
-    await withConfig({ checkSharingOnSync: true }, async () => {
-      const { sourceData, sourceDir } = await prepareSharedAssessment();
-      sourceData.questions.shared.preferences = {
-        mode: { type: 'string', enum: ['a', 'b'], default: 'b' },
-      };
-      await util.overwriteAndSyncCourseData(sourceData, sourceDir);
-      const before = await util.dumpTableWithSchema('assessments', AssessmentSchema);
-      const load = vi.spyOn(courseDB, 'loadFullCourse');
-      await sync();
-      expect(load).not.toHaveBeenCalled();
-      assert.deepEqual(await util.dumpTableWithSchema('assessments', AssessmentSchema), before);
-    });
-  });
-
-  it('relinks the assessment when the shared reference resolves to a new question ID', async () => {
-    await withConfig({ checkSharingOnSync: true }, async () => {
-      const { sourceData, sourceDir, sourceId } = await prepareSharedAssessment();
-      const [{ id: assessmentId }] = await util.dumpTableWithSchema(
-        'assessments',
-        AssessmentSchema,
-      );
-      const original = await selectQuestionByQid({ course_id: sourceId, qid: 'shared' });
-      const selectLink = (question_id: string) =>
-        selectAssessmentQuestionByQuestionId({ assessment_id: assessmentId, question_id });
-      assert.isNull((await selectLink(original.id)).deleted_at);
-
-      sourceData.questions.shared.uuid = randomUUID();
-      await util.overwriteAndSyncCourseData(sourceData, sourceDir);
-      const replacement = await selectQuestionByQid({ course_id: sourceId, qid: 'shared' });
-      assert.notEqual(replacement.id, original.id);
-
-      const load = vi.spyOn(courseDB, 'loadFullCourse');
-      await sync();
-      expect(load).toHaveBeenCalledOnce();
-      assert.isNotNull((await selectLink(original.id)).deleted_at);
-      assert.isNull((await selectLink(replacement.id)).deleted_at);
-    });
-  });
-
-  it.each([false, true])(
-    'reconciles a shared grading-method change according to the explicit point split (%s)',
-    async (splitPoints) => {
-      await withConfig({ checkSharingOnSync: true }, async () => {
-        const { sourceData, sourceDir, sourceId } = await prepareSharedAssessment({ splitPoints });
-        const [{ id: assessment_id }] = await util.dumpTableWithSchema(
-          'assessments',
-          AssessmentSchema,
-        );
-        const source = await selectQuestionByQid({ course_id: sourceId, qid: 'shared' });
-        const linkedQuestion = { assessment_id, question_id: source.id };
-        expect(await selectAssessmentQuestionByQuestionId(linkedQuestion)).toMatchObject({
-          max_auto_points: splitPoints ? 7 : 10,
-          max_manual_points: splitPoints ? 3 : 0,
-        });
-
-        sourceData.questions.shared.gradingMethod = 'Manual';
-        await util.overwriteAndSyncCourseData(sourceData, sourceDir);
-        const load = vi.spyOn(courseDB, 'loadFullCourse');
-        await sync();
-        expect(load).toHaveBeenCalledTimes(splitPoints ? 0 : 1);
-        expect(await selectAssessmentQuestionByQuestionId(linkedQuestion)).toMatchObject({
-          max_auto_points: splitPoints ? 7 : 0,
-          max_manual_points: splitPoints ? 3 : 10,
-        });
-      });
-    },
-  );
-
-  it('uses full sync when an imported question is deleted', async () => {
-    await withConfig({ checkSharingOnSync: true }, async () => {
-      const { sourceId } = await prepareSharedAssessment();
-      const source = await selectQuestionByQid({ course_id: sourceId, qid: 'shared' });
-      await updateQuestion({
-        question_id: source.id,
-        patch: { deleted_at: new Date() },
-      });
-      const load = vi.spyOn(courseDB, 'loadFullCourse');
-      await sync();
-      expect(load).toHaveBeenCalledOnce();
-      assert.include(
-        (await util.dumpTableWithSchema('assessments', AssessmentSchema))[0].sync_errors!,
-        '@source/shared',
-      );
-    });
-  });
-
-  it('uses partial processing for sync-only remote content changes', async () => {
+  it('uses full sync on pull and only rebuilds the changed question chunk', async () => {
     const beforeChunks = await chunks.selectChunksForCourse(courseId);
     await fs.writeFile(
       path.join(fixture.courseOriginDir, 'questions', qid, 'question.html'),
@@ -817,23 +689,27 @@ describe('content-only question save', () => {
     await execa('git', ['commit', '-m', 'Remote edit'], { cwd: fixture.courseOriginDir });
     assert.equal(await fs.readFile(filePath, 'utf8'), originContents);
     const load = vi.spyOn(courseDB, 'loadFullCourse');
-    const readInfo = vi.spyOn(courseDB, 'loadInfoFile');
     const { jobPromise } = await pullAndUpdateCourse({
       course: await selectCourseById(courseId),
       userId: user.id,
       authnUserId: user.id,
     });
     await jobPromise;
-    expect(load).not.toHaveBeenCalled();
-    assert.isFalse(
-      readInfo.mock.calls.some(([{ filePath }]) => filePath.endsWith('infoAssessment.json')),
-    );
+    expect(load).toHaveBeenCalledOnce();
     assert.equal(
       (await selectCourseById(courseId)).commit_hash,
       await getCourseCommitHash(courseDir),
     );
-    assert.lengthOf(await chunks.selectChunksForCourse(courseId), beforeChunks.length);
+    const afterChunks = await chunks.selectChunksForCourse(courseId);
     const question = await selectQuestionByQid({ course_id: courseId, qid });
+    assert.deepEqual(
+      afterChunks.filter((chunk) => chunk.question_id !== question.id),
+      beforeChunks.filter((chunk) => chunk.question_id !== question.id),
+    );
+    assert.notEqual(
+      afterChunks.find((chunk) => chunk.question_id === question.id)!.uuid,
+      beforeChunks.find((chunk) => chunk.question_id === question.id)!.uuid,
+    );
     config.chunksConsumer = true;
     config.chunksConsumerDirectory = path.join(fixture.baseDir, 'runtime');
     await chunks.ensureChunksForCourseAsync(courseId, {
@@ -860,13 +736,13 @@ describe('content-only question save', () => {
         { externalGradingMaximumTimeout: config.externalGradingMaximumTimeout + 1 },
         async () => {
           const upload = vi.spyOn(chunks, 'prepareChunksForCourse');
-          const publishConfiguration = courseModel.updateCourseSyncConfiguration;
-          const publish = vi.spyOn(courseModel, 'updateCourseSyncConfiguration');
+          const publishState = courseModel.publishCourseSyncState;
+          const publish = vi.spyOn(courseModel, 'publishCourseSyncState');
           if (failure === 'upload') upload.mockRejectedValueOnce(new Error('Upload failed'));
           if (failure === 'database') {
-            publish.mockImplementation(async (id, configuration) => {
-              await publishConfiguration(id, configuration);
-              if (configuration !== null) throw new Error('Database failed');
+            publish.mockImplementation(async (...args) => {
+              await publishState(...args);
+              throw new Error('Database failed');
             });
           }
           const operation = await save(infoPath, changed);
@@ -878,19 +754,15 @@ describe('content-only question save', () => {
           const afterCourse = await selectCourseById(courseId);
           assert.equal(afterCourse.commit_hash, beforeCourse.commit_hash);
           assert.notEqual(await getCourseCommitHash(courseDir), beforeCourse.commit_hash);
-          if (failure === 'database') {
-            assert.equal(afterQuestion.title, 'Changed title');
-            assert.isNull(afterCourse.sync_configuration);
-            const prepared = await upload.mock.results[0].value;
-            assert.isAbove(prepared.generatedChunks.length, 0);
-          } else {
-            assert.deepEqual(afterQuestion, beforeQuestion);
-            assert.deepEqual(afterCourse.sync_configuration, beforeCourse.sync_configuration);
-          }
+          assert.equal(afterQuestion.title, 'Changed title');
+          assert.deepEqual(afterCourse.sync_state, {
+            ...beforeCourse.sync_state!,
+            incomplete: true,
+          });
           publish.mockRestore();
         },
       );
-      // Revert on the remote so the pull has no editor paths to force full sync.
+      // A full pull must restore metadata even when the net Git diff is empty.
       const remoteGitOptions = { cwd: fixture.courseOriginDir };
       await execa('git', ['revert', '--no-edit', 'HEAD'], remoteGitOptions);
       const currentHash = await getCourseCommitHash(fixture.courseOriginDir);
@@ -904,11 +776,11 @@ describe('content-only question save', () => {
 
       const load = vi.spyOn(courseDB, 'loadFullCourse');
       await sync();
-      expect(load).toHaveBeenCalledTimes(failure === 'database' ? 1 : 0);
+      expect(load).toHaveBeenCalledOnce();
       assert.deepEqual(await selectQuestionByQid({ course_id: courseId, qid }), beforeQuestion);
       const afterCourse = await selectCourseById(courseId);
       assert.equal(afterCourse.commit_hash, currentHash);
-      assert.deepEqual(afterCourse.sync_configuration, beforeCourse.sync_configuration);
+      assert.deepEqual(afterCourse.sync_state, beforeCourse.sync_state);
     },
   );
 });

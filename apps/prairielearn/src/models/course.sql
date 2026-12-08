@@ -80,20 +80,36 @@ WHERE
   AND c.institution_id = $institution_id
   AND c.deleted_at IS NULL;
 
--- BLOCK update_course_commit_hash
+-- BLOCK publish_course_sync_state
 UPDATE courses
 SET
   commit_hash = $commit_hash,
-  sync_configuration = NULL
+  sync_state = $sync_state::jsonb
 WHERE
   id = $course_id;
 
--- BLOCK update_course_sync_configuration
+-- BLOCK mark_course_sync_incomplete
 UPDATE courses
 SET
-  sync_configuration = $sync_configuration::jsonb
+  sync_state = JSONB_SET(sync_state, '{incomplete}', 'true'::jsonb)
 WHERE
-  id = $course_id;
+  id = $course_id
+  AND JSONB_TYPEOF(sync_state) = 'object'
+  AND sync_state -> 'incomplete' IS DISTINCT FROM 'true'::jsonb;
+
+-- BLOCK initialize_course_commit_hash_for_rendering
+UPDATE courses
+SET
+  -- A revision looked up for rendering does not represent a completed sync.
+  sync_state = CASE
+    WHEN commit_hash IS NULL THEN NULL
+    ELSE sync_state
+  END,
+  commit_hash = COALESCE(commit_hash, $commit_hash)
+WHERE
+  id = $course_id
+RETURNING
+  commit_hash;
 
 -- BLOCK select_all_courses
 SELECT

@@ -1,6 +1,5 @@
 import assert from 'node:assert';
 import crypto from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
 import * as path from 'path';
 
 import { Temporal } from '@js-temporal/polyfill';
@@ -26,8 +25,8 @@ import {
 import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
 import * as courseDB from '../sync/course-db.js';
-import { changesOnlyQuestionContent } from '../sync/sharing.js';
-import { getSyncConfiguration } from '../sync/syncConfiguration.js';
+import { changesOnlyQuestionContent } from '../sync/questionContent.js';
+import { changedSyncFingerprintKeys, getSyncFingerprint } from '../sync/syncFingerprint.js';
 import * as syncFromDisk from '../sync/syncFromDisk.js';
 
 import { applyMigrationToAssessmentFile } from './assessment-access-control/migration.js';
@@ -335,33 +334,43 @@ export abstract class Editor {
           );
         };
 
+        let hasIncomingRemoteChanges = false;
         const prepareCandidate = async (
           revision: string,
         ): Promise<PreparedCourseData | undefined> => {
           if (!config.checkSharingOnSync) return;
-          const configuration = await getSyncConfiguration(this.course);
-          if (!configuration.features['question-sharing']) return;
+          const fingerprint = await getSyncFingerprint(this.course);
+          const sharingEnabled =
+            fingerprint?.features['question-sharing'] ??
+            (await features.enabled('question-sharing', {
+              course_id: this.course.id,
+              institution_id: this.course.institution_id,
+            }));
+          if (!sharingEnabled) return;
 
           // Compare with the processed revision so pending remote edits are covered too.
           if (
             startGitHash &&
-            isDeepStrictEqual(this.course.sync_configuration, configuration) &&
-            (await features.enabled('partial-course-sync', {
-              course_id: this.course.id,
-              institution_id: this.course.institution_id,
-            })) &&
+            fingerprint &&
+            !hasIncomingRemoteChanges &&
+            !this.course.sync_state?.incomplete &&
+            changedSyncFingerprintKeys(this.course.sync_state?.fingerprint ?? null, fingerprint)
+              .length === 0 &&
             (await changesOnlyQuestionContent(this.course.path, startGitHash, revision))
           ) {
             return;
           }
 
-          return await features.runWithOverrides(configuration.features, async () => {
+          const prepare = async () => {
             const data = await courseDB.loadFullCourse(this.course.id, this.course.path);
             if (!(await syncFromDisk.checkSharingConfigurationValid(this.course, data, job))) {
               throw new Error('Invalid sharing operation. Changes were not pushed.');
             }
-            return { data, configuration, revision };
-          });
+            return { data, fingerprint, revision };
+          };
+          return await (fingerprint
+            ? features.runWithOverrides(fingerprint.features, prepare)
+            : prepare());
         };
 
         const push = async () => {
@@ -373,7 +382,7 @@ export abstract class Editor {
           });
         };
 
-        const fetchRemoteRevision = async () => {
+        const fetchRemoteRevision = async (candidateRevision: string, baseRevision: string) => {
           job.info('Push could not be confirmed. Fetching the remote revision');
           await job.exec('git', ['fetch', 'origin', remoteBranch], {
             cwd: this.course.path,
@@ -381,7 +390,10 @@ export abstract class Editor {
             cancelSignal: AbortSignal.timeout(30_000),
           });
           await cleanAndResetRepository(this.course, 'FETCH_HEAD', gitEnv, job);
-          return await getCourseCommitHash(this.course.path);
+          const revision = await getCourseCommitHash(this.course.path);
+          // A fetch confirming our own push does not bring in anyone else's changes.
+          hasIncomingRemoteChanges ||= revision !== candidateRevision && revision !== baseRevision;
+          return revision;
         };
 
         const wasPublished = async (candidateRevision: string, remoteRevision: string) => {
@@ -416,6 +428,7 @@ export abstract class Editor {
               job,
               preparedCourseData,
               editedPaths: job.data.saveSucceeded ? [...editedPaths] : [],
+              forceFull: hasIncomingRemoteChanges,
             }),
             job,
           );
@@ -432,8 +445,9 @@ export abstract class Editor {
             await push();
             confirmedRevision = candidateRevision;
           } catch {
-            confirmedRevision = await fetchRemoteRevision();
+            confirmedRevision = await fetchRemoteRevision(candidateRevision, initialRevision);
             if (!(await wasPublished(candidateRevision, confirmedRevision))) {
+              const retryBase = confirmedRevision;
               editedPaths.clear();
               await writeAndCommitChanges();
               await cleanAndResetRepository(this.course, 'HEAD', gitEnv, job);
@@ -443,7 +457,7 @@ export abstract class Editor {
                 await push();
                 confirmedRevision = retryRevision;
               } catch (retryError) {
-                confirmedRevision = await fetchRemoteRevision();
+                confirmedRevision = await fetchRemoteRevision(retryRevision, retryBase);
                 if (!(await wasPublished(retryRevision, confirmedRevision))) throw retryError;
               }
             }

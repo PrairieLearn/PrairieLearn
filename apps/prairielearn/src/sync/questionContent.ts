@@ -8,7 +8,6 @@ import { contains } from '@prairielearn/path-utils';
 import { loadSqlEquiv, queryRows } from '@prairielearn/postgres';
 
 import { type Course, QuestionSchema } from '../lib/db-types.js';
-import { features } from '../lib/features/index.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -60,6 +59,16 @@ export async function readQuestionContentChanges(
   return [...files];
 }
 
+/** A metadata-free change cannot remove a question or change its sharing declarations. */
+export async function changesOnlyQuestionContent(
+  coursePath: string,
+  previousRevision: string,
+  revision: string,
+): Promise<boolean> {
+  const files = await readQuestionContentChanges(coursePath, previousRevision, revision);
+  return files?.every((file) => path.posix.basename(file) !== 'info.json') ?? false;
+}
+
 /** Requires the course lock and final checkout. Returns null when changes require full sync. */
 export async function getQuestionContentPlan({
   course,
@@ -73,15 +82,6 @@ export async function getQuestionContentPlan({
   editedPaths?: string[];
 }): Promise<string[] | null> {
   if (!oldHash) return null;
-  if (
-    !(await features.enabled('partial-course-sync', {
-      course_id: course.id,
-      institution_id: course.institution_id,
-    }))
-  ) {
-    return null;
-  }
-
   // A reverted edit can have an empty net diff but still need reconciliation.
   if (editedPaths.some((file) => !contains(course.path, file))) return null;
   const files = await readQuestionContentChanges(
