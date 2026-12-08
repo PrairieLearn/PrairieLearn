@@ -571,27 +571,47 @@ export function TanstackTableCard<RowDataModel extends RowData>({
 
   const debounceMs = globalFilter.debounceMs ?? 150;
   const appliedSearch = (table.state.globalFilter as string) ?? '';
-  const [searchDraft, setSearchDraft] = useState({ value: appliedSearch, appliedSearch });
-  const inputValue =
-    debounceMs > 0 && searchDraft.appliedSearch === appliedSearch
-      ? searchDraft.value
-      : appliedSearch;
+  const [searchDraft, setSearchDraft] = useState({
+    value: appliedSearch,
+    appliedSearch,
+    submitted: [] as string[],
+  });
+  const inputValue = debounceMs > 0 ? searchDraft.value : appliedSearch;
 
   if (searchDraft.appliedSearch !== appliedSearch) {
-    setSearchDraft({ value: appliedSearch, appliedSearch });
+    // A controlled table can acknowledge an older submission after the user has typed again.
+    const acknowledged = searchDraft.submitted.indexOf(appliedSearch);
+    setSearchDraft(
+      acknowledged === -1
+        ? { value: appliedSearch, appliedSearch, submitted: [] }
+        : {
+            ...searchDraft,
+            appliedSearch,
+            submitted: searchDraft.submitted.slice(acknowledged + 1),
+          },
+    );
   }
 
-  // An external search change takes precedence over a pending input update.
-  const debouncedSetFilter = useDebouncedCallback((value: string, previousSearch: string) => {
-    if (((table.state.globalFilter as string) ?? '') === previousSearch) {
-      table.setGlobalFilter(value);
+  function applySearch(value: string) {
+    if (debounceMs > 0) {
+      setSearchDraft((draft) => {
+        const lastSubmitted = draft.submitted.at(-1) ?? draft.appliedSearch;
+        return value === lastSubmitted
+          ? draft
+          : { ...draft, submitted: [...draft.submitted, value] };
+      });
     }
+    table.setGlobalFilter(value);
+  }
+
+  const debouncedSetFilter = useDebouncedCallback((value: string) => {
+    if (searchDraft.value === value) applySearch(value);
   }, debounceMs);
 
   function clearSearch() {
-    setSearchDraft({ value: '', appliedSearch });
+    setSearchDraft((draft) => ({ ...draft, value: '' }));
     debouncedSetFilter.cancel();
-    table.setGlobalFilter('');
+    applySearch('');
   }
 
   // Keep Cmd/Ctrl+F consistent across table modes by focusing table search first.
@@ -661,8 +681,8 @@ export function TanstackTableCard<RowDataModel extends RowData>({
                 onInput={(e) => {
                   const value = e.currentTarget.value;
                   if (debounceMs > 0) {
-                    setSearchDraft({ value, appliedSearch });
-                    debouncedSetFilter(value, appliedSearch);
+                    setSearchDraft((draft) => ({ ...draft, value }));
+                    debouncedSetFilter(value);
                   } else {
                     debouncedSetFilter.cancel();
                     table.setGlobalFilter(value);
