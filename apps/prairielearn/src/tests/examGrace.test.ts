@@ -904,8 +904,8 @@ describe('Exam grace server', { concurrent: false }, () => {
   test.each(['modern', 'legacy'] as const)(
     'allows bounded PrairieTest recovery after ordinary access ends (%s)',
     async (accessModel) => {
-      const [user] = await generateAndEnrollUsers({
-        count: 1,
+      const [user, other] = await generateAndEnrollUsers({
+        count: 2,
         course_instance_id: courseInstanceId,
       });
       const assessment = await selectAssessmentByTid({
@@ -930,6 +930,11 @@ describe('Exam grace server', { concurrent: false }, () => {
               },
               async () => {
                 const fixture = await createFixture(user, { prairieTest: true });
+                await execute(sql.set_assessment_instance_dates, {
+                  assessment_instance_id: fixture.assessmentInstanceId,
+                  date: start,
+                  date_limit: null,
+                });
                 const { token, source } = await client(fixture, start).context.query();
                 expect(source).toBe('prairietest');
                 const ordinary = await fetch(fixture.questionUrl, {
@@ -937,6 +942,29 @@ describe('Exam grace server', { concurrent: false }, () => {
                 });
                 expect(ordinary.status).toBe(403);
                 const grace = client(fixture, at(1_000), 'Public');
+                await expect(grace.status.query()).resolves.toMatchObject({
+                  phase: 'grace',
+                  source: 'prairietest',
+                });
+                const expectForbidden = (request: Promise<unknown>) =>
+                  expect(request).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+                await withUser(other, async () => {
+                  await expectForbidden(client(fixture, at(1_000), 'Public', other).status.query());
+                });
+                if (accessModel === 'legacy') {
+                  await execute(sql.set_legacy_pt_password, {
+                    assessment_id: assessment.id,
+                    password: 'exam-password',
+                  });
+                  await expectForbidden(grace.status.query());
+                }
+                await expect(
+                  client(fixture, at(1_000), 'Public', user, 'exam-password').status.query(),
+                ).resolves.toMatchObject({ phase: 'grace' });
+                await execute(sql.set_legacy_pt_password, {
+                  assessment_id: assessment.id,
+                  password: null,
+                });
                 const { id } = await grace.beginSave.mutate({
                   token,
                   variantId: fixture.variantId,

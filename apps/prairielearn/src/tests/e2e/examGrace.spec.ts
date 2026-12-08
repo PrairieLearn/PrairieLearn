@@ -186,6 +186,13 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
       });
       await page.getByRole('button', { name: 'Try again', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Time limit expired' })).toBeVisible();
+      await page.addInitScript(() => {
+        Object.defineProperty(window, 'sessionStorage', {
+          get() {
+            throw new DOMException('Storage is blocked', 'SecurityError');
+          },
+        });
+      });
       await page.goto(exam.overviewUrl);
       await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
       await expect(page.getByRole('heading', { name: 'Time limit expired' })).toBeVisible();
@@ -211,7 +218,6 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
         page.getByRole('heading', { name: 'Assessment is no longer available' }),
       ).toBeVisible();
       expect((await selectAssessmentInstanceById(exam.assessmentInstanceId)).open).toBe(true);
-      await page.evaluate(() => sessionStorage.clear());
       await page.goto(exam.overviewUrl);
       await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
       await expect(
@@ -464,7 +470,7 @@ test('retries a stalled admission after the server cutoff and saves the frozen a
   const firstAttempt = 20_000;
   await setDate(page, baseURL, afterDeadline(firstAttempt), 'Public');
   await page.clock.fastForward(60_000 + firstAttempt);
-  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  const modal = page.getByRole('dialog');
   await expect(modal).toBeVisible();
   const beginSave = '**/trpc/examGrace.beginSave';
   await page.route(

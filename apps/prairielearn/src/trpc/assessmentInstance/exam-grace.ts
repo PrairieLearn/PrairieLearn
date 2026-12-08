@@ -1,4 +1,4 @@
-import { TRPCError } from '@trpc/server';
+import { TRPCError, type TRPCMiddlewareFunction } from '@trpc/server';
 import type { Request } from 'express';
 import { z } from 'zod';
 
@@ -9,8 +9,18 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { checkPlanGrantsForQuestion } from '../../ee/lib/billing/plan-grants.js';
 import { resolveModernAssessmentAccess } from '../../lib/assessment-access-control/authz.js';
-import { type Question, SprocAuthzAssessmentSchema } from '../../lib/db-types.js';
-import { createExamGraceContext } from '../../lib/exam-grace-context.js';
+import {
+  type Assessment,
+  type EnumMode,
+  type Question,
+  SprocAuthzAssessmentSchema,
+} from '../../lib/db-types.js';
+import {
+  type VerifiedExamGraceContext,
+  createExamGraceContext,
+  resolveExamGraceDeadline,
+  selectOptionalExamGraceInstance,
+} from '../../lib/exam-grace-context.js';
 import {
   beginExamGraceSave,
   finishExamGracePeriod,
@@ -25,7 +35,13 @@ import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import { getCurrentRequestDate, getRequestReceivedDate } from '../../middlewares/date.js';
 import { hasCorrectAssessmentPassword } from '../../middlewares/studentAssessmentAccess.js';
 
-import { requireAssessmentInstanceAccess, requireExamGraceCapability, t } from './init.js';
+import {
+  type AssessmentInstanceTrpcContext,
+  requireAssessmentInstanceAccess,
+  requireExamGraceCapability,
+  requireVerifiedExamGraceContext,
+  t,
+} from './init.js';
 
 export interface ExamGraceError {
   Context: never;
@@ -69,40 +85,113 @@ function requireAssessmentPassword(req: Request, password: string | null) {
   }
 }
 
-const context = t.procedure
-  .use(async ({ ctx, next }) => {
-    if (
-      !(await features.enabled('exam-grace-period', {
-        institution_id: ctx.course.institution_id,
-        course_id: ctx.course.id,
-        course_instance_id: ctx.courseInstance.id,
-        user_id: ctx.user.id,
-      }))
-    ) {
-      throw new TRPCError({ code: 'FORBIDDEN', message: 'Exam grace periods are not available' });
+const enabledProcedure = t.procedure.use(async ({ ctx, next }) => {
+  if (
+    !(await features.enabled('exam-grace-period', {
+      institution_id: ctx.course.institution_id,
+      course_id: ctx.course.id,
+      course_instance_id: ctx.courseInstance.id,
+      user_id: ctx.user.id,
+    }))
+  ) {
+    throw new TRPCError({ code: 'FORBIDDEN', message: 'Exam grace periods are not available' });
+  }
+  return next();
+});
+
+const context = enabledProcedure.use(requireAssessmentInstanceAccess).query(async ({ ctx }) =>
+  action(async () => {
+    const grant = await createExamGraceContext(ctx.assessmentInstanceLocals);
+    if (!grant) throw new TRPCError({ code: 'FORBIDDEN', message: 'No timed exam is available' });
+    if (grant.canSave) {
+      requireAssessmentPassword(ctx.req, ctx.assessmentInstanceLocals.authz_result.password);
     }
-    return next();
-  })
-  .use(requireAssessmentInstanceAccess)
-  .query(async ({ ctx }) =>
-    action(async () => {
-      const grant = await createExamGraceContext(ctx.assessmentInstanceLocals);
-      if (!grant) throw new TRPCError({ code: 'FORBIDDEN', message: 'No timed exam is available' });
-      if (grant.canSave) {
-        requireAssessmentPassword(ctx.req, ctx.assessmentInstanceLocals.authz_result.password);
-      }
-      return grant;
-    }),
-  );
+    return grant;
+  }),
+);
 
 // The signed capability and fresh ownership checks permit only this expiry-specific workflow.
 const graceProcedure = t.procedure
   .input(z.object({ token: z.string() }))
   .use(requireExamGraceCapability);
 
-const status = graceProcedure.query(async ({ ctx }) =>
-  getExamGraceStatus(ctx.grace, getCurrentRequestDate(ctx.locals)),
-);
+async function requireExamAccessAt(
+  ctx: AssessmentInstanceTrpcContext,
+  assessment: Assessment,
+  mode: EnumMode,
+  at: Date,
+) {
+  const authzData = { ...ctx.locals.authz_data, mode };
+  const access = assessment.modern_access_control
+    ? await resolveModernAssessmentAccess({
+        assessment,
+        userId: ctx.user.id,
+        courseInstance: ctx.courseInstance,
+        authzData,
+        reqDate: at,
+      })
+    : await callRow(
+        'authz_assessment',
+        [assessment.id, authzData, at],
+        SprocAuthzAssessmentSchema.pick({ active: true, password: true }),
+      );
+  if (!access.active) {
+    throw new TRPCError({ code: 'FORBIDDEN', message: 'This exam save is no longer available' });
+  }
+  requireAssessmentPassword(ctx.req, access.password);
+}
+
+const requireExamGraceStatusAccess: TRPCMiddlewareFunction<
+  AssessmentInstanceTrpcContext,
+  object,
+  object,
+  { statusContext: Pick<VerifiedExamGraceContext, 'assessmentInstance' | 'deadline' | 'source'> },
+  { token: string } | undefined
+> = async ({ ctx, input, next }) => {
+  if (input) {
+    return next({
+      ctx: { statusContext: await requireVerifiedExamGraceContext(ctx, input.token) },
+    });
+  }
+  // A reloaded PrairieTest tab may have neither ordinary access nor a stored token.
+  const now = getCurrentRequestDate(ctx.locals);
+  const owned = await selectOptionalExamGraceInstance({
+    assessmentInstanceId: ctx.assessmentInstanceId,
+    courseId: ctx.course.id,
+    courseInstanceId: ctx.courseInstance.id,
+    userId: ctx.user.id,
+  });
+  if (
+    owned?.assessment.type === 'Exam' &&
+    owned.assessment_instance.open &&
+    owned.assessment_instance.mode === 'Exam'
+  ) {
+    const expiry = await resolveExamGraceDeadline({
+      assessmentId: owned.assessment.id,
+      assessmentInstance: owned.assessment_instance,
+      userId: ctx.user.id,
+      examAccessEnd: null,
+    });
+    if (expiry?.source === 'prairietest' && expiry.deadline <= now) {
+      // Check the rule and password that applied before ordinary PrairieTest access ended.
+      await requireExamAccessAt(
+        ctx,
+        owned.assessment,
+        'Exam',
+        new Date(expiry.deadline.getTime() - 1),
+      );
+      return next({
+        ctx: { statusContext: { ...expiry, assessmentInstance: owned.assessment_instance } },
+      });
+    }
+  }
+  throw new TRPCError({ code: 'FORBIDDEN', message: 'This exam saving period is not available' });
+};
+
+const status = enabledProcedure
+  .input(z.object({ token: z.string() }).optional())
+  .use(requireExamGraceStatusAccess)
+  .query(({ ctx }) => getExamGraceStatus(ctx.statusContext, getCurrentRequestDate(ctx.locals)));
 
 const graceSaveProcedure = graceProcedure.use(async ({ ctx, next }) => {
   if (!ctx.grace.canSave) {
@@ -110,24 +199,7 @@ const graceSaveProcedure = graceProcedure.use(async ({ ctx, next }) => {
   }
   // The original access window can require a password even when the current window is read-only.
   const { assessment, issuedAt, mode } = ctx.grace;
-  const authzData = { ...ctx.locals.authz_data, mode };
-  const access = assessment.modern_access_control
-    ? await resolveModernAssessmentAccess({
-        assessment,
-        userId: ctx.grace.userId,
-        courseInstance: ctx.courseInstance,
-        authzData,
-        reqDate: issuedAt,
-      })
-    : await callRow(
-        'authz_assessment',
-        [assessment.id, authzData, issuedAt],
-        SprocAuthzAssessmentSchema.pick({ active: true, password: true }),
-      );
-  if (!access.active) {
-    throw new TRPCError({ code: 'FORBIDDEN', message: 'This exam save is no longer available' });
-  }
-  requireAssessmentPassword(ctx.req, access.password);
+  await requireExamAccessAt(ctx, assessment, mode, issuedAt);
   return next({
     ctx: {
       grace: {

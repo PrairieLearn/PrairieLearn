@@ -23,13 +23,22 @@ export function createExamGraceStatusRequests(
     rememberExamGraceToken(context);
     return context;
   };
-  const readStatus = async (token: string, context?: ExamGraceClientContext) => {
+  const readStatus = async (token?: string, context?: ExamGraceClientContext) => {
     const startedAt = performance.now();
-    const status = await client.examGrace.status.query({ token }, requestOptions());
+    const status = await client.examGrace.status.query(
+      token === undefined ? undefined : { token },
+      requestOptions(),
+    );
     return { status, startedAt, context };
   };
   const loadFresh = async () => {
-    const context = await refreshContext();
+    let context;
+    try {
+      context = await refreshContext();
+    } catch (error) {
+      if (!isExamGraceForbidden(error)) throw error;
+      return await readStatus();
+    }
     return await readStatus(context.token, context);
   };
   const load = async () => {

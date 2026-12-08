@@ -23,6 +23,7 @@ export default defineConfig({
             additionalPermissionMiddlewareNames: [
               'requireAssessmentInstanceAccess',
               'requireExamGraceCapability',
+              'requireExamGraceStatusAccess',
             ],
           },
         ],

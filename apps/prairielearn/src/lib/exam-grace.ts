@@ -276,7 +276,10 @@ export async function saveExamGraceWorkspace(options: ExamGraceSaveOptions) {
   });
 }
 
-export async function getExamGraceStatus(context: VerifiedExamGraceContext, now: Date) {
+export async function getExamGraceStatus(
+  context: Pick<VerifiedExamGraceContext, 'assessmentInstance' | 'deadline' | 'source'>,
+  now: Date,
+) {
   const clientEnd = context.deadline.getTime() + EXAM_GRACE_CLIENT_DURATION_MS;
   const serverEnd = context.deadline.getTime() + EXAM_GRACE_FINALIZATION_DELAY_MS;
   const pending = await hasActiveAssessmentInstanceGraceSaves({
