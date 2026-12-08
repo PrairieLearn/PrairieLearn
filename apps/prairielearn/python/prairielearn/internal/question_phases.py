@@ -15,10 +15,13 @@ from prairielearn.internal.traverse import (
     traverse_and_execute,
     traverse_and_replace,
 )
-from prairielearn.internal.zygote_utils import compile_file, get_module_function
+from prairielearn.internal.zygote_utils import (
+    CORE_ELEMENTS_PATH,
+    PYTHON_PATH,
+    compile_file,
+    get_module_function,
+)
 
-PYTHON_PATH = pathlib.Path(__file__).parent.parent.parent.resolve()
-CORE_ELEMENTS_PATH = (PYTHON_PATH.parent / "elements").resolve()
 SAVED_PATH = copy.copy(sys.path)
 
 

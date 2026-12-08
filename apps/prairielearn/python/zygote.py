@@ -24,7 +24,6 @@ import copy
 import io
 import json
 import os
-import pathlib
 import signal
 import subprocess
 import sys
@@ -137,14 +136,7 @@ patch_pygraphviz()
 prairielearn.get_unit_registry()
 
 # Compile the core element controllers so that forked workers inherit them.
-# This must produce the same paths that `question_phases` uses to load them.
-_core_elements_path = (
-    pathlib.Path(__file__).resolve().parent.parent / "elements"
-).resolve()
-for _info_path in _core_elements_path.glob("*/info.json"):
-    with open(_info_path, encoding="utf-8") as _f:
-        _controller = json.load(_f)["controller"]
-    zu.compile_file(_info_path.parent / _controller)
+zu.precompile_core_elements()
 
 
 # We want to conditionally allow/block importing specific modules.

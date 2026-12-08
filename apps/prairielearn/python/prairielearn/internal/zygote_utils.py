@@ -1,8 +1,13 @@
+import json
 import os
+import pathlib
 from types import CodeType
 from typing import Any
 
 import prairielearn as pl
+
+PYTHON_PATH = pathlib.Path(__file__).parent.parent.parent.resolve()
+CORE_ELEMENTS_PATH = (PYTHON_PATH.parent / "elements").resolve()
 
 # Compiling a controller from source takes a few milliseconds, and workers
 # start fresh for each request. The zygote pre-populates this with the core
@@ -30,6 +35,14 @@ def compile_file(path: str | os.PathLike[str]) -> CodeType:
         code = compile(f.read(), path, "exec")
     _compiled_file_cache[path] = (file_version, code)
     return code
+
+
+def precompile_core_elements() -> None:
+    """Populate the compile cache with every core element controller."""
+    for info_path in CORE_ELEMENTS_PATH.glob("*/info.json"):
+        with open(info_path, encoding="utf-8") as f:
+            controller = json.load(f)["controller"]
+        compile_file(info_path.parent / controller)
 
 
 def safe_parse_int(int_str: str) -> int | float:
