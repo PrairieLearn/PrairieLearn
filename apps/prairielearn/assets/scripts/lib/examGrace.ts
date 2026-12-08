@@ -165,9 +165,16 @@ export function initializeExamGrace(
     let timer: number;
     const updateSavingTime = (
       status: Awaited<ReturnType<typeof client.examGrace.status.query>>,
+      requestedAt: number,
     ) => {
-      // The server may have received a slow request just before answering it.
-      serverClockOrigin = performance.now() - Date.parse(status.serverNow);
+      // The server sampled its clock between request and response. Keep the previous estimate
+      // within those bounds so time spent waiting for the response doesn't extend the countdown.
+      const serverNow = Date.parse(status.serverNow);
+      const sampledAt = Math.min(
+        performance.now(),
+        Math.max(requestedAt, serverClockOrigin + serverNow),
+      );
+      serverClockOrigin = sampledAt - serverNow;
       saveDeadline = status.deadline;
       const confirmedEnd = serverClockOrigin + Date.parse(status.clientEnd);
       clientEnd = status.phase === 'grace' ? confirmedEnd : Math.min(clientEnd, confirmedEnd);
@@ -191,7 +198,7 @@ export function initializeExamGrace(
           { signal: AbortSignal.timeout(5_000) },
         );
         if (dismissed) return;
-        if (status.phase === 'grace' && updateSavingTime(status)) {
+        if (status.phase === 'grace' && updateSavingTime(status, requestedAt)) {
           checkingExpiry = false;
           checkButton.hidden = true;
           saveButton.hidden = false;
@@ -314,11 +321,12 @@ export function initializeExamGrace(
     });
     tick();
     if (initialStatus.signal.aborted) return;
+    const requestedAt = performance.now();
     void client.examGrace.status
       .query({ token: config.context.token }, { signal: initialStatus.signal })
       .then((status) => {
         if (initialStatus.signal.aborted || dismissed) return;
-        updateSavingTime(status);
+        updateSavingTime(status, requestedAt);
         tick();
       })
       .catch(() => {

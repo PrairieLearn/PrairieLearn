@@ -489,6 +489,44 @@ test('keeps Save available while the server still reports time to choose', async
   expect(submission).toMatchObject({ raw_submitted_answer: { c: '17' }, grace_period: true });
 });
 
+test('does not restart the save countdown when a grace response arrives after its cutoff', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id);
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  await page.getByPlaceholder('number (3 sig figs)', { exact: true }).fill('17');
+
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  const statusUrl = '**/trpc/examGrace.status?*';
+  const initialStatus = page.waitForResponse(statusUrl);
+  await page.clock.fastForward(61_000);
+  expect((await initialStatus).ok()).toBe(true);
+  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  await expect(modal.getByRole('button', { name: 'Save answers' })).toBeEnabled();
+
+  await setDate(page, baseURL, afterDeadline(25_000), 'Public');
+  await page.route(
+    statusUrl,
+    async (route) => {
+      const response = await route.fetch();
+      await setDate(page, baseURL, afterDeadline(31_000), 'Public');
+      await page.clock.fastForward(6_000);
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await page.clock.fastForward(30_000);
+  await expect(modal.getByRole('button', { name: 'Check again' })).toBeEnabled();
+  await expect(modal.getByRole('button', { name: 'Save answers' })).toBeHidden();
+  await modal.getByRole('button', { name: 'Check again' }).click();
+  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+});
+
 test('keeps the question editable after a deadline extension', async ({
   page,
   baseURL,
