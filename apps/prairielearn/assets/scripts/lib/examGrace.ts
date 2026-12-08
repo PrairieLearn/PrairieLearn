@@ -16,6 +16,7 @@ import {
 } from '../../../src/lib/client/exam-grace.js';
 import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessmentInstance/client.js';
 
+import { examGraceRequestOptions } from './examGraceStatusRequests.js';
 import { getQuestionFormData, isQuestionFormDirty } from './questionForm.js';
 
 export interface ExamGraceExpiryOptions {
@@ -53,16 +54,14 @@ export function initializeExamGrace(
   const fetchContext = async (lastGrant?: ExamGraceClientContext | null) => {
     try {
       // Leave time to use the existing grant if the request stalls at expiry.
-      const context = await client.examGrace.context.query(undefined, {
-        signal: AbortSignal.timeout(5_000),
-      });
+      const context = await client.examGrace.context.query(undefined, examGraceRequestOptions());
       return rememberContext(context);
     } catch (error) {
       if (!lastGrant?.canSave || (error instanceof TRPCClientError && error.data)) return null;
       // A lost refresh response may hide either an extension or a subsequent closure.
       // Confirm the earlier grant is still active before reopening the editor.
       const status = await client.examGrace.status
-        .query({ token: lastGrant.token }, { signal: AbortSignal.timeout(5_000) })
+        .query({ token: lastGrant.token }, examGraceRequestOptions())
         .catch(() => null);
       return status?.phase === 'active' && status.deadline === lastGrant.deadline
         ? lastGrant
@@ -201,7 +200,7 @@ export function initializeExamGrace(
         const requestedAt = performance.now();
         const status = await client.examGrace.status.query(
           { token: current?.token ?? config.context.token },
-          { signal: AbortSignal.timeout(5_000) },
+          examGraceRequestOptions(),
         );
         if (dismissed) return;
         if (status.phase === 'grace' && updateSavingTime(status, requestedAt)) {
@@ -287,7 +286,7 @@ export function initializeExamGrace(
         if (!admitted) {
           const result = await client.examGrace.beginSave.mutate(
             { token: config.context.token, variantId, saveId },
-            { signal: AbortSignal.timeout(5_000) },
+            examGraceRequestOptions(),
           );
           admitted = true;
           admissionEnd = serverClockOrigin + Date.parse(result.expiresAt);
@@ -330,7 +329,7 @@ export function initializeExamGrace(
     if (initialStatus.signal.aborted) return;
     const requestedAt = performance.now();
     void client.examGrace.status
-      .query({ token: config.context.token }, { signal: initialStatus.signal })
+      .query({ token: config.context.token }, examGraceRequestOptions(initialStatus.signal))
       .then((status) => {
         if (initialStatus.signal.aborted || dismissed) return;
         updateSavingTime(status, requestedAt);
