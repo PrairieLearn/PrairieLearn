@@ -187,6 +187,9 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
       await expect(
         page.getByRole('heading', { name: 'Save your work on other tabs' }),
       ).toBeVisible();
+      await expect(page.getByRole('timer', { name: 'Saving time remaining' })).toHaveText(
+        /^[1-9]\d* seconds$/,
+      );
       await page.screenshot({
         path: testInfo.outputPath('prairietest-saving-overview.png'),
         animations: 'disabled',
