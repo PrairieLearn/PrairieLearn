@@ -1,5 +1,3 @@
-import { TRPCClientError } from '@trpc/client';
-
 import { decodeData, onDocumentReady } from '@prairielearn/browser-utils';
 
 import { readExamGraceToken } from '../../src/lib/client/exam-grace.js';
@@ -8,7 +6,10 @@ import {
   createAssessmentInstanceTrpcClient,
 } from '../../src/trpc/assessmentInstance/client.js';
 
-import { createExamGraceStatusRequests } from './lib/examGraceStatusRequests.js';
+import {
+  createExamGraceStatusRequests,
+  isExamGraceForbidden,
+} from './lib/examGraceStatusRequests.js';
 
 onDocumentReady(() => {
   const options = decodeData<AssessmentInstanceTrpcClientOptions>('exam-grace-overview-data');
@@ -69,7 +70,9 @@ onDocumentReady(() => {
           timeout = window.setTimeout(() => void refresh(), remaining);
         } else {
           const finished = await requests.finish();
-          if (finished.status === 'finished') {
+          if (finished.status === 'active') {
+            window.location.replace(ordinaryOverview);
+          } else if (finished.status === 'finished') {
             window.location.replace(`${ordinaryOverview}?timeLimitExpired=true`);
           } else {
             timeout = window.setTimeout(() => void refresh(), 2000);
@@ -77,7 +80,7 @@ onDocumentReady(() => {
         }
       }
     } catch (error) {
-      if (error instanceof TRPCClientError && error.data?.code === 'FORBIDDEN') {
+      if (isExamGraceForbidden(error)) {
         unavailable();
         return;
       }

@@ -8,6 +8,10 @@ import type { createAssessmentInstanceTrpcClient } from '../../../src/trpc/asses
 
 const requestOptions = () => ({ signal: AbortSignal.timeout(5_000) });
 
+export function isExamGraceForbidden(error: unknown) {
+  return error instanceof TRPCClientError && error.data?.code === 'FORBIDDEN';
+}
+
 export function createExamGraceStatusRequests(
   client: ReturnType<typeof createAssessmentInstanceTrpcClient>,
   initialToken: string | null,
@@ -33,7 +37,7 @@ export function createExamGraceStatusRequests(
       try {
         return await readStatus(token);
       } catch (error) {
-        if (!(error instanceof TRPCClientError) || error.data?.code !== 'FORBIDDEN') throw error;
+        if (!isExamGraceForbidden(error)) throw error;
         // A proctor may have restored access by extending the exam deadline.
       }
     }
@@ -41,7 +45,15 @@ export function createExamGraceStatusRequests(
   };
   const finish = async () => {
     const finishToken = token ?? (await refreshContext()).token;
-    return await client.examGrace.finish.mutate({ token: finishToken }, requestOptions());
+    try {
+      return await client.examGrace.finish.mutate({ token: finishToken }, requestOptions());
+    } catch (error) {
+      if (!isExamGraceForbidden(error)) throw error;
+      // A proctor can extend the exam between the finishing status and this mutation.
+      const current = await loadFresh();
+      if (current.status.phase !== 'active') throw error;
+      return { status: 'active' as const, current };
+    }
   };
   return { load, refreshContext, finish };
 }

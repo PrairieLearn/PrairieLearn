@@ -281,6 +281,27 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
     .toBe(false);
 });
 
+test('restores ordinary access when the deadline is extended just before Finish', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id);
+  await setDate(page, baseURL, afterDeadline(EXAM_GRACE_SERVER_DURATION_MS + 1_000), 'Public');
+  await page.route(
+    '**/trpc/examGrace.finish',
+    async (route) => {
+      await extendExam(exam.assessmentInstanceId, student, afterDeadline(120_000));
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.goto(`${exam.overviewUrl}/grace`);
+  await expect(page).toHaveURL(exam.overviewUrl);
+  expect((await selectAssessmentInstanceById(exam.assessmentInstanceId)).open).toBe(true);
+});
+
 test('offers to save when only a sketch has changed', async ({
   page,
   baseURL,
