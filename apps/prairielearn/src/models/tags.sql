@@ -30,4 +30,5 @@ WHERE
   entity.course_id = $course_id
   AND q.course_id = $course_id
   AND q.id != $question_id
-  AND q.deleted_at IS NULL;
+  AND q.deleted_at IS NULL
+  AND q.sync_errors IS NULL;

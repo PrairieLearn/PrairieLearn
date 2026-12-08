@@ -601,6 +601,39 @@ describe('content-only question save', () => {
       (await selectCourseById(courseId)).commit_hash,
       await getCourseCommitHash(courseDir),
     );
+
+    await (
+      await save(
+        infoPath,
+        JSON.stringify({
+          ...pending,
+          title: recovered.title,
+          tags: original.tags,
+          topic: original.topic,
+        }),
+      )
+    ).run();
+    const [pendingTags, pendingTopics] = await metadataSnapshot();
+    assert.include(
+      pendingTags.map((tag) => tag.name),
+      'recovery-tag',
+    );
+    assert.include(
+      pendingTopics.map((topic) => topic.name),
+      pending.topic,
+    );
+
+    await (await save(otherPath, JSON.stringify(other))).run();
+    expect(load).not.toHaveBeenCalled();
+    const [finalTags, finalTopics] = await metadataSnapshot();
+    assert.notInclude(
+      finalTags.map((tag) => tag.name),
+      'recovery-tag',
+    );
+    assert.notInclude(
+      finalTopics.map((topic) => topic.name),
+      pending.topic,
+    );
   });
 
   it('recalculates assessment points when a title fix also applies a pending grading method', async () => {
