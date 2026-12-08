@@ -44,18 +44,13 @@ interface QuestionCatalogSync {
   courseMetadata: Pick<CourseJson, 'tags' | 'topics'>;
 }
 
-interface NewQuestionScope {
-  kind: 'create';
-  qid: string;
-  uuid: string;
-  courseId: string;
-}
-
 export type QuestionSyncChange =
-  | (NewQuestionScope & {
+  | {
+      kind: 'create';
+      qid: string;
       question: QuestionJson;
       courseMetadata: Pick<CourseJson, 'tags' | 'topics'>;
-    })
+    }
   | { kind: 'rename'; oldQid: string; qid: string; title: string }
   | { kind: 'content'; qid: string }
   | { kind: 'title'; qid: string; title: string }
@@ -219,13 +214,11 @@ export async function getQuestionSyncPlan({
   oldHash,
   newHash,
   editedPaths = [],
-  newQuestion,
 }: {
   course: Course;
   oldHash: string | null;
   newHash: string;
   editedPaths?: string[];
-  newQuestion?: { qid: string; uuid: string };
 }): Promise<QuestionSyncChange[] | null> {
   if (!oldHash) return null;
   // A reverted edit can have an empty net diff but still need reconciliation.
@@ -267,14 +260,11 @@ export async function getQuestionSyncPlan({
   for (const file of addedInfoFiles) {
     if (!files.has(file)) continue;
     const qid = file.slice('questions/'.length, -'/info.json'.length);
-    const created = await verifyNewQuestion(
-      course,
-      qid,
-      changes,
-      newQuestion?.qid === qid ? newQuestion.uuid : undefined,
-    );
-    if (!created || createdUuids.has(created.uuid.toLowerCase())) return null;
-    createdUuids.add(created.uuid.toLowerCase());
+    const created = await verifyNewQuestion(course, qid, changes);
+    if (!created) return null;
+    const uuid = created.question.uuid.toLowerCase();
+    if (createdUuids.has(uuid)) return null;
+    createdUuids.add(uuid);
     createdQids.add(qid);
     plan.set(qid, created);
     for (const changedFile of files) {
@@ -427,7 +417,6 @@ async function verifyNewQuestion(
   course: Course,
   qid: string,
   changes: ReadonlyMap<string, 'A' | 'D' | 'M'>,
-  expectedUuid?: string,
 ): Promise<Extract<QuestionSyncChange, { kind: 'create' }> | null> {
   if (!isQuestionQidEligibleForSync(qid)) return null;
   const prefix = `questions/${qid}/`;
@@ -445,7 +434,6 @@ async function verifyNewQuestion(
     !question ||
     info.errors.length > 0 ||
     info.warnings.length > 0 ||
-    (expectedUuid != null && question.uuid.toLowerCase() !== expectedUuid.toLowerCase()) ||
     question.sharePublicly ||
     question.shareSourcePublicly ||
     question.sharingSets?.length
@@ -470,9 +458,7 @@ async function verifyNewQuestion(
   if (!courseMetadata.success) return null;
   return {
     kind: 'create',
-    courseId: course.id,
     qid,
-    uuid: question.uuid,
     question,
     courseMetadata: courseMetadata.data,
   };
@@ -487,7 +473,7 @@ export async function syncNewQuestions(
     const questionInfos = Object.fromEntries(
       changes.map((change) => [
         change.qid,
-        { uuid: change.uuid, data: change.question, errors: [], warnings: [] },
+        { uuid: change.question.uuid, data: change.question, errors: [], warnings: [] },
       ]),
     );
     // Insert all identities before resolving copiedFrom relationships between them.

@@ -81,7 +81,6 @@ export async function syncCourseFromDisk({
   job,
   preparedCourseData,
   editedPaths = [],
-  newQuestion,
   forceFull = false,
   fromWorkingTree = false,
 }: {
@@ -91,7 +90,6 @@ export async function syncCourseFromDisk({
   job: ServerJob;
   preparedCourseData?: PreparedCourseData;
   editedPaths?: string[];
-  newQuestion?: { qid: string; uuid: string };
   forceFull?: boolean;
   fromWorkingTree?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
@@ -133,7 +131,6 @@ export async function syncCourseFromDisk({
             oldHash: startGitHash,
             newHash: endGitHash,
             editedPaths,
-            newQuestion,
           }),
         )
       : null;
