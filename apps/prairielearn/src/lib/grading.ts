@@ -200,7 +200,6 @@ export async function saveSubmission(
   variant: Variant,
   question: Question,
   variant_course: Course,
-  options: { workspaceFileDeadline?: Date } = {},
 ): Promise<{ submission_id: string; variant: Variant }> {
   const submission: Partial<Submission> & SubmissionDataForSaving = {
     ...submissionData,
@@ -208,13 +207,7 @@ export async function saveSubmission(
     gradable: true,
   };
 
-  if (submissionData.grace_period && question.workspace_image != null) {
-    if (Array.isArray(submission.submitted_answer._files)) {
-      submission.submitted_answer._files = submission.submitted_answer._files.filter(
-        (file) => file.source !== 'workspace',
-      );
-    }
-  }
+  // if workspace, get workspace_id
   if (question.workspace_image != null) {
     const workspace_id = await sqldb.queryOptionalScalar(
       sql.select_workspace_id,
@@ -224,13 +217,12 @@ export async function saveSubmission(
     // if we have a workspace and any files to be graded, get the files
     if (workspace_id != null && question.workspace_graded_files?.length) {
       try {
-        if (submissionData.grace_period && !options.workspaceFileDeadline) {
-          throw new Error('Grace workspace saves require an exam deadline');
+        if (submission.grace_period && Array.isArray(submission.submitted_answer._files)) {
+          submission.submitted_answer._files = submission.submitted_answer._files.filter(
+            (file) => file.source !== 'workspace',
+          );
         }
-        const zipPath = await workspaceHelper.getGradedFiles(
-          workspace_id,
-          submissionData.grace_period ? { deadline: options.workspaceFileDeadline } : undefined,
-        );
+        const zipPath = await workspaceHelper.getGradedFiles(workspace_id);
 
         // if we have workspace files, encode them into _files
         if (zipPath != null) {
@@ -256,7 +248,7 @@ export async function saveSubmission(
           await fs.promises.unlink(zipPath);
         }
       } catch (err) {
-        if (err instanceof workspaceHelper.SubmissionFormatError && !submissionData.grace_period) {
+        if (err instanceof workspaceHelper.SubmissionFormatError && !submission.grace_period) {
           ((submission.format_errors ??= {})._files ??= []).push(err.message);
         } else {
           throw err;

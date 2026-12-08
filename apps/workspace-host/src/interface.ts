@@ -32,10 +32,6 @@ import * as workspaceUtils from '@prairielearn/workspace-utils';
 import { makeAwsClientConfig, makeS3ClientConfig } from './lib/aws.js';
 import { config, loadConfig } from './lib/config.js';
 import { parseDockerLogs } from './lib/docker.js';
-import {
-  resumeWorkspaceAfterHostRestart,
-  startExamGraceSnapshotScheduler,
-} from './lib/exam-grace-snapshots.js';
 import { APP_ROOT_PATH, REPOSITORY_ROOT_PATH } from './lib/paths.js';
 import * as socketServer from './lib/socket-server.js';
 
@@ -168,9 +164,6 @@ app.post(
       await initSequence(workspace_id, useInitialZip, res);
     } else if (action === 'getGradedFiles') {
       await sendGradedFilesArchive(workspace_id, res);
-    } else if (action === 'stop') {
-      await cleanupInactiveWorkspace(String(workspace_id));
-      res.sendStatus(200);
     } else if (action === 'getLogs') {
       await sendLogs(workspace_id, res);
     } else {
@@ -180,18 +173,6 @@ app.post(
 );
 
 app.use(Sentry.expressErrorHandler());
-
-function getPostgresConfig() {
-  return {
-    user: config.postgresqlUser,
-    database: config.postgresqlDatabase,
-    host: config.postgresqlHost,
-    password: config.postgresqlPassword ?? undefined,
-    max: config.postgresqlPoolSize,
-    idleTimeoutMillis: config.postgresqlIdleTimeoutMillis,
-    ssl: config.postgresqlSsl,
-  };
-}
 
 async
   .series([
@@ -244,7 +225,15 @@ async
       workspace_server_settings.port = config.workspaceHostPort;
     },
     async () => {
-      const pgConfig = getPostgresConfig();
+      const pgConfig = {
+        user: config.postgresqlUser,
+        database: config.postgresqlDatabase,
+        host: config.postgresqlHost,
+        password: config.postgresqlPassword ?? undefined,
+        max: config.postgresqlPoolSize,
+        idleTimeoutMillis: config.postgresqlIdleTimeoutMillis,
+        ssl: config.postgresqlSsl,
+      };
       logger.verbose(
         `Connecting to database ${pgConfig.user}@${pgConfig.host}:${pgConfig.database}`,
       );
@@ -312,7 +301,16 @@ async
           // We don't know what state the container is in, kill it and let the
           // user retry initializing it.
           await workspaceUtils.updateWorkspaceState(ws.id, 'stopped', 'Status unknown');
-          await cleanupInactiveWorkspace(ws.id);
+          await sqldb.execute(sql.clear_workspace_on_shutdown, {
+            workspace_id: ws.id,
+            instance_id: workspace_server_settings.instance_id,
+          });
+          try {
+            const container = await _getDockerContainerByLaunchUuid(ws.launch_uuid!);
+            await killAndRemoveWorkspace(ws.id, container);
+          } catch (err) {
+            debug(`Couldn't find container: ${err}`);
+          }
         }
       });
 
@@ -324,23 +322,7 @@ async
       });
       for (const container of allContainers) {
         const containerWorkspaceId = container.Labels['prairielearn.workspace-id'];
-        const workspace = workspaces.find((ws) => ws.id === containerWorkspaceId);
-        if (workspace) {
-          // A process crash during a snapshot can leave Docker paused. Recover
-          // before starting the scheduler so this cannot interrupt a new capture.
-          if (
-            workspace.state === 'running' &&
-            container.Names.includes(`/workspace-${workspace.launch_uuid}`) &&
-            container.State === 'paused'
-          ) {
-            await resumeWorkspaceAfterHostRestart(
-              docker.getContainer(container.Id),
-              workspace,
-              workspace_server_settings.instance_id!,
-            );
-          }
-          continue;
-        }
+        if (workspaces.some((ws) => ws.id === containerWorkspaceId)) continue;
 
         logger.info(
           `Killing dangling container ${container.Id} for workspace ${containerWorkspaceId}`,
@@ -353,13 +335,6 @@ async
         type: config.cacheType,
         keyPrefix: config.cacheKeyPrefix,
         redisUrl: config.redisUrl,
-      });
-    },
-    async () => {
-      await startExamGraceSnapshotScheduler({
-        postgresConfig: getPostgresConfig(),
-        instanceId: workspace_server_settings.instance_id!,
-        docker,
       });
     },
   ])
@@ -384,31 +359,24 @@ async function pruneStoppedContainers() {
     { instance_id },
     WorkspaceRowSchema,
   );
-  await async.each(recently_stopped, async (ws) => cleanupInactiveWorkspace(ws.id));
-}
-
-async function cleanupInactiveWorkspace(workspaceId: string) {
-  await sqldb.runInTransactionAsync(async () => {
-    const workspace = await sqldb.queryOptionalRow(
-      sql.select_and_lock_inactive_workspace,
-      { workspace_id: workspaceId, instance_id: workspace_server_settings.instance_id },
-      WorkspaceRowSchema,
-    );
-    if (!workspace) return;
-
-    // Unassigned workspace snapshots rely on the absence of container writers.
-    // Keep the assignment until every local container has actually stopped.
-    const containers = await docker.listContainers({
-      all: true,
-      filters: JSON.stringify({ label: [`prairielearn.workspace-id=${workspace.id}`] }),
-    });
-    for (const info of containers) {
-      if (!(await killAndRemoveWorkspace(workspace.id, docker.getContainer(info.Id)))) return;
+  await async.each(recently_stopped, async (ws) => {
+    let container;
+    try {
+      // Try to grab the container, but don't care if it doesn't exist
+      container = await _getDockerContainerByLaunchUuid(ws.launch_uuid!);
+    } catch {
+      // No container
+      await sqldb.execute(sql.clear_workspace_on_shutdown, {
+        workspace_id: ws.id,
+        instance_id: workspace_server_settings.instance_id,
+      });
+      return;
     }
     await sqldb.execute(sql.clear_workspace_on_shutdown, {
-      workspace_id: workspace.id,
+      workspace_id: ws.id,
       instance_id: workspace_server_settings.instance_id,
     });
+    await killAndRemoveWorkspace(ws.id, container);
   });
 }
 
@@ -467,7 +435,6 @@ async function _getDockerContainerByLaunchUuid(launch_uuid: string): Promise<Doc
  * is already stopped or does not exist.
  *
  * After the container is removed, the workspace's disk usage will be updated.
- * Returns whether Docker confirms that the container is no longer running.
  */
 async function killAndRemoveWorkspace(workspace_id: string | number, container: Docker.Container) {
   try {
@@ -509,14 +476,6 @@ async function killAndRemoveWorkspace(workspace_id: string | number, container: 
     logger.error('Error updating workspace disk usage', err);
     Sentry.captureException(err);
   }
-
-  return await container.inspect().then(
-    (info) => !info.State.Running,
-    (error) => {
-      if (error.statusCode === 404) return true;
-      throw error;
-    },
-  );
 }
 
 /**
@@ -1041,24 +1000,9 @@ async function _createContainer(workspace: Workspace): Promise<Docker.Container>
   return container;
 }
 
-async function _startContainer(workspace: Workspace, container: Docker.Container) {
-  return await sqldb.runInTransactionAsync(async () => {
-    const current = await sqldb.queryRow(
-      sql.select_and_lock_workspace,
-      { workspace_id: workspace.id },
-      WorkspaceRowSchema,
-    );
-    if (
-      current.state !== 'launching' ||
-      current.launch_uuid !== workspace.launch_uuid ||
-      current.version !== workspace.version
-    ) {
-      return false;
-    }
-    await workspaceUtils.updateWorkspaceMessage(workspace.id, 'Starting container');
-    await container.start();
-    return true;
-  });
+async function _startContainer(workspace_id: string | number, container: Docker.Container) {
+  await workspaceUtils.updateWorkspaceMessage(workspace_id, 'Starting container');
+  await container.start();
 }
 
 /**
@@ -1157,10 +1101,7 @@ async function initSequence(workspace_id: string | number, useInitialZip: boolea
     }
 
     try {
-      if (!(await _startContainer(workspace, container))) {
-        await killAndRemoveWorkspace(workspace.id, container);
-        return;
-      }
+      await _startContainer(workspace.id, container);
       await _checkServer(workspace);
       debug(`init: container initialized for workspace_id=${workspace.id}`);
 

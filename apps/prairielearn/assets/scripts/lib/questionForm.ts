@@ -32,11 +32,8 @@ export function isQuestionFormDirty(
   return form.dataset.originalFormData !== serializeQuestionFormData(form, captured);
 }
 
-export function resetQuestionFormState(
-  form: HTMLFormElement,
-  captured = getQuestionFormData(form),
-) {
-  form.dataset.originalFormData = serializeQuestionFormData(form, captured);
+function saveQuestionFormData(form: HTMLFormElement) {
+  form.dataset.originalFormData = serializeQuestionFormData(form);
 }
 
 function updateQuestionFormData(form: HTMLFormElement, input: HTMLInputElement) {
@@ -72,9 +69,9 @@ function updateQuestionFormData(form: HTMLFormElement, input: HTMLInputElement) 
 
 export function initializeQuestionFormState(form: HTMLFormElement): () => void {
   // Capture after elements have run their synchronous initialization code.
-  const initialTimeoutId = setTimeout(() => resetQuestionFormState(form), 0);
+  const initialTimeoutId = setTimeout(() => saveQuestionFormData(form), 0);
 
-  const handleSubmit = () => resetQuestionFormState(form);
+  const handleSubmit = () => saveQuestionFormData(form);
   form.addEventListener('submit', handleSubmit);
 
   // Deferred elements signal initialization by setting the value attribute.

@@ -2,28 +2,21 @@ import { TRPCClientError } from '@trpc/client';
 
 import { parseHTMLElement } from '@prairielearn/browser-utils';
 import { html } from '@prairielearn/html';
-import { getAppError } from '@prairielearn/trpc/client';
 
-import { ExamGracePendingTabs, ExamGraceStatus } from '../../../src/components/ExamGraceStatus.js';
 import { Modal } from '../../../src/components/Modal.js';
+import { skipNextFormConfirmation } from '../../../src/lib/client/confirm-on-unload.js';
 import {
   EXAM_GRACE_CLIENT_DURATION_MS,
   type ExamGraceClientConfig,
   type ExamGraceClientContext,
+  getExamGraceOverviewUrl,
   rememberExamGraceToken,
 } from '../../../src/lib/client/exam-grace.js';
 import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessmentInstance/client.js';
-import type { ExamGraceError } from '../../../src/trpc/assessmentInstance/exam-grace.js';
 
 import { ExamGraceSaveAttempt } from './examGraceSaveAttempt.js';
-import { initializeExamGraceStatus, renderExamGracePendingTabs } from './examGraceStatus.js';
-import { examGraceRequestOptions, isExamGraceForbidden } from './examGraceStatusRequests.js';
-import { initializeExamGraceTabs } from './examGraceTabs.js';
-import {
-  getQuestionFormData,
-  isQuestionFormDirty,
-  resetQuestionFormState,
-} from './questionForm.js';
+import { examGraceRequestOptions } from './examGraceStatusRequests.js';
+import { getQuestionFormData, isQuestionFormDirty } from './questionForm.js';
 import { createServerClock } from './serverClock.js';
 
 export function initializeExamGrace(
@@ -34,15 +27,14 @@ export function initializeExamGrace(
     ...config.context,
     csrfToken: config.csrfToken,
   });
-  let expired = false;
-  let updateOtherTabs = () => {};
-  const tabs = initializeExamGraceTabs(config.context.assessmentInstanceId, () =>
-    updateOtherTabs(),
-  );
-  const questionLabel = config.questionLabel ?? 'This question';
   const serverClock = createServerClock(config.serverNow);
 
   rememberExamGraceToken(config.context);
+
+  const redirect = () => {
+    skipNextFormConfirmation();
+    window.location.assign(getExamGraceOverviewUrl(config.context));
+  };
 
   const rememberContext = (context: ExamGraceClientContext) => {
     if (context.canSave) {
@@ -88,15 +80,15 @@ export function initializeExamGrace(
     return pendingRefresh;
   };
 
-  const expire = async (options: { variantId?: string; hasWorkspaceFiles?: boolean } = {}) => {
-    if (expired) return;
-    expired = true;
+  const expire = async ({
+    workspaceVariantId,
+    hasWorkspaceFiles,
+  }: { workspaceVariantId?: string; hasWorkspaceFiles?: boolean } = {}) => {
     const form = document.querySelector<HTMLFormElement>('form.question-form');
     // Capture before making the question inert; element handlers contribute to this snapshot.
     form?.dispatchEvent(new Event('pl-question-prepare-submission'));
     const snapshot = form ? getQuestionFormData(form) : undefined;
     const dirty = !!form && !!snapshot && isQuestionFormDirty(form, snapshot);
-    const workspaceOnly = !!options.hasWorkspaceFiles && !dirty;
     const question = form?.closest<HTMLElement>('.question-container');
     if (question) question.inert = true;
     // A refresh started before expiry may still deliver a save grant for an extended deadline.
@@ -106,13 +98,18 @@ export function initializeExamGrace(
     );
     if (context?.canSave && remainingMS > 0) {
       if (question) question.inert = false;
-      expired = false;
       onResume(remainingMS);
       return;
     }
     // A read-only response may identify a different deadline from the grant held by this tab.
     let saveDeadline = context?.deadline ?? config.context.deadline;
     const hasSaveGrant = () => config.context.canSave && config.context.deadline === saveDeadline;
+    let clientEnd = serverClock.toClientTime(saveDeadline) + EXAM_GRACE_CLIENT_DURATION_MS;
+    const workspaceOnly = !!hasWorkspaceFiles && !dirty;
+    if (!dirty && !workspaceOnly) {
+      redirect();
+      return;
+    }
     const formData: Record<string, string | string[]> = {};
     if (snapshot) {
       for (const key of new Set(snapshot.keys())) {
@@ -121,10 +118,9 @@ export function initializeExamGrace(
       }
     }
     const variantId =
-      options.variantId ??
+      workspaceVariantId ??
       question?.dataset.variantId ??
       (typeof formData.__variant_id === 'string' ? formData.__variant_id : undefined);
-    let clientEnd = serverClock.toClientTime(saveDeadline) + EXAM_GRACE_CLIENT_DURATION_MS;
     const modalElement = parseHTMLElement<HTMLDivElement>(
       document,
       Modal({
@@ -133,23 +129,20 @@ export function initializeExamGrace(
         size: 'default',
         form: false,
         body: html`
-          <p class="fw-semibold">${questionLabel}</p>
           <p>
             ${
               workspaceOnly
-                ? 'Do you want to submit the captured workspace files?'
-                : 'You have unsaved answers on this tab. Save your work as it was when your time expired, or discard it.'
+                ? 'Do you want to submit the latest files saved in your workspace for grading?'
+                : hasWorkspaceFiles
+                  ? 'Save the answers you had on this tab when time ran out and the latest files saved in your workspace, or discard your changes.'
+                  : 'You have unsaved answers. Save your work as it was when your time expired, or discard it.'
             }
           </p>
           ${
-            options.hasWorkspaceFiles
-              ? html`<p>
-                  PrairieLearn captures files saved in the workspace shortly before time runs out.
-                  Unsaved changes in the editor are not included.
-                </p>`
+            hasWorkspaceFiles
+              ? html`<p>Unsaved changes in the workspace editor are not included.</p>`
               : ''
           }
-          ${ExamGracePendingTabs()}
           <div class="alert alert-danger" role="alert" data-grace-error hidden></div>
           <p class="mb-0">
             Time to choose:
@@ -179,12 +172,12 @@ export function initializeExamGrace(
       backdrop: 'static',
       keyboard: false,
     });
+    modal.show();
     let saving = false;
-    let recovery: Promise<'active' | 'grace' | 'ended' | 'unknown'> | undefined;
-    let settled = false;
-    let captureError: string | undefined;
     let failed = false;
     let attempt = new ExamGraceSaveAttempt(saveDeadline);
+    let checkingExpiry = false;
+    let dismissed = false;
     const initialStatus = new AbortController();
     let timer: number;
     const updateSavingTime = (
@@ -199,205 +192,106 @@ export function initializeExamGrace(
       if (attempt.deadline !== saveDeadline) {
         attempt = new ExamGraceSaveAttempt(saveDeadline, attempt);
         saving = false;
-        if (captureError && hasSaveGrant()) {
-          captureError = undefined;
-          tabs.setPendingQuestion(questionLabel);
-        }
         discardButton.disabled = false;
-        discardButton.textContent = attempt.hasUnconfirmedPreviousSave
-          ? 'Continue'
-          : 'Discard answers';
-        saveButton.textContent = 'Try again';
       }
       const confirmedEnd = serverClock.toClientTime(status.clientEnd);
       clientEnd = status.phase === 'grace' ? confirmedEnd : Math.min(clientEnd, confirmedEnd);
       const canSave =
         (attempt.admissionEnd ?? clientEnd) > performance.now() &&
         (attempt.admissionEnd !== undefined || (status.phase === 'grace' && hasSaveGrant()));
-      saveButton.disabled = saving || !!captureError || !variantId || !canSave;
+      saveButton.disabled = saving || !variantId || !canSave;
       return canSave;
     };
-    let savedMessage = workspaceOnly
-      ? `Workspace files for ${questionLabel} were saved.`
-      : `Your answers for ${questionLabel} were saved.`;
-    let unconfirmedNotice: HTMLElement | undefined;
-    const resume = (remainingMS: number) => {
-      unconfirmedNotice = undefined;
-      settled = true;
-      expired = false;
-      window.clearTimeout(timer);
-      tabs.setPendingQuestion(null);
-      updateOtherTabs = () => {};
-      if (question) question.inert = false;
-      modalElement.addEventListener(
-        'hidden.bs.modal',
-        () => {
-          modal.dispose();
-          modalElement.remove();
-        },
-        { once: true },
-      );
-      // Recovery can finish while the modal's opening transition is still running.
-      modalElement.addEventListener('shown.bs.modal', () => modal.hide(), { once: true });
-      modal.hide();
-      onResume(remainingMS);
-    };
-    const showStatus = (
-      outcome: 'saved' | 'unconfirmed' | 'captureFailed' | 'discarded' | 'clean' | 'expired',
-    ) => {
-      const workspaceTab = options.variantId !== undefined;
-      const resumeWorkspace =
-        workspaceTab && (outcome === 'clean' || outcome === 'saved' || outcome === 'captureFailed');
-      settled = true;
-      window.clearTimeout(timer);
-      tabs.setPendingQuestion(null);
-      if (form && outcome !== 'unconfirmed') {
-        resetQuestionFormState(form, outcome === 'saved' ? snapshot : undefined);
-      }
-      const content = parseHTMLElement<HTMLDivElement>(document, ExamGraceStatus());
-      const outcomeMessage =
-        outcome === 'saved'
-          ? savedMessage
-          : outcome === 'captureFailed'
-            ? captureError
-            : outcome === 'unconfirmed'
-              ? `We couldn't confirm the save for ${questionLabel}. Contact your instructor or proctor if you need to verify it.`
-              : undefined;
-      if (outcomeMessage) {
-        const notice = parseHTMLElement<HTMLParagraphElement>(
-          document,
-          html`<p aria-live="polite">${outcomeMessage}</p>`,
-        );
-        content.prepend(notice);
-        // A response can still arrive after Continue, even during finalization.
-        if (outcome === 'unconfirmed') unconfirmedNotice = notice;
-      }
-      modalElement.querySelector('.modal-body')!.replaceChildren(content);
-      modalElement.querySelector('.modal-footer')!.remove();
-      const status = initializeExamGraceStatus(
-        { ...config.context, csrfToken: config.csrfToken },
-        {
-          container: content,
-          heading: modalElement.querySelector<HTMLElement>('.modal-title')!,
-          tabs,
-          onActive:
-            resumeWorkspace || outcome === 'unconfirmed'
-              ? (context, remainingMS) => {
-                  Object.assign(config.context, context);
-                  resume(remainingMS);
-                }
-              : undefined,
-          graceHeading:
-            outcome === 'saved'
-              ? 'Answers saved'
-              : outcome === 'captureFailed'
-                ? 'Workspace files not submitted'
-                : outcome === 'discarded'
-                  ? 'Answers discarded'
-                  : 'Time limit expired',
-          graceMessage:
-            outcome === 'discarded'
-              ? `Unsaved work for ${questionLabel} was discarded.`
-              : outcomeMessage
-                ? 'Your exam time has ended.'
-                : outcome === 'clean' && workspaceTab
-                  ? 'This workspace has no files configured for grading.'
-                  : outcome === 'clean'
-                    ? 'There are no unsaved answers on this tab.'
-                    : 'The saving period has ended. Unsaved work on this tab was not submitted.',
-        },
-      );
-      updateOtherTabs = status.updatePendingQuestions;
-    };
-    const checkAccess = () => {
-      initialStatus.abort();
-      recovery ??= (async () => {
-        try {
-          // A deadline extension invalidates the old token and restores ordinary access.
-          const current = await fetchContext();
-          const requestedAt = performance.now();
-          const status = await client.examGrace.status.query(
-            { token: current?.token ?? config.context.token },
-            examGraceRequestOptions(),
-          );
-          if (!settled && status.phase === 'grace') {
-            return updateSavingTime(status, requestedAt)
-              ? ('grace' as const)
-              : ('unknown' as const);
-          }
-          if (status.phase !== 'active') return 'ended' as const;
-          serverClock.observeSample(status.serverNow, requestedAt);
-          const remainingMS = serverClock.remainingEditingMS(status.deadline);
-          if (!current?.canSave || remainingMS <= 0) return 'unknown' as const;
-          if (!settled) resume(remainingMS);
-          return 'active' as const;
-        } catch {
-          return 'unknown' as const;
-        }
-      })().finally(() => {
-        recovery = undefined;
-      });
-      return recovery;
-    };
-    const resumeIfForbidden = async (error: unknown) =>
-      !settled && isExamGraceForbidden(error) && (await checkAccess()) === 'active';
     const finishSavingPeriod = async () => {
+      initialStatus.abort();
+      checkingExpiry = true;
       checkButton.disabled = true;
       saveButton.disabled = true;
-      // Keep the draft until the server confirms the exam is still over.
-      const access = await checkAccess();
-      if (settled || captureError) return;
-      checkButton.hidden = access !== 'unknown';
-      saveButton.hidden = access === 'unknown';
-      if (access === 'grace') {
-        errorMessage.hidden = true;
-        tick();
-        return;
+      try {
+        // The proctor may have extended the exam while the student was reading the prompt.
+        const current = await refreshContext();
+        const requestedAt = performance.now();
+        const status = await client.examGrace.status.query(
+          { token: current?.token ?? config.context.token },
+          examGraceRequestOptions(),
+        );
+        if (dismissed) return;
+        if (status.phase === 'grace' && updateSavingTime(status, requestedAt)) {
+          checkingExpiry = false;
+          checkButton.hidden = true;
+          saveButton.hidden = false;
+          errorMessage.hidden = true;
+          tick();
+          return;
+        }
+        if (status.phase === 'active') {
+          serverClock.observeSample(status.serverNow, requestedAt);
+          const remainingMS = serverClock.remainingEditingMS(status.deadline);
+          if (current?.canSave && remainingMS > 0) {
+            dismissed = true;
+            if (question) question.inert = false;
+            modalElement.addEventListener(
+              'hidden.bs.modal',
+              () => {
+                modal.dispose();
+                modalElement.remove();
+              },
+              { once: true },
+            );
+            modalElement.addEventListener('shown.bs.modal', () => modal.hide(), { once: true });
+            modal.hide();
+            onResume(remainingMS);
+            return;
+          }
+        } else if (status.phase !== 'grace') {
+          if (!failed) {
+            redirect();
+          } else {
+            checkButton.hidden = true;
+            saveButton.hidden = false;
+            errorMessage.hidden = false;
+            errorMessage.textContent = workspaceOnly
+              ? "The saving period has ended. We couldn't confirm that your workspace files were submitted. Please contact your instructor or proctor."
+              : "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor.";
+          }
+          return;
+        }
+      } catch {
+        // Keep the frozen answer when current access could not be confirmed.
       }
-      if (access === 'ended') tabs.setPendingQuestion(null);
+      if (dismissed) return;
+      saveButton.hidden = true;
+      checkButton.hidden = false;
       checkButton.disabled = false;
-      if (access === 'ended' && !failed) {
-        showStatus('expired');
-        return;
-      }
       errorMessage.hidden = false;
-      errorMessage.textContent =
-        access === 'unknown'
-          ? "We couldn't confirm the saving period. Your answers are still on this tab. Check again or contact your instructor or proctor."
-          : workspaceOnly
-            ? "The saving period has ended. We couldn't confirm that your workspace files were submitted. Please contact your instructor or proctor."
-            : "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor.";
+      errorMessage.textContent = workspaceOnly
+        ? "We couldn't confirm the saving period. Check again or contact your instructor or proctor."
+        : "We couldn't confirm the saving period. Your answers are still on this tab. Check again or contact your instructor or proctor.";
     };
     checkButton.addEventListener('click', () => void finishSavingPeriod());
     saveButton.disabled = !variantId || !hasSaveGrant();
     const tick = () => {
       window.clearTimeout(timer);
-      if (settled) return;
+      if (checkingExpiry || dismissed) return;
       const remaining = Math.max(0, (attempt.admissionEnd ?? clientEnd) - performance.now());
       countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
-      if ((remaining === 0 || !hasSaveGrant()) && !saving && !recovery) {
+      if ((remaining === 0 || !hasSaveGrant()) && !saving) {
         void finishSavingPeriod();
       } else {
         timer = window.setTimeout(tick, 250);
       }
     };
     discardButton.addEventListener('click', () => {
-      showStatus(
-        captureError
-          ? 'captureFailed'
-          : attempt.admitted || attempt.hasUnconfirmedPreviousSave
-            ? 'unconfirmed'
-            : 'discarded',
-      );
+      dismissed = true;
+      window.clearTimeout(timer);
+      redirect();
     });
     saveButton.addEventListener('click', async () => {
-      const requestedAt = performance.now();
       if (
+        checkingExpiry ||
+        dismissed ||
         saving ||
-        recovery ||
-        settled ||
-        captureError ||
-        requestedAt >= (attempt.admissionEnd ?? clientEnd) ||
+        performance.now() >= (attempt.admissionEnd ?? clientEnd) ||
         !variantId ||
         !hasSaveGrant()
       ) {
@@ -409,7 +303,7 @@ export function initializeExamGrace(
       saveButton.textContent = 'Saving answers…';
       errorMessage.hidden = true;
       const current = attempt;
-      const isCurrent = () => attempt === current && (!settled || !!unconfirmedNotice);
+      const isCurrent = () => !dismissed && attempt === current;
       try {
         await current.save({
           client,
@@ -418,75 +312,43 @@ export function initializeExamGrace(
           variantId,
           isCurrent,
           submit: (input) =>
-            workspaceOnly
-              ? client.examGrace.saveWorkspace.mutate(input)
-              : client.examGrace.save.mutate({ ...input, formData }),
-          onSaved: (which) => {
-            if (which === 'previous' && options.hasWorkspaceFiles) {
-              savedMessage = `Your earlier submission for ${questionLabel} was confirmed. It uses the workspace files from the earlier time limit.`;
-            }
-            if (unconfirmedNotice) {
-              unconfirmedNotice.textContent = savedMessage;
-              unconfirmedNotice = undefined;
-              if (form) resetQuestionFormState(form, snapshot);
-            } else if (!settled) {
-              showStatus('saved');
-            }
+            client.examGrace.save.mutate({ ...input, formData: workspaceOnly ? null : formData }),
+          onSaved: () => {
+            dismissed = true;
+            window.clearTimeout(timer);
+            redirect();
           },
         });
-      } catch (err) {
-        if (current !== attempt) return;
-        await resumeIfForbidden(err);
-        // Recovery may have resumed editing or opened a saving period for a new deadline.
-        // oxlint-disable-next-line typescript/no-unnecessary-condition -- Recovery can settle the prompt.
-        if (settled || current !== attempt) return;
+      } catch {
+        if (!isCurrent()) return;
         saving = false;
         failed = true;
-        const appError = getAppError<ExamGraceError['Save' | 'SaveWorkspace']>(err);
-        if (appError?.code === 'WORKSPACE_CAPTURE_FAILED') {
-          captureError = appError.message;
-          tabs.setPendingQuestion(null);
-          saveButton.textContent = 'Saving unavailable';
-          errorMessage.textContent = appError.message;
-        } else {
-          saveButton.textContent = 'Try again';
-          errorMessage.textContent = attempt.hasUnconfirmedPreviousSave
-            ? "We couldn't verify your earlier save after the deadline changed. Please try again or contact your instructor or proctor."
-            : workspaceOnly
-              ? "We couldn't confirm that your workspace files were submitted. Please try again."
-              : "We couldn't confirm that your answers were saved. Your answers are still on this tab. Please try again.";
-        }
-        // A failed admission never sent the answer. An unconfirmed completion may have saved it.
-        if (attempt.admitted || attempt.hasUnconfirmedPreviousSave) {
+        saveButton.disabled = false;
+        discardButton.disabled = false;
+        if (current.admitted || current.hasUnconfirmedPreviousSave) {
           discardButton.textContent = 'Continue';
         }
-        saveButton.disabled = !!captureError;
-        discardButton.disabled = false;
+        saveButton.textContent = 'Try again';
+        errorMessage.textContent = current.hasUnconfirmedPreviousSave
+          ? "We couldn't verify your earlier save after the deadline changed. Please try again or contact your instructor or proctor."
+          : workspaceOnly
+            ? "We couldn't confirm that your workspace files were submitted. Please try again."
+            : "We couldn't confirm that your answers were saved. Your answers are still on this tab. Please try again.";
         errorMessage.hidden = false;
         tick();
       }
     });
-    updateOtherTabs = () => renderExamGracePendingTabs(modalElement, tabs.getPendingQuestions());
-    updateOtherTabs();
-    if (!dirty && !workspaceOnly) {
-      showStatus('clean');
-      modal.show();
-      return;
-    }
-    tabs.setPendingQuestion(questionLabel);
-    modal.show();
     tick();
     if (initialStatus.signal.aborted) return;
     const requestedAt = performance.now();
     void client.examGrace.status
       .query({ token: config.context.token }, examGraceRequestOptions(initialStatus.signal))
       .then((status) => {
-        if (initialStatus.signal.aborted || settled || status.phase === 'untimed') return;
+        if (initialStatus.signal.aborted || dismissed || status.phase === 'untimed') return;
         updateSavingTime(status, requestedAt);
         tick();
       })
-      .catch(async (error) => {
-        await resumeIfForbidden(error);
+      .catch(() => {
         // The local countdown and Save remain available when status cannot be refreshed.
       });
   };

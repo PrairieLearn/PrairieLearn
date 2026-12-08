@@ -16,10 +16,6 @@ export {
   workspaceFastGlobDefaultOptions,
   writeWorkspaceGradedFilesArchive,
 } from './graded-files.js';
-export {
-  getWorkspaceExamGraceSnapshotPath,
-  writeWorkspaceGradedFilesSnapshot,
-} from './snapshots.js';
 
 const WorkspaceVersionSchema = z.object({
   id: IdSchema,

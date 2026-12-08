@@ -1,7 +1,5 @@
 export const EXAM_GRACE_CLIENT_DURATION_MS = 30_000;
-export const EXAM_GRACE_SERVER_DURATION_MS = EXAM_GRACE_CLIENT_DURATION_MS + 5_000;
-// Allow a timely admission request to finish parsing before the exam closes automatically.
-export const EXAM_GRACE_FINALIZATION_DELAY_MS = EXAM_GRACE_SERVER_DURATION_MS + 5_000;
+export const EXAM_GRACE_SERVER_DURATION_MS = 60_000;
 export const EXAM_GRACE_ADMISSION_DURATION_MS = 60_000;
 
 /** Allow time to retry a lost response without interrupting an upload that is still making progress. */
@@ -36,7 +34,6 @@ export interface ExamGraceClientConfig {
   context: ExamGraceClientContext;
   csrfToken: string;
   serverNow: string;
-  questionLabel?: string;
 }
 
 function getExamGraceStorageKey(assessmentInstanceId: string): string {

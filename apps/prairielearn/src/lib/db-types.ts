@@ -1854,25 +1854,6 @@ export const WorkspaceSchema = z.object({
 });
 export type Workspace = z.infer<typeof WorkspaceSchema>;
 
-export const WorkspaceExamGraceSnapshotSchema = z.object({
-  capture_error: z.string().nullable(),
-  captured_at: DateFromISOString.nullable(),
-  deadline: DateFromISOString,
-  id: IdSchema,
-  workspace_id: IdSchema,
-  workspace_version: z.coerce.number(),
-});
-export type WorkspaceExamGraceSnapshot = z.infer<typeof WorkspaceExamGraceSnapshotSchema>;
-
-export const WorkspaceExamGraceSourceSchema = z.object({
-  assessment_instance_id: IdSchema,
-  reservation_id: IdSchema.nullable(),
-  user_id: IdSchema,
-  workspace_id: IdSchema,
-  workspace_version: z.coerce.number(),
-});
-export type WorkspaceExamGraceSource = z.infer<typeof WorkspaceExamGraceSourceSchema>;
-
 export const WorkspaceHostSchema = z.object({
   hostname: z.string().nullable(),
   id: IdSchema,
@@ -2041,8 +2022,6 @@ export const TableNames = [
   'user_settings',
   'users',
   'variants',
-  'workspace_exam_grace_snapshots',
-  'workspace_exam_grace_sources',
   'workspace_host_logs',
   'workspace_hosts',
   'workspace_logs',

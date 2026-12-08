@@ -23,7 +23,7 @@ export function Workspace({
   pageNote?: string;
   navTitle: string;
   navTitleHref: string;
-  examGrace: (ExamGraceClientConfig & { variantId: string }) | null;
+  examGrace: ExamGraceClientConfig | null;
   showLogs: boolean;
   heartbeatIntervalSec: number;
   visibilityTimeoutSec: number;
@@ -31,11 +31,8 @@ export function Workspace({
   resLocals: UntypedResLocals;
 }) {
   const { workspace_id, urlPrefix, __csrf_token } = resLocals;
-
   const hasWorkspaceFiles =
-    !!examGrace &&
-    resLocals.question.workspace_image !== null &&
-    (resLocals.question.workspace_graded_files?.length ?? 0) > 0;
+    !!examGrace && (resLocals.question.workspace_graded_files?.length ?? 0) > 0;
 
   return PageLayout({
     resLocals,
@@ -62,9 +59,7 @@ export function Workspace({
       ${compiledScriptTag('workspaceClient.ts')}
       ${
         resLocals.assessment?.type === 'Exam' && resLocals.assessment_instance_remaining_ms
-          ? html`${compiledScriptTag(
-              examGrace ? 'workspaceExamGraceClient.ts' : 'examTimeLimitCountdown.ts',
-            )}
+          ? html`${compiledScriptTag(examGrace ? 'examGraceClient.ts' : 'examTimeLimitCountdown.ts')}
             ${EncodedData(
               {
                 serverRemainingMS: resLocals.assessment_instance_remaining_ms,
@@ -76,10 +71,8 @@ export function Workspace({
                 csrfToken: resLocals.__csrf_token,
                 ...(examGrace
                   ? {
-                      examGrace: {
-                        ...examGrace,
-                        questionLabel: `Question ${resLocals.instance_question_info.question_number}`,
-                      },
+                      examGrace,
+                      workspaceVariantId: resLocals.variant_id,
                       hasWorkspaceFiles,
                     }
                   : {}),
@@ -192,8 +185,7 @@ export function Workspace({
       ${
         hasWorkspaceFiles
           ? html`<p class="small px-3 py-1 mb-0 bg-body-tertiary">
-              Save your changes as you work. PrairieLearn captures saved files shortly before time
-              runs out.
+              Save your changes in the workspace as you work. The editor closes when time runs out.
             </p>`
           : ''
       }

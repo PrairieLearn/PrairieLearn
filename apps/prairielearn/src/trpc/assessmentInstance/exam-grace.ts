@@ -4,7 +4,6 @@ import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
 import { callRow } from '@prairielearn/postgres';
-import { throwAppError } from '@prairielearn/trpc/server';
 import { IdSchema } from '@prairielearn/zod';
 
 import { checkPlanGrantsForQuestion } from '../../ee/lib/billing/plan-grants.js';
@@ -26,11 +25,10 @@ import {
   finishExamGracePeriod,
   getExamGraceStatus,
   saveExamGraceSubmission,
-  saveExamGraceWorkspace,
 } from '../../lib/exam-grace.js';
 import { features } from '../../lib/features/index.js';
 import { isEnterprise } from '../../lib/license.js';
-import { SubmissionFormatError, WorkspaceSnapshotCaptureError } from '../../lib/workspace.js';
+import { SubmissionFormatError } from '../../lib/workspace.js';
 import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import { getCurrentRequestDate, getRequestReceivedDate } from '../../middlewares/date.js';
 import { hasCorrectAssessmentPassword } from '../../middlewares/studentAssessmentAccess.js';
@@ -43,25 +41,10 @@ import {
   t,
 } from './init.js';
 
-export interface ExamGraceError {
-  Context: never;
-  Status: never;
-  BeginSave: never;
-  Save: { code: 'WORKSPACE_CAPTURE_FAILED' };
-  SaveWorkspace: { code: 'WORKSPACE_CAPTURE_FAILED' };
-  Finish: never;
-}
-
 async function action<T>(callback: () => Promise<T>): Promise<T> {
   try {
     return await callback();
   } catch (err) {
-    if (err instanceof WorkspaceSnapshotCaptureError) {
-      throwAppError<ExamGraceError['Save' | 'SaveWorkspace']>({
-        code: 'WORKSPACE_CAPTURE_FAILED',
-        message: err.message,
-      });
-    }
     if (err instanceof SubmissionFormatError) {
       throw new TRPCError({ code: 'BAD_REQUEST', message: err.message, cause: err });
     }
@@ -257,7 +240,8 @@ const save = graceSaveProcedure
   .input(
     z.object({
       saveId: z.uuid(),
-      formData: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
+      // A workspace tab has no question form. Preserve the latest submitted form answer.
+      formData: z.record(z.string(), z.union([z.string(), z.array(z.string())])).nullable(),
     }),
   )
   .mutation(async ({ input, ctx }) =>
@@ -267,21 +251,6 @@ const save = graceSaveProcedure
         context: ctx.grace,
         saveId: input.saveId,
         formData: input.formData,
-        now: () => getCurrentRequestDate(ctx.locals),
-        clientFingerprintId,
-        course: ctx.course,
-      });
-    }),
-  );
-
-const saveWorkspace = graceSaveProcedure
-  .input(z.object({ saveId: z.uuid() }))
-  .mutation(async ({ input, ctx }) =>
-    action(async () => {
-      const clientFingerprintId = await getClientFingerprintId(ctx.req, ctx.res);
-      return await saveExamGraceWorkspace({
-        context: ctx.grace,
-        saveId: input.saveId,
         now: () => getCurrentRequestDate(ctx.locals),
         clientFingerprintId,
         course: ctx.course,
@@ -300,11 +269,4 @@ const finish = graceProcedure.mutation(async ({ ctx }) =>
   }),
 );
 
-export const examGraceRouter = t.router({
-  context,
-  status,
-  beginSave,
-  save,
-  saveWorkspace,
-  finish,
-});
+export const examGraceRouter = t.router({ context, status, beginSave, save, finish });

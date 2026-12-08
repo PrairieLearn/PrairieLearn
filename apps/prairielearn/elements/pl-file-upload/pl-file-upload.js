@@ -308,7 +308,6 @@
       const idx = this.files.findIndex((file) => file.name === name);
       if (idx !== -1) {
         this.files.splice(idx, 1);
-        this.element.find('input[type="hidden"]').removeAttr('data-skip-unload-check');
       }
 
       this.refreshRequiredRegex();

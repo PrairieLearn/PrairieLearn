@@ -37,33 +37,26 @@ function setDifference<T>(a: Set<T>, b: Set<T>): Set<T> {
 async function checkDBConsistency() {
   const ec2 = new EC2(makeAwsClientConfig());
   const runningHosts = new Set<string>();
-  const activeHosts = new Set<string>();
-  let nextToken: string | undefined;
-  do {
-    const instances = await ec2.describeInstances({
-      Filters: [
-        {
-          Name: 'tag-key',
-          Values: [config.workspaceLoadLaunchTag],
-        },
-      ],
-      MaxResults: 500,
-      NextToken: nextToken,
-    });
-    for (const reservation of instances.Reservations ?? []) {
-      for (const instance of Object.values(reservation.Instances ?? [])) {
-        if (!instance.InstanceId) continue;
-        if (instance.State?.Name === 'pending' || instance.State?.Name === 'running') {
-          runningHosts.add(instance.InstanceId);
-        }
-        // Stopping instances can still write workspace files until shutdown completes.
-        if (instance.State?.Name !== 'stopped' && instance.State?.Name !== 'terminated') {
-          activeHosts.add(instance.InstanceId);
-        }
+  const instances = await ec2.describeInstances({
+    Filters: [
+      {
+        Name: 'tag-key',
+        Values: [config.workspaceLoadLaunchTag],
+      },
+      {
+        Name: 'instance-state-name',
+        Values: ['pending', 'running'],
+      },
+    ],
+    MaxResults: 500,
+  });
+  for (const reservation of instances.Reservations ?? []) {
+    for (const instance of Object.values(reservation.Instances ?? [])) {
+      if (instance.InstanceId) {
+        runningHosts.add(instance.InstanceId);
       }
     }
-    nextToken = instances.NextToken;
-  } while (nextToken);
+  }
 
   const nonTerminatedHosts = new Set(
     await queryScalars(sql.select_nonterminated_workspace_hosts, z.string()),
@@ -79,8 +72,8 @@ async function checkDBConsistency() {
     await ec2.terminateInstances({ InstanceIds: Array.from(hostsNotInDatabase) });
   }
 
-  // Detach only after the full inventory confirms that the instance can no longer write.
-  const hostsNotInEc2 = setDifference(nonTerminatedHosts, activeHosts);
+  // Any host that is in the db but not running we will mark as "terminated".
+  const hostsNotInEc2 = setDifference(nonTerminatedHosts, runningHosts);
   if (hostsNotInEc2.size > 0) {
     logger.info('Terminating hosts that are not running in EC2', Array.from(hostsNotInEc2));
     const stoppedWorkspaces = await workspaceHostUtils.terminateWorkspaceHostsIfNotLaunching(

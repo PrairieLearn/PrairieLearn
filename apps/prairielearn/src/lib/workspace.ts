@@ -19,11 +19,6 @@ import { checkSignedToken } from '@prairielearn/signed-token';
 import * as workspaceUtils from '@prairielearn/workspace-utils';
 import { DateFromISOString } from '@prairielearn/zod';
 
-import {
-  hasWorkspaceExamGraceSource,
-  selectOptionalWorkspaceExamGraceSnapshot,
-} from '../models/workspace-exam-grace-snapshot.js';
-
 import * as chunks from './chunks.js';
 import { config } from './config.js';
 import {
@@ -37,7 +32,6 @@ import {
 import * as issues from './issues.js';
 import { renderMustache } from './mustache.js';
 import * as socketServer from './socket-server.js';
-import { startUnassignedWorkspaceSnapshotScheduler } from './workspace-exam-grace.js';
 import * as workspaceHostUtils from './workspaceHost.js';
 
 const debug = debugfn('prairielearn:workspace');
@@ -100,27 +94,15 @@ export class SubmissionFormatError extends Error {
   }
 }
 
-export class WorkspaceSnapshotCaptureError extends SubmissionFormatError {
-  constructor() {
-    super(
-      'The workspace files could not be captured at the exam deadline. Your earlier submissions have not been changed.',
-    );
-    this.name = 'WorkspaceSnapshotCaptureError';
-  }
-}
-
 const pendingStartups = new Set<Promise<void>>();
-let stopSnapshotScheduler: (() => Promise<void>) | undefined;
 
 export async function stop() {
-  await Promise.allSettled([...pendingStartups, stopSnapshotScheduler?.()]);
-  stopSnapshotScheduler = undefined;
+  await Promise.allSettled(pendingStartups);
 }
 
 export function init(): void {
   assert(socketServer.io);
   workspaceUtils.init(socketServer.io);
-  stopSnapshotScheduler = startUnassignedWorkspaceSnapshotScheduler();
   socketServer.io
     .of(workspaceUtils.WORKSPACE_SOCKET_NAMESPACE)
     .use((socket, next) => {
@@ -195,7 +177,6 @@ function connection(socket: Socket) {
 }
 
 async function controlContainer(workspace_id: string, action: 'getGradedFiles'): Promise<string>;
-async function controlContainer(workspace_id: string, action: 'stop'): Promise<void>;
 async function controlContainer(
   workspace_id: string,
   action: 'init',
@@ -204,7 +185,7 @@ async function controlContainer(
 
 async function controlContainer(
   workspace_id: string,
-  action: 'init' | 'getGradedFiles' | 'stop',
+  action: 'init' | 'getGradedFiles',
   options = {},
 ): Promise<any> {
   const workspace_host = await sqldb.queryOptionalRow(
@@ -291,14 +272,6 @@ async function startup(workspace_id: string): Promise<void> {
 
   if (state !== 'uninitialized' && state !== 'stopped') return;
 
-  // A reboot can choose another host. Stop the previous writer before allowing
-  // reassignment so deadline captures never race a container on the old host.
-  const requiresSnapshotFence =
-    result.workspace_host_id !== null && (await hasWorkspaceExamGraceSource(workspace_id));
-  if (requiresSnapshotFence) {
-    await controlContainer(workspace_id, 'stop');
-  }
-
   const useInitialZip = state === 'uninitialized';
 
   let initializeResult: InitializeResult | null = null;
@@ -335,9 +308,6 @@ async function startup(workspace_id: string): Promise<void> {
       });
 
       if (action === 'bail' || action === 'noop') return;
-      if (requiresSnapshotFence && workspace.workspace_host_id !== null) {
-        throw new Error('The previous workspace container has not stopped yet.');
-      }
 
       if (action === 'initialize-then-launch') {
         assert(initializeResult);
@@ -739,39 +709,10 @@ async function assignHost(workspace_id: string): Promise<string | null> {
   return workspaceHostId; // null means we didn't assign a host
 }
 
-export async function getGradedFiles(
-  workspace_id: string,
-  options: { deadline?: Date } = {},
-): Promise<string | null> {
-  if (options.deadline) {
-    const snapshot = await selectOptionalWorkspaceExamGraceSnapshot({
-      workspace_id,
-      deadline: options.deadline,
-    });
-    if (!snapshot?.captured_at) {
-      if (snapshot?.capture_error) throw new WorkspaceSnapshotCaptureError();
-      throw new SubmissionFormatError(
-        'The captured workspace files are not ready. Please try saving again.',
-      );
-    }
-    const snapshotPath = workspaceUtils.getWorkspaceExamGraceSnapshotPath(
-      config.workspaceHomeDirRoot,
-      workspace_id,
-      snapshot.workspace_version,
-      snapshot.deadline,
-    );
-    const zipPath = await tmp.tmpName({ postfix: '.zip' });
-    try {
-      // saveSubmission deletes its input archive; retain the immutable deadline capture.
-      await fs.copy(snapshotPath, zipPath);
-      return zipPath;
-    } catch (err) {
-      await fs.remove(zipPath);
-      throw err;
-    }
-  }
-
+export async function getGradedFiles(workspace_id: string): Promise<string | null> {
+  let zipPath: string | null = null;
   const workspace = await sqldb.queryRow(sql.select_workspace, { workspace_id }, WorkspaceSchema);
+
   if (workspace.state === 'uninitialized') {
     // there are no files yet
     return null;
@@ -784,7 +725,6 @@ export async function getGradedFiles(
     );
   }
 
-  let zipPath: string | null = null;
   if (workspace.state === 'running') {
     // Attempt to get the files directly from the host.
     try {

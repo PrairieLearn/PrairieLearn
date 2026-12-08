@@ -4,10 +4,8 @@ import { loadSqlEquiv, queryOptionalRow, queryRows } from '@prairielearn/postgre
 import { generateSignedToken, getCheckedSignedTokenData } from '@prairielearn/signed-token';
 import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 
-import { insertWorkspaceExamGraceSnapshots } from '../models/workspace-exam-grace-snapshot.js';
-
 import {
-  EXAM_GRACE_FINALIZATION_DELAY_MS,
+  EXAM_GRACE_SERVER_DURATION_MS,
   type ExamGraceClientContext,
   type ExamGraceSource,
 } from './client/exam-grace.js';
@@ -131,7 +129,7 @@ export async function shouldDeferExamAutoFinish({
   now: Date;
 }): Promise<boolean> {
   const isWithinWindow = (deadline: Date) =>
-    deadline <= now && now.getTime() < deadline.getTime() + EXAM_GRACE_FINALIZATION_DELAY_MS;
+    deadline <= now && now.getTime() < deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
   if (
     assessmentInstance.mode !== 'Exam' &&
     (!assessmentInstance.date_limit || !isWithinWindow(assessmentInstance.date_limit))
@@ -228,15 +226,6 @@ export async function createExamGraceContext(
   const canSave = expiry.deadline > locals.req_date;
   if (canSave ? !authzResult.active : expiry.source !== 'assessment') return null;
   if (authzResult.exam_access_end !== null && expiry.reservationId === null) return null;
-
-  if (canSave) {
-    await insertWorkspaceExamGraceSnapshots({
-      assessment_instance_id: assessmentInstance.id,
-      deadline: expiry.deadline,
-      user_id: locals.user.id,
-      reservation_id: expiry.reservationId,
-    });
-  }
 
   const token = generateSignedToken(
     {

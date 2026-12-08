@@ -278,7 +278,7 @@ Instructors are strongly encouraged to allow students to get exposed to the Prai
 
 - Expectations about workspace start times. In the worst case, a workspace may take several minutes as new machines are started and as images are pulled. This may be especially important in timed assessments, where the workspace starting time may affect the student's ability to complete their work.
 
-On timed exams that offer a final workspace submission, students should save their changes in the workspace as they work. PrairieLearn captures saved files shortly before time runs out. Unsaved editor changes and files saved after the capture are not included. During the saving period, students can submit the captured files even if they have never submitted an answer for that question.
+On timed exams that offer a final workspace submission, save your files in the workspace as you work. When time runs out, the workspace editor closes. If you choose **Save answers**, PrairieLearn collects the files currently saved in the workspace for grading. Unsaved editor changes are not included. You can submit workspace files even if you have never submitted an answer to the question.
 
 If a student saved files in their workspace but did not submit them in PrairieLearn, course staff can [submit an answer on the student's behalf](../faq.md#how-do-i-submit-an-answer-on-behalf-of-a-student).
 

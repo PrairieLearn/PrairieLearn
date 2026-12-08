@@ -14,6 +14,3 @@ foreign-key constraints
     pt_reservations_enrollment_id_fkey: FOREIGN KEY (enrollment_id) REFERENCES pt_enrollments(id)
     pt_reservations_exam_id_fkey: FOREIGN KEY (exam_id) REFERENCES pt_exams(id)
     pt_reservations_session_id_fkey: FOREIGN KEY (session_id) REFERENCES pt_sessions(id) ON UPDATE CASCADE ON DELETE CASCADE
-
-referenced by
-    workspace_exam_grace_sources: FOREIGN KEY (reservation_id) REFERENCES pt_reservations(id) ON UPDATE CASCADE ON DELETE CASCADE

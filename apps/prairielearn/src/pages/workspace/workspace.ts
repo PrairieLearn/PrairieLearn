@@ -8,17 +8,14 @@ import * as workspaceUtils from '@prairielearn/workspace-utils';
 
 import { config } from '../../lib/config.js';
 import { createExamGraceClientConfig } from '../../lib/exam-grace-client.js';
-import { incrementWorkspaceVersion, selectVariantIdForWorkspace } from '../../models/workspace.js';
 
 import { Workspace } from './workspace.html.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
-function getNavTitleHref(
-  res: Response,
-  publicQuestionEndpoint: boolean,
-  variant_id: string,
-): string {
+function getNavTitleHref(res: Response, publicQuestionEndpoint: boolean): string {
+  const { variant_id } = res.locals;
+
   if (publicQuestionEndpoint) {
     return `/pl/public/course/${res.locals.course_id}/question/${res.locals.question_id}/preview?variant_id=${variant_id}`;
   } else if (res.locals.assessment == null) {
@@ -56,10 +53,9 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
         navTitle = `${res.locals.instance_question_info.question_number} - ${res.locals.course.short_name}`;
       }
 
-      const variantId = await selectVariantIdForWorkspace(res.locals.workspace_id);
-      const navTitleHref = getNavTitleHref(res, publicQuestionEndpoint, variantId);
+      const navTitleHref = getNavTitleHref(res, publicQuestionEndpoint);
       const examGrace =
-        !publicQuestionEndpoint && res.locals.assessment?.type === 'Exam'
+        res.locals.assessment?.type === 'Exam'
           ? await createExamGraceClientConfig({
               course: res.locals.course,
               course_instance: res.locals.course_instance,
@@ -79,7 +75,7 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
           pageNote,
           navTitle,
           navTitleHref,
-          examGrace: examGrace ? { ...examGrace, variantId } : null,
+          examGrace,
           showLogs:
             res.locals.authz_data?.has_course_instance_permission_view ||
             res.locals.authz_data?.has_course_permission_preview,
@@ -113,7 +109,7 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
             'uninitialized',
             'Resetting container',
           );
-          await incrementWorkspaceVersion(workspace_id);
+          await sqldb.execute(sql.increment_workspace_version, { workspace_id });
         });
         res.redirect(req.originalUrl);
       } else {

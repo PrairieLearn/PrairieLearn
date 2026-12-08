@@ -1,20 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, mkdtempDisposable, writeFile } from 'node:fs/promises';
 import { type IncomingMessage, request } from 'node:http';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createTRPCClient, httpLink } from '@trpc/client';
-import JSZip from 'jszip';
 import superjson from 'superjson';
-import * as tmp from 'tmp-promise';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { z } from 'zod';
 
 import {
   execute,
   loadSqlEquiv,
-  queryOptionalRow,
   queryRow,
   queryScalar,
   runInTransactionAsync,
@@ -23,18 +21,13 @@ import { generatePrefixCsrfToken, generateSignedToken } from '@prairielearn/sign
 import { IdSchema } from '@prairielearn/zod';
 
 import { makeAssessmentInstance, selectAssessmentInstanceLog } from '../lib/assessment.js';
-import {
-  EXAM_GRACE_FINALIZATION_DELAY_MS,
-  EXAM_GRACE_SERVER_DURATION_MS,
-} from '../lib/client/exam-grace.js';
+import { EXAM_GRACE_SERVER_DURATION_MS } from '../lib/client/exam-grace.js';
 import { getAssessmentInstanceTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { SubmissionSchema, type User, VariantSchema } from '../lib/db-types.js';
 import { resolveExamGraceDeadline } from '../lib/exam-grace-context.js';
 import { features } from '../lib/features/index.js';
 import { saveSubmission } from '../lib/grading.js';
-import * as workspace from '../lib/workspace.js';
-import { selectOptionalAssessmentInstanceGraceSave } from '../models/assessment-instance-grace-save.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { selectCourseById } from '../models/course.js';
@@ -352,12 +345,6 @@ describe('Exam grace server', { concurrent: false }, () => {
         await expect(
           withPassword('updated-password', at(2_000)).save.mutate(save),
         ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
-        await expect(
-          withPassword('updated-password', at(2_000)).saveWorkspace.mutate({ token, saveId }),
-        ).rejects.toMatchObject({
-          data: { code: 'FORBIDDEN' },
-          message: 'The current assessment password is required',
-        });
         await withPassword('final-password', at(2_000)).save.mutate(save);
 
         const completion = await client(fixture, at(2_000)).context.query();
@@ -393,7 +380,7 @@ describe('Exam grace server', { concurrent: false }, () => {
       expect(ordinary.status).toBe(403);
       const grace = client(fixture, at(1_000));
       const { id } = await grace.beginSave.mutate({ token, variantId: fixture.variantId });
-      await expect(grace.saveWorkspace.mutate({ token, saveId: id })).rejects.toMatchObject({
+      await expect(grace.save.mutate({ token, saveId: id, formData: null })).rejects.toMatchObject({
         data: { code: 'FORBIDDEN' },
       });
       await expect(
@@ -449,12 +436,7 @@ describe('Exam grace server', { concurrent: false }, () => {
       };
       const saved = await client(fixture, at(21_000)).save.mutate(input);
       expect(await client(fixture, at(31_000)).save.mutate(input)).toEqual(saved);
-      expect(await client(fixture, at(34_000)).finish.mutate({ token })).toEqual({
-        status: 'waiting',
-      });
-      expect(
-        await client(fixture, at(EXAM_GRACE_FINALIZATION_DELAY_MS)).finish.mutate({ token }),
-      ).toEqual({
+      expect(await client(fixture, at(60_001)).finish.mutate({ token })).toEqual({
         status: 'finished',
       });
       expect(await client(fixture, at(60_100)).save.mutate(input)).toEqual(saved);
@@ -535,154 +517,95 @@ describe('Exam grace server', { concurrent: false }, () => {
       expect(await client(fixture, at(30_000)).finish.mutate({ token: completion.token })).toEqual({
         status: 'waiting',
       });
-      const pending = await client(fixture, at(34_000)).beginSave.mutate({
-        token,
-        variantId: fixture.variantId,
-      });
-      expect(
-        await client(fixture, at(EXAM_GRACE_FINALIZATION_DELAY_MS)).finish.mutate({ token }),
-      ).toEqual({
+      await client(fixture, at(50_000)).beginSave.mutate({ token, variantId: fixture.variantId });
+      await expect(
+        client(fixture, at(61_000)).beginSave.mutate({ token, variantId: fixture.variantId }),
+      ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      expect(await client(fixture, at(60_001)).finish.mutate({ token })).toEqual({
         status: 'waiting',
       });
-      const timerFinished = await finishViaForm(
-        fixture,
-        at(EXAM_GRACE_FINALIZATION_DELAY_MS),
-        'timeLimitFinish',
-      );
+      const timerFinished = await finishViaForm(fixture, at(60_001), 'timeLimitFinish');
       expect(timerFinished.status).toBe(302);
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(true);
-      expect(
-        await client(fixture, new Date(Date.parse(pending.expiresAt) + 1)).finish.mutate({
-          token: completion.token,
-        }),
-      ).toEqual({ status: 'finished' });
+      expect(await client(fixture, at(121_000)).finish.mutate({ token: completion.token })).toEqual(
+        { status: 'finished' },
+      );
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
     });
   });
 
-  test.each([true, false])(
-    'saves the deadline workspace files and retries collection failures (previous submission: %s)',
+  test.each([false, true])(
+    'collects live workspace files on Save (previous submission: %s)',
     async (hasPreviousSubmission) => {
       await withExam(
         async (fixture) => {
-          await tmp.withDir(
-            async ({ path }) => {
-              let contents = 'Previous workspace files';
-              let zipNumber = 0;
-              const getGradedFiles = vi
-                .spyOn(workspace, 'getGradedFiles')
-                .mockImplementation(async () => {
-                  const zip = new JSZip();
-                  zip.file('starter_code.c', contents);
-                  const zipPath = join(path, `workspace-${zipNumber++}.zip`);
-                  await writeFile(zipPath, await zip.generateAsync({ type: 'nodebuffer' }));
-                  return zipPath;
-                });
-              const uploadedFile = {
-                name: 'notes.txt',
-                contents: Buffer.from('Uploaded notes').toString('base64'),
-              };
-              const rawAnswer = hasPreviousSubmission
-                ? { notes: 'Previous answer', _files: [uploadedFile] }
-                : {};
-              try {
-                if (hasPreviousSubmission) {
-                  const variant = await queryRow(
-                    sql.select_variant,
-                    { variant_id: fixture.variantId },
-                    VariantSchema,
-                  );
-                  const course = await selectCourseById('1');
-                  const question = await selectQuestionByQid({
-                    course_id: course.id,
-                    qid: 'workspace',
-                  });
-                  await saveSubmission(
-                    {
-                      variant_id: variant.id,
-                      user_id: fixture.user.id,
-                      auth_user_id: fixture.user.id,
-                      submitted_answer: structuredClone(rawAnswer),
-                    },
-                    variant,
-                    question,
-                    course,
-                  );
-                }
-                expect(getGradedFiles.mock.calls.map(([, options]) => options?.deadline)).toEqual(
-                  hasPreviousSubmission ? [undefined] : [],
-                );
-                contents = 'Deadline workspace files';
-                const { token } = await client(fixture, start).context.query();
-                const grace = client(fixture, at(1_000));
-                const { id } = await grace.beginSave.mutate({
-                  token,
-                  variantId: fixture.variantId,
-                });
-                const previous = await queryOptionalRow(
-                  sql.select_latest_submission,
-                  { variant_id: fixture.variantId },
-                  SubmissionSchema,
-                );
-                getGradedFiles.mockRejectedValueOnce(
-                  new workspace.SubmissionFormatError(
-                    'The workspace snapshot is not ready. Please try saving again.',
-                  ),
-                );
-                await expect(
-                  grace.saveWorkspace.mutate({ token, saveId: id }),
-                ).rejects.toMatchObject({ data: { code: 'BAD_REQUEST' } });
-                expect(
-                  await queryOptionalRow(
-                    sql.select_latest_submission,
-                    { variant_id: fixture.variantId },
-                    SubmissionSchema,
-                  ),
-                ).toEqual(previous);
-                expect(await selectOptionalAssessmentInstanceGraceSave(id)).not.toBeNull();
-                const saved = await grace.saveWorkspace.mutate({ token, saveId: id });
-                expect(await selectOptionalAssessmentInstanceGraceSave(id)).toMatchObject({
-                  submission_id: saved.submissionId,
-                });
-                expect(getGradedFiles).toHaveBeenLastCalledWith(expect.any(String), { deadline });
-                const submission = await latestSubmission(fixture);
-                expect(submission.raw_submitted_answer).toEqual(rawAnswer);
-                expect(submission).toMatchObject({
-                  grace_period: true,
-                  graded_at: null,
-                  broken: false,
-                });
-                const workspaceFiles = [
-                  {
-                    name: 'starter_code.c',
-                    contents: Buffer.from(contents).toString('base64'),
-                    source: 'workspace',
-                  },
-                ];
-                expect(submission.submitted_answer?._files ?? []).toEqual([
-                  ...(hasPreviousSubmission ? [uploadedFile] : []),
-                  ...workspaceFiles,
-                ]);
-
-                const { id: formSaveId } = await grace.beginSave.mutate({
-                  token,
-                  variantId: fixture.variantId,
-                });
-                await grace.save.mutate({
-                  token,
-                  saveId: formSaveId,
-                  formData: { __variant_id: fixture.variantId, notes: 'Changed answer' },
-                });
-                const formSubmission = await latestSubmission(fixture);
-                expect(formSubmission.raw_submitted_answer).toEqual({ notes: 'Changed answer' });
-                expect(formSubmission.submitted_answer?._files ?? []).toEqual(workspaceFiles);
-                expect(getGradedFiles).toHaveBeenLastCalledWith(expect.any(String), { deadline });
-              } finally {
-                getGradedFiles.mockRestore();
-              }
-            },
-            { unsafeCleanup: true },
+          const { variant, version } = await queryRow(
+            sql.stop_workspace_for_variant,
+            { variant_id: fixture.variantId },
+            z.object({ variant: VariantSchema, version: z.coerce.number() }),
           );
+          await using directory = await mkdtempDisposable(join(tmpdir(), 'exam-grace-'));
+          const current = join(
+            directory.path,
+            `workspace-${variant.workspace_id}-${version}`,
+            'current',
+          );
+          await mkdir(current, { recursive: true });
+          await withConfig({ workspaceHomeDirRoot: directory.path }, async () => {
+            const answerPath = join(current, 'starter_code.c');
+            await writeFile(answerPath, 'before expiry');
+            const upload = { name: 'notes.txt', contents: Buffer.from('notes').toString('base64') };
+            if (hasPreviousSubmission) {
+              const course = await selectCourseById('1');
+              const question = await selectQuestionByQid({
+                course_id: course.id,
+                qid: 'workspace',
+              });
+              await saveSubmission(
+                {
+                  variant_id: variant.id,
+                  user_id: fixture.user.id,
+                  auth_user_id: fixture.user.id,
+                  submitted_answer: {
+                    notes: 'Keep my answer',
+                    _files: [upload, { name: 'removed.c', contents: 'YQ==', source: 'workspace' }],
+                  },
+                },
+                variant,
+                question,
+                course,
+              );
+            }
+            const { token } = await client(fixture, start).context.query();
+            const grace = client(fixture, at(1_000));
+            const { id: saveId } = await grace.beginSave.mutate({ token, variantId: variant.id });
+            const input = { token, saveId, formData: null };
+            await writeFile(answerPath, 'saved after expiry');
+            await withConfig({ workspaceMaxGradedFilesSize: 1 }, async () => {
+              await expect(grace.save.mutate(input)).rejects.toMatchObject({
+                data: { code: 'BAD_REQUEST' },
+              });
+            });
+            const saved = await grace.save.mutate(input);
+            expect(await grace.save.mutate(input)).toEqual(saved);
+            const submission = await latestSubmission(fixture);
+            expect(submission).toMatchObject({
+              grace_period: true,
+              graded_at: null,
+              broken: false,
+            });
+            expect(submission.raw_submitted_answer).toEqual(
+              hasPreviousSubmission ? { notes: 'Keep my answer', _files: [upload] } : {},
+            );
+            expect(submission.submitted_answer?._files).toEqual([
+              ...(hasPreviousSubmission ? [upload] : []),
+              {
+                name: 'starter_code.c',
+                source: 'workspace',
+                contents: Buffer.from('saved after expiry').toString('base64'),
+              },
+            ]);
+          });
         },
         { workspace: true },
       );
@@ -697,16 +620,10 @@ describe('Exam grace server', { concurrent: false }, () => {
       admitted: false,
     },
     {
-      timing: 'arrives during grace and finishes parsing one millisecond before finalization',
-      receivedAt: at(EXAM_GRACE_SERVER_DURATION_MS - 1_000),
-      parsedAt: at(EXAM_GRACE_FINALIZATION_DELAY_MS - 1),
+      timing: 'arrives during grace and finishes parsing after the saving window',
+      receivedAt: at(1_000),
+      parsedAt: at(EXAM_GRACE_SERVER_DURATION_MS + 2_000),
       admitted: true,
-    },
-    {
-      timing: 'arrives exactly at the server cutoff',
-      receivedAt: at(EXAM_GRACE_SERVER_DURATION_MS),
-      parsedAt: at(EXAM_GRACE_SERVER_DURATION_MS + 1_000),
-      admitted: false,
     },
   ])('uses the arrival time when a request $timing', async ({ receivedAt, parsedAt, admitted }) => {
     await withExam(async (fixture) => {
@@ -722,19 +639,13 @@ describe('Exam grace server', { concurrent: false }, () => {
           parsedAt,
         );
         vi.setSystemTime(parsedAt);
-        try {
-          expect(await client(fixture, parsedAt).finish.mutate({ token })).toEqual({
-            status: 'waiting',
-          });
-        } finally {
-          begin.release();
-        }
+        begin.release();
         expect((await begin.result).status).toBe(admitted ? 200 : 403);
       } finally {
         vi.useRealTimers();
       }
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(true);
-      const afterCutoff = client(fixture, at(EXAM_GRACE_FINALIZATION_DELAY_MS));
+      const afterCutoff = client(fixture, at(EXAM_GRACE_SERVER_DURATION_MS + 2_000));
       expect(await afterCutoff.finish.mutate({ token })).toEqual({
         status: admitted ? 'waiting' : 'finished',
       });
@@ -781,7 +692,7 @@ describe('Exam grace server', { concurrent: false }, () => {
   test('keeps a delayed admitted upload ahead of finalization after the server cutoff', async () => {
     await withExam(async (fixture) => {
       const { token } = await client(fixture, start).context.query();
-      const { id: saveId } = await client(fixture, at(34_000)).beginSave.mutate({
+      const { id: saveId } = await client(fixture, at(50_000)).beginSave.mutate({
         token,
         variantId: fixture.variantId,
       });
@@ -789,12 +700,10 @@ describe('Exam grace server', { concurrent: false }, () => {
         fixture,
         'save',
         { token, saveId, formData: { __variant_id: fixture.variantId, c: '17' } },
-        at(36_000),
+        at(61_000),
       );
       try {
-        expect(
-          await client(fixture, at(EXAM_GRACE_FINALIZATION_DELAY_MS)).finish.mutate({ token }),
-        ).toEqual({
+        expect(await client(fixture, at(61_100)).finish.mutate({ token })).toEqual({
           status: 'waiting',
         });
       } finally {
@@ -802,9 +711,7 @@ describe('Exam grace server', { concurrent: false }, () => {
       }
       expect((await upload.result).status).toBe(200);
       expect((await latestSubmission(fixture)).raw_submitted_answer).toEqual({ c: '17' });
-      expect(
-        await client(fixture, at(EXAM_GRACE_FINALIZATION_DELAY_MS + 100)).finish.mutate({ token }),
-      ).toEqual({
+      expect(await client(fixture, at(61_200)).finish.mutate({ token })).toEqual({
         status: 'finished',
       });
     });

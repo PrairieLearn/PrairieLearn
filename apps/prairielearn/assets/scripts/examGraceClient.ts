@@ -7,10 +7,16 @@ import { type ExamTimeLimitData, initializeExamTimeLimitCountdown } from './lib/
 
 onDocumentReady(() => {
   const data = decodeData<
-    ExamTimeLimitData & { examGrace: ExamGraceClientConfig; hasWorkspaceFiles?: boolean }
+    ExamTimeLimitData & {
+      examGrace: ExamGraceClientConfig;
+      workspaceVariantId?: string;
+      hasWorkspaceFiles?: boolean;
+    }
   >('time-limit-data');
+  const controller = initializeExamGrace(data.examGrace, {
+    onResume: data.workspaceVariantId ? () => window.location.reload() : startCountdown,
+  });
   const examStart = Date.parse(data.examGrace.context.deadline) - data.serverTimeLimitMS;
-  const controller = initializeExamGrace(data.examGrace, { onResume: startCountdown });
 
   function startCountdown(serverRemainingMS: number) {
     const abortController = new AbortController();
@@ -23,7 +29,13 @@ onDocumentReady(() => {
         onExpire: () => {
           if (abortController.signal.aborted) return;
           abortController.abort();
-          void controller.expire({ hasWorkspaceFiles: data.hasWorkspaceFiles });
+          if (data.workspaceVariantId) {
+            document.dispatchEvent(new Event('pl:workspace-exam-expired'));
+          }
+          void controller.expire({
+            workspaceVariantId: data.workspaceVariantId,
+            hasWorkspaceFiles: data.hasWorkspaceFiles,
+          });
         },
         onServerUpdate: (context) => {
           if (!abortController.signal.aborted) void controller.refreshContext(context);

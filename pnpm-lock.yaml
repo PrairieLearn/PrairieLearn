@@ -1546,9 +1546,6 @@ importers:
       '@prairielearn/tsconfig':
         specifier: workspace:^
         version: link:../../packages/tsconfig
-      '@prairielearn/utils':
-        specifier: workspace:^
-        version: link:../../packages/utils
       '@types/async':
         specifier: ^3.2.26
         version: 3.2.26

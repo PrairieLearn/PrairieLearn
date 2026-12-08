@@ -25,7 +25,6 @@ import { closeAssessmentInstance, gradeAssessmentInstance } from './assessment.j
 import {
   EXAM_GRACE_ADMISSION_DURATION_MS,
   EXAM_GRACE_CLIENT_DURATION_MS,
-  EXAM_GRACE_FINALIZATION_DELAY_MS,
   EXAM_GRACE_SERVER_DURATION_MS,
 } from './client/exam-grace.js';
 import {
@@ -201,25 +200,20 @@ export async function beginExamGraceSave({
   });
 }
 
-interface ExamGraceSaveOptions {
-  context: ExamGraceSaveContext;
-  saveId: string;
-  now: () => Date;
-  clientFingerprintId: string;
-  course: Parameters<typeof saveSubmission>[3];
-}
-
-async function saveExamGraceAnswer({
+export async function saveExamGraceSubmission({
   context,
   saveId,
+  formData,
   now,
   clientFingerprintId,
   course,
-  getSubmittedAnswer,
-}: ExamGraceSaveOptions & {
-  getSubmittedAnswer: (
-    row: z.infer<typeof GraceVariantSchema>,
-  ) => Promise<Parameters<typeof saveSubmission>[0]['submitted_answer']>;
+}: {
+  context: ExamGraceSaveContext;
+  saveId: string;
+  formData: Record<string, string | string[]> | null;
+  now: () => Date;
+  clientFingerprintId: string;
+  course: Parameters<typeof saveSubmission>[3];
 }) {
   if (!context.canSave) {
     throw new HttpStatusError(403, 'This exam save is no longer available');
@@ -241,9 +235,25 @@ async function saveExamGraceAnswer({
     if (!instance.open) {
       throw new HttpStatusError(403, 'This exam save is no longer available');
     }
-    const row = await selectGraceVariant(context, admission.variant_id);
-    const { variant, question } = row;
-    const submittedAnswer = await getSubmittedAnswer(row);
+    const { variant, question } = await selectGraceVariant(context, admission.variant_id);
+    let submittedAnswer: Parameters<typeof saveSubmission>[0]['submitted_answer'];
+    if (formData === null) {
+      if (
+        question.workspace_image === null ||
+        !question.workspace_graded_files?.length ||
+        variant.workspace_id === null
+      ) {
+        throw new HttpStatusError(403, 'This question does not collect workspace files');
+      }
+      const latest = await selectOptionalLatestSubmissionRawAnswer({ variant_id: variant.id });
+      submittedAnswer = latest?.raw_submitted_answer ?? {};
+    } else {
+      const parsed = parseSubmissionBody(formData, question.type);
+      if (!parsed.variant_id || !idsEqual(parsed.variant_id, variant.id)) {
+        throw new HttpStatusError(400, 'The submitted variant does not match the admitted save');
+      }
+      submittedAnswer = parsed.submitted_answer;
+    }
     const result = await saveSubmission(
       {
         variant_id: variant.id,
@@ -258,7 +268,6 @@ async function saveExamGraceAnswer({
       variant,
       question,
       course,
-      { workspaceFileDeadline: admission.deadline },
     );
     await completeAssessmentInstanceGraceSave({
       id: admission.id,
@@ -268,45 +277,12 @@ async function saveExamGraceAnswer({
   });
 }
 
-export async function saveExamGraceSubmission({
-  formData,
-  ...options
-}: ExamGraceSaveOptions & { formData: Record<string, string | string[]> }) {
-  return await saveExamGraceAnswer({
-    ...options,
-    getSubmittedAnswer: async ({ variant, question }) => {
-      const parsed = parseSubmissionBody(formData, question.type);
-      if (!parsed.variant_id || !idsEqual(parsed.variant_id, variant.id)) {
-        throw new HttpStatusError(400, 'The submitted variant does not match the admitted save');
-      }
-      return parsed.submitted_answer;
-    },
-  });
-}
-
-export async function saveExamGraceWorkspace(options: ExamGraceSaveOptions) {
-  return await saveExamGraceAnswer({
-    ...options,
-    getSubmittedAnswer: async ({ variant, question }) => {
-      if (
-        question.workspace_image === null ||
-        !question.workspace_graded_files?.length ||
-        variant.workspace_id === null
-      ) {
-        throw new HttpStatusError(403, 'This question does not collect workspace files');
-      }
-      const latest = await selectOptionalLatestSubmissionRawAnswer({ variant_id: variant.id });
-      return latest?.raw_submitted_answer ?? {};
-    },
-  });
-}
-
 export async function getExamGraceStatus(
   context: Pick<VerifiedExamGraceContext, 'assessmentInstance' | 'deadline' | 'source'>,
   now: Date,
 ) {
   const clientEnd = context.deadline.getTime() + EXAM_GRACE_CLIENT_DURATION_MS;
-  const serverEnd = context.deadline.getTime() + EXAM_GRACE_FINALIZATION_DELAY_MS;
+  const serverEnd = context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
   const pending = await hasActiveAssessmentInstanceGraceSaves({
     assessment_instance_id: context.assessmentInstance.id,
     now,
@@ -344,7 +320,7 @@ export async function finishExamGracePeriod({
     const instance = await lockAssessmentInstanceForExamGrace(context);
     const processingNow = now();
     if (!instance.open) return instance.grading_needed;
-    if (processingNow.getTime() < context.deadline.getTime() + EXAM_GRACE_FINALIZATION_DELAY_MS) {
+    if (processingNow.getTime() < context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS) {
       return null;
     }
     await deleteExpiredAssessmentInstanceGraceSaves({
