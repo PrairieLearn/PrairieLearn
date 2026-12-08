@@ -18,14 +18,13 @@ import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessment
 import type { ExamGraceError } from '../../../src/trpc/assessmentInstance/exam-grace.js';
 
 import { initializeExamGraceStatus, renderExamGracePendingTabs } from './examGraceStatus.js';
+import { examGraceRequestOptions, isExamGraceForbidden } from './examGraceStatusRequests.js';
 import { initializeExamGraceTabs } from './examGraceTabs.js';
 import {
   getQuestionFormData,
   isQuestionFormDirty,
   resetQuestionFormState,
 } from './questionForm.js';
-
-const GRACE_ACCESS_TIMEOUT_MS = 5_000;
 
 export function initializeExamGrace(
   config: ExamGraceClientConfig,
@@ -55,16 +54,14 @@ export function initializeExamGrace(
   const fetchContext = async (lastGrant?: ExamGraceClientContext | null) => {
     try {
       // Leave time to use the existing grant if the request stalls at expiry.
-      const context = await client.examGrace.context.query(undefined, {
-        signal: AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS),
-      });
+      const context = await client.examGrace.context.query(undefined, examGraceRequestOptions());
       return rememberContext(context);
     } catch (error) {
       if (!lastGrant?.canSave || (error instanceof TRPCClientError && error.data)) return null;
       // A lost refresh response may hide either an extension or a subsequent closure.
       // Confirm the earlier grant is still active before reopening the editor.
       const status = await client.examGrace.status
-        .query({ token: lastGrant.token }, { signal: AbortSignal.timeout(5_000) })
+        .query({ token: lastGrant.token }, examGraceRequestOptions())
         .catch(() => null);
       return status?.phase === 'active' && status.deadline === lastGrant.deadline
         ? lastGrant
@@ -283,7 +280,7 @@ export function initializeExamGrace(
           const requestedAt = performance.now();
           const status = await client.examGrace.status.query(
             { token: current?.token ?? config.context.token },
-            { signal: AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS) },
+            examGraceRequestOptions(),
           );
           if (!settled && status.phase === 'grace') {
             return updateSavingTime(status, requestedAt)
@@ -307,10 +304,7 @@ export function initializeExamGrace(
       return recovery;
     };
     const resumeIfForbidden = async (error: unknown) =>
-      !settled &&
-      error instanceof TRPCClientError &&
-      error.data?.code === 'FORBIDDEN' &&
-      (await checkAccess()) === 'active';
+      !settled && isExamGraceForbidden(error) && (await checkAccess()) === 'active';
     const finishSavingPeriod = async () => {
       checkButton.disabled = true;
       saveButton.disabled = true;
@@ -376,7 +370,7 @@ export function initializeExamGrace(
         if (!admitted) {
           const result = await client.examGrace.beginSave.mutate(
             { token: config.context.token, variantId, saveId },
-            { signal: AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS) },
+            examGraceRequestOptions(),
           );
           admitted = true;
           admissionEnd = serverClockOrigin + Date.parse(result.expiresAt);
@@ -444,7 +438,7 @@ export function initializeExamGrace(
     if (initialStatus.signal.aborted) return;
     const requestedAt = performance.now();
     void client.examGrace.status
-      .query({ token: config.context.token }, { signal: initialStatus.signal })
+      .query({ token: config.context.token }, examGraceRequestOptions(initialStatus.signal))
       .then((status) => {
         if (initialStatus.signal.aborted || settled) return;
         updateSavingTime(status, requestedAt);
