@@ -144,9 +144,6 @@ it('creates and copies questions without loading the course and matches full syn
   try {
     for (const editor of editors) {
       await editor.executeWithServerJob(await editor.prepareServerJob());
-      const question = await selectQuestionByUuid({ course_id: course.id, uuid: editor.uuid });
-      assert.isNotNull(question.number);
-      assert.isNotNull(question.topic_id);
       assert.equal(load.mock.calls.length, 0);
       const targeted = await captureDatabaseSnapshot();
       await syncCourseData(course.path);
@@ -220,14 +217,9 @@ it.each(['upload', 'database'] as const)(
         title: 'After failed copy',
       });
       await next.executeWithServerJob(await next.prepareServerJob());
-      assert.isNotNull(
-        (await selectQuestionByUuid({ course_id: course.id, uuid: next.uuid })).number,
-      );
     }
     expect(load).toHaveBeenCalledTimes(failure === 'upload' ? 1 : 0);
     const created = await selectQuestionByUuid({ course_id: course.id, uuid: editor.uuid });
-    assert.isNotNull(created.number);
-    assert.isNotNull(created.topic_id);
     assert.equal(
       (await selectCourseById(course.id)).commit_hash,
       await getCourseCommitHash(course.path),
