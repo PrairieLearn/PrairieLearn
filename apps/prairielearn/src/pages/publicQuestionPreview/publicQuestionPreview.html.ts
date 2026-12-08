@@ -8,14 +8,19 @@ import { assetPath, nodeModulesAssetPath } from '../../lib/assets.js';
 import type { CopyTarget } from '../../lib/copy-content.js';
 import type { UntypedResLocals } from '../../lib/res-locals.types.js';
 
+import { AboutThisQuestion } from './AboutThisQuestion.js';
+import type { PublicQuestionDetails } from './publicQuestionPreview.js';
+
 export function PublicQuestionPreview({
   resLocals,
   independentScrolling,
   questionCopyTargets,
+  details,
 }: {
   independentScrolling: boolean;
   resLocals: UntypedResLocals;
   questionCopyTargets: CopyTarget[] | null;
+  details?: PublicQuestionDetails;
 }) {
   return PageLayout({
     resLocals,
@@ -53,28 +58,42 @@ export function PublicQuestionPreview({
       ${unsafeHtml(resLocals.extraHeadersHtml)}
     `,
     content: html`
+      ${
+        details
+          ? html`<p
+              class="small text-muted mb-2 ${independentScrolling ? 'ps-lg-3 pt-lg-3 mb-lg-0' : ''}"
+            >
+              Student preview
+            </p>`
+          : ''
+      }
       <div class="row question-page-row">
         <div
           class="col-lg-9 col-sm-12 question-page-question"
           ${independentScrolling ? html`role="region" aria-label="Question" tabindex="0"` : ''}
         >
-          ${QuestionContainer({ resLocals, questionContext: 'public', questionCopyTargets })}
+          ${QuestionContainer({ resLocals, questionContext: 'public', questionCopyTargets, questionDetails: details && AboutThisQuestion({ course: resLocals.course, details }), reuseOptions: details?.reuseOptions })}
         </div>
-
         <div
           class="col-lg-3 col-sm-12 question-page-sidebar"
           ${independentScrolling ? html`role="region" aria-label="Question information" tabindex="0"` : ''}
         >
-          <div class="card mb-3">
-            <div class="card-header bg-secondary text-white">
-              <h2>Student view placeholder</h2>
-            </div>
-            <div class="card-body">
-              <div class="d-flex justify-content-center">
-                In student views this area is used for assessment and score info.
-              </div>
-            </div>
-          </div>
+          ${
+            !details
+              ? html`
+                  <div class="card mb-3">
+                    <div class="card-header bg-secondary text-white">
+                      <h2>Student view placeholder</h2>
+                    </div>
+                    <div class="card-body">
+                      <div class="d-flex justify-content-center">
+                        In student views this area is used for assessment and score info.
+                      </div>
+                    </div>
+                  </div>
+                `
+              : ''
+          }
           ${InstructorInfoPanel({
             course: resLocals.course,
             question: resLocals.question,

@@ -1,3 +1,12 @@
+-- BLOCK select_linked_source_courses
+SELECT DISTINCT
+  q.course_id
+FROM
+  course_question_links AS l
+  JOIN questions AS q ON q.id = l.question_id
+WHERE
+  l.course_id = $course_id;
+
 -- BLOCK select_questions_for_course
 WITH
   issue_count AS (
@@ -12,13 +21,57 @@ WITH
       AND i.open
     GROUP BY
       i.question_id
+  ),
+  visible_questions AS (
+    SELECT
+      q.id,
+      NULL::bigint AS linked_course_id,
+      q.qid,
+      NULL::text AS source_course_name
+    FROM
+      questions AS q
+    WHERE
+      q.course_id = $course_id
+    UNION ALL
+    SELECT
+      q.id,
+      c.id AS linked_course_id,
+      '@' || c.sharing_name || '/' || q.qid,
+      concat_ws(
+        ' · ',
+        nullif(c.short_name, ''),
+        nullif(c.title, '')
+      )
+    FROM
+      course_question_links AS l
+      JOIN questions AS q ON q.id = l.question_id
+      JOIN courses AS c ON c.id = q.course_id
+    WHERE
+      l.course_id = $course_id
+      AND c.id != l.course_id
+      AND c.id = ANY ($linked_course_ids::bigint[])
+      AND c.deleted_at IS NULL
+      AND NOT c.example_course
+      AND nullif(btrim(c.sharing_name), '') IS NOT NULL
+      AND q.share_publicly
+      AND nullif(q.qid, '') IS NOT NULL
+      AND (
+        nullif(q.workspace_image, '') IS NULL
+        OR c.id != ALL ($disabled_workspace_courses::bigint[])
+      )
   )
 SELECT
   q.id,
-  q.qid,
+  v.qid,
+  v.linked_course_id,
+  v.source_course_name,
   q.title,
-  q.sync_errors,
-  q.sync_warnings,
+  CASE
+    WHEN v.linked_course_id IS NULL THEN q.sync_errors
+  END AS sync_errors,
+  CASE
+    WHEN v.linked_course_id IS NULL THEN q.sync_warnings
+  END AS sync_warnings,
   q.grading_method,
   q.external_grading_image,
   q.workspace_image,
@@ -53,6 +106,7 @@ SELECT
       JOIN sharing_sets AS ss ON (ss.id = ssq.sharing_set_id)
     WHERE
       ssq.question_id = q.id
+      AND v.linked_course_id IS NULL
   ) AS sharing_sets,
   COALESCE(
     (
@@ -96,19 +150,15 @@ SELECT
     '[]'::jsonb
   ) AS assessments
 FROM
-  questions AS q
+  visible_questions AS v
+  JOIN questions AS q ON q.id = v.id
   JOIN topics AS top ON (top.id = q.topic_id)
   LEFT JOIN issue_count ON (issue_count.question_id = q.id)
 WHERE
-  q.course_id = $course_id
-  AND q.deleted_at IS NULL
+  q.deleted_at IS NULL
   AND q.draft IS FALSE
-GROUP BY
-  q.id,
-  top.id,
-  issue_count.open_issue_count
 ORDER BY
-  q.qid;
+  v.qid;
 
 -- BLOCK select_course_has_questions
 SELECT
