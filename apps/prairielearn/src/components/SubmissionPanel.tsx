@@ -165,6 +165,7 @@ export function SubmissionPanel({
                       submission.rubric_grading
                         ? html`
                             ${RubricItemList({
+                              submissionId: submission.id,
                               items: rubric_data?.rubric_items ?? [],
                               gradingItems: submission.rubric_grading.rubric_items ?? {},
                             })}
@@ -568,12 +569,15 @@ function SubmissionInfoModal({
  * The rubric items shown with a submission's feedback. Students see items that
  * are always shown or that were selected for them. Groups are headings with
  * their items indented under them, and a group is shown only when something
- * inside it is.
+ * inside it is. Groups are nested lists labelled by the group's description so
+ * screen readers announce which group an item is in and how deep it is.
  */
 function RubricItemList({
+  submissionId,
   items,
   gradingItems,
 }: {
+  submissionId: string;
   items: RenderedRubricItem[];
   gradingItems: Partial<Record<string, RubricGradingItem>>;
 }): HtmlValue {
@@ -585,10 +589,25 @@ function RubricItemList({
   const isShown = (item: RenderedRubricItem) =>
     item.rubric_item.always_show_to_students || !!gradingItems[item.rubric_item.id]?.score;
 
-  const renderNode = (node: RubricTreeNode<RenderedRubricItem>): HtmlValue => {
+  const renderList = (
+    nodes: RubricTreeNode<RenderedRubricItem>[],
+    attributes: HtmlValue = '',
+  ): HtmlValue => {
+    const children = nodes.map(renderNode).filter((child) => child != null);
+    if (children.length === 0) return '';
+    // Safari drops list semantics from lists without bullets unless the role is explicit.
+    // oxlint-disable-next-line @html-eslint/no-redundant-role
+    return html`<ul class="list-unstyled mb-0" role="list" ${attributes}>
+      ${children}
+    </ul>`;
+  };
+
+  const renderNode = (node: RubricTreeNode<RenderedRubricItem>): HtmlValue | null => {
     if (!node.isGroup) {
       return isShown(node.item)
-        ? RubricItem({ item: node.item, item_grading: gradingItems[node.item.rubric_item.id] })
+        ? html`<li>
+            ${RubricItem({ item: node.item, item_grading: gradingItems[node.item.rubric_item.id] })}
+          </li>`
         : null;
     }
     const shownLeaves = leafItems(node).filter(isShown);
@@ -599,10 +618,11 @@ function RubricItemList({
       ),
     );
     const anySelected = shownLeaves.some((leaf) => gradingItems[leaf.rubric_item.id]?.score);
+    const labelId = `rubric-group-label-${submissionId}-${node.item.rubric_item.id}`;
     return html`
-      <div class="mb-1" data-testid="rubric-group-${node.item.rubric_item.id}">
+      <li class="mb-1" data-testid="rubric-group-${node.item.rubric_item.id}">
         <div class="fw-semibold">
-          <span data-testid="rubric-group-description">
+          <span id="${labelId}" data-testid="rubric-group-description">
             ${unsafeHtml(node.item.description_rendered ?? '')}
           </span>
           ${
@@ -619,11 +639,13 @@ function RubricItemList({
           }
           ${RubricExplanationButton({ explanation: node.item.explanation_rendered })}
         </div>
-        <div class="ms-2 ps-2 border-start">${node.children.map(renderNode)}</div>
-      </div>
+        <div class="ms-2 ps-2 border-start">
+          ${renderList(node.children, html`aria-labelledby="${labelId}"`)}
+        </div>
+      </li>
     `;
   };
-  return tree.map(renderNode);
+  return renderList(tree);
 }
 
 function RubricExplanationButton({ explanation }: { explanation: string | undefined }) {

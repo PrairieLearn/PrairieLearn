@@ -591,6 +591,20 @@ describe('parseAiRubricItems', () => {
     ]);
     expect(result.unrecognizedKeys).toEqual([]);
   });
+
+  it('numbers only the items, never the groups', () => {
+    const result = parseAiRubricItems({
+      ai_rubric_items: { '1': true, '2': true, '3': false },
+      rubric_items: [
+        makeRubricItem({ id: 'g', is_group: true, description: 'Part (a)' }),
+        makeRubricItem({ id: 'a', parent_id: 'g', description: 'first' }),
+        makeRubricItem({ id: 'b', parent_id: 'g', description: 'second' }),
+        makeRubricItem({ id: 'c', description: 'third' }),
+      ],
+    });
+    expect(result.appliedRubricItems).toEqual([{ rubric_item_id: 'a' }, { rubric_item_id: 'b' }]);
+    expect(result.unrecognizedKeys).toEqual([]);
+  });
 });
 
 describe('extractAiGradingTextFromCompletion', () => {
@@ -802,6 +816,46 @@ describe('generatePrompt', () => {
         grader_guidelines: brokenTemplate,
       }),
     ).rejects.toThrow(/Could not parse grader guidelines/);
+  });
+
+  it('shows groups as context for their items without numbering them', async () => {
+    const prompt = await generatePrompt({
+      ...baseArgs,
+      rubric_items: [
+        makeRubricItem({ id: 'g', is_group: true, description: 'Part (a)' }),
+        makeRubricItem({
+          id: 'h',
+          is_group: true,
+          parent_id: 'g',
+          description: 'Setup',
+          selection_rule: 'exactly_one',
+        }),
+        makeRubricItem({ id: 'a', parent_id: 'h', description: 'Correct equation' }),
+        makeRubricItem({ id: 'b', description: 'Final answer' }),
+      ],
+    });
+    expect(prompt.instructions).toContain('Groups are context for their items');
+    expect(prompt.messages[0].content).toContainEqual({
+      type: 'text',
+      text: [
+        '## Rubric items',
+        '',
+        'Rubric item number 1:',
+        'group: Part (a) > Setup (select one)',
+        'description: Correct equation',
+        '',
+        'Rubric item number 2:',
+        'description: Final answer',
+      ].join('\n'),
+    });
+  });
+
+  it('leaves group instructions out for rubrics without groups', async () => {
+    const prompt = await generatePrompt({
+      ...baseArgs,
+      rubric_items: [makeRubricItem({ id: 'a' })],
+    });
+    expect(prompt.instructions).not.toContain('Groups are context');
   });
 
   it('constructs one structured user message without system messages', async () => {

@@ -1,4 +1,5 @@
 import * as cheerio from 'cheerio';
+import { type AnyNode } from 'domhandler';
 import superjson from 'superjson';
 import { afterAll, assert, beforeAll, describe, expect, test } from 'vitest';
 
@@ -1311,6 +1312,15 @@ describe('Manual Grading', { timeout: 80_000, concurrent: false }, function () {
             groupBlock('Outer').find('[data-testid="rubric-group-points"]').first().text().trim(),
             '[+1.6]',
           );
+
+          const listLabel = (list: cheerio.Cheerio<AnyNode>) =>
+            $page(`#${list.attr('aria-labelledby')}`)
+              .text()
+              .trim();
+          for (const description of ['Select one', 'Outer', 'Inner']) {
+            assert.equal(listLabel(groupBlock(description).find('ul').first()), description);
+          }
+          assert.equal(listLabel(groupBlock('Inner').closest('ul[aria-labelledby]')), 'Outer');
         });
 
         test('a group cannot be applied as a grading item', async () => {
