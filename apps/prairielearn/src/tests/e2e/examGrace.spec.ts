@@ -619,6 +619,45 @@ test('keeps the question editable after a deadline extension', async ({
   expect(submission).toMatchObject({ raw_submitted_answer: { c: '23' }, grace_period: true });
 });
 
+test('saves at a short extended deadline when a separate grant refresh is unavailable', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id, { timeLimitMin: 2 });
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  await page.getByPlaceholder('number (3 sig figs)', { exact: true }).fill('17');
+
+  const extended = afterDeadline(80_000);
+  await extendExam(exam.assessmentInstanceId, student, extended);
+  await setDate(page, baseURL, afterDeadline(50_000), 'Public');
+  let expired = false;
+  await page.route('**/trpc/examGrace.context?*', (route) =>
+    expired ? route.continue() : route.abort(),
+  );
+  const update = page.waitForResponse('**/time_remaining');
+  await page.clock.fastForward(60_000);
+  expect(await (await update).json()).toMatchObject({
+    examGrace: { deadline: extended.toISOString(), canSave: true },
+  });
+
+  expired = true;
+  await setDate(page, baseURL, afterDeadline(81_000), 'Public');
+  await page.clock.fastForward(31_000);
+  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  const submission = await queryRow(
+    sql.select_latest_submission,
+    { instance_question_id: exam.instanceQuestionId },
+    SubmissionSchema,
+  );
+  expect(submission).toMatchObject({ raw_submitted_answer: { c: '17' }, grace_period: true });
+});
+
 test('keeps a confirmed extension when the next context refresh fails', async ({
   page,
   baseURL,

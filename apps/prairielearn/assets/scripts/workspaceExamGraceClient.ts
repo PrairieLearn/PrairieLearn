@@ -37,8 +37,8 @@ onDocumentReady(() => {
             hasWorkspaceFiles: data.hasWorkspaceFiles,
           });
         },
-        onServerUpdate: () => {
-          if (!countdown.signal.aborted) void controller.refreshContext();
+        onServerUpdate: (context) => {
+          if (!countdown.signal.aborted) void controller.refreshContext(context);
         },
       },
     );

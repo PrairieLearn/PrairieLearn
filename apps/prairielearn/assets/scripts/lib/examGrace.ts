@@ -10,6 +10,7 @@ import {
   EXAM_GRACE_ADMISSION_DURATION_MS,
   EXAM_GRACE_CLIENT_DURATION_MS,
   type ExamGraceClientConfig,
+  type ExamGraceClientContext,
   rememberExamGraceToken,
 } from '../../../src/lib/client/exam-grace.js';
 import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessmentInstance/client.js';
@@ -43,24 +44,28 @@ export function initializeExamGrace(
 
   rememberExamGraceToken(config.context);
 
+  const rememberContext = (context: ExamGraceClientContext) => {
+    if (context.canSave) {
+      Object.assign(config.context, context);
+      rememberExamGraceToken(context);
+    }
+    return context;
+  };
   const fetchContext = async () => {
     try {
       // Leave time to use the existing grant if the request stalls at expiry.
       const context = await client.examGrace.context.query(undefined, {
         signal: AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS),
       });
-      if (context.canSave) {
-        Object.assign(config.context, context);
-        rememberExamGraceToken(context);
-      }
-      return context;
+      return rememberContext(context);
     } catch {
       // Expiry can revoke ordinary access while an already-issued grant remains usable.
       return null;
     }
   };
   let pendingRefresh: ReturnType<typeof fetchContext> | undefined;
-  const refreshContext = () => {
+  const refreshContext = (fromTimer?: ExamGraceClientContext | null) => {
+    if (fromTimer != null) return Promise.resolve(rememberContext(fromTimer));
     pendingRefresh ??= fetchContext().finally(() => {
       pendingRefresh = undefined;
     });
@@ -89,6 +94,9 @@ export function initializeExamGrace(
       onResume(remainingMS);
       return;
     }
+    // A read-only response may identify a different deadline from the grant held by this tab.
+    let saveDeadline = context?.deadline ?? config.context.deadline;
+    const hasSaveGrant = () => config.context.canSave && config.context.deadline === saveDeadline;
     const formData: Record<string, string | string[]> = {};
     if (snapshot) {
       for (const key of new Set(snapshot.keys())) {
@@ -162,11 +170,12 @@ export function initializeExamGrace(
     ) => {
       // The server may have received a slow request just before answering it.
       serverClockOrigin = performance.now() - Date.parse(status.serverNow);
+      saveDeadline = status.deadline;
       const confirmedEnd = serverClockOrigin + Date.parse(status.clientEnd);
       clientEnd = status.phase === 'grace' ? confirmedEnd : Math.min(clientEnd, confirmedEnd);
       const canSave =
         (admissionEnd ?? clientEnd) > performance.now() &&
-        (admissionEnd !== undefined || status.phase === 'grace');
+        (admissionEnd !== undefined || (status.phase === 'grace' && hasSaveGrant()));
       saveButton.disabled = saving || captureFailed || !variantId || !canSave;
       return canSave;
     };
@@ -295,13 +304,13 @@ export function initializeExamGrace(
             : "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor.";
     };
     checkButton.addEventListener('click', () => void finishSavingPeriod());
-    saveButton.disabled = !variantId;
+    saveButton.disabled = !variantId || !hasSaveGrant();
     const tick = () => {
       window.clearTimeout(timer);
       if (settled) return;
       const remaining = Math.max(0, (admissionEnd ?? clientEnd) - performance.now());
       countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
-      if (remaining === 0 && !saving && !recovery) {
+      if ((remaining === 0 || !hasSaveGrant()) && !saving && !recovery) {
         void finishSavingPeriod();
       } else {
         timer = window.setTimeout(tick, 250);
@@ -318,7 +327,8 @@ export function initializeExamGrace(
         settled ||
         captureFailed ||
         requestedAt >= (admissionEnd ?? clientEnd) ||
-        !variantId
+        !variantId ||
+        !hasSaveGrant()
       ) {
         return;
       }

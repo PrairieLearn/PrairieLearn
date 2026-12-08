@@ -24,8 +24,8 @@ onDocumentReady(() => {
           abortController.abort();
           void controller.expire({ hasWorkspaceFiles: data.hasWorkspaceFiles });
         },
-        onServerUpdate: () => {
-          if (!abortController.signal.aborted) void controller.refreshContext();
+        onServerUpdate: (context) => {
+          if (!abortController.signal.aborted) void controller.refreshContext(context);
         },
       },
     );

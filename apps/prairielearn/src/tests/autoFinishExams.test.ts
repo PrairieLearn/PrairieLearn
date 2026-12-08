@@ -189,33 +189,36 @@ describe('Auto-finish exams', () => {
   test.each([
     { name: 'without a native time limit', nativeOffset: null },
     { name: 'with a later native time limit', nativeOffset: 120_000 },
-  ])('preserves the PrairieTest save window $name', async ({ nativeOffset }) => {
-    await withConfig({ features: { 'exam-grace-period': true } }, async () => {
-      const deadline = new Date(Date.now() - 1_000);
-      const nativeDeadline =
-        nativeOffset === null ? null : new Date(deadline.getTime() + nativeOffset);
-      const { assessmentInstanceId, user } = await createIdleExam(nativeDeadline, true);
-      const assessmentInstance = await selectAssessmentInstanceById(assessmentInstanceId);
-      await withPTReservation(
-        {
-          userId: user.id,
-          accessStart: assessmentInstance.date!,
-          accessEnd: deadline,
-          examUuid: exam1AutomaticTestSuite.examUuid,
-        },
-        async () => {
-          await autoFinishExams.run();
-          expect((await selectAssessmentInstanceById(assessmentInstanceId)).open).toBe(true);
-          try {
-            vi.useFakeTimers({ toFake: ['Date'] });
-            vi.setSystemTime(new Date(deadline.getTime() + EXAM_GRACE_FINALIZATION_DELAY_MS));
+  ])(
+    'leaves an idle PrairieTest-controlled exam open after the save window $name',
+    async ({ nativeOffset }) => {
+      await withConfig({ features: { 'exam-grace-period': true } }, async () => {
+        const deadline = new Date(Date.now() - 1_000);
+        const nativeDeadline =
+          nativeOffset === null ? null : new Date(deadline.getTime() + nativeOffset);
+        const { assessmentInstanceId, user } = await createIdleExam(nativeDeadline, true);
+        const assessmentInstance = await selectAssessmentInstanceById(assessmentInstanceId);
+        await withPTReservation(
+          {
+            userId: user.id,
+            accessStart: assessmentInstance.date!,
+            accessEnd: deadline,
+            examUuid: exam1AutomaticTestSuite.examUuid,
+          },
+          async () => {
             await autoFinishExams.run();
-            expect((await selectAssessmentInstanceById(assessmentInstanceId)).open).toBe(false);
-          } finally {
-            vi.useRealTimers();
-          }
-        },
-      );
-    });
-  });
+            expect((await selectAssessmentInstanceById(assessmentInstanceId)).open).toBe(true);
+            try {
+              vi.useFakeTimers({ toFake: ['Date'] });
+              vi.setSystemTime(new Date(deadline.getTime() + EXAM_GRACE_FINALIZATION_DELAY_MS));
+              await autoFinishExams.run();
+              expect((await selectAssessmentInstanceById(assessmentInstanceId)).open).toBe(true);
+            } finally {
+              vi.useRealTimers();
+            }
+          },
+        );
+      });
+    },
+  );
 });

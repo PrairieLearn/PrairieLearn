@@ -40,7 +40,9 @@ server, and at this point we update clientStart as well.
 
 *********************************************************************/
 
-export function setupCountdown(options: {
+export function setupCountdown<
+  T extends { serverRemainingMS: number; serverTimeLimitMS: number },
+>(options: {
   displaySelector: string;
   progressSelector: string;
   initialServerRemainingMS: number;
@@ -49,7 +51,8 @@ export function setupCountdown(options: {
   confirmExpiryWithServer?: boolean;
   signal?: AbortSignal;
   onTimerOut?: () => void;
-  onServerUpdate?: () => void;
+  serverUpdateHeaders?: HeadersInit;
+  onServerUpdate?: (data: T) => void;
   onRemainingTime?: Record<number, () => void>;
   onServerUpdateFail?: (remainingMS: number) => void;
   getBackgroundColor?: (remainingSec: number) => string;
@@ -103,10 +106,15 @@ export function setupCountdown(options: {
 
   function updateServerRemainingMS() {
     if (options.serverUpdateURL) {
-      fetch(options.serverUpdateURL, { signal: options.signal })
+      fetch(options.serverUpdateURL, {
+        signal: options.signal,
+        headers: options.serverUpdateHeaders,
+      })
         .then(async (response) => {
-          handleServerResponseRemainingMS(await response.json());
-          options.onServerUpdate?.();
+          const data: T = await response.json();
+          if (options.signal?.aborted) return;
+          options.onServerUpdate?.(data);
+          handleServerResponseRemainingMS(data);
         })
         .catch((err) => {
           // Don't handle abort errors - they're expected during cleanup

@@ -29,7 +29,7 @@ ORDER BY
 LIMIT
   1;
 
--- BLOCK extend_pt_reservation
+-- BLOCK set_pt_reservation_end
 UPDATE pt_reservations r
 SET
   access_end = $access_end

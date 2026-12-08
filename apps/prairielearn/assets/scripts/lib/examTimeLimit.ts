@@ -2,6 +2,7 @@ import { parseHTMLElement } from '@prairielearn/browser-utils';
 import { html } from '@prairielearn/html';
 
 import { skipNextFormConfirmation } from '../../../src/lib/client/confirm-on-unload.js';
+import type { ExamGraceClientContext } from '../../../src/lib/client/exam-grace.js';
 
 import { setupCountdown } from './countdown.js';
 
@@ -56,11 +57,15 @@ export function initializeExamTimeLimitCountdown(
   timeLimitData: ExamTimeLimitData,
   options: {
     onExpire?: () => void;
-    onServerUpdate?: () => void;
+    onServerUpdate?: (context?: ExamGraceClientContext | null) => void;
     signal?: AbortSignal;
   } = {},
 ) {
-  setupCountdown({
+  setupCountdown<{
+    serverRemainingMS: number;
+    serverTimeLimitMS: number;
+    examGrace?: ExamGraceClientContext | null;
+  }>({
     displaySelector: '#countdownDisplay',
     progressSelector: '#countdownProgress',
     initialServerRemainingMS: timeLimitData.serverRemainingMS,
@@ -69,7 +74,8 @@ export function initializeExamTimeLimitCountdown(
     // The grace handler freezes the question immediately and checks for deadline extensions itself.
     confirmExpiryWithServer: !options.onExpire,
     signal: options.signal,
-    onServerUpdate: options.onServerUpdate,
+    serverUpdateHeaders: options.onServerUpdate ? { 'X-Exam-Grace': '1' } : undefined,
+    onServerUpdate: (data) => options.onServerUpdate?.(data.examGrace),
     onTimerOut: () => {
       const countdown = document.querySelector('#countdownDisplay');
       if (countdown) countdown.innerHTML = 'expired';

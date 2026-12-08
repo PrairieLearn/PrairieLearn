@@ -82,10 +82,6 @@ WHERE
     OR r.access_end = $exam_access_end
   )
   AND (
-    $max_access_end::timestamptz IS NULL
-    OR r.access_end <= $max_access_end
-  )
-  AND (
     $reference_date::timestamptz IS NULL
     OR $reference_date BETWEEN r.access_start AND r.access_end
   )
@@ -121,6 +117,7 @@ WHERE
     )
   )
 ORDER BY
+  (r.access_end <= $date_limit::timestamptz) DESC,
   r.id
 LIMIT
   1;
