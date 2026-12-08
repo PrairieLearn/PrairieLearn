@@ -22,8 +22,6 @@ import {
   type RequestChangesResult,
   type ReviewDecision,
   type ReviewPart,
-  type ReviewSnapshot,
-  type ServiceReview,
   SteerInputSchema,
   type Usage,
   UsageDecisionSchema,
@@ -249,8 +247,6 @@ interface Deadline {
  */
 interface ReviewRecord {
   id: string;
-  /** Contents are placeholders; per-file KV entries keep durable values small. */
-  snapshot: ReviewSnapshot;
   result: RequestChangesResult | null;
   /**
    * Keeps the result from being delivered in a turn of its own; it goes to the agent with the
@@ -345,8 +341,9 @@ interface ActiveTurn {
 const FEEDBACK_PER_TURN = 3;
 const FEEDBACK_PER_CONVERSATION = 10;
 
-const reviewFileKey = (reviewId: string, index: number) => `review-file:${reviewId}:${index}`;
 const reviewKey = (reviewId: string) => `review:${reviewId}`;
+export const reviewSnapshotKey = (conversationId: string, reviewId: string) =>
+  `reviews/${conversationId}/${reviewId}.json`;
 
 const DENIED: RequestChangesResult = {
   decision: 'denied',
@@ -1583,13 +1580,16 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       };
     }
     const turn = this.active;
-    let snapshot: ReviewSnapshot;
+    const id = crypto.randomUUID();
+    const key = reviewSnapshotKey(this.name, id);
     try {
-      const capture = await this.sandbox.captureReview(source);
-      if ('unsupported' in capture) {
-        return { success: false, text: `Could not submit the review: ${capture.unsupported}` };
+      const capture = await this.sandbox.captureReview(source, key);
+      if (capture.status === 'unsupported') {
+        return { success: false, text: `Could not submit the review: ${capture.message}` };
       }
-      snapshot = capture;
+      if (capture.status === 'empty') {
+        return { success: false, text: 'There are no course changes to review.' };
+      }
     } catch (error) {
       this.reportError(error);
       return {
@@ -1599,17 +1599,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     // Parallel calls can each pass the first check while capturing.
     if (this.record.review) {
+      await this.env.CHECKPOINTS.delete(key).catch(() => {});
       return { success: false, text: 'Another submission is already waiting for the instructor.' };
     }
     // A turn that stopped or failed during capture can no longer show the review, so it must not
     // record one.
     if (!turn || this.active !== turn || turn.stop || !this.native?.streaming) {
+      await this.env.CHECKPOINTS.delete(key).catch(() => {});
       return { success: false, text: 'The turn ended before the changes were submitted.' };
     }
-    if (snapshot.additions.length === 0 && snapshot.deletions.length === 0) {
-      return { success: false, text: 'There are no course changes to review.' };
-    }
-    const id = crypto.randomUUID();
     const autoApprove = this.approvalMode === 'always_approve';
     if (autoApprove) this.autoApprovingReviewId = id;
     this.ctx.storage.kv.put(reviewKey(id), {
@@ -1619,17 +1617,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       jobSequenceId: null,
       result: null,
     } satisfies StoredCourseChanges);
-    snapshot.additions.forEach((file, index) =>
-      this.ctx.storage.kv.put(reviewFileKey(id, index), file.contents),
-    );
     this.setRecord({
       ...this.record,
       review: {
         id,
-        snapshot: {
-          ...snapshot,
-          additions: snapshot.additions.map(({ path }) => ({ path, contents: '' })),
-        },
         result: null,
         waitsForResume: false,
       },
@@ -1650,13 +1641,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     };
   }
 
-  private reviewFiles(review: ReviewRecord) {
-    return review.snapshot.additions.map((file, index) => ({
-      path: file.path,
-      contents: this.ctx.storage.kv.get<string>(reviewFileKey(review.id, index))!,
-    }));
-  }
-
   /** Automatic approval finished; a review PrairieLearn refused waits for the instructor. */
   private finishAutoApproving(reviewId: string) {
     if (this.autoApprovingReviewId !== reviewId) return;
@@ -1668,40 +1652,39 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private settleReview(reviewId: string) {
     const review = this.record.review;
     if (review?.id !== reviewId) return;
-    review.snapshot.additions.forEach((_, index) =>
-      this.ctx.storage.kv.delete(reviewFileKey(review.id, index)),
-    );
+    void this.schedule(0, 'deleteReviewSnapshot', reviewSnapshotKey(this.name, review.id), {
+      retry: { maxAttempts: 3 },
+    }).catch((error: unknown) => this.reportError(error));
     this.setRecord({ ...this.record, review: null });
   }
 
   /** Before the agent continues, make saved local files the next review's baseline. */
   private async advanceLocalBaseline(review: ReviewRecord) {
     if (review.result?.publication.status !== 'saved_locally') return;
-    await this.sandbox.advanceLocalBaseline([
-      ...this.reviewFiles(review),
-      ...review.snapshot.deletions.map((file) => ({ path: file.path, contents: null })),
-    ]);
+    await this.sandbox.advanceLocalBaseline(reviewSnapshotKey(this.name, review.id));
   }
 
   /**
    * The review remains available without restoring or waking a sandbox, for good. The snapshot of
-   * file changes is kept only until the agent receives their result: pending reads include it to
-   * render the diff, while `forSave` serves it only for changes marked running.
+   * file changes is kept in R2 only until the agent receives their result: pending reads include
+   * its R2 key to render the diff, while `forSave` serves it only for changes marked running. The
+   * route handler streams the R2 object directly to PrairieLearn without buffering it across RPC.
    */
   getReview(
     reviewId: string,
     { forSave = false }: { forSave?: boolean } = {},
-  ): ServiceReview | null {
+  ): { review: Omit<ChangesReview, 'snapshot'>; snapshotKey: string | null } | null {
     const changes = this.storedCourseChanges(reviewId);
     if (!changes) return null;
     const review = this.record.review;
     const includeSnapshot = forSave ? changes.running : !changes.running && !changes.result;
-    const snapshot =
-      includeSnapshot && review?.id === reviewId
-        ? { ...review.snapshot, additions: this.reviewFiles(review) }
-        : null;
+    const snapshotKey =
+      includeSnapshot && review?.id === reviewId ? reviewSnapshotKey(this.name, reviewId) : null;
     const { autoApproved, running, result } = changes;
-    return { id: reviewId, kind: 'changes', snapshot, autoApproved, running, result };
+    return {
+      review: { id: reviewId, kind: 'changes', autoApproved, running, result },
+      snapshotKey,
+    };
   }
 
   /**
@@ -1860,7 +1843,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     };
     const stored = active();
     if (!stored) return;
-    const type = this.record.review!.snapshot.type;
+    const type = this.record.config.type;
 
     const scheduleNext = async (delaySeconds: number) => {
       const nextStep = step + 1;
@@ -1945,10 +1928,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (review?.id !== reviewId) return;
     if (result.viaMessage) {
       // The browser sends the message next; its turn delivers the denial instead of a turn here.
-      review.snapshot.additions.forEach((_, index) =>
-        this.ctx.storage.kv.delete(reviewFileKey(review.id, index)),
-      );
-      this.setRecord({ ...this.record, review: null, deniedByMessage: reviewId });
+      this.settleReview(reviewId);
+      this.setRecord({ ...this.record, deniedByMessage: reviewId });
     } else {
       this.setRecord({ ...this.record, review: { ...review, result } });
     }
@@ -2084,6 +2065,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
 
   async deleteLocalSource(archiveKey: string) {
     await this.env.CHECKPOINTS.delete(archiveKey);
+  }
+
+  async deleteReviewSnapshot(key: string) {
+    await this.env.CHECKPOINTS.delete(key);
   }
 
   /** A committed backup is required before discarding a sandbox containing edits. */

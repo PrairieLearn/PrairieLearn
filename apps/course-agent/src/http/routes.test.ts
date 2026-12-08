@@ -75,3 +75,34 @@ describe('uploads', () => {
     expect(bucket.size).toBe(0);
   });
 });
+
+describe('reviews', () => {
+  it('streams an R2-backed review snapshot inside the review envelope', async () => {
+    const conversationId = crypto.randomUUID();
+    const reviewId = crypto.randomUUID();
+    const key = `reviews/${conversationId}/${reviewId}.json`;
+    const review = {
+      id: reviewId,
+      kind: 'changes' as const,
+      autoApproved: false,
+      running: false,
+      result: null,
+    };
+    const snapshot = { type: 'local' as const, additions: [], deletions: [] };
+    vi.mocked(getAgentByName).mockResolvedValue({
+      getReview: vi.fn(async () => ({ review, snapshotKey: key })),
+    } as unknown as Awaited<ReturnType<typeof getAgentByName>>);
+    const CHECKPOINTS = {
+      get: vi.fn(async (requestedKey: string) =>
+        requestedKey === key ? { body: new Response(JSON.stringify(snapshot)).body } : null,
+      ),
+    };
+    const response = await app.request(
+      `/conversations/${conversationId}/reviews/${reviewId}`,
+      { headers: { Authorization: 'Bearer test-token' } },
+      { PL_SERVICE_TOKEN: 'test-token', CHECKPOINTS } as unknown as Env,
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ...review, snapshot });
+  });
+});

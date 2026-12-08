@@ -1,8 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
-import { createReviewDiffFile } from './review-diff.js';
+import { execa } from 'execa';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import type { ServerJob } from '../../../lib/server-jobs.js';
+
+import { checkReviewConflicts } from './review-conflicts.js';
+import {
+  MAX_REVIEW_DISPLAYED_DELETION_BYTES,
+  MAX_REVIEW_DISPLAYED_DELETION_FILES,
+  createReviewDiff,
+  createReviewDiffFile,
+} from './review-diff.js';
 
 const base64 = (text: string) => Buffer.from(text).toString('base64');
+const base = (text: string) => ({ size: text.length, contents: Buffer.from(text) });
 
 describe('createReviewDiffFile', () => {
   it('diffs added, modified, and deleted text files', () => {
@@ -11,11 +25,11 @@ describe('createReviewDiffFile', () => {
     expect(added.patch).toContain('--- /dev/null\n+++ a.txt');
     expect(added.patch).toContain('+new');
 
-    const modified = createReviewDiffFile('b.txt', Buffer.from('old\n'), base64('new\n'));
+    const modified = createReviewDiffFile('b.txt', base('old\n'), base64('new\n'));
     expect(modified).toMatchObject({ change: 'modified', bytes: 4 });
     expect(modified.patch).toContain('-old\n+new');
 
-    const deleted = createReviewDiffFile('c.txt', Buffer.from('gone!\n'), undefined);
+    const deleted = createReviewDiffFile('c.txt', base('gone!\n'), undefined);
     expect(deleted).toMatchObject({ change: 'deleted', bytes: 6 });
     expect(deleted.patch).toContain('--- c.txt\n+++ /dev/null');
   });
@@ -26,9 +40,9 @@ describe('createReviewDiffFile', () => {
       deletions: 0,
     });
     expect(
-      createReviewDiffFile('b.txt', Buffer.from('keep\nold\ngone\n'), base64('keep\nnew\n')),
+      createReviewDiffFile('b.txt', base('keep\nold\ngone\n'), base64('keep\nnew\n')),
     ).toMatchObject({ additions: 1, deletions: 2 });
-    expect(createReviewDiffFile('c.txt', Buffer.from('gone!\n'), undefined)).toMatchObject({
+    expect(createReviewDiffFile('c.txt', base('gone!\n'), undefined)).toMatchObject({
       additions: 0,
       deletions: 1,
     });
@@ -41,12 +55,186 @@ describe('createReviewDiffFile', () => {
       change: 'added',
       bytes: 6,
       patch: null,
+      hidden: false,
       additions: 0,
       deletions: 0,
     });
-    expect(createReviewDiffFile('b.txt', image, base64('text\n'))).toMatchObject({
+    expect(
+      createReviewDiffFile('b.txt', { size: image.length, contents: image }, base64('text\n')),
+    ).toMatchObject({
       change: 'modified',
       patch: null,
     });
+  });
+});
+
+describe('GitHub reviews', () => {
+  let directory: string;
+  const git = async (args: string[], input?: string) =>
+    (await execa('git', args, { cwd: directory, input })).stdout;
+
+  /** Commit files with Git plumbing, which can also commit a symlink with any target. */
+  async function commit(
+    files: Record<string, { contents: string; mode?: string }>,
+    parent?: string,
+  ) {
+    const lines: string[] = [];
+    for (const [file, { contents, mode = '100644' }] of Object.entries(files)) {
+      lines.push(`${mode} ${await git(['hash-object', '-w', '--stdin'], contents)}\t${file}\0`);
+    }
+    await execa('git', ['read-tree', '--empty'], { cwd: directory });
+    await git(['update-index', '-z', '--index-info'], lines.join(''));
+    const tree = await git(['write-tree']);
+    return await git(['commit-tree', tree, '-m', 'Commit', ...(parent ? ['-p', parent] : [])]);
+  }
+
+  beforeEach(async () => {
+    directory = await mkdtemp(path.join(os.tmpdir(), 'pl-review-diff-'));
+    await git(['init', '--initial-branch=main']);
+    await git(['config', 'user.name', 'Test']);
+    await git(['config', 'user.email', 'test@example.com']);
+  });
+
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it('diffs executable files, and shows large deletions without contents', async () => {
+    const large = 'x'.repeat(MAX_REVIEW_DISPLAYED_DELETION_BYTES + 1);
+    const baseCommit = await commit({
+      'large.js': { contents: large },
+      'run.sh': { contents: 'echo old\n', mode: '100755' },
+    });
+    const course = { path: directory, repository: null, branch: 'main' };
+    const snapshot = {
+      type: 'github' as const,
+      repository: 'PrairieLearn/course',
+      branch: 'main',
+      baseCommit,
+      additions: [{ path: 'run.sh', contents: base64('echo new\n') }],
+      deletions: [{ path: 'large.js' }],
+    };
+    const files = await createReviewDiff(course, snapshot);
+    expect(files).toHaveLength(2);
+    expect(files[0]).toMatchObject({ path: 'run.sh', change: 'modified', hidden: false });
+    expect(files[0].patch).toContain('-echo old\n+echo new');
+    // The deletions total more than the display budget, so none of their contents are read.
+    expect(files[1]).toMatchObject({
+      path: 'large.js',
+      change: 'deleted',
+      bytes: large.length,
+      patch: null,
+      hidden: true,
+    });
+  });
+
+  it('hides deletion contents when deleting more files than the display count limit', async () => {
+    const deletedCount = MAX_REVIEW_DISPLAYED_DELETION_FILES + 1;
+    const filesToCommit = Object.fromEntries(
+      Array.from({ length: deletedCount }, (_, i) => [`dir/${i}.txt`, { contents: 'x' }]),
+    );
+    const baseCommit = await commit(filesToCommit);
+    const course = { path: directory, repository: null, branch: 'main' };
+    const snapshot = {
+      type: 'github' as const,
+      repository: 'PrairieLearn/course',
+      branch: 'main',
+      baseCommit,
+      additions: [],
+      deletions: Object.keys(filesToCommit).map((file) => ({ path: file })),
+    };
+    const files = await createReviewDiff(course, snapshot);
+    expect(files).toHaveLength(deletedCount);
+    expect(files.every((file) => file.hidden && file.patch === null && file.bytes === 1)).toBe(
+      true,
+    );
+  });
+
+  it('refuses to write through a file that became a symlink with the same blob ID', async () => {
+    const baseCommit = await commit({ 'a.txt': { contents: 'target' } });
+    const head = await commit({ 'a.txt': { contents: 'target', mode: '120000' } }, baseCommit);
+    await git(['reset', '--hard', head]);
+    const course = { path: directory, repository: null, branch: 'main' };
+    const snapshot = {
+      type: 'github' as const,
+      repository: 'PrairieLearn/course',
+      branch: 'main',
+      baseCommit,
+      additions: [{ path: 'a.txt', contents: base64('new') }],
+      deletions: [],
+    };
+    const job = { data: {} as Record<string, unknown> } as ServerJob;
+    await expect(checkReviewConflicts(course, snapshot, job)).rejects.toThrow(
+      "Course files became symlinks or submodules since this proposal, and reviews can't write to them: a.txt.",
+    );
+  });
+
+  it('detects conflicts and symlink ancestors across file/directory replacements', async () => {
+    const baseCommit = await commit({ 'dir/a.txt': { contents: 'a' } });
+    const head = await commit(
+      {
+        'dir/a.txt': { contents: 'a' },
+        'dir/b.txt': { contents: 'added upstream' },
+        link: { contents: '/outside', mode: '120000' },
+        existing: { contents: 'file upstream' },
+      },
+      baseCommit,
+    );
+    await git(['reset', '--hard', head]);
+    const course = { path: directory, repository: null, branch: 'main' };
+
+    // Replacing dir/ with a file must conflict on newly committed dir/b.txt instead of wiping it.
+    const replaceDirJob = { data: {} as Record<string, unknown> } as ServerJob;
+    await expect(
+      checkReviewConflicts(
+        course,
+        {
+          type: 'github',
+          repository: 'PrairieLearn/course',
+          branch: 'main',
+          baseCommit,
+          additions: [{ path: 'dir', contents: base64('now a file') }],
+          deletions: [{ path: 'dir/a.txt' }],
+        },
+        replaceDirJob,
+      ),
+    ).rejects.toThrow('Course files changed since this proposal: dir/b.txt.');
+    expect(replaceDirJob.data.courseAgentConflict).toEqual({ paths: ['dir/b.txt'] });
+
+    // Writing inside a path whose ancestor became a symlink must be refused.
+    const symlinkAncestorJob = { data: {} as Record<string, unknown> } as ServerJob;
+    await expect(
+      checkReviewConflicts(
+        course,
+        {
+          type: 'github',
+          repository: 'PrairieLearn/course',
+          branch: 'main',
+          baseCommit,
+          additions: [{ path: 'link/new.txt', contents: base64('evil') }],
+          deletions: [],
+        },
+        symlinkAncestorJob,
+      ),
+    ).rejects.toThrow(
+      "Course files became symlinks or submodules since this proposal, and reviews can't write to them: link.",
+    );
+
+    // Writing inside a path that became a regular file upstream must conflict on that file.
+    const fileAncestorJob = { data: {} as Record<string, unknown> } as ServerJob;
+    await expect(
+      checkReviewConflicts(
+        course,
+        {
+          type: 'github',
+          repository: 'PrairieLearn/course',
+          branch: 'main',
+          baseCommit,
+          additions: [{ path: 'existing/child.txt', contents: base64('child') }],
+          deletions: [],
+        },
+        fileAncestorJob,
+      ),
+    ).rejects.toThrow('Course files changed since this proposal: existing.');
   });
 });

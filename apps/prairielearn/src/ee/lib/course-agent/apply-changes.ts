@@ -119,6 +119,64 @@ export async function getReview(
  * changes, asks PrairieLearn to save them. The caller must have checked that they own the
  * conversation.
  */
+/** Writes a review's files. Deletions go first, so a file can replace a directory or the reverse. */
+export function createReviewEditor(
+  locals: ConstructorParameters<typeof MultiEditor>[0]['locals'],
+  snapshot: ReviewSnapshot,
+  description: string,
+) {
+  const { course } = locals;
+  const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
+  const deletedPaths = snapshot.deletions.map((file) => file.path);
+  const deletedDirectories = new Set<string>();
+  for (const file of deletedPaths) {
+    for (let dir = path.posix.dirname(file); dir !== '.'; dir = path.posix.dirname(dir)) {
+      deletedDirectories.add(dir);
+    }
+  }
+  const replacedRoots = new Set(
+    snapshot.additions.map((file) => file.path).filter((file) => deletedDirectories.has(file)),
+  );
+  // Remove only the empty directories under a replaced root, deepest first, so unexpected or
+  // untracked local files aren't silently wiped.
+  const removeEmptyDirectories: string[] = [];
+  if (replacedRoots.size > 0) {
+    for (const dir of deletedDirectories) {
+      for (let ancestor = dir; ancestor !== '.'; ancestor = path.posix.dirname(ancestor)) {
+        if (replacedRoots.has(ancestor)) {
+          removeEmptyDirectories.push(dir);
+          break;
+        }
+      }
+    }
+    removeEmptyDirectories.sort((a, b) => b.split('/').length - a.split('/').length);
+  }
+  return new MultiEditor({ locals, description }, [
+    ...(deletedPaths.length > 0
+      ? [
+          new FileDeleteEditor({
+            locals,
+            container,
+            deletePaths: deletedPaths.map((file) => path.join(course.path, file)),
+            removeEmptyDirectories: removeEmptyDirectories.map((dir) =>
+              path.join(course.path, dir),
+            ),
+          }),
+        ]
+      : []),
+    new FileUploadEditor({
+      locals,
+      container,
+      files: Object.fromEntries(
+        snapshot.additions.map((file) => [
+          path.join(course.path, file.path),
+          Buffer.from(file.contents, 'base64'),
+        ]),
+      ),
+    }),
+  ]);
+}
+
 export async function postReviewDecision({
   conversation,
   reviewId,
@@ -206,23 +264,7 @@ export async function applyReviewedChanges(
       authn_user: user,
     },
   };
-  const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
-  const editor = new MultiEditor({ locals, description: jobDescriptions[snapshot.type] }, [
-    new FileUploadEditor({
-      locals,
-      container,
-      files: Object.fromEntries(
-        snapshot.additions.map((file) => [
-          path.join(course.path, file.path),
-          Buffer.from(file.contents, 'base64'),
-        ]),
-      ),
-    }),
-    ...snapshot.deletions.map(
-      (file) =>
-        new FileDeleteEditor({ locals, container, deletePath: path.join(course.path, file.path) }),
-    ),
-  ]);
+  const editor = createReviewEditor(locals, snapshot, jobDescriptions[snapshot.type]);
   let serverJob: ServerJobExecutor;
   try {
     serverJob = await editor.prepareServerJob();

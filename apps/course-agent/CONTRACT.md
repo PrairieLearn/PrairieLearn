@@ -135,20 +135,20 @@ The call shows in chat like any other tool call, with its arguments, so staff ca
 
 A review is a snapshot of the agent's edits that an instructor approves or denies in PrairieLearn, with the outcome delivered back to the agent in a later turn. Each fact has one owner:
 
-| Fact                                               | Owner                                       | Held in                                                                                  |
-| -------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Review ID, snapshot (paths, base commit, contents) | Conversation DO                             | Private record; file contents in separate durable entries                                |
-| Whether the agent has received the result          | Conversation DO                             | Private record (`review` is dropped once Codex accepts the delivery turn)                |
-| Decision, result                                   | Conversation DO                             | A `review:<id>` durable entry, kept after delivery so the card can show it               |
-| Saving approved changes                            | PrairieLearn                                | The editor job, which the DO polls for the result                                        |
-| Diff shown to the instructor                       | PrairieLearn, computed on request           | Saved contents plus immutable Git objects in the course checkout; never the live sandbox |
-| Where each delivery turn began in chat history     | Conversation DO, written once Codex accepts | A `data-turn` part with a one-line summary, used only to catch up a restored thread      |
+| Fact                                               | Owner                                       | Held in                                                                                   |
+| -------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Review ID, snapshot (paths, base commit, contents) | Conversation DO                             | Review ID in private record; snapshot JSON in R2 under `reviews/<conversation>/<id>.json` |
+| Whether the agent has received the result          | Conversation DO                             | Private record (`review` is dropped once Codex accepts the delivery turn)                 |
+| Decision, result                                   | Conversation DO                             | A `review:<id>` durable entry, kept after delivery so the card can show it                |
+| Saving approved changes                            | PrairieLearn                                | The editor job, which the DO polls for the result                                         |
+| Diff shown to the instructor                       | PrairieLearn, computed on request           | Saved contents plus immutable Git objects in the course checkout; never the live sandbox  |
+| Where each delivery turn began in chat history     | Conversation DO, written once Codex accepts | A `data-turn` part with a one-line summary, used only to catch up a restored thread       |
 
 Chat history shows a review as a `data-review` part containing only its ID; the card loads everything else through PrairieLearn, which reads it from the DO, so history is never rewritten to record a decision or result.
 
 ### Capture
 
-`request_changes({})` is a native dynamic tool handled by the DO. `CourseSandbox.captureReview()` uses Git to find tracked changes against the base commit and untracked files, then reads them through the sandbox SDK; agent tools are not paused, so concurrent writes may produce a mixed snapshot, and approval saves the captured bytes regardless of later edits. The tool returns as soon as the snapshot is saved, telling the agent the decision arrives in a later message, and the turn continues. Only one review may await its result: another call, a call with no changes, or one whose turn stopped or failed during capture returns an error and records nothing. See [Reviewing course edits](README.md#review-limits) for supported file types and size limits.
+`request_changes({})` is a native dynamic tool handled by the DO. `CourseSandbox.captureReview()` runs a single in-container script using Git and `lstat` to find tracked changes against the base commit and untracked files; agent tools are not paused, so concurrent writes may produce a mixed snapshot, and approval saves the captured bytes regardless of later edits. The tool returns as soon as the snapshot is saved to R2 and recorded, telling the agent the decision arrives in a later message, and the turn continues. Only one review may await its result: another call, a call with no changes, or one whose turn stopped or failed during capture returns an error and records nothing. See [Reviewing course edits](README.md#review-limits) for supported file types and size limits.
 
 ### Approval mode
 

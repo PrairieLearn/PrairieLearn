@@ -113,12 +113,25 @@ export const CreateConversationInput = z.object({
 
 export const SetApprovalModeInput = z.object({ approvalMode: ApprovalModeSchema });
 
-// Leave room for base64 encoding within the Durable Object's 2 MB storage-entry limit.
-// TODO: Store review contents in R2 and stream them to PL instead of buffering whole reviews.
+// Keep individual files small so PrairieLearn can diff them in memory.
 export const MAX_REVIEW_FILE_BYTES = 1024 * 1024;
-// Capture counts base64-encoded originals and proposed contents; leave room for metadata
-// under Cloudflare's 32 MiB serialized RPC limit.
+// Capture counts the base64-encoded proposed contents and the originals of modified files, which
+// PL reads to display the diff. Deleted files don't count: PL reads them from its own checkout.
+// Leaves room under Cloudflare's 128 MiB Worker isolate memory limit when capturing a snapshot.
 export const MAX_REVIEW_BYTES = 20 * 1024 * 1024;
+// Large enough to delete a directory of vendored assets, such as a copy of MathJax with about
+// 32,000 files. PL never passes review paths as command arguments.
+export const MAX_REVIEW_FILES = 50_000;
+// UTF-8 bytes of all paths together. MathJax's paths take 2.9 MB.
+export const MAX_REVIEW_PATH_BYTES = 4 * 1024 * 1024;
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (const ch of value) {
+    const code = ch.codePointAt(0)!;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
 
 const ReviewPathSchema = z
   .string()
@@ -208,8 +221,10 @@ export const RequestChangesResultSchema = z
 export type RequestChangesResult = z.infer<typeof RequestChangesResultSchema>;
 
 const ReviewFilesShape = {
-  additions: z.array(z.object({ path: ReviewPathSchema, contents: ReviewContentsSchema })).max(100),
-  deletions: z.array(z.object({ path: ReviewPathSchema })).max(100),
+  additions: z
+    .array(z.object({ path: ReviewPathSchema, contents: ReviewContentsSchema }))
+    .max(MAX_REVIEW_FILES),
+  deletions: z.array(z.object({ path: ReviewPathSchema })).max(MAX_REVIEW_FILES),
 };
 
 /** Captured file contents for instructor review, independent of the live sandbox. */
@@ -227,8 +242,9 @@ export const ReviewSnapshotSchema = z
   .refine((snapshot) => {
     const paths = [...snapshot.additions, ...snapshot.deletions].map((file) => file.path);
     return (
-      paths.length <= 100 &&
+      paths.length <= MAX_REVIEW_FILES &&
       new Set(paths).size === paths.length &&
+      paths.reduce((size, path) => size + utf8ByteLength(path), 0) <= MAX_REVIEW_PATH_BYTES &&
       snapshot.additions.reduce((size, file) => size + file.contents.length, 0) <= MAX_REVIEW_BYTES
     );
   });
