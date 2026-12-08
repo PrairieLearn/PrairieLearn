@@ -25,7 +25,7 @@ import {
   type User,
   VariantSchema,
 } from './db-types.js';
-import { isExamGracePeriodActive } from './exam-grace-context.js';
+import { shouldDeferExamAutoFinish } from './exam-grace-context.js';
 import { gradeVariant } from './grading.js';
 import { getGroupId } from './groups.js';
 import * as ltiOutcomes from './ltiOutcomes.js';
@@ -277,7 +277,7 @@ export async function closeAssessmentInstance({
  * @param params.authn_user_id - The current authenticated user.
  * @param params.requireOpen - Whether to enforce that the assessment instance is open before grading.
  * @param params.close - Whether to close the assessment instance after grading.
- * @param params.respectExamGracePeriod - Whether to defer closing and grading during the grace window or an active grace save.
+ * @param params.respectExamGracePeriod - Whether to respect PrairieTest control, the grace window, and active grace saves before finishing.
  * @param params.ignoreGradeRateLimit - Whether to ignore grade rate limits.
  * @param params.ignoreRealTimeGradingDisabled - Whether to ignore real-time grading disabled checks.
  * @param params.client_fingerprint_id - The client fingerprint ID.
@@ -328,7 +328,7 @@ export async function gradeAssessmentInstance({
             assessment_instance_id,
             now: new Date(),
           })) ||
-            (await isExamGracePeriodActive({ assessmentInstance, now: new Date() })))
+            (await shouldDeferExamAutoFinish({ assessmentInstance, now: new Date() })))
         ) {
           return false;
         }
