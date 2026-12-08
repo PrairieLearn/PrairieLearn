@@ -10,7 +10,7 @@ import {
 } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import { makeAssessmentInstance } from '../../lib/assessment.js';
+import { gradeAssessmentInstance, makeAssessmentInstance } from '../../lib/assessment.js';
 import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
 import {
   EXAM_GRACE_FINALIZATION_DELAY_MS,
@@ -721,58 +721,88 @@ test('saves at a short extended deadline when a separate grant refresh is unavai
   expect(submission).toMatchObject({ raw_submitted_answer: { c: '17' }, grace_period: true });
 });
 
-test('keeps a confirmed extension when the next context refresh fails', async ({
-  page,
-  baseURL,
-  courseInstance,
-  student,
-}) => {
-  const exam = await setupExam(student, courseInstance.id, { timeLimitMin: 2 });
-  await page.clock.install({ time: start });
-  await setDate(page, baseURL, start, 'Public');
-  await page.goto(exam.questionUrl);
-  const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
-  await answer.fill('17');
+for (const closed of [false, true]) {
+  test(
+    closed
+      ? 'keeps the draft frozen if the extended exam was closed'
+      : 'keeps a confirmed extension when the next context refresh fails',
+    async ({ page, baseURL, courseInstance, student }) => {
+      const exam = await setupExam(student, courseInstance.id, { timeLimitMin: 2 });
+      await page.clock.install({ time: start });
+      await setDate(page, baseURL, start, 'Public');
+      await page.goto(exam.questionUrl);
+      const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
+      await answer.fill('17');
 
-  await extendExam(exam.assessmentInstanceId, student, afterDeadline(70_000));
-  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+      await extendExam(exam.assessmentInstanceId, student, afterDeadline(70_000));
+      await setDate(page, baseURL, afterDeadline(1_000), 'Public');
 
-  // The old countdown still has a short time left when it starts refreshing the grant.
-  await page.route('**/time_remaining', (route) =>
-    route.fulfill({ json: { serverRemainingMS: 2_000, serverTimeLimitMS: 120_000 } }),
-  );
-  const contextUrl = '**/trpc/examGrace.context?*';
-  await page.route(contextUrl, (route) => route.abort());
-  await page.route(
-    contextUrl,
-    async (route) => {
-      await expect(page.locator('.question-container')).toHaveJSProperty('inert', true);
-      await route.continue();
+      // The old countdown still has a short time left when it starts refreshing the grant.
+      await page.route('**/time_remaining', (route) =>
+        route.fulfill({ json: { serverRemainingMS: 2_000, serverTimeLimitMS: 120_000 } }),
+      );
+      const contextUrl = '**/trpc/examGrace.context?*';
+      await page.route(
+        contextUrl,
+        async (route) => {
+          if (!closed) return await route.abort();
+          await gradeAssessmentInstance({
+            assessment_instance_id: exam.assessmentInstanceId,
+            user_id: student.id,
+            authn_user_id: student.id,
+            requireOpen: true,
+            close: true,
+            ignoreGradeRateLimit: true,
+            ignoreRealTimeGradingDisabled: true,
+            client_fingerprint_id: null,
+          });
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      await page.route(
+        contextUrl,
+        async (route) => {
+          await expect(page.locator('.question-container')).toHaveJSProperty('inert', true);
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      const pendingRefresh = page.waitForRequest(contextUrl);
+      await page.clock.fastForward(60_000);
+      await pendingRefresh;
+
+      // The local deadline must freeze the question even if the timer endpoint stops responding.
+      await page.route('**/time_remaining', async (route) => {
+        await expect(page.locator('.question-container')).toHaveJSProperty('inert', true);
+        await route.abort();
+      });
+      const confirmed = page.waitForResponse(contextUrl);
+      const followUpFailed = closed
+        ? page.waitForResponse(
+            (response) =>
+              response.url().includes('/trpc/examGrace.context?') && response.status() === 403,
+          )
+        : page.waitForEvent('requestfailed', (request) =>
+            request.url().includes('/trpc/examGrace.context?'),
+          );
+      await page.clock.fastForward(3_000);
+      expect((await confirmed).ok()).toBe(true);
+      await followUpFailed;
+
+      if (closed) {
+        await expect(page.getByRole('dialog')).toBeVisible();
+        await expect(page.locator('.question-container')).toHaveJSProperty('inert', true);
+        await expect(answer).toHaveValue('17');
+        return;
+      }
+      await expect(page.getByText('Time remaining: 1 min')).toBeVisible();
+      await expect(page.getByRole('dialog', { name: 'Time limit expired' })).not.toBeVisible();
+      await expect(answer).toHaveValue('17');
+      await answer.fill('23');
     },
-    { times: 1 },
   );
-  const pendingRefresh = page.waitForRequest(contextUrl);
-  await page.clock.fastForward(60_000);
-  await pendingRefresh;
-
-  // The local deadline must freeze the question even if the timer endpoint stops responding.
-  await page.route('**/time_remaining', async (route) => {
-    await expect(page.locator('.question-container')).toHaveJSProperty('inert', true);
-    await route.abort();
-  });
-  const confirmed = page.waitForResponse(contextUrl);
-  const followUpFailed = page.waitForEvent('requestfailed', (request) =>
-    request.url().includes('/trpc/examGrace.context?'),
-  );
-  await page.clock.fastForward(3_000);
-  expect((await confirmed).ok()).toBe(true);
-  await followUpFailed;
-
-  await expect(page.getByText('Time remaining: 1 min')).toBeVisible();
-  await expect(page.getByRole('dialog', { name: 'Time limit expired' })).not.toBeVisible();
-  await expect(answer).toHaveValue('17');
-  await answer.fill('23');
-});
+}
 
 test('restores the draft when time is extended while the student leaves the prompt open', async ({
   page,
