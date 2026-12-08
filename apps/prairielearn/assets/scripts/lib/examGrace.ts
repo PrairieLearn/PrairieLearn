@@ -7,16 +7,15 @@ import { getAppError } from '@prairielearn/trpc/client';
 import { ExamGracePendingTabs, ExamGraceStatus } from '../../../src/components/ExamGraceStatus.js';
 import { Modal } from '../../../src/components/Modal.js';
 import {
-  EXAM_GRACE_ADMISSION_DURATION_MS,
   EXAM_GRACE_CLIENT_DURATION_MS,
   type ExamGraceClientConfig,
   type ExamGraceClientContext,
   rememberExamGraceToken,
-  waitForExamGraceSave,
 } from '../../../src/lib/client/exam-grace.js';
 import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessmentInstance/client.js';
 import type { ExamGraceError } from '../../../src/trpc/assessmentInstance/exam-grace.js';
 
+import { ExamGraceSaveAttempt } from './examGraceSaveAttempt.js';
 import { initializeExamGraceStatus, renderExamGracePendingTabs } from './examGraceStatus.js';
 import { examGraceRequestOptions, isExamGraceForbidden } from './examGraceStatusRequests.js';
 import { initializeExamGraceTabs } from './examGraceTabs.js';
@@ -185,9 +184,7 @@ export function initializeExamGrace(
     let settled = false;
     let captureError: string | undefined;
     let failed = false;
-    const saveId = crypto.randomUUID();
-    let admitted = false;
-    let admissionEnd: number | undefined;
+    let attempt = new ExamGraceSaveAttempt(saveDeadline);
     const initialStatus = new AbortController();
     let timer: number;
     const updateSavingTime = (
@@ -199,15 +196,28 @@ export function initializeExamGrace(
     ) => {
       serverClock.observeSample(status.serverNow, requestedAt);
       saveDeadline = status.deadline;
+      if (attempt.deadline !== saveDeadline) {
+        attempt = new ExamGraceSaveAttempt(saveDeadline, attempt);
+        saving = false;
+        if (captureError && hasSaveGrant()) {
+          captureError = undefined;
+          tabs.setPendingQuestion(questionLabel);
+        }
+        discardButton.disabled = false;
+        discardButton.textContent = attempt.hasUnconfirmedPreviousSave
+          ? 'Continue'
+          : 'Discard answers';
+        saveButton.textContent = 'Try again';
+      }
       const confirmedEnd = serverClock.toClientTime(status.clientEnd);
       clientEnd = status.phase === 'grace' ? confirmedEnd : Math.min(clientEnd, confirmedEnd);
       const canSave =
-        (admissionEnd ?? clientEnd) > performance.now() &&
-        (admissionEnd !== undefined || (status.phase === 'grace' && hasSaveGrant()));
+        (attempt.admissionEnd ?? clientEnd) > performance.now() &&
+        (attempt.admissionEnd !== undefined || (status.phase === 'grace' && hasSaveGrant()));
       saveButton.disabled = saving || !!captureError || !variantId || !canSave;
       return canSave;
     };
-    const savedMessage = workspaceOnly
+    let savedMessage = workspaceOnly
       ? `Workspace files for ${questionLabel} were saved.`
       : `Your answers for ${questionLabel} were saved.`;
     let unconfirmedNotice: HTMLElement | undefined;
@@ -363,7 +373,7 @@ export function initializeExamGrace(
     const tick = () => {
       window.clearTimeout(timer);
       if (settled) return;
-      const remaining = Math.max(0, (admissionEnd ?? clientEnd) - performance.now());
+      const remaining = Math.max(0, (attempt.admissionEnd ?? clientEnd) - performance.now());
       countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
       if ((remaining === 0 || !hasSaveGrant()) && !saving && !recovery) {
         void finishSavingPeriod();
@@ -372,7 +382,13 @@ export function initializeExamGrace(
       }
     };
     discardButton.addEventListener('click', () => {
-      showStatus(captureError ? 'captureFailed' : admitted ? 'unconfirmed' : 'discarded');
+      showStatus(
+        captureError
+          ? 'captureFailed'
+          : attempt.admitted || attempt.hasUnconfirmedPreviousSave
+            ? 'unconfirmed'
+            : 'discarded',
+      );
     });
     saveButton.addEventListener('click', async () => {
       const requestedAt = performance.now();
@@ -381,7 +397,7 @@ export function initializeExamGrace(
         recovery ||
         settled ||
         captureError ||
-        requestedAt >= (admissionEnd ?? clientEnd) ||
+        requestedAt >= (attempt.admissionEnd ?? clientEnd) ||
         !variantId ||
         !hasSaveGrant()
       ) {
@@ -392,21 +408,23 @@ export function initializeExamGrace(
       discardButton.disabled = true;
       saveButton.textContent = 'Saving answers…';
       errorMessage.hidden = true;
+      const current = attempt;
+      const isCurrent = () => attempt === current && (!settled || !!unconfirmedNotice);
       try {
-        if (!admitted) {
-          const result = await client.examGrace.beginSave.mutate(
-            { token: config.context.token, variantId, saveId },
-            examGraceRequestOptions(),
-          );
-          admitted = true;
-          admissionEnd = serverClock.toClientTime(result.expiresAt);
-        }
-        const input = { token: config.context.token, saveId };
-        const save = workspaceOnly
-          ? client.examGrace.saveWorkspace.mutate(input)
-          : client.examGrace.save.mutate({ ...input, formData });
-        await waitForExamGraceSave(
-          save.then(() => {
+        await current.save({
+          client,
+          serverClock,
+          token: config.context.token,
+          variantId,
+          isCurrent,
+          submit: (input) =>
+            workspaceOnly
+              ? client.examGrace.saveWorkspace.mutate(input)
+              : client.examGrace.save.mutate({ ...input, formData }),
+          onSaved: (which) => {
+            if (which === 'previous' && options.hasWorkspaceFiles) {
+              savedMessage = `Your earlier submission for ${questionLabel} was confirmed. It uses the workspace files from the earlier time limit.`;
+            }
             if (unconfirmedNotice) {
               unconfirmedNotice.textContent = savedMessage;
               unconfirmedNotice = undefined;
@@ -414,21 +432,14 @@ export function initializeExamGrace(
             } else if (!settled) {
               showStatus('saved');
             }
-          }),
-          admissionEnd ?? clientEnd,
-        );
+          },
+        });
       } catch (err) {
-        if (await resumeIfForbidden(err)) return;
-        // oxlint-disable-next-line typescript/no-unnecessary-condition -- A concurrent status check or late save may have settled the prompt.
-        if (settled) return;
-        if (!admitted) {
-          // A lost response can hide an accepted save. Retry the same ID until its lifetime runs out.
-          if (err instanceof TRPCClientError && err.data) {
-            admissionEnd = undefined;
-          } else {
-            admissionEnd ??= requestedAt + EXAM_GRACE_ADMISSION_DURATION_MS;
-          }
-        }
+        if (current !== attempt) return;
+        await resumeIfForbidden(err);
+        // Recovery may have resumed editing or opened a saving period for a new deadline.
+        // oxlint-disable-next-line typescript/no-unnecessary-condition -- Recovery can settle the prompt.
+        if (settled || current !== attempt) return;
         saving = false;
         failed = true;
         const appError = getAppError<ExamGraceError['Save' | 'SaveWorkspace']>(err);
@@ -439,12 +450,16 @@ export function initializeExamGrace(
           errorMessage.textContent = appError.message;
         } else {
           saveButton.textContent = 'Try again';
-          errorMessage.textContent = workspaceOnly
-            ? "We couldn't confirm that your workspace files were submitted. Please try again."
-            : "We couldn't confirm that your answers were saved. Your answers are still on this tab. Please try again.";
+          errorMessage.textContent = attempt.hasUnconfirmedPreviousSave
+            ? "We couldn't verify your earlier save after the deadline changed. Please try again or contact your instructor or proctor."
+            : workspaceOnly
+              ? "We couldn't confirm that your workspace files were submitted. Please try again."
+              : "We couldn't confirm that your answers were saved. Your answers are still on this tab. Please try again.";
         }
         // A failed admission never sent the answer. An unconfirmed completion may have saved it.
-        if (admitted) discardButton.textContent = 'Continue';
+        if (attempt.admitted || attempt.hasUnconfirmedPreviousSave) {
+          discardButton.textContent = 'Continue';
+        }
         saveButton.disabled = !!captureError;
         discardButton.disabled = false;
         errorMessage.hidden = false;
