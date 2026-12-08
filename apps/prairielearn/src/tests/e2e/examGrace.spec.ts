@@ -165,9 +165,12 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
       await expect(
         page.getByRole('heading', { name: 'Save your work on other tabs' }),
       ).toBeVisible();
-      await page.route('**/trpc/examGrace.status?*', (route) => route.abort(), { times: 1 });
+      // The request stays pending until the overview's own timeout restores Retry.
+      await page.route('**/trpc/examGrace.status?*', () => {}, { times: 1 });
       await page.reload();
-      await expect(page.getByRole('heading', { name: 'Unable to check your exam' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Unable to check your exam' })).toBeVisible({
+        timeout: 10_000,
+      });
       await page.getByRole('button', { name: 'Try again', exact: true }).click();
       await expect(
         page.getByRole('heading', { name: 'Save your work on other tabs' }),

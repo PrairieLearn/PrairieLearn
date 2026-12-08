@@ -2,16 +2,21 @@ import { TRPCClientError } from '@trpc/client';
 
 import { decodeData, onDocumentReady } from '@prairielearn/browser-utils';
 
-import { readExamGraceToken, rememberExamGraceToken } from '../../src/lib/client/exam-grace.js';
+import { readExamGraceToken } from '../../src/lib/client/exam-grace.js';
 import {
   type AssessmentInstanceTrpcClientOptions,
   createAssessmentInstanceTrpcClient,
 } from '../../src/trpc/assessmentInstance/client.js';
 
+import { createExamGraceStatusRequests } from './lib/examGraceStatusRequests.js';
+
 onDocumentReady(() => {
   const options = decodeData<AssessmentInstanceTrpcClientOptions>('exam-grace-overview-data');
   const client = createAssessmentInstanceTrpcClient(options);
-  let token = readExamGraceToken(options.assessmentInstanceId);
+  const requests = createExamGraceStatusRequests(
+    client,
+    readExamGraceToken(options.assessmentInstanceId),
+  );
   const heading = document.getElementById('exam-grace-heading')!;
   const message = document.getElementById('exam-grace-message')!;
   const countdown = document.getElementById('exam-grace-countdown')!;
@@ -33,29 +38,11 @@ onDocumentReady(() => {
   const remainingAt = (end: string, serverNow: string, startedAt: number) =>
     Math.max(0, Date.parse(end) - Date.parse(serverNow) - (performance.now() - startedAt));
 
-  const refreshToken = async () => {
-    const context = await client.examGrace.context.query();
-    rememberExamGraceToken(context);
-    return context.token;
-  };
-
   const refresh = async () => {
     clearTimers();
     retry.classList.add('d-none');
     try {
-      token ??= await refreshToken();
-      const startedAt = performance.now();
-      let status;
-      try {
-        status = await client.examGrace.status.query({ token });
-      } catch (error) {
-        if (!(error instanceof TRPCClientError) || error.data?.code !== 'FORBIDDEN') {
-          throw error;
-        }
-        // A proctor may have restored access by extending the exam deadline.
-        token = await refreshToken();
-        status = await client.examGrace.status.query({ token });
-      }
+      const { status, startedAt } = await requests.load();
       if (status.phase === 'active') {
         window.location.replace(ordinaryOverview);
       } else if (status.phase === 'grace') {
@@ -81,7 +68,7 @@ onDocumentReady(() => {
         if (remaining > 0) {
           timeout = window.setTimeout(() => void refresh(), remaining);
         } else {
-          const finished = await client.examGrace.finish.mutate({ token });
+          const finished = await requests.finish();
           if (finished.status === 'finished') {
             window.location.replace(`${ordinaryOverview}?timeLimitExpired=true`);
           } else {
