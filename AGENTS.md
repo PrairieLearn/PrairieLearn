@@ -71,7 +71,7 @@ Formatting:
 
 Typechecking:
 
-- Individual files: `pnpm pyright path/to/file.py`. Prefer using a skill / LSP / MCP for this to improve performance.
+- Individual files: `uv run ty check path/to/file.py`
 - All files: `make typecheck-python`
 
 Linting:
