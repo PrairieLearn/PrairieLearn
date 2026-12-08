@@ -6,6 +6,7 @@ import { HttpStatusError } from '@prairielearn/error';
 import * as namedLocks from '@prairielearn/named-locks';
 import { contains } from '@prairielearn/path-utils';
 import * as sqldb from '@prairielearn/postgres';
+import { assertNever } from '@prairielearn/utils';
 import { IdSchema } from '@prairielearn/zod';
 
 import {
@@ -144,16 +145,27 @@ export async function syncCourseFromDisk({
         : undefined;
     await sqldb.runInTransactionAsync(async () => {
       for (const change of questionChanges) {
-        if (change.kind === 'title') {
-          await syncQuestionTitle({ course_id: course.id, qid: change.qid, title: change.title });
-        } else if (change.kind === 'recover') {
-          job.info(`Reprocessing question metadata: ${change.qid}`);
-          await syncQuestions.sync(
-            course.id,
-            { questions: { [change.qid]: change.info } },
-            'metadata',
-          );
-          for (const error of change.info.errors) job.error(error);
+        switch (change.kind) {
+          case 'content':
+            break;
+          case 'title':
+            await syncQuestionTitle({
+              course_id: course.id,
+              qid: change.qid,
+              title: change.title,
+            });
+            break;
+          case 'recover':
+            job.info(`Reprocessing question metadata: ${change.qid}`);
+            await syncQuestions.sync(
+              course.id,
+              { questions: { [change.qid]: change.info } },
+              'metadata',
+            );
+            for (const error of change.info.errors) job.error(error);
+            break;
+          default:
+            assertNever(change);
         }
       }
       if (prepared) await chunks.applyPreparedChunks(course.id, prepared);

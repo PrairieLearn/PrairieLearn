@@ -1887,7 +1887,7 @@ export class QuestionRenameEditor extends Editor {
       );
       await fs.writeFile(questionInfoPath, formattedQuestionInfoJson);
 
-      // Only add to pathsToAdd if we haven't already added the question path.
+      // Renaming stages the entire question directory, including info.json.
       if (!qidChanging) {
         pathsToAdd.push(questionInfoPath);
       }

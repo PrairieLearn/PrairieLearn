@@ -15,6 +15,7 @@ import * as Sentry from '@prairielearn/sentry';
 import { validateAccessControlRules } from '../lib/assessment-access-control/validation.js';
 import { chalk } from '../lib/chalk.js';
 import { config } from '../lib/config.js';
+import type { Course } from '../lib/db-types.js';
 import { isDraftQid } from '../lib/draft-question.js';
 import { features } from '../lib/features/index.js';
 import { convertLegacyGroupsToGroupsConfig } from '../lib/group-config.js';
@@ -1748,14 +1749,13 @@ function validateCourseInstance({
 }
 
 /** Loads one question without reconciling course-wide identities or catalogs. */
-export async function loadQuestionInfo(courseId: string, coursePath: string, qid: string) {
-  const institution = await selectInstitutionForCourse({ course_id: courseId });
+export async function loadQuestionInfo(course: Course, qid: string) {
   const sharingEnabled = await features.enabled('question-sharing', {
-    course_id: courseId,
-    institution_id: institution.id,
+    course_id: course.id,
+    institution_id: course.institution_id,
   });
   const info = await loadAndValidateJson({
-    coursePath,
+    coursePath: course.path,
     filePath: path.join('questions', qid, 'info.json'),
     schema: schemas.infoQuestion,
     zodSchema: schemas.QuestionJsonSchema,

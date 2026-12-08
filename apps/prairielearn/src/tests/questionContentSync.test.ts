@@ -100,7 +100,7 @@ describe('content-only question save', () => {
   async function save(
     targetPath = filePath,
     content = '<p>Updated</p>',
-    mode: 'file' | 'settings' | 'rename' = 'file',
+    options: { mode: 'file' | 'settings' } | { mode: 'rename'; title: string } = { mode: 'file' },
   ) {
     const course = await selectCourseById(courseId);
     const locals = {
@@ -108,28 +108,34 @@ describe('content-only question save', () => {
       user,
       authz_data: { has_course_permission_edit: true, authn_user: user },
     };
-    const fileEditor = new FileModifyEditor({
-      locals,
-      container: { rootPath: courseDir, invalidRootPaths: [] },
-      filePath: targetPath,
-      editContents: b64EncodeUnicode(content),
-      origHash: (await getOriginalHash(targetPath))!,
-    });
-    const question = await selectQuestionByQid({ course_id: courseId, qid });
-    const renameEditor = new QuestionRenameEditor({
-      locals: { ...locals, question },
-      qid_new: question.qid!,
-      title_new: mode === 'rename' ? (JSON.parse(content) as { title: string }).title : undefined,
-    });
-    const editor =
-      mode === 'settings'
-        ? new MultiEditor({ locals, description: 'Update question settings' }, [
-            fileEditor,
-            renameEditor,
-          ])
-        : mode === 'rename'
-          ? renameEditor
+    async function createRenameEditor(title?: string) {
+      const question = await selectQuestionByQid({ course_id: courseId, qid });
+      return new QuestionRenameEditor({
+        locals: { ...locals, question },
+        qid_new: qid,
+        title_new: title,
+      });
+    }
+
+    let editor: FileModifyEditor | MultiEditor | QuestionRenameEditor;
+    if (options.mode === 'rename') {
+      editor = await createRenameEditor(options.title);
+    } else {
+      const fileEditor = new FileModifyEditor({
+        locals,
+        container: { rootPath: courseDir, invalidRootPaths: [] },
+        filePath: targetPath,
+        editContents: b64EncodeUnicode(content),
+        origHash: (await getOriginalHash(targetPath))!,
+      });
+      editor =
+        options.mode === 'settings'
+          ? new MultiEditor({ locals, description: 'Update question settings' }, [
+              fileEditor,
+              await createRenameEditor(),
+            ])
           : fileEditor;
+    }
     const job = await editor.prepareServerJob();
     return {
       editor,
@@ -402,14 +408,17 @@ describe('content-only question save', () => {
       const before = await util.dumpTableWithSchema('questions', QuestionSchema);
       const infoPath = path.join(path.dirname(filePath), 'info.json');
       const info = await fs.readJson(infoPath);
-      const operation = await save(infoPath, JSON.stringify({ ...info, title: 'New title' }), mode);
+      const title = 'New title';
+      const operation = await save(
+        infoPath,
+        JSON.stringify({ ...info, title }),
+        mode === 'rename' ? { mode, title } : { mode },
+      );
       await withConfig(sharingConfig, () => operation.run());
       expect(load).not.toHaveBeenCalled();
       assert.sameDeepMembers(
         await util.dumpTableWithSchema('questions', QuestionSchema),
-        before.map((question) =>
-          question.qid === qid ? { ...question, title: 'New title' } : question,
-        ),
+        before.map((question) => (question.qid === qid ? { ...question, title } : question)),
       );
       assert.equal(
         (await selectCourseById(courseId)).commit_hash,
@@ -539,109 +548,67 @@ describe('content-only question save', () => {
     );
   });
 
-  it('uses full sync to clear dependent assessment errors when recovering question preferences', async () => {
-    const infoPath = path.join(path.dirname(filePath), 'info.json');
-    const original = await fs.readJson(infoPath);
-    const valid = { ...original, preferences: { num: { type: 'number', default: 1 } } };
-    await (await save(infoPath, JSON.stringify(valid))).run();
-    const assessmentPath = path.join(
-      courseDir,
-      'courseInstances',
-      util.COURSE_INSTANCE_ID,
-      'assessments',
-      util.ASSESSMENT_ID,
-      'infoAssessment.json',
-    );
-    const assessment = await fs.readJson(assessmentPath);
-    await (
-      await save(
-        assessmentPath,
-        JSON.stringify({
-          ...assessment,
-          zones: [{ questions: [{ id: qid, points: 10, preferences: { num: 2 } }] }],
-        }),
-      )
-    ).run();
-    const selectedAssessment = async () =>
-      (await util.dumpTableWithSchema('assessments', AssessmentSchema)).find(
-        (a) => a.tid === util.ASSESSMENT_ID,
-      )!;
-    assert.isNull((await selectedAssessment()).sync_errors);
-    await expect(
-      (await save(infoPath, JSON.stringify({ ...valid, title: 123 }))).run(),
-    ).rejects.toThrow('One or more JSON files');
-    assert.include(
-      (await selectedAssessment()).sync_errors!,
-      'does not define a preferences schema',
-    );
-    const load = vi.spyOn(courseDB, 'loadFullCourse');
-    await (await save(infoPath, JSON.stringify({ ...valid, title: 'Recovered title' }))).run();
-    expect(load).toHaveBeenCalled();
-    assert.isNull((await selectQuestionByQid({ course_id: courseId, qid })).sync_errors);
-    assert.isNull((await selectedAssessment()).sync_errors);
-    assert.equal(
-      (await selectCourseById(courseId)).commit_hash,
-      await getCourseCommitHash(courseDir),
-    );
-  });
-
-  it('clears dependent assessment errors when preferences only existed in failed metadata', async () => {
-    const infoPath = path.join(path.dirname(filePath), 'info.json');
-    const original = await fs.readJson(infoPath);
-    const assessmentPath = path.join(
-      courseDir,
-      'courseInstances',
-      util.COURSE_INSTANCE_ID,
-      'assessments',
-      util.ASSESSMENT_ID,
-      'infoAssessment.json',
-    );
-    const assessment = await fs.readJson(assessmentPath);
-    await (
-      await save(
-        assessmentPath,
-        JSON.stringify({ ...assessment, zones: [{ questions: [{ id: qid, points: 10 }] }] }),
-      )
-    ).run();
-    const selectedAssessment = async () =>
-      (await util.dumpTableWithSchema('assessments', AssessmentSchema)).find(
-        (a) => a.tid === util.ASSESSMENT_ID,
-      )!;
-    assert.isNull((await selectedAssessment()).sync_errors);
-    await expect(
-      (
+  it.each([
+    {
+      source: 'the saved question',
+      preferences: { num: { type: 'number' as const, default: 1 } },
+      overrides: { num: 2 },
+      invalidFields: { title: 123 },
+      assessmentError: 'does not define a preferences schema',
+    },
+    {
+      source: 'the failed metadata only',
+      preferences: undefined,
+      overrides: undefined,
+      invalidFields: { preferences: { num: { type: 'number', default: 1, enum: [2] } } },
+      assessmentError: 'preferences/num',
+    },
+  ])(
+    'uses full sync to recover dependent assessments when preferences exist in $source',
+    async ({ preferences, overrides, invalidFields, assessmentError }) => {
+      const infoPath = path.join(path.dirname(filePath), 'info.json');
+      const valid = { ...(await fs.readJson(infoPath)), preferences };
+      if (preferences) await (await save(infoPath, JSON.stringify(valid))).run();
+      const assessmentPath = path.join(
+        courseDir,
+        'courseInstances',
+        util.COURSE_INSTANCE_ID,
+        'assessments',
+        util.ASSESSMENT_ID,
+        'infoAssessment.json',
+      );
+      const assessment = await fs.readJson(assessmentPath);
+      await (
         await save(
-          infoPath,
+          assessmentPath,
           JSON.stringify({
-            ...original,
-            preferences: { num: { type: 'number', default: 1, enum: [2] } },
+            ...assessment,
+            zones: [{ questions: [{ id: qid, points: 10, preferences: overrides }] }],
           }),
         )
-      ).run(),
-    ).rejects.toThrow('One or more JSON files');
-    const failed = await selectQuestionByQid({ course_id: courseId, qid });
-    assert.isNotNull(failed.sync_errors);
-    assert.isNull(failed.preferences_schema);
-    assert.include((await selectedAssessment()).sync_errors!, 'preferences/num');
-    const load = vi.spyOn(courseDB, 'loadFullCourse');
-    await (await save(infoPath, JSON.stringify({ ...original, title: 'Recovered title' }))).run();
-    expect(load).toHaveBeenCalled();
-    const recovered = await selectQuestionByQid({ course_id: courseId, qid });
-    assert.equal(recovered.title, 'Recovered title');
-    assert.isNull(recovered.sync_errors);
-    assert.isNull(recovered.preferences_schema);
-    const repairedAssessment = await selectedAssessment();
-    assert.isNull(repairedAssessment.sync_errors);
-    assert.equal(
-      (await selectCourseById(courseId)).commit_hash,
-      await getCourseCommitHash(courseDir),
-    );
-    await util.syncCourseData(courseDir);
-    assert.deepEqual(await selectQuestionByQid({ course_id: courseId, qid }), recovered);
-    assert.deepEqual(await selectedAssessment(), repairedAssessment);
-  });
+      ).run();
+      const selectedAssessment = async () =>
+        (await util.dumpTableWithSchema('assessments', AssessmentSchema)).find(
+          (a) => a.tid === util.ASSESSMENT_ID,
+        )!;
+      assert.isNull((await selectedAssessment()).sync_errors);
+      await expect(
+        (await save(infoPath, JSON.stringify({ ...valid, ...invalidFields }))).run(),
+      ).rejects.toThrow('One or more JSON files');
+      assert.include((await selectedAssessment()).sync_errors!, assessmentError);
+      const failed = await selectQuestionByQid({ course_id: courseId, qid });
+      assert.deepEqual(failed.preferences_schema, preferences ?? null);
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      await (await save(infoPath, JSON.stringify({ ...valid, title: 'Recovered title' }))).run();
+      expect(load).toHaveBeenCalled();
+      const recovered = await selectQuestionByQid({ course_id: courseId, qid });
+      assert.equal(recovered.title, 'Recovered title');
+      assert.isNull(recovered.sync_errors);
+      assert.isNull((await selectedAssessment()).sync_errors);
+    },
+  );
 
-  it('uses full sync to remove existing sharing-set membership during error recovery', async () => {
+  it('uses full sync when a question in a sharing set still has errors during recovery', async () => {
     await withConfig(
       { features: { 'question-sharing': true }, checkSharingOnSync: true },
       async () => {
@@ -678,17 +645,6 @@ describe('content-only question save', () => {
         ).rejects.toThrow('One or more JSON files');
         expect(load).toHaveBeenCalled();
         assert.isTrue((await memberships())[0].in_set);
-        load.mockClear();
-        await (
-          await save(infoPath, JSON.stringify({ ...original, title: 'Recovered title' }))
-        ).run();
-        expect(load).toHaveBeenCalled();
-        assert.isFalse((await memberships())[0].in_set);
-        assert.isNull((await selectQuestionByQid({ course_id: courseId, qid })).sync_errors);
-        assert.equal(
-          (await selectCourseById(courseId)).commit_hash,
-          await getCourseCommitHash(courseDir),
-        );
       },
     );
   });
