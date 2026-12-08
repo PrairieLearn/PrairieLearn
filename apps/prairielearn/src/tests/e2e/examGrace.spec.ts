@@ -598,6 +598,39 @@ test('keeps the question editable after a deadline extension', async ({
   expect(submission).toMatchObject({ raw_submitted_answer: { c: '23' }, grace_period: true });
 });
 
+test('freezes the answer at the deadline when the timer response is delayed', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id, { timeLimitMin: 2 });
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
+  await answer.fill('17');
+  await extendExam(exam.assessmentInstanceId, student, afterDeadline(10_000));
+  await setDate(page, baseURL, deadline, 'Public');
+  await page.route(
+    '**/time_remaining',
+    async (route) => {
+      const response = await route.fetch();
+      await page.clock.fastForward(8_000);
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await page.clock.fastForward(60_000);
+  await expect(page.getByText(/Time remaining:\s*[12] sec/)).toBeVisible();
+
+  await setDate(page, baseURL, afterDeadline(11_000), 'Public');
+  await page.clock.fastForward(3_000);
+  await expect(page.getByRole('dialog', { name: 'Time limit expired' })).toBeVisible();
+  await page.keyboard.type('99');
+  await expect(answer).toHaveValue('17');
+});
+
 test('saves at a short extended deadline when a separate grant refresh is unavailable', async ({
   page,
   baseURL,

@@ -18,6 +18,7 @@ import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessment
 
 import { examGraceRequestOptions } from './examGraceStatusRequests.js';
 import { getQuestionFormData, isQuestionFormDirty } from './questionForm.js';
+import { createServerClock } from './serverClock.js';
 
 export interface ExamGraceExpiryOptions {
   form?: HTMLFormElement;
@@ -35,7 +36,7 @@ export function initializeExamGrace(
     ...config.context,
     csrfToken: config.csrfToken,
   });
-  let serverClockOrigin = performance.now() - Date.parse(config.serverNow);
+  const serverClock = createServerClock(config.serverNow);
 
   rememberExamGraceToken(config.context);
 
@@ -88,7 +89,7 @@ export function initializeExamGrace(
     if (question) question.inert = true;
     // A refresh started before expiry may still deliver a save grant for an extended deadline.
     const context = await fetchContext(await pendingRefresh);
-    const deadline = serverClockOrigin + Date.parse(context?.deadline ?? config.context.deadline);
+    const deadline = serverClock.toClientTime(context?.deadline ?? config.context.deadline);
     const remainingMS = deadline - performance.now();
     if (context?.canSave && remainingMS > 0) {
       if (question) question.inert = false;
@@ -172,16 +173,9 @@ export function initializeExamGrace(
       status: Awaited<ReturnType<typeof client.examGrace.status.query>>,
       requestedAt: number,
     ) => {
-      // The server sampled its clock between request and response. Keep the previous estimate
-      // within those bounds so time spent waiting for the response doesn't extend the countdown.
-      const serverNow = Date.parse(status.serverNow);
-      const sampledAt = Math.min(
-        performance.now(),
-        Math.max(requestedAt, serverClockOrigin + serverNow),
-      );
-      serverClockOrigin = sampledAt - serverNow;
+      serverClock.observeSample(status.serverNow, requestedAt);
       saveDeadline = status.deadline;
-      const confirmedEnd = serverClockOrigin + Date.parse(status.clientEnd);
+      const confirmedEnd = serverClock.toClientTime(status.clientEnd);
       clientEnd = status.phase === 'grace' ? confirmedEnd : Math.min(clientEnd, confirmedEnd);
       const canSave =
         (admissionEnd ?? clientEnd) > performance.now() &&
@@ -289,7 +283,7 @@ export function initializeExamGrace(
             examGraceRequestOptions(),
           );
           admitted = true;
-          admissionEnd = serverClockOrigin + Date.parse(result.expiresAt);
+          admissionEnd = serverClock.toClientTime(result.expiresAt);
         }
         const save = options.save
           ? options.save(saveId)
@@ -340,5 +334,5 @@ export function initializeExamGrace(
       });
   };
 
-  return { expire, refreshContext };
+  return { expire, refreshContext, serverClock };
 }

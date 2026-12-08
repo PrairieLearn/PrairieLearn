@@ -5,6 +5,7 @@ import { skipNextFormConfirmation } from '../../../src/lib/client/confirm-on-unl
 import type { ExamGraceClientContext } from '../../../src/lib/client/exam-grace.js';
 
 import { setupCountdown } from './countdown.js';
+import type { ServerClock } from './serverClock.js';
 
 function showWarningPopup(id: string, message: string) {
   let popup = document.querySelector('#warning-popup');
@@ -57,6 +58,7 @@ export function initializeExamTimeLimitCountdown(
   timeLimitData: ExamTimeLimitData,
   options: {
     onExpire?: () => void;
+    serverClock?: ServerClock;
     onServerUpdate?: (context?: ExamGraceClientContext | null) => void;
     signal?: AbortSignal;
   } = {},
@@ -73,6 +75,7 @@ export function initializeExamTimeLimitCountdown(
     serverUpdateURL: timeLimitData.serverUpdateURL,
     // The grace handler freezes the question immediately and checks for deadline extensions itself.
     confirmExpiryWithServer: !options.onExpire,
+    serverClock: options.serverClock,
     signal: options.signal,
     serverUpdateHeaders: options.onServerUpdate ? { 'X-Exam-Grace': '1' } : undefined,
     onServerUpdate: (data) => options.onServerUpdate?.(data.examGrace),
