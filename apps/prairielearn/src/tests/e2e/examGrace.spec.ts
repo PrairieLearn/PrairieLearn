@@ -296,17 +296,17 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
     animations: 'disabled',
   });
 
-  await setDate(page, baseURL, afterDeadline(EXAM_GRACE_FINALIZATION_DELAY_MS - 1_000), 'Public');
+  await setDate(page, baseURL, afterDeadline(39_000), 'Public');
   const beforeFinalization = cleanTab.waitForResponse('**/trpc/examGrace.status?*');
   await cleanTab.reload();
   const { result } = await (await beforeFinalization).json();
   expect(result.data.json).toMatchObject({
     readyToFinish: false,
-    serverEnd: afterDeadline(EXAM_GRACE_FINALIZATION_DELAY_MS).toISOString(),
+    serverEnd: afterDeadline(40_000).toISOString(),
   });
   expect((await selectAssessmentInstanceById(exam.assessmentInstanceId)).open).toBe(true);
 
-  await setDate(page, baseURL, afterDeadline(EXAM_GRACE_FINALIZATION_DELAY_MS + 1_000), 'Public');
+  await setDate(page, baseURL, afterDeadline(41_000), 'Public');
   await page.clock.fastForward(2_000);
   await expect
     .poll(async () => (await selectAssessmentInstanceById(exam.assessmentInstanceId)).open)
