@@ -772,6 +772,7 @@ describe('Exam grace server', { concurrent: false }, () => {
                   'timeLimitFinish',
                 );
                 expect(timerFinished.status).toBe(302);
+                expect(timerFinished.headers.get('location')).toMatch(/\?timeLimitExpired=true$/);
                 expect(await late.finish.mutate({ token: extendedContext.token })).toEqual({
                   status: 'expired',
                 });
