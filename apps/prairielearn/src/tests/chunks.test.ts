@@ -791,13 +791,13 @@ describe('chunks', () => {
       await fs.writeJson(infoCourseInstancePath, infoCiJson, { spaces: 2 });
 
       // Sync course to DB so that the course_instance row is replaced (soft-delete old, insert new)
+      const { logger } = makeMockLogger();
+      await syncDiskToSql(course, logger);
       const prepared = await chunksLib.prepareChunksForCourse({
         coursePath: courseDir,
         courseId: course.id,
         courseData: await courseDB.loadFullCourse(course.id, courseDir),
       });
-      const { logger } = makeMockLogger();
-      await syncDiskToSql(course, logger);
 
       const instance = await selectCourseInstanceByShortName({ course, shortName: 'Sp15' });
       assert.isNotNull(instance.sync_errors);
@@ -988,13 +988,13 @@ describe('chunks', () => {
       await fs.writeJson(infoAssessmentPath, infoJson, { spaces: 2 });
 
       // Sync course to DB so that the assessment row is replaced (soft-delete old, insert new)
+      const { logger } = makeMockLogger();
+      await syncDiskToSql(course, logger);
       const prepared = await chunksLib.prepareChunksForCourse({
         coursePath: courseDir,
         courseId: course.id,
         courseData: await courseDB.loadFullCourse(course.id, courseDir),
       });
-      const { logger } = makeMockLogger();
-      await syncDiskToSql(course, logger);
 
       // Fetch the (new) assessment ID by TID; this should now differ from the previous id
       const newAssessmentId = await sqldb.queryScalar(

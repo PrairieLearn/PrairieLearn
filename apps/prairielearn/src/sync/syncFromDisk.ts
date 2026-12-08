@@ -14,8 +14,8 @@ import {
   getGitDefaultBranch,
   getGitRemoteUrl,
   getLockNameForCoursePath,
+  markCourseSyncIncomplete,
   selectOrInsertCourseByPath,
-  updateCourseSyncConfiguration,
 } from '../models/course.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 
@@ -160,7 +160,7 @@ export async function syncDiskToSqlWithLock(
     };
   }
 
-  await updateCourseSyncConfiguration(course.id, null);
+  await markCourseSyncIncomplete(course.id);
   logger.info('Syncing info to database');
 
   await timed('Synced all course data', async () => {

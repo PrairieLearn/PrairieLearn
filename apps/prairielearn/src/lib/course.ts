@@ -1,5 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
-
 import { execa } from 'execa';
 import fs from 'fs-extra';
 import z from 'zod';
@@ -13,20 +11,18 @@ import { IdSchema } from '@prairielearn/zod';
 import {
   getCourseCommitHash,
   getLockNameForCoursePath,
+  publishCourseSyncState,
   selectCourseById,
-  updateCourseCommitHash,
-  updateCourseSyncConfiguration,
 } from '../models/course.js';
 import { flushElementCache } from '../question-servers/freeform.js';
-import { assessmentDependenciesRequireFullSync } from '../sync/assessmentDependencies.js';
 import * as courseDB from '../sync/course-db.js';
 import { getQuestionContentPlan } from '../sync/questionContent.js';
-import { getSyncConfiguration } from '../sync/syncConfiguration.js';
-import { checkSharingConfigurationValid, syncDiskToSqlWithLock } from '../sync/syncFromDisk.js';
+import { changedSyncFingerprintKeys, getSyncFingerprint } from '../sync/syncFingerprint.js';
+import { syncDiskToSqlWithLock } from '../sync/syncFromDisk.js';
 
 import * as chunks from './chunks.js';
 import { config } from './config.js';
-import { type Course, type User, UserSchema } from './db-types.js';
+import { type Course, type SyncFingerprint, type User, UserSchema } from './db-types.js';
 import { features } from './features/index.js';
 import { REPOSITORY_ROOT_PATH } from './paths.js';
 import { type ServerJob, type ServerJobResult, createServerJob } from './server-jobs.js';
@@ -65,11 +61,11 @@ export async function getCourseOwners(course_id: string): Promise<User[]> {
 
 export interface PreparedCourseData {
   data: courseDB.CourseData;
-  configuration: Awaited<ReturnType<typeof getSyncConfiguration>>;
+  fingerprint: SyncFingerprint | null;
   revision: string;
 }
 
-/** Requires the course lock. Uploads precede the transaction that activates their references. */
+/** Requires the course lock. Chunk uploads precede activation of their references. */
 export async function syncCourseFromDisk({
   course,
   startGitHash,
@@ -78,7 +74,6 @@ export async function syncCourseFromDisk({
   preparedCourseData,
   editedPaths = [],
   forceFull = false,
-  checkExternalDependencies = false,
 }: {
   course: Course;
   startGitHash: string | null;
@@ -87,10 +82,11 @@ export async function syncCourseFromDisk({
   preparedCourseData?: PreparedCourseData;
   editedPaths?: string[];
   forceFull?: boolean;
-  checkExternalDependencies?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
-  const configuration = await getSyncConfiguration(course);
-  return await features.runWithOverrides(configuration.features, async () => {
+  const fingerprint = await getSyncFingerprint(course);
+  const doSync = async (): Promise<
+    { status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }
+  > => {
     const endGitHash = await getCourseCommitHash(course.path);
     if (expectedRevision !== undefined && endGitHash !== expectedRevision) {
       throw new Error('The course checkout does not match the confirmed Git revision.');
@@ -102,13 +98,24 @@ export async function syncCourseFromDisk({
       });
       if (revision.exitCode !== 0) startGitHash = null;
     }
-    const previousConfiguration = (await selectCourseById(course.id)).sync_configuration;
-    const configurationChanged = !isDeepStrictEqual(previousConfiguration, configuration);
-    if (configurationChanged) {
-      job.info('Sync configuration changed; reprocessing all course metadata');
+    const previousState = fingerprint ? (await selectCourseById(course.id)).sync_state : null;
+    const changedKeys = fingerprint
+      ? changedSyncFingerprintKeys(previousState?.fingerprint ?? null, fingerprint)
+      : [];
+    if (previousState?.incomplete) {
+      job.info('Previous course sync did not finish; reprocessing all course metadata');
     }
-    let qids =
-      config.fileEditorUseGit && !forceFull && !configurationChanged
+    if (changedKeys.length > 0) {
+      job.info(
+        `Sync fingerprint changed (${changedKeys.join(', ')}); reprocessing all course metadata`,
+      );
+    }
+    const qids =
+      config.fileEditorUseGit &&
+      fingerprint &&
+      !forceFull &&
+      !previousState?.incomplete &&
+      changedKeys.length === 0
         ? await getQuestionContentPlan({
             course,
             oldHash: startGitHash,
@@ -116,17 +123,6 @@ export async function syncCourseFromDisk({
             editedPaths,
           })
         : null;
-
-    // Explicit pulls reconcile external imports even with an empty diff. Full sync
-    // already validates imports, while partial saves focus on the files being published.
-    if (
-      qids !== null &&
-      checkExternalDependencies &&
-      (await assessmentDependenciesRequireFullSync(course))
-    ) {
-      job.info('External assessment dependencies require full course sync');
-      qids = null;
-    }
 
     if (qids !== null) {
       job.info(`Syncing question content: ${qids.join(', ') || 'no changes'}`);
@@ -136,12 +132,12 @@ export async function syncCourseFromDisk({
               coursePath: course.path,
               courseId: course.id,
               qids,
+              commitHash: endGitHash,
             })
           : undefined;
       await sqldb.runInTransactionAsync(async () => {
         if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
-        await updateCourseCommitHash(course);
-        await updateCourseSyncConfiguration(course.id, configuration);
+        await publishCourseSyncState(course.id, endGitHash, fingerprint);
       });
       if (prepared) chunks.logChunkChangesToJob(prepared.changes, job);
       if (config.devMode) flushElementCache();
@@ -151,12 +147,16 @@ export async function syncCourseFromDisk({
     job.info('Using full course sync');
     const data =
       preparedCourseData?.revision === endGitHash &&
-      isDeepStrictEqual(preparedCourseData.configuration, configuration)
+      (fingerprint
+        ? changedSyncFingerprintKeys(preparedCourseData.fingerprint, fingerprint).length === 0
+        : preparedCourseData.fingerprint === null)
         ? preparedCourseData.data
         : await courseDB.loadFullCourse(course.id, course.path);
-    if (!(await checkSharingConfigurationValid(course, data, job))) {
-      return { status: 'sharing_error' };
-    }
+    // Full sync already publishes metadata in stages. Load the resulting entity IDs
+    // before preparing chunks so there is no need to predict which IDs will change.
+    const result = await syncDiskToSqlWithLock(course, job, data);
+    if (result.status !== 'complete') return { status: 'sharing_error' };
+
     const prepared = config.chunksGenerator
       ? await chunks.prepareChunksForCourse({
           coursePath: course.path,
@@ -166,23 +166,18 @@ export async function syncCourseFromDisk({
           newHash: endGitHash,
           regenerateAll:
             !startGitHash ||
-            forceFull ||
             !config.fileEditorUseGit ||
-            previousConfiguration?.chunksGenerator !== true,
+            previousState?.fingerprint.chunksGenerator === false,
         })
       : undefined;
-    // Keep the per-phase transactions so course instances can sync concurrently.
-    // Metadata sync clears the configuration so an incomplete publication forces a full retry.
-    const result = await syncDiskToSqlWithLock(course, job, data);
-    if (result.status !== 'complete') return { status: 'sharing_error' };
     await sqldb.runInTransactionAsync(async () => {
       if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
-      await updateCourseCommitHash(course);
-      await updateCourseSyncConfiguration(course.id, configuration);
+      await publishCourseSyncState(course.id, endGitHash, fingerprint);
     });
     if (prepared) chunks.logChunkChangesToJob(prepared.changes, job);
     return { status: 'complete', hadJsonErrors: result.hadJsonErrors };
-  });
+  };
+  return await (fingerprint ? features.runWithOverrides(fingerprint.features, doSync) : doSync());
 }
 
 export async function pullAndUpdateCourse({
@@ -320,7 +315,7 @@ export async function pullAndUpdateCourse({
           course,
           startGitHash,
           job,
-          checkExternalDependencies: true,
+          forceFull: true,
         });
         if (syncResult.status === 'sharing_error') {
           if (startGitHash) {

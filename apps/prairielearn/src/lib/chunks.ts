@@ -18,7 +18,7 @@ import * as sqldb from '@prairielearn/postgres';
 import { run } from '@prairielearn/run';
 import { IdSchema } from '@prairielearn/zod';
 
-import { getCourseCommitHash, getLockNameForCoursePath } from '../models/course.js';
+import { getLockNameForCoursePath } from '../models/course.js';
 import * as courseDB from '../sync/course-db.js';
 import { type CourseData } from '../sync/course-db.js';
 
@@ -642,10 +642,11 @@ async function diffChunks({
     z.object({
       course_instance_name: z.string(),
       course_instance_id: z.string(),
-      uuid: z.string().nullable(),
     }),
   );
-  const activeCiByName = new Map(activeCourseInstances.map((r) => [r.course_instance_name, r]));
+  const activeCiByName = new Map(
+    activeCourseInstances.map((r) => [r.course_instance_name, r.course_instance_id]),
+  );
 
   const activeAssessments = await sqldb.queryRows(
     sql.select_active_assessment_ids_by_tid,
@@ -654,20 +655,16 @@ async function diffChunks({
       course_instance_name: z.string(),
       assessment_name: z.string(),
       assessment_id: z.string(),
-      uuid: z.string().nullable(),
     }),
   );
-  const activeAssessmentByCourseInstance = new Map<
-    string,
-    Map<string, (typeof activeAssessments)[number]>
-  >();
+  const activeAssessmentByCourseInstance = new Map<string, Map<string, string>>();
   activeAssessments.forEach((r) => {
     let assessMap = activeAssessmentByCourseInstance.get(r.course_instance_name);
     if (!assessMap) {
       assessMap = new Map();
       activeAssessmentByCourseInstance.set(r.course_instance_name, assessMap);
     }
-    assessMap.set(r.assessment_name, r);
+    assessMap.set(r.assessment_name, r.assessment_id);
   });
 
   // Next: course instances and their assessments.
@@ -679,13 +676,7 @@ async function diffChunks({
       );
 
       const existingCourseInstanceId = existingCourseInstanceIdByName.get(ciid) ?? null;
-      const activeCourseInstance = activeCiByName.get(ciid);
-      const activeCourseInstanceId = activeCourseInstance?.course_instance_id ?? null;
-      // Preparation precedes metadata writes, so UUID changes must also be
-      // detected before the database assigns the replacement entity IDs.
-      const instanceUuid = courseInstanceInfo.courseInstance.uuid;
-      const instanceIdentityChanged =
-        !!instanceUuid && !!activeCourseInstance && instanceUuid !== activeCourseInstance.uuid;
+      const activeCourseInstanceId = activeCiByName.get(ciid) ?? null;
       const courseInstanceIdMismatch =
         !!activeCourseInstanceId && activeCourseInstanceId !== existingCourseInstanceId;
       const existingCourseInstanceChunk =
@@ -698,8 +689,7 @@ async function diffChunks({
         (regenerateAll ||
           !existingCourseInstanceChunk ||
           changedCourseInstanceChunk ||
-          courseInstanceIdMismatch ||
-          instanceIdentityChanged)
+          courseInstanceIdMismatch)
       ) {
         updatedChunks.push({
           type: 'clientFilesCourseInstance',
@@ -720,12 +710,7 @@ async function diffChunks({
         );
         const existingAssessmentId =
           existingAssessmentIdByCourseInstance.get(ciid)?.get(tid) ?? null;
-        const activeAssessment = activeAssessmentByCourseInstance.get(ciid)?.get(tid);
-        const activeAssessmentId = activeAssessment?.assessment_id ?? null;
-        const assessmentUuid = courseInstanceInfo.assessments[tid].uuid;
-        const assessmentIdentityChanged =
-          instanceIdentityChanged ||
-          (!!assessmentUuid && !!activeAssessment && assessmentUuid !== activeAssessment.uuid);
+        const activeAssessmentId = activeAssessmentByCourseInstance.get(ciid)?.get(tid) ?? null;
         const assessmentIdMismatch =
           !!activeAssessmentId && activeAssessmentId !== existingAssessmentId;
         const hasExistingAssessment =
@@ -734,11 +719,7 @@ async function diffChunks({
           changedCourseChunks.courseInstances.get(ciid)?.assessments.has(tid) ?? false;
         if (
           hasClientFilesAssessmentDirectory &&
-          (regenerateAll ||
-            !hasExistingAssessment ||
-            hasChangedAssessment ||
-            assessmentIdMismatch ||
-            assessmentIdentityChanged)
+          (regenerateAll || !hasExistingAssessment || hasChangedAssessment || assessmentIdMismatch)
         ) {
           updatedChunks.push({
             type: 'clientFilesAssessment',
@@ -958,10 +939,12 @@ export async function prepareQuestionContentChunks({
   coursePath,
   courseId,
   qids,
+  commitHash,
 }: {
   coursePath: string;
   courseId: string;
   qids: string[];
+  commitHash: string;
 }): Promise<PreparedChunks> {
   const updatedChunks: ChunkMetadata[] = qids.map((qid) => ({
     type: 'question',
@@ -975,7 +958,7 @@ export async function prepareQuestionContentChunks({
   return {
     changes: { updatedChunks, deletedChunks: [], replacedChunkIds },
     generatedChunks: await createAndUploadChunks(coursePath, courseId, updatedChunks),
-    commitHash: await getCourseCommitHash(coursePath),
+    commitHash,
   };
 }
 
@@ -1006,7 +989,7 @@ export async function prepareChunksForCourse({
   return {
     changes,
     generatedChunks: await createAndUploadChunks(coursePath, courseId, changes.updatedChunks),
-    commitHash: newHash ? await getCourseCommitHash(coursePath) : null,
+    commitHash: newHash ?? null,
   };
 }
 
@@ -1068,7 +1051,6 @@ async function _generateAllChunksForCourseWithJob(course_id: string, job: Server
       coursePath: courseDir,
       courseId: String(course_id),
       courseData,
-      regenerateAll: true,
     };
     const chunkChanges = await updateChunksForCourse(chunkOptions);
     logChunkChangesToJob(chunkChanges, job);

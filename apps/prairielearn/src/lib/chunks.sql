@@ -204,8 +204,7 @@ FROM
 SELECT
   ci.short_name AS course_instance_name,
   a.tid AS assessment_name,
-  a.id AS assessment_id,
-  a.uuid
+  a.id AS assessment_id
 FROM
   assessments AS a
   JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
@@ -217,8 +216,7 @@ WHERE
 -- BLOCK select_active_course_instance_ids
 SELECT
   ci.short_name AS course_instance_name,
-  ci.id AS course_instance_id,
-  ci.uuid
+  ci.id AS course_instance_id
 FROM
   course_instances AS ci
 WHERE
