@@ -32,6 +32,11 @@ export function Workspace({
 }) {
   const { workspace_id, urlPrefix, __csrf_token } = resLocals;
 
+  const hasWorkspaceFiles =
+    !!examGrace &&
+    resLocals.question.workspace_image !== null &&
+    (resLocals.question.workspace_graded_files?.length ?? 0) > 0;
+
   return PageLayout({
     resLocals,
     pageTitle: pageTitle || 'Workspace',
@@ -75,9 +80,7 @@ export function Workspace({
                         ...examGrace,
                         questionLabel: `Question ${resLocals.instance_question_info.question_number}`,
                       },
-                      hasWorkspaceFiles:
-                        resLocals.question.workspace_image !== null &&
-                        (resLocals.question.workspace_graded_files?.length ?? 0) > 0,
+                      hasWorkspaceFiles,
                     }
                   : {}),
               },
@@ -186,6 +189,14 @@ export function Workspace({
           </div>
         </div>
       </nav>
+      ${
+        hasWorkspaceFiles
+          ? html`<p class="small px-3 py-1 mb-0 bg-body-tertiary">
+              Save your changes as you work. PrairieLearn captures saved files shortly before time
+              runs out.
+            </p>`
+          : ''
+      }
     `,
     content: html`
       <div id="loading" class="d-flex h-100 flex-grow justify-content-center align-items-center">

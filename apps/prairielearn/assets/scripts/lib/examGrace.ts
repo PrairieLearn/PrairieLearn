@@ -138,10 +138,18 @@ export function initializeExamGrace(
           <p>
             ${
               workspaceOnly
-                ? 'Do you want to submit the workspace files saved when your exam time expired for grading?'
+                ? 'Do you want to submit the captured workspace files?'
                 : 'You have unsaved answers on this tab. Save your work as it was when your time expired, or discard it.'
             }
           </p>
+          ${
+            options.hasWorkspaceFiles
+              ? html`<p>
+                  PrairieLearn captures files saved in the workspace shortly before time runs out.
+                  Unsaved changes in the editor are not included.
+                </p>`
+              : ''
+          }
           ${ExamGracePendingTabs()}
           <div class="alert alert-danger" role="alert" data-grace-error hidden></div>
           <p class="mb-0">

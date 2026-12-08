@@ -1190,10 +1190,10 @@ test('freezes an expired workspace and offers deadline files from clean tabs', a
   await page.clock.fastForward(61_000);
   const questionModal = page.getByRole('dialog');
   const workspaceModal = workspaceTab.getByRole('dialog');
-  const prompt =
-    'Do you want to submit the workspace files saved when your exam time expired for grading?';
+  const prompt = 'Do you want to submit the captured workspace files?';
   await expect(questionModal.getByText(prompt)).toBeVisible();
   await expect(workspaceModal.getByText(prompt)).toBeVisible();
+  await expect(workspaceModal).toContainText('Unsaved changes in the editor are not included.');
   await expect(workspaceTab.getByTitle('Workspace', { exact: true })).toBeHidden();
   await expect(workspaceTab.getByTitle('Workspace', { exact: true })).toHaveJSProperty(
     'inert',
@@ -1254,7 +1254,11 @@ test('freezes an expired workspace and offers deadline files from clean tabs', a
   ).toHaveValue('Final workspace files');
 });
 
-for (const scenario of ['before submitting files', 'after submitting files', 'without graded files']) {
+for (const scenario of [
+  'before submitting files',
+  'after submitting files',
+  'without graded files',
+]) {
   test(`resumes an unsaved workspace editor after a proctor extends the expired exam (${scenario})`, async ({
     page,
     baseURL,
@@ -1282,6 +1286,9 @@ for (const scenario of ['before submitting files', 'after submitting files', 'wi
       }),
     );
     await page.goto(`/pl/workspace/${workspaceId}`);
+    await expect(page.getByText('Save your changes as you work.', { exact: false })).toHaveCount(
+      hasGradedFiles ? 1 : 0,
+    );
     const workspaceFrame = page.getByTitle('Workspace', { exact: true });
     const editor = page
       .frameLocator('iframe[title="Workspace"]')

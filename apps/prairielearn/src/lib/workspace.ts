@@ -751,7 +751,7 @@ export async function getGradedFiles(
     if (!snapshot?.captured_at) {
       if (snapshot?.capture_error) throw new WorkspaceSnapshotCaptureError();
       throw new SubmissionFormatError(
-        'The workspace files saved at the deadline are not ready. Please try saving again.',
+        'The captured workspace files are not ready. Please try saving again.',
       );
     }
     const snapshotPath = workspaceUtils.getWorkspaceExamGraceSnapshotPath(
