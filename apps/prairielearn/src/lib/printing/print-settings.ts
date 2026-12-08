@@ -12,6 +12,8 @@ export const PrintSettingsSchema = z.strictObject({
   includeCoverPage: z.boolean().default(true),
   includeGradingTable: z.boolean().default(false),
   includeHonorCode: z.boolean().default(true),
+  useCustomInstructions: z.boolean().default(false),
+  customInstructions: z.string().nullable().default(null),
   identityFields: PrintIdentityFieldsTextSchema,
   blockSize: z.enum(QUESTION_BLOCK_SIZES),
   showQuestionPoints: z.boolean().default(true),
@@ -23,6 +25,8 @@ export const PrintSettingsSchema = z.strictObject({
   excludedQuestions: QuestionNumberSchema.array().refine(
     (numbers) => new Set(numbers).size === numbers.length,
   ),
+  showZoneTitles: z.boolean().default(false),
+  pageBreakBetweenZones: z.boolean().default(false),
 });
 export type PrintSettings = z.infer<typeof PrintSettingsSchema>;
 
@@ -45,12 +49,16 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   includeCoverPage: true,
   includeGradingTable: false,
   includeHonorCode: true,
+  useCustomInstructions: false,
+  customInstructions: null,
   identityFields: 'Student ID\nSection',
   blockSize: 'auto',
   showQuestionPoints: true,
   showQuestionTitles: false,
   questionSizes: {},
   excludedQuestions: [],
+  showZoneTitles: false,
+  pageBreakBetweenZones: false,
 };
 
 /** Saves one setting on the current form. */

@@ -77,6 +77,23 @@ it('preserves response areas and matrix tables nested inside input groups', asyn
   expect(word('w\\:t').text()).toContain('At most 250 words');
 });
 
+it('preserves blank writing space without adding rules or a border in Word', async () => {
+  const html = `<article class="printing-question" data-question-number="1"><div class="question-body">
+    <p>Draw a graph of the function.</p>
+    <div class="printing-response-area printing-blank-response"><div class="printing-response-label">Response</div><div class="printing-response-lines" data-docx-height="206"></div></div>
+  </div></article>`;
+  const content = buildDocxContent(html, [], 700);
+  const zip = await JSZip.loadAsync(
+    await Packer.toBuffer(new Document({ sections: [{ children: content.children }] })),
+  );
+  const word = load(await zip.file('word/document.xml')!.async('string'), { xml: true });
+  const response = word('w\\:tbl').first();
+  expect(response.find('w\\:tr')).toHaveLength(1);
+  expect(response.find('w\\:trHeight').attr('w:val')).toBe('3090');
+  expect(response.find('w\\:tcBorders > [w\\:val="single"]')).toHaveLength(0);
+  expect(response.find('w\\:tblBorders > [w\\:val="single"]')).toHaveLength(0);
+});
+
 it('skips empty table rows and preserves text when a matrix has no usable cells', async () => {
   const html = `<article class="printing-question" data-question-number="1"><div class="question-body">
     <table><tr></tr><tr><td>Usable cell</td></tr></table>

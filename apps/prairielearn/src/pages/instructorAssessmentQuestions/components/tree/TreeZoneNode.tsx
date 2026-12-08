@@ -7,6 +7,7 @@ import { run } from '@prairielearn/run';
 import { OverlayTrigger } from '@prairielearn/ui';
 
 import type { EnumAssessmentType } from '../../../../lib/db-types.js';
+import { roundPoints } from '../../../../lib/points.js';
 import type { TreeActions, TreeState, ZoneAssessmentForm } from '../../types.js';
 import {
   computeZonePointTotals,
@@ -319,10 +320,10 @@ function ZonePointsBadge({
   }
 
   const label = run(() => {
-    if (assessmentType === 'Exam') return `${totalPoints} pts`;
+    if (assessmentType === 'Exam') return `${roundPoints(totalPoints)} pts`;
     const parts: string[] = [];
-    if (autoPoints > 0) parts.push(`${autoPoints} auto`);
-    if (manualPoints > 0) parts.push(`${manualPoints} manual`);
+    if (autoPoints > 0) parts.push(`${roundPoints(autoPoints)} auto`);
+    if (manualPoints > 0) parts.push(`${roundPoints(manualPoints)} manual`);
     if (parts.length === 0) parts.push('0 pts');
     return parts.join(' + ');
   });

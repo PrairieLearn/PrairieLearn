@@ -4,12 +4,12 @@ import { Router } from 'express';
 import asyncHandler from 'express-async-handler';
 import { z } from 'zod';
 
-import { UsageReportSchema } from '@prairielearn/course-agent-types';
+import { ApplyChangesInput, UsageReportSchema } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
-import { parseRequest, parseRequestParams } from '@prairielearn/zod';
+import { IdSchema, parseRequest } from '@prairielearn/zod';
 
 import { config } from '../../lib/config.js';
-import { autoApproveReview } from '../lib/course-agent/apply-changes.js';
+import { applyReviewedChanges, getAppliedChanges } from '../lib/course-agent/apply-changes.js';
 import { recordCourseAgentUsageReport } from '../lib/course-agent/usage.js';
 
 /** Requests from the course agent service, which authenticates with its service token. */
@@ -40,13 +40,30 @@ router.post(
   }),
 );
 
-const AutoApproveParamsSchema = z.strictObject({ agentId: z.uuid(), reviewId: z.uuid() });
+const ApplyChangesRequestSchemas = {
+  params: z.strictObject({ agentId: z.uuid() }),
+  body: ApplyChangesInput,
+};
 
 router.post(
-  '/conversations/:agentId/reviews/:reviewId/request-auto-approval',
+  '/conversations/:agentId/changes',
   asyncHandler(async (req, res) => {
-    const params = parseRequestParams(req, AutoApproveParamsSchema);
-    res.json(await autoApproveReview(params.agentId, params.reviewId));
+    const { params, body } = parseRequest(req, ApplyChangesRequestSchemas);
+    // A refusal is an answer, not an error: the Worker reads it from a 200 response.
+    res.json(await applyReviewedChanges(params.agentId, body.reviewId));
+  }),
+);
+
+const AppliedChangesRequestSchemas = {
+  params: z.strictObject({ agentId: z.uuid(), jobSequenceId: IdSchema }),
+  query: z.object({ type: z.enum(['local', 'github']) }),
+};
+
+router.get(
+  '/conversations/:agentId/changes/:jobSequenceId',
+  asyncHandler(async (req, res) => {
+    const { params, query } = parseRequest(req, AppliedChangesRequestSchemas);
+    res.json(await getAppliedChanges(params.agentId, params.jobSequenceId, query.type));
   }),
 );
 

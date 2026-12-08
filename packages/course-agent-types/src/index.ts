@@ -2,6 +2,15 @@ import { z } from 'zod';
 
 export * from './usage.js';
 
+/*
+ * PrairieLearn and the course agent Worker deploy separately, and conversations that are active
+ * during a Worker deploy keep the old Durable Object code for hours, so each side must accept
+ * what the other side's previous and next releases send. Schemas for data that crosses between
+ * them therefore use `z.object`, which strips fields the reader does not know, and new fields are
+ * optional. Model tool arguments stay strict, because their JSON Schema tells the model which
+ * fields exist. See "Compatibility between releases" in apps/course-agent/CONTRACT.md.
+ */
+
 export type ConversationLifecycle =
   // No live container. The next message initializes a sandbox or restores the committed checkpoint.
   | { status: 'offline' }
@@ -20,8 +29,9 @@ export type ConversationLifecycle =
       status: 'blocked';
       reason: 'startup_failed' | 'runtime_failed' | 'checkpoint_failed' | 'cleanup_failed';
     }
-  // The user reached the hourly usage limit. Resume clears it once retryAt passes; it does not
-  // continue an interrupted task.
+  // The user reached a usage limit that resets at retryAt, as of PrairieLearn's last decision.
+  // Resume asks PrairieLearn again and clears it once no limit applies; it does not continue an
+  // interrupted task.
   | { status: 'blocked'; reason: 'usage_limit'; retryAt: string };
 
 /**
@@ -30,6 +40,11 @@ export type ConversationLifecycle =
  */
 export type ConversationState = ConversationLifecycle & {
   deadlineAt: string | null;
+  /**
+   * When the agent started working on the current turn, from starting the sandbox until the turn
+   * has stopped; null while it is not working.
+   */
+  workingSince: string | null;
   /** The container stopped unexpectedly; the sandbox was restored from its last checkpoint. */
   sandboxLost: boolean;
   /**
@@ -37,12 +52,13 @@ export type ConversationState = ConversationLifecycle & {
    * result waits for the next message.
    */
   reviewId: string | null;
-  /** The agent service is asking PrairieLearn to approve that review under auto-approve. */
+  /** The agent service is approving that review under Always approve. */
   reviewAutoApproving: boolean;
   /** That review's result goes to the agent with the next message instead of a turn of its own. */
   reviewWaitsForMessage: boolean;
   /** Generated from the first message; PrairieLearn shows its own fallback until then. */
   title: string | null;
+  approvalMode: ApprovalMode;
 };
 
 export type BlockedReason = Extract<ConversationState, { status: 'blocked' }>['reason'];
@@ -61,12 +77,12 @@ export const COURSE_DIR = '/workspace/session/course';
  */
 export const PageCatalogSchema = z
   .array(
-    z.strictObject({
+    z.object({
       key: z.string().min(1).max(100),
       label: z.string().min(1).max(100),
       params: z
         .array(
-          z.strictObject({
+          z.object({
             name: z.string().min(1).max(50),
             description: z.string().min(1).max(300),
             required: z.boolean(),
@@ -79,12 +95,23 @@ export const PageCatalogSchema = z
 
 export type PageCatalog = z.infer<typeof PageCatalogSchema>;
 
-export const CreateConversationInput = z.strictObject({
+/**
+ * Whether the agent service asks the instructor before acting (`approval_required`) or acts at
+ * once (`always_approve`). Each conversation's mode is held by its Durable Object.
+ */
+export const ApprovalModeSchema = z.enum(['approval_required', 'always_approve']);
+
+export type ApprovalMode = z.infer<typeof ApprovalModeSchema>;
+
+export const CreateConversationInput = z.object({
   repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
   branch: z.string().min(1).max(1024),
-  // Optional so the Worker can deploy before PrairieLearn starts sending it.
+  // Optional so the Worker can deploy before PrairieLearn starts sending them.
   pages: PageCatalogSchema.optional(),
+  approvalMode: ApprovalModeSchema.optional(),
 });
+
+export const SetApprovalModeInput = z.object({ approvalMode: ApprovalModeSchema });
 
 // Leave room for base64 encoding within the Durable Object's 2 MB storage-entry limit.
 // TODO: Store review contents in R2 and stream them to PL instead of buffering whole reviews.
@@ -115,40 +142,47 @@ const ReviewContentsSchema = z.base64().max(4 * Math.ceil(MAX_REVIEW_FILE_BYTES 
 export const reviewTag = (reviewId: string) => `review:${reviewId}`;
 
 /**
+ * PrairieLearn's reply when it converts legacy `allowAccess` rules for the course agent.
+ * `accessControl` replaces `allowAccess`; it is null when the rules can't be converted
+ * automatically, and `errors` says why.
+ */
+export const AllowAccessMigrationResultSchema = z.object({
+  accessControl: z.array(z.record(z.string(), z.unknown())).nullable(),
+  errors: z.array(z.string()),
+  notes: z.array(z.string()),
+});
+export type AllowAccessMigrationResult = z.infer<typeof AllowAccessMigrationResultSchema>;
+
+/**
  * The save and sync outcomes are separate: files may be saved even if syncing fails. Both are
  * `unknown` when PrairieLearn lost the save job before it recorded how far it got, so the files
  * may or may not have been saved.
  */
 export const RequestChangesResultSchema = z
-  .strictObject({
+  .object({
     decision: z.enum(['approved', 'denied']),
     publication: z.discriminatedUnion('status', [
-      z.strictObject({ status: z.literal('not_attempted') }),
-      z.strictObject({ status: z.literal('saved_locally') }),
-      z.strictObject({
+      z.object({ status: z.literal('not_attempted') }),
+      z.object({ status: z.literal('saved_locally') }),
+      z.object({
         status: z.literal('conflict'),
         paths: z.array(ReviewPathSchema).min(1).max(100),
       }),
-      z.strictObject({ status: z.literal('published') }),
-      z.strictObject({ status: z.literal('failed'), error: z.string() }),
-      z.strictObject({ status: z.literal('unknown') }),
+      z.object({ status: z.literal('published') }),
+      z.object({ status: z.literal('failed'), error: z.string() }),
+      z.object({ status: z.literal('unknown') }),
     ]),
     sync: z.discriminatedUnion('status', [
-      z.strictObject({ status: z.literal('not_attempted') }),
-      z.strictObject({ status: z.literal('succeeded') }),
-      z.strictObject({ status: z.literal('failed'), error: z.string() }),
-      z.strictObject({ status: z.literal('unknown') }),
+      z.object({ status: z.literal('not_attempted') }),
+      z.object({ status: z.literal('succeeded') }),
+      z.object({ status: z.literal('failed'), error: z.string() }),
+      z.object({ status: z.literal('unknown') }),
     ]),
     /**
      * The instructor denied by sending a chat message. The agent receives the denial with that
      * message's turn rather than in a turn of its own.
      */
     viaMessage: z.literal(true).optional(),
-    /**
-     * PrairieLearn approved for the instructor under auto-approve. Since no one acted on this
-     * review, it never continues a turn the instructor stopped; it goes with their next message.
-     */
-    autoApproved: z.literal(true).optional(),
   })
   .refine((result) => {
     if (result.decision === 'denied') {
@@ -174,23 +208,21 @@ export const RequestChangesResultSchema = z
 export type RequestChangesResult = z.infer<typeof RequestChangesResultSchema>;
 
 const ReviewFilesShape = {
-  additions: z
-    .array(z.strictObject({ path: ReviewPathSchema, contents: ReviewContentsSchema }))
-    .max(100),
-  deletions: z.array(z.strictObject({ path: ReviewPathSchema })).max(100),
+  additions: z.array(z.object({ path: ReviewPathSchema, contents: ReviewContentsSchema })).max(100),
+  deletions: z.array(z.object({ path: ReviewPathSchema })).max(100),
 };
 
 /** Captured file contents for instructor review, independent of the live sandbox. */
 export const ReviewSnapshotSchema = z
   .discriminatedUnion('type', [
-    z.strictObject({
+    z.object({
       ...ReviewFilesShape,
       type: z.literal('github'),
       repository: CreateConversationInput.shape.repository,
       branch: CreateConversationInput.shape.branch,
       baseCommit: z.string().regex(/^[0-9a-f]{40}$/),
     }),
-    z.strictObject({ ...ReviewFilesShape, type: z.literal('local') }),
+    z.object({ ...ReviewFilesShape, type: z.literal('local') }),
   ])
   .refine((snapshot) => {
     const paths = [...snapshot.additions, ...snapshot.deletions].map((file) => file.path);
@@ -204,15 +236,59 @@ export const ReviewSnapshotSchema = z
 export type ReviewSnapshot = z.infer<typeof ReviewSnapshotSchema>;
 
 /**
- * A review the agent requested and whose outcome it has not yet received. PrairieLearn owns the
- * decision and outcome; the agent service owns the snapshot and delivery to the agent.
+ * File changes the agent asked to save. The agent service keeps the request, records the decision,
+ * and asks PrairieLearn to save approved changes; the snapshot is kept until the agent receives
+ * the result.
  */
-export const ReviewSchema = z.strictObject({
+export const ChangesReviewSchema = z.object({
   id: z.uuid(),
-  snapshot: ReviewSnapshotSchema,
+  kind: z.literal('changes'),
+  snapshot: ReviewSnapshotSchema.nullable(),
+  /** Saved without asking, because the conversation was set to Always approve. */
+  autoApproved: z.boolean(),
+  /** Approved and still saving. */
+  running: z.boolean(),
+  result: RequestChangesResultSchema.nullable(),
 });
 
-export type Review = z.infer<typeof ReviewSchema>;
+export type ChangesReview = z.infer<typeof ChangesReviewSchema>;
+
+/** The agent service's record of a review, kept for good. */
+export const ServiceReviewSchema = z.discriminatedUnion('kind', [ChangesReviewSchema]);
+
+export type ServiceReview = z.infer<typeof ServiceReviewSchema>;
+
+/** The instructor's decision on a review, which PrairieLearn relays for its owner. */
+export const ReviewDecisionInput = z.object({
+  decision: z.enum(['approved', 'denied']),
+  viaMessage: z.literal(true).optional(),
+});
+
+export type ReviewDecision = z.infer<typeof ReviewDecisionInput>;
+
+/**
+ * The agent service asks PrairieLearn to save approved changes as the conversation's owner.
+ * PrairieLearn fetches the snapshot, which can be larger than a request body may be.
+ */
+export const ApplyChangesInput = z.object({ reviewId: z.uuid() });
+
+/**
+ * PrairieLearn started a job saving the changes, or refused, as when the owner can no longer edit
+ * the course; a refused request is still pending.
+ */
+export const ApplyChangesResponseSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('started'), jobSequenceId: z.string() }),
+  z.object({ status: z.literal('refused'), message: z.string().min(1) }),
+]);
+
+export type ApplyChangesResponse = z.infer<typeof ApplyChangesResponseSchema>;
+
+export const AppliedChangesSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('running') }),
+  z.object({ status: z.literal('finished'), result: RequestChangesResultSchema }),
+]);
+
+export type AppliedChanges = z.infer<typeof AppliedChangesSchema>;
 
 /** Text clipped to a size limit; `omitted` counts the characters not kept. */
 const ClipSchema = z.object({ text: z.string(), omitted: z.number().int().nonnegative() });
@@ -268,8 +344,9 @@ export const ToolCallSchema = z
       }),
       z.object({
         /**
-         * Any other call: an MCP or dynamic tool, a web search (server `web`), or a Codex item
-         * this version does not know (`tool` is the item type, with no server).
+         * Any other call: an MCP or dynamic tool, a web search (server `web`), one of Codex's own
+         * tools, or a Codex item this version does not know (`tool` is the item type, with no
+         * server).
          */
         kind: z.literal('tool'),
         server: z.string().nullable(),
@@ -306,7 +383,7 @@ export const INLINE_IMAGE_TYPES: readonly string[] = [
   'image/webp',
 ];
 
-export const UploadedAttachmentSchema = z.strictObject({ id: z.uuid() });
+export const UploadedAttachmentSchema = z.object({ id: z.uuid() });
 
 // Conversation and upload IDs are lowercase UUIDs that the Worker generates.
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -344,18 +421,42 @@ export type PageLocation = z.infer<typeof PageLocationSchema>;
 /** Metadata the browser attaches to a user message. */
 export const UserMessageMetadataSchema = z.object({ location: PageLocationSchema.optional() });
 
+/** Tags a message sent while the agent was working, on its part and on Codex's copy of it. */
+export const steerTag = (steerId: string) => `steer:${steerId}`;
+
+export const MAX_STEER_CHARS = 20_000;
+
+/**
+ * A message staff send while the agent is working. The agent takes it into account in the turn
+ * that is running, so it has no reply of its own. The browser chooses the ID, which tags the
+ * message in Codex and in chat history.
+ */
+export const SteerInputSchema = z.object({
+  id: z.uuid(),
+  text: z.string().trim().min(1).max(MAX_STEER_CHARS),
+  location: PageLocationSchema.optional(),
+});
+
+/**
+ * A `data-steer` part: a message staff sent while the agent was working, placed in the agent's
+ * reply where the agent read it. Unknown fields are stripped, so either side can add one before
+ * the other.
+ */
+export const SteerPartSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  location: PageLocationSchema.optional(),
+});
+
+export type SteerPart = z.infer<typeof SteerPartSchema>;
+
 /**
  * A `data-review` part, which shows a review in chat history by ID. The card loads the review's
- * state, including whether PrairieLearn approved it automatically, from PrairieLearn.
+ * state, including whether it was approved automatically, from PrairieLearn.
  */
 export const ReviewPartSchema = z.object({ reviewId: z.string() });
 
 export type ReviewPart = z.infer<typeof ReviewPartSchema>;
-
-/** Whether PrairieLearn approved a review for its owner because the conversation auto-approves. */
-export const AutoApproveResponseSchema = z.strictObject({ approved: z.boolean() });
-
-export type AutoApproveResponse = z.infer<typeof AutoApproveResponseSchema>;
 
 /**
  * Input the agent requested from staff with Codex's `request_user_input_async`, in a
@@ -375,6 +476,27 @@ export const InputRequestPartSchema = z.object({
 });
 
 export type InputRequestPart = z.infer<typeof InputRequestPartSchema>;
+
+/**
+ * The plan the agent keeps for a turn with Codex's `update_plan` tool, in a `data-plan` part keyed
+ * by the Codex turn ID. The agent sends the whole plan on every change, and the part is replaced
+ * each time.
+ */
+export const PlanPartSchema = z.object({
+  v: z.literal(1),
+  /**
+   * No steps means nothing to show: the agent cleared its plan, or its turn ended. A later turn
+   * can continue the same message, so the end of a turn clears that turn's plan.
+   */
+  steps: z.array(
+    z.object({
+      text: z.string(),
+      status: z.enum(['pending', 'inProgress', 'completed']),
+    }),
+  ),
+});
+
+export type PlanPart = z.infer<typeof PlanPartSchema>;
 
 /** Operators that compare a column with one value. */
 export const COURSE_DATA_COMPARISONS = ['eq', 'lt', 'lte', 'gt', 'gte'] as const;

@@ -1,3 +1,5 @@
+import assert from 'node:assert';
+
 import type { COURSE_DATA_COMPARISONS, CourseDataQuery } from '@prairielearn/course-agent-types';
 import { escapeIdentifier } from '@prairielearn/postgres';
 
@@ -12,14 +14,22 @@ const OPERATORS = {
 /**
  * Wraps a dataset's query from datasets.sql to select, filter, sort, and limit its rows. Postgres
  * flattens the wrapped query, so it reads only the selected columns, which matters for large JSON
- * ones. This is the one place the course data router assembles SQL in TypeScript, because Postgres
+ * ones. This is the one place course data reads assemble SQL in TypeScript, because Postgres
  * cannot take a column name as a parameter. `query` must already be validated against the
  * dataset's request schema, so every column is one of the dataset's own; operators and directions
  * come from fixed lists, and every value, `in` list, and the limit are parameters.
+ *
+ * `readableCourseInstanceIds` are the course instances where the user can view student data. They
+ * are passed to the dataset query as `$readable_course_instance_ids`, and with
+ * `onlyReadableCourseInstances`, only rows from those course instances are returned.
  */
 export function selectCourseDatasetRowsQuery(
   datasetQuery: string,
   query: CourseDataQuery,
+  {
+    readableCourseInstanceIds,
+    onlyReadableCourseInstances,
+  }: { readableCourseInstanceIds: string[] | null; onlyReadableCourseInstances: boolean },
 ): { rawSqlQuery: string; params: Record<string, unknown> } {
   const params: Record<string, unknown> = { limit: query.limit ?? null };
   const conditions = (query.filters ?? []).map((filter, i) => {
@@ -29,6 +39,13 @@ export function selectCourseDatasetRowsQuery(
     if (filter.op === 'in') return `${column} = ANY($filter_${i})`;
     return `${column} ${OPERATORS[filter.op]} $filter_${i}`;
   });
+  if (readableCourseInstanceIds) {
+    params.readable_course_instance_ids = readableCourseInstanceIds;
+  }
+  if (onlyReadableCourseInstances) {
+    assert(readableCourseInstanceIds, 'The readable course instances are needed to filter by them');
+    conditions.unshift('course_instance_id = ANY($readable_course_instance_ids::bigint[])');
+  }
   const ordering = (query.order ?? []).map(
     (term) => `${escapeIdentifier(term.column)} ${term.direction === 'desc' ? 'DESC' : 'ASC'}`,
   );

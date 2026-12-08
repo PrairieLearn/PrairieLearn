@@ -11,7 +11,7 @@ import { AutoApproveModal } from './AutoApproveModal.js';
 
 const APPROVAL_MODES: Record<EnumCourseAgentApprovalMode, { label: string; icon: string }> = {
   approval_required: { label: 'Ask first', icon: 'bi-hand-index-thumb' },
-  always_approve: { label: 'Auto-approve', icon: 'bi-shield-exclamation' },
+  always_approve: { label: 'Always approve', icon: 'bi-shield-exclamation' },
 };
 
 export function ApprovalModePicker({
