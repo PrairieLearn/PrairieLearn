@@ -19,31 +19,33 @@ import {
 } from './questionSyncEligibility.js';
 import { selectSharedQuestions } from './sharing.js';
 
-export interface QuestionRenameScope {
-  kind: 'rename';
-  qid: string;
+/** Verifies a possible rename against the processed revision and the final checkout. */
+export async function planQuestionRename({
+  course,
+  oldHash,
+  newHash,
+  oldQid,
+  newQid,
+  changes,
+}: {
+  course: Course;
+  oldHash: string;
+  newHash: string;
+  oldQid: string;
   newQid: string;
-  uuid: string;
-  relativeFilePath: string;
-  assessmentPaths: string[];
-}
-
-export async function getQuestionRenameScope(
-  course: Course,
-  qid: string,
-  newQid: string,
-): Promise<QuestionRenameScope | null> {
-  if (isDraftQid(qid) || !isQuestionQidEligibleForSync(newQid)) return null;
+  changes: ReadonlyMap<string, 'A' | 'D' | 'M'>;
+}): Promise<{ title: string; assessmentPaths: string[] } | null> {
+  if (isDraftQid(oldQid) || !isQuestionQidEligibleForSync(newQid)) return null;
   // Full discovery stops at the first info.json, hiding any question below it.
   for (let parent = path.dirname(newQid); parent !== '.'; parent = path.dirname(parent)) {
     if (await fs.pathExists(path.join(course.path, 'questions', parent, 'info.json'))) return null;
   }
-  // The destination can repair a missing-QID error even without an existing association.
-  if (await hasErroredAssessmentsReferencingQids(course, new Set([newQid]))) return null;
-  if ((await selectSharedQuestions(course.id)).some((question) => question.qid === qid)) {
+  // Assessments with errors may have no active link to either QID.
+  if (await hasErroredAssessmentsReferencingQids(course, new Set([oldQid, newQid]))) return null;
+  if ((await selectSharedQuestions(course.id)).some((question) => question.qid === oldQid)) {
     return null;
   }
-  const question = await selectOptionalQuestionByQid({ course_id: course.id, qid });
+  const question = await selectOptionalQuestionByQid({ course_id: course.id, qid: oldQid });
   if (!question || question.sync_errors || question.share_source_publicly || !question.uuid) {
     return null;
   }
@@ -51,58 +53,21 @@ export async function getQuestionRenameScope(
     course_id: course.id,
     question_ids: [question.id],
   });
-  return {
-    kind: 'rename',
-    qid,
-    newQid,
-    uuid: question.uuid,
-    relativeFilePath: path.join('questions', qid, 'info.json'),
-    assessmentPaths: assessments.map((assessment) =>
-      path.join(
-        'courseInstances',
-        assessment.course_instance_short_name,
-        'assessments',
-        assessment.assessment_directory,
-        'infoAssessment.json',
-      ),
+  // Assessment diagnostics can name the old QID. Full sync regenerates them from the rewritten file.
+  if (assessments.some((assessment) => assessment.has_sync_diagnostics)) return null;
+  const assessmentPaths = assessments.map((assessment) =>
+    path.join(
+      'courseInstances',
+      assessment.course_instance_short_name,
+      'assessments',
+      assessment.assessment_directory,
+      'infoAssessment.json',
     ),
-  };
-}
+  );
 
-/** Verifies identity, file layout, and exact assessment rewrites; content may change. */
-export async function verifyQuestionRename({
-  coursePath,
-  oldHash,
-  newHash,
-  scope,
-}: {
-  coursePath: string;
-  oldHash: string;
-  newHash: string;
-  scope: QuestionRenameScope;
-}): Promise<(QuestionRenameScope & { oldQid: string; title: string }) | null> {
-  const git = async (args: string[]) => (await execa('git', args, { cwd: coursePath })).stdout;
-  const oldRoot = `questions/${scope.qid}/`;
-  const newRoot = `questions/${scope.newQid}/`;
-  const changedFiles = (
-    await git([
-      'diff',
-      '--relative',
-      '--no-renames',
-      '--name-status',
-      '-z',
-      oldHash,
-      newHash,
-      '--',
-      '.',
-    ])
-  )
-    .split('\0')
-    .filter(Boolean);
-  const changes = new Map<string, string>();
-  for (let index = 0; index < changedFiles.length; index += 2) {
-    changes.set(changedFiles[index + 1], changedFiles[index]);
-  }
+  const oldRoot = `questions/${oldQid}/`;
+  const newRoot = `questions/${newQid}/`;
+  const git = async (args: string[]) => (await execa('git', args, { cwd: course.path })).stdout;
   // Keep the same file layout, but allow content edits alongside the move.
   const oldTree = await git([
     'ls-tree',
@@ -144,18 +109,20 @@ export async function verifyQuestionRename({
     return null;
   }
   const loaded = await loadInfoFile<Record<string, unknown>>({
-    coursePath,
+    coursePath: course.path,
     filePath: `${newRoot}info.json`,
   });
   if (!loaded?.data || loaded.errors.length > 0) return null;
   const parsed = QuestionJsonSchema.safeParse(loaded.data);
-  if (!parsed.success || parsed.data.uuid.toLowerCase() !== scope.uuid.toLowerCase()) return null;
-  const previousPaths = [`${oldRoot}info.json`, ...scope.assessmentPaths];
+  if (!parsed.success || parsed.data.uuid.toLowerCase() !== question.uuid.toLowerCase()) {
+    return null;
+  }
+  const previousPaths = [`${oldRoot}info.json`, ...assessmentPaths];
   const { stdout: previousFiles } = await execa(
     'git',
     ['cat-file', '--batch=%(objectsize)', '-z'],
     {
-      cwd: coursePath,
+      cwd: course.path,
       input: previousPaths.map((file) => `${oldHash}:./${file}\0`).join(''),
       encoding: 'buffer',
       stripFinalNewline: false,
@@ -186,15 +153,18 @@ export async function verifyQuestionRename({
   if (!isDeepStrictEqual(oldMetadata, newMetadata)) return null;
 
   const assessmentsValid = await Promise.all(
-    scope.assessmentPaths.map(async (file, index) => {
+    assessmentPaths.map(async (file, index) => {
       if (!AssessmentJsonSchema.safeParse(previousJson[index + 1]).success) return false;
       const before = previousJson[index + 1] as AssessmentJsonInput;
-      const after = await loadInfoFile<Record<string, unknown>>({ coursePath, filePath: file });
+      const after = await loadInfoFile<Record<string, unknown>>({
+        coursePath: course.path,
+        filePath: file,
+      });
       if (!after?.data || after.errors.length > 0) return false;
-      const expected = renameQidInAssessment(before, scope.qid, scope.newQid);
+      const expected = renameQidInAssessment(before, oldQid, newQid);
       return expected.renamedCount > 0 && isDeepStrictEqual(expected.assessment, after.data);
     }),
   );
   if (assessmentsValid.some((valid) => !valid)) return null;
-  return { ...scope, oldQid: scope.qid, qid: scope.newQid, title: parsed.data.title };
+  return { title: parsed.data.title, assessmentPaths };
 }

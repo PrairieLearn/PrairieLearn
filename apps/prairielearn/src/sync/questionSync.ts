@@ -23,11 +23,7 @@ import { syncQuestionTags } from './fromDisk/tags.js';
 import { syncTopics } from './fromDisk/topics.js';
 import { type InfoFile } from './infofile.js';
 import { readQuestionContentChanges } from './questionContentChanges.js';
-import {
-  type QuestionRenameScope,
-  getQuestionRenameScope,
-  verifyQuestionRename,
-} from './questionRenameSync.js';
+import { planQuestionRename } from './questionRenameSync.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -38,7 +34,7 @@ interface QuestionCatalogSync {
 }
 
 export type QuestionSyncChange =
-  | (QuestionRenameScope & { oldQid: string; title: string })
+  | { kind: 'rename'; oldQid: string; qid: string; title: string }
   | { kind: 'content'; qid: string }
   | { kind: 'title'; qid: string; title: string }
   | {
@@ -201,13 +197,11 @@ export async function getQuestionSyncPlan({
   oldHash,
   newHash,
   editedPaths = [],
-  renameScope,
 }: {
   course: Course;
   oldHash: string | null;
   newHash: string;
   editedPaths?: string[];
-  renameScope?: QuestionRenameScope | null;
 }): Promise<QuestionSyncChange[] | null> {
   if (!oldHash) return null;
   // A reverted edit can have an empty net diff but still need reconciliation.
@@ -228,27 +222,16 @@ export async function getQuestionSyncPlan({
   if (deletedInfoFiles.length === 1 && addedInfoFiles.length === 1) {
     const oldQid = deletedInfoFiles[0].slice('questions/'.length, -'/info.json'.length);
     const newQid = addedInfoFiles[0].slice('questions/'.length, -'/info.json'.length);
-    // Recover a pushed rename from the accumulated diff, even without its original UI request.
-    const scope =
-      renameScope?.qid === oldQid && renameScope.newQid === newQid
-        ? renameScope
-        : await getQuestionRenameScope(course, oldQid, newQid);
-    if (!scope) return null;
-    const renamed = await verifyQuestionRename({
-      coursePath: course.path,
-      oldHash,
-      newHash,
-      scope,
-    });
-    if (!renamed) return null;
-    plan.set(renamed.qid, renamed);
+    const rename = await planQuestionRename({ course, oldHash, newHash, oldQid, newQid, changes });
+    if (!rename) return null;
+    plan.set(newQid, { kind: 'rename', oldQid, qid: newQid, title: rename.title });
     for (const file of files) {
       if (
         file === `questions/${oldQid}` ||
         file.startsWith(`questions/${oldQid}/`) ||
         file === `questions/${newQid}` ||
         file.startsWith(`questions/${newQid}/`) ||
-        scope.assessmentPaths.includes(file)
+        rename.assessmentPaths.includes(file)
       ) {
         files.delete(file);
       }
