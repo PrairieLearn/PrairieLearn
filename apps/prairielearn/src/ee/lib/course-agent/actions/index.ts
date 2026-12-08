@@ -6,9 +6,9 @@ import type { User } from '../../../../lib/db-types.js';
 import { toJsonSchema } from '../json-schema.js';
 
 import type { CourseAction } from './action.js';
-import { attemptActions } from './attempts.js';
-import { extensionActions } from './extensions.js';
+import { assessmentInstanceActions } from './assessment-instances.js';
 import { issueActions } from './issues.js';
+import { publishingExtensionActions } from './publishing-extensions.js';
 import { studentLabelActions } from './student-labels.js';
 
 /**
@@ -18,8 +18,8 @@ import { studentLabelActions } from './student-labels.js';
 export const COURSE_AGENT_ACTIONS: Record<string, CourseAction> = {
   ...issueActions,
   ...studentLabelActions,
-  ...extensionActions,
-  ...attemptActions,
+  ...publishingExtensionActions,
+  ...assessmentInstanceActions,
 };
 
 /** The action list endpoint's response. */

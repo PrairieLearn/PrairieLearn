@@ -7,7 +7,7 @@ import {
   selectEnrollmentsByIdsInCourseInstance,
   selectEnrollmentsByUidsOrPendingUidsInCourseInstance,
 } from '../../../../models/enrollment.js';
-import { MAX_LABEL_UIDS } from '../../../../pages/instructorStudentsLabels/instructorStudentsLabels.types.js';
+import { MAX_LABEL_UIDS } from '../../../../schemas/infoCourseInstance.js';
 
 import { type CourseInstanceActionContext, canonicalIds, count, listSome } from './action.js';
 
@@ -51,7 +51,10 @@ export function countStudents(input: StudentsInput) {
 
 /**
  * The course instance's enrollments for the students the input names; refused if any is not
- * there, or, with `withUserOnly`, if any enrollment has no user yet (matching the Publishing page).
+ * there. With `withUserOnly`, also refuses enrollments with `user_id === null` (invited/rejected).
+ * Although the DB and `authz-data.ts` support publishing extensions on invited enrollments, the
+ * Publishing page inner-joins `users` when adding and listing extensions, so `withUserOnly` keeps
+ * the agent from creating extensions that are hidden from the Publishing page UI.
  */
 export async function selectStudents(
   ctx: CourseInstanceActionContext,

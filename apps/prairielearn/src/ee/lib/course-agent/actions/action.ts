@@ -40,6 +40,11 @@ interface CourseActionResponse {
   summary: string;
 }
 
+/**
+ * Typed authoring definition passed to `courseAction`, `courseInstanceAction`, or
+ * `assessmentAction`. `describe` and `run` receive validated `z.infer<Schema>` input and the
+ * builder's scoped context.
+ */
 interface CourseActionDefinition<Schema extends z.ZodObject, Context extends CourseActionContext> {
   /** What the action does, in a sentence or two, for the caller. */
   description: string;
@@ -55,6 +60,10 @@ interface CourseActionDefinition<Schema extends z.ZodObject, Context extends Cou
   run: (args: { ctx: Context; input: z.infer<Schema> }) => Promise<CourseActionResponse>;
 }
 
+/**
+ * Type-erased runtime entry stored in `COURSE_AGENT_ACTIONS`. Accepts untrusted `unknown` input,
+ * parses it against `input`, checks authorization, and dispatches to the underlying definition.
+ */
 export interface CourseAction {
   description: string;
   input: z.ZodObject;
@@ -108,7 +117,7 @@ function build<Schema extends z.ZodObject, Context extends CourseActionContext>(
 }
 
 /** An action on the course itself, which needs `courseRole` or higher in the course. */
-export function action<Schema extends z.ZodObject>({
+export function courseAction<Schema extends z.ZodObject>({
   courseRole,
   ...definition
 }: CourseActionDefinition<Schema, CourseActionContext> & {

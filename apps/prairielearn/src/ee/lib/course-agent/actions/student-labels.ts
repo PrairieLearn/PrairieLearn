@@ -51,7 +51,7 @@ async function selectLabel(ctx: CourseInstanceActionContext, name: string) {
 export const studentLabelActions = {
   student_labels_add_students: courseInstanceAction({
     description:
-      'Add students to an existing student label, as the Students page does. Labels themselves are defined in the course files.',
+      'Add students to an existing student label. Labels themselves are defined in the course files.',
     describe: (input) =>
       `Add ${countStudents(input)} to the label "${input.label_name}" in ${input.course_instance_short_name}`,
     courseInstanceRole: 'Student Data Editor',
@@ -71,7 +71,7 @@ export const studentLabelActions = {
     },
   }),
   student_labels_remove_students: courseInstanceAction({
-    description: 'Remove students from a student label, as the Students page does.',
+    description: 'Remove students from a student label.',
     describe: (input) =>
       `Remove ${countStudents(input)} from the label "${input.label_name}" in ${input.course_instance_short_name}`,
     courseInstanceRole: 'Student Data Editor',

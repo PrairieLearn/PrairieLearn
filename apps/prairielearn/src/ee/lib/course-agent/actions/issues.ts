@@ -5,7 +5,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { selectIssuesByIdsInCourse, updateIssuesOpen } from '../../../../models/issue.js';
 
-import { type CourseActionContext, action, canonicalIds, count, listSome } from './action.js';
+import { type CourseActionContext, canonicalIds, count, courseAction, listSome } from './action.js';
 
 const IssuesInputSchema = z.strictObject({
   issue_ids: z
@@ -37,9 +37,8 @@ async function selectIssueIds(ctx: CourseActionContext, issueIds: string[]) {
 }
 
 export const issueActions = {
-  issues_close: action({
-    description:
-      'Close open issues, as on the Issues page. Issues that are already closed are left unchanged.',
+  issues_close: courseAction({
+    description: 'Close open issues. Issues that are already closed are left unchanged.',
     describe: (input) => `Close ${describeIssues(input.issue_ids)}`,
     courseRole: 'Editor',
     input: IssuesInputSchema,
@@ -57,9 +56,8 @@ export const issueActions = {
       };
     },
   }),
-  issues_reopen: action({
-    description:
-      'Reopen closed issues, as on the Issues page. Issues that are already open are left unchanged.',
+  issues_reopen: courseAction({
+    description: 'Reopen closed issues. Issues that are already open are left unchanged.',
     describe: (input) => `Reopen ${describeIssues(input.issue_ids)}`,
     courseRole: 'Editor',
     input: IssuesInputSchema,

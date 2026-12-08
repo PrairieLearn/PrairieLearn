@@ -40,18 +40,18 @@ const EndDateSchema = LocalDateTimeSchema.describe(
 const BaseNameSchema = z.string().trim().min(1).max(1000);
 
 const NameSchema = BaseNameSchema.describe(
-  'A name for the extension, unique in the course instance, such as "Makeup week".',
+  'A name for the publishing extension, unique in the course instance, such as "Makeup week".',
 );
 
 const ExtensionIdSchema = IdSchema.describe(
-  'ID of the extension, from the extension_id column of the publishing_extension_members dataset.',
+  'ID of the publishing extension, from the extension_id column of the publishing_extension_members dataset.',
 );
 
 function refuseLegacyPublishing(ctx: CourseInstanceActionContext) {
   if (!ctx.course_instance.modern_publishing) {
     throw new HttpStatusError(
       400,
-      'This course instance uses the older access rules, which have no extensions. Tell the instructor.',
+      'This course instance uses the older access rules, which have no publishing extensions. Tell the instructor.',
     );
   }
 }
@@ -60,7 +60,7 @@ function refuseUnpublished(ctx: CourseInstanceActionContext) {
   if (!ctx.course_instance.publishing_start_date) {
     throw new HttpStatusError(
       400,
-      'This course instance is not published yet, so extensions have no effect. Publish it first.',
+      'This course instance is not published yet, so publishing extensions have no effect. Publish it first.',
     );
   }
 }
@@ -77,12 +77,12 @@ async function refuseTakenName(
   if (existing && !(extension && idsEqual(existing.id, extension.id))) {
     throw new HttpStatusError(
       409,
-      `The course instance already has an extension named "${name}". Use another name.`,
+      `The course instance already has a publishing extension named "${name}". Use another name.`,
     );
   }
 }
 
-async function selectExtension(ctx: CourseInstanceActionContext, id: string) {
+async function selectPublishingExtension(ctx: CourseInstanceActionContext, id: string) {
   const extension = await selectOptionalPublishingExtensionById({
     id,
     courseInstance: ctx.course_instance,
@@ -90,7 +90,7 @@ async function selectExtension(ctx: CourseInstanceActionContext, id: string) {
   if (!extension) {
     throw new HttpStatusError(
       404,
-      `The course instance "${ctx.course_instance.short_name}" has no extension with ID ${id}. Find one in the publishing_extension_members dataset.`,
+      `The course instance "${ctx.course_instance.short_name}" has no publishing extension with ID ${id}. Find one in the publishing_extension_members dataset.`,
     );
   }
   return extension;
@@ -106,19 +106,21 @@ function checkEndDate(ctx: CourseInstanceActionContext, value: string) {
   if (publishing_end_date && endDate(ctx, value) <= publishing_end_date) {
     throw new HttpStatusError(
       400,
-      `The course instance is open to everyone until ${formatDateFriendly(publishing_end_date, display_timezone)}, so an extension must end later than that.`,
+      `The course instance is open to everyone until ${formatDateFriendly(publishing_end_date, display_timezone)}, so a publishing extension must end later than that.`,
     );
   }
 }
 
 function noPublishingEndDateNote(ctx: CourseInstanceActionContext) {
   return ctx.course_instance.publishing_end_date === null
-    ? ' Extensions will not take effect until the course instance has a publishing end date.'
+    ? ' Publishing extensions will not take effect until the course instance has a publishing end date.'
     : '';
 }
 
 function named(extension: CourseInstancePublishingExtension) {
-  return extension.name === null ? 'the extension' : `the extension "${extension.name}"`;
+  return extension.name === null
+    ? 'the publishing extension'
+    : `the publishing extension "${extension.name}"`;
 }
 
 function formatEndDate(ctx: CourseInstanceActionContext, date: Date) {
@@ -149,10 +151,10 @@ const EditInputSchema = z
       "A new end of the students' access, as a local date and time in the course instance's timezone (its display_timezone), such as 2025-05-20T23:59, with no offset. Omit to keep it.",
     ),
     enrollment_ids: STUDENTS_INPUT.enrollment_ids.describe(
-      'Enrollment IDs of every student the extension should cover afterwards, from the students dataset. Students left out lose the extension. Give these or uids, or neither to keep its students.',
+      'Enrollment IDs of every student the publishing extension should cover afterwards, from the students dataset. Students left out lose the publishing extension. Give these or uids, or neither to keep its students.',
     ),
     uids: STUDENTS_INPUT.uids.describe(
-      'UIDs of every student the extension should cover afterwards, as the instructor gave them. Students left out lose the extension. Give these or enrollment_ids, or neither to keep its students.',
+      'UIDs of every student the publishing extension should cover afterwards, as the instructor gave them. Students left out lose the publishing extension. Give these or enrollment_ids, or neither to keep its students.',
     ),
   })
   .refine(
@@ -183,13 +185,13 @@ function studentsPossessive(input: z.infer<typeof AddInputSchema>) {
   return students.endsWith('s') ? `${students}'` : `${students}'s`;
 }
 
-export const extensionActions = {
-  extensions_add: courseInstanceAction({
+export const publishingExtensionActions = {
+  publishing_extensions_add: courseInstanceAction({
     description:
-      'Give students access to the course instance after it closes for everyone else, as the Publishing page\'s "Add extension" does. Each assessment still follows its own dates.',
+      'Add a publishing extension giving students access to the course instance after it closes for everyone else. Each assessment still follows its own dates.',
     describe: (input) =>
       `Extend ${studentsPossessive(input)} access to ${input.course_instance_short_name} until ${formatLocalDateTime(input.end_date)}${input.name === undefined ? '' : `, as "${input.name}"`}`,
-    // The Publishing page offers extensions only to Editors who are also Student Data Editors.
+    // The Publishing page offers publishing extensions only to Editors who are also Student Data Editors.
     courseInstanceRole: 'Student Data Editor',
     courseRole: 'Editor',
     input: AddInputSchema,
@@ -210,17 +212,17 @@ export const extensionActions = {
       };
     },
   }),
-  extensions_edit: courseInstanceAction({
+  publishing_extensions_edit: courseInstanceAction({
     description:
-      "Change an extension's name, end date, or students, as the Publishing page does. Give only what changes.",
+      "Change a publishing extension's name, end date, or students. Give only what changes.",
     describe: (input) =>
-      `Change extension ${canonicalIds([input.extension_id])[0]} in ${input.course_instance_short_name} to ${describeEdit(input)}`,
+      `Change publishing extension ${canonicalIds([input.extension_id])[0]} in ${input.course_instance_short_name} to ${describeEdit(input)}`,
     courseInstanceRole: 'Student Data Editor',
     courseRole: 'Editor',
     input: EditInputSchema,
     run: async ({ ctx, input }) => {
       refuseLegacyPublishing(ctx);
-      const extension = await selectExtension(ctx, input.extension_id);
+      const extension = await selectPublishingExtension(ctx, input.extension_id);
       if (input.end_date !== undefined) checkEndDate(ctx, input.end_date);
       if (input.name !== undefined && input.name !== null) {
         await refuseTakenName(ctx, input.name, extension);
@@ -251,16 +253,16 @@ export const extensionActions = {
       };
     },
   }),
-  extensions_remove: courseInstanceAction({
-    description: 'Remove an extension, as the Publishing page does.',
+  publishing_extensions_remove: courseInstanceAction({
+    description: 'Remove a publishing extension.',
     describe: (input) =>
-      `Remove extension ${canonicalIds([input.extension_id])[0]} from ${input.course_instance_short_name}`,
+      `Remove publishing extension ${canonicalIds([input.extension_id])[0]} from ${input.course_instance_short_name}`,
     courseInstanceRole: 'Student Data Editor',
     courseRole: 'Editor',
     input: z.strictObject({ ...COURSE_INSTANCE_INPUT, extension_id: ExtensionIdSchema }),
     run: async ({ ctx, input }) => {
       refuseLegacyPublishing(ctx);
-      const extension = await selectExtension(ctx, input.extension_id);
+      const extension = await selectPublishingExtension(ctx, input.extension_id);
       const students = await selectEnrollmentsForPublishingExtension({ extension });
       await deletePublishingExtension({ extension, courseInstance: ctx.course_instance });
       return {
