@@ -13,7 +13,7 @@ import { runInTransactionAsync } from '@prairielearn/postgres';
 import { IdSchema, JsonFromStringSchema, parseRequestBody } from '@prairielearn/zod';
 
 import { features } from '../../lib/features/index.js';
-import { saveSubmission } from '../../lib/grading.js';
+import { insertParsedSubmission, parseSubmission } from '../../lib/grading.js';
 import { parseSubmissionBody } from '../../lib/question-submission.js';
 import { lockAssessmentInstanceForInstanceQuestion } from '../../lib/question-variant.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
@@ -132,7 +132,7 @@ const recoveryProcedure = t.procedure
 const restore = recoveryProcedure
   .input(z.object({ variant_id: IdSchema, revision: z.string() }))
   .mutation(async ({ input, ctx }) => {
-    const { broken } = await runInTransactionAsync(async () => {
+    const restored = await runInTransactionAsync(async () => {
       // Keep captures, saves, and discards from changing the draft during restoration.
       await lockAssessmentInstanceForInstanceQuestion(ctx.instance_question.id);
       await lockUnsavedSubmissionState({
@@ -170,7 +170,7 @@ const restore = recoveryProcedure
       if (!variant.open || variant.broken_at !== null) {
         throw new TRPCError({ code: 'FORBIDDEN', message: 'Variant is not open' });
       }
-      return await saveSubmission(
+      const parsed = await parseSubmission(
         {
           variant_id: variant.id,
           user_id: ctx.user.id,
@@ -184,9 +184,13 @@ const restore = recoveryProcedure
         ctx.question,
         ctx.course,
       );
+      // Inserting a submission would cancel any pending grade for the previous answer.
+      if (parsed.broken) return false;
+      await insertParsedSubmission(parsed);
+      return true;
     });
-    // Commit the course issue and broken submission so staff can diagnose the failure.
-    if (broken) {
+    // Let the course issue commit before reporting the error to the student.
+    if (!restored) {
       throw new TRPCError({
         code: 'BAD_REQUEST',
         message:

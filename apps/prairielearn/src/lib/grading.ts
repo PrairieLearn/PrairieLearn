@@ -61,7 +61,14 @@ type SubmissionDataForSaving = Pick<Submission, 'variant_id' | 'auth_user_id'> &
     user_id: string;
   };
 
-async function insertSubmission({
+type ParsedSubmission = SubmissionDataForSaving &
+  questionServers.ParseResultData & {
+    broken: boolean;
+    clearUnsavedSubmissions: boolean;
+    question: Question;
+  };
+
+export async function insertParsedSubmission({
   submitted_answer,
   raw_submitted_answer,
   format_errors,
@@ -78,24 +85,7 @@ async function insertSubmission({
   client_fingerprint_id,
   clearUnsavedSubmissions,
   question,
-}: {
-  submitted_answer: Record<string, any> | null;
-  raw_submitted_answer: Record<string, any> | null;
-  format_errors: Record<string, any> | null;
-  gradable: boolean | null;
-  broken: boolean | null;
-  params: Record<string, any> | null;
-  true_answer: Record<string, any> | null;
-  feedback: Record<string, any> | null;
-  credit?: number | null;
-  mode?: Submission['mode'];
-  variant_id: string;
-  user_id: string;
-  auth_user_id: string | null;
-  client_fingerprint_id?: string | null;
-  clearUnsavedSubmissions: boolean;
-  question: Question;
-}): Promise<{ submission_id: string; variant: Variant }> {
+}: ParsedSubmission): Promise<{ submission_id: string; variant: Variant }> {
   return await sqldb.runInTransactionAsync(async () => {
     await lockVariant({ variant_id });
 
@@ -193,21 +183,13 @@ async function insertSubmission({
   });
 }
 
-/**
- * Save a new submission to a variant into the database.
- *
- * @param submissionData - The submission to save (should not have an id property yet).
- * @param variant - The variant to submit to.
- * @param question - The question for the variant.
- * @param variant_course - The course for the variant.
- * @returns submission_id
- */
-export async function saveSubmission(
+/** Parse an answer and record any course issues before inserting the submission. */
+export async function parseSubmission(
   submissionData: SubmissionDataForSaving,
   variant: Variant,
   question: Question,
   variant_course: Course,
-): Promise<{ submission_id: string; variant: Variant; broken: boolean }> {
+): Promise<ParsedSubmission> {
   const featureContext = {
     institution_id: variant_course.institution_id,
     course_id: variant_course.id,
@@ -296,15 +278,24 @@ export async function saveSubmission(
 
   const hasFatalIssue = courseIssues.some((issue) => issue.fatal);
 
-  const result = await insertSubmission({
+  return {
     ...submission,
     ...data,
     gradable: !!data.gradable && !hasFatalIssue,
     broken: hasFatalIssue,
     clearUnsavedSubmissions: clearUnsavedSubmissions && !hasFatalIssue,
     question,
-  });
-  return { ...result, broken: hasFatalIssue };
+  };
+}
+
+export async function saveSubmission(
+  submissionData: SubmissionDataForSaving,
+  variant: Variant,
+  question: Question,
+  variant_course: Course,
+) {
+  const parsed = await parseSubmission(submissionData, variant, question, variant_course);
+  return await insertParsedSubmission(parsed);
 }
 
 async function selectSubmissionForGrading(

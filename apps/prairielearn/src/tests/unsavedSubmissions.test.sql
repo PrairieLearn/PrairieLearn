@@ -33,6 +33,36 @@ WHERE
       id = $instance_question_id
   );
 
+-- BLOCK request_external_grade
+WITH
+  requested_submission AS (
+    UPDATE submissions
+    SET
+      grading_requested_at = now()
+    WHERE
+      id = $submission_id
+    RETURNING
+      id,
+      auth_user_id,
+      grading_requested_at
+  )
+INSERT INTO
+  grading_jobs (
+    submission_id,
+    auth_user_id,
+    grading_requested_at,
+    grading_method
+  )
+SELECT
+  id,
+  auth_user_id,
+  grading_requested_at,
+  'External'
+FROM
+  requested_submission
+RETURNING
+  id;
+
 -- BLOCK count_waiting_assessment_locks
 SELECT
   count(*)::integer
