@@ -50,16 +50,21 @@ export function initializeExamGrace(
     }
     return context;
   };
-  const fetchContext = async () => {
+  const fetchContext = async (lastGrant?: ExamGraceClientContext | null) => {
     try {
       // Leave time to use the existing grant if the request stalls at expiry.
       const context = await client.examGrace.context.query(undefined, {
         signal: AbortSignal.timeout(5_000),
       });
       return rememberContext(context);
-    } catch {
-      // Expiry can revoke ordinary access while an already-issued grant remains usable.
-      return null;
+    } catch (error) {
+      if (!lastGrant?.canSave || (error instanceof TRPCClientError && error.data)) return null;
+      // A lost refresh response may hide either an extension or a subsequent closure.
+      // Confirm the earlier grant is still active before reopening the editor.
+      const status = await client.examGrace.status
+        .query({ token: lastGrant.token }, { signal: AbortSignal.timeout(5_000) })
+        .catch(() => null);
+      return status?.phase === 'active' && status.deadline === lastGrant.deadline ? lastGrant : null;
     }
   };
   let pendingRefresh: ReturnType<typeof fetchContext> | undefined;
@@ -81,8 +86,7 @@ export function initializeExamGrace(
     const question = form?.closest<HTMLElement>('.question-container');
     if (question) question.inert = true;
     // A refresh started before expiry may still deliver a save grant for an extended deadline.
-    const pendingContext = await pendingRefresh;
-    const context = (await refreshContext()) ?? pendingContext;
+    const context = await fetchContext(await pendingRefresh);
     const deadline = serverClockOrigin + Date.parse(context?.deadline ?? config.context.deadline);
     const remainingMS = deadline - performance.now();
     if (context?.canSave && remainingMS > 0) {
