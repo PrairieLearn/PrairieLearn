@@ -6,13 +6,13 @@ import fs from 'fs-extra';
 import { z } from 'zod';
 
 import { contains } from '@prairielearn/path-utils';
-import { loadSqlEquiv, queryRows, runInTransactionAsync } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryRow, queryRows, runInTransactionAsync } from '@prairielearn/postgres';
 
 import { type Course, type Question, QuestionSchema } from '../lib/db-types.js';
 import { selectQuestionByQid, syncQuestionTitle, syncQuestionTopic } from '../models/question.js';
 import { selectSharingSetsForQuestion } from '../models/sharing-set.js';
-import { selectTagNamesForOtherQuestions, selectTagsByQuestionId } from '../models/tags.js';
-import { selectTopicNamesForOtherQuestions, selectTopicsByCourseId } from '../models/topics.js';
+import { selectTagNamesForOtherQuestions } from '../models/tags.js';
+import { selectTopicNamesForOtherQuestions } from '../models/topics.js';
 import { type CourseJson, CourseJsonSchema } from '../schemas/infoCourse.js';
 import { type QuestionJson, QuestionJsonSchema } from '../schemas/infoQuestion.js';
 
@@ -44,9 +44,7 @@ export type QuestionSyncChange =
       kind: 'metadata';
       qid: string;
       metadata: { title: string; tags: string[]; topic: string };
-      tagsChanged: boolean;
-      topicChanged: boolean;
-      courseMetadata: Pick<CourseJson, 'tags' | 'topics'>;
+      catalogs: QuestionCatalogSync;
     };
 
 /** Shared Git checks for sharing validation and partial sync. */
@@ -180,17 +178,17 @@ async function getQuestionMetadataChange(
   const validated = QuestionJsonSchema.safeParse(loaded.data);
   if (!validated.success) return null;
   const { title: _oldTitle, tags: oldTags, topic: oldTopic, ...oldRemainingFields } = previous;
-  const { title: _newTitle, tags: newTags, topic: newTopic, ...newRemainingFields } = loaded.data;
+  const { title: _newTitle, tags: _newTags, topic: newTopic, ...newRemainingFields } = loaded.data;
   if (!isDeepStrictEqual(oldRemainingFields, newRemainingFields)) return null;
 
-  const tagsChanged = !isDeepStrictEqual(oldTags, newTags);
+  const previousTags = QuestionJsonSchema.shape.tags.safeParse(oldTags);
+  if (!previousTags.success) return null;
+  const tagsChanged = !isDeepStrictEqual(new Set(previousTags.data), new Set(validated.data.tags));
   const topicChanged = oldTopic !== newTopic;
   if (!tagsChanged && !topicChanged) return { kind: 'title', qid, title: validated.data.title };
 
-  const courseInfo = await loadInfoFile({ coursePath, filePath: 'infoCourse.json' });
-  if (!courseInfo?.data || courseInfo.errors.length > 0) return null;
-  const courseMetadata = CourseJsonSchema.safeParse(courseInfo.data);
-  if (!courseMetadata.success) return null;
+  const courseMetadata = await loadCourseCatalogMetadata(coursePath);
+  if (!courseMetadata) return null;
   return {
     kind: 'metadata',
     qid,
@@ -199,9 +197,7 @@ async function getQuestionMetadataChange(
       tags: validated.data.tags,
       topic: validated.data.topic,
     },
-    tagsChanged,
-    topicChanged,
-    courseMetadata: courseMetadata.data,
+    catalogs: { tagsChanged, topicChanged, courseMetadata },
   };
 }
 
@@ -241,26 +237,11 @@ async function getQuestionRecoveryChange(
   }
   let catalogs: QuestionCatalogSync | null = null;
   if (info.data && info.errors.length === 0) {
-    const [tags, topics] = await Promise.all([
-      selectTagsByQuestionId(question.id),
-      selectTopicsByCourseId(course.id),
-    ]);
-    const tagsChanged = !isDeepStrictEqual(
-      new Set(tags.map((tag) => tag.name)),
-      new Set(info.data.tags),
-    );
-    const topicChanged =
-      topics.find((topic) => topic.id === question.topic_id)?.name !== info.data.topic;
-    if (tagsChanged || topicChanged) {
-      const courseInfo = await loadInfoFile({
-        coursePath: course.path,
-        filePath: 'infoCourse.json',
-      });
-      if (!courseInfo?.data || courseInfo.errors.length > 0) return null;
-      const courseMetadata = CourseJsonSchema.safeParse(courseInfo.data);
-      if (!courseMetadata.success) return null;
-      catalogs = { tagsChanged, topicChanged, courseMetadata: courseMetadata.data };
-    }
+    // Repairing the last invalid question can release unused entries in either catalog,
+    // even if this question's tag and topic assignments stayed the same.
+    const courseMetadata = await loadCourseCatalogMetadata(course.path);
+    if (!courseMetadata) return null;
+    catalogs = { tagsChanged: true, topicChanged: true, courseMetadata };
   }
   return { kind: 'recover', qid, info, catalogs };
 }
@@ -317,6 +298,13 @@ export async function getQuestionSyncPlan({
   return [...plan.values()];
 }
 
+async function loadCourseCatalogMetadata(coursePath: string) {
+  const info = await loadInfoFile({ coursePath, filePath: 'infoCourse.json' });
+  if (!info?.data || info.errors.length > 0) return null;
+  const parsed = CourseJsonSchema.safeParse(info.data);
+  return parsed.success ? parsed.data : null;
+}
+
 /** Requires the course lock; metadata and chunk activation share the caller transaction. */
 export async function syncQuestionMetadata(
   course: Course,
@@ -324,8 +312,8 @@ export async function syncQuestionMetadata(
 ) {
   await runInTransactionAsync(async () => {
     const question = await selectQuestionByQid({ course_id: course.id, qid: change.qid });
-    await syncQuestionCatalogs(course, question.id, change.metadata, change);
-    if (change.topicChanged) {
+    await syncQuestionCatalogs(course, question.id, change.metadata, change.catalogs);
+    if (change.catalogs.topicChanged) {
       await syncQuestionTopic({
         course_id: course.id,
         qid: change.qid,
@@ -348,6 +336,12 @@ async function syncQuestionCatalogs(
   metadata: Pick<QuestionJson, 'tags' | 'topic'>,
   catalogs: QuestionCatalogSync,
 ) {
+  const { is_info_course_valid, other_questions_valid } = await queryRow(
+    sql.select_catalog_validity,
+    { course_id: course.id, question_id: questionId },
+    z.object({ is_info_course_valid: z.boolean(), other_questions_valid: z.boolean() }),
+  );
+  const deleteUnused = is_info_course_valid && other_questions_valid;
   if (catalogs.tagsChanged) {
     const knownNames = new Set(
       await selectTagNamesForOtherQuestions({ course_id: course.id, question_id: questionId }),
@@ -362,8 +356,8 @@ async function syncQuestionCatalogs(
       courseTags,
       questionTags: [{ questionId, tags: metadata.tags }],
       knownNames,
-      isInfoCourseValid: true,
-      deleteUnused: true,
+      isInfoCourseValid: is_info_course_valid,
+      deleteUnused,
     });
   }
   if (catalogs.topicChanged) {
@@ -375,8 +369,8 @@ async function syncQuestionCatalogs(
       courseId: course.id,
       courseTopics: deduplicateByName(catalogs.courseMetadata.topics).entries,
       knownNames,
-      isInfoCourseValid: true,
-      deleteUnused: true,
+      isInfoCourseValid: is_info_course_valid,
+      deleteUnused,
     });
   }
 }
