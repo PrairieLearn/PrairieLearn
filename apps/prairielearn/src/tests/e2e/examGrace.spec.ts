@@ -449,6 +449,7 @@ test('retries the same admitted save when its successful response stalls', async
   await setDate(page, baseURL, afterDeadline(57_000), 'Public');
   await page.clock.fastForward(56_000);
   await expect(modal.getByRole('alert')).toBeVisible();
+  await expect(modal.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled();
   await page.screenshot({
     path: testInfo.outputPath('save-retry-error-modal.png'),
     animations: 'disabled',

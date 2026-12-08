@@ -64,7 +64,9 @@ export function initializeExamGrace(
       const status = await client.examGrace.status
         .query({ token: lastGrant.token }, { signal: AbortSignal.timeout(5_000) })
         .catch(() => null);
-      return status?.phase === 'active' && status.deadline === lastGrant.deadline ? lastGrant : null;
+      return status?.phase === 'active' && status.deadline === lastGrant.deadline
+        ? lastGrant
+        : null;
     }
   };
   let pendingRefresh: ReturnType<typeof fetchContext> | undefined;
@@ -316,6 +318,7 @@ export function initializeExamGrace(
         failed = true;
         saveButton.disabled = false;
         discardButton.disabled = false;
+        if (admitted) discardButton.textContent = 'Continue';
         saveButton.textContent = 'Try again';
         errorMessage.textContent =
           "We couldn't confirm that your answers were saved. Your answers are still on this tab. Please try again.";
