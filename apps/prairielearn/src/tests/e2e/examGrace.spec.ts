@@ -628,7 +628,7 @@ test('freezes the answer at the deadline when the timer response is delayed', as
   await page.goto(exam.questionUrl);
   const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
   await answer.fill('17');
-  await extendExam(exam.assessmentInstanceId, student, afterDeadline(10_000));
+  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(10_000));
   await setDate(page, baseURL, deadline, 'Public');
   await page.route(
     '**/time_remaining',
@@ -678,7 +678,7 @@ test('ignores an earlier timer poll that arrives after an extended deadline and 
   await page.clock.fastForward(60_000);
   await sampled.promise;
 
-  await extendExam(exam.assessmentInstanceId, student, afterDeadline(240_000));
+  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(240_000));
   await setDate(page, baseURL, afterDeadline(60_000), 'Public');
   await page.clock.fastForward(60_000);
   await expect(page.getByText(/Time remaining:\s*[23] min/)).toBeVisible();
@@ -853,7 +853,7 @@ test('keeps an extended exam open after an earlier successful save response arri
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
   await saved.promise;
 
-  await extendExam(exam.assessmentInstanceId, student, afterDeadline(150_000));
+  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(150_000));
   await setDate(page, baseURL, afterDeadline(57_000), 'Public');
   await page.clock.fastForward(56_000);
   await expect(modal.getByRole('button', { name: 'Try again' })).toBeEnabled();
