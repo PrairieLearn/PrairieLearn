@@ -503,12 +503,17 @@ test('retries a stalled admission after the server cutoff and saves the frozen a
   const retryAt = EXAM_GRACE_SERVER_DURATION_MS + 1_000;
   await setDate(page, baseURL, afterDeadline(retryAt), 'Public');
   await page.clock.fastForward(retryAt - firstAttempt);
+  await page.route('**/trpc/examGrace.status?*', (route) => route.abort(), { times: 1 });
   const retryRequest = page.waitForRequest(beginSave);
   await retry.click();
   const retried = (await retryRequest).postDataJSON() as { json: { saveId: string } };
   expect(retried.json.saveId).toBe(first.json.saveId);
+  const confirmation = modal.getByText(/Your answers for .+ were saved/);
+  await expect(modal).toHaveAccessibleName('Unable to check your exam');
+  await expect(confirmation).toBeVisible();
+  await modal.getByRole('button', { name: 'Try again' }).click();
   await expect(modal).toHaveAccessibleName('Finishing your exam');
-  await expect(modal.getByRole('status')).toContainText(/Your answers for .+ were saved/);
+  await expect(confirmation).toBeVisible();
   const submission = await queryRow(
     sql.select_latest_submission,
     { instance_question_id: exam.instanceQuestionId },

@@ -227,14 +227,18 @@ export function initializeExamGrace(
         resetQuestionFormState(form, outcome === 'saved' ? snapshot : undefined);
       }
       const content = parseHTMLElement<HTMLDivElement>(document, ExamGraceStatus());
-      if (outcome === 'unconfirmed' || outcome === 'captureFailed') {
-        const message =
-          outcome === 'captureFailed'
+      const outcomeMessage =
+        outcome === 'saved'
+          ? savedMessage
+          : outcome === 'captureFailed'
             ? captureError
-            : `We couldn't confirm the save for ${questionLabel}. Contact your instructor or proctor if you need to verify it.`;
+            : outcome === 'unconfirmed'
+              ? `We couldn't confirm the save for ${questionLabel}. Contact your instructor or proctor if you need to verify it.`
+              : undefined;
+      if (outcomeMessage) {
         const notice = parseHTMLElement<HTMLParagraphElement>(
           document,
-          html`<p aria-live="polite">${message}</p>`,
+          html`<p aria-live="polite">${outcomeMessage}</p>`,
         );
         content.prepend(notice);
         // A response can still arrive after Continue, even during finalization.
@@ -263,11 +267,10 @@ export function initializeExamGrace(
                 : outcome === 'discarded'
                   ? 'Answers discarded'
                   : 'Time limit expired',
-          savedMessage: outcome === 'saved' ? savedMessage : undefined,
           graceMessage:
             outcome === 'discarded'
               ? `Unsaved work for ${questionLabel} was discarded.`
-              : outcome === 'unconfirmed' || outcome === 'captureFailed'
+              : outcomeMessage
                 ? 'Your exam time has ended.'
                 : outcome === 'clean' && workspaceTab
                   ? 'This workspace has no files configured for grading.'
