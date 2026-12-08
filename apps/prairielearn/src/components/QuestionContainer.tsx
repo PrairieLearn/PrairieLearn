@@ -10,7 +10,7 @@ import type {
 import { formatStudentQuestionTitle } from '../lib/assessment.shared.js';
 import { ansiToHtml } from '../lib/chalk.js';
 import { config } from '../lib/config.js';
-import { type CopyTarget } from '../lib/copy-content.js';
+import { type CopyTarget, type QuestionReuseOptions } from '../lib/copy-content.js';
 import type {
   AssessmentQuestion,
   Course,
@@ -46,6 +46,7 @@ export function QuestionContainer({
   aiGradingPreviewUrl,
   renderSubmissionSearchParams,
   questionCopyTargets = null,
+  reuseOptions,
   aiGradingInfo,
 }: {
   resLocals: UntypedResLocals;
@@ -57,6 +58,7 @@ export function QuestionContainer({
   aiGradingPreviewUrl?: string;
   renderSubmissionSearchParams?: URLSearchParams;
   questionCopyTargets?: CopyTarget[] | null;
+  reuseOptions?: QuestionReuseOptions;
   aiGradingInfo?: InstanceQuestionAIGradingInfo;
 }) {
   const {
@@ -110,10 +112,11 @@ export function QuestionContainer({
                   manualGradingPreviewUrl,
                   aiGradingPreviewUrl,
                   questionCopyTargets,
+                  reuseOptions,
                 })}
               </form>
             `
-          : QuestionPanel({ resLocals, showFooter, questionContext, questionNumber })
+          : QuestionPanel({ resLocals, showFooter, questionContext, questionNumber, reuseOptions })
       }
       ${
         // The AI grader omits a blank answer, so the preview omits the card entirely.
@@ -197,7 +200,7 @@ export function QuestionContainer({
             `
           : ''
       }
-      ${CopyQuestionModal({ resLocals, questionCopyTargets })}
+      ${CopyQuestionModal({ resLocals, questionCopyTargets, reuseOptions })}
     </div>
   `;
 }
@@ -958,6 +961,7 @@ function QuestionPanel({
   manualGradingPreviewUrl,
   aiGradingPreviewUrl,
   questionCopyTargets,
+  reuseOptions,
 }: {
   resLocals: UntypedResLocals;
   questionContext: QuestionContext;
@@ -967,16 +971,20 @@ function QuestionPanel({
   manualGradingPreviewUrl?: string;
   aiGradingPreviewUrl?: string;
   questionCopyTargets?: CopyTarget[] | null;
+  reuseOptions?: QuestionReuseOptions;
 }) {
   const { question, questionHtml, course, instance_question_info } = resLocals;
   // Show even when questionCopyTargets is empty.
   // We'll show a CTA to request a course if the user isn't an editor of any course.
 
-  const showCopyQuestionButton =
-    question.type === 'Freeform' &&
-    questionCopyTargets != null &&
-    (course.template_course || (question.share_source_publicly && questionContext === 'public')) &&
-    questionContext !== 'manual_grading';
+  const questionActionLabel = reuseOptions ? 'Add to course' : 'Copy question';
+  const showCopyQuestionButton = reuseOptions
+    ? reuseOptions.copy || reuseOptions.link
+    : question.type === 'Freeform' &&
+      questionCopyTargets != null &&
+      (course.template_course ||
+        (question.share_source_publicly && questionContext === 'public')) &&
+      questionContext !== 'manual_grading';
 
   return html`
     <div class="card mb-3 question-block">
@@ -1001,12 +1009,15 @@ function QuestionPanel({
                     <button
                       class="btn btn-sm btn-outline-light"
                       type="button"
-                      aria-label="Copy question"
+                      aria-label="${questionActionLabel}"
                       data-bs-toggle="modal"
                       data-bs-target="#copyQuestionModal"
                     >
-                      <i class="fa fa-clone"></i>
-                      <span class="d-none d-sm-inline">Copy question</span>
+                      <i
+                        class="${reuseOptions ? 'bi bi-plus-lg' : 'fa fa-clone'}"
+                        aria-hidden="true"
+                      ></i>
+                      <span class="d-none d-sm-inline">${questionActionLabel}</span>
                     </button>
                   `
                 : ''
@@ -1113,34 +1124,43 @@ function SubmissionList({
 
 function CopyQuestionModal({
   questionCopyTargets,
+  reuseOptions,
   resLocals,
 }: {
   questionCopyTargets: CopyTarget[] | null;
+  reuseOptions?: QuestionReuseOptions;
   resLocals: UntypedResLocals;
 }) {
   const { question, course } = resLocals;
   if (questionCopyTargets == null) return '';
   return Modal({
     id: 'copyQuestionModal',
-    title: 'Copy question',
+    title: reuseOptions ? 'Add to course' : 'Copy question',
     formAction: questionCopyTargets.at(0)?.copy_url ?? '',
     formClass: 'js-copy-question-form',
     body:
       questionCopyTargets.length === 0
         ? html`
             <p>
-              You can't copy this question because you don't have editor permissions in any courses.
+              ${reuseOptions ? 'You need editor access to an eligible destination course.' : "You can't copy this question because you don't have editor permissions in any courses."}
               <a href="/pl/request_course">Request a course</a> if you don't have one already.
               Otherwise, contact the owner of the course you expected to have access to.
             </p>
           `
         : html`
-            <p>
-              This question can be copied to any course for which you have editor permissions.
-              Select one of your courses to copy this question.
-            </p>
+            ${
+              reuseOptions
+                ? html`<label class="form-label" for="destination-course"
+                    >Destination course</label
+                  >`
+                : html`<p>
+                    This question can be copied to any course for which you have editor permissions.
+                    Select one of your courses to copy this question.
+                  </p>`
+            }
             <select
               class="form-select"
+              id="destination-course"
               name="to_course_id"
               required
               aria-label="Destination course"
@@ -1158,6 +1178,8 @@ function CopyQuestionModal({
                 `,
               )}
             </select>
+            ${reuseOptions?.copy ? html`<p class="form-text mb-0">A copy can be edited in the destination course.</p>` : ''}
+            ${reuseOptions?.link ? html`<p class="form-text mb-0">A link adds a preview of the original question to the destination course’s Questions page.</p>` : ''}
           `,
     footer: html`
       <input
@@ -1169,12 +1191,25 @@ function CopyQuestionModal({
       <input type="hidden" name="course_id" value="${course.id}" />
       <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
       ${
-        questionCopyTargets.length > 0
+        questionCopyTargets.length > 0 && (reuseOptions?.copy ?? true)
           ? html`
               <button type="submit" name="__action" value="copy_question" class="btn btn-primary">
                 Copy question
               </button>
             `
+          : ''
+      }
+      ${
+        questionCopyTargets.length > 0 && reuseOptions?.link
+          ? html`<button
+              type="submit"
+              name="__action"
+              value="link_question"
+              class="btn btn-primary"
+              ${questionCopyTargets[0].id === course.id ? 'disabled' : ''}
+            >
+              Link question
+            </button>`
           : ''
       }
     `,

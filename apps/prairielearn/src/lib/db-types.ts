@@ -889,6 +889,9 @@ export const CoursePermissionSchema = z.object({
 });
 export type CoursePermission = z.infer<typeof CoursePermissionSchema>;
 
+export const CourseQuestionLinkSchema = z.object({ course_id: IdSchema, question_id: IdSchema });
+export type CourseQuestionLink = z.infer<typeof CourseQuestionLinkSchema>;
+
 export const CourseRequestSchema = z.object({
   approved_by: IdSchema.nullable(),
   approved_status: z.enum(['pending', 'approved', 'denied', 'creating', 'failed']),
@@ -1959,6 +1962,7 @@ export const TableNames = [
   'course_instance_usages',
   'course_instances',
   'course_permissions',
+  'course_question_links',
   'course_requests',
   'cron_jobs',
   'current_pages',

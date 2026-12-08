@@ -33,7 +33,6 @@ export function InstructorInfoPanel({
   authz_data,
   question_is_shared,
   questionContext,
-  showCopyReference = false,
   csrfToken,
 }: {
   course: Course;
@@ -52,7 +51,6 @@ export function InstructorInfoPanel({
   authz_data: Record<string, any>;
   question_is_shared?: boolean;
   questionContext: QuestionContext;
-  showCopyReference?: boolean;
   csrfToken: string;
 }) {
   // Here, we are only checking if the effective user is an instructor. We are
@@ -86,7 +84,6 @@ export function InstructorInfoPanel({
           variant,
           question_is_shared,
           questionContext,
-          showCopyReference,
           hasCoursePermissionPreview: authz_data.has_course_permission_preview,
         }),
         questionActions,
@@ -161,7 +158,6 @@ function QuestionInfo({
   variant,
   question_is_shared,
   questionContext,
-  showCopyReference,
   hasCoursePermissionPreview,
 }: {
   course: Course;
@@ -170,7 +166,6 @@ function QuestionInfo({
   variant?: Variant;
   question_is_shared?: boolean;
   questionContext: QuestionContext;
-  showCopyReference: boolean;
   hasCoursePermissionPreview: boolean;
 }) {
   if (question == null || variant == null) return '';
@@ -239,22 +234,6 @@ function QuestionInfo({
               <div class="pe-1">Title:</div>
               <div>${question.title}</div>
             </div>
-          `
-        : ''
-    }
-    ${
-      showCopyReference
-        ? html`
-            <button
-              type="button"
-              class="btn btn-sm btn-outline-secondary js-copy-button mt-2"
-              data-clipboard-text="${sharingQid}"
-            >
-              <i class="bi bi-clipboard" aria-hidden="true"></i> Copy reference
-            </button>
-            <p class="small text-muted mt-2 mb-0">
-              Paste the reference into the question picker on your assessment’s Questions tab.
-            </p>
           `
         : ''
     }

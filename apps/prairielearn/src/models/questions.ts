@@ -1,7 +1,9 @@
 import { z } from 'zod';
 
 import * as sqldb from '@prairielearn/postgres';
+import { IdSchema } from '@prairielearn/zod';
 
+import { features } from '../lib/features/index.js';
 import { idsEqual } from '../lib/id.js';
 
 import { type QuestionsPageData, QuestionsPageDataSchema } from './questions.types.js';
@@ -20,10 +22,22 @@ export async function selectCourseHasQuestions(course_id: string | number): Prom
 export async function selectQuestionsForCourse(
   course_id: string | number,
   course_instance_ids: string[],
+  includeLinked = false,
 ): Promise<QuestionsPageData[]> {
+  const sourceIds = includeLinked
+    ? await sqldb.queryScalars(sql.select_linked_source_courses, { course_id }, IdSchema)
+    : [];
+  const [sharingCourses, disabledWorkspaceCourses] = await Promise.all([
+    features.enabledCourseIds('question-sharing', sourceIds),
+    features.enabledCourseIds('disable-public-workspaces', sourceIds),
+  ]);
   const rows = await sqldb.queryRows(
     sql.select_questions_for_course,
-    { course_id },
+    {
+      course_id,
+      linked_course_ids: [...sharingCourses],
+      disabled_workspace_courses: [...disabledWorkspaceCourses],
+    },
     QuestionsPageDataSchema,
   );
 

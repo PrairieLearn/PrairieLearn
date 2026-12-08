@@ -5,19 +5,19 @@ import { InstructorInfoPanel } from '../../components/InstructorInfoPanel.js';
 import { PageLayout } from '../../components/PageLayout.js';
 import { QuestionContainer } from '../../components/QuestionContainer.js';
 import { assetPath, nodeModulesAssetPath } from '../../lib/assets.js';
-import type { CopyTarget } from '../../lib/copy-content.js';
+import type { CopyTarget, QuestionReuseOptions } from '../../lib/copy-content.js';
 import type { UntypedResLocals } from '../../lib/res-locals.types.js';
 
 export function PublicQuestionPreview({
   resLocals,
   independentScrolling,
   questionCopyTargets,
-  showCopyReference,
+  reuseOptions,
 }: {
   independentScrolling: boolean;
   resLocals: UntypedResLocals;
   questionCopyTargets: CopyTarget[] | null;
-  showCopyReference: boolean;
+  reuseOptions?: QuestionReuseOptions;
 }) {
   return PageLayout({
     resLocals,
@@ -60,7 +60,7 @@ export function PublicQuestionPreview({
           class="col-lg-9 col-sm-12 question-page-question"
           ${independentScrolling ? html`role="region" aria-label="Question" tabindex="0"` : ''}
         >
-          ${QuestionContainer({ resLocals, questionContext: 'public', questionCopyTargets })}
+          ${QuestionContainer({ resLocals, questionContext: 'public', questionCopyTargets, reuseOptions })}
         </div>
 
         <div
@@ -82,7 +82,6 @@ export function PublicQuestionPreview({
             question: resLocals.question,
             variant: resLocals.variant,
             questionContext: 'public',
-            showCopyReference,
             authz_data: resLocals.authz_data,
             csrfToken: resLocals.__csrf_token,
           })}

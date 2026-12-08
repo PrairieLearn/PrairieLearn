@@ -50,8 +50,11 @@ WITH
       nullif(btrim(t.name), '') AS topic,
       -- Match public preview copy eligibility and public assessment imports.
       (
-        q.share_source_publicly
-        OR c.template_course
+        q.type = 'Freeform'
+        AND (
+          q.share_source_publicly
+          OR c.template_course
+        )
       ) AS can_copy,
       (
         q.share_publicly

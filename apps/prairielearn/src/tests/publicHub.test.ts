@@ -2,7 +2,14 @@ import { afterAll, assert, beforeAll, describe, it } from 'vitest';
 
 import { config } from '../lib/config.js';
 import { features } from '../lib/features/index.js';
-import { selectCourseByShortName, updateCourseSharingName } from '../models/course.js';
+import { insertCoursePermissionsByUserUid } from '../models/course-permissions.js';
+import {
+  selectCourseByShortName,
+  selectOrInsertCourseByPath,
+  updateCourseSharingName,
+} from '../models/course.js';
+import { selectQuestionsForCourse } from '../models/questions.js';
+import { selectUserByUid } from '../models/user.js';
 
 import { fetchCheerio } from './helperClient.js';
 import * as helperServer from './helperServer.js';
@@ -46,21 +53,42 @@ describe('Content Hub', () => {
     assert.lengthOf(references.$('article a'), 0);
   });
 
-  it('shows the reference on a public preview when the Hub is enabled', async () => {
+  it('links a public question to an editable course before it is used in an assessment', async () => {
+    const destination = await selectOrInsertCourseByPath(config.filesRoot);
+    const user = await selectUserByUid('dev@example.com');
+    await insertCoursePermissionsByUserUid({
+      course_id: destination.id,
+      uid: user.uid,
+      authn_user_id: user.id,
+      course_role: 'Editor',
+    });
     const hub = await fetchCheerio(`${hubUrl}?q=Question+with+preferences`);
-    const previewPath = hub.$('article a').attr('href');
-    assert.isDefined(previewPath);
-
-    const previewUrl = siteUrl + previewPath;
-    const referenceButton = 'button[data-clipboard-text="@hub-test/questionPreferences"]';
-    const preview = await fetchCheerio(previewUrl);
-    assert.equal(preview.status, 200);
-    assert.lengthOf(preview.$(referenceButton), 1);
-
+    const preview = await fetchCheerio(siteUrl + hub.$('article a').attr('href'));
+    const form = preview.$('form.js-copy-question-form');
+    const option = form.find(`option[value="${destination.id}"]`);
+    assert.lengthOf(option, 1);
+    const body = new URLSearchParams({
+      __action: 'link_question',
+      __csrf_token: option.attr('data-csrf-token')!,
+      course_id: form.find('input[name="course_id"]').attr('value')!,
+      question_id: form.find('input[name="question_id"]').attr('value')!,
+    });
+    const url = siteUrl + option.attr('data-copy-url');
+    const post = () => fetch(url, { method: 'POST', body, redirect: 'manual' });
+    for (const response of await Promise.all([post(), post()])) {
+      assert.equal(response.status, 302);
+      assert.equal(
+        response.headers.get('location'),
+        `/pl/course/${destination.id}/course_admin/questions`,
+      );
+    }
+    const rows = await selectQuestionsForCourse(destination.id, [], true);
+    assert.lengthOf(rows, 1);
+    assert.equal(rows[0].qid, '@hub-test/questionPreferences');
+    assert.equal(rows[0].linked_course_id, body.get('course_id'));
+    assert.isEmpty(rows[0].assessments);
     await features.runWithGlobalOverrides({ prairiehub: false }, async () => {
-      const preview = await fetchCheerio(previewUrl);
-      assert.equal(preview.status, 200);
-      assert.lengthOf(preview.$(referenceButton), 0);
+      assert.equal((await post()).status, 404);
     });
   });
 

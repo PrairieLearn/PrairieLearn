@@ -75,6 +75,7 @@ router.get(
     const rawQuestions = await selectQuestionsForCourse(
       course.id,
       courseInstances.map((ci) => ci.id),
+      await features.enabled('prairiehub', { user_id: res.locals.authn_user.id }),
     );
 
     const questions = rawQuestions.map((q) => SafeQuestionsPageDataSchema.parse(q));

@@ -250,7 +250,7 @@ export function QuestionsTable<TQueryKey extends readonly unknown[]>({
     columns,
     columnResizeMode: 'onChange',
     globalFilterFn: fuzzyFilter,
-    enableRowSelection: rowSelectionEnabled,
+    enableRowSelection: (row) => rowSelectionEnabled && !row.original.linked_course_id,
     getRowId: (row) => row.id,
     state: {
       sorting,

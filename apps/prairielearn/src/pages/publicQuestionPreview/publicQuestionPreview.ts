@@ -5,7 +5,7 @@ import { z } from 'zod';
 import * as error from '@prairielearn/error';
 import { IdSchema } from '@prairielearn/zod';
 
-import { getQuestionCopyTargets } from '../../lib/copy-content.js';
+import { canLinkPublicQuestion, getQuestionCopyTargets } from '../../lib/copy-content.js';
 import { UserSchema } from '../../lib/db-types.js';
 import { features } from '../../lib/features/index.js';
 import { getAndRenderVariant, renderPanelsForSubmission } from '../../lib/question-render.js';
@@ -106,22 +106,25 @@ router.get(
       publicQuestionPreview: true,
     });
     await logPageView('publicQuestionPreview', req, res);
+    const { course, question } = res.locals;
+    const reuseOptions = (await features.enabled('prairiehub', {
+      user_id: res.locals.authn_user.id,
+    }))
+      ? {
+          copy:
+            question.type === 'Freeform' &&
+            (course.template_course || question.share_source_publicly),
+          link: canLinkPublicQuestion(course, question),
+        }
+      : undefined;
     const questionCopyTargets = await getQuestionCopyTargets({
       course: res.locals.course,
       is_administrator: res.locals.is_administrator,
       user: res.locals.user,
       authn_user: res.locals.authn_user,
-      question: res.locals.question,
+      question,
+      reuseOptions,
     });
-    const { course, question } = res.locals;
-    const showCopyReference =
-      question.share_publicly &&
-      !question.draft &&
-      !course.example_course &&
-      !!course.sharing_name?.trim() &&
-      !!question.qid &&
-      (await features.enabled('prairiehub', { user_id: res.locals.authn_user.id }));
-
     res.send(
       PublicQuestionPreview({
         independentScrolling: await features.enabled('question-hosting-update', {
@@ -131,7 +134,7 @@ router.get(
         }),
         resLocals: res.locals,
         questionCopyTargets,
-        showCopyReference,
+        reuseOptions,
       }),
     );
   }),

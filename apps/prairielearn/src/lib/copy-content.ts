@@ -32,7 +32,7 @@ async function getCopyTargets({
   authn_user: User;
   user: User;
   urlSuffix: string;
-}): Promise<CopyTarget[] | null> {
+}): Promise<CopyTarget[]> {
   const editableCourses = await selectCoursesWithEditAccess({
     user_id: user.id,
     is_administrator,
@@ -63,28 +63,48 @@ async function getCopyTargets({
     });
 }
 
+export interface QuestionReuseOptions {
+  copy: boolean;
+  link: boolean;
+}
+
+export function canLinkPublicQuestion(course: Course, question: Question) {
+  return (
+    question.share_publicly &&
+    !question.draft &&
+    !course.example_course &&
+    !!course.sharing_name?.trim() &&
+    !!question.qid
+  );
+}
+
 export async function getQuestionCopyTargets({
   course,
   is_administrator,
   authn_user,
   user,
   question,
+  reuseOptions,
 }: {
   course: Course;
   is_administrator: boolean;
   authn_user: User;
   user: User;
   question: Question;
+  reuseOptions?: QuestionReuseOptions;
 }): Promise<CopyTarget[] | null> {
-  if (!course.template_course && !question.share_source_publicly) {
+  if (!reuseOptions?.link && !course.template_course && !question.share_source_publicly) {
     return null;
   }
-  return getCopyTargets({
+  const targets = await getCopyTargets({
     urlSuffix: 'copy_public_question',
     is_administrator,
     authn_user,
     user,
   });
+  return reuseOptions && !reuseOptions.copy
+    ? targets.filter((target) => target.id !== course.id)
+    : targets;
 }
 
 export async function getCourseInstanceCopyTargets({

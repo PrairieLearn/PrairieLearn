@@ -66,6 +66,7 @@ const list = t.procedure.use(requireCoursePermissionPreview).query(async ({ ctx 
   const rawQuestions = await selectQuestionsForCourse(
     ctx.course.id,
     courseInstances.map((ci) => ci.id),
+    await features.enabled('prairiehub', { user_id: ctx.locals.authn_user.id }),
   );
 
   return rawQuestions.map((q) => SafeQuestionsPageDataSchema.parse(q));
