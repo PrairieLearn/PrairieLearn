@@ -34,11 +34,14 @@ test('restores the assessment title setting when switching to an older print for
   await openPrintPreparation(page, courseInstance.id, tid);
   await preparePreview(page);
   const titles = page.getByRole('checkbox', { name: 'Show question titles' });
+  const frame = page.frameLocator(ACTIVE_PREVIEW_FRAME_SELECTOR);
   await expect(titles).not.toBeChecked();
+  await expect(
+    frame.getByRole('heading', { name: 'Question HW15.1 (1 point)', exact: true }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Form B1', exact: true }).click();
   await expect(titles).toBeChecked();
   await expect(downloadMenu(page)).toBeEnabled({ timeout: 120_000 });
-  const frame = page.frameLocator(ACTIVE_PREVIEW_FRAME_SELECTOR);
   await expect(
     frame.getByRole('heading', {
       name: 'Question HW15.1 (1 point): Partial credit 1',
@@ -74,7 +77,12 @@ test('persists question header choices in previews and Word exports', async ({
     ).toBeVisible();
 
     await points.uncheck();
-    await expect(points).toBeEnabled();
+    await page.getByRole('button', { name: 'Update preview', exact: true }).click();
+    await expect(downloadMenu(page)).toBeEnabled({ timeout: 120_000 });
+    await expect(
+      frame.getByRole('heading', { name: 'Question 1: Add two numbers', exact: true }),
+    ).toBeVisible();
+
     await titles.uncheck();
     const printFormId = new URL(page.url()).searchParams.get('form')!;
     await expect
