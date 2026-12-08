@@ -24,8 +24,8 @@ onDocumentReady(() => {
           abortController.abort();
           void controller.expire();
         },
-        onServerUpdate: () => {
-          if (!abortController.signal.aborted) void controller.refreshContext();
+        onServerUpdate: (context) => {
+          if (!abortController.signal.aborted) void controller.refreshContext(context);
         },
       },
     );

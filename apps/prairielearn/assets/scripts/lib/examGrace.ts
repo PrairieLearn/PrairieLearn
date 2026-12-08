@@ -9,6 +9,7 @@ import {
   EXAM_GRACE_ADMISSION_DURATION_MS,
   EXAM_GRACE_CLIENT_DURATION_MS,
   type ExamGraceClientConfig,
+  type ExamGraceClientContext,
   getExamGraceOverviewUrl,
   rememberExamGraceToken,
 } from '../../../src/lib/client/exam-grace.js';
@@ -41,24 +42,28 @@ export function initializeExamGrace(
     window.location.assign(getExamGraceOverviewUrl(config.context));
   };
 
+  const rememberContext = (context: ExamGraceClientContext) => {
+    if (context.canSave) {
+      Object.assign(config.context, context);
+      rememberExamGraceToken(context);
+    }
+    return context;
+  };
   const fetchContext = async () => {
     try {
       // Leave time to use the existing grant if the request stalls at expiry.
       const context = await client.examGrace.context.query(undefined, {
         signal: AbortSignal.timeout(5_000),
       });
-      if (context.canSave) {
-        Object.assign(config.context, context);
-        rememberExamGraceToken(context);
-      }
-      return context;
+      return rememberContext(context);
     } catch {
       // Expiry can revoke ordinary access while an already-issued grant remains usable.
       return null;
     }
   };
   let pendingRefresh: ReturnType<typeof fetchContext> | undefined;
-  const refreshContext = () => {
+  const refreshContext = (fromTimer?: ExamGraceClientContext | null) => {
+    if (fromTimer != null) return Promise.resolve(rememberContext(fromTimer));
     pendingRefresh ??= fetchContext().finally(() => {
       pendingRefresh = undefined;
     });
@@ -84,6 +89,9 @@ export function initializeExamGrace(
       onResume(remainingMS);
       return;
     }
+    // A read-only response may identify a different deadline from the grant held by this tab.
+    let saveDeadline = context?.deadline ?? config.context.deadline;
+    const hasSaveGrant = () => config.context.canSave && config.context.deadline === saveDeadline;
     let clientEnd = deadline + EXAM_GRACE_CLIENT_DURATION_MS;
     if (!dirty && !options.forceSave) {
       redirect();
@@ -159,11 +167,12 @@ export function initializeExamGrace(
     ) => {
       // The server may have received a slow request just before answering it.
       serverClockOrigin = performance.now() - Date.parse(status.serverNow);
+      saveDeadline = status.deadline;
       const confirmedEnd = serverClockOrigin + Date.parse(status.clientEnd);
       clientEnd = status.phase === 'grace' ? confirmedEnd : Math.min(clientEnd, confirmedEnd);
       const canSave =
         (admissionEnd ?? clientEnd) > performance.now() &&
-        (admissionEnd !== undefined || status.phase === 'grace');
+        (admissionEnd !== undefined || (status.phase === 'grace' && hasSaveGrant()));
       saveButton.disabled = saving || !variantId || !canSave;
       return canSave;
     };
@@ -233,13 +242,13 @@ export function initializeExamGrace(
         "We couldn't confirm the saving period. Your answers are still on this tab. Check again or contact your instructor or proctor.";
     };
     checkButton.addEventListener('click', () => void finishSavingPeriod());
-    saveButton.disabled = !variantId;
+    saveButton.disabled = !variantId || !hasSaveGrant();
     const tick = () => {
       window.clearTimeout(timer);
       if (checkingExpiry || dismissed) return;
       const remaining = Math.max(0, (admissionEnd ?? clientEnd) - performance.now());
       countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
-      if (remaining === 0 && !saving) {
+      if ((remaining === 0 || !hasSaveGrant()) && !saving) {
         void finishSavingPeriod();
       } else {
         timer = window.setTimeout(tick, 250);
@@ -252,7 +261,8 @@ export function initializeExamGrace(
     });
     saveButton.addEventListener('click', async () => {
       const requestedAt = performance.now();
-      if (saving || requestedAt >= (admissionEnd ?? clientEnd) || !variantId) return;
+      if (saving || requestedAt >= (admissionEnd ?? clientEnd) || !variantId || !hasSaveGrant())
+        {return;}
       saving = true;
       saveButton.disabled = true;
       discardButton.disabled = true;

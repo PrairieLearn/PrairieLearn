@@ -1,5 +1,6 @@
 import { Router } from 'express';
 
+import { createExamGraceContext } from '../../lib/exam-grace-context.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import selectAndAuthzAssessmentInstance from '../../middlewares/selectAndAuthzAssessmentInstance.js';
 import studentAssessmentAccess from '../../middlewares/studentAssessmentAccess.js';
@@ -14,8 +15,12 @@ router.get(
   typedAsyncHandler<'assessment-instance'>(async (req, res, next) => {
     if (res.locals.assessment.type !== 'Exam') return next();
 
+    // Deliver the grant and its timer together, even for extensions shorter than one polling interval.
+    const includeGrant = req.get('X-Exam-Grace') === '1';
+    if (includeGrant) res.set('Cache-Control', 'private, no-store');
     res.send(
       JSON.stringify({
+        ...(includeGrant ? { examGrace: await createExamGraceContext(res.locals) } : {}),
         serverRemainingMS: res.locals.assessment_instance_remaining_ms,
         serverTimeLimitMS: res.locals.assessment_instance_time_limit_ms,
       }),
