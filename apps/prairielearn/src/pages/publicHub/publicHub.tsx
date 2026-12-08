@@ -7,6 +7,7 @@ import { loadSqlEquiv, queryRow, queryRows } from '@prairielearn/postgres';
 import { IdSchema, parseRequestQuery } from '@prairielearn/zod';
 
 import { PageLayout } from '../../components/PageLayout.js';
+import { compiledScriptTag } from '../../lib/assets.js';
 import { features } from '../../lib/features/index.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { selectQuestionCopyAdoption } from '../../models/question.js';
@@ -118,6 +119,7 @@ router.get(
         resLocals: res.locals,
         pageTitle: 'Content Hub',
         navContext: { type: 'plain', page: 'public_hub' },
+        headContent: compiledScriptTag('publicHubClient.ts'),
         content: (
           <PublicHub
             results={results}
