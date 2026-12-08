@@ -219,6 +219,18 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
         path: testInfo.outputPath('prairietest-expired-overview.png'),
         animations: 'disabled',
       });
+
+      await execute(sql.add_makeup_reservation, {
+        user_id: student.id,
+        access_start: afterDeadline(60_000),
+        access_end: afterDeadline(120_000),
+      });
+      await setDate(page, baseURL, afterDeadline(61_000), 'Exam');
+      await page.reload();
+      await expect(
+        page.getByRole('heading', { name: /Exam for automatic test suite/ }),
+      ).toBeVisible();
+      await expect(page).toHaveURL(exam.overviewUrl);
     },
   );
 });

@@ -10,8 +10,10 @@ import { PageLayout } from '../../components/PageLayout.js';
 import { compiledScriptTag } from '../../lib/assets.js';
 import { getAssessmentInstanceTrpcUrl } from '../../lib/client/url.js';
 import { config } from '../../lib/config.js';
+import { canUseOrdinaryExamOverview } from '../../lib/exam-grace-context.js';
 import { features } from '../../lib/features/index.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
+import { selectOptionalAuthorizedAssessmentInstance } from '../../middlewares/selectAndAuthzAssessmentInstance.js';
 
 const router = Router({ mergeParams: true });
 const ParamsSchema = z.object({ assessment_instance_id: IdSchema });
@@ -25,6 +27,11 @@ router.get(
       courseInstanceId: res.locals.course_instance.id,
       assessmentInstanceId: params.assessment_instance_id,
     };
+    const instance = await selectOptionalAuthorizedAssessmentInstance(req, res);
+    if (instance?.assessment_instance.open && canUseOrdinaryExamOverview(instance)) {
+      res.redirect(`${res.locals.urlPrefix}/assessment_instance/${ids.assessmentInstanceId}`);
+      return;
+    }
     res.send(
       PageLayout({
         resLocals: res.locals,

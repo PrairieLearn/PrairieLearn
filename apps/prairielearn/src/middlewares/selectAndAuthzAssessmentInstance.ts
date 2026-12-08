@@ -66,7 +66,7 @@ export type ResLocalsAssessmentInstance = SelectAndAuthzAssessmentInstance &
     assessment_label: string;
   };
 
-export async function selectAndAuthzAssessmentInstance(req: Request, res: Response) {
+export async function selectOptionalAuthorizedAssessmentInstance(req: Request, res: Response) {
   const rawRow = await sqldb.queryOptionalRow(
     sql.select_and_auth,
     {
@@ -77,7 +77,7 @@ export async function selectAndAuthzAssessmentInstance(req: Request, res: Respon
     },
     SelectAndAuthzAssessmentInstanceRowSchema,
   );
-  if (rawRow === null) throw new error.HttpStatusError(403, 'Access denied');
+  if (rawRow === null) return null;
 
   const authzResult = rawRow.assessment.modern_access_control
     ? await resolveModernAssessmentInstanceAccess({
@@ -95,10 +95,9 @@ export async function selectAndAuthzAssessmentInstance(req: Request, res: Respon
       );
   const row: SelectAndAuthzAssessmentInstance = { ...rawRow, authz_result: authzResult };
 
-  if (!row.authz_result.authorized) {
-    throw new error.HttpStatusError(403, 'Access denied');
-  }
-  Object.assign(res.locals, row, {
+  if (!row.authz_result.authorized) return null;
+  return {
+    ...row,
     ...getAssessmentInstanceTimeLimit({
       examAccessEnd: row.authz_result.exam_access_end,
       date: row.assessment_instance.date,
@@ -111,7 +110,13 @@ export async function selectAndAuthzAssessmentInstance(req: Request, res: Respon
       row.assessment_set,
     ),
     assessment_label: assessmentLabel(row.assessment, row.assessment_set),
-  });
+  };
+}
+
+export async function selectAndAuthzAssessmentInstance(req: Request, res: Response) {
+  const instance = await selectOptionalAuthorizedAssessmentInstance(req, res);
+  if (!instance) throw new error.HttpStatusError(403, 'Access denied');
+  Object.assign(res.locals, instance);
 }
 
 export default asyncHandler(async (req, res, next) => {
