@@ -27,6 +27,30 @@ RETURNING
 
 -- BLOCK update_assessment_instances_time_limit
 WITH
+  prev AS (
+    SELECT
+      ai.id,
+      ai.open AS was_open
+    FROM
+      assessment_instances AS ai
+    WHERE
+      ai.assessment_id = $assessment_id
+      AND (
+        $assessment_instance_ids::bigint[] IS NULL
+        OR ai.id = ANY ($assessment_instance_ids::bigint[])
+      )
+      AND (
+        ai.open
+        OR $reopen_closed
+      )
+      AND (
+        ai.date_limit IS NOT NULL
+        OR $base_time != 'date_limit'
+      )
+    ORDER BY
+      ai.id
+    FOR UPDATE
+  ),
   results AS (
     UPDATE assessment_instances AS ai
     SET
@@ -47,40 +71,41 @@ WITH
         )
       END,
       modified_at = now()
+    FROM
+      prev
     WHERE
-      ai.assessment_id = $assessment_id
-      AND (
-        $assessment_instance_ids::bigint[] IS NULL
-        OR ai.id = ANY ($assessment_instance_ids::bigint[])
-      )
-      AND (
-        ai.open
-        OR $reopen_closed
-      )
-      AND (
-        ai.date_limit IS NOT NULL
-        OR $base_time != 'date_limit'
-      )
+      ai.id = prev.id
     RETURNING
       ai.open,
       ai.id AS assessment_instance_id,
-      ai.date_limit
+      ai.date_limit,
+      prev.was_open
+  ),
+  logged AS (
+    INSERT INTO
+      assessment_state_logs AS asl (
+        open,
+        assessment_instance_id,
+        date_limit,
+        auth_user_id
+      ) (
+        SELECT
+          TRUE,
+          results.assessment_instance_id,
+          results.date_limit,
+          $authn_user_id
+        FROM
+          results
+      )
   )
-INSERT INTO
-  assessment_state_logs AS asl (
-    open,
-    assessment_instance_id,
-    date_limit,
-    auth_user_id
-  ) (
-    SELECT
-      TRUE,
-      results.assessment_instance_id,
-      results.date_limit,
-      $authn_user_id
-    FROM
-      results
-  );
+SELECT
+  COUNT(*)::integer AS updated_count,
+  COUNT(*) FILTER (
+    WHERE
+      NOT was_open
+  )::integer AS reopened_count
+FROM
+  results;
 
 -- BLOCK select_assessment_instances_by_ids_for_assessment
 SELECT

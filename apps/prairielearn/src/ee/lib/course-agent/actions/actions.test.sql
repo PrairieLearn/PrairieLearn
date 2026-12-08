@@ -65,15 +65,6 @@ GROUP BY
 ORDER BY
   pe.id;
 
--- BLOCK select_attempt
-SELECT
-  ai.open,
-  ai.date_limit
-FROM
-  assessment_instances AS ai
-WHERE
-  ai.id = $assessment_instance_id;
-
 -- BLOCK close_attempt
 UPDATE assessment_instances
 SET

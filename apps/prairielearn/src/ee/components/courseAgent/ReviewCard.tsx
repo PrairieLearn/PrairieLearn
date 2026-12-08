@@ -282,18 +282,22 @@ function ActionReview({
   return (
     <>
       <CardBody>
-        <p className="small mb-0">
-          <i className="bi bi-lightning me-2 text-body-secondary" aria-hidden="true" />
-          {sentence ? (
-            <>
-              <span className="fw-semibold">{sentence}</span>{' '}
-              <span className="text-body-secondary">({code})</span>
-            </>
-          ) : (
-            <>The agent would like to run {code}.</>
-          )}
+        <p className="small d-flex align-items-baseline gap-2 mb-0 mw-100">
+          <i className="bi bi-lightning text-body-secondary" aria-hidden="true" />
+          <span className="text-break">
+            {sentence ? (
+              <>
+                <span className="fw-semibold">{sentence}</span>{' '}
+                <span className="text-body-secondary">({code})</span>
+              </>
+            ) : (
+              <>The agent would like to run {code}.</>
+            )}
+          </span>
         </p>
-        {description && <p className="small text-body-secondary mb-0">{description}</p>}
+        {!sentence && description && (
+          <p className="small text-body-secondary text-break mw-100 mb-0">{description}</p>
+        )}
         {inputDetails}
         {children}
       </CardBody>

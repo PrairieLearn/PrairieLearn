@@ -1,19 +1,23 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { execute, loadSqlEquiv, queryRow, queryRows, queryScalar } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryRows, queryScalar } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
 import { makeAssessmentInstance } from '../../../../lib/assessment.js';
+import { dangerousFullSystemAuthz } from '../../../../lib/authz-data-lib.js';
 import type { User } from '../../../../lib/db-types.js';
 import { insertIssue } from '../../../../lib/issues.js';
+import { selectAssessmentInstanceById } from '../../../../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../../../../models/assessment.js';
+import { selectCourseInstanceById } from '../../../../models/course-instances.js';
 import {
   insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
 } from '../../../../models/course-permissions.js';
 import {
   generateAndEnrollUsers,
+  inviteStudentByUid,
   selectEnrollmentsForUsersInCourse,
 } from '../../../../models/enrollment.js';
 import * as helperCourse from '../../../../tests/helperCourse.js';
@@ -184,6 +188,22 @@ it('adds, edits, and removes an extension, only for course Editors after the cou
   await expect(run('extensions_add', { ...add, end_date: '2400-05-01T12:00' })).rejects.toThrow(
     'an extension must end later than that',
   );
+  const invited = await inviteStudentByUid({
+    uid: 'invited-secret@example.com',
+    courseInstance: await selectCourseInstanceById('1'),
+    requiredRole: ['System'],
+    authzData: dangerousFullSystemAuthz(),
+  });
+  await expect(
+    run('extensions_add', {
+      course_instance_short_name: 'Sp15',
+      end_date: '2400-06-01T12:00',
+      enrollment_ids: [invited.id],
+    }),
+  ).rejects.toSatisfy(
+    (err: Error) =>
+      err.message.includes(invited.id) && !err.message.includes('invited-secret@example.com'),
+  );
 
   await expect(run('extensions_add', add)).resolves.toEqual({
     summary: expect.stringMatching(
@@ -204,7 +224,7 @@ it('adds, edits, and removes an extension, only for course Editors after the cou
   expect(
     COURSE_AGENT_ACTIONS.extensions_edit.describe({
       course_instance_short_name: 'Sp15',
-      extension_id,
+      extension_id: `0${extension_id}`,
       name: null,
       enrollment_ids: [`0${classmateEnrollmentId}`, classmateEnrollmentId],
     }),
@@ -216,6 +236,13 @@ it('adds, edits, and removes an extension, only for course Editors after the cou
       end_date: '2400-05-01T12:00',
     }),
   ).rejects.toThrow('an extension must end later than that');
+  // Keeping its own name succeeds and leaves omitted fields untouched.
+  await run('extensions_edit', {
+    course_instance_short_name: 'Sp15',
+    extension_id,
+    name: 'Makeup week',
+  });
+  expect(await extensions()).toEqual([added]);
   await run('extensions_edit', {
     course_instance_short_name: 'Sp15',
     extension_id,
@@ -249,17 +276,12 @@ it("changes the time limit on a student's attempt, and refuses one on another as
     date: new Date(),
     client_fingerprint_id: null,
   });
-  const attempt = () =>
-    queryRow(
-      sql.select_attempt,
-      { assessment_instance_id },
-      z.object({ open: z.boolean(), date_limit: z.date().nullable() }),
-    );
+  const attempt = () => selectAssessmentInstanceById(assessment_instance_id);
   const input = { ...assessment, assessment_instance_ids: [assessment_instance_id] };
   const setRemaining = { ...input, change: 'set_remaining_minutes', minutes: 30 };
 
   expect(COURSE_AGENT_ACTIONS.assessment_instances_set_time_limit.describe(setRemaining)).toBe(
-    'Give 1 attempt on hw1-automaticTestSuite 30 minutes from now',
+    'Give 1 attempt on hw1-automaticTestSuite in Sp15 30 minutes from now',
   );
   await expect(
     run('assessment_instances_set_time_limit', {
@@ -301,6 +323,12 @@ it("changes the time limit on a student's attempt, and refuses one on another as
     run('assessment_instances_set_time_limit', {
       ...input,
       change: 'expire_now',
+    }),
+  ).rejects.toThrow('already closed, so expire_now does nothing');
+  await expect(
+    run('assessment_instances_set_time_limit', {
+      ...input,
+      change: 'expire_now',
       reopen_closed: true,
     }),
   ).rejects.toThrow('Cannot use reopen_closed with expire_now');
@@ -313,5 +341,5 @@ it("changes the time limit on a student's attempt, and refuses one on another as
   ).resolves.toEqual({
     summary: 'Changed the time limit on 1 attempt, reopening 1 that had closed.',
   });
-  expect(await attempt()).toEqual({ open: true, date_limit: null });
+  expect(await attempt()).toMatchObject({ open: true, date_limit: null });
 });

@@ -79,20 +79,20 @@ const TimeLimitInputSchema = z
     minutes: z
       .number()
       .int()
-      .positive()
+      .min(1)
       .max(100_000)
       .optional()
       .describe(
-        'How many minutes. Required for add_minutes, subtract_minutes, set_total_minutes, and set_remaining_minutes.',
+        'How many minutes. Required for add_minutes, subtract_minutes, set_total_minutes, and set_remaining_minutes; omit for other changes.',
       ),
     closing_time: LocalDateTimeSchema.optional().describe(
-      "When the attempts close, as a local date and time in the course instance's timezone (its display_timezone), such as 2025-05-20T15:00, with no offset. Required for set_closing_time.",
+      "When the attempts close, as a local date and time in the course instance's timezone (its display_timezone), such as 2025-05-20T15:00, with no offset. Required for set_closing_time; omit for other changes.",
     ),
     reopen_closed: z
       .boolean()
       .optional()
       .describe(
-        'Whether to also reopen attempts that have closed, with the new limit; with remove_limit, they reopen with no limit. Without it, closed attempts stay closed.',
+        'Whether to also reopen attempts that have closed, with the new limit; with remove_limit, they reopen with no limit. Without it, closed attempts stay closed. Cannot be set with expire_now.',
       ),
   })
   .check((ctx) => {
@@ -132,19 +132,19 @@ const TimeLimitInputSchema = z
 
 type TimeLimitInput = z.infer<typeof TimeLimitInputSchema>;
 
-/** The change as the card states it, such as `Add 10 minutes to 2 attempts on exam1`. */
+/** The change as the card states it, such as `Add 10 minutes to 2 attempts on exam1 in Fa25`. */
 function describeTimeLimit(input: TimeLimitInput) {
   const n = canonicalIds(input.assessment_instance_ids).length;
-  const attempts = `${count(n, 'attempt')} on ${input.assessment_tid}`;
+  const attempts = `${count(n, 'attempt')} on ${input.assessment_tid} in ${input.course_instance_short_name}`;
   const minutes = count(input.minutes ?? 0, 'minute');
   const sentence = {
     add_minutes: `Add ${minutes} to ${attempts}`,
     subtract_minutes: `Take ${minutes} off ${attempts}`,
     set_total_minutes: `Give ${attempts} a time limit of ${minutes} from when ${n === 1 ? 'it' : 'they'} started`,
     set_remaining_minutes: `Give ${attempts} ${minutes} from now`,
-    set_closing_time: `Close ${attempts} at ${input.closing_time && formatLocalDateTime(input.closing_time)}`,
+    set_closing_time: `Set ${attempts} to close at ${input.closing_time && formatLocalDateTime(input.closing_time)}`,
     remove_limit: `Remove the time limit from ${attempts}`,
-    expire_now: `End the time on ${attempts} now`,
+    expire_now: `Expire ${attempts} now`,
   }[input.change];
   return `${sentence}${input.reopen_closed ? `, reopening ${n === 1 ? 'it if it has' : 'any that have'} closed` : ''}`;
 }
@@ -159,24 +159,9 @@ export const attemptActions = {
     run: async ({ ctx, input }) => {
       const change = TIME_LIMIT_CHANGES[input.change];
       const attempts = await selectAttempts(ctx, input.assessment_instance_ids);
-      // The update skips closed attempts unless reopening them, and attempts with no limit when
-      // adding or subtracting time.
-      const reopenable = attempts.filter((attempt) => attempt.open || input.reopen_closed);
-      const changing = reopenable.filter(
-        (attempt) => change.base_time !== 'date_limit' || attempt.date_limit !== null,
-      );
-      if (changing.length === 0) {
-        const one = attempts.length === 1;
-        throw new HttpStatusError(
-          400,
-          reopenable.length === 0
-            ? `${one ? 'This attempt is' : 'These attempts are'} closed, so the change does nothing. Set reopen_closed to reopen ${one ? 'it' : 'them'}.`
-            : `${reopenable.length === 1 ? 'This attempt has' : 'These attempts have'} no time limit to add to or subtract from. Use set_remaining_minutes or set_total_minutes instead.`,
-        );
-      }
-      await updateAssessmentInstancesTimeLimit({
+      const { updatedCount, reopenedCount } = await updateAssessmentInstancesTimeLimit({
         assessment_id: ctx.assessment.id,
-        assessment_instance_ids: changing.map((attempt) => attempt.id),
+        assessment_instance_ids: attempts.map((attempt) => attempt.id),
         base_time: change.base_time,
         time_add: change.sign * (input.minutes ?? 0),
         exact_date:
@@ -190,12 +175,27 @@ export const attemptActions = {
         reopen_closed: input.reopen_closed ?? false,
         authn_user_id: ctx.user.id,
       });
-      const reopened = changing.filter((attempt) => !attempt.open).length;
-      const unchanged = attempts.length - changing.length;
+      if (updatedCount === 0) {
+        const one = attempts.length === 1;
+        if (input.change === 'expire_now') {
+          throw new HttpStatusError(
+            400,
+            `${one ? 'This attempt is' : 'These attempts are'} already closed, so expire_now does nothing.`,
+          );
+        }
+        const reopenable = attempts.filter((attempt) => attempt.open || input.reopen_closed);
+        throw new HttpStatusError(
+          400,
+          reopenable.length === 0 || change.base_time !== 'date_limit'
+            ? `${one ? 'This attempt is' : 'These attempts are'} closed, so the change does nothing. Set reopen_closed to reopen ${one ? 'it' : 'them'}.`
+            : `${reopenable.length === 1 ? 'This attempt has' : 'These attempts have'} no time limit to add to or subtract from. Use set_remaining_minutes or set_total_minutes instead.`,
+        );
+      }
+      const unchanged = attempts.length - updatedCount;
       return {
         summary: [
-          `Changed the time limit on ${count(changing.length, 'attempt')}`,
-          reopened > 0 && `, reopening ${reopened} that had closed`,
+          `Changed the time limit on ${count(updatedCount, 'attempt')}`,
+          reopenedCount > 0 && `, reopening ${reopenedCount} that had closed`,
           unchanged > 0 &&
             `, and left ${count(unchanged, 'attempt')} as ${unchanged === 1 ? 'it was' : 'they were'}`,
           '.',

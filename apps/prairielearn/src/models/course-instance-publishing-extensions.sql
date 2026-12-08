@@ -83,8 +83,14 @@ WHERE
 -- BLOCK update_publishing_extension
 UPDATE course_instance_publishing_extensions
 SET
-  name = $name,
-  end_date = $end_date
+  name = CASE
+    WHEN $update_name THEN $name
+    ELSE name
+  END,
+  end_date = CASE
+    WHEN $update_end_date THEN $end_date
+    ELSE end_date
+  END
 WHERE
   id = $extension_id
 RETURNING

@@ -21,6 +21,7 @@ import {
   COURSE_INSTANCE_INPUT,
   type CourseInstanceActionContext,
   LocalDateTimeSchema,
+  canonicalIds,
   count,
   courseInstanceAction,
   formatLocalDateTime,
@@ -30,18 +31,17 @@ import {
   STUDENTS_NAMED_ONE_WAY,
   countStudents,
   selectStudents,
-} from './student-labels.js';
+} from './students.js';
 
 const EndDateSchema = LocalDateTimeSchema.describe(
   "When the students' access ends, as a local date and time in the course instance's timezone (its display_timezone), such as 2025-05-20T23:59, with no offset.",
 );
 
-const NameSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(1000)
-  .describe('A name for the extension, unique in the course instance, such as "Makeup week".');
+const BaseNameSchema = z.string().trim().min(1).max(1000);
+
+const NameSchema = BaseNameSchema.describe(
+  'A name for the extension, unique in the course instance, such as "Makeup week".',
+);
 
 const ExtensionIdSchema = IdSchema.describe(
   'ID of the extension, from the extension_id column of the publishing_extension_members dataset.',
@@ -100,7 +100,7 @@ function endDate(ctx: CourseInstanceActionContext, value: string) {
   return plainDateTimeStringToDate(value, ctx.course_instance.display_timezone);
 }
 
-/** Refuses an end date the Publishing page's form would not accept for a new extension. */
+/** Refuses a new end date that is not after the course instance's publishing end date. */
 function checkEndDate(ctx: CourseInstanceActionContext, value: string) {
   const { publishing_end_date, display_timezone } = ctx.course_instance;
   if (publishing_end_date && endDate(ctx, value) <= publishing_end_date) {
@@ -109,6 +109,12 @@ function checkEndDate(ctx: CourseInstanceActionContext, value: string) {
       `The course instance is open to everyone until ${formatDateFriendly(publishing_end_date, display_timezone)}, so an extension must end later than that.`,
     );
   }
+}
+
+function noPublishingEndDateNote(ctx: CourseInstanceActionContext) {
+  return ctx.course_instance.publishing_end_date === null
+    ? ' Extensions will not take effect until the course instance has a publishing end date.'
+    : '';
 }
 
 function named(extension: CourseInstancePublishingExtension) {
@@ -136,7 +142,7 @@ const EditInputSchema = z
   .strictObject({
     ...COURSE_INSTANCE_INPUT,
     extension_id: ExtensionIdSchema,
-    name: NameSchema.nullable()
+    name: BaseNameSchema.nullable()
       .optional()
       .describe('A new name, unique in the course instance, or null to clear it. Omit to keep it.'),
     end_date: EndDateSchema.optional().describe(
@@ -160,7 +166,7 @@ const EditInputSchema = z
 
 type EditInput = z.infer<typeof EditInputSchema>;
 
-/** The edit as the card states it, such as `end May 20, 2025, 11:59 PM and cover 3 students`. */
+/** The edit as the card states it, such as `end May 20, 2025, 11:59 PM and cover only 3 students`. */
 function describeEdit(input: EditInput) {
   const parts = [
     input.name !== undefined && (input.name === null ? 'have no name' : `be named "${input.name}"`),
@@ -192,7 +198,7 @@ export const extensionActions = {
       refuseUnpublished(ctx);
       checkEndDate(ctx, input.end_date);
       if (input.name !== undefined) await refuseTakenName(ctx, input.name);
-      const enrollments = await selectStudents(ctx, input, { joinedOnly: true });
+      const enrollments = await selectStudents(ctx, input, { withUserOnly: true });
       const extension = await createPublishingExtensionWithEnrollments({
         courseInstance: ctx.course_instance,
         name: input.name ?? null,
@@ -200,7 +206,7 @@ export const extensionActions = {
         enrollments,
       });
       return {
-        summary: `Added ${named(extension)} (ID ${extension.id}), giving ${count(enrollments.length, 'student')} access until ${formatEndDate(ctx, extension.end_date)}.`,
+        summary: `Added ${named(extension)} (ID ${extension.id}), giving ${count(enrollments.length, 'student')} access until ${formatEndDate(ctx, extension.end_date)}.${noPublishingEndDateNote(ctx)}`,
       };
     },
   }),
@@ -208,7 +214,7 @@ export const extensionActions = {
     description:
       "Change an extension's name, end date, or students, as the Publishing page does. Give only what changes.",
     describe: (input) =>
-      `Change extension ${input.extension_id} in ${input.course_instance_short_name} to ${describeEdit(input)}`,
+      `Change extension ${canonicalIds([input.extension_id])[0]} in ${input.course_instance_short_name} to ${describeEdit(input)}`,
     courseInstanceRole: 'Student Data Editor',
     courseRole: 'Editor',
     input: EditInputSchema,
@@ -219,32 +225,36 @@ export const extensionActions = {
       if (input.name !== undefined && input.name !== null) {
         await refuseTakenName(ctx, input.name, extension);
       }
-      const current = await selectEnrollmentsForPublishingExtension({ extension });
-      const desired = changesStudents(input)
-        ? await selectStudents(ctx, input, { joinedOnly: true })
-        : current;
-      const updated = await updatePublishingExtension({
-        extension,
-        name: input.name === undefined ? extension.name : input.name,
-        endDate: input.end_date === undefined ? extension.end_date : endDate(ctx, input.end_date),
-      });
-      const desiredIds = new Set(desired.map(({ id }) => id));
-      const currentIds = new Set(current.map(({ id }) => id));
-      await updatePublishingExtensionEnrollments({
-        courseInstancePublishingExtension: extension,
-        enrollmentsToAdd: desired.filter(({ id }) => !currentIds.has(id)),
-        enrollmentsToRemove: current.filter(({ id }) => !desiredIds.has(id)),
-      });
+      const updated =
+        input.name !== undefined || input.end_date !== undefined
+          ? await updatePublishingExtension({
+              extension,
+              name: input.name,
+              endDate: input.end_date === undefined ? undefined : endDate(ctx, input.end_date),
+            })
+          : extension;
+      const current = await selectEnrollmentsForPublishingExtension({ extension: updated });
+      let studentCount = current.length;
+      if (changesStudents(input)) {
+        const desired = await selectStudents(ctx, input, { withUserOnly: true });
+        const desiredIds = new Set(desired.map(({ id }) => id));
+        const currentIds = new Set(current.map(({ id }) => id));
+        await updatePublishingExtensionEnrollments({
+          courseInstancePublishingExtension: updated,
+          enrollmentsToAdd: desired.filter(({ id }) => !currentIds.has(id)),
+          enrollmentsToRemove: current.filter(({ id }) => !desiredIds.has(id)),
+        });
+        studentCount = desired.length;
+      }
       return {
-        summary: `Updated ${named(updated)}, which now gives ${count(desired.length, 'student')} access until ${formatEndDate(ctx, updated.end_date)}.`,
+        summary: `Updated ${named(updated)}, which now gives ${count(studentCount, 'student')} access until ${formatEndDate(ctx, updated.end_date)}.${noPublishingEndDateNote(ctx)}`,
       };
     },
   }),
   extensions_remove: courseInstanceAction({
-    description:
-      'Remove an extension, as the Publishing page does, so its students lose access when everyone else does.',
+    description: 'Remove an extension, as the Publishing page does.',
     describe: (input) =>
-      `Remove extension ${input.extension_id} from ${input.course_instance_short_name}`,
+      `Remove extension ${canonicalIds([input.extension_id])[0]} from ${input.course_instance_short_name}`,
     courseInstanceRole: 'Student Data Editor',
     courseRole: 'Editor',
     input: z.strictObject({ ...COURSE_INSTANCE_INPUT, extension_id: ExtensionIdSchema }),

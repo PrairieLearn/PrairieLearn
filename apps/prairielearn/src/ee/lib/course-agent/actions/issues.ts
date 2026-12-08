@@ -21,7 +21,7 @@ function describeIssues(issueIds: string[]) {
   if (ids.length > 5) return count(ids.length, 'issue');
   const numbers = ids.map((id) => `#${id}`);
   const last = numbers.pop();
-  return `${ids.length === 1 ? 'issue' : 'issues'} ${numbers.length > 0 ? `${numbers.join(', ')} and ` : ''}${last}`;
+  return `${ids.length === 1 ? 'issue' : 'issues'} ${numbers.length > 0 ? `${numbers.join(', ')}${numbers.length > 1 ? ',' : ''} and ` : ''}${last}`;
 }
 
 /** The course's issue IDs among `issueIds`; refused if any is not the course's. */

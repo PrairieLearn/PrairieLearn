@@ -11,7 +11,7 @@ const ACCESS_EXAMPLES = [
     label: 'Change student data',
     icon: 'bi-lightning',
     description:
-      'Add or remove students from student labels, grant publishing extensions, or adjust assessment attempt time limits, in course instances where you can edit student data.',
+      'Change student labels, publishing extensions, or assessment time limits, in course instances where you can edit student data.',
   },
 ];
 
