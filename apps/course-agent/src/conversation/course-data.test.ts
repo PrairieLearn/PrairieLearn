@@ -49,7 +49,7 @@ describe('course data tools', () => {
     const reply = await listCourseDatasets(context);
 
     expect(fetch).toHaveBeenCalledWith(
-      new URL('http://pl.test/pl/course/12/course_agent/data'),
+      new URL('http://pl.test/pl/course/12/course_agent/tools/list_course_datasets'),
       expect.objectContaining({
         headers: { Authorization: 'Bearer token', 'X-Course-Agent-Conversation': 'conversation' },
       }),
@@ -97,7 +97,7 @@ describe('course data tools', () => {
     });
 
     expect(fetch).toHaveBeenCalledWith(
-      new URL('http://pl.test/pl/course/12/course_agent/data/submissions'),
+      new URL('http://pl.test/pl/course/12/course_agent/tools/get_course_data/submissions'),
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify({

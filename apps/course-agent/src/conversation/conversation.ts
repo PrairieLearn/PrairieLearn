@@ -10,16 +10,20 @@ import { type UIMessage, createUIMessageStreamResponse, parseJsonEventStream } f
 import { z } from 'zod';
 
 import {
-  AutoApproveResponseSchema,
+  type AppliedChanges,
+  AppliedChangesSchema,
+  ApplyChangesResponseSchema,
+  type ApprovalMode,
   type BlockedReason,
+  type ChangesReview,
   type ConversationLifecycle,
   type ConversationState,
   type PageCatalog,
   type RequestChangesResult,
-  RequestChangesResultSchema,
-  type Review,
+  type ReviewDecision,
   type ReviewPart,
   type ReviewSnapshot,
+  type ServiceReview,
   SteerInputSchema,
   type Usage,
   UsageDecisionSchema,
@@ -38,6 +42,7 @@ import { type AgentFeedback, CodexAppServerClient, type TurnInput } from '../san
 import type { CourseSource } from '../sandbox/sandbox.js';
 import { SandboxTurn } from '../sandbox/turn.js';
 
+import { migrateAssessmentAllowAccess } from './assessment-allow-access-migration.js';
 import {
   type Attachment,
   IMAGE_SIGNATURE_BYTES,
@@ -81,16 +86,22 @@ export interface MeteringState {
   /** The report being sent. A retry resends it unchanged, so PrairieLearn records it once. */
   pending: UsageReport | null;
   /**
-   * Set when the user reached the hourly usage limit. It gates new inference and turns until
-   * Resume clears it after this time; the sandbox lifecycle, including idle expiry, continues.
+   * When the reached usage limit resets, as of PrairieLearn's last decision. It gates new inference
+   * and turns until Resume finds PrairieLearn no longer applies a limit. The sandbox lifecycle,
+   * including idle expiry, continues.
    */
   limitedUntil: string | null;
 }
 
-// A provider request that ends without final usage, such as a dropped stream or a Stop, is
-// charged its size at about four characters per token plus a generous reply.
+// A provider request that ends without final usage, such as one cut off by Stop or a dropped
+// stream, reports none, so it is charged an estimate from its size and how long it was generating.
+// Reasoning is not streamed, so the time covers it, while the output that was streamed sets a floor.
 const ESTIMATED_CHARACTERS_PER_TOKEN = 4;
-const ESTIMATED_OUTPUT_TOKENS = 16_000;
+const ESTIMATED_OUTPUT_TOKENS_PER_SECOND = 100;
+// A stalled stream can stay open until the turn ends, so cap the time-based estimate rather than
+// letting a provider hang exhaust the user's session limit. Streamed visible output can still
+// exceed this cap.
+const MAX_ESTIMATED_GENERATED_OUTPUT_TOKENS = 16_000;
 // Inline images inflate a request's size far beyond its tokens, so the input estimate is capped
 // near the model's context window.
 const MAX_ESTIMATED_INPUT_TOKENS = 400_000;
@@ -106,8 +117,13 @@ const MAX_FLUSH_RETRY_SECONDS = 60 * 60;
 // Codex makes one provider request at a time; this bounds what a misbehaving sandbox can start
 // within one decision.
 const MAX_PROVIDER_REQUESTS = 4;
-// Auto-approving a review fetches its snapshot and starts the save before PrairieLearn answers.
-const AUTO_APPROVE_TIMEOUT_MS = 30_000;
+// Starting a save writes the job before PrairieLearn answers; the save itself runs in the job.
+const APPLY_CHANGES_TIMEOUT_MS = 30_000;
+// How often this object asks PrairieLearn whether a save has finished, how long it waits after
+// PrairieLearn did not answer, and the wall-clock limit on polling before settling as unknown.
+const APPLIED_CHANGES_POLL_SECONDS = 2;
+const APPLIED_CHANGES_RETRY_SECONDS = 30;
+const MAX_APPLIED_CHANGES_POLL_MS = 30 * 60 * 1000;
 
 const OPENAI_API = 'https://api.openai.com';
 
@@ -115,7 +131,7 @@ type Admission = 'allowed' | 'limited' | 'unavailable' | 'stopped';
 
 // Web request failures end a Codex turn, so a search that is not admitted returns text instead.
 const SEARCH_NOT_ADMITTED: Record<Exclude<Admission, 'allowed'>, string> = {
-  limited: 'Web search is unavailable: the hourly usage limit was reached.',
+  limited: 'Web search is unavailable: a usage limit was reached.',
   unavailable: 'Web search is temporarily unavailable. Try again shortly.',
   stopped: 'Web search is unavailable because this task was stopped.',
 };
@@ -124,6 +140,7 @@ const SEARCH_BUSY = 'Too many requests are running. Wait for them to finish and 
 const Count = z.number().int().nonnegative();
 const ModelEventSchema = z.looseObject({
   type: z.string(),
+  delta: z.unknown().optional(),
   response: z
     .looseObject({
       usage: z
@@ -156,14 +173,46 @@ function requestUsage(event: z.infer<typeof ModelEventSchema>): Usage | null {
   });
 }
 
-function estimateUsage(body: string): Usage {
+/** A model request's size and what it streamed, for estimating it if it is cut off. */
+interface ModelRequestTally {
+  /** The request body's length, without keeping the body itself while the response streams. */
+  bodyLength: number;
+  /** Visible output characters streamed. */
+  characters: number;
+  /** When its first output item, usually reasoning, started. */
+  generatingSince: number | null;
+}
+
+function tallyModelEvent(event: z.infer<typeof ModelEventSchema>, tally: ModelRequestTally) {
+  if (event.type === 'response.output_item.added') tally.generatingSince ??= Date.now();
+  // Reasoning summaries are written separately from the reasoning and are not output tokens.
+  if (
+    event.type.endsWith('.delta') &&
+    !event.type.includes('reasoning') &&
+    typeof event.delta === 'string'
+  ) {
+    tally.characters += event.delta.length;
+  }
+}
+
+function estimateUsage(tally: ModelRequestTally): Usage {
+  const visibleTokens = Math.ceil(tally.characters / ESTIMATED_CHARACTERS_PER_TOKEN);
+  const generatedTokens =
+    tally.generatingSince === null
+      ? 0
+      : Math.ceil(
+          ((Date.now() - tally.generatingSince) / 1000) * ESTIMATED_OUTPUT_TOKENS_PER_SECOND,
+        );
   return {
     ...emptyUsage(),
     inputTokens: Math.min(
-      Math.ceil(body.length / ESTIMATED_CHARACTERS_PER_TOKEN),
+      Math.ceil(tally.bodyLength / ESTIMATED_CHARACTERS_PER_TOKEN),
       MAX_ESTIMATED_INPUT_TOKENS,
     ),
-    outputTokens: ESTIMATED_OUTPUT_TOKENS,
+    outputTokens: Math.max(
+      visibleTokens,
+      Math.min(generatedTokens, MAX_ESTIMATED_GENERATED_OUTPUT_TOKENS),
+    ),
   };
 }
 
@@ -193,8 +242,10 @@ interface Deadline {
 }
 
 /**
- * A review the agent has not yet received the outcome of. PrairieLearn owns the decision and
- * outcome; this record holds the snapshot and the outcome until a turn delivers it.
+ * A review the agent has not yet received the outcome of. This object records the decision and
+ * has PrairieLearn save approved file changes in a job, which this object polls. The request and
+ * its outcome are kept for good in `reviewKey`; this record holds the snapshot and outcome until a
+ * turn delivers it.
  */
 interface ReviewRecord {
   id: string;
@@ -212,6 +263,20 @@ interface ReviewRecord {
   waitsForResume: boolean;
 }
 
+/**
+ * A review the agent asked for, kept after the agent receives its result so its card can show it.
+ * The snapshot of file changes stays in the review slot, since it is dropped once the agent has
+ * the result.
+ */
+type StoredCourseChanges = Omit<ChangesReview, 'id' | 'snapshot'> & {
+  /** PrairieLearn's job saving approved changes, which this object polls until it finishes. */
+  jobSequenceId: string | null;
+  /** Epoch ms when the save started, to bound polling if PrairieLearn never finishes the job. */
+  startedAt?: number;
+  /** Next expected poll step, so replayed alarms from a reset cannot fork the poll loop. */
+  pollStep?: number;
+};
+
 interface RecordData {
   config: CourseSource & { model: string };
   courseContext: z.infer<typeof CourseContextSchema> | null;
@@ -228,7 +293,7 @@ interface RecordData {
   review: ReviewRecord | null;
   /**
    * A review the instructor denied by sending a message. The next user message's turn delivers
-   * the denial with that message, which the browser sends once PrairieLearn records the denial.
+   * the denial with that message, which the browser sends once this object records the denial.
    */
   deniedByMessage?: string | null;
   /** The last user message submitted to Codex; absent in records saved before it was added. */
@@ -241,6 +306,8 @@ interface RecordData {
   pages?: PageCatalog;
   /** When the current turn started; set by `setRecord`, absent in records saved before it. */
   workingSince?: string | null;
+  /** Absent in records saved before the Durable Object held the mode; those ask first. */
+  approvalMode?: ApprovalMode;
 }
 
 /** The states of a turn under way, from starting the sandbox to the turn having stopped. */
@@ -279,6 +346,20 @@ const FEEDBACK_PER_TURN = 3;
 const FEEDBACK_PER_CONVERSATION = 10;
 
 const reviewFileKey = (reviewId: string, index: number) => `review-file:${reviewId}:${index}`;
+const reviewKey = (reviewId: string) => `review:${reviewId}`;
+
+const DENIED: RequestChangesResult = {
+  decision: 'denied',
+  publication: { status: 'not_attempted' },
+  sync: { status: 'not_attempted' },
+};
+
+/** An approval whose save may or may not have happened. */
+const UNKNOWN_SAVE: RequestChangesResult = {
+  decision: 'approved',
+  publication: { status: 'unknown' },
+  sync: { status: 'unknown' },
+};
 
 /**
  * Owns a conversation's sandbox lifecycle: admit one turn, preserve edits, and recover failures.
@@ -295,6 +376,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     reviewAutoApproving: false,
     reviewWaitsForMessage: false,
     title: null,
+    approvalMode: 'approval_required',
   };
 
   private metering: MeteringState = {
@@ -324,8 +406,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private recovering = false;
   /** Shared by every shutdown caller; delivery waits for it to finish. */
   private sandboxShutdown: Promise<void> | null = null;
-  /** In memory because a restart ends the request, and the review then waits for the instructor. */
+  /** In memory while an automatic approval is starting its save. */
   private autoApprovingReviewId: string | null = null;
+  /** In-flight approval request, so overlapping decisions wait for PrairieLearn's answer. */
+  private applyingReview: Promise<void> | null = null;
   private readonly uploadQuota = new UploadQuota(async () => {
     // The delimiter leaves out thumbnails, which are one level down and don't count.
     const { objects } = await this.env.CHECKPOINTS.list({
@@ -379,6 +463,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       reviewWaitsForMessage: !!this.record.review?.result && this.record.review.waitsForResume,
       title: this.record.title ?? null,
       workingSince: this.record.workingSince ?? null,
+      approvalMode: this.approvalMode,
     };
     // The usage limit is shown once the sandbox is at rest; in-flight states still show progress.
     const retryAt = this.metering.limitedUntil;
@@ -392,10 +477,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     };
   }
 
-  /**
-   * Save a complete private record before publishing its public projection. Saving a record that
-   * is idle with a result to deliver schedules the delivery, so no release point has to.
-   */
   /**
    * Caps what a looping or prompt-injected agent can send. The conversation's count is stored, so
    * it survives the DO being evicted.
@@ -411,6 +492,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     return reporter.report(feedback);
   }
 
+  /**
+   * Save a complete private record before publishing its public projection. Saving a record that
+   * is idle with a result to deliver schedules the delivery, so no release point has to.
+   */
   private setRecord(record: ConversationRecord) {
     // A turn keeps the time it started through each of its states; the next turn gets its own.
     const working = WORKING_STATUSES.has(record.lifecycle.status);
@@ -438,6 +523,28 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // creates the record; this hook does not provision a sandbox.
     if (!this._record) return;
     if (this.metering.pending || !isEmptyUsage(this.metering.unreported)) this.scheduleFlush(0);
+    const review = this._record.review;
+    // A save PrairieLearn had not yet named a job for, that this object lost track of because it
+    // restarted while waiting for PrairieLearn, may or may not have happened. A save with a job is
+    // still polled, since the schedule survives the restart. The record is saved without scheduling
+    // delivery, which is scheduled below, after the SDK's own restart recovery.
+    const interrupted = review && this.storedCourseChanges(review.id);
+    if (review && interrupted?.running) {
+      if (!interrupted.jobSequenceId) {
+        const result = UNKNOWN_SAVE;
+        this.ctx.storage.kv.put(reviewKey(review.id), { ...interrupted, running: false, result });
+        this._record = { ...this._record, review: { ...review, result } };
+        this.ctx.storage.kv.put('conversation', this._record);
+      } else {
+        // Re-arm idempotently so a running job can never be stranded if its alarm row was lost.
+        await this.schedule(
+          0,
+          'pollAppliedChanges',
+          { reviewId: review.id, step: interrupted.pollStep ?? 0 },
+          { idempotent: true },
+        ).catch((error: unknown) => this.reportError(error));
+      }
+    }
     this.setState(this.publicState);
     // offline, blocked, and waiting_for_user are stable across wakes: none requires
     // reconstructing an in-flight operation. The remaining states need explicit recovery.
@@ -480,7 +587,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * Set up conversation state and pin the course source and model.
    * The sandbox is created or restored when the first message arrives.
    */
-  initialize(config: CourseSource, pages?: PageCatalog) {
+  initialize(config: CourseSource, pages?: PageCatalog, approvalMode?: ApprovalMode) {
     if (this._record) throw new Error('Conversation is already initialized');
     // TODO: Define how existing sandboxes follow course repository/branch changes. Never
     // retarget an edited sandbox just because a reconnect supplies updated course labels.
@@ -498,7 +605,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       submittedMessageId: null,
       title: null,
       pages,
+      approvalMode,
     });
+  }
+
+  /** PrairieLearn sets the mode once it has checked that the instructor owns the conversation. */
+  setApprovalMode(approvalMode: ApprovalMode) {
+    this.setRecord({ ...this.record, approvalMode });
   }
 
   /**
@@ -618,7 +731,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /** Start tracking a provider request, or return null if too many are running. */
-  private startProviderRequest(estimate: Usage) {
+  private startProviderRequest(estimate: () => Usage) {
     if (this.providerRequests.size >= MAX_PROVIDER_REQUESTS) return null;
     const abort = new AbortController();
     this.providerRequests.add(abort);
@@ -626,7 +739,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const finish = (usage: Usage | null) => {
       if (!this.providerRequests.delete(abort)) return;
       if (!usage) logEvent('provider_usage_estimated', { conversationId: this.name });
-      this.recordUsage(usage ?? estimate);
+      this.recordUsage(usage ?? estimate());
     };
     // Nothing reads an aborted request, so its usage will never arrive.
     abort.signal.addEventListener('abort', () => finish(null));
@@ -700,11 +813,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         model: this.record.config.model,
         usage: this.metering.unreported,
       };
-      this.saveMetering({ ...this.metering, pending: report, unreported: emptyUsage() });
+      // A report without usage only asks for a decision, so there is nothing to persist for retry.
+      if (!isEmptyUsage(report.usage)) {
+        this.saveMetering({ ...this.metering, pending: report, unreported: emptyUsage() });
+      }
     }
     let response: Response;
     try {
-      response = await this.postPlWebserver(`conversations/${this.name}/usage`, report);
+      response = await this.fetchPlWebserver('usage', report);
     } catch (error) {
       logEvent('usage_report_unavailable', { conversationId: this.name, error: String(error) });
       return false;
@@ -725,7 +841,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return false;
     }
     // Only Resume clears the limit, so an allowed decision leaves an existing one in place. A
-    // decision answered after its hour ended no longer applies.
+    // decision answered after its reset time no longer applies.
     const { data } = decision;
     this.saveMetering({
       ...this.metering,
@@ -740,48 +856,26 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /**
-   * POSTs back to the PrairieLearn web server's course agent service routes, relative to its
-   * configured URL so a path prefix is kept.
+   * Calls the PrairieLearn web server's course agent service routes, relative to its configured
+   * URL so a path prefix is kept. A request with a body is a POST.
    */
-  private postPlWebserver(path: string, body: unknown, timeoutMs = 10_000) {
+  private fetchPlWebserver(path: string, body?: unknown, timeoutMs = 10_000) {
     const base = this.env.PL_SERVICE_URL.endsWith('/')
       ? this.env.PL_SERVICE_URL
       : `${this.env.PL_SERVICE_URL}/`;
-    return fetch(new URL(`pl/api/course-agent/${path}`, base), {
-      method: 'POST',
+    return fetch(new URL(`pl/api/course-agent/conversations/${this.name}/${path}`, base), {
+      method: body === undefined ? 'GET' : 'POST',
       headers: {
         Authorization: `Bearer ${this.env.PL_SERVICE_TOKEN}`,
-        'Content-Type': 'application/json',
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
-      body: JSON.stringify(body),
+      body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
   }
 
-  /**
-   * Asks PrairieLearn to auto-approve a new review, which it does if the instructor chose
-   * auto-approve, and returns whether it did. Otherwise the review waits for the instructor.
-   */
-  private async requestAutoApproval(reviewId: string) {
-    try {
-      const response = await this.postPlWebserver(
-        `conversations/${this.name}/reviews/${reviewId}/request-auto-approval`,
-        {},
-        AUTO_APPROVE_TIMEOUT_MS,
-      );
-      if (!response.ok) throw new Error(`PrairieLearn answered ${response.status}`);
-      return AutoApproveResponseSchema.parse(await response.json()).approved;
-    } catch (error) {
-      // PrairieLearn answers a review it doesn't approve with approved: false, so any failure is
-      // unexpected, such as a timeout or a Worker deployed ahead of PrairieLearn.
-      this.reportError(error);
-      logEvent('auto_approve_request_failed', {
-        conversationId: this.name,
-        reviewId,
-        error: String(error),
-      });
-      return false;
-    }
+  private get approvalMode() {
+    return this.record.approvalMode ?? 'approval_required';
   }
 
   /**
@@ -809,6 +903,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private forwardModelResponse(
     response: Response,
     { finish, signal }: { finish: (usage: Usage | null) => void; signal: AbortSignal },
+    tally: ModelRequestTally,
   ): Response {
     if (!response.ok) {
       // The provider does not bill a request it rejected or failed to serve.
@@ -818,17 +913,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (!response.body) throw new Error('Provider returned no response body');
     // The caller gets the provider's bytes unchanged; a copy is read for the final usage.
     const [forwarded, metered] = response.body.tee();
-    const streamed = response.headers.get('Content-Type')?.includes('text/event-stream');
     void this.keepAliveWhile(async () => {
       try {
-        if (!streamed) {
-          const event = ModelEventSchema.parse({
-            type: 'response.completed',
-            response: await new Response(metered).json(),
-          });
-          finish(requestUsage(event));
-          return;
-        }
         const reader = parseJsonEventStream({
           stream: metered,
           schema: ModelEventSchema,
@@ -836,17 +922,16 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         for (;;) {
           const chunk = await reader.read();
           if (chunk.done) break;
+          if (!chunk.value.success) continue;
+          const event = chunk.value.value;
+          tallyModelEvent(event, tally);
           if (
-            chunk.value.success &&
-            ['response.completed', 'response.incomplete', 'response.failed'].includes(
-              chunk.value.value.type,
-            )
+            ['response.completed', 'response.incomplete', 'response.failed'].includes(event.type)
           ) {
+            const usage = requestUsage(event);
             // A failed response that reports no usage was not billed.
-            const usage =
-              requestUsage(chunk.value.value) ??
-              (chunk.value.value.type === 'response.failed' ? emptyUsage() : null);
-            if (usage) finish(usage);
+            const charged = usage ?? (event.type === 'response.failed' ? emptyUsage() : null);
+            if (charged) finish(charged);
           }
         }
       } finally {
@@ -893,14 +978,20 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return new Response('Forbidden', { status: 403 });
     }
     const admission = await this.admit(executionId);
-    const request = admission === 'allowed' ? this.startProviderRequest(estimateUsage(body)) : null;
+    const tally: ModelRequestTally = {
+      bodyLength: body.length,
+      characters: 0,
+      generatingSince: null,
+    };
+    const request =
+      admission === 'allowed' ? this.startProviderRequest(() => estimateUsage(tally)) : null;
     if (!request) {
       if (admission === 'limited') {
         return Response.json(
           {
             error: {
               code: 'course_agent_usage_limit',
-              message: 'The hourly AI usage limit was reached.',
+              message: 'The AI usage limit was reached.',
             },
           },
           { status: 429 },
@@ -915,7 +1006,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     try {
       const response = await this.openai('/v1/responses', body, request.signal);
-      return this.forwardModelResponse(response, request);
+      return this.forwardModelResponse(response, request, tally);
     } catch (error) {
       // An aborted request was charged its estimate; one that failed to connect was not billed.
       request.finish(emptyUsage());
@@ -938,7 +1029,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     const admission = await this.admit(executionId);
     const usage = { ...emptyUsage(), webSearchCalls: operations };
-    const request = admission === 'allowed' ? this.startProviderRequest(usage) : null;
+    const request = admission === 'allowed' ? this.startProviderRequest(() => usage) : null;
     if (!request) {
       return Response.json({
         output: admission === 'allowed' ? SEARCH_BUSY : SEARCH_NOT_ADMITTED[admission],
@@ -1113,6 +1204,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         listCourseDatasets: () => listCourseDatasets(this.prairieLearnContext()),
         getCourseData: (request) =>
           getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
+        migrateAssessmentAllowAccess: (request) =>
+          migrateAssessmentAllowAccess({ ...this.prairieLearnContext(), request }),
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
       (report) => this.reportFeedback(feedback, report),
@@ -1328,7 +1421,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // pay for the rest of its output; it is charged its estimate.
     active.finishing = true;
     for (const abort of this.providerRequests) abort.abort();
-    // Report the turn's remaining usage now, so Stats and the hourly limit include it. This also
+    // Report the turn's remaining usage now, so Stats and the usage limits include it. This also
     // runs when limited: a request can finish after the decision that limited the turn.
     void this.keepAliveWhile(() => this.flushUsage()).catch((error: unknown) =>
       this.reportError(error),
@@ -1363,14 +1456,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /**
-   * Resume repairs a blocked sandbox, clears an expired usage limit, then delivers a waiting review
-   * result, even one that waits for Resume. It never repeats an interrupted prompt. Automatic
-   * recovery passes explicit: false so it only repairs; a result that does not wait for Resume is
-   * still delivered afterwards.
+   * Resume repairs a blocked sandbox, clears a usage limit that no longer applies, then delivers a
+   * waiting review result, even one that waits for Resume. It never repeats an interrupted prompt.
+   * Automatic recovery passes explicit: false so it only repairs; a result that does not wait for
+   * Resume is still delivered afterwards. Returns false if there was nothing to resume or another
+   * Resume is underway.
    */
   async resume({ explicit = true }: { explicit?: boolean } = {}): Promise<boolean> {
     // A waiting result is delivered when the current turn ends, or is being delivered now (for
-    // example, started by PrairieLearn's resend just before Resume), so there is nothing to repair.
+    // example, already started before Resume), so there is nothing to repair.
     if (this.record.review?.result && this.record.lifecycle.status === 'waiting_for_agent') {
       return true;
     }
@@ -1397,13 +1491,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     } else if (!this.record.review?.result && !this.metering.limitedUntil) {
       return false;
     }
-    const limitedUntil = this.metering.limitedUntil;
     // Automatic recovery leaves the limit for the user to clear.
-    if (limitedUntil && explicit) {
-      // A repaired sandbox counts as resumed even though the limit still applies.
-      if (Date.parse(limitedUntil) > Date.now()) return lifecycle.status === 'blocked';
-      // The next model request asks PrairieLearn again, so a limit that still applies returns.
-      this.saveMetering({ ...this.metering, limitedUntil: null });
+    if (this.metering.limitedUntil && explicit) {
+      // A limit that still applies is not an error: the decision refreshed its reset time, which
+      // the browser shows in place of the old one.
+      if (!(await this.clearUsageLimit())) return true;
       if (this.record.unsentMessageIds?.length) {
         void this.keepAliveWhile(async () => {
           await this.saveMessages((messages) => [...messages]);
@@ -1415,6 +1507,32 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (explicit && review?.result) {
       this.setRecord({ ...this.record, review: { ...review, waitsForResume: false } });
     }
+    return true;
+  }
+
+  /**
+   * Clear a saved usage limit if PrairieLearn no longer applies it. PrairieLearn can lift a limit
+   * before its saved reset time, or answer with a later one when another limit applies. The limit
+   * stays until PrairieLearn answers, since clearing it sends any refused messages, which a turn
+   * that cannot be admitted would lose. The decision must follow all unsent usage: a retried
+   * report is answered before the usage recorded after it is counted.
+   */
+  private async clearUsageLimit() {
+    this.recovering = true;
+    try {
+      // Resume is the user returning, so the sandbox it sends refused messages to stays idle for a
+      // full period rather than shutting down while PrairieLearn answers.
+      if (this.record.deadline?.kind === 'idle') await this.scheduleDeadline('idle');
+      do {
+        if (!(await this.reportUsage())) {
+          throw new Error('PrairieLearn did not answer whether the usage limit still applies');
+        }
+      } while (this.metering.pending || !isEmptyUsage(this.metering.unreported));
+      if (this.allowedAt === null) return false;
+    } finally {
+      this.recovering = false;
+    }
+    this.saveMetering({ ...this.metering, limitedUntil: null });
     return true;
   }
 
@@ -1492,7 +1610,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return { success: false, text: 'There are no course changes to review.' };
     }
     const id = crypto.randomUUID();
-    this.autoApprovingReviewId = id;
+    const autoApprove = this.approvalMode === 'always_approve';
+    if (autoApprove) this.autoApprovingReviewId = id;
+    this.ctx.storage.kv.put(reviewKey(id), {
+      kind: 'changes',
+      autoApproved: false,
+      running: false,
+      jobSequenceId: null,
+      result: null,
+    } satisfies StoredCourseChanges);
     snapshot.additions.forEach((file, index) =>
       this.ctx.storage.kv.put(reviewFileKey(id, index), file.contents),
     );
@@ -1511,8 +1637,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // Chat history shows the review by ID; its contents and outcome stay out of history. It is
     // emitted with no await since the checks above, so the stream is still open to record it.
     this.native.emit({ type: 'data-review', id, data: { reviewId: id } satisfies ReviewPart });
-    await this.requestAutoApproval(id);
-    this.finishAutoApproving(id);
+    if (autoApprove) {
+      try {
+        await this.decideCourseChanges(id, { decision: 'approved' }, { autoApproved: true });
+      } finally {
+        this.finishAutoApproving(id);
+      }
+    }
     return {
       success: true,
       text: 'Submitted the changes for instructor review; edits after this point are not part of it. The decision arrives in a later message. End your turn now with a brief summary of the submitted changes for staff, unless you already gave one, and make no further edits or tool calls.',
@@ -1526,7 +1657,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }));
   }
 
-  /** PrairieLearn answered, or the request failed; a review it did not approve waits as usual. */
+  /** Automatic approval finished; a review PrairieLearn refused waits for the instructor. */
   private finishAutoApproving(reviewId: string) {
     if (this.autoApprovingReviewId !== reviewId) return;
     this.autoApprovingReviewId = null;
@@ -1552,37 +1683,292 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     ]);
   }
 
-  /** The review remains available without restoring or waking a sandbox. */
-  getReview(reviewId: string): Review | null {
+  /**
+   * The review remains available without restoring or waking a sandbox, for good. The snapshot of
+   * file changes is kept only until the agent receives their result: pending reads include it to
+   * render the diff, while `forSave` serves it only for changes marked running.
+   */
+  getReview(
+    reviewId: string,
+    { forSave = false }: { forSave?: boolean } = {},
+  ): ServiceReview | null {
+    const changes = this.storedCourseChanges(reviewId);
+    if (!changes) return null;
     const review = this.record.review;
-    if (review?.id !== reviewId) return null;
-    return { id: review.id, snapshot: { ...review.snapshot, additions: this.reviewFiles(review) } };
+    const includeSnapshot = forSave ? changes.running : !changes.running && !changes.result;
+    const snapshot =
+      includeSnapshot && review?.id === reviewId
+        ? { ...review.snapshot, additions: this.reviewFiles(review) }
+        : null;
+    const { autoApproved, running, result } = changes;
+    return { id: reviewId, kind: 'changes', snapshot, autoApproved, running, result };
   }
 
   /**
-   * Save PrairieLearn's result and deliver it when the sandbox is free. A result for a review the
-   * agent already received is acknowledged again; a different result for this review is refused.
+   * RPC: the instructor's decision on a review, which PrairieLearn relays after checking that they
+   * own the conversation. Returns null for a review this conversation does not have, and a
+   * conflict for one already decided otherwise.
    */
-  recordReviewResult(reviewId: string, result: RequestChangesResult): boolean {
-    const review = this.record.review;
-    if (review?.id !== reviewId) return true;
-    if (review.result) {
-      // Parsing orders keys by schema, so equal results serialize equally.
-      return (
-        JSON.stringify(RequestChangesResultSchema.parse(review.result)) ===
-        JSON.stringify(RequestChangesResultSchema.parse(result))
-      );
+  async decideReview(
+    reviewId: string,
+    decision: ReviewDecision,
+  ): Promise<{ decision: ReviewDecision['decision'] } | { conflict: string } | null> {
+    return this.decideCourseChanges(reviewId, decision, { autoApproved: false });
+  }
+
+  /** The decision already made, if any; an approval still saving has no result yet. */
+  private priorDecision(
+    reviewId: string,
+    stored: StoredCourseChanges,
+    { decision, viaMessage }: ReviewDecision,
+  ): { decision: ReviewDecision['decision'] } | { conflict: string } | null {
+    const result = stored.result ?? (stored.running ? { decision: 'approved' as const } : null);
+    if (!result) return null;
+    // The browser sends its message only after this succeeds, so say why it is held back.
+    if (viaMessage && this.record.deniedByMessage !== reviewId) {
+      return {
+        conflict:
+          result.decision === 'approved'
+            ? 'These changes were already approved, so your message was not sent. Send it again once the course agent continues.'
+            : 'These changes were already denied, so your message was not sent. Send it again once the course agent continues.',
+      };
     }
+    if (result.decision !== decision) {
+      return { conflict: 'This review already has a different decision.' };
+    }
+    return { decision };
+  }
+
+  /**
+   * Records a decision on file changes. An approval starts PrairieLearn's job saving them, as the
+   * conversation's owner, and this object polls the job for the result. A save PrairieLearn
+   * refuses, as when the owner can no longer edit the course, leaves the changes pending.
+   */
+  private async decideCourseChanges(
+    reviewId: string,
+    { decision, viaMessage }: ReviewDecision,
+    { autoApproved }: { autoApproved: boolean },
+  ): Promise<{ decision: ReviewDecision['decision'] } | { conflict: string } | null> {
+    while (this.applyingReview) await this.applyingReview;
+    const stored = this.storedCourseChanges(reviewId);
+    if (!stored) return null;
+    const prior = this.priorDecision(reviewId, stored, { decision, viaMessage });
+    if (prior) return prior;
+    const review = this.record.review;
+    // Undecided changes are always the slot's.
+    if (review?.id !== reviewId) return null;
+    // The instructor's own decision continues a turn they stopped; an automatic approval does not.
+    if (!autoApproved && review.waitsForResume) {
+      this.setRecord({ ...this.record, review: { ...review, waitsForResume: false } });
+    }
+    if (decision === 'denied') {
+      this.recordCourseChangesResult(reviewId, viaMessage ? { ...DENIED, viaMessage } : DENIED);
+      return { decision };
+    }
+    this.ctx.storage.kv.put(reviewKey(reviewId), {
+      ...stored,
+      running: true,
+      autoApproved,
+      startedAt: Date.now(),
+    });
+    const apply = (async () => {
+      const started = await this.applyCourseChanges(reviewId);
+      const current = this.storedCourseChanges(reviewId)!;
+      switch (started.status) {
+        case 'started':
+          // Schedule the first poll before recording the job ID: if this object restarts or
+          // scheduling fails before that, `jobSequenceId` stays null and recovery settles unknown.
+          try {
+            await this.schedule(
+              APPLIED_CHANGES_POLL_SECONDS,
+              'pollAppliedChanges',
+              { reviewId, step: 0 },
+              { idempotent: true },
+            );
+          } catch (error) {
+            this.reportError(error);
+            this.recordCourseChangesResult(reviewId, UNKNOWN_SAVE);
+            return { decision };
+          }
+          this.ctx.storage.kv.put(reviewKey(reviewId), {
+            ...current,
+            jobSequenceId: started.jobSequenceId,
+            pollStep: 0,
+          });
+          return { decision };
+        case 'refused':
+          this.ctx.storage.kv.put(reviewKey(reviewId), {
+            ...current,
+            running: false,
+            autoApproved: false,
+            startedAt: undefined,
+          });
+          return { conflict: started.message };
+        case 'unknown':
+          this.recordCourseChangesResult(reviewId, UNKNOWN_SAVE);
+          return { decision };
+      }
+    })();
+    this.applyingReview = apply.then(
+      () => undefined,
+      () => undefined,
+    );
+    try {
+      return await apply;
+    } finally {
+      this.applyingReview = null;
+    }
+  }
+
+  /** Asks PrairieLearn to start saving approved changes, which it fetches with `getReview`. */
+  private async applyCourseChanges(
+    reviewId: string,
+  ): Promise<
+    | { status: 'started'; jobSequenceId: string }
+    | { status: 'refused'; message: string }
+    | { status: 'unknown' }
+  > {
+    try {
+      const response = await this.fetchPlWebserver(
+        'changes',
+        { reviewId },
+        APPLY_CHANGES_TIMEOUT_MS,
+      );
+      if (response.status >= 400 && response.status < 500) {
+        // A 4xx rejected the request before starting a save job, so the changes remain pending.
+        this.reportError(new Error(`PrairieLearn rejected apply changes with ${response.status}`));
+        return { status: 'refused', message: 'Could not start saving the changes. Try again.' };
+      }
+      if (response.status !== 200) throw new Error(`PrairieLearn answered ${response.status}`);
+      return ApplyChangesResponseSchema.parse(await response.json());
+    } catch (error) {
+      // PrairieLearn may have started the job before the answer was lost.
+      this.reportError(error);
+      return { status: 'unknown' };
+    }
+  }
+
+  /** Scheduled: records the result of a save once PrairieLearn's job finishes. */
+  async pollAppliedChanges({ reviewId, step = 0 }: { reviewId: string; step?: number }) {
+    const active = () => {
+      const stored = this.storedCourseChanges(reviewId);
+      if (!stored?.running || !stored.jobSequenceId || this.record.review?.id !== reviewId) {
+        return null;
+      }
+      if (stored.pollStep !== undefined && step < stored.pollStep) return null;
+      return stored;
+    };
+    const stored = active();
+    if (!stored) return;
+    const type = this.record.review!.snapshot.type;
+
+    const scheduleNext = async (delaySeconds: number) => {
+      const nextStep = step + 1;
+      try {
+        await this.schedule(
+          delaySeconds,
+          'pollAppliedChanges',
+          { reviewId, step: nextStep },
+          { idempotent: true },
+        );
+      } catch (error) {
+        this.reportError(error);
+        if (active()) this.recordCourseChangesResult(reviewId, UNKNOWN_SAVE);
+        return;
+      }
+      const latest = active();
+      if (latest) this.ctx.storage.kv.put(reviewKey(reviewId), { ...latest, pollStep: nextStep });
+    };
+
+    const expired = (current: StoredCourseChanges) =>
+      current.startedAt !== undefined &&
+      Date.now() - current.startedAt >= MAX_APPLIED_CHANGES_POLL_MS;
+
+    let applied: AppliedChanges;
+    try {
+      const response = await this.fetchPlWebserver(
+        `changes/${encodeURIComponent(stored.jobSequenceId!)}?type=${type}`,
+      );
+      if (response.status === 404) {
+        if (!active()) return;
+        this.reportError(
+          new Error(`PrairieLearn reported save job ${stored.jobSequenceId} was not found`),
+        );
+        this.recordCourseChangesResult(reviewId, UNKNOWN_SAVE);
+        return;
+      }
+      if (response.status !== 200) throw new Error(`PrairieLearn answered ${response.status}`);
+      applied = AppliedChangesSchema.parse(await response.json());
+    } catch (error) {
+      const latest = active();
+      if (!latest) return;
+      if (expired(latest)) {
+        this.reportError(error);
+        this.recordCourseChangesResult(reviewId, UNKNOWN_SAVE);
+        return;
+      }
+      logEvent('poll_applied_changes_failed', {
+        conversationId: this.name,
+        reviewId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      await scheduleNext(APPLIED_CHANGES_RETRY_SECONDS);
+      return;
+    }
+
+    const latest = active();
+    if (!latest) return;
+    if (applied.status === 'finished') {
+      this.recordCourseChangesResult(reviewId, applied.result);
+      return;
+    }
+    if (expired(latest)) {
+      this.reportError(
+        new Error(`Timed out waiting for PrairieLearn save job ${latest.jobSequenceId}`),
+      );
+      this.recordCourseChangesResult(reviewId, UNKNOWN_SAVE);
+      return;
+    }
+    await scheduleNext(APPLIED_CHANGES_POLL_SECONDS);
+  }
+
+  /**
+   * Saves the result of file changes, and gives it to the review slot for delivery. The slot
+   * keeps whether it waits for the instructor's next message.
+   */
+  private recordCourseChangesResult(reviewId: string, result: RequestChangesResult) {
+    const stored = this.storedCourseChanges(reviewId);
+    if (stored) {
+      this.ctx.storage.kv.put(reviewKey(reviewId), { ...stored, running: false, result });
+    }
+    const review = this.record.review;
+    if (review?.id !== reviewId) return;
     if (result.viaMessage) {
       // The browser sends the message next; its turn delivers the denial instead of a turn here.
-      this.settleReview(reviewId);
-      this.setRecord({ ...this.record, deniedByMessage: reviewId });
-      return true;
+      review.snapshot.additions.forEach((_, index) =>
+        this.ctx.storage.kv.delete(reviewFileKey(review.id, index)),
+      );
+      this.setRecord({ ...this.record, review: null, deniedByMessage: reviewId });
+    } else {
+      this.setRecord({ ...this.record, review: { ...review, result } });
     }
-    // The instructor's own decision continues a turn they stopped; an automatic approval does not.
-    const waitsForResume = review.waitsForResume && result.autoApproved === true;
-    this.setRecord({ ...this.record, review: { ...review, result, waitsForResume } });
-    return true;
+  }
+
+  private storedCourseChanges(reviewId: string): StoredCourseChanges | null {
+    const stored = this.ctx.storage.kv.get<StoredCourseChanges>(reviewKey(reviewId));
+    if (stored) return stored;
+    // Changes submitted before this object recorded decisions are still waiting in the slot.
+    const review = this._record?.review;
+    if (review?.id === reviewId && !review.result) {
+      return {
+        kind: 'changes',
+        autoApproved: false,
+        running: false,
+        jobSequenceId: null,
+        result: null,
+      };
+    }
+    return null;
   }
 
   /**
