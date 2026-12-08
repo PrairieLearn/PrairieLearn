@@ -389,7 +389,7 @@ test('retries a stalled admission after the server cutoff and saves the frozen a
   expect(submission).toMatchObject({ raw_submitted_answer: { c: '17' }, grace_period: true });
 });
 
-test('retries the same admitted save after its successful response is lost', async ({
+test('retries the same admitted save when its successful response stalls', async ({
   page,
   baseURL,
   courseInstance,
@@ -409,21 +409,21 @@ test('retries the same admitted save after its successful response is lost', asy
     async (route) => {
       const response = await route.fetch();
       expect(response.ok()).toBe(true);
-      await route.abort();
+      // Keep the response pending after the server records the submission.
     },
     { times: 1 },
   );
   const firstSaveRequest = page.waitForRequest('**/trpc/examGrace.save');
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
   const firstSave = (await firstSaveRequest).postDataJSON() as { json: { saveId: string } };
+  await setDate(page, baseURL, afterDeadline(57_000), 'Public');
+  await page.clock.fastForward(56_000);
   await expect(modal.getByRole('alert')).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath('save-retry-error-modal.png'),
     animations: 'disabled',
   });
 
-  await setDate(page, baseURL, afterDeadline(31_000), 'Public');
-  await page.clock.fastForward(30_000);
   await expect(modal).toBeVisible();
   const retriedSaveRequest = page.waitForRequest('**/trpc/examGrace.save');
   await modal.getByRole('button', { name: 'Try again', exact: true }).click();

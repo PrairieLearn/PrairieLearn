@@ -12,6 +12,7 @@ import {
   type ExamGraceClientContext,
   getExamGraceOverviewUrl,
   rememberExamGraceToken,
+  waitForExamGraceSave,
 } from '../../../src/lib/client/exam-grace.js';
 import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessmentInstance/client.js';
 
@@ -261,8 +262,9 @@ export function initializeExamGrace(
     });
     saveButton.addEventListener('click', async () => {
       const requestedAt = performance.now();
-      if (saving || requestedAt >= (admissionEnd ?? clientEnd) || !variantId || !hasSaveGrant())
-        {return;}
+      if (saving || requestedAt >= (admissionEnd ?? clientEnd) || !variantId || !hasSaveGrant()) {
+        return;
+      }
       saving = true;
       saveButton.disabled = true;
       discardButton.disabled = true;
@@ -277,18 +279,20 @@ export function initializeExamGrace(
           admitted = true;
           admissionEnd = serverClockOrigin + Date.parse(result.expiresAt);
         }
-        if (options.save) {
-          await options.save(saveId);
-        } else {
-          await client.examGrace.save.mutate({
-            token: config.context.token,
-            saveId,
-            formData,
-          });
-        }
-        window.clearTimeout(timer);
-        redirect();
+        const save = options.save
+          ? options.save(saveId)
+          : client.examGrace.save.mutate({ token: config.context.token, saveId, formData });
+        await waitForExamGraceSave(
+          save.then(() => {
+            if (dismissed) return;
+            dismissed = true;
+            window.clearTimeout(timer);
+            redirect();
+          }),
+          admissionEnd ?? clientEnd,
+        );
       } catch (error) {
+        if (dismissed) return;
         if (!admitted) {
           // A lost response can hide an accepted save. Retry the same ID until its lifetime runs out.
           if (error instanceof TRPCClientError && error.data) {
