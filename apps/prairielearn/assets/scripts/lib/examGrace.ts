@@ -6,16 +6,15 @@ import { html } from '@prairielearn/html';
 import { Modal } from '../../../src/components/Modal.js';
 import { skipNextFormConfirmation } from '../../../src/lib/client/confirm-on-unload.js';
 import {
-  EXAM_GRACE_ADMISSION_DURATION_MS,
   EXAM_GRACE_CLIENT_DURATION_MS,
   type ExamGraceClientConfig,
   type ExamGraceClientContext,
   getExamGraceOverviewUrl,
   rememberExamGraceToken,
-  waitForExamGraceSave,
 } from '../../../src/lib/client/exam-grace.js';
 import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessmentInstance/client.js';
 
+import { ExamGraceSaveAttempt } from './examGraceSaveAttempt.js';
 import { examGraceRequestOptions } from './examGraceStatusRequests.js';
 import { getQuestionFormData, isQuestionFormDirty } from './questionForm.js';
 import { createServerClock } from './serverClock.js';
@@ -174,9 +173,7 @@ export function initializeExamGrace(
     modal.show();
     let saving = false;
     let failed = false;
-    const saveId = crypto.randomUUID();
-    let admitted = false;
-    let admissionEnd: number | undefined;
+    let attempt = new ExamGraceSaveAttempt(saveDeadline);
     let checkingExpiry = false;
     let dismissed = false;
     const initialStatus = new AbortController();
@@ -190,11 +187,16 @@ export function initializeExamGrace(
     ) => {
       serverClock.observeSample(status.serverNow, requestedAt);
       saveDeadline = status.deadline;
+      if (attempt.deadline !== saveDeadline) {
+        attempt = new ExamGraceSaveAttempt(saveDeadline, attempt);
+        saving = false;
+        discardButton.disabled = false;
+      }
       const confirmedEnd = serverClock.toClientTime(status.clientEnd);
       clientEnd = status.phase === 'grace' ? confirmedEnd : Math.min(clientEnd, confirmedEnd);
       const canSave =
-        (admissionEnd ?? clientEnd) > performance.now() &&
-        (admissionEnd !== undefined || (status.phase === 'grace' && hasSaveGrant()));
+        (attempt.admissionEnd ?? clientEnd) > performance.now() &&
+        (attempt.admissionEnd !== undefined || (status.phase === 'grace' && hasSaveGrant()));
       saveButton.disabled = saving || !variantId || !canSave;
       return canSave;
     };
@@ -267,7 +269,7 @@ export function initializeExamGrace(
     const tick = () => {
       window.clearTimeout(timer);
       if (checkingExpiry || dismissed) return;
-      const remaining = Math.max(0, (admissionEnd ?? clientEnd) - performance.now());
+      const remaining = Math.max(0, (attempt.admissionEnd ?? clientEnd) - performance.now());
       countdown.textContent = `${Math.ceil(remaining / 1000)} seconds`;
       if ((remaining === 0 || !hasSaveGrant()) && !saving) {
         void finishSavingPeriod();
@@ -281,8 +283,14 @@ export function initializeExamGrace(
       redirect();
     });
     saveButton.addEventListener('click', async () => {
-      const requestedAt = performance.now();
-      if (saving || requestedAt >= (admissionEnd ?? clientEnd) || !variantId || !hasSaveGrant()) {
+      if (
+        checkingExpiry ||
+        dismissed ||
+        saving ||
+        performance.now() >= (attempt.admissionEnd ?? clientEnd) ||
+        !variantId ||
+        !hasSaveGrant()
+      ) {
         return;
       }
       saving = true;
@@ -290,45 +298,38 @@ export function initializeExamGrace(
       discardButton.disabled = true;
       saveButton.textContent = 'Saving answers…';
       errorMessage.hidden = true;
+      const current = attempt;
+      const isCurrent = () => !dismissed && attempt === current;
       try {
-        if (!admitted) {
-          const result = await client.examGrace.beginSave.mutate(
-            { token: config.context.token, variantId, saveId },
-            examGraceRequestOptions(),
-          );
-          admitted = true;
-          admissionEnd = serverClock.toClientTime(result.expiresAt);
-        }
-        const save = options.save
-          ? options.save(saveId)
-          : client.examGrace.save.mutate({ token: config.context.token, saveId, formData });
-        await waitForExamGraceSave(
-          save.then(() => {
-            if (dismissed) return;
+        await current.save({
+          client,
+          serverClock,
+          token: config.context.token,
+          variantId,
+          isCurrent,
+          submit: (input) =>
+            options.save
+              ? options.save(input.saveId)
+              : client.examGrace.save.mutate({ ...input, formData }),
+          onSaved: () => {
             dismissed = true;
             window.clearTimeout(timer);
             redirect();
-          }),
-          admissionEnd ?? clientEnd,
-        );
-      } catch (error) {
-        if (dismissed) return;
-        if (!admitted) {
-          // A lost response can hide an accepted save. Retry the same ID until its lifetime runs out.
-          if (error instanceof TRPCClientError && error.data) {
-            admissionEnd = undefined;
-          } else {
-            admissionEnd ??= requestedAt + EXAM_GRACE_ADMISSION_DURATION_MS;
-          }
-        }
+          },
+        });
+      } catch {
+        if (!isCurrent()) return;
         saving = false;
         failed = true;
         saveButton.disabled = false;
         discardButton.disabled = false;
-        if (admitted) discardButton.textContent = 'Continue';
+        if (current.admitted || current.hasUnconfirmedPreviousSave) {
+          discardButton.textContent = 'Continue';
+        }
         saveButton.textContent = 'Try again';
-        errorMessage.textContent =
-          "We couldn't confirm that your answers were saved. Your answers are still on this tab. Please try again.";
+        errorMessage.textContent = current.hasUnconfirmedPreviousSave
+          ? "We couldn't verify your earlier save after the deadline changed. Your answers are still on this tab. Please try again or contact your instructor or proctor."
+          : "We couldn't confirm that your answers were saved. Your answers are still on this tab. Please try again.";
         errorMessage.hidden = false;
         tick();
       }

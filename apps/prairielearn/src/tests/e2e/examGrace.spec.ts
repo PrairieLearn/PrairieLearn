@@ -497,6 +497,74 @@ test('retries the same admitted save when its successful response stalls', async
   ).toBe(1);
 });
 
+for (const committed of [false, true]) {
+  test(`retries a frozen answer across deadlines when the previous save ${committed ? 'committed' : 'never arrived'}`, async ({
+    page,
+    baseURL,
+    courseInstance,
+    student,
+  }) => {
+    const exam = await setupExam(student, courseInstance.id);
+    await page.clock.install({ time: start });
+    await setDate(page, baseURL, start, 'Public');
+    await page.goto(exam.questionUrl);
+    const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
+    await answer.fill('17');
+    await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+    const statusUrl = '**/trpc/examGrace.status?*';
+    const firstStatus = page.waitForResponse(statusUrl);
+    await page.clock.fastForward(61_000);
+    expect((await firstStatus).ok()).toBe(true);
+    const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+    await page.route(
+      '**/trpc/examGrace.save',
+      async (route) => {
+        if (committed) expect((await route.fetch()).ok()).toBe(true);
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    const beginUrl = '**/trpc/examGrace.beginSave';
+    const firstAdmission = page.waitForRequest(beginUrl);
+    await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+    const first = (await firstAdmission).postDataJSON() as { json: { saveId: string } };
+    const retry = modal.getByRole('button', { name: 'Try again' });
+    await expect(retry).toBeEnabled();
+    await answer.evaluate((input: HTMLInputElement) => {
+      input.value = '99';
+    });
+
+    await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(64_000));
+    await setDate(page, baseURL, afterDeadline(62_000), 'Public');
+    // The new grant is issued before the extension ends; its status arrives during grace.
+    await page.route(
+      statusUrl,
+      async (route) => {
+        await setDate(page, baseURL, afterDeadline(65_000), 'Public');
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const nextStatus = page.waitForResponse(statusUrl);
+    await page.clock.fastForward(61_000);
+    expect((await nextStatus).ok()).toBe(true);
+    const nextAdmission = page.waitForRequest(beginUrl);
+    await retry.click();
+    const next = (await nextAdmission).postDataJSON() as {
+      json: { saveId: string; previousSaveId: string };
+    };
+    expect(next.json.previousSaveId).toBe(first.json.saveId);
+    expect(next.json.saveId).not.toBe(first.json.saveId);
+    await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+    const params = { instance_question_id: exam.instanceQuestionId };
+    expect(await queryScalar(sql.count_submissions, params, z.number())).toBe(1);
+    expect(await queryRow(sql.select_latest_submission, params, SubmissionSchema)).toMatchObject({
+      raw_submitted_answer: { c: '17' },
+      grace_period: true,
+    });
+  });
+}
+
 test('keeps Save available while the server still reports time to choose', async ({
   page,
   baseURL,
