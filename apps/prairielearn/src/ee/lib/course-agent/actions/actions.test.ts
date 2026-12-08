@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
+import { z } from 'zod';
 
-import { loadSqlEquiv, queryScalar } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryRows, queryScalar } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
 import type { User } from '../../../../lib/db-types.js';
@@ -73,17 +74,29 @@ beforeEach(async () => {
   });
 });
 
+const issueAuditLogs = (id: string) =>
+  queryRows(
+    sql.select_issue_audit_logs,
+    { issue_id: id },
+    z.object({
+      authn_user_id: IdSchema,
+      old_state: z.object({ open: z.boolean() }),
+      new_state: z.object({ open: z.boolean() }),
+    }),
+  );
+
 function run(name: string, input: unknown, user = owner) {
   return runCourseAction(name, { user, course_id: '1', input });
 }
 
-it('refuses missing targets or missing roles', async () => {
+it('refuses missing targets or missing roles without partial writes', async () => {
   await expect(run('issues_close', { issue_ids: [issueId] }, student)).rejects.toMatchObject({
     status: 403,
   });
-  await expect(run('issues_close', { issue_ids: ['999999999'] })).rejects.toThrow(
+  await expect(run('issues_close', { issue_ids: [issueId, '999999999'] })).rejects.toThrow(
     'no issue with ID 999999999',
   );
+  expect(await issueAuditLogs(issueId)).toEqual([]);
 });
 
 it('labels students by UID or by enrollment ID, only with student data access in that course instance', async () => {
@@ -102,7 +115,7 @@ it('labels students by UID or by enrollment ID, only with student data access in
   });
 });
 
-it('closes and reopens issues once, leaving already-matching ones as they are', async () => {
+it('closes and reopens issues once, auditing only actual state changes', async () => {
   await expect(run('issues_close', { issue_ids: [issueId] })).resolves.toEqual({
     summary: 'Closed 1 issue.',
   });
@@ -112,4 +125,8 @@ it('closes and reopens issues once, leaving already-matching ones as they are', 
   await expect(run('issues_reopen', { issue_ids: [issueId] })).resolves.toEqual({
     summary: 'Reopened 0 issues, and left 1 already open.',
   });
+  expect(await issueAuditLogs(issueId)).toEqual([
+    { authn_user_id: owner.id, old_state: { open: true }, new_state: { open: false } },
+    { authn_user_id: owner.id, old_state: { open: false }, new_state: { open: true } },
+  ]);
 });

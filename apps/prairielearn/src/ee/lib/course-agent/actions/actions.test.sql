@@ -26,3 +26,16 @@ WHERE
   AND q.qid = 'addNumbers'
 RETURNING
   id;
+
+-- BLOCK select_issue_audit_logs
+SELECT
+  al.authn_user_id,
+  al.old_state,
+  al.new_state
+FROM
+  audit_logs AS al
+WHERE
+  al.table_name = 'issues'
+  AND al.row_id = $issue_id
+ORDER BY
+  al.id;

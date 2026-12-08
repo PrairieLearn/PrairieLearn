@@ -206,12 +206,19 @@ export function turnMarker(tag: string, summary: string): UIMessageChunk {
   return { type: 'data-turn', id: tag, data: { tag, summary } };
 }
 
-/** Marks, in chat history, that the turn's user message carried a review's result. */
-export function reviewResultMarker(reviewId: string, summary: string): UIMessageChunk {
+/**
+ * Marks, in chat history, a review's result — either carried before the turn's user message, or
+ * returned inline during the turn under Always approve.
+ */
+export function reviewResultMarker(
+  reviewId: string,
+  summary: string,
+  { inline = false } = {},
+): UIMessageChunk {
   return {
     type: 'data-review-result',
     id: `review-result:${reviewId}`,
-    data: { reviewId, summary },
+    data: { reviewId, summary, ...(inline ? { inline: true } : {}) },
   };
 }
 
@@ -333,9 +340,11 @@ function splitTurns(history: UIMessage[]) {
         continue;
       }
       if (part.type === 'data-review-result') {
-        // Like a denial marker, it describes the user message before it.
-        const { summary } = part.data as { summary: string };
-        turns.at(-1)?.entries.unshift(`PrairieLearn: ${summary}`);
+        const { summary, inline } = part.data as { summary: string; inline?: boolean };
+        const entry = `PrairieLearn: ${summary}`;
+        if (inline) turns.at(-1)?.entries.push(entry);
+        // A carried result preceded the user message that delivered it.
+        else turns.at(-1)?.entries.unshift(entry);
         continue;
       }
       if (part.type === 'data-denial') {

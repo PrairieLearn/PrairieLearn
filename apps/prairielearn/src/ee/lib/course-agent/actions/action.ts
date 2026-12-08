@@ -133,6 +133,8 @@ export function courseInstanceAction<
     input: schema,
     run: async (user, course_id, raw) => {
       const input = parseInput(schema, raw);
+      // Verify course access before looking up the course instance so callers without access
+      // cannot probe instance short names.
       if (!(await buildCourseAgentOwnerAuthz({ user, course_id }))) {
         throw new HttpStatusError(403, NO_COURSE_ACCESS);
       }

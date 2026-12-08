@@ -15,12 +15,12 @@ const APPROVAL_MODES: Record<
 > = {
   approval_required: {
     label: 'Ask first',
-    description: 'Ask before editing files or running actions',
+    description: 'Ask before saving course changes or running actions',
     icon: 'bi-hand-index-thumb',
   },
   always_approve: {
     label: 'Always approve',
-    description: 'Edit files and run actions without asking',
+    description: 'Save course changes and run actions without asking',
     icon: 'bi-shield-exclamation',
   },
 };

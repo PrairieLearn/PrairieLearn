@@ -123,7 +123,7 @@ export async function selectUserOwnsVariant({
 export async function selectAndAuthzVariant(options: {
   unsafe_variant_id: string;
   variant_course: Course;
-  question_id?: string;
+  question_id: string;
   course_instance_id?: string;
   /**
    * This parameter serves two purposes:
@@ -170,7 +170,7 @@ export async function selectAndAuthzVariant(options: {
   }
 
   if (variant == null) denyAccess();
-  if (question_id != null && !idsEqual(variant.question_id, question_id)) denyAccess();
+  if (!idsEqual(variant.question_id, question_id)) denyAccess();
   if (!idsEqual(variant.course_id, variant_course.id)) denyAccess();
 
   if (

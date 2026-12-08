@@ -977,6 +977,10 @@ async function actionConversation(run: () => Promise<Response>) {
       emit.mock.calls.flatMap(([chunk]) =>
         chunk.type === 'data-review' ? [ReviewPartSchema.parse(chunk.data)] : [],
       ),
+    resultMarkers: () =>
+      emit.mock.calls.flatMap(([chunk]) =>
+        chunk.type === 'data-review-result' ? [chunk.data] : [],
+      ),
     runs: () =>
       fetch.mock.calls
         .filter(([url]) => String(url).includes('/course_agent/tools/actions/'))
@@ -1039,7 +1043,9 @@ it('asks the instructor for an action, runs it once approved, and delivers what 
 
 it('under Always approve, runs an action at once and replies with what happened', async () => {
   let answer = async () => Response.json({ summary: labelSummary });
-  const { conversation, request, reviewParts, runs } = await actionConversation(() => answer());
+  const { conversation, request, reviewParts, resultMarkers, runs } = await actionConversation(() =>
+    answer(),
+  );
   conversation.setApprovalMode('always_approve');
 
   expect(await request()).toEqual({ success: true, text: labelSummary });
@@ -1049,6 +1055,7 @@ it('under Always approve, runs an action at once and replies with what happened'
     autoApproved: true,
     result: { decision: 'approved', outcome: { status: 'succeeded' } },
   });
+  expect(resultMarkers()).toMatchObject([{ reviewId: part.reviewId, inline: true }]);
 
   answer = async () =>
     Response.json({ message: 'The instructor needs Student Data Editor access.' }, { status: 400 });
@@ -1106,6 +1113,25 @@ it('under Always approve, shows the card before the action runs, and delivers it
   ]);
   await conversation.onChatMessage(undefined, { requestId: 'next' });
   expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.text).toContain(labelSummary);
+});
+
+it('records an interrupted action as unknown when the object restarts while it runs', async () => {
+  const answer = Promise.withResolvers<Response>();
+  const { conversation, request, reviewParts, runs, saved } = await actionConversation(
+    () => answer.promise,
+  );
+  conversation.setApprovalMode('always_approve');
+  void request();
+  await vi.waitFor(() => expect(runs()).toHaveLength(1));
+  const [part] = reviewParts();
+
+  const restored = fixture(saved).conversation;
+  await restored.onStart();
+  expect(restored.getReview(part.reviewId)).toMatchObject({
+    running: false,
+    result: { decision: 'approved', outcome: { status: 'unknown' } },
+  });
+  expect(restored.state.reviewId).toBe(part.reviewId);
 });
 
 it("keeps a review delivery's start time when it replaces a lost sandbox", async () => {
