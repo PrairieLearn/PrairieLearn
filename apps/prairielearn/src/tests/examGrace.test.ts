@@ -687,9 +687,9 @@ describe('Exam grace server', { concurrent: false }, () => {
       admitted: false,
     },
     {
-      timing: 'arrives during grace and finishes parsing after the saving window',
+      timing: 'arrives during grace and finishes parsing one millisecond before finalization',
       receivedAt: at(EXAM_GRACE_SERVER_DURATION_MS - 1_000),
-      parsedAt: at(EXAM_GRACE_SERVER_DURATION_MS + 1_000),
+      parsedAt: at(EXAM_GRACE_FINALIZATION_DELAY_MS - 1),
       admitted: true,
     },
     {
