@@ -162,7 +162,7 @@ export function initializeExamGrace(
     let saving = false;
     let recovery: Promise<'active' | 'grace' | 'ended' | 'unknown'> | undefined;
     let settled = false;
-    let captureFailed = false;
+    let captureError: string | undefined;
     let failed = false;
     const saveId = crypto.randomUUID();
     let admitted = false;
@@ -187,7 +187,7 @@ export function initializeExamGrace(
       const canSave =
         (admissionEnd ?? clientEnd) > performance.now() &&
         (admissionEnd !== undefined || (status.phase === 'grace' && hasSaveGrant()));
-      saveButton.disabled = saving || captureFailed || !variantId || !canSave;
+      saveButton.disabled = saving || !!captureError || !variantId || !canSave;
       return canSave;
     };
     const savedMessage = workspaceOnly
@@ -215,25 +215,27 @@ export function initializeExamGrace(
       modal.hide();
       onResume(remainingMS);
     };
-    const showStatus = (outcome: 'saved' | 'unconfirmed' | 'discarded' | 'clean' | 'expired') => {
+    const showStatus = (
+      outcome: 'saved' | 'unconfirmed' | 'captureFailed' | 'discarded' | 'clean' | 'expired',
+    ) => {
       const ungradedWorkspace = outcome === 'clean' && options.variantId !== undefined;
       settled = true;
       window.clearTimeout(timer);
       tabs.setPendingQuestion(null);
       if (form && outcome !== 'unconfirmed') resetQuestionFormState(form);
       const content = parseHTMLElement<HTMLDivElement>(document, ExamGraceStatus());
-      if (outcome === 'unconfirmed') {
-        // A response can still arrive after Continue, even during finalization.
-        unconfirmedNotice = parseHTMLElement<HTMLParagraphElement>(
+      if (outcome === 'unconfirmed' || outcome === 'captureFailed') {
+        const message =
+          outcome === 'captureFailed'
+            ? captureError
+            : `We couldn't confirm the save for ${questionLabel}. Contact your instructor or proctor if you need to verify it.`;
+        const notice = parseHTMLElement<HTMLParagraphElement>(
           document,
-          html`
-            <p aria-live="polite">
-              We couldn't confirm the save for ${questionLabel}. Contact your instructor or proctor
-              if you need to verify it.
-            </p>
-          `,
+          html`<p aria-live="polite">${message}</p>`,
         );
-        content.prepend(unconfirmedNotice);
+        content.prepend(notice);
+        // A response can still arrive after Continue, even during finalization.
+        if (outcome === 'unconfirmed') unconfirmedNotice = notice;
       }
       modalElement.querySelector('.modal-body')!.replaceChildren(content);
       modalElement.querySelector('.modal-footer')!.remove();
@@ -253,14 +255,16 @@ export function initializeExamGrace(
           graceHeading:
             outcome === 'saved'
               ? 'Answers saved'
-              : outcome === 'discarded'
-                ? 'Answers discarded'
-                : 'Time limit expired',
+              : outcome === 'captureFailed'
+                ? 'Workspace files not submitted'
+                : outcome === 'discarded'
+                  ? 'Answers discarded'
+                  : 'Time limit expired',
           savedMessage: outcome === 'saved' ? savedMessage : undefined,
           graceMessage:
             outcome === 'discarded'
               ? `Unsaved work for ${questionLabel} was discarded.`
-              : outcome === 'unconfirmed'
+              : outcome === 'unconfirmed' || outcome === 'captureFailed'
                 ? 'Your exam time has ended.'
                 : ungradedWorkspace
                   ? 'This workspace has no files configured for grading.'
@@ -310,7 +314,7 @@ export function initializeExamGrace(
       saveButton.disabled = true;
       // Keep the draft until the server confirms the exam is still over.
       const access = await checkAccess();
-      if (settled || captureFailed) return;
+      if (settled || captureError) return;
       checkButton.hidden = access !== 'unknown';
       saveButton.hidden = access === 'unknown';
       if (access === 'grace') {
@@ -346,7 +350,7 @@ export function initializeExamGrace(
       }
     };
     discardButton.addEventListener('click', () => {
-      showStatus(admitted && !captureFailed ? 'unconfirmed' : 'discarded');
+      showStatus(captureError ? 'captureFailed' : admitted ? 'unconfirmed' : 'discarded');
     });
     saveButton.addEventListener('click', async () => {
       const requestedAt = performance.now();
@@ -354,7 +358,7 @@ export function initializeExamGrace(
         saving ||
         recovery ||
         settled ||
-        captureFailed ||
+        captureError ||
         requestedAt >= (admissionEnd ?? clientEnd) ||
         !variantId ||
         !hasSaveGrant()
@@ -407,7 +411,7 @@ export function initializeExamGrace(
         failed = true;
         const appError = getAppError<ExamGraceError['Save' | 'SaveWorkspace']>(err);
         if (appError?.code === 'WORKSPACE_CAPTURE_FAILED') {
-          captureFailed = true;
+          captureError = appError.message;
           tabs.setPendingQuestion(null);
           saveButton.textContent = 'Saving unavailable';
           errorMessage.textContent = appError.message;
@@ -419,7 +423,7 @@ export function initializeExamGrace(
         }
         // A failed admission never sent the answer. An unconfirmed completion may have saved it.
         if (admitted) discardButton.textContent = 'Continue';
-        saveButton.disabled = captureFailed;
+        saveButton.disabled = !!captureError;
         discardButton.disabled = false;
         errorMessage.hidden = false;
         tick();

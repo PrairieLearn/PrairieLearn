@@ -1025,9 +1025,9 @@ test('freezes an expired workspace and offers deadline files from clean tabs', a
   });
   await execute(sql.fail_workspace_snapshot, { workspace_id: workspaceId, deadline });
   await workspaceModal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  await expect(workspaceModal.getByRole('alert')).toHaveText(
-    'The workspace files could not be captured at the exam deadline. Your earlier submissions have not been changed.',
-  );
+  const captureError =
+    'The workspace files could not be captured at the exam deadline. Your earlier submissions have not been changed.';
+  await expect(workspaceModal.getByRole('alert')).toHaveText(captureError);
   await expect(
     workspaceModal.getByRole('button', { name: 'Saving unavailable', exact: true }),
   ).toBeDisabled();
@@ -1037,7 +1037,9 @@ test('freezes an expired workspace and offers deadline files from clean tabs', a
   });
   await workspaceModal.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(workspaceTab).toHaveURL(`/pl/workspace/${workspaceId}`);
-  await expect(workspaceModal).toHaveAccessibleName('Answers discarded');
+  await expect(
+    workspaceTab.getByRole('dialog', { name: 'Workspace files not submitted' }),
+  ).toContainText(captureError);
   await workspaceTab.goto(`/pl/workspace/${workspaceId}`);
   await expect(workspaceTab).toHaveURL(`${exam.overviewUrl}/grace`);
   await expect(workspaceTab.getByTitle('Workspace', { exact: true })).toHaveCount(0);
