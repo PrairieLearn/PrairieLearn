@@ -756,11 +756,13 @@ describe('Exam grace server', { concurrent: false }, () => {
           await execute(sql.lock_assessment_instance, {
             assessment_instance_id: fixture.assessmentInstanceId,
           });
-          const save = grace.save.mutate({
-            token,
-            saveId: id,
-            formData: { __variant_id: fixture.variantId, c: '17' },
-          });
+          const save = grace.save
+            .mutate({
+              token,
+              saveId: id,
+              formData: { __variant_id: fixture.variantId, c: '17' },
+            })
+            .catch((error: unknown) => error);
           await expect
             .poll(() => queryScalar(sql.is_blocking_other_transaction, z.boolean()), {
               timeout: 5_000,
@@ -769,7 +771,7 @@ describe('Exam grace server', { concurrent: false }, () => {
           vi.setSystemTime(new Date(expiresAt));
           return { save };
         });
-        await expect(save).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+        expect(await save).toMatchObject({ data: { code: 'FORBIDDEN' } });
       } finally {
         vi.useRealTimers();
       }
