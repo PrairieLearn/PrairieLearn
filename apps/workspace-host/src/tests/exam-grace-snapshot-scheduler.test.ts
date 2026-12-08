@@ -124,7 +124,8 @@ describe('exam workspace snapshot scheduler', () => {
     const release = () => clients.splice(0).forEach((client) => client.release());
     try {
       // The initial poll has armed every deadline. Occupy the pool before allowing a freeze.
-      clients.push(...(await Promise.all([sqldb.getClientAsync(), sqldb.getClientAsync()])));
+      clients.push(await sqldb.getClientAsync());
+      clients.push(await sqldb.getClientAsync());
       await sqldb.queryWithClientAsync(clients[0]!, sql.finish_launch, {});
       await afterArming?.(clients[0]!);
       await vi.advanceTimersByTimeAsync(deadline.getTime() - Date.now() - 1);
