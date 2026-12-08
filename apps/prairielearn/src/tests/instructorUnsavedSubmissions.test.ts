@@ -32,6 +32,7 @@ import { getAssessmentTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import {
   type Assessment,
+  type Course,
   type GradingJob,
   GradingJobSchema,
   IssueSchema,
@@ -157,6 +158,40 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
       { draftUserId: student.id },
     );
     return await insertGradingJob({ submission_id, authn_user_id: editor.id });
+  }
+
+  async function prepareSaveOnNewVariant(
+    draft: Awaited<ReturnType<typeof seedDraft>>,
+    course: Course,
+  ) {
+    await execute(sql.close_variant, { variant_id: variantId });
+    const newerVariant = await ensureVariant({
+      question_id: null,
+      instance_question_id: instanceQuestionId,
+      user_id: student.id,
+      authn_user_id: student.id,
+      course_instance: await selectCourseInstanceById(courseInstanceId),
+      variant_course: course,
+      question_course: course,
+      options: {},
+      require_open: true,
+      client_fingerprint_id: null,
+    });
+    expect(newerVariant.id).not.toBe(variantId);
+    return () =>
+      grading.saveSubmission(
+        {
+          variant_id: newerVariant.id,
+          user_id: student.id,
+          auth_user_id: student.id,
+          submitted_answer: { c: '23' },
+          credit: 100,
+          mode: 'Public',
+        },
+        newerVariant,
+        draft.question,
+        course,
+      );
   }
 
   function previewUrl(id: string, revision: string, instanceId = assessmentInstanceId) {
@@ -1149,33 +1184,8 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
       course,
       { draftUserId: student.id },
     );
-    await execute(sql.close_variant, { variant_id: variantId });
-    const newerVariant = await ensureVariant({
-      question_id: null,
-      instance_question_id: instanceQuestionId,
-      user_id: student.id,
-      authn_user_id: student.id,
-      course_instance: await selectCourseInstanceById(courseInstanceId),
-      variant_course: course,
-      question_course: course,
-      options: {},
-      require_open: true,
-      client_fingerprint_id: null,
-    });
-    expect(newerVariant.id).not.toBe(variantId);
-    await grading.saveSubmission(
-      {
-        variant_id: newerVariant.id,
-        user_id: student.id,
-        auth_user_id: student.id,
-        submitted_answer: { c: '23' },
-        credit: 100,
-        mode: 'Public',
-      },
-      newerVariant,
-      draft.question,
-      course,
-    );
+    const save = await prepareSaveOnNewVariant(draft, course);
+    await save();
     const selectRetryState = () =>
       queryRow(
         sql.select_recovery_retry_state,
@@ -1198,6 +1208,60 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
     await autoFinishExams();
     await autoFinishExams();
     expect(await selectRetryState()).toEqual(before);
+  });
+
+  test('a student Save on another variant cancels a concurrent recovered grading result', async () => {
+    const draft = await seedDraft();
+    await withExternalGrading(draft, async () => {
+      const job = await saveRecoveredGradingJob(draft);
+      const save = await prepareSaveOnNewVariant(
+        draft,
+        await selectCourseById(draft.variant.course_id),
+      );
+
+      // Start the result on its own connection while the student's Save is still uncommitted.
+      const saved = withResolvers<undefined>();
+      const result = saved.promise.then(() =>
+        externalGrader.processGradingResult({
+          gradingId: job.id,
+          grading: { score: 1, feedback: { succeeded: true } },
+        }),
+      );
+      const waitingForLock = saved.promise.then(async () => {
+        await expect
+          .poll(
+            () =>
+              queryScalar(
+                sql.count_waiting_assessment_locks,
+                { query_pattern: '%lock_assessment_instance AS%' },
+                z.number(),
+              ),
+            { timeout: 10_000 },
+          )
+          .toBe(1);
+      });
+      const [submission] = await Promise.all([
+        runInTransactionAsync(async () => {
+          const submission = await save();
+          saved.resolve(undefined);
+          await waitingForLock;
+          return submission;
+        }),
+        result,
+      ]);
+
+      expect(await selectOptionalGradingJobById(job.id)).toMatchObject({
+        grading_request_canceled_by: student.id,
+        grading_request_canceled_at: expect.any(Date),
+        graded_at: null,
+      });
+      expect(await selectSubmissionById({ submission_id: submission.submission_id })).toMatchObject(
+        {
+          raw_submitted_answer: { c: '23' },
+          score: null,
+        },
+      );
+    });
   });
 
   test('rejects promotion and preview after the selected draft changes', async () => {

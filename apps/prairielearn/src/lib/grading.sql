@@ -155,6 +155,8 @@ WITH
     -- for consistency.
     -- Also cancel recovered jobs on other variants of the same question so an
     -- interrupted dispatch cannot leave superseded work in the requested state.
+    -- Save and the grading result handler both hold the assessment instance lock
+    -- before updating jobs or submissions across these variants.
     UPDATE grading_jobs AS gj
     SET
       grading_request_canceled_at = now(),

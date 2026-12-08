@@ -68,7 +68,9 @@ type SubmissionDataForSaving = Pick<Submission, 'variant_id' | 'auth_user_id'> &
     user_id: string;
   };
 
-type InstructorRecovery = { draftUserId: string };
+interface InstructorRecovery {
+  draftUserId: string;
+}
 
 type ParsedSubmission = SubmissionDataForSaving &
   questionServers.ParseResultData & {
