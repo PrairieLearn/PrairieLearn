@@ -58,12 +58,20 @@ export function PublicQuestionPreview({
       ${unsafeHtml(resLocals.extraHeadersHtml)}
     `,
     content: html`
+      ${
+        details
+          ? html`<p
+              class="small text-muted mb-2 ${independentScrolling ? 'ps-lg-3 pt-lg-3 mb-lg-0' : ''}"
+            >
+              Student preview
+            </p>`
+          : ''
+      }
       <div class="row question-page-row">
         <div
           class="col-lg-9 col-sm-12 question-page-question"
           ${independentScrolling ? html`role="region" aria-label="Question" tabindex="0"` : ''}
         >
-          ${details ? html`<p class="small text-muted mb-2">Student preview</p>` : ''}
           ${QuestionContainer({ resLocals, questionContext: 'public', questionCopyTargets, questionDetails: details && AboutThisQuestion({ course: resLocals.course, details }), reuseOptions: details?.reuseOptions })}
         </div>
         <div
