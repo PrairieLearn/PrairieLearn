@@ -43,10 +43,12 @@ export function initializeExamGrace(
 
   rememberExamGraceToken(config.context);
 
-  const fetchContext = async (signal = AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS)) => {
+  const fetchContext = async () => {
     try {
       // Leave time to use the existing grant if the request stalls at expiry.
-      const context = await client.examGrace.context.query(undefined, { signal });
+      const context = await client.examGrace.context.query(undefined, {
+        signal: AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS),
+      });
       if (context.canSave) {
         Object.assign(config.context, context);
         rememberExamGraceToken(context);
@@ -236,12 +238,11 @@ export function initializeExamGrace(
       recovery ??= (async () => {
         try {
           // A deadline extension invalidates the old token and restores ordinary access.
-          const signal = AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS);
-          const current = await fetchContext(signal);
+          const current = await fetchContext();
           const requestedAt = performance.now();
           const status = await client.examGrace.status.query(
             { token: current?.token ?? config.context.token },
-            { signal },
+            { signal: AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS) },
           );
           if (!settled && status.phase === 'grace' && updateSavingTime(status)) {
             return 'grace' as const;
