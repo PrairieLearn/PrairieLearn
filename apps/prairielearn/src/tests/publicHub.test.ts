@@ -48,6 +48,20 @@ describe('Content Hub', () => {
     assert.include(cards.text(), 'Partial credit 1');
     assert.match(cards.attr('href') ?? '', /\/pl\/public\/course\/\d+\/question\/\d+\/preview$/);
 
+    const previewUrl = siteUrl + cards.attr('href');
+    const preview = await fetchCheerio(previewUrl);
+    const about = preview.$('section[aria-labelledby="about-question-heading"]');
+    for (const value of ['Algebra', 'mwest', 'Test Course (QA 101)', 'Copy an editable version']) {
+      assert.include(about.text(), value);
+    }
+    assert.notInclude(about.text(), 'Link to the original');
+    assert.equal(about.find('button').text().trim(), 'Add to course');
+    await features.runWithGlobalOverrides({ prairiehub: false }, async () => {
+      const legacyPreview = await fetchCheerio(previewUrl);
+      assert.lengthOf(legacyPreview.$('#about-question-heading'), 0);
+      assert.lengthOf(legacyPreview.$('button[aria-label="Copy question"]'), 1);
+    });
+
     const references = await fetchCheerio(`${hubUrl}?q=ALGEBRA&reuse=reference`);
     assert.equal(references.status, 200);
     assert.lengthOf(references.$('article a'), 0);

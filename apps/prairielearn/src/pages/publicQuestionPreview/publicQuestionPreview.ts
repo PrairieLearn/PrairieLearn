@@ -3,9 +3,15 @@ import asyncHandler from 'express-async-handler';
 import { z } from 'zod';
 
 import * as error from '@prairielearn/error';
+import { loadSqlEquiv, queryRow } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import { canLinkPublicQuestion, getQuestionCopyTargets } from '../../lib/copy-content.js';
+import { PublicTagSchema, PublicTopicSchema } from '../../lib/client/safe-db-types.js';
+import {
+  type QuestionReuseOptions,
+  canLinkPublicQuestion,
+  getQuestionCopyTargets,
+} from '../../lib/copy-content.js';
 import { UserSchema } from '../../lib/db-types.js';
 import { features } from '../../lib/features/index.js';
 import { getAndRenderVariant, renderPanelsForSubmission } from '../../lib/question-render.js';
@@ -15,6 +21,16 @@ import { selectQuestionById } from '../../models/question.js';
 import { selectAndAuthzVariant } from '../../models/variant.js';
 
 import { PublicQuestionPreview } from './publicQuestionPreview.html.js';
+
+const sql = loadSqlEquiv(import.meta.url);
+const QuestionMetadataSchema = z.object({
+  topic: PublicTopicSchema.nullable(),
+  tags: z.array(PublicTagSchema),
+  institution_name: z.string(),
+});
+export type PublicQuestionDetails = z.infer<typeof QuestionMetadataSchema> & {
+  reuseOptions: QuestionReuseOptions;
+};
 
 const router = Router({ mergeParams: true });
 
@@ -107,14 +123,21 @@ router.get(
     });
     await logPageView('publicQuestionPreview', req, res);
     const { course, question } = res.locals;
-    const reuseOptions = (await features.enabled('prairiehub', {
+    const details = (await features.enabled('prairiehub', {
       user_id: res.locals.authn_user.id,
     }))
       ? {
-          copy:
-            question.type === 'Freeform' &&
-            (course.template_course || question.share_source_publicly),
-          link: canLinkPublicQuestion(course, question),
+          ...(await queryRow(
+            sql.select_question_metadata,
+            { question_id: question.id },
+            QuestionMetadataSchema,
+          )),
+          reuseOptions: {
+            copy:
+              question.type === 'Freeform' &&
+              (course.template_course || question.share_source_publicly),
+            link: canLinkPublicQuestion(course, question),
+          },
         }
       : undefined;
     const questionCopyTargets = await getQuestionCopyTargets({
@@ -123,7 +146,7 @@ router.get(
       user: res.locals.user,
       authn_user: res.locals.authn_user,
       question,
-      reuseOptions,
+      reuseOptions: details?.reuseOptions,
     });
     res.send(
       PublicQuestionPreview({
@@ -134,7 +157,7 @@ router.get(
         }),
         resLocals: res.locals,
         questionCopyTargets,
-        reuseOptions,
+        details,
       }),
     );
   }),

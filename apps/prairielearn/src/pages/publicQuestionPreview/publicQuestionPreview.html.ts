@@ -5,20 +5,31 @@ import { InstructorInfoPanel } from '../../components/InstructorInfoPanel.js';
 import { PageLayout } from '../../components/PageLayout.js';
 import { QuestionContainer } from '../../components/QuestionContainer.js';
 import { assetPath, nodeModulesAssetPath } from '../../lib/assets.js';
-import type { CopyTarget, QuestionReuseOptions } from '../../lib/copy-content.js';
+import type { CopyTarget } from '../../lib/copy-content.js';
 import type { UntypedResLocals } from '../../lib/res-locals.types.js';
+
+import { AboutThisQuestion } from './AboutThisQuestion.js';
+import type { PublicQuestionDetails } from './publicQuestionPreview.js';
 
 export function PublicQuestionPreview({
   resLocals,
   independentScrolling,
   questionCopyTargets,
-  reuseOptions,
+  details,
 }: {
   independentScrolling: boolean;
   resLocals: UntypedResLocals;
   questionCopyTargets: CopyTarget[] | null;
-  reuseOptions?: QuestionReuseOptions;
+  details?: PublicQuestionDetails;
 }) {
+  const staffInfo = InstructorInfoPanel({
+    course: resLocals.course,
+    question: resLocals.question,
+    variant: resLocals.variant,
+    questionContext: 'public',
+    authz_data: resLocals.authz_data,
+    csrfToken: resLocals.__csrf_token,
+  });
   return PageLayout({
     resLocals,
     pageTitle: resLocals.question.qid,
@@ -56,36 +67,48 @@ export function PublicQuestionPreview({
     `,
     content: html`
       <div class="row question-page-row">
+        ${
+          details
+            ? html`
+                <div
+                  class="col-lg-3 order-lg-last question-page-sidebar"
+                  ${independentScrolling ? html`role="region" aria-label="Question information" tabindex="0"` : ''}
+                >
+                  ${AboutThisQuestion({ course: resLocals.course, details })}
+                </div>
+              `
+            : ''
+        }
         <div
           class="col-lg-9 col-sm-12 question-page-question"
           ${independentScrolling ? html`role="region" aria-label="Question" tabindex="0"` : ''}
         >
-          ${QuestionContainer({ resLocals, questionContext: 'public', questionCopyTargets, reuseOptions })}
+          ${details ? html`<p class="small text-muted mb-2">Student preview</p>` : ''}
+          ${QuestionContainer({ resLocals, questionContext: 'public', questionCopyTargets, reuseOptions: details?.reuseOptions })}
+          ${details ? staffInfo : ''}
         </div>
-
-        <div
-          class="col-lg-3 col-sm-12 question-page-sidebar"
-          ${independentScrolling ? html`role="region" aria-label="Question information" tabindex="0"` : ''}
-        >
-          <div class="card mb-3">
-            <div class="card-header bg-secondary text-white">
-              <h2>Student view placeholder</h2>
-            </div>
-            <div class="card-body">
-              <div class="d-flex justify-content-center">
-                In student views this area is used for assessment and score info.
-              </div>
-            </div>
-          </div>
-          ${InstructorInfoPanel({
-            course: resLocals.course,
-            question: resLocals.question,
-            variant: resLocals.variant,
-            questionContext: 'public',
-            authz_data: resLocals.authz_data,
-            csrfToken: resLocals.__csrf_token,
-          })}
-        </div>
+        ${
+          !details
+            ? html`
+                <div
+                  class="col-lg-3 col-sm-12 question-page-sidebar"
+                  ${independentScrolling ? html`role="region" aria-label="Question information" tabindex="0"` : ''}
+                >
+                  <div class="card mb-3">
+                    <div class="card-header bg-secondary text-white">
+                      <h2>Student view placeholder</h2>
+                    </div>
+                    <div class="card-body">
+                      <div class="d-flex justify-content-center">
+                        In student views this area is used for assessment and score info.
+                      </div>
+                    </div>
+                  </div>
+                  ${staffInfo}
+                </div>
+              `
+            : ''
+        }
       </div>
     `,
   });

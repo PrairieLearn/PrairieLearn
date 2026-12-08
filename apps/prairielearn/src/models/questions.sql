@@ -35,7 +35,7 @@ WITH
     UNION ALL
     SELECT
       q.id,
-      c.id,
+      c.id AS linked_course_id,
       '@' || c.sharing_name || '/' || q.qid,
       concat_ws(
         ' · ',
@@ -48,7 +48,7 @@ WITH
       JOIN courses AS c ON c.id = q.course_id
     WHERE
       l.course_id = $course_id
-      AND c.id <> l.course_id
+      AND c.id != l.course_id
       AND c.id = ANY ($linked_course_ids::bigint[])
       AND c.deleted_at IS NULL
       AND NOT c.example_course
@@ -57,7 +57,7 @@ WITH
       AND nullif(q.qid, '') IS NOT NULL
       AND (
         nullif(q.workspace_image, '') IS NULL
-        OR c.id <> ALL ($disabled_workspace_courses::bigint[])
+        OR c.id != ALL ($disabled_workspace_courses::bigint[])
       )
   )
 SELECT
