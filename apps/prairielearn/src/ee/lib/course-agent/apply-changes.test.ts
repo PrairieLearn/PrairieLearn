@@ -1,12 +1,10 @@
-import path from 'node:path';
-
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import type { ChangesReview } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 
 import type { Course, CourseAgentConversation, User } from '../../../lib/db-types.js';
-import { FileDeleteEditor, FileUploadEditor, type MultiEditor } from '../../../lib/editors.js';
+import type { Editor } from '../../../lib/editors.js';
 import { getOptionalJobSequence } from '../../../lib/server-jobs.js';
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
 import {
@@ -26,25 +24,21 @@ import {
   getReview,
   getReviewJobResult,
 } from './apply-changes.js';
-import { getCourseAgentReview } from './client.js';
+import { downloadCourseAgentReviewBundle, getCourseAgentReview } from './client.js';
 import { createReviewDiff } from './review-diff.js';
 
 // Other suites can load the real dependencies because Vitest disables module isolation.
 vi.hoisted(() => vi.resetModules());
 
 const { executeEditor, prepareJob } = vi.hoisted(() => ({
-  executeEditor: vi.fn<MultiEditor['executeWithServerJob']>(),
-  prepareJob: vi.fn<MultiEditor['prepareServerJob']>(),
+  executeEditor: vi.fn<Editor['executeWithServerJob']>(),
+  prepareJob: vi.fn<Editor['prepareServerJob']>(),
 }));
 vi.mock('../../../lib/editors.js', () => ({
-  FileUploadEditor: vi.fn(function () {}),
-  FileDeleteEditor: vi.fn(function () {}),
-  MultiEditor: vi.fn(
-    class {
-      prepareServerJob = prepareJob;
-      executeWithServerJob = executeEditor;
-    },
-  ),
+  Editor: class {
+    prepareServerJob = prepareJob;
+    executeWithServerJob = executeEditor;
+  },
 }));
 vi.mock(import('../../../lib/server-jobs.js'), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -52,6 +46,7 @@ vi.mock(import('../../../lib/server-jobs.js'), async (importOriginal) => ({
 }));
 vi.mock('./client.js', () => ({
   getCourseAgentReview: vi.fn(),
+  downloadCourseAgentReviewBundle: vi.fn(async () => {}),
 }));
 vi.mock(import('./review-diff.js'), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -108,8 +103,7 @@ beforeEach(() => {
       repository: 'PrairieLearn/course',
       branch: 'master',
       baseCommit: 'a'.repeat(40),
-      additions: [{ path: 'question.html', contents: 'cmV2aWV3ZWQ=' }],
-      deletions: [{ path: 'old.html' }],
+      commit: 'b'.repeat(40),
     },
     autoApproved: false,
     running: true,
@@ -118,6 +112,7 @@ beforeEach(() => {
   vi.mocked(getCourseAgentReview).mockImplementation(async (_, id) =>
     id === review.id ? review : null,
   );
+  vi.mocked(downloadCourseAgentReviewBundle).mockResolvedValue(undefined);
   executeEditor.mockImplementation(async () => {
     sequence.jobs[0].data = { saveSucceeded: true, syncSucceeded: true };
   });
@@ -154,22 +149,16 @@ it.each(modes)(
   'saves approved $type changes as the owner and reports the result once the job finishes',
   async (mode) => {
     if (mode.type === 'local') {
-      const { additions, deletions } = review.snapshot!;
-      review.snapshot = { type: 'local', additions, deletions };
+      const { baseCommit, commit } = review.snapshot!;
+      review.snapshot = { type: 'local', baseCommit, commit };
     }
     await expect(apply(mode.type)).resolves.toEqual({ status: 'started', jobSequenceId });
     await vi.waitFor(() => expect(executeEditor).toHaveBeenCalledOnce());
-    expect(FileUploadEditor).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        files: { [path.join(course.path, 'question.html')]: Buffer.from('reviewed') },
-        locals: expect.objectContaining({ user: expect.objectContaining({ id: user.id }) }),
-      }),
-    );
-    expect(FileDeleteEditor).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        deletePaths: [path.join(course.path, 'old.html')],
-        removeEmptyDirectories: [],
-      }),
+    expect(downloadCourseAgentReviewBundle).toHaveBeenCalledExactlyOnceWith(
+      conversation.agent_conversation_id,
+      review.id,
+      expect.stringMatching(/review\.bundle$/),
+      { forSave: true },
     );
     await expect(
       getAppliedChanges(conversation.agent_conversation_id, jobSequenceId, mode.type),
@@ -210,8 +199,7 @@ it('refuses changes for a branch that has changed since they were made', async (
     repository: 'PrairieLearn/course',
     branch: 'other',
     baseCommit: 'a'.repeat(40),
-    additions: [],
-    deletions: [{ path: 'old.html' }],
+    commit: 'b'.repeat(40),
   };
   await expect(apply()).resolves.toEqual({
     status: 'refused',

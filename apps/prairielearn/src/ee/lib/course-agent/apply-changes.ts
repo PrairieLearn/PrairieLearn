@@ -3,11 +3,15 @@
  * agent. PrairieLearn relays the instructor's decision, and saves approved file changes as the
  * conversation's owner when the service asks, in a job the service polls for the result.
  *
- * Local editing writes the approved files and syncs from disk. Git editing writes,
- * commits, and pushes the approved files, then syncs from disk. Both use the editor's job.
+ * Local editing applies the review's Git bundle to disk and syncs from disk. Git editing merges
+ * the review's Git bundle onto HEAD, commits, pushes, and syncs from disk. Both use the editor job.
  */
+import { mkdtemp, rm, rmdir } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
+
+import { execa } from 'execa';
 
 import {
   type AppliedChanges,
@@ -24,7 +28,7 @@ import * as Sentry from '@prairielearn/sentry';
 import { constructCourseOrInstanceContext } from '../../../lib/authz-data.js';
 import { config } from '../../../lib/config.js';
 import type { Course, CourseAgentConversation } from '../../../lib/db-types.js';
-import { FileDeleteEditor, FileUploadEditor, MultiEditor } from '../../../lib/editors.js';
+import { Editor } from '../../../lib/editors.js';
 import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { type ServerJobExecutor, getOptionalJobSequence } from '../../../lib/server-jobs.js';
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
@@ -33,7 +37,12 @@ import { selectOptionalCourseAgentConversationByAgentId } from '../../models/cou
 import { selectOptionalCourseAgentReview } from '../../models/course-agent-review.js';
 
 import { courseAgentEnabled } from './access.js';
-import { decideCourseAgentReview, getCourseAgentReview } from './client.js';
+import {
+  decideCourseAgentReview,
+  downloadCourseAgentReviewBundle,
+  getCourseAgentReview,
+} from './client.js';
+import { withReviewBundle } from './review-bundle.js';
 import { ReviewConflictSchema, checkReviewConflicts } from './review-conflicts.js';
 import { type ReviewDiffFile, createReviewDiff } from './review-diff.js';
 
@@ -78,7 +87,7 @@ function verifyReviewBinding(
 }
 
 /**
- * A pending review shows its diff, generated from immutable local Git objects and saved bytes.
+ * A pending review shows its diff, generated natively from the review's Git bundle.
  * A decided review shows its result once it has one.
  */
 export async function getReview(
@@ -112,9 +121,13 @@ export async function getReview(
   }
   if (!review.snapshot) return { status: 'unavailable' as const };
   let diff: { files: ReviewDiffFile[] | null; error: string | null };
+  let scratch: string | null = null;
   try {
     verifyReviewBinding(course, review.snapshot);
-    diff = { files: await createReviewDiff(course, review.snapshot), error: null };
+    scratch = await mkdtemp(path.join(os.tmpdir(), 'pl-review-diff-dl-'));
+    const bundlePath = path.join(scratch, 'review.bundle');
+    await downloadCourseAgentReviewBundle(conversation.agent_conversation_id, reviewId, bundlePath);
+    diff = { files: await createReviewDiff(course, review.snapshot, bundlePath), error: null };
   } catch (error) {
     // A broken diff must not hide the pending review or prevent its owner from denying it.
     if (!(error instanceof HttpStatusError)) {
@@ -125,71 +138,116 @@ export async function getReview(
       files: null,
       error: error instanceof Error ? error.message : 'Could not load the reviewed changes.',
     };
+  } finally {
+    if (scratch) await rm(scratch, { recursive: true, force: true });
   }
   return { status: 'pending' as const, kind: 'changes' as const, diff };
 }
 
 /**
- * Relays the instructor's decision to the agent service, which records it and, for approved
- * changes, asks PrairieLearn to save them. The caller must have checked that they own the
- * conversation.
+ * Applies a review's Git bundle to the course checkout. In GitHub mode, merges the bundle commit
+ * onto HEAD and updates the index and working tree atomically via `git read-tree -m -u`. In local
+ * mode, deletes removed files and extracts proposed files via `git checkout-index`.
  */
-/** Writes a review's files. Deletions go first, so a file can replace a directory or the reverse. */
-export function createReviewEditor(
-  locals: ConstructorParameters<typeof MultiEditor>[0]['locals'],
-  snapshot: ReviewSnapshot,
-  description: string,
-) {
-  const { course } = locals;
-  const container = { rootPath: course.path, invalidRootPaths: [path.join(course.path, '.git')] };
-  const deletedPaths = snapshot.deletions.map((file) => file.path);
-  const deletedDirectories = new Set<string>();
-  for (const file of deletedPaths) {
-    for (let dir = path.posix.dirname(file); dir !== '.'; dir = path.posix.dirname(dir)) {
-      deletedDirectories.add(dir);
-    }
+export class ReviewBundleEditor extends Editor {
+  private readonly snapshot: ReviewSnapshot;
+  private readonly bundlePath: string;
+
+  constructor(params: {
+    locals: {
+      course: Course;
+      user: Awaited<ReturnType<typeof selectUserById>>;
+      authz_data: { has_course_permission_edit: boolean; authn_user: { id: string } };
+    };
+    snapshot: ReviewSnapshot;
+    bundlePath: string;
+    description: string;
+  }) {
+    super({ locals: params.locals, description: params.description });
+    this.snapshot = params.snapshot;
+    this.bundlePath = params.bundlePath;
   }
-  const replacedRoots = new Set(
-    snapshot.additions.map((file) => file.path).filter((file) => deletedDirectories.has(file)),
-  );
-  // Remove only the empty directories under a replaced root, deepest first, so unexpected or
-  // untracked local files aren't silently wiped.
-  const removeEmptyDirectories: string[] = [];
-  if (replacedRoots.size > 0) {
-    for (const dir of deletedDirectories) {
-      for (let ancestor = dir; ancestor !== '.'; ancestor = path.posix.dirname(ancestor)) {
-        if (replacedRoots.has(ancestor)) {
-          removeEmptyDirectories.push(dir);
-          break;
+
+  async write() {
+    if (this.snapshot.type === 'github') {
+      await execa('git', ['bundle', 'unbundle', this.bundlePath], { cwd: this.course.path });
+      const { stdout: mergedTree } = await execa(
+        'git',
+        [
+          'merge-tree',
+          '--write-tree',
+          '--no-messages',
+          `--merge-base=${this.snapshot.baseCommit}`,
+          'HEAD',
+          this.snapshot.commit,
+        ],
+        { cwd: this.course.path },
+      );
+      await execa('git', ['read-tree', '-m', '-u', 'HEAD', mergedTree.trim()], {
+        cwd: this.course.path,
+      });
+      // `read-tree -m -u` already staged the merged tree in the index.
+      return { pathsToAdd: [], commitMessage: this.description };
+    }
+
+    // Local mode: course.path may not be a Git repository, so unpack in an isolated bare repo.
+    await withReviewBundle(
+      this.course,
+      this.snapshot,
+      this.bundlePath,
+      async ({ gitDir, entries }) => {
+        const deletedPaths = entries
+          .filter((entry) => entry.status === 'D')
+          .map((entry) => entry.path);
+        const addedPaths = new Set(
+          entries.filter((entry) => entry.status !== 'D').map((entry) => entry.path),
+        );
+        const BATCH_SIZE = 64;
+        for (let i = 0; i < deletedPaths.length; i += BATCH_SIZE) {
+          await Promise.all(
+            deletedPaths
+              .slice(i, i + BATCH_SIZE)
+              .map((file) => rm(path.join(this.course.path, file), { force: true })),
+          );
         }
-      }
-    }
-    removeEmptyDirectories.sort((a, b) => b.split('/').length - a.split('/').length);
+        // Remove empty directories under any directory being replaced by a proposed file.
+        const deletedDirs = new Set<string>();
+        for (const file of deletedPaths) {
+          for (let dir = path.posix.dirname(file); dir !== '.'; dir = path.posix.dirname(dir)) {
+            deletedDirs.add(dir);
+          }
+        }
+        const replacedRoots = new Set([...addedPaths].filter((file) => deletedDirs.has(file)));
+        if (replacedRoots.size > 0) {
+          const toRemove = [...deletedDirs]
+            .filter((dir) => {
+              for (let cur = dir; cur !== '.'; cur = path.posix.dirname(cur)) {
+                if (replacedRoots.has(cur)) return true;
+              }
+              return false;
+            })
+            .sort((a, b) => b.split('/').length - a.split('/').length);
+          for (const dir of toRemove) {
+            await rmdir(path.join(this.course.path, dir)).catch((err: NodeJS.ErrnoException) => {
+              if (err.code !== 'ENOENT') throw err;
+            });
+          }
+        }
+        if (addedPaths.size > 0) {
+          await execa('git', ['--git-dir', gitDir, 'read-tree', this.snapshot.commit]);
+          await execa('git', [
+            '--git-dir',
+            gitDir,
+            'checkout-index',
+            '-a',
+            '-f',
+            `--prefix=${this.course.path}${path.sep}`,
+          ]);
+        }
+      },
+    );
+    return { pathsToAdd: [], commitMessage: this.description };
   }
-  return new MultiEditor({ locals, description }, [
-    ...(deletedPaths.length > 0
-      ? [
-          new FileDeleteEditor({
-            locals,
-            container,
-            deletePaths: deletedPaths.map((file) => path.join(course.path, file)),
-            removeEmptyDirectories: removeEmptyDirectories.map((dir) =>
-              path.join(course.path, dir),
-            ),
-          }),
-        ]
-      : []),
-    new FileUploadEditor({
-      locals,
-      container,
-      files: Object.fromEntries(
-        snapshot.additions.map((file) => [
-          path.join(course.path, file.path),
-          Buffer.from(file.contents, 'base64'),
-        ]),
-      ),
-    }),
-  ]);
 }
 
 export async function postReviewDecision({
@@ -271,6 +329,18 @@ export async function applyReviewedChanges(
     if (error instanceof HttpStatusError) return refused(error.message);
     throw error;
   }
+  const scratch = await mkdtemp(path.join(os.tmpdir(), 'pl-review-apply-'));
+  const bundlePath = path.join(scratch, 'review.bundle');
+  try {
+    await downloadCourseAgentReviewBundle(agentConversationId, reviewId, bundlePath, {
+      forSave: true,
+    });
+  } catch (error) {
+    await rm(scratch, { recursive: true, force: true });
+    logger.error('Could not download reviewed changes bundle', error);
+    Sentry.captureException(error);
+    return refused('Could not load the changes. Try again.');
+  }
   const locals = {
     course,
     user,
@@ -279,35 +349,45 @@ export async function applyReviewedChanges(
       authn_user: user,
     },
   };
-  const editor = createReviewEditor(locals, snapshot, jobDescriptions[snapshot.type]);
+  const editor = new ReviewBundleEditor({
+    locals,
+    snapshot,
+    bundlePath,
+    description: jobDescriptions[snapshot.type],
+  });
   let serverJob: ServerJobExecutor;
   try {
     serverJob = await editor.prepareServerJob();
   } catch (error) {
+    await rm(scratch, { recursive: true, force: true });
     // The editor refuses an owner who can no longer edit the course.
     if (error instanceof HttpStatusError) return refused(error.message);
     throw error;
   }
-  void saveReviewedChanges(editor, serverJob, course, snapshot);
+  void saveReviewedChanges(editor, serverJob, course, snapshot, bundlePath, scratch);
   return { status: 'started', jobSequenceId: serverJob.jobSequenceId };
 }
 
 async function saveReviewedChanges(
-  editor: MultiEditor,
+  editor: ReviewBundleEditor,
   serverJob: ServerJobExecutor,
   course: Course,
   snapshot: ReviewSnapshot,
+  bundlePath: string,
+  scratch: string,
 ) {
   try {
     // Local development saves overwrite the files on disk, which the reviewed diff was built from.
     await editor.executeWithServerJob(
       serverJob,
       snapshot.type === 'github'
-        ? { beforeWrite: (job) => checkReviewConflicts(course, snapshot, job) }
+        ? { beforeWrite: (job) => checkReviewConflicts(course, snapshot, bundlePath, job) }
         : {},
     );
   } catch {
     // The editor has already persisted the failure and save/sync flags in its job.
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
   }
 }
 

@@ -135,14 +135,14 @@ The call shows in chat like any other tool call, with its arguments, so staff ca
 
 A review is a snapshot of the agent's edits that an instructor approves or denies in PrairieLearn, with the outcome delivered back to the agent in a later turn. Each fact has one owner:
 
-| Fact                                               | Owner                                       | Held in                                                                                   |
-| -------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Review ID, snapshot (paths, base commit, contents) | Conversation DO                             | Review ID in private record; snapshot JSON in R2 under `reviews/<conversation>/<id>.json` |
-| Whether the agent has received the result          | Conversation DO                             | Private record (`review` is dropped once Codex accepts the delivery turn)                 |
-| Decision, result                                   | Conversation DO                             | A `review:<id>` durable entry, kept after delivery so the card can show it                |
-| Saving approved changes                            | PrairieLearn                                | The editor job, which the DO polls for the result                                         |
-| Diff shown to the instructor                       | PrairieLearn, computed on request           | Saved contents plus immutable Git objects in the course checkout; never the live sandbox  |
-| Where each delivery turn began in chat history     | Conversation DO, written once Codex accepts | A `data-turn` part with a one-line summary, used only to catch up a restored thread       |
+| Fact                                                | Owner                                       | Held in                                                                                        |
+| --------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Review ID, snapshot (base/proposed commits, bundle) | Conversation DO                             | Commit metadata in private record; Git bundle in R2 under `reviews/<conversation>/<id>.bundle` |
+| Whether the agent has received the result           | Conversation DO                             | Private record (`review` is dropped once Codex accepts the delivery turn)                      |
+| Decision, result                                    | Conversation DO                             | A `review:<id>` durable entry, kept after delivery so the card can show it                     |
+| Saving approved changes                             | PrairieLearn                                | The editor job, which the DO polls for the result                                              |
+| Diff shown to the instructor                        | PrairieLearn, computed on request           | Saved contents plus immutable Git objects in the course checkout; never the live sandbox       |
+| Where each delivery turn began in chat history      | Conversation DO, written once Codex accepts | A `data-turn` part with a one-line summary, used only to catch up a restored thread            |
 
 Chat history shows a review as a `data-review` part containing only its ID; the card loads everything else through PrairieLearn, which reads it from the DO, so history is never rewritten to record a decision or result. Decisions recorded before the DO owned them are read from PrairieLearn's `course_agent_reviews` table.
 

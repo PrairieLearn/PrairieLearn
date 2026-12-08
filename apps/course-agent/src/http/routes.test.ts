@@ -77,32 +77,25 @@ describe('uploads', () => {
 });
 
 describe('reviews', () => {
-  it('streams an R2-backed review snapshot inside the review envelope', async () => {
+  it('streams a review Git bundle directly from the checkpoint bucket', async () => {
     const conversationId = crypto.randomUUID();
     const reviewId = crypto.randomUUID();
-    const key = `reviews/${conversationId}/${reviewId}.json`;
-    const review = {
-      id: reviewId,
-      kind: 'changes' as const,
-      autoApproved: false,
-      running: false,
-      result: null,
-    };
-    const snapshot = { type: 'local' as const, additions: [], deletions: [] };
+    const key = `reviews/${conversationId}/${reviewId}.bundle`;
+    const bundleBytes = new Uint8Array([0x23, 0x20, 0x76, 0x32, 0x20, 0x67, 0x69, 0x74]);
     vi.mocked(getAgentByName).mockResolvedValue({
-      getReview: vi.fn(async () => ({ review, snapshotKey: key })),
+      getReviewBundleKey: vi.fn(async () => key),
     } as unknown as Awaited<ReturnType<typeof getAgentByName>>);
     const CHECKPOINTS = {
       get: vi.fn(async (requestedKey: string) =>
-        requestedKey === key ? { body: new Response(JSON.stringify(snapshot)).body } : null,
+        requestedKey === key ? { body: new Response(bundleBytes).body } : null,
       ),
     };
     const response = await app.request(
-      `/conversations/${conversationId}/reviews/${reviewId}`,
+      `/conversations/${conversationId}/reviews/${reviewId}/bundle`,
       { headers: { Authorization: 'Bearer test-token' } },
       { PL_SERVICE_TOKEN: 'test-token', CHECKPOINTS } as unknown as Env,
     );
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ...review, snapshot });
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bundleBytes);
   });
 });
