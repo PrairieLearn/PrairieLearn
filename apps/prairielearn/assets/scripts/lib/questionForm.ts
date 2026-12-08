@@ -32,8 +32,11 @@ export function isQuestionFormDirty(
   return form.dataset.originalFormData !== serializeQuestionFormData(form, captured);
 }
 
-export function resetQuestionFormState(form: HTMLFormElement) {
-  form.dataset.originalFormData = serializeQuestionFormData(form);
+export function resetQuestionFormState(
+  form: HTMLFormElement,
+  captured = getQuestionFormData(form),
+) {
+  form.dataset.originalFormData = serializeQuestionFormData(form, captured);
 }
 
 function updateQuestionFormData(form: HTMLFormElement, input: HTMLInputElement) {

@@ -170,6 +170,11 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
       await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
       await expect(page).toHaveURL(exam.questionUrl);
       await expect(modal).toHaveAccessibleName('Answers saved');
+      const baseline = await answer.evaluate((input: HTMLInputElement) =>
+        new URLSearchParams(input.form!.dataset.originalFormData).get(input.name),
+      );
+      expect(baseline).toBe('17');
+      await expect(answer).toHaveValue('99');
       await expect(modal.getByText('Save the unsaved work in these open tabs:')).not.toBeVisible();
       await page.screenshot({
         path: testInfo.outputPath('saved-answer-confirmation.png'),

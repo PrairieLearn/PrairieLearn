@@ -223,7 +223,9 @@ export function initializeExamGrace(
       settled = true;
       window.clearTimeout(timer);
       tabs.setPendingQuestion(null);
-      if (form && outcome !== 'unconfirmed') resetQuestionFormState(form);
+      if (form && outcome !== 'unconfirmed') {
+        resetQuestionFormState(form, outcome === 'saved' ? snapshot : undefined);
+      }
       const content = parseHTMLElement<HTMLDivElement>(document, ExamGraceStatus());
       if (outcome === 'unconfirmed' || outcome === 'captureFailed') {
         const message =
@@ -389,7 +391,7 @@ export function initializeExamGrace(
             if (unconfirmedNotice) {
               unconfirmedNotice.textContent = savedMessage;
               unconfirmedNotice = undefined;
-              if (form) resetQuestionFormState(form);
+              if (form) resetQuestionFormState(form, snapshot);
             } else if (!settled) {
               showStatus('saved');
             }
