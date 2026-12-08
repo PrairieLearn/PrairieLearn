@@ -24,6 +24,8 @@ import * as helperServer from '../helperServer.js';
 import Bootstrap4ConstructPlugin from './bootstrap4-construct-plugin.js';
 
 const SITE_URL = 'http://localhost:' + config.serverPort;
+const EXAM_GRACE_ROUTE =
+  '/pl/course_instance/:course_instance_id/assessment_instance/:assessment_instance_id/grace';
 
 /**
  * Loads the given URL into a JSDOM object.
@@ -138,6 +140,9 @@ const A11Y_RULE_OVERRIDES: Record<string, RuleObject> = {
  */
 async function checkPage(url: string, routePath?: string) {
   const { text, jsdom } = await loadPageJsdom(SITE_URL + url);
+  if (routePath === EXAM_GRACE_ROUTE) {
+    assert.exists(jsdom.window.document.getElementById('exam-grace-heading'));
+  }
 
   let messages = '';
 
@@ -496,7 +501,8 @@ describe('accessibility', () => {
       authn_user_id: user_id,
       mode: 'Public',
       time_limit_min: 1,
-      date: new Date(),
+      // An active exam redirects to its ordinary overview.
+      date: new Date(Date.now() - 65_000),
       client_fingerprint_id: null,
     });
 
@@ -561,8 +567,7 @@ describe('accessibility', () => {
         endpoint.path ===
         '/pl/course_instance/:course_instance_id/instructor/assessment/:assessment_id/print'
           ? { ...routeParams, assessment_id: printAssessmentId }
-          : endpoint.path ===
-              '/pl/course_instance/:course_instance_id/assessment_instance/:assessment_instance_id/grace'
+          : endpoint.path === EXAM_GRACE_ROUTE
             ? { ...routeParams, assessment_instance_id: graceAssessmentInstanceId }
             : routeParams;
       const missingParams = getMissingRouteParams(endpoint.path, params);
