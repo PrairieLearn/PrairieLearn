@@ -218,7 +218,8 @@ export function initializeExamGrace(
     const showStatus = (
       outcome: 'saved' | 'unconfirmed' | 'captureFailed' | 'discarded' | 'clean' | 'expired',
     ) => {
-      const ungradedWorkspace = outcome === 'clean' && options.variantId !== undefined;
+      const workspaceTab = options.variantId !== undefined;
+      const resumeWorkspace = workspaceTab && (outcome === 'clean' || outcome === 'captureFailed');
       settled = true;
       window.clearTimeout(timer);
       tabs.setPendingQuestion(null);
@@ -246,7 +247,7 @@ export function initializeExamGrace(
           heading: modalElement.querySelector<HTMLElement>('.modal-title')!,
           tabs,
           onActive:
-            ungradedWorkspace || outcome === 'unconfirmed'
+            resumeWorkspace || outcome === 'unconfirmed'
               ? (context, remainingMS) => {
                   Object.assign(config.context, context);
                   resume(remainingMS);
@@ -266,7 +267,7 @@ export function initializeExamGrace(
               ? `Unsaved work for ${questionLabel} was discarded.`
               : outcome === 'unconfirmed' || outcome === 'captureFailed'
                 ? 'Your exam time has ended.'
-                : ungradedWorkspace
+                : outcome === 'clean' && workspaceTab
                   ? 'This workspace has no files configured for grading.'
                   : outcome === 'clean'
                     ? 'There are no unsaved answers on this tab.'

@@ -1043,9 +1043,6 @@ test('freezes an expired workspace and offers deadline files from clean tabs', a
   await expect(
     workspaceTab.getByRole('dialog', { name: 'Workspace files not submitted' }),
   ).toContainText(captureError);
-  await workspaceTab.goto(`/pl/workspace/${workspaceId}`);
-  await expect(workspaceTab).toHaveURL(`${exam.overviewUrl}/grace`);
-  await expect(workspaceTab.getByTitle('Workspace', { exact: true })).toHaveCount(0);
 
   const workspaceSaveIds: string[] = [];
   await page.route('**/trpc/examGrace.saveWorkspace', async (route) => {
@@ -1067,6 +1064,17 @@ test('freezes an expired workspace and offers deadline files from clean tabs', a
   await expect(questionModal).toHaveAccessibleName('Answers saved');
   expect(workspaceSaveIds).toHaveLength(2);
   expect(workspaceSaveIds[1]).toBe(workspaceSaveIds[0]);
+  await page.goto(`/pl/workspace/${workspaceId}`);
+  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page.getByTitle('Workspace', { exact: true })).toHaveCount(0);
+
+  await extendExam(exam.assessmentInstanceId, student, afterDeadline(60_000));
+  await workspaceTab.clock.fastForward(2_000);
+  await expect(workspaceModal).not.toBeVisible();
+  await expect(workspaceTab).toHaveURL(`/pl/workspace/${workspaceId}`);
+  await expect(
+    workspaceTab.frameLocator('iframe[title="Workspace"]').getByRole('textbox'),
+  ).toHaveValue('Final workspace files');
 });
 
 for (const hasGradedFiles of [true, false]) {
