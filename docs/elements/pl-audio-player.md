@@ -57,7 +57,7 @@ To allow two playback sessions with pausing and resuming, but no seeking:
 
 ### Audio sources
 
-Choose exactly one source: `file-name` or `url`. Supported file extensions are `.aac`, `.flac`, `.m4a`, `.mp3`, `.oga`, `.ogg`, and `.wav`, matched case-insensitively.
+Choose exactly one source: `file-name` or `url`. Supported file extensions are `.aac`, `.flac`, `.m4a`, `.mp3`, `.oga`, `.ogg`, and `.wav`, matched _case-insensitively_.
 
 !!! warning "Audio playback depends on the device a student uses"
 
