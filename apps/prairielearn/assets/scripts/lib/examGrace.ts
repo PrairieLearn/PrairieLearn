@@ -267,8 +267,10 @@ export function initializeExamGrace(
             { token: current?.token ?? config.context.token },
             { signal: AbortSignal.timeout(GRACE_ACCESS_TIMEOUT_MS) },
           );
-          if (!settled && status.phase === 'grace' && updateSavingTime(status, requestedAt)) {
-            return 'grace' as const;
+          if (!settled && status.phase === 'grace') {
+            return updateSavingTime(status, requestedAt)
+              ? ('grace' as const)
+              : ('unknown' as const);
           }
           if (status.phase !== 'active') return 'ended' as const;
           const remainingMS =

@@ -178,9 +178,12 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
       await page.goto(`${exam.overviewUrl}/grace`);
       await expect(page.getByRole('heading', { name: 'Time limit expired' })).toBeVisible();
       await expect(page.getByRole('navigation', { name: 'Global navigation' })).toBeVisible();
-      await page.route('**/trpc/examGrace.status?*', (route) => route.abort(), { times: 1 });
+      // Leave the request pending until the overview restores Retry.
+      await page.route('**/trpc/examGrace.status?*', () => {}, { times: 1 });
       await page.reload();
-      await expect(page.getByRole('heading', { name: 'Unable to check your exam' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Unable to check your exam' })).toBeVisible({
+        timeout: 10_000,
+      });
       await page.getByRole('button', { name: 'Try again', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Time limit expired' })).toBeVisible();
       await page.goto(exam.overviewUrl);
@@ -294,6 +297,27 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
   await expect
     .poll(async () => (await selectAssessmentInstanceById(exam.assessmentInstanceId)).open)
     .toBe(false);
+});
+
+test('restores ordinary access when the deadline is extended just before Finish', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id);
+  await setDate(page, baseURL, afterDeadline(EXAM_GRACE_FINALIZATION_DELAY_MS + 1_000), 'Public');
+  await page.route(
+    '**/trpc/examGrace.finish',
+    async (route) => {
+      await extendExam(exam.assessmentInstanceId, student, afterDeadline(120_000));
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.goto(`${exam.overviewUrl}/grace`);
+  await expect(page).toHaveURL(exam.overviewUrl);
+  expect((await selectAssessmentInstanceById(exam.assessmentInstanceId)).open).toBe(true);
 });
 
 test('lists only the other question tabs that still have unsaved answers', async ({
@@ -519,8 +543,7 @@ test('retries the same admitted save when its successful response stalls', async
   await modal.getByRole('button', { name: 'Try again', exact: true }).click();
   const retriedSave = (await retriedSaveRequest).postDataJSON() as { json: { saveId: string } };
   expect(retriedSave.json.saveId).toBe(firstSave.json.saveId);
-  await expect(page).toHaveURL(exam.questionUrl);
-  await expect(modal).toHaveAccessibleName('Finishing your exam');
+  await expect(page).toHaveURL(`${exam.overviewUrl}?timeLimitExpired=true`);
   const submission = await queryRow(
     sql.select_latest_submission,
     { instance_question_id: exam.instanceQuestionId },
@@ -616,7 +639,8 @@ test('does not restart the save countdown when a grace response arrives after it
   await expect(modal.getByRole('button', { name: 'Check again' })).toBeEnabled();
   await expect(modal.getByRole('button', { name: 'Save answers' })).toBeHidden();
   await modal.getByRole('button', { name: 'Check again' }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Finishing your exam');
+  await expect(page).toHaveURL(exam.questionUrl);
 });
 
 test('keeps the question editable after a deadline extension', async ({
@@ -687,7 +711,8 @@ test('saves at a short extended deadline when a separate grant refresh is unavai
   await page.clock.fastForward(31_000);
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Answers saved');
+  await expect(page).toHaveURL(exam.questionUrl);
   const submission = await queryRow(
     sql.select_latest_submission,
     { instance_question_id: exam.instanceQuestionId },

@@ -1,5 +1,3 @@
-import { TRPCClientError } from '@trpc/client';
-
 import { parseHTMLElement } from '@prairielearn/browser-utils';
 import { html } from '@prairielearn/html';
 
@@ -7,13 +5,13 @@ import { skipNextFormConfirmation } from '../../../src/lib/client/confirm-on-unl
 import {
   type ExamGraceClientContext,
   readExamGraceToken,
-  rememberExamGraceToken,
 } from '../../../src/lib/client/exam-grace.js';
 import {
   type AssessmentInstanceTrpcClientOptions,
   createAssessmentInstanceTrpcClient,
 } from '../../../src/trpc/assessmentInstance/client.js';
 
+import { createExamGraceStatusRequests, isExamGraceForbidden } from './examGraceStatusRequests.js';
 import type { initializeExamGraceTabs } from './examGraceTabs.js';
 
 export function renderExamGracePendingTabs(container: HTMLElement, questions: string[]) {
@@ -47,7 +45,10 @@ export function initializeExamGraceStatus(
   },
 ) {
   const client = createAssessmentInstanceTrpcClient(options);
-  let token = options.token ?? readExamGraceToken(options.assessmentInstanceId);
+  const requests = createExamGraceStatusRequests(
+    client,
+    options.token ?? readExamGraceToken(options.assessmentInstanceId),
+  );
   const message = container.querySelector<HTMLElement>('#exam-grace-message')!;
   const countdown = container.querySelector<HTMLElement>('#exam-grace-countdown')!;
   const countdownRow = container.querySelector<HTMLElement>('[data-grace-status-countdown]')!;
@@ -79,50 +80,37 @@ export function initializeExamGraceStatus(
   const remainingAt = (end: string, serverNow: string, startedAt: number) =>
     Math.max(0, Date.parse(end) - Date.parse(serverNow) - (performance.now() - startedAt));
 
-  const refreshContext = async () => {
-    const context = await client.examGrace.context.query();
-    rememberExamGraceToken(context);
-    return context;
-  };
   const showRetry = () => {
     heading.textContent = 'Unable to check your exam';
     message.textContent = 'The connection was interrupted. Please try again.';
     countdownRow.hidden = true;
     retry.hidden = false;
   };
+  const resumeActive = async ({
+    status,
+    startedAt,
+    context,
+  }: Awaited<ReturnType<typeof requests.load>>) => {
+    if (!onActive) {
+      navigate(ordinaryOverview);
+      return;
+    }
+    const grant = context ?? (await requests.refreshContext());
+    const remainingMS = remainingAt(status.deadline, status.serverNow, startedAt);
+    if (grant.canSave && grant.deadline === status.deadline && remainingMS > 0) {
+      onActive(grant, remainingMS);
+    } else {
+      showRetry();
+    }
+  };
   const refresh = async () => {
     clearTimers();
     retry.hidden = true;
     try {
-      let context: ExamGraceClientContext | undefined;
-      if (!token) {
-        context = await refreshContext();
-        token = context.token;
-      }
-      let startedAt = performance.now();
-      let status;
-      try {
-        status = await client.examGrace.status.query({ token });
-      } catch (error) {
-        if (!(error instanceof TRPCClientError) || error.data?.code !== 'FORBIDDEN') throw error;
-        // A proctor may have restored access by extending the exam deadline.
-        context = await refreshContext();
-        token = context.token;
-        startedAt = performance.now();
-        status = await client.examGrace.status.query({ token });
-      }
+      const current = await requests.load();
+      const { status, startedAt } = current;
       if (status.phase === 'active') {
-        if (!onActive) {
-          navigate(ordinaryOverview);
-          return;
-        }
-        context ??= await refreshContext();
-        const remainingMS = remainingAt(status.deadline, status.serverNow, startedAt);
-        if (context.canSave && context.deadline === status.deadline && remainingMS > 0) {
-          onActive(context, remainingMS);
-        } else {
-          showRetry();
-        }
+        await resumeActive(current);
         return;
       } else if (status.phase === 'grace') {
         heading.textContent = graceHeading;
@@ -154,7 +142,11 @@ export function initializeExamGraceStatus(
         if (remaining > 0) {
           timeout = window.setTimeout(() => void refresh(), remaining);
         } else {
-          const finished = await client.examGrace.finish.mutate({ token });
+          const finished = await requests.finish();
+          if (finished.status === 'active') {
+            await resumeActive(finished.current);
+            return;
+          }
           if (finished.status === 'finished') {
             navigate(`${ordinaryOverview}?timeLimitExpired=true`);
           } else {
@@ -164,7 +156,7 @@ export function initializeExamGraceStatus(
       }
       updatePendingQuestions();
     } catch (error) {
-      if (error instanceof TRPCClientError && error.data?.code === 'FORBIDDEN') {
+      if (isExamGraceForbidden(error)) {
         unavailable();
         return;
       }
