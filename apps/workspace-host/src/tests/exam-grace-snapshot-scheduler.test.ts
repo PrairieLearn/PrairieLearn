@@ -57,7 +57,7 @@ describe('exam workspace snapshot scheduler', () => {
       deadline: Date;
       states: { id: string; paused: boolean; inspections: number; pauses: number }[];
       client: sqldb.PoolClient;
-      release: () => void;
+      drain: () => Promise<void>;
     }) => Promise<void>,
     {
       beforeArming,
@@ -121,7 +121,11 @@ describe('exam workspace snapshot scheduler', () => {
       postgresConfig: postgres.getPoolConfig(),
     });
     const clients: sqldb.PoolClient[] = [];
-    const release = () => clients.splice(0).forEach((client) => client.release());
+    let stopped: Promise<void> | undefined;
+    const drain = () => {
+      clients.splice(0).forEach((client) => client.release());
+      return (stopped ??= stop());
+    };
     try {
       // The initial poll has armed every deadline. Occupy the pool before allowing a freeze.
       clients.push(await sqldb.getClientAsync());
@@ -131,31 +135,28 @@ describe('exam workspace snapshot scheduler', () => {
       await vi.advanceTimersByTimeAsync(deadline.getTime() - Date.now() - 1);
       await frozen.promise;
       await vi.advanceTimersByTimeAsync(2);
-      await test({ root: directory.path, deadline, states, client: clients[0]!, release });
+      await test({ root: directory.path, deadline, states, client: clients[0]!, drain });
     } finally {
-      release();
-      await stop();
+      await drain();
       vi.useRealTimers();
       config.workspaceHostHomeDirRoot = previousRoot;
     }
   }
 
   it('captures armed workspaces through connection contention and completed launches', async () => {
-    await withBlockedCaptures(3, async ({ root, deadline, release }) => {
-      release();
-      await vi.waitFor(async () => {
-        const snapshots = await sqldb.queryRows(
-          sql.select_snapshots,
-          {},
-          z.object({ captured_at: z.date().nullable(), capture_error: z.string().nullable() }),
-        );
-        expect(snapshots).toHaveLength(3);
-        for (const snapshot of snapshots) {
-          assert.isNotNull(snapshot.captured_at);
-          assert.isAtMost(snapshot.captured_at.getTime(), deadline.getTime());
-          assert.isNull(snapshot.capture_error);
-        }
-      });
+    await withBlockedCaptures(3, async ({ root, deadline, drain }) => {
+      await drain();
+      const snapshots = await sqldb.queryRows(
+        sql.select_snapshots,
+        {},
+        z.object({ captured_at: z.date().nullable(), capture_error: z.string().nullable() }),
+      );
+      expect(snapshots).toHaveLength(3);
+      for (const snapshot of snapshots) {
+        assert.isNotNull(snapshot.captured_at);
+        assert.isAtMost(snapshot.captured_at.getTime(), deadline.getTime());
+        assert.isNull(snapshot.capture_error);
+      }
       const extractedPath = path.join(root, 'extracted');
       await extractZipArchive({
         archivePath: workspaceUtils.getWorkspaceExamGraceSnapshotPath(root, '3', 1, deadline),
@@ -172,24 +173,22 @@ describe('exam workspace snapshot scheduler', () => {
   it('skips superseded deadlines and captures one still required by another student', async () => {
     await withBlockedCaptures(
       4,
-      async ({ states, release }) => {
-        release();
-        await vi.waitFor(async () => {
-          const captures = await sqldb.queryRows(
-            sql.select_snapshots,
-            z.object({
-              captured_at: z.date().nullable(),
-              capture_error: z.string().nullable(),
-            }),
-          );
-          expect(captures.map((capture) => capture.captured_at !== null)).toEqual([
-            false,
-            false,
-            true,
-            false,
-          ]);
-          expect(captures.every((capture) => capture.capture_error === null)).toBe(true);
-        });
+      async ({ states, drain }) => {
+        await drain();
+        const captures = await sqldb.queryRows(
+          sql.select_snapshots,
+          z.object({
+            captured_at: z.date().nullable(),
+            capture_error: z.string().nullable(),
+          }),
+        );
+        expect(captures.map((capture) => capture.captured_at !== null)).toEqual([
+          false,
+          false,
+          true,
+          false,
+        ]);
+        expect(captures.every((capture) => capture.capture_error === null)).toBe(true);
         expect(states[0].inspections).toBe(0);
         expect(states.map((state) => state.pauses)).toEqual([0, 0, 1, 0]);
       },
@@ -246,7 +245,7 @@ describe('exam workspace snapshot scheduler', () => {
   it.each(['relaunch', 'resume'] as const)(
     'rejects a workspace that changes through %s while its capture waits for a connection',
     async (change) => {
-      await withBlockedCaptures(1, async ({ root, states, client, release }) => {
+      await withBlockedCaptures(1, async ({ root, states, client, drain }) => {
         if (change === 'relaunch') {
           await sqldb.queryWithClientAsync(client, sql.change_launch_uuid, {});
         } else {
@@ -256,16 +255,14 @@ describe('exam workspace snapshot scheduler', () => {
             'Changes after the deadline',
           );
         }
-        release();
-        await vi.waitFor(async () => {
-          const snapshot = await sqldb.queryRow(
-            sql.select_snapshots,
-            {},
-            z.object({ captured_at: z.date().nullable(), capture_error: z.string().nullable() }),
-          );
-          assert.isNull(snapshot.captured_at);
-          assert.isNotNull(snapshot.capture_error);
-        });
+        await drain();
+        const snapshot = await sqldb.queryRow(
+          sql.select_snapshots,
+          {},
+          z.object({ captured_at: z.date().nullable(), capture_error: z.string().nullable() }),
+        );
+        assert.isNull(snapshot.captured_at);
+        assert.isNotNull(snapshot.capture_error);
         expect(await fs.readdir(path.join(root, 'workspace-1-1'))).toEqual(['current']);
       });
     },
