@@ -291,8 +291,12 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
     .toBe(false);
 });
 
-for (const change of ['extended', 'removed'] as const) {
-  test(`restores ordinary access when the deadline is ${change} just before Finish`, async ({
+for (const { outcome, deadlineOffset } of [
+  { outcome: 'restores ordinary access after an extension', deadlineOffset: 120_000 },
+  { outcome: 'restores ordinary access after time limit removal', deadlineOffset: null },
+  { outcome: 'shows the new grace window', deadlineOffset: EXAM_GRACE_SERVER_DURATION_MS },
+]) {
+  test(`${outcome} when the deadline changes just before Finish`, async ({
     page,
     baseURL,
     courseInstance,
@@ -306,14 +310,21 @@ for (const change of ['extended', 'removed'] as const) {
         await setExamDeadline(
           exam.assessmentInstanceId,
           student,
-          change === 'removed' ? null : afterDeadline(120_000),
+          deadlineOffset === null ? null : afterDeadline(deadlineOffset),
         );
         await route.continue();
       },
       { times: 1 },
     );
     await page.goto(`${exam.overviewUrl}/grace`);
-    await expect(page).toHaveURL(exam.overviewUrl);
+    if (deadlineOffset === EXAM_GRACE_SERVER_DURATION_MS) {
+      await expect(
+        page.getByRole('heading', { name: 'Save your work on other tabs' }),
+      ).toBeVisible();
+      await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+    } else {
+      await expect(page).toHaveURL(exam.overviewUrl);
+    }
     expect((await selectAssessmentInstanceById(exam.assessmentInstanceId)).open).toBe(true);
   });
 }
