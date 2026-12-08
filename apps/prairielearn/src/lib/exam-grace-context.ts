@@ -124,7 +124,7 @@ export async function resolveExamGraceDeadline({
 }
 
 /** The caller must hold the assessment lock through the decision to close the assessment. */
-export async function isExamGracePeriodActive({
+export async function shouldDeferExamAutoFinish({
   assessmentInstance,
   now,
 }: {
@@ -161,7 +161,8 @@ export async function isExamGracePeriodActive({
       userId: context.user_id,
       examAccessEnd: null,
     });
-    if (expiry !== null && isWithinWindow(expiry.deadline)) return true;
+    // PrairieTest controls when its exams end, even after the grace window for saving has passed.
+    if (expiry && (expiry.source === 'prairietest' || isWithinWindow(expiry.deadline))) return true;
   }
   return false;
 }
