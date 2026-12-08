@@ -10,7 +10,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import * as autoFinishExams from '../cron/autoFinishExams.js';
 import { makeAssessmentInstance } from '../lib/assessment.js';
-import { EXAM_GRACE_SERVER_DURATION_MS } from '../lib/client/exam-grace.js';
+import { EXAM_GRACE_FINALIZATION_DELAY_MS } from '../lib/client/exam-grace.js';
 import { config } from '../lib/config.js';
 import { beginExamGraceSave } from '../lib/exam-grace.js';
 import { features } from '../lib/features/index.js';
@@ -86,7 +86,7 @@ describe('Auto-finish exams', () => {
 
   test('defers an idle exam selected before a grace admission commits', async () => {
     await withConfig({ features: { 'exam-grace-period': true } }, async () => {
-      const deadline = new Date(Date.now() - EXAM_GRACE_SERVER_DURATION_MS - 1_000);
+      const deadline = new Date(Date.now() - EXAM_GRACE_FINALIZATION_DELAY_MS - 1_000);
       const { assessmentInstanceId, user, variant } = await createIdleExam(deadline);
 
       const locked = withResolvers<number>();
@@ -176,7 +176,7 @@ describe('Auto-finish exams', () => {
         await deleteAssessmentInstanceGraceSave(admission.id);
 
         vi.useFakeTimers({ toFake: ['Date'] });
-        vi.setSystemTime(new Date(deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS));
+        vi.setSystemTime(new Date(deadline.getTime() + EXAM_GRACE_FINALIZATION_DELAY_MS));
         await autoFinishExams.run();
         expect((await selectAssessmentInstanceById(assessmentInstanceId)).open).toBe(false);
       } finally {
@@ -208,7 +208,7 @@ describe('Auto-finish exams', () => {
           expect((await selectAssessmentInstanceById(assessmentInstanceId)).open).toBe(true);
           try {
             vi.useFakeTimers({ toFake: ['Date'] });
-            vi.setSystemTime(new Date(deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS));
+            vi.setSystemTime(new Date(deadline.getTime() + EXAM_GRACE_FINALIZATION_DELAY_MS));
             await autoFinishExams.run();
             expect((await selectAssessmentInstanceById(assessmentInstanceId)).open).toBe(false);
           } finally {

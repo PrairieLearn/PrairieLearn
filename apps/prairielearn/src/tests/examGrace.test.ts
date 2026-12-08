@@ -23,7 +23,10 @@ import { generatePrefixCsrfToken, generateSignedToken } from '@prairielearn/sign
 import { IdSchema } from '@prairielearn/zod';
 
 import { makeAssessmentInstance, selectAssessmentInstanceLog } from '../lib/assessment.js';
-import { EXAM_GRACE_SERVER_DURATION_MS } from '../lib/client/exam-grace.js';
+import {
+  EXAM_GRACE_FINALIZATION_DELAY_MS,
+  EXAM_GRACE_SERVER_DURATION_MS,
+} from '../lib/client/exam-grace.js';
 import { getAssessmentInstanceTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { SubmissionSchema, type User, VariantSchema } from '../lib/db-types.js';
@@ -431,7 +434,9 @@ describe('Exam grace server', { concurrent: false }, () => {
       expect(await client(fixture, at(34_000)).finish.mutate({ token })).toEqual({
         status: 'waiting',
       });
-      expect(await client(fixture, at(35_001)).finish.mutate({ token })).toEqual({
+      expect(
+        await client(fixture, at(EXAM_GRACE_FINALIZATION_DELAY_MS)).finish.mutate({ token }),
+      ).toEqual({
         status: 'finished',
       });
       expect(await client(fixture, at(60_100)).save.mutate(input)).toEqual(saved);
@@ -503,10 +508,16 @@ describe('Exam grace server', { concurrent: false }, () => {
         token,
         variantId: fixture.variantId,
       });
-      expect(await client(fixture, at(35_001)).finish.mutate({ token })).toEqual({
+      expect(
+        await client(fixture, at(EXAM_GRACE_FINALIZATION_DELAY_MS)).finish.mutate({ token }),
+      ).toEqual({
         status: 'waiting',
       });
-      const timerFinished = await finishViaForm(fixture, at(35_001), 'timeLimitFinish');
+      const timerFinished = await finishViaForm(
+        fixture,
+        at(EXAM_GRACE_FINALIZATION_DELAY_MS),
+        'timeLimitFinish',
+      );
       expect(timerFinished.status).toBe(302);
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(true);
       expect(
@@ -656,8 +667,8 @@ describe('Exam grace server', { concurrent: false }, () => {
     },
     {
       timing: 'arrives during grace and finishes parsing after the saving window',
-      receivedAt: at(1_000),
-      parsedAt: at(EXAM_GRACE_SERVER_DURATION_MS + 2_000),
+      receivedAt: at(EXAM_GRACE_SERVER_DURATION_MS - 1_000),
+      parsedAt: at(EXAM_GRACE_SERVER_DURATION_MS + 1_000),
       admitted: true,
     },
     {
@@ -680,13 +691,21 @@ describe('Exam grace server', { concurrent: false }, () => {
           parsedAt,
         );
         vi.setSystemTime(parsedAt);
-        begin.release();
+        try {
+          if (admitted) {
+            expect(await client(fixture, parsedAt).finish.mutate({ token })).toEqual({
+              status: 'waiting',
+            });
+          }
+        } finally {
+          begin.release();
+        }
         expect((await begin.result).status).toBe(admitted ? 200 : 403);
       } finally {
         vi.useRealTimers();
       }
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(true);
-      const afterCutoff = client(fixture, at(EXAM_GRACE_SERVER_DURATION_MS + 2_000));
+      const afterCutoff = client(fixture, at(EXAM_GRACE_FINALIZATION_DELAY_MS));
       expect(await afterCutoff.finish.mutate({ token })).toEqual({
         status: admitted ? 'waiting' : 'finished',
       });
@@ -742,7 +761,9 @@ describe('Exam grace server', { concurrent: false }, () => {
         at(36_000),
       );
       try {
-        expect(await client(fixture, at(36_100)).finish.mutate({ token })).toEqual({
+        expect(
+          await client(fixture, at(EXAM_GRACE_FINALIZATION_DELAY_MS)).finish.mutate({ token }),
+        ).toEqual({
           status: 'waiting',
         });
       } finally {
@@ -750,7 +771,9 @@ describe('Exam grace server', { concurrent: false }, () => {
       }
       expect((await upload.result).status).toBe(200);
       expect((await latestSubmission(fixture)).raw_submitted_answer).toEqual({ c: '17' });
-      expect(await client(fixture, at(36_200)).finish.mutate({ token })).toEqual({
+      expect(
+        await client(fixture, at(EXAM_GRACE_FINALIZATION_DELAY_MS + 100)).finish.mutate({ token }),
+      ).toEqual({
         status: 'finished',
       });
     });

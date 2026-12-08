@@ -7,7 +7,7 @@ import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 import { insertWorkspaceExamGraceSnapshots } from '../models/workspace-exam-grace-snapshot.js';
 
 import {
-  EXAM_GRACE_SERVER_DURATION_MS,
+  EXAM_GRACE_FINALIZATION_DELAY_MS,
   type ExamGraceClientContext,
   type ExamGraceSource,
 } from './client/exam-grace.js';
@@ -134,7 +134,7 @@ export async function isExamGracePeriodActive({
   now: Date;
 }): Promise<boolean> {
   const isWithinWindow = (deadline: Date) =>
-    deadline <= now && now.getTime() < deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
+    deadline <= now && now.getTime() < deadline.getTime() + EXAM_GRACE_FINALIZATION_DELAY_MS;
   if (
     assessmentInstance.mode !== 'Exam' &&
     (!assessmentInstance.date_limit || !isWithinWindow(assessmentInstance.date_limit))

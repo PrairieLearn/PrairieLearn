@@ -12,7 +12,10 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { makeAssessmentInstance } from '../../lib/assessment.js';
 import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
-import { EXAM_GRACE_SERVER_DURATION_MS } from '../../lib/client/exam-grace.js';
+import {
+  EXAM_GRACE_FINALIZATION_DELAY_MS,
+  EXAM_GRACE_SERVER_DURATION_MS,
+} from '../../lib/client/exam-grace.js';
 import { SubmissionSchema, type User } from '../../lib/db-types.js';
 import {
   selectAssessmentInstanceById,
@@ -276,11 +279,11 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
     animations: 'disabled',
   });
 
-  await setDate(page, baseURL, afterDeadline(34_000), 'Public');
-  await page.clock.fastForward(3_000);
+  await setDate(page, baseURL, afterDeadline(EXAM_GRACE_FINALIZATION_DELAY_MS - 1_000), 'Public');
+  await page.clock.fastForward(EXAM_GRACE_FINALIZATION_DELAY_MS - 32_000);
   expect((await selectAssessmentInstanceById(exam.assessmentInstanceId)).open).toBe(true);
 
-  await setDate(page, baseURL, afterDeadline(36_000), 'Public');
+  await setDate(page, baseURL, afterDeadline(EXAM_GRACE_FINALIZATION_DELAY_MS + 1_000), 'Public');
   await page.clock.fastForward(2_000);
   await expect
     .poll(async () => (await selectAssessmentInstanceById(exam.assessmentInstanceId)).open)
@@ -460,7 +463,7 @@ test('retries a stalled admission after the server cutoff and saves the frozen a
   await retry.click();
   const retried = (await retryRequest).postDataJSON() as { json: { saveId: string } };
   expect(retried.json.saveId).toBe(first.json.saveId);
-  await expect(page).toHaveURL(`${exam.overviewUrl}?timeLimitExpired=true`);
+  await expect(modal).toHaveAccessibleName('Finishing your exam');
   const submission = await queryRow(
     sql.select_latest_submission,
     { instance_question_id: exam.instanceQuestionId },

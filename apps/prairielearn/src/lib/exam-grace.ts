@@ -25,6 +25,7 @@ import { closeAssessmentInstance, gradeAssessmentInstance } from './assessment.j
 import {
   EXAM_GRACE_ADMISSION_DURATION_MS,
   EXAM_GRACE_CLIENT_DURATION_MS,
+  EXAM_GRACE_FINALIZATION_DELAY_MS,
   EXAM_GRACE_SERVER_DURATION_MS,
 } from './client/exam-grace.js';
 import {
@@ -277,7 +278,7 @@ export async function saveExamGraceWorkspace(options: ExamGraceSaveOptions) {
 
 export async function getExamGraceStatus(context: VerifiedExamGraceContext, now: Date) {
   const clientEnd = context.deadline.getTime() + EXAM_GRACE_CLIENT_DURATION_MS;
-  const serverEnd = context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
+  const serverEnd = context.deadline.getTime() + EXAM_GRACE_FINALIZATION_DELAY_MS;
   const pending = await hasActiveAssessmentInstanceGraceSaves({
     assessment_instance_id: context.assessmentInstance.id,
     now,
@@ -318,7 +319,7 @@ export async function finishExamGracePeriod({
       throw new HttpStatusError(403, 'The exam time limit has changed');
     }
     if (!instance.open) return instance.grading_needed;
-    if (processingNow.getTime() < context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS) {
+    if (processingNow.getTime() < context.deadline.getTime() + EXAM_GRACE_FINALIZATION_DELAY_MS) {
       return null;
     }
     await deleteExpiredAssessmentInstanceGraceSaves({
