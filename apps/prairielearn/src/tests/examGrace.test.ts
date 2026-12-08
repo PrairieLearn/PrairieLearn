@@ -695,11 +695,9 @@ describe('Exam grace server', { concurrent: false }, () => {
         );
         vi.setSystemTime(parsedAt);
         try {
-          if (admitted) {
-            expect(await client(fixture, parsedAt).finish.mutate({ token })).toEqual({
-              status: 'waiting',
-            });
-          }
+          expect(await client(fixture, parsedAt).finish.mutate({ token })).toEqual({
+            status: 'waiting',
+          });
         } finally {
           begin.release();
         }
