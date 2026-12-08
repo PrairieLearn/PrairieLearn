@@ -236,6 +236,24 @@ describe('Exam grace server', { concurrent: false }, () => {
           client(fixture, at(1_000), 'Public', otherUser).status.query({ token }),
         ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
       });
+      await execute(sql.set_assessment_instance_dates, {
+        assessment_instance_id: fixture.assessmentInstanceId,
+        date: start,
+        date_limit: null,
+      });
+      const untimed = client(fixture, at(1_000));
+      expect(await untimed.status.query()).toEqual({ phase: 'untimed' });
+      await expect(untimed.context.query()).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      await expect(
+        untimed.beginSave.mutate({ token, variantId: fixture.variantId }),
+      ).rejects.toMatchObject({
+        data: { code: 'FORBIDDEN' },
+      });
+      await withUser(otherUser, async () => {
+        await expect(
+          client(fixture, at(1_000), 'Public', otherUser).status.query(),
+        ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      });
     });
   });
 
@@ -420,7 +438,7 @@ describe('Exam grace server', { concurrent: false }, () => {
   test('retries a completed save without duplicating it or delaying finalization', async () => {
     await withExam(async (fixture) => {
       const { token } = await client(fixture, start).context.query();
-      const admission = await client(fixture, at(1_000)).beginSave.mutate({
+      const admission = await client(fixture, at(20_000)).beginSave.mutate({
         token,
         variantId: fixture.variantId,
       });
@@ -429,7 +447,7 @@ describe('Exam grace server', { concurrent: false }, () => {
         saveId: admission.id,
         formData: { __variant_id: fixture.variantId, c: '17' },
       };
-      const saved = await client(fixture, at(2_000)).save.mutate(input);
+      const saved = await client(fixture, at(21_000)).save.mutate(input);
       expect(await client(fixture, at(31_000)).save.mutate(input)).toEqual(saved);
       expect(await client(fixture, at(34_000)).finish.mutate({ token })).toEqual({
         status: 'waiting',

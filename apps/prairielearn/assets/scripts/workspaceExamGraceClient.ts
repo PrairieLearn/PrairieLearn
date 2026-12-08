@@ -28,6 +28,7 @@ onDocumentReady(() => {
       { ...data, serverRemainingMS, serverTimeLimitMS },
       {
         signal: countdown.signal,
+        serverClock: controller.serverClock,
         onExpire: () => {
           if (countdown.signal.aborted) return;
           countdown.abort();

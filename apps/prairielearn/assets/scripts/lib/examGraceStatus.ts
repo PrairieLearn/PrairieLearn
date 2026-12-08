@@ -89,7 +89,7 @@ export function initializeExamGraceStatus(
     startedAt,
     context,
   }: Awaited<ReturnType<typeof requests.load>>) => {
-    if (!onActive) {
+    if (status.phase === 'untimed' || !onActive) {
       navigate(ordinaryOverview);
       return;
     }
@@ -107,7 +107,7 @@ export function initializeExamGraceStatus(
     try {
       const current = await requests.load();
       const { status, startedAt } = current;
-      if (status.phase === 'active') {
+      if (status.phase === 'active' || status.phase === 'untimed') {
         await resumeActive(current);
         return;
       } else if (status.phase === 'grace') {
@@ -143,7 +143,9 @@ export function initializeExamGraceStatus(
             await resumeActive(finished.current);
             return;
           }
-          if (finished.status === 'finished') {
+          if (finished.status === 'untimed') {
+            navigate(ordinaryOverview);
+          } else if (finished.status === 'finished') {
             navigate(`${ordinaryOverview}?timeLimitExpired=true`);
           } else {
             timeout = window.setTimeout(() => void refresh(), 2000);

@@ -66,6 +66,10 @@ export function createExamGraceStatusRequests(
       if (!isExamGraceForbidden(error)) throw error;
       // A proctor can extend the exam between the finishing status and this mutation.
       const current = await loadFresh();
+      if (current.status.phase === 'untimed') return { status: 'untimed' as const };
+      if (current.status.phase === 'grace' || current.status.phase === 'finishing') {
+        return { status: 'waiting' as const };
+      }
       if (current.status.phase !== 'active') throw error;
       return { status: 'active' as const, current };
     }

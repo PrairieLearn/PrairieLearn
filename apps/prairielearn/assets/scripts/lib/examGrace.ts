@@ -25,6 +25,7 @@ import {
   isQuestionFormDirty,
   resetQuestionFormState,
 } from './questionForm.js';
+import { createServerClock } from './serverClock.js';
 
 export function initializeExamGrace(
   config: ExamGraceClientConfig,
@@ -40,7 +41,7 @@ export function initializeExamGrace(
     updateOtherTabs(),
   );
   const questionLabel = config.questionLabel ?? 'This question';
-  let serverClockOrigin = performance.now() - Date.parse(config.serverNow);
+  const serverClock = createServerClock(config.serverNow);
 
   rememberExamGraceToken(config.context);
 
@@ -51,12 +52,17 @@ export function initializeExamGrace(
     }
     return context;
   };
+  let latestTimerContext: ExamGraceClientContext | null = null;
   const fetchContext = async (lastGrant?: ExamGraceClientContext | null) => {
+    const timerContextAtStart = latestTimerContext;
     try {
       // Leave time to use the existing grant if the request stalls at expiry.
       const context = await client.examGrace.context.query(undefined, examGraceRequestOptions());
+      // An inline grant received since this request began supersedes this fallback refresh.
+      if (latestTimerContext !== timerContextAtStart) return latestTimerContext;
       return rememberContext(context);
     } catch (error) {
+      if (latestTimerContext !== timerContextAtStart) return latestTimerContext;
       if (!lastGrant?.canSave || (error instanceof TRPCClientError && error.data)) return null;
       // A lost refresh response may hide either an extension or a subsequent closure.
       // Confirm the earlier grant is still active before reopening the editor.
@@ -70,7 +76,10 @@ export function initializeExamGrace(
   };
   let pendingRefresh: ReturnType<typeof fetchContext> | undefined;
   const refreshContext = (fromTimer?: ExamGraceClientContext | null) => {
-    if (fromTimer != null) return Promise.resolve(rememberContext(fromTimer));
+    if (fromTimer != null) {
+      latestTimerContext = rememberContext(fromTimer);
+      return Promise.resolve(latestTimerContext);
+    }
     pendingRefresh ??= fetchContext().finally(() => {
       pendingRefresh = undefined;
     });
@@ -90,7 +99,7 @@ export function initializeExamGrace(
     if (question) question.inert = true;
     // A refresh started before expiry may still deliver a save grant for an extended deadline.
     const context = await fetchContext(await pendingRefresh);
-    const deadline = serverClockOrigin + Date.parse(context?.deadline ?? config.context.deadline);
+    const deadline = serverClock.toClientTime(context?.deadline ?? config.context.deadline);
     const remainingMS = deadline - performance.now();
     if (context?.canSave && remainingMS > 0) {
       if (question) question.inert = false;
@@ -170,19 +179,15 @@ export function initializeExamGrace(
     const initialStatus = new AbortController();
     let timer: number;
     const updateSavingTime = (
-      status: Awaited<ReturnType<typeof client.examGrace.status.query>>,
+      status: Exclude<
+        Awaited<ReturnType<typeof client.examGrace.status.query>>,
+        { phase: 'untimed' }
+      >,
       requestedAt: number,
     ) => {
-      // The server sampled its clock between request and response. Keep the previous estimate
-      // within those bounds so time spent waiting for the response doesn't extend the countdown.
-      const serverNow = Date.parse(status.serverNow);
-      const sampledAt = Math.min(
-        performance.now(),
-        Math.max(requestedAt, serverClockOrigin + serverNow),
-      );
-      serverClockOrigin = sampledAt - serverNow;
+      serverClock.observeSample(status.serverNow, requestedAt);
       saveDeadline = status.deadline;
-      const confirmedEnd = serverClockOrigin + Date.parse(status.clientEnd);
+      const confirmedEnd = serverClock.toClientTime(status.clientEnd);
       clientEnd = status.phase === 'grace' ? confirmedEnd : Math.min(clientEnd, confirmedEnd);
       const canSave =
         (admissionEnd ?? clientEnd) > performance.now() &&
@@ -383,7 +388,7 @@ export function initializeExamGrace(
             examGraceRequestOptions(),
           );
           admitted = true;
-          admissionEnd = serverClockOrigin + Date.parse(result.expiresAt);
+          admissionEnd = serverClock.toClientTime(result.expiresAt);
         }
         const input = { token: config.context.token, saveId };
         const save = workspaceOnly
@@ -450,7 +455,7 @@ export function initializeExamGrace(
     void client.examGrace.status
       .query({ token: config.context.token }, examGraceRequestOptions(initialStatus.signal))
       .then((status) => {
-        if (initialStatus.signal.aborted || settled) return;
+        if (initialStatus.signal.aborted || settled || status.phase === 'untimed') return;
         updateSavingTime(status, requestedAt);
         tick();
       })
@@ -460,5 +465,5 @@ export function initializeExamGrace(
       });
   };
 
-  return { expire, refreshContext };
+  return { expire, refreshContext, serverClock };
 }

@@ -20,7 +20,12 @@ router.get(
     if (includeGrant) res.set('Cache-Control', 'private, no-store');
     res.send(
       JSON.stringify({
-        ...(includeGrant ? { examGrace: await createExamGraceContext(res.locals) } : {}),
+        ...(includeGrant
+          ? {
+              examGrace: await createExamGraceContext(res.locals),
+              serverNow: res.locals.req_date.toISOString(),
+            }
+          : {}),
         serverRemainingMS: res.locals.assessment_instance_remaining_ms,
         serverTimeLimitMS: res.locals.assessment_instance_time_limit_ms,
       }),

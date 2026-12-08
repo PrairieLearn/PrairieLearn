@@ -19,6 +19,7 @@ onDocumentReady(() => {
       { ...data, serverRemainingMS, serverTimeLimitMS },
       {
         signal: abortController.signal,
+        serverClock: controller.serverClock,
         onExpire: () => {
           if (abortController.signal.aborted) return;
           abortController.abort();
