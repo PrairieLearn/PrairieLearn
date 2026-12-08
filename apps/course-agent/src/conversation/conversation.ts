@@ -22,6 +22,8 @@ import {
   type RequestChangesResult,
   type ReviewDecision,
   type ReviewPart,
+  type ReviewSnapshot,
+  type ServiceReview,
   SteerInputSchema,
   type Usage,
   UsageDecisionSchema,
@@ -247,6 +249,7 @@ interface Deadline {
  */
 interface ReviewRecord {
   id: string;
+  snapshot: ReviewSnapshot;
   result: RequestChangesResult | null;
   /**
    * Keeps the result from being delivered in a turn of its own; it goes to the agent with the
@@ -343,7 +346,7 @@ const FEEDBACK_PER_CONVERSATION = 10;
 
 const reviewKey = (reviewId: string) => `review:${reviewId}`;
 export const reviewSnapshotKey = (conversationId: string, reviewId: string) =>
-  `reviews/${conversationId}/${reviewId}.json`;
+  `reviews/${conversationId}/${reviewId}.bundle`;
 
 const DENIED: RequestChangesResult = {
   decision: 'denied',
@@ -1582,6 +1585,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const turn = this.active;
     const id = crypto.randomUUID();
     const key = reviewSnapshotKey(this.name, id);
+    let snapshot: ReviewSnapshot;
     try {
       const capture = await this.sandbox.captureReview(source, key);
       if (capture.status === 'unsupported') {
@@ -1590,6 +1594,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       if (capture.status === 'empty') {
         return { success: false, text: 'There are no course changes to review.' };
       }
+      snapshot = capture.snapshot;
     } catch (error) {
       this.reportError(error);
       return {
@@ -1621,6 +1626,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       ...this.record,
       review: {
         id,
+        snapshot,
         result: null,
         waitsForResume: false,
       },
@@ -1661,30 +1667,41 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   /** Before the agent continues, make saved local files the next review's baseline. */
   private async advanceLocalBaseline(review: ReviewRecord) {
     if (review.result?.publication.status !== 'saved_locally') return;
-    await this.sandbox.advanceLocalBaseline(reviewSnapshotKey(this.name, review.id));
+    await this.sandbox.advanceLocalBaseline(
+      reviewSnapshotKey(this.name, review.id),
+      review.snapshot.baseCommit,
+      review.snapshot.commit,
+    );
   }
 
   /**
-   * The review remains available without restoring or waking a sandbox, for good. The snapshot of
-   * file changes is kept in R2 only until the agent receives their result: pending reads include
-   * its R2 key to render the diff, while `forSave` serves it only for changes marked running. The
-   * route handler streams the R2 object directly to PrairieLearn without buffering it across RPC.
+   * The review remains available without restoring or waking a sandbox, for good. The snapshot
+   * metadata (commit SHAs) is included only while pending (or while running for `forSave`); the
+   * bundle bytes live in R2 and are streamed separately via `getReviewBundleKey`.
    */
   getReview(
     reviewId: string,
     { forSave = false }: { forSave?: boolean } = {},
-  ): { review: Omit<ChangesReview, 'snapshot'>; snapshotKey: string | null } | null {
+  ): ServiceReview | null {
     const changes = this.storedCourseChanges(reviewId);
     if (!changes) return null;
     const review = this.record.review;
     const includeSnapshot = forSave ? changes.running : !changes.running && !changes.result;
-    const snapshotKey =
-      includeSnapshot && review?.id === reviewId ? reviewSnapshotKey(this.name, reviewId) : null;
+    const snapshot = includeSnapshot && review?.id === reviewId ? review.snapshot : null;
     const { autoApproved, running, result } = changes;
-    return {
-      review: { id: reviewId, kind: 'changes', autoApproved, running, result },
-      snapshotKey,
-    };
+    return { id: reviewId, kind: 'changes', snapshot, autoApproved, running, result };
+  }
+
+  /** R2 key for the review's Git bundle when the caller is allowed to read its snapshot. */
+  getReviewBundleKey(
+    reviewId: string,
+    { forSave = false }: { forSave?: boolean } = {},
+  ): string | null {
+    const changes = this.storedCourseChanges(reviewId);
+    if (!changes) return null;
+    const includeSnapshot = forSave ? changes.running : !changes.running && !changes.result;
+    if (!includeSnapshot || this.record.review?.id !== reviewId) return null;
+    return reviewSnapshotKey(this.name, reviewId);
   }
 
   /**

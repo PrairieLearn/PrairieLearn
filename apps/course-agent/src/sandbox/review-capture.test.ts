@@ -41,6 +41,57 @@ vi.mock('@cloudflare/sandbox', () => ({
   },
 }));
 
+/** Unbundle a captured review into an isolated bare repo and inspect its changed files and contents. */
+async function inspectBundle(
+  course: string,
+  snapshot: ReviewSnapshot,
+  bundleBytes: Uint8Array,
+): Promise<{
+  additions: { path: string; mode: string; contents: Buffer }[];
+  deletions: { path: string }[];
+}> {
+  const scratch = await mkdtemp(path.join(os.tmpdir(), 'pl-inspect-bundle-'));
+  try {
+    const repo = path.join(scratch, 'repo.git');
+    const bundlePath = path.join(scratch, 'review.bundle');
+    await execa('git', ['init', '--bare', repo]);
+    if (snapshot.type === 'github') {
+      await writeFile(
+        path.join(repo, 'objects/info/alternates'),
+        `${path.join(course, '.git/objects')}\n`,
+      );
+    }
+    await writeFile(bundlePath, bundleBytes);
+    await execa('git', ['-C', repo, 'bundle', 'unbundle', bundlePath]);
+    const { stdout } = await execa(
+      'git',
+      ['-C', repo, 'diff-tree', '-r', '--no-renames', '-z', snapshot.baseCommit, snapshot.commit],
+      { encoding: 'buffer', stripFinalNewline: false },
+    );
+    const parts = Buffer.from(stdout).toString('utf8').split('\0');
+    const additions: { path: string; mode: string; contents: Buffer }[] = [];
+    const deletions: { path: string }[] = [];
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      const meta = parts[i];
+      const filePath = parts[i + 1];
+      if (!meta.startsWith(':')) continue;
+      const [, newMode, , newSha, status] = meta.slice(1).split(' ');
+      if (status === 'D') {
+        deletions.push({ path: filePath });
+      } else {
+        const { stdout: blob } = await execa('git', ['-C', repo, 'cat-file', 'blob', newSha], {
+          encoding: 'buffer',
+          stripFinalNewline: false,
+        });
+        additions.push({ path: filePath, mode: newMode, contents: Buffer.from(blob) });
+      }
+    }
+    return { additions, deletions };
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
 function createSandbox(course: string) {
   const bucket = new Map<string, Uint8Array>();
   const container = {
@@ -87,23 +138,15 @@ function createSandbox(course: string) {
     env,
   );
   let seq = 0;
-  async function capture(
-    source: Parameters<CourseSandbox['captureReview']>[0],
-  ): Promise<
-    | { status: 'saved'; key: string; snapshot: ReviewSnapshot }
-    | { status: 'empty' }
-    | { status: 'unsupported'; message: string }
-  > {
-    const key = `reviews/test/${++seq}.json`;
+  async function capture(source: Parameters<CourseSandbox['captureReview']>[0]) {
+    const key = `reviews/test/${++seq}.bundle`;
     const result = await sandbox.captureReview(source, key);
     if (result.status !== 'saved') return result;
     const raw = bucket.get(key);
-    if (!raw) throw new Error(`Expected snapshot at ${key}`);
-    return {
-      status: 'saved',
-      key,
-      snapshot: ReviewSnapshotSchema.parse(JSON.parse(Buffer.from(raw).toString('utf8'))),
-    };
+    if (!raw) throw new Error(`Expected bundle at ${key}`);
+    const snapshot = ReviewSnapshotSchema.parse(result.snapshot);
+    const files = await inspectBundle(course, snapshot, raw);
+    return { status: 'saved' as const, key, snapshot, ...files };
   }
   return { sandbox, capture };
 }
@@ -115,7 +158,6 @@ it('uses the saved local contents as the base for the next review', async () => 
   // Local sandboxes reach the course through a link into a subdirectory of the repository.
   const course = path.join(directory, 'course');
   const git = async (...args: string[]) => (await execa('git', args, { cwd: directory })).stdout;
-  const base64 = (text: string) => Buffer.from(text).toString('base64');
   try {
     await git('init', '--initial-branch=local');
     await mkdir(course);
@@ -134,17 +176,17 @@ it('uses the saved local contents as the base for the next review', async () => 
     const source = { type: 'local' as const, archiveKey: 'source', directory: 'course' };
     const first = await capture(source);
     if (first.status !== 'saved') throw new Error(`Unexpected status: ${first.status}`);
-    expect(first.snapshot).toEqual({
-      type: 'local',
-      additions: [
-        { path: 'question.html', contents: base64('B') },
-        { path: 'old', contents: base64('new') },
-      ],
-      deletions: [{ path: 'old/a.html' }],
-    });
+    expect(first.snapshot.type).toBe('local');
+    expect(first.additions).toEqual(
+      expect.arrayContaining([
+        { path: 'question.html', mode: '100644', contents: Buffer.from('B') },
+        { path: 'old', mode: '100644', contents: Buffer.from('new') },
+      ]),
+    );
+    expect(first.deletions).toEqual([{ path: 'old/a.html' }]);
     // A write after capture must still be proposed: only the approved bytes were saved.
     await writeFile(path.join(course, 'question.html'), 'C');
-    await sandbox.advanceLocalBaseline(first.key);
+    await sandbox.advanceLocalBaseline(first.key, first.snapshot.baseCommit, first.snapshot.commit);
     expect(await git('ls-tree', '-r', '--name-only', 'refs/prairielearn/saved')).toBe(
       'course/old\ncourse/question.html',
     );
@@ -152,11 +194,8 @@ it('uses the saved local contents as the base for the next review', async () => 
     const second = await capture(source);
     expect(second).toMatchObject({
       status: 'saved',
-      snapshot: {
-        type: 'local',
-        additions: [{ path: 'question.html', contents: base64('C') }],
-        deletions: [],
-      },
+      additions: [{ path: 'question.html', mode: '100644', contents: Buffer.from('C') }],
+      deletions: [],
     });
     // The agent's checkout is untouched: its commit and unstaged edits remain.
     expect(await git('rev-parse', 'HEAD')).toBe(head);
@@ -197,9 +236,9 @@ it('diffs a GitHub checkout against its base when the agent fetched without merg
         repository: 'PrairieLearn/course',
         branch: 'main',
         baseCommit: base,
-        additions: [{ path: 'question.html', contents: Buffer.from('B').toString('base64') }],
-        deletions: [],
       },
+      additions: [{ path: 'question.html', mode: '100644', contents: Buffer.from('B') }],
+      deletions: [],
     });
   } finally {
     await rm(course, { recursive: true, force: true });
@@ -233,11 +272,9 @@ it('finds the base in a shallow clone after a fetch, and explains when history w
     const { capture } = createSandbox(course);
     expect(await capture(source)).toMatchObject({
       status: 'saved',
-      snapshot: {
-        baseCommit: base,
-        additions: [{ path: 'question.html', contents: Buffer.from('B').toString('base64') }],
-        deletions: [],
-      },
+      snapshot: { baseCommit: base },
+      additions: [{ path: 'question.html', mode: '100644', contents: Buffer.from('B') }],
+      deletions: [],
     });
     // Rewriting the branch leaves no common ancestor with the checkout.
     await inUpstream('checkout', '--orphan', 'rewritten');
@@ -296,19 +333,19 @@ it('captures binary, empty, executable, and replaced files, skips submodules and
     await writeFile(path.join(course, 'replaced/a.html'), 'a');
     const captured = await capture(source);
     if (captured.status !== 'saved') throw new Error(`Unexpected status: ${captured.status}`);
-    expect(captured.snapshot.additions).toEqual(
+    expect(captured.additions).toEqual(
       expect.arrayContaining([
-        { path: 'image.png', contents: image.toString('base64') },
-        { path: 'new.html', contents: '' },
-        { path: 'script.sh', contents: Buffer.from('echo changed').toString('base64') },
-        { path: 'replaced/a.html', contents: Buffer.from('a').toString('base64') },
+        { path: 'image.png', mode: '100644', contents: image },
+        { path: 'new.html', mode: '100644', contents: Buffer.alloc(0) },
+        { path: 'script.sh', mode: '100755', contents: Buffer.from('echo changed') },
+        { path: 'replaced/a.html', mode: '100644', contents: Buffer.from('a') },
       ]),
     );
-    expect(captured.snapshot.additions).toHaveLength(4);
-    expect(captured.snapshot.deletions).toEqual(
+    expect(captured.additions).toHaveLength(4);
+    expect(captured.deletions).toEqual(
       expect.arrayContaining([{ path: 'run.sh' }, { path: 'replaced' }]),
     );
-    expect(captured.snapshot.deletions).toHaveLength(2);
+    expect(captured.deletions).toHaveLength(2);
 
     // PL needs a modified file's original to show its diff, but not a deleted file's.
     await writeFile(path.join(course, 'large.bin'), 'small');
@@ -319,9 +356,7 @@ it('captures binary, empty, executable, and replaced files, skips submodules and
     await rm(path.join(course, 'large.bin'));
     expect(await capture(source)).toMatchObject({
       status: 'saved',
-      snapshot: {
-        deletions: expect.arrayContaining([{ path: 'large.bin' }]),
-      },
+      deletions: expect.arrayContaining([{ path: 'large.bin' }]),
     });
   } finally {
     await rm(course, { recursive: true, force: true });

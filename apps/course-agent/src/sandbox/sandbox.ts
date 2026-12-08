@@ -10,6 +10,8 @@ import {
   MAX_REVIEW_FILES,
   MAX_REVIEW_FILE_BYTES,
   MAX_REVIEW_PATH_BYTES,
+  type ReviewSnapshot,
+  ReviewSnapshotSchema,
 } from '@prairielearn/course-agent-types';
 
 import {
@@ -84,23 +86,23 @@ chown 1000:1000 "$workspace"`;
 // One checkout worker per vCPU. TAM 212's checkout took 5.6 s with one vCPU and 3.3 s with four.
 const PARALLEL_CHECKOUT = ['-c', 'checkout.workers=0'];
 
-// Captures a review in one container command: per-file Git and file calls took about 200 ms each,
-// so a 30,000-file change took over an hour. Prints the ReviewSnapshot JSON on stdout, or nothing
-// when there are no changes. Originals are only sized and compared by blob ID. Exit status 3 means
-// the change is unsupported, with the reason on stderr. The DO passes the review limits so an
-// oversized change stops early.
+// Captures a review as a Git bundle in one container command. Prints a single JSON header line
+// (`{"baseCommit":"...","commit":"..."}\n`) followed by the raw Git bundle bytes on stdout, or
+// nothing when there are no changes. For GitHub reviews the bundle is incremental against `base`;
+// for local reviews it is a self-contained two-commit orphan bundle (empty placeholders -> proposed
+// files) so PrairieLearn can read it without sharing the sandbox's Git history. Exit status 3 means
+// the change is unsupported, with the reason on stderr.
 const CAPTURE_REVIEW = `
-import base64, hashlib, json, os, stat, subprocess, sys
+import hashlib, json, os, stat, subprocess, sys, uuid
 
-course, base = sys.argv[1], sys.argv[2]
-max_file_bytes, max_files, max_bytes, max_path_bytes = map(int, sys.argv[3:7])
-meta = json.loads(sys.argv[7])
+course, base, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+max_file_bytes, max_files, max_bytes, max_path_bytes = map(int, sys.argv[4:8])
 os.chdir(course)
 
-def git(*args):
+def git(*args, input=None):
     result = subprocess.run(
         ['git', '--literal-pathspecs', '-c', 'safe.directory=*', *args],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        input=input, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     if result.returncode != 0:
         sys.stderr.buffer.write(result.stderr)
@@ -120,6 +122,9 @@ def valid_path(path):
         and all(part not in ('', '.', '..') and part.lower() != '.git' for part in path.split('/'))
     )
 
+def quote_fast_import_path(path):
+    return '"' + path.replace('"', '\\\\"') + '"'
+
 def names(output):
     try:
         # A leading U+FEFF is part of a file name, not a byte-order mark.
@@ -138,12 +143,9 @@ if paths:
         if not entry:
             continue
         metadata, _, name = entry.partition(b'\\t')
-        mode, _, oid, size = metadata.split()
+        file_mode, _, oid, size = metadata.split()
         # Submodules (160000 commit) print '-' for size; they are rejected if touched below.
-        tree[name.decode('utf-8', 'surrogateescape')] = (mode, oid, int(size) if size != b'-' else 0)
-
-def base64_length(size):
-    return 4 * -(-size // 3)
+        tree[name.decode('utf-8', 'surrogateescape')] = (file_mode, oid, int(size) if size != b'-' else 0)
 
 additions = []
 deletions = []
@@ -161,7 +163,7 @@ for path in paths:
     # A directory that replaced a file deletes it; the directory's files are listed too.
     if info and stat.S_ISDIR(info.st_mode):
         info = None
-    encoded = None
+    data = None
     if info:
         if not stat.S_ISREG(info.st_mode):
             unsupported(f'{path} is not a regular file; reviews support only regular files.')
@@ -186,15 +188,13 @@ for path in paths:
         # PL reads a modified file's original to display its diff. Deleted files can be any size.
         if original and original[2] > max_file_bytes:
             unsupported(f'Review file is too large: {path}')
-        encoded = base64.b64encode(data).decode('ascii')
     elif not original:
         continue
     if not valid_path(path):
         unsupported('Changed file paths must use forward slashes and must not contain .git or control characters.')
     # Deletions are not counted: PL shows deleted contents only when they fit its display budget.
-    if encoded is not None:
-        total += len(encoded)
-        total += base64_length(original[2] if original else 0)
+    if data is not None:
+        total += len(data) + (original[2] if original else 0)
     if total > max_bytes:
         unsupported('Reviewed changes are too large')
     path_bytes += len(path.encode())
@@ -202,27 +202,65 @@ for path in paths:
         unsupported(f'The changed file paths total more than {max_path_bytes} bytes; change fewer files in one review.')
     if len(additions) + len(deletions) >= max_files:
         unsupported(f'A review may change at most {max_files} files')
-    if encoded is not None:
-        additions.append({'path': path, 'contents': encoded})
+    if data is not None:
+        file_mode = original[0].decode('ascii') if original else '100644'
+        additions.append((path, file_mode, data))
     else:
-        deletions.append({'path': path})
+        deletions.append(path)
 
-if additions or deletions:
-    json.dump({**meta, 'additions': additions, 'deletions': deletions}, sys.stdout, separators=(',', ':'))
+if not additions and not deletions:
+    sys.exit(0)
+
+tmp_ref = f'refs/prairielearn/tmp-review-{uuid.uuid4().hex}'
+try:
+    parts = []
+    if mode == 'github':
+        parts.append(f'commit {tmp_ref}\\ncommitter PrairieLearn <course-agent@prairielearn.com> 0 +0000\\ndata 0\\nfrom {base}\\n'.encode('utf-8'))
+        # Deletions go first, so a file can replace a directory or the reverse.
+        for path in deletions:
+            parts.append(f'D {quote_fast_import_path(path)}\\n'.encode('utf-8'))
+        for path, file_mode, data in additions:
+            parts.append(f'M {file_mode} inline {quote_fast_import_path(path)}\\ndata {len(data)}\\n'.encode('utf-8'))
+            parts.append(data)
+            parts.append(b'\\n')
+    else:
+        # Local reviews don't share Git history with PL's host checkout, so pack a self-contained
+        # two-commit orphan chain: empty placeholders for deletions -> proposed files.
+        parts.append(f'commit {tmp_ref}\\nmark :1\\ncommitter PrairieLearn <course-agent@prairielearn.com> 0 +0000\\ndata 0\\n'.encode('utf-8'))
+        for path in deletions:
+            parts.append(f'M 100644 inline {quote_fast_import_path(path)}\\ndata 0\\n'.encode('utf-8'))
+        parts.append(f'commit {tmp_ref}\\nmark :2\\ncommitter PrairieLearn <course-agent@prairielearn.com> 0 +0000\\ndata 0\\nfrom :1\\ndeleteall\\n'.encode('utf-8'))
+        for path, file_mode, data in additions:
+            parts.append(f'M {file_mode} inline {quote_fast_import_path(path)}\\ndata {len(data)}\\n'.encode('utf-8'))
+            parts.append(data)
+            parts.append(b'\\n')
+    parts.append(b'done\\n')
+    git('fast-import', '--quiet', '--done', input=b''.join(parts))
+    commit_sha = git('rev-parse', tmp_ref).decode('ascii').strip()
+    if mode == 'github':
+        bundle_base = base
+        bundle = git('bundle', 'create', '-', f'^{base}', tmp_ref)
+    else:
+        bundle_base = git('rev-parse', f'{tmp_ref}^').decode('ascii').strip()
+        bundle = git('bundle', 'create', '-', tmp_ref)
+finally:
+    subprocess.run(
+        ['git', '-c', 'safe.directory=*', 'update-ref', '-d', tmp_ref],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+header = json.dumps({'baseCommit': bundle_base, 'commit': commit_sha}, separators=(',', ':')).encode('ascii')
+sys.stdout.buffer.write(header + b'\\n' + bundle)
 `;
 
 /**
- * Records approved contents on the local baseline ref in one container command, without
- * touching the agent's checkout or index. Arguments: the course directory, a scratch directory
- * holding snapshot.json (the ReviewSnapshot JSON from R2), and the ref. Capture ignores modes,
- * so every file on the ref is 100644.
+ * Records approved contents from a local review bundle on the baseline ref in one container
+ * command, without touching the agent's checkout or index.
  */
 const ADVANCE_LOCAL_BASELINE = `
-import base64, json, os, subprocess, sys
+import os, subprocess, sys
 
-course, scratch, ref = sys.argv[1], sys.argv[2], sys.argv[3]
-with open(os.path.join(scratch, 'snapshot.json')) as file:
-    snapshot = json.load(file)
+course, scratch, ref, base_stub, proposed = sys.argv[1:6]
 env = {**os.environ, 'GIT_INDEX_FILE': os.path.join(scratch, 'index')}
 
 def git(*args, input=None):
@@ -235,24 +273,33 @@ def git(*args, input=None):
         sys.exit(1)
     return result.stdout
 
+git('bundle', 'unbundle', os.path.join(scratch, 'review.bundle'))
 # Index paths are relative to the repository root, which contains the course.
 prefix = git('rev-parse', '--show-prefix').decode().rstrip('\\n')
 toplevel = git('rev-parse', '--show-toplevel').decode().rstrip('\\n')
+raw = git('diff-tree', '-r', '--no-renames', '-z', base_stub, proposed).split(b'\\0')
+deletions = []
+additions = []
+i = 0
+while i + 1 < len(raw):
+    meta = raw[i].decode('ascii')
+    file_path = raw[i + 1].decode('utf-8')
+    i += 2
+    if not meta.startswith(':'):
+        continue
+    _, new_mode, _, new_sha, status = meta[1:].split()
+    if status == 'D':
+        deletions.append(file_path)
+    else:
+        additions.append((new_mode, new_sha, file_path))
+
 git('read-tree', ref)
-additions = snapshot['additions']
-deletions = snapshot['deletions']
-blobs = []
-for index, addition in enumerate(additions):
-    blobs.append(os.path.join(scratch, str(index)))
-    with open(blobs[-1], 'wb') as blob:
-        blob.write(base64.b64decode(addition['contents']))
-shas = git('hash-object', '-w', '--no-filters', '--stdin-paths', input='\\n'.join(blobs).encode()).split()
 # Deletions go first, so a file can replace a directory or the reverse.
-lines = [f"0 {'0' * 40}\\t{prefix + file['path']}" for file in deletions]
-for addition, sha in zip(additions, shas):
-    lines.append(f"100644 {sha.decode()}\\t{prefix + addition['path']}")
+lines = [f"0 {'0' * 40}\\t{prefix + file_path}" for file_path in deletions]
+for new_mode, new_sha, file_path in additions:
+    lines.append(f'{new_mode} {new_sha}\\t{prefix + file_path}')
 if lines:
-    git('-C', toplevel, 'update-index', '-z', '--index-info', input=('\\0'.join(lines) + '\\0').encode())
+    git('-C', toplevel, 'update-index', '-z', '--index-info', input=('\\0'.join(lines) + '\\0').encode('utf-8'))
 tree = git('write-tree').decode().strip()
 commit = git('-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', ref, '-m', 'Saved by PrairieLearn')
 git('update-ref', ref, commit.decode().strip())
@@ -828,16 +875,18 @@ export class CourseSandbox extends DurableObject<Env> {
   }
 
   /**
-   * Capture changed-file contents directly to R2 at `reviewKey` so large snapshots never cross DO
-   * RPC or get parsed/re-serialized in Worker memory. Changes outside the review limits are
-   * returned rather than thrown, because error classes don't survive RPC and only those should go
-   * back to the agent unreported.
+   * Capture changed-file contents as a Git bundle written directly to R2 at `reviewKey`, returning
+   * only the tiny commit metadata over DO RPC. Changes outside the review limits are returned
+   * rather than thrown, because error classes don't survive RPC and only those should go back to
+   * the agent unreported.
    */
   async captureReview(
     source: CourseSource,
     reviewKey: string,
   ): Promise<
-    { status: 'saved' } | { status: 'empty' } | { status: 'unsupported'; message: string }
+    | { status: 'saved'; snapshot: ReviewSnapshot }
+    | { status: 'empty' }
+    | { status: 'unsupported'; message: string }
   > {
     try {
       return await this.snapshotChanges(source, reviewKey);
@@ -868,10 +917,6 @@ export class CourseSandbox extends DurableObject<Env> {
       source.type === 'local'
         ? (await git('rev-parse', '--verify', `${LOCAL_SAVED_REF}^{commit}`)).trim()
         : await githubReviewBase(git, source.branch);
-    const meta =
-      source.type === 'github'
-        ? { type: 'github', repository: source.repository, branch: source.branch, baseCommit }
-        : { type: 'local' };
     let output;
     try {
       output = await this.exec(
@@ -883,11 +928,11 @@ export class CourseSandbox extends DurableObject<Env> {
           CAPTURE_REVIEW,
           course,
           baseCommit,
+          source.type,
           String(MAX_REVIEW_FILE_BYTES),
           String(MAX_REVIEW_FILES),
           String(MAX_REVIEW_BYTES),
           String(MAX_REVIEW_PATH_BYTES),
-          JSON.stringify(meta),
         ],
         AGENT_USER,
       );
@@ -898,25 +943,43 @@ export class CourseSandbox extends DurableObject<Env> {
       throw error;
     }
     if (output.stdout.byteLength === 0) return { status: 'empty' as const };
-    await this.env.CHECKPOINTS.put(reviewKey, output.stdout, {
-      httpMetadata: { contentType: 'application/json' },
+    const bytes = new Uint8Array(output.stdout);
+    const newline = bytes.indexOf(0x0a);
+    if (newline === -1) throw new Error('Malformed review bundle header');
+    const header = JSON.parse(new TextDecoder().decode(bytes.subarray(0, newline))) as {
+      baseCommit: string;
+      commit: string;
+    };
+    const snapshot = ReviewSnapshotSchema.parse(
+      source.type === 'github'
+        ? {
+            type: 'github',
+            repository: source.repository,
+            branch: source.branch,
+            baseCommit: header.baseCommit,
+            commit: header.commit,
+          }
+        : { type: 'local', baseCommit: header.baseCommit, commit: header.commit },
+    );
+    await this.env.CHECKPOINTS.put(reviewKey, bytes.subarray(newline + 1), {
+      httpMetadata: { contentType: 'application/octet-stream' },
     });
-    return { status: 'saved' as const };
+    return { status: 'saved' as const, snapshot };
   }
 
   /**
-   * Record the approved bytes on the baseline ref without touching the agent's checkout.
-   * Stage the captured contents from R2, not the working tree, which may have changed since capture.
+   * Record the approved bytes from a local review bundle on the baseline ref without touching the
+   * agent's checkout.
    */
-  async advanceLocalBaseline(reviewKey: string) {
+  async advanceLocalBaseline(reviewKey: string, baseStub: string, proposedCommit: string) {
     const object = await this.env.CHECKPOINTS.get(reviewKey);
-    if (!object) throw new Error(`Missing review snapshot at ${reviewKey}`);
+    if (!object) throw new Error(`Missing review bundle at ${reviewKey}`);
     const scratch = `/tmp/course-agent-saved-${crypto.randomUUID()}`;
     const storage = new Files(this.container);
     await this.exec(['mkdir', '-p', scratch], AGENT_USER);
     try {
       // The agent can create files in the scratch directory, so write as the agent's user.
-      await storage.writeFile(`${scratch}/snapshot.json`, object.body, {
+      await storage.writeFile(`${scratch}/review.bundle`, object.body, {
         user: AGENT_UID_GID,
       });
       await this.exec(
@@ -928,6 +991,8 @@ export class CourseSandbox extends DurableObject<Env> {
           `${SESSION}/course`,
           scratch,
           LOCAL_SAVED_REF,
+          baseStub,
+          proposedCommit,
         ],
         AGENT_USER,
       );

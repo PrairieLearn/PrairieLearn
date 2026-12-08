@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
-import { openAsBlob } from 'node:fs';
+import { createWriteStream, openAsBlob } from 'node:fs';
 import { cp, mkdir, realpath } from 'node:fs/promises';
 import * as path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 
 import { execa } from 'execa';
 import * as tar from 'tar';
@@ -178,6 +181,32 @@ export async function getCourseAgentReview(
   });
   if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the course agent review');
   return ServiceReviewSchema.nullable().parse(await response.json());
+}
+
+/** Streams the review's Git bundle straight to disk without buffering it in memory. */
+export async function downloadCourseAgentReviewBundle(
+  agentConversationId: string,
+  reviewId: string,
+  destPath: string,
+  { forSave = false }: { forSave?: boolean } = {},
+) {
+  const { url, headers } = buildCourseAgentServiceRequest(
+    `conversations/${encodeURIComponent(agentConversationId)}/reviews/${encodeURIComponent(reviewId)}/bundle${forSave ? '?snapshot=running' : ''}`,
+  );
+  const response = await fetch(url, {
+    headers,
+    signal: AbortSignal.timeout(forSave ? 15_000 : 30_000),
+  });
+  if (response.status === 404) {
+    throw new error.HttpStatusError(409, 'This review snapshot is no longer available.');
+  }
+  if (!response.ok || !response.body) {
+    throw new error.HttpStatusError(502, 'Could not load the course agent review bundle');
+  }
+  await pipeline(
+    Readable.fromWeb(response.body as WebReadableStream<Uint8Array>),
+    createWriteStream(destPath),
+  );
 }
 
 /**

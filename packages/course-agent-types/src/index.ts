@@ -115,25 +115,16 @@ export const SetApprovalModeInput = z.object({ approvalMode: ApprovalModeSchema 
 
 // Keep individual files small so PrairieLearn can diff them in memory.
 export const MAX_REVIEW_FILE_BYTES = 1024 * 1024;
-// Capture counts the base64-encoded proposed contents and the originals of modified files, which
-// PL reads to display the diff. Deleted files don't count: PL reads them from its own checkout.
-// Leaves room under Cloudflare's 128 MiB Worker isolate memory limit when capturing a snapshot.
+// Capture counts proposed file contents and the originals of modified files, which PL reads to
+// display the diff. Deleted files don't count: PL reads them from its own checkout.
 export const MAX_REVIEW_BYTES = 20 * 1024 * 1024;
 // Large enough to delete a directory of vendored assets, such as a copy of MathJax with about
 // 32,000 files. PL never passes review paths as command arguments.
 export const MAX_REVIEW_FILES = 50_000;
 // UTF-8 bytes of all paths together. MathJax's paths take 2.9 MB.
 export const MAX_REVIEW_PATH_BYTES = 4 * 1024 * 1024;
-function utf8ByteLength(value: string): number {
-  let bytes = 0;
-  for (const ch of value) {
-    const code = ch.codePointAt(0)!;
-    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-  }
-  return bytes;
-}
 
-const ReviewPathSchema = z
+export const ReviewPathSchema = z
   .string()
   .min(1)
   .max(1024)
@@ -148,8 +139,6 @@ const ReviewPathSchema = z
           (part) => part !== '' && part !== '.' && part !== '..' && part.toLowerCase() !== '.git',
         ),
   );
-
-const ReviewContentsSchema = z.base64().max(4 * Math.ceil(MAX_REVIEW_FILE_BYTES / 3));
 
 /** Tags the chat-history marker where the agent's turn that received a review result begins. */
 export const reviewTag = (reviewId: string) => `review:${reviewId}`;
@@ -220,34 +209,27 @@ export const RequestChangesResultSchema = z
 
 export type RequestChangesResult = z.infer<typeof RequestChangesResultSchema>;
 
-const ReviewFilesShape = {
-  additions: z
-    .array(z.object({ path: ReviewPathSchema, contents: ReviewContentsSchema }))
-    .max(MAX_REVIEW_FILES),
-  deletions: z.array(z.object({ path: ReviewPathSchema })).max(MAX_REVIEW_FILES),
-};
+const CommitShaSchema = z.string().regex(/^[0-9a-f]{40}$/);
 
-/** Captured file contents for instructor review, independent of the live sandbox. */
-export const ReviewSnapshotSchema = z
-  .discriminatedUnion('type', [
-    z.object({
-      ...ReviewFilesShape,
-      type: z.literal('github'),
-      repository: CreateConversationInput.shape.repository,
-      branch: CreateConversationInput.shape.branch,
-      baseCommit: z.string().regex(/^[0-9a-f]{40}$/),
-    }),
-    z.object({ ...ReviewFilesShape, type: z.literal('local') }),
-  ])
-  .refine((snapshot) => {
-    const paths = [...snapshot.additions, ...snapshot.deletions].map((file) => file.path);
-    return (
-      paths.length <= MAX_REVIEW_FILES &&
-      new Set(paths).size === paths.length &&
-      paths.reduce((size, path) => size + utf8ByteLength(path), 0) <= MAX_REVIEW_PATH_BYTES &&
-      snapshot.additions.reduce((size, file) => size + file.contents.length, 0) <= MAX_REVIEW_BYTES
-    );
-  });
+/**
+ * Metadata for a captured Git bundle snapshot stored in R2, independent of the live sandbox.
+ * For `github` reviews, `commit` has parent `baseCommit` from the course repository.
+ * For `local` reviews, the bundle is a self-contained two-commit orphan chain (`baseCommit` -> `commit`).
+ */
+export const ReviewSnapshotSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('github'),
+    repository: CreateConversationInput.shape.repository,
+    branch: CreateConversationInput.shape.branch,
+    baseCommit: CommitShaSchema,
+    commit: CommitShaSchema,
+  }),
+  z.object({
+    type: z.literal('local'),
+    baseCommit: CommitShaSchema,
+    commit: CommitShaSchema,
+  }),
+]);
 
 export type ReviewSnapshot = z.infer<typeof ReviewSnapshotSchema>;
 

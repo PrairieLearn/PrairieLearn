@@ -155,7 +155,16 @@ function fixture(saved = new Map<string, unknown>(), bucket = new Map<string, st
     checkpoint: vi.fn(async () => ({ id: 'checkpoint' })),
     destroy: vi.fn(),
     authorizeModel: vi.fn(async (_config: { executionId: string }) => {}),
-    captureReview: vi.fn(async () => ({ status: 'saved' as const })),
+    captureReview: vi.fn(async () => ({
+      status: 'saved' as const,
+      snapshot: {
+        type: 'github' as const,
+        repository: 'PrairieLearn/course',
+        branch: 'master',
+        baseCommit: 'a'.repeat(40),
+        commit: 'b'.repeat(40),
+      },
+    })),
   };
   const env = {
     OPENAI_MODEL: 'test',
@@ -684,17 +693,12 @@ it('under Always approve, shows each review in history before asking PrairieLear
   expect(approved.seenWhileAsking).toMatchObject({
     parts: 1,
     autoApproving: true,
-    forCard: { review: { kind: 'changes', running: true }, snapshotKey: null },
-    forSave: {
-      review: { kind: 'changes', running: true },
-      snapshotKey: reviewSnapshotKey('test-conversation', reviewId),
-    },
+    forCard: { kind: 'changes', running: true, snapshot: null },
+    forSave: { kind: 'changes', running: true, snapshot: expect.any(Object) },
   });
   expect(approved.part).toHaveProperty('data', { reviewId });
   expect(approved.conversation.state.reviewAutoApproving).toBe(false);
-  expect(approved.review).toMatchObject({
-    review: { autoApproved: true, running: true, result: null },
-  });
+  expect(approved.review).toMatchObject({ autoApproved: true, running: true, result: null });
   expect(approved.conversation.schedule).toHaveBeenCalledWith(
     2,
     'pollAppliedChanges',
@@ -708,21 +712,15 @@ it('under Always approve, shows each review in history before asking PrairieLear
     Response.json({ status: 'refused', message: 'You can no longer edit this course.' }),
   );
   expect(refused.conversation.state.reviewAutoApproving).toBe(false);
-  expect(refused.review).toMatchObject({
-    review: { autoApproved: false, running: false, result: null },
-  });
+  expect(refused.review).toMatchObject({ autoApproved: false, running: false, result: null });
   expect(refused.reply).toEqual(approved.reply);
   const rejected = await submit(async () => new Response(null, { status: 409 }));
   expect(rejected.conversation.state.reviewAutoApproving).toBe(false);
-  expect(rejected.review).toMatchObject({
-    review: { autoApproved: false, running: false, result: null },
-  });
+  expect(rejected.review).toMatchObject({ autoApproved: false, running: false, result: null });
   const failed = await submit(async () => new Response(null, { status: 500 }));
   expect(failed.review).toMatchObject({
-    review: {
-      running: false,
-      result: { decision: 'approved', publication: { status: 'unknown' } },
-    },
+    running: false,
+    result: { decision: 'approved', publication: { status: 'unknown' } },
   });
 
   // Under Ask first the review waits for the instructor without asking PrairieLearn.
@@ -779,16 +777,18 @@ it('polls a save until PrairieLearn finishes it, then delivers the result', asyn
   await conversation.pollAppliedChanges({ reviewId, step: 0 });
   expect(conversation.schedule).not.toHaveBeenCalled();
   expect(conversation.getReview(reviewId)).toMatchObject({
-    review: { running: true, result: null },
-    snapshotKey: null,
+    running: true,
+    result: null,
+    snapshot: null,
   });
 
   finished = true;
   vi.mocked(SandboxTurn).mockClear();
   await conversation.pollAppliedChanges({ reviewId, step: 1 });
   expect(conversation.getReview(reviewId)).toMatchObject({
-    review: { running: false, result: approvedResult },
-    snapshotKey: null,
+    running: false,
+    result: approvedResult,
+    snapshot: null,
   });
   await conversation.deliverWaitingResult();
   await vi.waitFor(() => expect(SandboxTurn).toHaveBeenCalledOnce());
@@ -815,7 +815,8 @@ it('serializes overlapping decisions while waiting for PrairieLearn to start a s
   expect(await first).toEqual({ conflict: 'You can no longer edit this course.' });
   expect(await second).toEqual({ decision: 'denied' });
   expect(conversation.getReview(reviewId)).toMatchObject({
-    review: { running: false, result: { decision: 'denied' } },
+    running: false,
+    result: { decision: 'denied' },
   });
 });
 
@@ -841,18 +842,14 @@ it('retries polling failures until the 30-minute timeout settles unknown', async
     { reviewId, step: 1 },
     { idempotent: true },
   );
-  expect(conversation.getReview(reviewId)).toMatchObject({
-    review: { running: true, result: null },
-  });
+  expect(conversation.getReview(reviewId)).toMatchObject({ running: true, result: null });
 
   vi.mocked(conversation.schedule).mockClear();
   vi.setSystemTime(Date.now() + 30 * 60 * 1000);
   await conversation.pollAppliedChanges({ reviewId, step: 1 });
   expect(conversation.getReview(reviewId)).toMatchObject({
-    review: {
-      running: false,
-      result: { decision: 'approved', publication: { status: 'unknown' } },
-    },
+    running: false,
+    result: { decision: 'approved', publication: { status: 'unknown' } },
   });
   expect(conversation.schedule).not.toHaveBeenCalledWith(
     expect.any(Number),
@@ -900,10 +897,8 @@ it('recovers interrupted saves on restart and delivers unknown when no job was n
   const restarted = fixture(saved).conversation;
   await restarted.onStart();
   expect(restarted.getReview(reviewId)).toMatchObject({
-    review: {
-      running: false,
-      result: { decision: 'approved', publication: { status: 'unknown' } },
-    },
+    running: false,
+    result: { decision: 'approved', publication: { status: 'unknown' } },
   });
   vi.mocked(SandboxTurn).mockClear();
   await restarted.deliverWaitingResult();
@@ -927,7 +922,7 @@ it('recovers interrupted saves on restart and delivers unknown when no job was n
   );
 });
 
-it('stores review snapshots in R2 outside the conversation record and cleans them up on settle', async () => {
+it('stores review bundles in R2 outside the conversation record and cleans them up on settle', async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
   stubFetch({ usage: async () => decision() });
@@ -936,19 +931,23 @@ it('stores review snapshots in R2 outside the conversation record and cleans the
   const reviewId = conversation.state.reviewId!;
   const key = reviewSnapshotKey(conversation.name, reviewId);
   expect(sandbox.captureReview).toHaveBeenCalledWith(expect.any(Object), key);
-  // The record is rewritten on every change, so it must hold only the review ID.
+  // The record holds only commit metadata, not file paths or contents.
   expect(JSON.stringify(saved.get('conversation'))).not.toContain('additions');
   expect(conversation.getReview(reviewId)).toMatchObject({
-    review: { id: reviewId, running: false, result: null },
-    snapshotKey: key,
+    id: reviewId,
+    running: false,
+    result: null,
+    snapshot: { type: 'github', baseCommit: 'a'.repeat(40), commit: 'b'.repeat(40) },
   });
+  expect(conversation.getReviewBundleKey(reviewId)).toBe(key);
 
   await finish();
   await conversation.decideReview(reviewId, { decision: 'denied', viaMessage: true });
   expect(conversation.schedule).toHaveBeenCalledWith(0, 'deleteReviewSnapshot', key, {
     retry: { maxAttempts: 3 },
   });
-  expect(conversation.getReview(reviewId)).toMatchObject({ snapshotKey: null });
+  expect(conversation.getReview(reviewId)).toMatchObject({ snapshot: null });
+  expect(conversation.getReviewBundleKey(reviewId)).toBeNull();
 });
 
 it("after Stop, sends an automatic approval with the next message but delivers the instructor's decision", async () => {
