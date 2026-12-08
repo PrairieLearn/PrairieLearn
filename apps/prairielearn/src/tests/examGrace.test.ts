@@ -463,16 +463,6 @@ describe('Exam grace server', { concurrent: false }, () => {
             variantId: other.variantId,
           }),
         ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
-        for (const previousSaveId of [saveId, randomUUID()]) {
-          await expect(
-            client(other, at(25_000)).beginSave.mutate({
-              token: otherToken,
-              saveId: randomUUID(),
-              previousSaveId,
-              variantId: other.variantId,
-            }),
-          ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
-        }
       });
       await expect(
         client(fixture, new Date(admission.expiresAt)).beginSave.mutate(input),
