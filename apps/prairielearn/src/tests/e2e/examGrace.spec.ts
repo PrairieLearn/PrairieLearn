@@ -989,6 +989,55 @@ test('restores an unsaved answer when the student checks again after waking offl
   await answer.fill('23');
 });
 
+test('offers to save when the only edit removes a previously submitted file', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id, {
+    assessmentTid: 'exam25-printingAutomated',
+    qid: 'manualGrade/codeUpload',
+  });
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const chooseFile = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: /Drop files here or click to upload/ }).click();
+  await (
+    await chooseFile
+  ).setFiles({
+    name: 'fib.py',
+    mimeType: 'text/x-python',
+    buffer: Buffer.from('def fib(n): return 1\n'),
+  });
+  await expect(page.getByText(/^uploaded at /)).toBeVisible();
+  await page.getByRole('button', { name: /^Save(?: only)?$/ }).click();
+  await expect(page.getByText('uploaded and submitted', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('uploaded and submitted', { exact: true })).toBeVisible();
+  const fileFieldName = await page
+    .locator('form.question-form .pl-file-upload-container input[type="hidden"]')
+    .getAttribute('name');
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText('not uploaded', { exact: true })).toBeVisible();
+
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  await page.clock.fastForward(61_000);
+  const modal = page.getByRole('dialog');
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  const submission = await queryRow(
+    sql.select_latest_submission,
+    { instance_question_id: exam.instanceQuestionId },
+    SubmissionSchema,
+  );
+  expect(submission.raw_submitted_answer).toEqual({ [fileFieldName!]: '[]' });
+  expect(submission.submitted_answer?._files ?? []).toEqual([]);
+  expect(submission.grace_period).toBe(true);
+});
+
 test('unloads the workspace editor at expiry and offers the latest saved files on both tabs', async ({
   page,
   baseURL,
