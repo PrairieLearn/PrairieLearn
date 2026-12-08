@@ -33,27 +33,39 @@ describe('exam workspace snapshot scheduler', () => {
     test: (context: {
       root: string;
       deadline: Date;
-      states: { id: string; paused: boolean }[];
+      states: { id: string; paused: boolean; inspections: number; pauses: number }[];
       client: sqldb.PoolClient;
       release: () => void;
     }) => Promise<void>,
+    {
+      beforeArming,
+      afterArming,
+      expectedFrozen = count,
+    }: {
+      beforeArming?: () => Promise<void>;
+      afterArming?: (client: sqldb.PoolClient) => Promise<void>;
+      expectedFrozen?: number;
+    } = {},
   ) {
     await postgres.resetDatabase();
     await using directory = await mkdtempDisposable(path.join(os.tmpdir(), 'exam-scheduler-'));
     const previousRoot = config.workspaceHostHomeDirRoot;
     config.workspaceHostHomeDirRoot = directory.path;
     const start = new Date();
-    const deadline = new Date(start.getTime() + 1_500);
+    const deadline = new Date(start.getTime() + 900);
     await sqldb.execute(sql.insert_workspaces, { count, deadline });
     const states = Array.from({ length: count }, (_, index) => ({
       id: String(index + 1),
       paused: false,
+      inspections: 0,
+      pauses: 0,
     }));
     for (const { id } of states) {
       const current = path.join(directory.path, `workspace-${id}-1`, 'current');
       await fs.mkdir(current, { recursive: true });
       await fs.writeFile(path.join(current, 'answer.py'), 'Work before the deadline');
     }
+    const frozen = withResolvers<undefined>();
     const docker = {
       async listContainers(options: Docker.ContainerListOptions) {
         const filters = JSON.parse(String(options.filters)) as { label: string[] };
@@ -65,10 +77,13 @@ describe('exam workspace snapshot scheduler', () => {
         const state = states.find((state) => state.id === id)!;
         return {
           async inspect() {
+            state.inspections++;
             return { State: { Running: true, Paused: state.paused } };
           },
           async pause() {
             state.paused = true;
+            state.pauses++;
+            if (states.filter((s) => s.paused).length === expectedFrozen) frozen.resolve(undefined);
           },
           async unpause() {
             state.paused = false;
@@ -76,16 +91,22 @@ describe('exam workspace snapshot scheduler', () => {
         };
       },
     };
+    await beforeArming?.();
     vi.useFakeTimers({ now: start, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-    const stop = await startExamGraceSnapshotScheduler({ instanceId: 'snapshot-test', docker });
+    const stop = await startExamGraceSnapshotScheduler({
+      instanceId: 'snapshot-test',
+      docker,
+      postgresConfig: postgres.getPoolConfig(),
+    });
     const clients: sqldb.PoolClient[] = [];
     const release = () => clients.splice(0).forEach((client) => client.release());
     try {
       // The initial poll has armed every deadline. Occupy the pool before allowing a freeze.
       clients.push(...(await Promise.all([sqldb.getClientAsync(), sqldb.getClientAsync()])));
       await sqldb.queryWithClientAsync(clients[0]!, sql.finish_launch, {});
+      await afterArming?.(clients[0]!);
       await vi.advanceTimersByTimeAsync(deadline.getTime() - Date.now() - 1);
-      expect(states.every(({ paused }) => paused)).toBe(true);
+      await frozen.promise;
       await vi.advanceTimersByTimeAsync(2);
       await test({ root: directory.path, deadline, states, client: clients[0]!, release });
     } finally {
@@ -125,6 +146,43 @@ describe('exam workspace snapshot scheduler', () => {
     });
   });
 
+  it('skips superseded deadlines and captures one still required by another student', async () => {
+    await withBlockedCaptures(
+      4,
+      async ({ states, release }) => {
+        release();
+        await vi.waitFor(async () => {
+          const captures = await sqldb.queryRows(
+            sql.select_snapshots,
+            z.object({
+              captured_at: z.date().nullable(),
+              capture_error: z.string().nullable(),
+            }),
+          );
+          expect(captures.map((capture) => capture.captured_at !== null)).toEqual([
+            false,
+            false,
+            true,
+            false,
+          ]);
+          expect(captures.every((capture) => capture.capture_error === null)).toBe(true);
+        });
+        expect(states[0].inspections).toBe(0);
+        expect(states.map((state) => state.pauses)).toEqual([0, 0, 1, 0]);
+      },
+      {
+        beforeArming: async () => {
+          await sqldb.execute(sql.extend_before_arming);
+          await sqldb.execute(sql.register_another_student);
+        },
+        afterArming: async (client) => {
+          await sqldb.queryWithClientAsync(client, sql.change_armed_deadlines, {});
+        },
+        expectedFrozen: 1,
+      },
+    );
+  });
+
   it('leaves the snapshot pending when the workspace moves to another host during capture', async () => {
     await postgres.resetDatabase();
     await sqldb.execute(sql.insert_workspaces, { count: 1, deadline: new Date() });
@@ -132,6 +190,7 @@ describe('exam workspace snapshot scheduler', () => {
     const removed = withResolvers<undefined>();
     const stop = await startExamGraceSnapshotScheduler({
       instanceId: 'snapshot-test',
+      postgresConfig: postgres.getPoolConfig(),
       docker: {
         async listContainers() {
           inspecting.resolve(undefined);

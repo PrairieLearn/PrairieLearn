@@ -85,8 +85,10 @@ export async function captureExamGraceSnapshot({
 export async function startExamGraceSnapshotScheduler({
   instanceId,
   docker,
+  postgresConfig,
 }: {
   instanceId: string;
+  postgresConfig: sqldb.PostgresPoolConfig;
   docker: {
     listContainers(
       options: Docker.ContainerListOptions,
@@ -96,6 +98,17 @@ export async function startExamGraceSnapshotScheduler({
     };
   };
 }) {
+  // A slow archive can occupy the main pool beyond a different workspace's deadline.
+  // Use one separate connection for all final deadline checks. They don't wait for row locks or Docker.
+  const deadlineChecks = new sqldb.PostgresPool();
+  try {
+    await deadlineChecks.initAsync({ ...postgresConfig, max: 1 }, (err) => {
+      logger.error('Exam workspace deadline check connection failed', err);
+    });
+  } catch (error) {
+    await deadlineChecks.closeAsync();
+    throw error;
+  }
   let stopped = false;
   let pollTimer: NodeJS.Timeout | undefined;
   let polling: Promise<void> | undefined;
@@ -156,8 +169,6 @@ export async function startExamGraceSnapshotScheduler({
         throw new Error('The workspace was still launching at the exam deadline.');
       }
 
-      // Freeze before acquiring a database connection: archive work for another
-      // workspace may occupy the host's small connection pool past this deadline.
       const containers = await inspectContainers(snapshot);
       if (
         (snapshot.state === 'running' || snapshot.state === 'launching') &&
@@ -172,6 +183,14 @@ export async function startExamGraceSnapshotScheduler({
         containers.filter(({ state }) => state.Running).map(({ info }) => info.Id),
       );
       const expectedState = snapshot.state === 'launching' ? 'running' : snapshot.state;
+      // Decide immediately before freezing, even if the timer was armed before the deadline changed.
+      const current = await deadlineChecks.queryOptionalRow(
+        sql.select_pending_snapshots,
+        { instance_id: instanceId, snapshot_id: snapshot.id },
+        SnapshotSchema,
+      );
+      if (!current) return;
+
       await captureExamGraceSnapshot({
         deadline: snapshot.deadline,
         containers: containers
@@ -256,7 +275,7 @@ export async function startExamGraceSnapshotScheduler({
     try {
       const snapshots = await sqldb.queryRows(
         sql.select_pending_snapshots,
-        { instance_id: instanceId },
+        { instance_id: instanceId, snapshot_id: null },
         SnapshotSchema,
       );
       const pendingIds = new Set(snapshots.map((snapshot) => snapshot.id));
@@ -318,5 +337,6 @@ export async function startExamGraceSnapshotScheduler({
     clearTimeout(pollTimer);
     for (const { timer } of timers.values()) clearTimeout(timer);
     await Promise.allSettled([polling, ...captures.values()]);
+    await deadlineChecks.closeAsync();
   };
 }

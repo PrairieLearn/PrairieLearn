@@ -178,6 +178,18 @@ app.post(
 
 app.use(Sentry.expressErrorHandler());
 
+function getPostgresConfig() {
+  return {
+    user: config.postgresqlUser,
+    database: config.postgresqlDatabase,
+    host: config.postgresqlHost,
+    password: config.postgresqlPassword ?? undefined,
+    max: config.postgresqlPoolSize,
+    idleTimeoutMillis: config.postgresqlIdleTimeoutMillis,
+    ssl: config.postgresqlSsl,
+  };
+}
+
 async
   .series([
     async () => {
@@ -229,15 +241,7 @@ async
       workspace_server_settings.port = config.workspaceHostPort;
     },
     async () => {
-      const pgConfig = {
-        user: config.postgresqlUser,
-        database: config.postgresqlDatabase,
-        host: config.postgresqlHost,
-        password: config.postgresqlPassword ?? undefined,
-        max: config.postgresqlPoolSize,
-        idleTimeoutMillis: config.postgresqlIdleTimeoutMillis,
-        ssl: config.postgresqlSsl,
-      };
+      const pgConfig = getPostgresConfig();
       logger.verbose(
         `Connecting to database ${pgConfig.user}@${pgConfig.host}:${pgConfig.database}`,
       );
@@ -346,6 +350,7 @@ async
     },
     async () => {
       await startExamGraceSnapshotScheduler({
+        postgresConfig: getPostgresConfig(),
         instanceId: workspace_server_settings.instance_id!,
         docker,
       });

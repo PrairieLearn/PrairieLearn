@@ -15,7 +15,37 @@ WHERE
   wh.instance_id = $instance_id
   AND s.captured_at IS NULL
   AND s.capture_error IS NULL
-  AND s.deadline <= now() + interval '1 day';
+  AND s.deadline <= now() + interval '1 day'
+  AND (
+    $snapshot_id::bigint IS NULL
+    OR s.id = $snapshot_id
+  )
+  AND EXISTS (
+    SELECT
+      1
+    FROM
+      workspace_exam_grace_sources src
+      JOIN assessment_instances ai ON ai.id = src.assessment_instance_id
+      LEFT JOIN pt_reservations r ON r.id = src.reservation_id
+      LEFT JOIN pt_enrollments pe ON pe.id = r.enrollment_id
+    WHERE
+      src.workspace_id = s.workspace_id
+      AND src.workspace_version = s.workspace_version
+      AND ai.open
+      AND (
+        src.reservation_id IS NULL
+        OR (
+          pe.user_id = src.user_id
+          AND r.access_start IS NOT NULL
+          AND r.access_end IS NOT NULL
+        )
+      )
+      AND date_trunc(
+        'milliseconds',
+        LEAST(ai.date_limit, r.access_end),
+        'UTC'
+      ) = s.deadline
+  );
 
 -- BLOCK lock_workspace
 SELECT

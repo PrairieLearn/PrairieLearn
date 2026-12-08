@@ -20,6 +20,29 @@ CREATE TABLE variants (
   question_id BIGINT
 );
 
+CREATE TABLE assessment_instances (
+  id BIGINT PRIMARY KEY,
+  open BOOLEAN,
+  date_limit TIMESTAMPTZ
+);
+
+CREATE TABLE pt_enrollments (id BIGINT PRIMARY KEY, user_id BIGINT);
+
+CREATE TABLE pt_reservations (
+  id BIGINT PRIMARY KEY,
+  enrollment_id BIGINT,
+  access_start TIMESTAMPTZ,
+  access_end TIMESTAMPTZ
+);
+
+CREATE TABLE workspace_exam_grace_sources (
+  workspace_id BIGINT,
+  workspace_version BIGINT,
+  user_id BIGINT,
+  assessment_instance_id BIGINT,
+  reservation_id BIGINT
+);
+
 CREATE TABLE workspace_exam_grace_snapshots (
   id BIGINT PRIMARY KEY,
   workspace_id BIGINT,
@@ -59,6 +82,30 @@ WITH
       generate_series(1, $count::integer) AS id
     RETURNING
       id
+  ),
+  inserted_assessments AS (
+    INSERT INTO
+      assessment_instances
+    SELECT
+      id,
+      TRUE,
+      $deadline::timestamptz
+    FROM
+      inserted_workspaces
+    RETURNING
+      id
+  ),
+  inserted_sources AS (
+    INSERT INTO
+      workspace_exam_grace_sources
+    SELECT
+      id AS workspace_id,
+      1,
+      1,
+      id AS assessment_instance_id,
+      NULL
+    FROM
+      inserted_assessments
   ),
   inserted_variants AS (
     INSERT INTO
@@ -123,3 +170,43 @@ FROM
   new_host
 WHERE
   workspaces.id = 1;
+
+-- BLOCK extend_before_arming
+UPDATE assessment_instances
+SET
+  date_limit = date_limit + interval '1 minute'
+WHERE
+  id = 1;
+
+-- BLOCK register_another_student
+INSERT INTO
+  pt_enrollments
+VALUES
+  (1, 2);
+
+INSERT INTO
+  pt_reservations
+SELECT
+  1,
+  1,
+  date_limit - interval '1 hour',
+  date_limit
+FROM
+  assessment_instances
+WHERE
+  id = 3;
+
+INSERT INTO
+  workspace_exam_grace_sources
+VALUES
+  (3, 1, 2, 3, 1);
+
+-- BLOCK change_armed_deadlines
+UPDATE assessment_instances
+SET
+  date_limit = date_limit + CASE
+    WHEN id = 4 THEN interval '-1 minute'
+    ELSE interval '1 minute'
+  END
+WHERE
+  id IN (2, 3, 4);
