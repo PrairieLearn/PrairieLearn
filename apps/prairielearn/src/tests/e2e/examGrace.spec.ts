@@ -797,7 +797,8 @@ test('ignores an earlier timer poll that arrives after an extended deadline and 
   await page.clock.fastForward(120_000);
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Answers saved');
+  await expect(page).toHaveURL(exam.questionUrl);
 });
 
 test('saves at a short extended deadline when a separate grant refresh is unavailable', async ({
