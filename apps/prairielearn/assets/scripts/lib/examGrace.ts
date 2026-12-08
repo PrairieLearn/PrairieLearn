@@ -178,7 +178,10 @@ export function initializeExamGrace(
     const initialStatus = new AbortController();
     let timer: number;
     const updateSavingTime = (
-      status: Awaited<ReturnType<typeof client.examGrace.status.query>>,
+      status: Exclude<
+        Awaited<ReturnType<typeof client.examGrace.status.query>>,
+        { phase: 'untimed' }
+      >,
       requestedAt: number,
     ) => {
       serverClock.observeSample(status.serverNow, requestedAt);
@@ -334,7 +337,7 @@ export function initializeExamGrace(
     void client.examGrace.status
       .query({ token: config.context.token }, examGraceRequestOptions(initialStatus.signal))
       .then((status) => {
-        if (initialStatus.signal.aborted || dismissed) return;
+        if (initialStatus.signal.aborted || dismissed || status.phase === 'untimed') return;
         updateSavingTime(status, requestedAt);
         tick();
       })

@@ -112,19 +112,29 @@ async function requireExamAccessAt(
     : await callRow(
         'authz_assessment',
         [assessment.id, authzData, at],
-        SprocAuthzAssessmentSchema.pick({ active: true, password: true }),
+        SprocAuthzAssessmentSchema.pick({
+          authorized: true,
+          active: true,
+          password: true,
+          exam_access_end: true,
+        }),
       );
   if (!access.active) {
     throw new TRPCError({ code: 'FORBIDDEN', message: 'This exam save is no longer available' });
   }
   requireAssessmentPassword(ctx.req, access.password);
+  return access;
 }
 
 const requireExamGraceStatusAccess: TRPCMiddlewareFunction<
   AssessmentInstanceTrpcContext,
   object,
   object,
-  { statusContext: Pick<VerifiedExamGraceContext, 'assessmentInstance' | 'deadline' | 'source'> },
+  {
+    statusContext:
+      | Pick<VerifiedExamGraceContext, 'assessmentInstance' | 'deadline' | 'source'>
+      | 'untimed';
+  },
   { token: string } | undefined
 > = async ({ ctx, input, next }) => {
   if (input) {
@@ -132,7 +142,7 @@ const requireExamGraceStatusAccess: TRPCMiddlewareFunction<
       ctx: { statusContext: await requireVerifiedExamGraceContext(ctx, input.token) },
     });
   }
-  // A reloaded PrairieTest tab may have neither ordinary access nor a stored token.
+  // A reloaded tab may no longer have a usable grace token.
   const now = getCurrentRequestDate(ctx.locals);
   const owned = await selectOptionalExamGraceInstance({
     assessmentInstanceId: ctx.assessmentInstanceId,
@@ -140,18 +150,25 @@ const requireExamGraceStatusAccess: TRPCMiddlewareFunction<
     courseInstanceId: ctx.courseInstance.id,
     userId: ctx.user.id,
   });
-  if (
-    owned?.assessment.type === 'Exam' &&
-    owned.assessment_instance.open &&
-    owned.assessment_instance.mode === 'Exam'
-  ) {
+  if (owned?.assessment.type === 'Exam' && owned.assessment_instance.open) {
     const expiry = await resolveExamGraceDeadline({
       assessmentId: owned.assessment.id,
       assessmentInstance: owned.assessment_instance,
       userId: ctx.user.id,
       examAccessEnd: null,
     });
-    if (expiry?.source === 'prairietest' && expiry.deadline <= now) {
+    if (!expiry) {
+      // Removing a native time limit restores ordinary access without issuing a grace-save grant.
+      const access = await requireExamAccessAt(
+        ctx,
+        owned.assessment,
+        ctx.locals.authz_data.mode,
+        now,
+      );
+      if (access.authorized && access.exam_access_end === null) {
+        return next({ ctx: { statusContext: 'untimed' as const } });
+      }
+    } else if (expiry.source === 'prairietest' && expiry.deadline <= now) {
       // Check the rule and password that applied before ordinary PrairieTest access ended.
       await requireExamAccessAt(
         ctx,
@@ -170,7 +187,11 @@ const requireExamGraceStatusAccess: TRPCMiddlewareFunction<
 const status = enabledProcedure
   .input(z.object({ token: z.string() }).optional())
   .use(requireExamGraceStatusAccess)
-  .query(({ ctx }) => getExamGraceStatus(ctx.statusContext, getCurrentRequestDate(ctx.locals)));
+  .query(async ({ ctx }) =>
+    ctx.statusContext === 'untimed'
+      ? { phase: 'untimed' as const }
+      : await getExamGraceStatus(ctx.statusContext, getCurrentRequestDate(ctx.locals)),
+  );
 
 const graceSaveProcedure = graceProcedure.use(async ({ ctx, next }) => {
   if (!ctx.grace.canSave) {

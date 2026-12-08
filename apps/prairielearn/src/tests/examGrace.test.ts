@@ -223,6 +223,24 @@ describe('Exam grace server', { concurrent: false }, () => {
           client(fixture, at(1_000), 'Public', otherUser).status.query({ token }),
         ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
       });
+      await execute(sql.set_assessment_instance_dates, {
+        assessment_instance_id: fixture.assessmentInstanceId,
+        date: start,
+        date_limit: null,
+      });
+      const untimed = client(fixture, at(1_000));
+      expect(await untimed.status.query()).toEqual({ phase: 'untimed' });
+      await expect(untimed.context.query()).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      await expect(
+        untimed.beginSave.mutate({ token, variantId: fixture.variantId }),
+      ).rejects.toMatchObject({
+        data: { code: 'FORBIDDEN' },
+      });
+      await withUser(otherUser, async () => {
+        await expect(
+          client(fixture, at(1_000), 'Public', otherUser).status.query(),
+        ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      });
     });
   });
 

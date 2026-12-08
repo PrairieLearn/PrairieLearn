@@ -44,7 +44,7 @@ onDocumentReady(() => {
     retry.classList.add('d-none');
     try {
       const { status, startedAt } = await requests.load();
-      if (status.phase === 'active') {
+      if (status.phase === 'untimed' || status.phase === 'active') {
         window.location.replace(ordinaryOverview);
       } else if (status.phase === 'grace') {
         heading.textContent = 'Save your work on other tabs';
@@ -70,7 +70,7 @@ onDocumentReady(() => {
           timeout = window.setTimeout(() => void refresh(), remaining);
         } else {
           const finished = await requests.finish();
-          if (finished.status === 'active') {
+          if (finished.status === 'untimed' || finished.status === 'active') {
             window.location.replace(ordinaryOverview);
           } else if (finished.status === 'finished') {
             window.location.replace(`${ordinaryOverview}?timeLimitExpired=true`);
