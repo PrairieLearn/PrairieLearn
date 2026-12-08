@@ -1254,13 +1254,14 @@ test('freezes an expired workspace and offers deadline files from clean tabs', a
   ).toHaveValue('Final workspace files');
 });
 
-for (const hasGradedFiles of [true, false]) {
-  test(`resumes an unsaved workspace editor after a proctor extends the expired exam (${hasGradedFiles ? 'with' : 'without'} graded files)`, async ({
+for (const scenario of ['before submitting files', 'after submitting files', 'without graded files']) {
+  test(`resumes an unsaved workspace editor after a proctor extends the expired exam (${scenario})`, async ({
     page,
     baseURL,
     courseInstance,
     student,
   }, testInfo) => {
+    const hasGradedFiles = scenario !== 'without graded files';
     const exam = await setupExam(student, courseInstance.id, {
       assessmentTid: 'exam23-printing',
       qid: hasGradedFiles ? 'workspace' : 'variantAccess',
@@ -1295,16 +1296,25 @@ for (const hasGradedFiles of [true, false]) {
     await expect(workspaceFrame).toBeHidden();
     await expect(workspaceFrame).toHaveJSProperty('inert', true);
 
+    if (scenario === 'after submitting files') {
+      await page.route('**/trpc/examGrace.saveWorkspace', (route) =>
+        route.fulfill({ json: { result: { data: { json: { submissionId: '1' } } } } }),
+      );
+      await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+      await expect(modal).toHaveAccessibleName('Answers saved');
+      await expect(modal.getByText(/Workspace files for .+ were saved/)).toBeVisible();
+    } else if (!hasGradedFiles) {
+      await expect(
+        modal.getByText('This workspace has no files configured for grading.'),
+      ).toBeVisible();
+    }
     const extensionMS = hasGradedFiles ? 60_000 : 10_000;
     await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(extensionMS));
-    if (hasGradedFiles) {
+    if (scenario === 'before submitting files') {
       const rejectedSave = page.waitForResponse('**/trpc/examGrace.beginSave');
       await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
       expect((await rejectedSave).status()).toBe(403);
     } else {
-      await expect(
-        modal.getByText('This workspace has no files configured for grading.'),
-      ).toBeVisible();
       await setDate(page, baseURL, afterDeadline(3_000), 'Public');
       await page.clock.fastForward(2_000);
     }

@@ -228,7 +228,8 @@ export function initializeExamGrace(
       outcome: 'saved' | 'unconfirmed' | 'captureFailed' | 'discarded' | 'clean' | 'expired',
     ) => {
       const workspaceTab = options.variantId !== undefined;
-      const resumeWorkspace = workspaceTab && (outcome === 'clean' || outcome === 'captureFailed');
+      const resumeWorkspace =
+        workspaceTab && (outcome === 'clean' || outcome === 'saved' || outcome === 'captureFailed');
       settled = true;
       window.clearTimeout(timer);
       tabs.setPendingQuestion(null);
