@@ -63,6 +63,11 @@ export async function captureExamGraceSnapshot({
       throw new Error('Workspace files could not be captured before the exam deadline.');
     }
     await capture(capturedAt);
+    // An early archive is only final if no writer can resume before its deadline.
+    const remaining = deadline.getTime() - now().getTime();
+    if (paused.length > 0 && remaining > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, remaining));
+    }
     return capturedAt;
   } finally {
     const results = await Promise.allSettled(paused.map((container) => container.unpause()));

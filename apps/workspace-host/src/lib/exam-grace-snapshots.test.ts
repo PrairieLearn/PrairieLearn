@@ -79,6 +79,25 @@ describe('exam workspace snapshots', () => {
     assert.equal(await fs.readFile(answerPath, 'utf8'), 'After the deadline');
   });
 
+  it('keeps the container paused through the deadline when the archive finishes early', async () => {
+    vi.useFakeTimers({ now: deadline.getTime() - 250 });
+    try {
+      const unpause = vi.fn(async () => {});
+      const captured = captureExamGraceSnapshot({
+        deadline,
+        containers: [{ pause: async () => {}, unpause }],
+        capture: async () => {},
+      });
+      await vi.advanceTimersByTimeAsync(249);
+      expect(unpause).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await captured;
+      expect(unpause).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('resumes the container without publishing files when the pause finishes too late', async () => {
     await using directory = await mkdtempDisposable(path.join(os.tmpdir(), 'exam-snapshot-'));
     let paused = false;
