@@ -63,7 +63,7 @@ async function lockAssessmentInstance(assessmentInstanceId: string) {
   );
 }
 
-async function lockAssessmentInstanceForGraceSave(context: VerifiedExamGraceContext) {
+async function lockAssessmentInstanceForExamGrace(context: VerifiedExamGraceContext) {
   const instance = await lockAssessmentInstance(context.assessmentInstance.id);
   if (context.reservationId !== null) {
     // A proctor may change the reservation independently of the assessment instance.
@@ -136,7 +136,7 @@ export async function beginExamGraceSave({
     throw new HttpStatusError(403, 'The exam saving period is not available');
   }
   return await runInTransactionAsync(async () => {
-    const instance = await lockAssessmentInstanceForGraceSave(context);
+    const instance = await lockAssessmentInstanceForExamGrace(context);
     if (!instance.open) {
       throw new HttpStatusError(403, 'The exam is no longer accepting submissions');
     }
@@ -193,7 +193,7 @@ export async function saveExamGraceSubmission({
     throw new HttpStatusError(403, 'This exam save is no longer available');
   }
   return await runInTransactionAsync(async () => {
-    const instance = await lockAssessmentInstanceForGraceSave(context);
+    const instance = await lockAssessmentInstanceForExamGrace(context);
     const admission = await selectOptionalAssessmentInstanceGraceSave(saveId);
     if (
       !instance.open ||
@@ -267,11 +267,8 @@ export async function finishExamGracePeriod({
 }) {
   if (context.source === 'prairietest') return { status: 'expired' as const };
   const shouldGrade = await runInTransactionAsync(async () => {
-    const instance = await lockAssessmentInstance(context.assessmentInstance.id);
+    const instance = await lockAssessmentInstanceForExamGrace(context);
     const processingNow = now();
-    if (instance.date_limit?.getTime() !== context.deadline.getTime()) {
-      throw new HttpStatusError(403, 'The exam time limit has changed');
-    }
     if (!instance.open) return instance.grading_needed;
     if (processingNow.getTime() < context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS) {
       return null;

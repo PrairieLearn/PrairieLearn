@@ -96,30 +96,27 @@ export async function resolveExamGraceDeadline({
   userId: string;
   examAccessEnd: Date | null;
 }) {
-  const expiry = effectiveDeadline(assessmentInstance.date_limit, examAccessEnd);
-  if (examAccessEnd === null && assessmentInstance.mode !== 'Exam') {
-    return expiry === null ? null : { ...expiry, reservationId: null };
-  }
-  const reservation = await queryOptionalRow(
-    sql.select_optional_reservation,
-    {
-      assessment_id: assessmentId,
-      user_id: userId,
-      reservation_id: null,
-      exam_access_end: examAccessEnd,
-      max_access_end: examAccessEnd === null ? assessmentInstance.date_limit : null,
-      reference_date: examAccessEnd === null ? assessmentInstance.date : null,
-    },
-    ReservationSchema,
+  const reservation =
+    examAccessEnd !== null || assessmentInstance.mode === 'Exam'
+      ? await queryOptionalRow(
+          sql.select_optional_reservation,
+          {
+            assessment_id: assessmentId,
+            user_id: userId,
+            reservation_id: null,
+            exam_access_end: examAccessEnd,
+            date_limit: assessmentInstance.date_limit,
+            reference_date: examAccessEnd === null ? assessmentInstance.date : null,
+          },
+          ReservationSchema,
+        )
+      : null;
+  // Ordinary access drops expired reservations. Keep the reservation even when the native limit
+  // comes first, so a proctor shortening it can change which deadline controls the exam.
+  const expiry = effectiveDeadline(
+    assessmentInstance.date_limit,
+    examAccessEnd ?? reservation?.access_end ?? null,
   );
-  // Ordinary authorization drops an expired reservation, but it still determines how this exam ends.
-  if (reservation !== null && examAccessEnd === null) {
-    return {
-      deadline: reservation.access_end,
-      source: 'prairietest' as const,
-      reservationId: reservation.id,
-    };
-  }
   return expiry === null ? null : { ...expiry, reservationId: reservation?.id ?? null };
 }
 
@@ -246,7 +243,7 @@ export async function isExamGraceDeadlineCurrent(context: VerifiedExamGraceConte
         user_id: context.userId,
         reservation_id: context.reservationId,
         exam_access_end: null,
-        max_access_end: null,
+        date_limit: null,
         reference_date: null,
       },
       ReservationSchema,

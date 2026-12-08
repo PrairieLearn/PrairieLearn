@@ -623,8 +623,8 @@ describe('Exam grace server', { concurrent: false }, () => {
       }
     }));
 
-  test.each(['beginSave', 'save'] as const)(
-    'rejects %s when a proctor concurrently extends the PrairieTest reservation',
+  test.each(['beginSave', 'save', 'finish'] as const)(
+    'rejects %s when a proctor concurrently changes the controlling deadline',
     async (procedure) => {
       const [user] = await generateAndEnrollUsers({
         count: 1,
@@ -641,25 +641,40 @@ describe('Exam grace server', { concurrent: false }, () => {
             },
             async () => {
               const fixture = await createFixture(user, { prairieTest: true });
-              const { token } = await client(fixture, start).context.query();
-              const grace = client(fixture, at(1_000), 'Public');
+              if (procedure === 'finish') {
+                await execute(sql.set_assessment_instance_dates, {
+                  assessment_instance_id: fixture.assessmentInstanceId,
+                  date: start,
+                  date_limit: at(-10_000),
+                });
+              }
+              const grace = client(
+                fixture,
+                procedure === 'finish' ? at(61_000) : at(1_000),
+                'Public',
+              );
+              const { token, source } = await (
+                procedure === 'finish' ? grace : client(fixture, start)
+              ).context.query();
+              expect(source).toBe(procedure === 'finish' ? 'assessment' : 'prairietest');
               const begin = () => grace.beginSave.mutate({ token, variantId: fixture.variantId });
               const saveId = procedure === 'save' ? (await begin()).id : null;
               const { pending } = await runInTransactionAsync(async () => {
-                await execute(sql.extend_pt_reservation, {
+                await execute(sql.set_pt_reservation_end, {
                   user_id: user.id,
-                  access_end: at(120_000),
+                  access_end: procedure === 'finish' ? at(-20_000) : at(120_000),
                 });
-                const pending = (
-                  saveId === null
-                    ? begin()
-                    : grace.save.mutate({
-                        token,
-                        saveId,
-                        formData: { __variant_id: fixture.variantId, c: '17' },
-                      })
-                ).catch((error: unknown) => error);
-                // The old deadline is still visible to token verification until the extension commits.
+                const mutate = async () => {
+                  if (procedure === 'finish') return await grace.finish.mutate({ token });
+                  if (saveId === null) return await begin();
+                  return await grace.save.mutate({
+                    token,
+                    saveId,
+                    formData: { __variant_id: fixture.variantId, c: '17' },
+                  });
+                };
+                const pending = mutate().catch((error: unknown) => error);
+                // Token verification sees the previous deadline until the proctor's update commits.
                 await expect
                   .poll(() => queryScalar(sql.is_blocking_other_transaction, z.boolean()), {
                     timeout: 5_000,
@@ -668,6 +683,9 @@ describe('Exam grace server', { concurrent: false }, () => {
                 return { pending };
               });
               expect(await pending).toMatchObject({ data: { code: 'FORBIDDEN' } });
+              expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(
+                true,
+              );
             },
           ),
         ),
@@ -726,7 +744,7 @@ describe('Exam grace server', { concurrent: false }, () => {
                 expect(
                   (await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open,
                 ).toBe(true);
-                await execute(sql.extend_pt_reservation, {
+                await execute(sql.set_pt_reservation_end, {
                   user_id: user.id,
                   access_end: at(120_000),
                 });
