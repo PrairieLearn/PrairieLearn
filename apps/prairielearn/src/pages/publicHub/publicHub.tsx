@@ -1,4 +1,3 @@
-import * as async from 'async';
 import { Router } from 'express';
 import { z } from 'zod';
 
@@ -59,26 +58,37 @@ router.get(
 
     // Resolve the same source-course features as the public preview before paginating.
     const sourceCourses = await queryRows(sql.select_source_courses, {}, SourceCourseSchema);
-    const resolvedCourses = await async.mapLimit(
-      sourceCourses,
-      4,
-      async (source: z.infer<typeof SourceCourseSchema>) => {
-        const context = { course_id: source.course_id, institution_id: source.institution_id };
-        if (!(await features.enabled('question-sharing', context))) return null;
-        const allowWorkspaces =
-          source.has_workspace_questions &&
-          !(await features.enabled('disable-public-workspaces', context));
-        if (!allowWorkspaces && !source.has_other_questions) return null;
-        return {
+    const [sharingCourses, disabledWorkspaceCourses] = await Promise.all([
+      features.enabledCourseIds(
+        'question-sharing',
+        sourceCourses.map((course) => course.course_id),
+      ),
+      features.enabledCourseIds(
+        'disable-public-workspaces',
+        sourceCourses
+          .filter((course) => course.has_workspace_questions)
+          .map((course) => course.course_id),
+      ),
+    ]);
+    const courses = sourceCourses.flatMap((source) => {
+      const allowWorkspaces =
+        source.has_workspace_questions && !disabledWorkspaceCourses.has(source.course_id);
+      if (
+        !sharingCourses.has(source.course_id) ||
+        !(source.has_other_questions || allowWorkspaces)
+      ) {
+        return [];
+      }
+      return [
+        {
           id: source.course_id,
           name: source.course_name,
           institutionId: source.institution_id,
           institutionName: source.institution_name,
           allowWorkspaces,
-        };
-      },
-    );
-    const courses = resolvedCourses.filter((source) => source != null);
+        },
+      ];
+    });
 
     const results = await queryRow(
       sql.select_questions,

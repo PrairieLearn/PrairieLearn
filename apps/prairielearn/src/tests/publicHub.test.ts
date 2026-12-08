@@ -45,4 +45,16 @@ describe('Content Hub', () => {
     assert.equal(references.status, 200);
     assert.lengthOf(references.$('article a'), 0);
   });
+
+  it('only lists workspace questions when their public previews are available', async () => {
+    const url = `${hubUrl}?q=Test+access+to+a+variant`;
+    const visible = await fetchCheerio(url);
+    assert.lengthOf(visible.$('article a'), 1);
+
+    await features.runWithGlobalOverrides({ 'disable-public-workspaces': true }, async () => {
+      const hidden = await fetchCheerio(url);
+      assert.equal(hidden.status, 200);
+      assert.lengthOf(hidden.$('article a'), 0);
+    });
+  });
 });

@@ -2,12 +2,18 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { z } from 'zod';
 
-import { execute, loadSqlEquiv, queryOptionalScalar } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryOptionalScalar, queryRows } from '@prairielearn/postgres';
 
 import { selectCourseById } from '../../models/course.js';
+import type { CourseJson } from '../../schemas/infoCourse.js';
 import { config } from '../config.js';
+import { CourseSchema } from '../db-types.js';
 
 const sql = loadSqlEquiv(import.meta.url);
+
+const CourseFeatureGrantSchema = CourseSchema.pick({ id: true, options: true }).extend({
+  enabled: z.boolean().nullable(),
+});
 
 interface UnvalidatedFeatureContext {
   institution_id?: string | null;
@@ -51,6 +57,12 @@ type FeatureContext =
   | CourseContext
   | CourseInstanceContext;
 
+function devModeFeatureEnabled(name: string, options: CourseJson['options'] | null): boolean {
+  const features = options?.devModeFeatures;
+  // Older courses list enabled features in an array.
+  return Array.isArray(features) ? features.includes(name) : (features?.[name] ?? false);
+}
+
 export class FeatureManager<FeatureName extends string> {
   features: Set<FeatureName>;
   als: AsyncLocalStorage<FeatureOverrides>;
@@ -81,6 +93,10 @@ export class FeatureManager<FeatureName extends string> {
     return [...this.features];
   }
 
+  private getOverride(name: FeatureName): boolean | undefined {
+    return this.als.getStore()?.[name] ?? this.globalOverrides[name];
+  }
+
   /**
    * Checks if the given feature is enabled for the given context.
    *
@@ -91,12 +107,8 @@ export class FeatureManager<FeatureName extends string> {
   async enabled(name: FeatureName, context: UnvalidatedFeatureContext = {}): Promise<boolean> {
     this.validateFeature(name, context);
 
-    // Allow features to be overridden by `runWithOverrides`.
-    const featureOverrides = this.als.getStore() ?? {};
-    if (name in featureOverrides) return featureOverrides[name];
-
-    // Allow global overrides, e.g. for tests.
-    if (name in this.globalOverrides) return this.globalOverrides[name];
+    const override = this.getOverride(name);
+    if (override != null) return override;
 
     const featureIsEnabled = await queryOptionalScalar(
       sql.is_feature_enabled,
@@ -119,21 +131,34 @@ export class FeatureManager<FeatureName extends string> {
     // in `infoCourse.json`.
     if (config.devMode && context.course_id != null) {
       const course = await selectCourseById(context.course_id);
-      const devModeFeatures = course.options?.devModeFeatures;
-
-      if (Array.isArray(devModeFeatures)) {
-        // Legacy support: `devModeFeatures` used to be an array, not an object.
-        if (devModeFeatures.includes(name)) return true;
-      } else if (devModeFeatures && name in devModeFeatures) {
-        // Features should now be configured with an object mapping feature
-        // names to booleans.
-        return devModeFeatures[name];
-      }
+      return devModeFeatureEnabled(name, course.options);
     }
 
     // Default to disabled if not explicitly enabled by a specific grant, config,
     // or course options.
     return false;
+  }
+
+  /** Resolves a feature for a batch of source courses in their own institution contexts. */
+  async enabledCourseIds(name: FeatureName, courseIds: string[]): Promise<Set<string>> {
+    this.validateFeature(name, {});
+    const override = this.getOverride(name);
+    if (courseIds.length === 0) return new Set();
+    if (override != null) return new Set(override ? courseIds : []);
+
+    const courses = await queryRows(
+      sql.select_course_feature_grants,
+      { name, course_ids: courseIds, dev_mode: config.devMode },
+      CourseFeatureGrantSchema,
+    );
+    const configured = name in config.features ? config.features[name] : undefined;
+    return new Set(
+      courses
+        .filter(
+          (course) => course.enabled ?? configured ?? devModeFeatureEnabled(name, course.options),
+        )
+        .map((course) => course.id),
+    );
   }
 
   /**
