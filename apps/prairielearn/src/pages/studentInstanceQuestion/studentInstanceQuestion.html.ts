@@ -215,7 +215,7 @@ export function StudentInstanceQuestion({
                         resLocals.assessment_instance.open &&
                         resLocals.assessment_instance_remaining_ms != null
                           ? html`
-                              <div class="mt-3">
+                              <div id="examCountdown" class="mt-3">
                                 <div id="countdownProgress"></div>
                                 <p class="mb-0">
                                   Time remaining: <span id="countdownDisplay"></span>

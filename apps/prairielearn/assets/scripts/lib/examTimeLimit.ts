@@ -59,14 +59,14 @@ export function initializeExamTimeLimitCountdown(
   options: {
     onExpire?: () => void;
     serverClock?: ServerClock;
-    onServerUpdate?: (context?: ExamGraceClientContext | null) => void;
+    onServerUpdate?: (context?: ExamGraceClientContext | 'untimed' | null) => void;
     signal?: AbortSignal;
   } = {},
 ) {
   setupCountdown<{
     serverRemainingMS: number;
     serverTimeLimitMS: number;
-    examGrace?: ExamGraceClientContext | null;
+    examGrace?: ExamGraceClientContext | 'untimed' | null;
   }>({
     displaySelector: '#countdownDisplay',
     progressSelector: '#countdownProgress',

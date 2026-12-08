@@ -12,7 +12,17 @@ onDocumentReady(() => {
   const controller = initializeExamGrace(data.examGrace, { onResume: startCountdown });
   const examStart = Date.parse(data.examGrace.context.deadline) - data.serverTimeLimitMS;
 
-  function startCountdown(serverRemainingMS: number) {
+  function removeCountdown() {
+    document.getElementById('examCountdown')?.remove();
+    document.getElementById('popup-examTimeout')?.remove();
+    document.getElementById('popup-updateFail')?.remove();
+  }
+
+  function startCountdown(serverRemainingMS: number | null) {
+    if (serverRemainingMS === null) {
+      removeCountdown();
+      return;
+    }
     const abortController = new AbortController();
     const serverTimeLimitMS = Date.parse(data.examGrace.context.deadline) - examStart;
     initializeExamTimeLimitCountdown(
@@ -26,7 +36,13 @@ onDocumentReady(() => {
           void controller.expire();
         },
         onServerUpdate: (context) => {
-          if (!abortController.signal.aborted) void controller.refreshContext(context);
+          if (abortController.signal.aborted) return;
+          if (context === 'untimed') {
+            abortController.abort();
+            removeCountdown();
+            return;
+          }
+          void controller.refreshContext(context);
         },
       },
     );

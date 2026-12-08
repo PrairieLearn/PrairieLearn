@@ -636,6 +636,28 @@ test('keeps the question editable after a deadline extension', async ({
   });
 });
 
+test('keeps the draft editable when the proctor removes the time limit', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id);
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
+  await answer.fill('17');
+
+  await setExamDeadline(exam.assessmentInstanceId, student, null);
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  await page.clock.fastForward(61_000);
+  await expect(page.getByText('Time remaining:')).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'Time limit expired' })).toBeHidden();
+  await expect(answer).toHaveValue('17');
+  await answer.fill('23');
+});
+
 test('freezes the answer at the sampled deadline after a delayed page and timer response', async ({
   page,
   baseURL,
@@ -904,7 +926,7 @@ test('keeps an extended exam open after an earlier successful save response arri
   await expect(answer).toHaveValue('23');
 });
 
-test('restores an unsaved answer when the student checks again after waking offline', async ({
+test('restores an unsaved answer when an offline tab confirms the time limit was removed', async ({
   page,
   baseURL,
   courseInstance,
@@ -928,10 +950,12 @@ test('restores an unsaved answer when the student checks again after waking offl
   await expect(page).toHaveURL(exam.questionUrl);
   await expect(answer).toHaveValue('17');
 
-  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(60_000));
+  await expect(page.locator('.question-container')).toHaveJSProperty('inert', true);
+  await setExamDeadline(exam.assessmentInstanceId, student, null);
   await page.context().setOffline(false);
   await checkAgain.click();
   await expect(modal).not.toBeVisible();
+  await expect(page.getByText('Time remaining:')).toBeHidden();
   await expect(page).toHaveURL(exam.questionUrl);
   await expect(answer).toHaveValue('17');
   await answer.fill('23');

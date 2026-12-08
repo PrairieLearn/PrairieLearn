@@ -22,7 +22,7 @@ import { createServerClock } from './serverClock.js';
 
 export function initializeExamGrace(
   config: ExamGraceClientConfig,
-  { onResume }: { onResume: (remainingMS: number) => void },
+  { onResume }: { onResume: (remainingMS: number | null) => void },
 ) {
   const client = createAssessmentInstanceTrpcClient({
     ...config.context,
@@ -44,7 +44,8 @@ export function initializeExamGrace(
     }
     return context;
   };
-  let latestTimerContext: ExamGraceClientContext | null = null;
+  let latestTimerContext: ExamGraceClientContext | undefined;
+  // A successful null response means ordinary untimed access. An unavailable check is undefined.
   const fetchContext = async (lastGrant?: ExamGraceClientContext | null) => {
     const timerContextAtStart = latestTimerContext;
     try {
@@ -53,19 +54,19 @@ export function initializeExamGrace(
       const context = await client.examGrace.context.query(undefined, examGraceRequestOptions());
       // An inline grant received since this request began supersedes this fallback refresh.
       if (latestTimerContext !== timerContextAtStart) return latestTimerContext;
-      if (!context) return null;
+      if (context === null) return null;
       if (context.canSave) serverClock.observeSample(context.serverNow, requestedAt);
       return rememberContext(context);
     } catch (error) {
       if (latestTimerContext !== timerContextAtStart) return latestTimerContext;
-      if (!lastGrant?.canSave || (error instanceof TRPCClientError && error.data)) return null;
+      if (!lastGrant?.canSave || (error instanceof TRPCClientError && error.data)) return undefined;
       // A lost refresh response may hide either an extension or a subsequent closure.
       // Confirm the earlier grant is still active before reopening the editor.
       const requestedAt = performance.now();
       const status = await client.examGrace.status
         .query({ token: lastGrant.token }, examGraceRequestOptions())
         .catch(() => null);
-      if (status?.phase !== 'active' || status.deadline !== lastGrant.deadline) return null;
+      if (status?.phase !== 'active' || status.deadline !== lastGrant.deadline) return undefined;
       serverClock.observeSample(status.serverNow, requestedAt);
       return lastGrant;
     }
@@ -92,12 +93,10 @@ export function initializeExamGrace(
     if (question) question.inert = true;
     // A refresh started before expiry may still deliver a save grant for an extended deadline.
     const context = await fetchContext(await pendingRefresh);
-    const remainingMS = serverClock.remainingEditingMS(
-      context?.deadline ?? config.context.deadline,
-    );
-    if (context?.canSave && remainingMS > 0) {
+    const remainingMS = context?.canSave ? serverClock.remainingEditingMS(context.deadline) : 0;
+    if (context === null || remainingMS > 0) {
       if (question) question.inert = false;
-      onResume(remainingMS);
+      onResume(context === null ? null : remainingMS);
       return;
     }
     // A read-only response may identify a different deadline from the grant held by this tab.
@@ -195,6 +194,21 @@ export function initializeExamGrace(
       saveButton.disabled = saving || !variantId || !canSave;
       return canSave;
     };
+    const resumeEditing = (remainingMS: number | null) => {
+      finished = true;
+      if (question) question.inert = false;
+      modalElement.addEventListener(
+        'hidden.bs.modal',
+        () => {
+          modal.dispose();
+          modalElement.remove();
+        },
+        { once: true },
+      );
+      modalElement.addEventListener('shown.bs.modal', () => modal.hide(), { once: true });
+      modal.hide();
+      onResume(remainingMS);
+    };
     const finishSavingPeriod = async () => {
       initialStatus.abort();
       checkingExpiry = true;
@@ -203,6 +217,10 @@ export function initializeExamGrace(
       try {
         // The proctor may have extended the exam while the student was reading the prompt.
         const current = await refreshContext();
+        if (current === null) {
+          if (!finished) resumeEditing(null);
+          return;
+        }
         const requestedAt = performance.now();
         const status = await client.examGrace.status.query(
           { token: current?.token ?? config.context.token },
@@ -221,19 +239,7 @@ export function initializeExamGrace(
           serverClock.observeSample(status.serverNow, requestedAt);
           const remainingMS = serverClock.remainingEditingMS(status.deadline);
           if (current?.canSave && remainingMS > 0) {
-            finished = true;
-            if (question) question.inert = false;
-            modalElement.addEventListener(
-              'hidden.bs.modal',
-              () => {
-                modal.dispose();
-                modalElement.remove();
-              },
-              { once: true },
-            );
-            modalElement.addEventListener('shown.bs.modal', () => modal.hide(), { once: true });
-            modal.hide();
-            onResume(remainingMS);
+            resumeEditing(remainingMS);
             return;
           }
         } else if (status.phase !== 'grace') {
