@@ -9,7 +9,7 @@ import type { CourseAction } from './action.js';
 import { attemptActions } from './attempts.js';
 import { extensionActions } from './extensions.js';
 import { issueActions } from './issues.js';
-import { studentActions } from './students.js';
+import { studentLabelActions } from './student-labels.js';
 
 /**
  * The actions that modify course state outside course files: the single source of truth for the
@@ -17,7 +17,7 @@ import { studentActions } from './students.js';
  */
 export const COURSE_AGENT_ACTIONS: Record<string, CourseAction> = {
   ...issueActions,
-  ...studentActions,
+  ...studentLabelActions,
   ...extensionActions,
   ...attemptActions,
 };

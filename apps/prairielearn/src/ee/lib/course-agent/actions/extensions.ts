@@ -30,7 +30,7 @@ import {
   STUDENTS_NAMED_ONE_WAY,
   countStudents,
   selectStudents,
-} from './students.js';
+} from './student-labels.js';
 
 const EndDateSchema = LocalDateTimeSchema.describe(
   "When the students' access ends, as a local date and time in the course instance's timezone (its display_timezone), such as 2025-05-20T23:59, with no offset.",

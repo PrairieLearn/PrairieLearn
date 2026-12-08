@@ -1,11 +1,6 @@
 import { z } from 'zod';
 
-import {
-  loadSqlEquiv,
-  queryOptionalScalar,
-  queryScalar,
-  queryScalars,
-} from '@prairielearn/postgres';
+import { loadSqlEquiv, queryRow, queryScalars } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -22,31 +17,8 @@ export async function selectIssuesByIdsInCourse({
 }
 
 /**
- * Opens or closes one of the course's own issues, and audit logs the change. Returns false when
- * the course has no such issue.
- */
-export async function updateIssueOpen({
-  issue_id,
-  open,
-  course_id,
-  authn_user_id,
-}: {
-  issue_id: string;
-  open: boolean;
-  course_id: string;
-  authn_user_id: string;
-}): Promise<boolean> {
-  const updated_issue_id = await queryOptionalScalar(
-    sql.update_issue_open,
-    { issue_id, new_open: open, course_id, authn_user_id },
-    IdSchema,
-  );
-  return updated_issue_id !== null;
-}
-
-/**
  * Opens or closes the course's own issues among `issue_ids` that are not already so, audit logging
- * each, and returns how many changed.
+ * each change, and returns how many existed in the course and how many changed.
  */
 export async function updateIssuesOpen({
   issue_ids,
@@ -58,10 +30,11 @@ export async function updateIssuesOpen({
   open: boolean;
   course_id: string;
   authn_user_id: string;
-}): Promise<number> {
-  return await queryScalar(
+}): Promise<{ matchedCount: number; updatedCount: number }> {
+  const { matched_count, updated_count } = await queryRow(
     sql.update_issues_open,
     { issue_ids, open, course_id, authn_user_id },
-    z.number(),
+    z.object({ matched_count: z.number(), updated_count: z.number() }),
   );
+  return { matchedCount: matched_count, updatedCount: updated_count };
 }

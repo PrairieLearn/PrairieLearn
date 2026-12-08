@@ -954,7 +954,7 @@ function Chat({
         disabled={!connected || !(readyToSend || replyDenies || canSteer) || deny.isPending}
         placeholder={
           replyDenies
-            ? 'Explain what to change…'
+            ? 'Explain what to do instead…'
             : inputRequestOpen
               ? 'Reply to the agent, or ask something else…'
               : undefined

@@ -176,6 +176,8 @@ async function locateCourseInstance(
   shortName: string,
   { courseInstanceRole, courseRole }: CourseInstanceRoles,
 ): Promise<CourseInstanceActionContext> {
+  // Verify course access before looking up the course instance so callers without access
+  // cannot probe instance short names.
   if (!(await buildCourseAgentOwnerAuthz({ user, course_id }))) {
     throw new HttpStatusError(403, NO_COURSE_ACCESS);
   }

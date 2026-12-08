@@ -254,7 +254,12 @@ function ActionReview({
       <pre
         className="bg-body border rounded p-2 mt-1 mb-0 overflow-auto"
         // Wraps long values but keeps every space, since inputs differing only in spacing differ.
-        style={{ maxHeight: '12rem', whiteSpace: 'pre-wrap' }}
+        style={{ maxHeight: '12rem', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+        // Scrollable regions must be reachable by keyboard.
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        tabIndex={0}
+        role="region"
+        aria-label="Action input"
       >
         {JSON.stringify(input, null, 2)}
       </pre>
@@ -285,7 +290,7 @@ function ActionReview({
               <span className="text-body-secondary">({code})</span>
             </>
           ) : (
-            <>The agent would like to run {code}</>
+            <>The agent would like to run {code}.</>
           )}
         </p>
         {description && <p className="small text-body-secondary mb-0">{description}</p>}
@@ -332,14 +337,19 @@ function ActionResultStatus({
           ) : outcome?.status === 'failed' ? (
             <>{name} failed, so nothing was changed.</>
           ) : (
-            <>PrairieLearn did not confirm whether {name} ran, so it may or may not have.</>
+            <>
+              PrairieLearn did not confirm whether {name} ran. It may still be running or may have
+              already finished—check the affected items before trying again.
+            </>
           )}
         </span>
       </p>
       {outcome?.status === 'failed' && (
         <details className="mt-2">
           <summary>Error</summary>
-          <pre className="small text-wrap mt-2 mb-0">{outcome.message}</pre>
+          <pre className="small text-wrap mt-2 mb-0" style={{ overflowWrap: 'anywhere' }}>
+            {outcome.message}
+          </pre>
         </details>
       )}
     </div>

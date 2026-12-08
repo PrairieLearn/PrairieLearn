@@ -11,7 +11,7 @@ const ACCESS_EXAMPLES = [
     label: 'Change student data',
     icon: 'bi-lightning',
     description:
-      'Add students to a student label, in course instances where you can edit student data.',
+      'Add or remove students from student labels, grant publishing extensions, or adjust assessment attempt time limits, in course instances where you can edit student data.',
   },
 ];
 
@@ -32,8 +32,9 @@ export function AutoApproveModal({
       </Modal.Header>
       <Modal.Body>
         <p className="mb-2">
-          The agent will be able to change anything it can, as you, without asking for approval. For
-          example:
+          The agent will edit course files and run course actions as you without asking first. This
+          applies to this conversation and becomes your default for new conversations in this
+          course. For example:
         </p>
         <ul className="list-unstyled mb-0">
           {ACCESS_EXAMPLES.map(({ label, icon, description }) => (

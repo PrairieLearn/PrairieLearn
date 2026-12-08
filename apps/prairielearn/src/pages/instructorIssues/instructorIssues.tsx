@@ -13,7 +13,7 @@ import { idsEqual } from '../../lib/id.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { getUrl } from '../../lib/url.js';
 import { selectCourseInstancesWithStaffAccess } from '../../models/course-instances.js';
-import { updateIssueOpen, updateIssuesOpen } from '../../models/issue.js';
+import { updateIssuesOpen } from '../../models/issue.js';
 
 import { InstructorIssues, IssueRowSchema, PAGE_SIZE } from './instructorIssues.html.js';
 
@@ -112,13 +112,19 @@ function parseRawQuery(str: string) {
   return filters;
 }
 
-async function openOrCloseIssue(
+async function updateIssueOpen(
   issue_id: string,
   new_open: boolean,
   course_id: string,
   authn_user_id: string,
 ) {
-  if (!(await updateIssueOpen({ issue_id, open: new_open, course_id, authn_user_id }))) {
+  const { matchedCount } = await updateIssuesOpen({
+    issue_ids: [issue_id],
+    open: new_open,
+    course_id,
+    authn_user_id,
+  });
+  if (matchedCount === 0) {
     throw new HttpStatusError(
       403,
       `Unable to ${new_open ? 'open' : 'close'} issue ${issue_id}: issue does not exist in this course.`,
@@ -270,7 +276,7 @@ router.post(
     }
 
     if (req.body.__action === 'open') {
-      await openOrCloseIssue(
+      await updateIssueOpen(
         req.body.issue_id,
         true, // open status
         res.locals.course.id,
@@ -278,7 +284,7 @@ router.post(
       );
       res.redirect(req.originalUrl);
     } else if (req.body.__action === 'close') {
-      await openOrCloseIssue(
+      await updateIssueOpen(
         req.body.issue_id,
         false, // open status
         res.locals.course.id,
@@ -287,7 +293,7 @@ router.post(
       res.redirect(req.originalUrl);
     } else if (req.body.__action === 'close_matching') {
       const issueIds = req.body.unsafe_issue_ids.split(',').filter((id: string) => id !== '');
-      const closedCount = await updateIssuesOpen({
+      const { updatedCount: closedCount } = await updateIssuesOpen({
         issue_ids: issueIds,
         open: false,
         course_id: res.locals.course.id,

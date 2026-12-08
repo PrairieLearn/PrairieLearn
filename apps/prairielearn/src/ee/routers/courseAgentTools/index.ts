@@ -1,8 +1,9 @@
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { type ErrorRequestHandler, Router } from 'express';
+import { type ErrorRequestHandler, type RequestHandler, Router } from 'express';
 import asyncHandler from 'express-async-handler';
+import type core from 'express-serve-static-core';
 import { z } from 'zod';
 
 import type { AllowAccessMigrationResult } from '@prairielearn/course-agent-types';
@@ -16,6 +17,7 @@ import {
 
 import { migrateAllowAccessList } from '../../../lib/assessment-access-control/migration.js';
 import { CoursePageAuthzDataSchema } from '../../../lib/authz-data-lib.js';
+import type { Course, User } from '../../../lib/db-types.js';
 import { parseLocalDateTime } from '../../../lib/timezones.js';
 import {
   type AssessmentAccessRuleJson,
@@ -26,6 +28,24 @@ import { buildCourseAgentOwnerAuthz, courseAgentEnabled } from '../../lib/course
 import { courseActionCatalog, runCourseAction } from '../../lib/course-agent/actions/index.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
 import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js';
+
+interface CourseAgentToolsLocals {
+  authn_user: User;
+  course: Course;
+  authz_data: z.infer<typeof CoursePageAuthzDataSchema>;
+}
+
+function toolsAsyncHandler(
+  handler: (
+    ...args: Parameters<
+      RequestHandler<core.ParamsDictionary, any, any, core.Query, CourseAgentToolsLocals>
+    >
+  ) => void | Promise<void>,
+) {
+  return asyncHandler(
+    handler as RequestHandler<core.ParamsDictionary, any, any, core.Query, Record<string, any>>,
+  );
+}
 
 const router = Router({ mergeParams: true });
 
@@ -70,7 +90,7 @@ const MigrationPostBodySchema = z.strictObject({
 });
 
 router.use(
-  asyncHandler(async (req, res, next) => {
+  toolsAsyncHandler(async (req, res, next) => {
     const { course_id } = parseRequestParams(req, CourseParamsSchema);
     const owner = await buildCourseAgentOwnerAuthz({ user: res.locals.authn_user, course_id });
     if (
@@ -86,7 +106,7 @@ router.use(
       throw new HttpStatusError(403, 'The course agent is not enabled for this course and user.');
     }
     res.locals.course = owner.course;
-    res.locals.authz_data = owner.authz_data;
+    res.locals.authz_data = CoursePageAuthzDataSchema.parse(owner.authz_data);
     next();
   }),
 );
@@ -98,7 +118,7 @@ router.get('/list_course_datasets', (_req, res) => {
 // Converts the rules in the request; course files are unchanged.
 router.post(
   '/migrate_assessment_allow_access',
-  asyncHandler(async (req, res) => {
+  toolsAsyncHandler(async (req, res) => {
     // Unlike parseRequestBody's generic message, Zod's says which rule or field is wrong, so the
     // agent can correct its request.
     const body = MigrationPostBodySchema.safeParse(req.body);
@@ -118,10 +138,10 @@ router.post(
 // A POST because the request is a JSON document; it only reads data.
 router.post(
   '/get_course_data/:dataset',
-  asyncHandler(async (req, res) => {
+  toolsAsyncHandler(async (req, res) => {
     const { notes, rows, timeout, close } = await openCourseDatasetRows({
       course: res.locals.course,
-      authzData: CoursePageAuthzDataSchema.parse(res.locals.authz_data),
+      authzData: res.locals.authz_data,
       dataset: req.params.dataset,
       request: req.body,
     });
@@ -157,7 +177,7 @@ router.get('/actions', (_req, res) => {
 // instructor has approved it, or chose to approve every action in the conversation.
 router.post(
   '/actions/:action',
-  asyncHandler(async (req, res) => {
+  toolsAsyncHandler(async (req, res) => {
     const { course_id, action } = parseRequestParams(req, ActionParamsSchema);
     const { input } = parseRequestBody(req, RunActionBodySchema);
     res.json(

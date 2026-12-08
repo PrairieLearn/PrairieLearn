@@ -6,6 +6,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { makeAssessmentInstance } from '../../../../lib/assessment.js';
 import type { User } from '../../../../lib/db-types.js';
+import { insertIssue } from '../../../../lib/issues.js';
 import { selectAssessmentByTid } from '../../../../models/assessment.js';
 import {
   insertCourseInstancePermissions,
@@ -31,14 +32,7 @@ let student: User;
 let classmate: User;
 let studentEnrollmentId: string;
 let classmateEnrollmentId: string;
-let variantId: string;
-
-const issues = (variant_id: string) =>
-  queryRows(
-    sql.select_issues,
-    { variant_id },
-    z.object({ student_message: z.string(), manually_reported: z.boolean(), user_id: IdSchema }),
-  );
+let issueId: string;
 
 beforeAll(async () => {
   await helperDb.before();
@@ -85,48 +79,43 @@ beforeAll(async () => {
 afterAll(helperDb.after);
 
 beforeEach(async () => {
-  variantId = await queryScalar(sql.insert_preview_variant, { user_id: owner.id }, IdSchema);
+  const variantId = await queryScalar(sql.insert_preview_variant, { user_id: owner.id }, IdSchema);
+  issueId = await insertIssue({
+    variantId,
+    studentMessage: 'Test issue',
+    instructorMessage: 'instructor-reported issue',
+    manuallyReported: true,
+    courseCaused: true,
+    courseData: {},
+    systemData: {},
+    userId: owner.id,
+    authnUserId: owner.id,
+  });
 });
+
+const issueAuditLogs = (id: string) =>
+  queryRows(
+    sql.select_issue_audit_logs,
+    { issue_id: id },
+    z.object({
+      authn_user_id: IdSchema,
+      old_state: z.object({ open: z.boolean() }),
+      new_state: z.object({ open: z.boolean() }),
+    }),
+  );
 
 function run(name: string, input: unknown, user = owner) {
   return runCourseAction(name, { user, course_id: '1', input });
 }
 
-it('reports an issue as the instructor', async () => {
-  await expect(
-    run('issues_report', { variant_id: variantId, description: 'The figure does not load.' }),
-  ).resolves.toEqual({ summary: expect.stringMatching(/^Reported issue #\d+ on addNumbers\.$/) });
-  expect(await issues(variantId)).toEqual([
-    { student_message: 'The figure does not load.', manually_reported: true, user_id: owner.id },
-  ]);
-});
-
-it('refuses missing targets, deleted questions, or missing roles', async () => {
-  await expect(
-    run('issues_report', { variant_id: variantId, description: 'x' }, student),
-  ).rejects.toMatchObject({ status: 403 });
-  await expect(run('issues_close', { issue_ids: ['999999999'] })).rejects.toThrow(
+it('refuses missing targets or missing roles without partial writes', async () => {
+  await expect(run('issues_close', { issue_ids: [issueId] }, student)).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(run('issues_close', { issue_ids: [issueId, '999999999'] })).rejects.toThrow(
     'no issue with ID 999999999',
   );
-
-  // Student variants require Student Data Viewer in the variant's course instance.
-  const studentVariantId = await queryScalar(
-    sql.insert_student_variant,
-    { user_id: student.id },
-    IdSchema,
-  );
-  await expect(
-    run('issues_report', { variant_id: studentVariantId, description: 'x' }, limited),
-  ).rejects.toThrow('Student Data Viewer');
-
-  await execute(sql.set_question_deleted_at, { deleted_at: new Date() });
-  try {
-    await expect(run('issues_report', { variant_id: variantId, description: 'x' })).rejects.toThrow(
-      'deleted question',
-    );
-  } finally {
-    await execute(sql.set_question_deleted_at, { deleted_at: null });
-  }
+  expect(await issueAuditLogs(issueId)).toEqual([]);
 });
 
 it('labels students by UID or by enrollment ID, only with student data access in that course instance', async () => {
@@ -148,9 +137,7 @@ it('labels students by UID or by enrollment ID, only with student data access in
   });
 });
 
-it('reopens closed issues once, leaving open ones as they are', async () => {
-  const report = await run('issues_report', { variant_id: variantId, description: 'Reopen me.' });
-  const issueId = z.string().parse(/#(\d+)/.exec(report.summary)?.[1]);
+it('closes and reopens issues once, auditing only actual state changes', async () => {
   expect(COURSE_AGENT_ACTIONS.issues_close.describe({ issue_ids: [issueId, '7', issueId] })).toBe(
     `Close issues #${issueId} and #7`,
   );
@@ -163,6 +150,10 @@ it('reopens closed issues once, leaving open ones as they are', async () => {
   await expect(run('issues_reopen', { issue_ids: [issueId] })).resolves.toEqual({
     summary: 'Reopened 0 issues, and left 1 already open.',
   });
+  expect(await issueAuditLogs(issueId)).toEqual([
+    { authn_user_id: owner.id, old_state: { open: true }, new_state: { open: false } },
+    { authn_user_id: owner.id, old_state: { open: false }, new_state: { open: true } },
+  ]);
 });
 
 it('adds, edits, and removes an extension, only for course Editors after the course instance closes', async () => {

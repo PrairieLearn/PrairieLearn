@@ -393,7 +393,7 @@ const UNKNOWN_SAVE: RequestChangesResult = {
 
 const REVIEW_PENDING: ToolReply = {
   success: false,
-  text: 'Another request is still in progress. Ask again once you have its result.',
+  text: 'Another request is still in progress. Its result arrives in a later message; end your turn and ask again once you have it.',
 };
 
 /**
@@ -2091,6 +2091,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       if (stored) {
         this.ctx.storage.kv.put(reviewKey(id), { ...stored, running: false, result });
       }
+      // Record the outcome in chat history so a restored thread knows it ran even if the sandbox
+      // is lost before the agent narrates it.
+      this.native.emit(
+        reviewResultMarker(id, summarizeReview({ action, result }), { inline: true }),
+      );
       this.settleReview(id);
     } else {
       this.recordReviewResult(id, result);
@@ -2122,7 +2127,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (prior) return prior;
     const review = this.record.review;
     // An undecided action is always the slot's.
-    if (review?.id !== reviewId) return null;
+    if (review?.id !== reviewId || review.kind !== 'action') return null;
     // The instructor's own decision continues a turn they stopped. A Stop during the run below
     // sets this again, so the outcome then waits for their next message.
     if (review.waitsForResume) {

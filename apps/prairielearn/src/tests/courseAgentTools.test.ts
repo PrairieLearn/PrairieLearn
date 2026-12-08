@@ -533,30 +533,30 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     assert.equal(res.status, 200);
     const { actions } = await res.json();
-    // IDs are JSON strings, including ones with a description, which is kept.
-    assert.deepInclude(actions.issues_report.input.properties.variant_id, {
+    // IDs are JSON strings, and descriptions on their fields are kept.
+    assert.deepInclude(actions.issues_close.input.properties.issue_ids.items, {
       type: 'string',
       pattern: '^\\d+$',
     });
-    assert.include(actions.issues_report.input.properties.variant_id.description, 'variant');
+    assert.include(actions.issues_close.input.properties.issue_ids.description, 'Issues page');
   });
 
   test('runs an action as the conversation owner, and returns JSON on refusal or lost access', async function () {
     const actionsUrl = `${locals.baseUrl}/course/1/course_agent/tools/actions`;
-    const [variant] = await getRows(`${dataUrl}/variants`, owner, { select: ['id'] });
-    const input = { variant_id: variant.id, description: 'Reported by the course agent.' };
+    const [issue] = await getRows(`${dataUrl}/issues`, owner, { select: ['id'] });
+    const input = { issue_ids: [issue.id] };
 
-    const refused = await post(`${actionsUrl}/issues_report`, owner, {
-      input: { variant_id: variant.id },
+    const refused = await post(`${actionsUrl}/issues_close`, owner, {
+      input: { issue_ids: [] },
     });
     assert.equal(refused.status, 400);
-    assert.include((await refused.json()).message, 'description');
+    assert.include((await refused.json()).message, 'issue_ids');
 
     // A browser session can't run an action, even through a path the service check doesn't match.
     const sessionOwner = await insertStaff('action-session-owner@example.com', 'Owner');
     await withUser(sessionOwner, async () => {
       const res = await post(
-        `${locals.baseUrl}/course/1/COURSE_AGENT/tools/actions/issues_report`,
+        `${locals.baseUrl}/course/1/COURSE_AGENT/tools/actions/issues_close`,
         {},
         { input },
       );
@@ -571,12 +571,12 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       email: 'action-revoked@example.com',
     });
     const revokedHeaders = await conversationHeaders(revoked.id);
-    const denied = await post(`${actionsUrl}/issues_report`, revokedHeaders, { input });
+    const denied = await post(`${actionsUrl}/issues_close`, revokedHeaders, { input });
     assert.equal(denied.status, 403);
     assert.include((await denied.json()).message, 'course agent');
 
-    const ran = await post(`${actionsUrl}/issues_report`, owner, { input });
+    const ran = await post(`${actionsUrl}/issues_close`, owner, { input });
     assert.equal(ran.status, 200);
-    assert.match((await ran.json()).summary, /^Reported issue #\d+/);
+    assert.equal((await ran.json()).summary, 'Closed 1 issue.');
   });
 });
