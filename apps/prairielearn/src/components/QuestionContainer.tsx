@@ -46,6 +46,7 @@ export function QuestionContainer({
   aiGradingPreviewUrl,
   renderSubmissionSearchParams,
   questionCopyTargets = null,
+  headerActions,
   reuseOptions,
   aiGradingInfo,
 }: {
@@ -58,6 +59,7 @@ export function QuestionContainer({
   aiGradingPreviewUrl?: string;
   renderSubmissionSearchParams?: URLSearchParams;
   questionCopyTargets?: CopyTarget[] | null;
+  headerActions?: HtmlValue;
   reuseOptions?: QuestionReuseOptions;
   aiGradingInfo?: InstanceQuestionAIGradingInfo;
 }) {
@@ -112,10 +114,11 @@ export function QuestionContainer({
                   manualGradingPreviewUrl,
                   aiGradingPreviewUrl,
                   questionCopyTargets: reuseOptions ? null : questionCopyTargets,
+                  headerActions,
                 })}
               </form>
             `
-          : QuestionPanel({ resLocals, showFooter, questionContext, questionNumber })
+          : QuestionPanel({ resLocals, showFooter, questionContext, questionNumber, headerActions })
       }
       ${
         // The AI grader omits a blank answer, so the preview omits the card entirely.
@@ -960,6 +963,7 @@ function QuestionPanel({
   manualGradingPreviewUrl,
   aiGradingPreviewUrl,
   questionCopyTargets,
+  headerActions,
 }: {
   resLocals: UntypedResLocals;
   questionContext: QuestionContext;
@@ -969,6 +973,7 @@ function QuestionPanel({
   manualGradingPreviewUrl?: string;
   aiGradingPreviewUrl?: string;
   questionCopyTargets?: CopyTarget[] | null;
+  headerActions?: HtmlValue;
 }) {
   const { question, questionHtml, course, instance_question_info } = resLocals;
   // Show even when questionCopyTargets is empty.
@@ -995,6 +1000,7 @@ function QuestionPanel({
                 : false,
           })}
         </h1>
+        ${headerActions}
         <div class="ms-auto d-flex flex-row gap-1">
           <div class="btn-group">
             ${

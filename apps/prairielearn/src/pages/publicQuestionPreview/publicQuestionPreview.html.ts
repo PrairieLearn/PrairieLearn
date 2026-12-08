@@ -8,7 +8,7 @@ import { assetPath, nodeModulesAssetPath } from '../../lib/assets.js';
 import type { CopyTarget } from '../../lib/copy-content.js';
 import type { UntypedResLocals } from '../../lib/res-locals.types.js';
 
-import { AboutThisQuestion } from './AboutThisQuestion.js';
+import { AboutThisQuestionModal } from './AboutThisQuestion.js';
 import type { PublicQuestionDetails } from './publicQuestionPreview.js';
 
 export function PublicQuestionPreview({
@@ -22,14 +22,37 @@ export function PublicQuestionPreview({
   questionCopyTargets: CopyTarget[] | null;
   details?: PublicQuestionDetails;
 }) {
-  const staffInfo = InstructorInfoPanel({
-    course: resLocals.course,
-    question: resLocals.question,
-    variant: resLocals.variant,
-    questionContext: 'public',
-    authz_data: resLocals.authz_data,
-    csrfToken: resLocals.__csrf_token,
-  });
+  const headerActions = details
+    ? html`
+        <div class="d-flex flex-grow-1 align-items-center gap-2">
+          <button
+            type="button"
+            class="btn btn-sm btn-link text-white"
+            aria-label="About this question"
+            title="About this question"
+            aria-haspopup="dialog"
+            data-bs-toggle="modal"
+            data-bs-target="#aboutThisQuestionModal"
+          >
+            <i class="bi bi-info-circle" aria-hidden="true"></i>
+          </button>
+          ${
+            details.reuseOptions.copy || details.reuseOptions.link
+              ? html`
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-outline-light text-nowrap ms-auto"
+                    data-bs-toggle="modal"
+                    data-bs-target="#copyQuestionModal"
+                  >
+                    Add to course
+                  </button>
+                `
+              : ''
+          }
+        </div>
+      `
+    : undefined;
   return PageLayout({
     resLocals,
     pageTitle: resLocals.question.qid,
@@ -67,33 +90,20 @@ export function PublicQuestionPreview({
     `,
     content: html`
       <div class="row question-page-row">
-        ${
-          details
-            ? html`
-                <div
-                  class="col-lg-3 order-lg-last question-page-sidebar"
-                  ${independentScrolling ? html`role="region" aria-label="Question information" tabindex="0"` : ''}
-                >
-                  ${AboutThisQuestion({ course: resLocals.course, details })}
-                </div>
-              `
-            : ''
-        }
         <div
           class="col-lg-9 col-sm-12 question-page-question"
           ${independentScrolling ? html`role="region" aria-label="Question" tabindex="0"` : ''}
         >
           ${details ? html`<p class="small text-muted mb-2">Student preview</p>` : ''}
-          ${QuestionContainer({ resLocals, questionContext: 'public', questionCopyTargets, reuseOptions: details?.reuseOptions })}
-          ${details ? staffInfo : ''}
+          ${QuestionContainer({ resLocals, questionContext: 'public', questionCopyTargets, headerActions, reuseOptions: details?.reuseOptions })}
         </div>
-        ${
-          !details
-            ? html`
-                <div
-                  class="col-lg-3 col-sm-12 question-page-sidebar"
-                  ${independentScrolling ? html`role="region" aria-label="Question information" tabindex="0"` : ''}
-                >
+        <div
+          class="col-lg-3 col-sm-12 question-page-sidebar"
+          ${independentScrolling ? html`role="region" aria-label="Question information" tabindex="0"` : ''}
+        >
+          ${
+            !details
+              ? html`
                   <div class="card mb-3">
                     <div class="card-header bg-secondary text-white">
                       <h2>Student view placeholder</h2>
@@ -104,12 +114,20 @@ export function PublicQuestionPreview({
                       </div>
                     </div>
                   </div>
-                  ${staffInfo}
-                </div>
-              `
-            : ''
-        }
+                `
+              : ''
+          }
+          ${InstructorInfoPanel({
+            course: resLocals.course,
+            question: resLocals.question,
+            variant: resLocals.variant,
+            questionContext: 'public',
+            authz_data: resLocals.authz_data,
+            csrfToken: resLocals.__csrf_token,
+          })}
+        </div>
       </div>
+      ${details ? AboutThisQuestionModal({ course: resLocals.course, details }) : ''}
     `,
   });
 }

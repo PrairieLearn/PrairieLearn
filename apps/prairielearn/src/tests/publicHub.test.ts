@@ -50,15 +50,19 @@ describe('Content Hub', () => {
 
     const previewUrl = siteUrl + cards.attr('href');
     const preview = await fetchCheerio(previewUrl);
-    const about = preview.$('section[aria-labelledby="about-question-heading"]');
+    const info = preview.$('button[aria-label="About this question"]');
+    const about = preview.$(info.attr('data-bs-target'));
     for (const value of ['Algebra', 'mwest', 'Test Course (QA 101)', 'Copy an editable version']) {
       assert.include(about.text(), value);
     }
     assert.notInclude(about.text(), 'Link to the original');
-    assert.equal(about.find('button').text().trim(), 'Add to course');
+    assert.equal(
+      preview.$('button[data-bs-target="#copyQuestionModal"]').text().trim(),
+      'Add to course',
+    );
     await features.runWithGlobalOverrides({ prairiehub: false }, async () => {
       const legacyPreview = await fetchCheerio(previewUrl);
-      assert.lengthOf(legacyPreview.$('#about-question-heading'), 0);
+      assert.lengthOf(legacyPreview.$('#aboutThisQuestionModal'), 0);
       assert.lengthOf(legacyPreview.$('button[aria-label="Copy question"]'), 1);
     });
 
