@@ -57,21 +57,24 @@ export function initializeExamGrace(
     const timerContextAtStart = latestTimerContext;
     try {
       // Leave time to use the existing grant if the request stalls at expiry.
+      const requestedAt = performance.now();
       const context = await client.examGrace.context.query(undefined, examGraceRequestOptions());
       // An inline grant received since this request began supersedes this fallback refresh.
       if (latestTimerContext !== timerContextAtStart) return latestTimerContext;
+      if (context.canSave) serverClock.observeSample(context.serverNow, requestedAt);
       return rememberContext(context);
     } catch (error) {
       if (latestTimerContext !== timerContextAtStart) return latestTimerContext;
       if (!lastGrant?.canSave || (error instanceof TRPCClientError && error.data)) return null;
       // A lost refresh response may hide either an extension or a subsequent closure.
       // Confirm the earlier grant is still active before reopening the editor.
+      const requestedAt = performance.now();
       const status = await client.examGrace.status
         .query({ token: lastGrant.token }, examGraceRequestOptions())
         .catch(() => null);
-      return status?.phase === 'active' && status.deadline === lastGrant.deadline
-        ? lastGrant
-        : null;
+      if (status?.phase !== 'active' || status.deadline !== lastGrant.deadline) return null;
+      serverClock.observeSample(status.serverNow, requestedAt);
+      return lastGrant;
     }
   };
   let pendingRefresh: ReturnType<typeof fetchContext> | undefined;
@@ -97,8 +100,9 @@ export function initializeExamGrace(
     if (question) question.inert = true;
     // A refresh started before expiry may still deliver a save grant for an extended deadline.
     const context = await fetchContext(await pendingRefresh);
-    const deadline = serverClock.toClientTime(context?.deadline ?? config.context.deadline);
-    const remainingMS = deadline - performance.now();
+    const remainingMS = serverClock.remainingEditingMS(
+      context?.deadline ?? config.context.deadline,
+    );
     if (context?.canSave && remainingMS > 0) {
       if (question) question.inert = false;
       onResume(remainingMS);
@@ -107,7 +111,7 @@ export function initializeExamGrace(
     // A read-only response may identify a different deadline from the grant held by this tab.
     let saveDeadline = context?.deadline ?? config.context.deadline;
     const hasSaveGrant = () => config.context.canSave && config.context.deadline === saveDeadline;
-    let clientEnd = deadline + EXAM_GRACE_CLIENT_DURATION_MS;
+    let clientEnd = serverClock.toClientTime(saveDeadline) + EXAM_GRACE_CLIENT_DURATION_MS;
     if (!dirty && !options.forceSave) {
       redirect();
       return;
@@ -217,10 +221,8 @@ export function initializeExamGrace(
           return;
         }
         if (status.phase === 'active') {
-          const remainingMS =
-            Date.parse(status.deadline) -
-            Date.parse(status.serverNow) -
-            (performance.now() - requestedAt);
+          serverClock.observeSample(status.serverNow, requestedAt);
+          const remainingMS = serverClock.remainingEditingMS(status.deadline);
           if (current?.canSave && remainingMS > 0) {
             dismissed = true;
             if (question) question.inert = false;

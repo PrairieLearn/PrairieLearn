@@ -85,7 +85,7 @@ const context = enabledProcedure.use(requireAssessmentInstanceAccess).query(asyn
     if (grant.canSave) {
       requireAssessmentPassword(ctx.req, ctx.assessmentInstanceLocals.authz_result.password);
     }
-    return grant;
+    return { ...grant, serverNow: ctx.assessmentInstanceLocals.req_date.toISOString() };
   }),
 );
 
