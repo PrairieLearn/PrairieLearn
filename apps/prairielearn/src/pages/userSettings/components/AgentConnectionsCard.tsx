@@ -24,7 +24,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   return (
     <button
       type="button"
-      className="btn btn-outline-secondary js-copy-button"
+      className="btn btn-sm btn-outline-secondary flex-shrink-0 js-copy-button"
       data-clipboard-text={text}
       aria-label={label}
     >
@@ -35,14 +35,8 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 
 function Command({ text, label }: { text: string; label: string }) {
   return (
-    <div className="input-group mt-1">
-      <input
-        type="text"
-        className="form-control font-monospace"
-        value={text}
-        aria-label={label}
-        readOnly
-      />
+    <div className="d-flex align-items-center gap-2 border rounded bg-body-tertiary px-2 py-1 mt-1">
+      <code className="flex-grow-1 text-body text-break user-select-all">{text}</code>
       <CopyButton text={text} label={`Copy ${label.toLowerCase()}`} />
     </div>
   );
@@ -57,14 +51,18 @@ function setupSteps(serverUrl: string): { key: string; title: string; steps: Rea
         <>
           In a terminal, run:
           <Command
-            text={`claude mcp add --transport http ${SERVER_NAME} ${serverUrl}`}
+            text={`claude mcp add --scope user --transport http ${SERVER_NAME} ${serverUrl}`}
             label="Command to add PrairieLearn to Claude Code"
           />
         </>,
         <>
-          Start Claude Code, run <code>/mcp</code>, select <strong>{SERVER_NAME}</strong>, and sign
-          in.
+          Sign in (or run <code>/mcp</code> inside Claude Code):
+          <Command
+            text={`claude mcp login ${SERVER_NAME}`}
+            label="Command to sign in to PrairieLearn from Claude Code"
+          />
         </>,
+        <>Approve the connection in your browser.</>,
       ],
     },
     {
@@ -79,11 +77,8 @@ function setupSteps(serverUrl: string): { key: string; title: string; steps: Rea
           />
         </>,
         <>
-          Sign in:
-          <Command
-            text={`codex mcp login ${SERVER_NAME}`}
-            label="Command to sign in to PrairieLearn from Codex"
-          />
+          Approve the connection in your browser. If it does not open automatically, run{' '}
+          <code>codex mcp login {SERVER_NAME}</code>.
         </>,
       ],
     },
@@ -99,6 +94,11 @@ function setupSteps(serverUrl: string): { key: string; title: string; steps: Rea
           <code>{SERVER_NAME}</code>:
           <Command text={serverUrl} label="Server address" />
         </>,
+        <>
+          Choose <strong>Global</strong> (all workspaces) or <strong>Workspace</strong> (current
+          folder only).
+        </>,
+        <>Approve the connection in your browser when prompted.</>,
       ],
     },
     {
@@ -110,9 +110,10 @@ function setupSteps(serverUrl: string): { key: string; title: string; steps: Rea
           <Command text={serverUrl} label="Server address" />
         </>,
         <>
-          Sign in when your agent prompts you (no API key or token is needed; the agent must support
-          MCP OAuth with Client ID Metadata Documents).
+          Sign in when your agent prompts you. No API key or token is needed, and the agent must
+          support MCP OAuth with Client ID Metadata Documents.
         </>,
+        <>Approve the connection in your browser.</>,
       ],
     },
   ];
@@ -143,7 +144,6 @@ function ConnectAgentModal({
                   // oxlint-disable-next-line react/no-array-index-key -- The steps are a fixed list.
                   <li key={index}>{step}</li>
                 ))}
-                <li>Approve the connection in your browser.</li>
               </ol>
             </Tab>
           ))}
