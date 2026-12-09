@@ -36,7 +36,7 @@ export function ExtensionDeleteModal({
       });
       if (!resp.ok) {
         const body = await resp.json();
-        throw new Error(body.error ?? body.message ?? 'Failed to delete extension');
+        throw new Error(body.error);
       }
     },
     onSuccess,
