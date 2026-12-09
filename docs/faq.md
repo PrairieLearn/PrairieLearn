@@ -4,6 +4,17 @@ Have a question or issue that wasn't listed here, but you think it should be?
 
 Consider **[adding the question or issue](https://github.com/PrairieLearn/PrairieLearn/edit/master/docs/faq.md)** to the FAQ.
 
+## How do I offer extra credit on an assessment?
+
+There are two ways to offer extra credit:
+
+- **Early completion:** Use [access control](assessment/accessControl.md#credit) to set an early deadline with more than 100% credit. Students who reach full points before that deadline receive the extra credit.
+- **Bonus points:** Set [`maxBonusPoints`](assessment/configuration.md#assessment-points) to allow students to earn points above the assessment's `maxPoints`, for example by completing additional questions or through manual grading.
+
+A bonus question is treated as an ordinary question: there is no built-in configuration to tag a question as bonus. Instead, set bonus points equal to the question's point value. For example, an assessment with 100 regular points and a 5-point bonus question can use `maxPoints: 100` and `maxBonusPoints: 5`. Points are pooled across questions, so a student can reach 100 points without answering every regular question.
+
+If you wish to highlight a question to students as a bonus question, you may put it in a [zone](assessment/configuration.md#question-specification) titled "Bonus question" or similar. This title is purely for display purposes and does not affect scoring.
+
 ## How do I get or grant access to my course's GitHub repository?
 
 Course staff permissions in PrairieLearn and GitHub repository permissions are managed separately — you don't need GitHub access to edit in the browser, grade student work, or sync the course. Because course repositories are private, accessing one without permission shows a **404 (Page not found)** or `Repository not found` error.
