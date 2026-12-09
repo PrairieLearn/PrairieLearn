@@ -509,12 +509,7 @@ describe('Exam grace server', { concurrent: false }, () => {
               );
             }
             const grace = client(fixture, at(1_000));
-            const input = {
-              deadline: deadline.toISOString(),
-              variantId: variant.id,
-              saveId: randomUUID(),
-              formData: null,
-            };
+            const input = { ...saveInput(fixture), formData: null };
             await writeFile(answerPath, 'saved after expiry');
             await withConfig({ workspaceMaxGradedFilesSize: 1 }, async () => {
               await expect(grace.save.mutate(input)).rejects.toMatchObject({
