@@ -8,24 +8,16 @@ import * as sqldb from '@prairielearn/postgres';
 import { IdSchema, IntervalSchema } from '@prairielearn/zod';
 
 import { updateCourseInstanceUsagesForSubmission } from '../models/course-instance-usages.js';
-import {
-  insertGradingJob,
-  selectLatestGradingJobForSubmission,
-  updateGradingJobAfterGrading,
-} from '../models/grading-job.js';
+import { insertGradingJob, updateGradingJobAfterGrading } from '../models/grading-job.js';
 import { computeNextAllowedGradingTimeMs } from '../models/instance-question.js';
 import { insertSharedQuestionUsagesForSubmission } from '../models/shared-question-usages.js';
-import { selectOptionalSubmissionById } from '../models/submission.js';
-import { deleteUnsavedSubmissions } from '../models/unsaved-submission.js';
 import { lockVariant } from '../models/variant.js';
 import * as questionServers from '../question-servers/index.js';
 
 import { ensureChunksForCourseAsync } from './chunks.js';
-import { config } from './config.js';
 import {
   AssessmentQuestionSchema,
   type Course,
-  type GradingJob,
   InstanceQuestionSchema,
   type Question,
   QuestionSchema,
@@ -35,7 +27,6 @@ import {
   VariantSchema,
 } from './db-types.js';
 import * as externalGrader from './externalGrader.js';
-import { features } from './features/index.js';
 import { idsEqual } from './id.js';
 import { writeCourseIssues } from './issues.js';
 import * as ltiOutcomes from './ltiOutcomes.js';
@@ -68,15 +59,9 @@ type SubmissionDataForSaving = Pick<Submission, 'variant_id' | 'auth_user_id'> &
     user_id: string;
   };
 
-interface InstructorRecovery {
-  draftUserId: string;
-}
-
 type ParsedSubmission = SubmissionDataForSaving &
   questionServers.ParseResultData & {
     broken: boolean;
-    clearUnsavedSubmissions: boolean;
-    instructorRecovery?: InstructorRecovery;
     question: Question;
   };
 
@@ -95,10 +80,12 @@ export async function insertParsedSubmission({
   user_id,
   auth_user_id,
   client_fingerprint_id,
-  clearUnsavedSubmissions,
-  instructorRecovery,
   question,
-}: ParsedSubmission): Promise<{ submission_id: string; variant: Variant }> {
+  instructorRecovery = false,
+}: ParsedSubmission & { instructorRecovery?: boolean }): Promise<{
+  submission_id: string;
+  variant: Variant;
+}> {
   return await sqldb.runInTransactionAsync(async () => {
     await lockVariant({ variant_id });
 
@@ -120,30 +107,28 @@ export async function insertParsedSubmission({
       throw new error.AugmentedError('Variant is broken', { status: 400, data: { variant_id } });
     }
 
-    if (!instructorRecovery && !variant.open) {
-      throw new error.AugmentedError('Variant is not open', { status: 403, data: { variant_id } });
-    }
-    if (
-      !instructorRecovery &&
-      variant.instance_question_id != null &&
-      !variant.instance_question_open
-    ) {
-      throw new error.AugmentedError('Instance question is not open', {
-        status: 403,
-        data: { variant_id },
-      });
-    }
-    if (
-      !instructorRecovery &&
-      variant.assessment_instance_id != null &&
-      !variant.assessment_instance_open
-    ) {
-      throw new error.AugmentedError('Assessment instance is not open', {
-        status: 403,
-        data: { variant_id },
-      });
+    if (!instructorRecovery) {
+      if (!variant.open) {
+        throw new error.AugmentedError('Variant is not open', {
+          status: 403,
+          data: { variant_id },
+        });
+      }
+      if (variant.instance_question_id != null && !variant.instance_question_open) {
+        throw new error.AugmentedError('Instance question is not open', {
+          status: 403,
+          data: { variant_id },
+        });
+      }
+      if (variant.assessment_instance_id != null && !variant.assessment_instance_open) {
+        throw new error.AugmentedError('Assessment instance is not open', {
+          status: 403,
+          data: { variant_id },
+        });
+      }
     }
 
+    // Promoting a draft does not represent more time spent by the student.
     const delta = instructorRecovery
       ? 0
       : await sqldb.queryOptionalScalar(
@@ -156,9 +141,8 @@ export async function insertParsedSubmission({
       sql.insert_submission,
       {
         variant_id,
-        instance_question_id: variant.instance_question_id,
         auth_user_id,
-        recovered_from_user_id: instructorRecovery?.draftUserId ?? null,
+        recovered_from_user_id: instructorRecovery ? user_id : null,
         raw_submitted_answer,
         submitted_answer,
         format_errors,
@@ -183,19 +167,15 @@ export async function insertParsedSubmission({
       assessment_instance_id: variant.assessment_instance_id,
     });
 
-    if (variant.instance_question_id != null && !(instructorRecovery && broken)) {
-      if (clearUnsavedSubmissions) {
-        await deleteUnsavedSubmissions({
-          instance_question_id: variant.instance_question_id,
-          user_id: instructorRecovery?.draftUserId ?? user_id,
-        });
-      }
+    if (variant.instance_question_id != null) {
       const instanceQuestion = await sqldb.queryRow(
         sql.update_instance_question_post_submission,
         {
           instance_question_id: variant.instance_question_id,
           assessment_instance_id: variant.assessment_instance_id,
           delta,
+          user_id,
+          broken,
           status: gradable ? 'saved' : 'invalid',
           requires_manual_grading: (variant.max_manual_points ?? 0) > 0,
         },
@@ -214,23 +194,10 @@ export async function parseSubmission(
   variant: Variant,
   question: Question,
   variant_course: Course,
-  instructorRecovery?: InstructorRecovery,
 ): Promise<ParsedSubmission> {
-  const featureContext = {
-    institution_id: variant_course.institution_id,
-    course_id: variant_course.id,
-    course_instance_id: variant.course_instance_id,
-    user_id: submissionData.auth_user_id ?? undefined,
-  };
-  const clearUnsavedSubmissions =
-    instructorRecovery !== undefined ||
-    (variant.instance_question_id !== null &&
-      ((await features.enabled('unsaved-submissions-collection', featureContext)) ||
-        (await features.enabled('unsaved-submissions-ui', featureContext))));
   const submission: Partial<Submission> & SubmissionDataForSaving = {
     ...submissionData,
     raw_submitted_answer: submissionData.submitted_answer,
-    recovered_from_user_id: instructorRecovery?.draftUserId ?? null,
     gradable: true,
   };
 
@@ -288,7 +255,6 @@ export async function parseSubmission(
     question_course,
     {
       userId: variant.user_id,
-      unsavedSubmissionUserId: instructorRecovery?.draftUserId,
       groupId: variant.team_id,
       variantCourse: variant_course,
     },
@@ -312,8 +278,6 @@ export async function parseSubmission(
     ...data,
     gradable: !!data.gradable && !hasFatalIssue,
     broken: hasFatalIssue,
-    clearUnsavedSubmissions: clearUnsavedSubmissions && !hasFatalIssue,
-    instructorRecovery,
     question,
   };
 }
@@ -323,17 +287,9 @@ export async function saveSubmission(
   variant: Variant,
   question: Question,
   variant_course: Course,
-  instructorRecovery?: InstructorRecovery,
 ) {
-  const parsed = await parseSubmission(
-    submissionData,
-    variant,
-    question,
-    variant_course,
-    instructorRecovery,
-  );
-  const result = await insertParsedSubmission(parsed);
-  return { ...result, broken: parsed.broken };
+  const parsed = await parseSubmission(submissionData, variant, question, variant_course);
+  return await insertParsedSubmission(parsed);
 }
 
 async function selectSubmissionForGrading(
@@ -384,16 +340,6 @@ async function selectSubmissionForGrading(
     if (submission == null) return null;
 
     if (check_submission_id != null && !idsEqual(submission.id, check_submission_id)) {
-      // A newer Save can supersede a recovery after its submission has committed.
-      const expectedSubmission = await selectOptionalSubmissionById({
-        submission_id: check_submission_id,
-      });
-      if (
-        expectedSubmission?.recovered_from_user_id != null &&
-        idsEqual(expectedSubmission.variant_id, variant_id)
-      ) {
-        return null;
-      }
       throw new error.AugmentedError('Submission ID mismatch', {
         status: 400,
         data: {
@@ -406,102 +352,15 @@ async function selectSubmissionForGrading(
     // Check if the submission needs grading
     if (
       submission.score != null || // already graded
-      (submission.grading_requested_at != null && submission.recovered_from_user_id === null) ||
+      submission.grading_requested_at != null || // grading is in progress
       submission.broken || // submission is broken
       !submission.gradable // submission did not pass parsing
     ) {
       return null;
     }
 
-    // A newer answer on another variant can supersede a recovered draft while it awaits grading.
-    if (
-      submission.recovered_from_user_id !== null &&
-      (await sqldb.queryScalar(
-        sql.has_newer_submission_for_instance_question,
-        { submission_id: submission.id },
-        z.boolean(),
-      ))
-    ) {
-      return null;
-    }
-
     return submission;
   });
-}
-
-async function gradeInternalSubmission({
-  submission,
-  grading_job,
-  variant,
-  question,
-  question_course,
-  variant_course,
-  user_id,
-}: {
-  submission: Submission;
-  grading_job: Pick<GradingJob, 'id'>;
-  variant: Variant;
-  question: Question;
-  question_course: Course;
-  variant_course: Course;
-  user_id: string | null;
-}): Promise<string | null> {
-  // For Internal grading we call the grading code. For Manual grading, if the question
-  // reached this point, it has auto points, so it should be treated like Internal.
-  const questionModule = questionServers.getModule(question.type);
-  const { courseIssues, data } = await questionModule.grade(
-    submission,
-    variant,
-    question,
-    question_course,
-    {
-      userId: variant.user_id,
-      unsavedSubmissionUserId: submission.recovered_from_user_id ?? undefined,
-      groupId: variant.team_id,
-      variantCourse: variant_course,
-    },
-  );
-  const hasFatalIssue = courseIssues.some((issue) => issue.fatal);
-
-  const studentMessage = 'Error grading submission';
-  const courseData = { variant, question, submission, course: variant_course };
-  await writeCourseIssues(
-    courseIssues,
-    variant,
-    user_id,
-    submission.auth_user_id,
-    studentMessage,
-    courseData,
-  );
-
-  const grading_job_post_update = await updateGradingJobAfterGrading({
-    grading_job_id: grading_job.id,
-    // `received_time` and `start_time` were already set when the
-    // grading job was inserted, so they'll remain unchanged.
-    // `finish_time` will be set to `now()` by this function.
-    submitted_answer: data.submitted_answer,
-    format_errors: data.format_errors,
-    gradable: !!data.gradable && !hasFatalIssue,
-    broken: hasFatalIssue,
-    params: data.params,
-    true_answer: data.true_answer,
-    feedback: data.feedback,
-    partial_scores: data.partial_scores,
-    score: data.score,
-    v2_score: data.v2_score,
-  });
-
-  // If the submission was marked invalid during grading the grading
-  // job will be marked ungradable and we should bail here to prevent
-  // LTI updates.
-  if (!grading_job_post_update.gradable) return null;
-
-  const assessment_instance_id = await sqldb.queryOptionalScalar(
-    sql.select_assessment_for_submission,
-    { submission_id: submission.id },
-    IdSchema.nullable(),
-  );
-  return assessment_instance_id;
 }
 
 /**
@@ -538,8 +397,8 @@ export async function gradeVariant({
 }): Promise<void> {
   const question_course = await getQuestionCourse(question, variant_course);
 
-  // Keep the assessment lock through internal recovery grading. A crash rolls
-  // back its job and result together, while older committed jobs can be resumed.
+  // Keep the selection lock until the job exists so a newer submission's
+  // cancellation pass cannot miss it.
   const gradingData = await sqldb.runInTransactionAsync(async () => {
     const submission = await selectSubmissionForGrading(
       variant.id,
@@ -555,42 +414,22 @@ export async function gradeVariant({
       if (nextGradingAllowedMs > 0) return null;
     }
 
-    const grading_job =
-      submission.grading_requested_at !== null
-        ? await selectLatestGradingJobForSubmission(submission.id)
-        : await insertGradingJob({ submission_id: submission.id, authn_user_id });
-    if (
-      grading_job.graded_at !== null ||
-      grading_job.grading_request_canceled_at !== null ||
-      (grading_job.grading_method !== 'Internal' && grading_job.grading_method !== 'External')
-    ) {
-      return null;
-    }
-
-    if (submission.recovered_from_user_id !== null && grading_job.grading_method !== 'External') {
-      const assessment_instance_id = await gradeInternalSubmission({
-        submission,
-        grading_job,
-        variant,
-        question,
-        question_course,
-        variant_course,
-        user_id,
-      });
-      return { kind: 'graded' as const, assessment_instance_id };
-    }
-    return { kind: 'pending' as const, submission, grading_job };
+    const grading_job = await insertGradingJob({ submission_id: submission.id, authn_user_id });
+    return { submission, grading_job };
   });
-  if (gradingData === null) return;
-  if (gradingData.kind === 'graded') {
-    if (gradingData.assessment_instance_id !== null) {
-      await ltiOutcomes.updateScore(gradingData.assessment_instance_id);
-    }
-    return;
-  }
-
+  if (gradingData == null) return;
   const { submission, grading_job } = gradingData;
-  if (grading_job.grading_method === 'External') {
+
+  if (question.grading_method === 'External') {
+    // For external grading we just need to trigger the grading job to start.
+    // We haven't actually graded this question yet - don't attempt
+    // to update the grading job or submission.
+    //
+    // Before starting the grading process, we need to ensure that any relevant
+    // chunks are available on disk. This uses the same list of chunks as
+    // `getContext` in `freeform.js`. We technically probably don't need to
+    // load element and element extension chunks, but we do so anyway to be
+    // consistent with the other code path.
     await ensureChunksForCourseAsync(question_course.id, [
       { type: 'question', questionId: question.id },
       { type: 'clientFilesCourse' },
@@ -598,40 +437,63 @@ export async function gradeVariant({
       { type: 'elements' },
       { type: 'elementExtensions' },
     ]);
-    if (submission.recovered_from_user_id === null) {
-      await externalGrader.beginGradingJob(grading_job.id);
-      return;
-    }
-
-    await externalGrader.beginRecoveredGradingJob(grading_job.id, () =>
-      sqldb.runInTransactionAsync(async () => {
-        const current = await selectSubmissionForGrading(
-          variant.id,
-          submission.id,
-          ignoreRealTimeGradingDisabled,
-        );
-        if (current === null) return false;
-        const currentJob = await selectLatestGradingJobForSubmission(current.id);
-        return (
-          idsEqual(currentJob.id, grading_job.id) &&
-          currentJob.graded_at === null &&
-          currentJob.grading_request_canceled_at === null &&
-          (!config.externalGradingUseAws ||
-            (currentJob.grading_submitted_at === null && currentJob.grading_received_at === null))
-        );
-      }),
-    );
+    await externalGrader.beginGradingJob(grading_job.id);
   } else {
-    const assessment_instance_id = await gradeInternalSubmission({
+    // For Internal grading we call the grading code. For Manual grading, if the question
+    // reached this point, it has auto points, so it should be treated like Internal.
+    const questionModule = questionServers.getModule(question.type);
+    const { courseIssues, data } = await questionModule.grade(
       submission,
-      grading_job,
       variant,
       question,
       question_course,
-      variant_course,
+      {
+        userId: variant.user_id,
+        groupId: variant.team_id,
+        variantCourse: variant_course,
+      },
+    );
+    const hasFatalIssue = courseIssues.some((issue) => issue.fatal);
+
+    const studentMessage = 'Error grading submission';
+    const courseData = { variant, question, submission, course: variant_course };
+    await writeCourseIssues(
+      courseIssues,
+      variant,
       user_id,
+      submission.auth_user_id,
+      studentMessage,
+      courseData,
+    );
+
+    const grading_job_post_update = await updateGradingJobAfterGrading({
+      grading_job_id: grading_job.id,
+      // `received_time` and `start_time` were already set when the
+      // grading job was inserted, so they'll remain unchanged.
+      // `finish_time` will be set to `now()` by this function.
+      submitted_answer: data.submitted_answer,
+      format_errors: data.format_errors,
+      gradable: !!data.gradable && !hasFatalIssue,
+      broken: hasFatalIssue,
+      params: data.params,
+      true_answer: data.true_answer,
+      feedback: data.feedback,
+      partial_scores: data.partial_scores,
+      score: data.score,
+      v2_score: data.v2_score,
     });
-    if (assessment_instance_id !== null) {
+
+    // If the submission was marked invalid during grading the grading
+    // job will be marked ungradable and we should bail here to prevent
+    // LTI updates.
+    if (!grading_job_post_update.gradable) return;
+
+    const assessment_instance_id = await sqldb.queryOptionalScalar(
+      sql.select_assessment_for_submission,
+      { submission_id: submission.id },
+      IdSchema.nullable(),
+    );
+    if (assessment_instance_id != null) {
       await ltiOutcomes.updateScore(assessment_instance_id);
     }
   }

@@ -36,11 +36,6 @@ import * as load from './lib/load.js';
 import globalLogger from './lib/logger.js';
 import pullImages from './lib/pullImages.js';
 import { type GradingJobMessage, receiveFromQueue } from './lib/receiveFromQueue.js';
-import {
-  closeRecoveredGradingJobLocks,
-  handleRecoveredGradingJob,
-  initRecoveredGradingJobLocks,
-} from './lib/recoveredGradingJob.js';
 import * as timeReporter from './lib/timeReporter.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
@@ -82,7 +77,6 @@ async function drainJobsAndExit(waitForLifecycleAction: boolean) {
   await workersFinished.catch((error) => {
     globalLogger.error('Error while draining grader workers', error);
   });
-  await closeRecoveredGradingJobLocks();
 
   if (waitForLifecycleAction) {
     try {
@@ -146,7 +140,6 @@ async.series(
         'Connecting to database ' + pgConfig.user + '@' + pgConfig.host + ':' + pgConfig.database,
       );
       await sqldb.initAsync(pgConfig, idleErrorHandler);
-      await initRecoveredGradingJobLocks(pgConfig, idleErrorHandler);
       globalLogger.info('Successfully connected to database');
     },
     async () => {
@@ -198,9 +191,7 @@ async.series(
               return;
             }
 
-            const processJob =
-              job.recovered === true ? handleRecoveredGradingJob(job, handleJob) : handleJob(job);
-            await processJob.then(
+            await handleJob(job).then(
               () => globalLogger.info(`handleJob(${job.jobId}) succeeded`),
               (err) => {
                 globalLogger.info(`handleJob(${job.jobId}) errored`, err);
@@ -351,14 +342,11 @@ async function handleJob(job: GradingJobMessage) {
     logger.info(`Job ${job.jobId} completed with results:`, results);
 
     try {
-      // Keep the job lock until results finish uploading, even if the archive fails first.
-      const uploads = await Promise.allSettled([
+      await Promise.all([
         uploadResults(context, results),
         // Only attempt to upload the archive if the directory was created.
         tempDir ? uploadArchive(context, tempDir.path) : Promise.resolve(),
       ]);
-      const failure = uploads.find((upload) => upload.status === 'rejected');
-      if (failure) throw failure.reason;
 
       if (tempDir) {
         logger.info('Removing temporary directories');

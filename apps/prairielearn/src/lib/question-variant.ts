@@ -175,19 +175,18 @@ export async function getDynamicFile({
   if (!questionModule.file) {
     throw new Error(`Question type ${question.type} does not support file generation`);
   }
-  const { courseIssues, data: fileData } = await questionModule.file({
+  const { courseIssues, data: fileData } = await questionModule.file(
     filename,
     variant,
     submission,
     question,
-    course: question_course,
-    caller: {
+    question_course,
+    {
       userId: variant.user_id,
-      unsavedSubmissionUserId: submission?.recovered_from_user_id ?? undefined,
       groupId: variant.team_id,
       variantCourse: variant_course,
     },
-  });
+  );
 
   const studentMessage = 'Error creating file: ' + filename;
   const courseData = { variant, question, course: variant_course };
@@ -220,8 +219,7 @@ async function selectQuestion(
   }
 }
 
-/** Locks the enclosing assessment instance. The caller must be in a transaction. */
-export async function lockAssessmentInstanceForInstanceQuestion(
+async function lockAssessmentInstanceForInstanceQuestion(
   instance_question_id: string,
 ): Promise<void> {
   const assessment_instance_id = await sqldb.queryOptionalScalar(

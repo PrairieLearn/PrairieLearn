@@ -88,7 +88,7 @@ test('tracks element form data through deferred initialization and submission', 
   expect(await navigationIsBlocked(page)).toBe(false);
 });
 
-test('captures current Calculation answers before Save or Grade is clicked', async ({
+test('captures Calculation answers and protects edits after a submission leaves the form open', async ({
   page,
   courseInstance,
 }) => {
@@ -112,14 +112,14 @@ test('captures current Calculation answers before Save or Grade is clicked', asy
   expect(captured.submittedAnswer).toEqual({ wx: '12', wy: '34' });
   expect(await navigationIsBlocked(page)).toBe(true);
 
-  const submitted = page.waitForRequest(
-    (request) =>
-      request.method() === 'POST' && request.postData()?.includes('__action=grade') === true,
-  );
+  // A 204 leaves the original question document open after its form submits.
+  await page.route(page.url(), (route) => route.fulfill({ status: 204 }));
+  const submitted = page.waitForResponse((response) => response.request().method() === 'POST');
   await page.getByRole('button', { name: /Save & Grade/ }).click();
-  const request = await submitted;
-  expect(JSON.parse(request.postDataJSON().postData)).toEqual(captured);
-  await expect(page.getByRole('heading', { name: 'Submitted answer' })).toBeVisible();
+  const response = await submitted;
+  expect(JSON.parse(response.request().postDataJSON().postData)).toEqual(captured);
+  await page.locator('[data-instavalue="submittedAnswer.wy"]').fill('35');
+  expect(await navigationIsBlocked(page)).toBe(true);
 });
 
 test('allows grading when a legacy answer getter throws during initialization', async ({

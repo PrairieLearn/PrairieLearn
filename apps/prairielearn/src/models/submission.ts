@@ -8,9 +8,10 @@ import { lockVariant } from './variant.js';
 const sql = loadSqlEquiv(import.meta.url);
 
 /**
- * Locks the submission's assessment instance, or its variant for preview submissions.
- * This serializes grading results with saves on any variant of the same assessment
- * instance. The caller must already be within a transaction.
+ * Locks the variant or assessment question associated with the given submission
+ * ID. This is used to ensure that no other process can modify related data
+ * while the current process is working with it. It assumes that the caller is
+ * already within a transaction.
  */
 export async function lockSubmission({ submission_id }: { submission_id: string }) {
   const variant_id = await queryScalar(

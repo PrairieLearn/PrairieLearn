@@ -77,7 +77,6 @@ async function aiEvaluateStudentResponse({
     locals,
     caller: {
       userId: variant.user_id,
-      unsavedSubmissionUserId: submission.recovered_from_user_id ?? undefined,
       groupId: variant.team_id,
       variantCourse: course,
     },

@@ -4,6 +4,8 @@ import { initializeQuestionFormState, isQuestionFormDirty } from './questionForm
 
 export function confirmOnUnload(form: HTMLFormElement): () => void {
   const cleanupFormState = initializeQuestionFormState(form);
+  // Legacy Calculation answer fields live outside the footer form.
+  const questionContainer = form.closest('.question-container')!;
   let pendingSubmission: Event | undefined;
 
   const handleSubmit = (event: SubmitEvent) => {
@@ -22,8 +24,8 @@ export function confirmOnUnload(form: HTMLFormElement): () => void {
   };
   form.addEventListener('submit', handleSubmit, true);
   form.addEventListener('click', handleClick, true);
-  form.addEventListener('input', resetSubmission);
-  form.addEventListener('change', resetSubmission);
+  questionContainer.addEventListener('input', resetSubmission);
+  questionContainer.addEventListener('change', resetSubmission);
   window.addEventListener('pageshow', resetSubmission);
 
   // Check form state on unload
@@ -52,8 +54,8 @@ export function confirmOnUnload(form: HTMLFormElement): () => void {
     cleanupFormState();
     form.removeEventListener('submit', handleSubmit, true);
     form.removeEventListener('click', handleClick, true);
-    form.removeEventListener('input', resetSubmission);
-    form.removeEventListener('change', resetSubmission);
+    questionContainer.removeEventListener('input', resetSubmission);
+    questionContainer.removeEventListener('change', resetSubmission);
     window.removeEventListener('pageshow', resetSubmission);
     window.removeEventListener('beforeunload', handleBeforeUnload);
   };

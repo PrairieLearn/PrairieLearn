@@ -16,7 +16,7 @@ import {
   type Submission,
   SubmissionSchema,
 } from '../lib/db-types.js';
-import { updateInstanceQuestionGrade } from '../lib/question-points.js';
+import { canGradeRecoveredVariant, updateInstanceQuestionGrade } from '../lib/question-points.js';
 
 import { lockSubmission } from './submission.js';
 
@@ -58,22 +58,6 @@ export async function selectOptionalGradingJobById(
   grading_job_id: string,
 ): Promise<GradingJob | null> {
   return await queryOptionalRow(sql.select_grading_job, { grading_job_id }, GradingJobSchema);
-}
-
-/** Select the persisted job to resume without loading its result payloads. */
-export async function selectLatestGradingJobForSubmission(submission_id: string) {
-  return await queryRow(
-    sql.select_latest_grading_job_for_submission,
-    { submission_id },
-    GradingJobSchema.pick({
-      id: true,
-      grading_method: true,
-      graded_at: true,
-      grading_request_canceled_at: true,
-      grading_submitted_at: true,
-      grading_received_at: true,
-    }),
-  );
 }
 
 /**
@@ -172,8 +156,8 @@ export async function updateGradingJobAfterGrading({
       assessment_instance_id,
       variant_id,
       credit,
-      recovered_from_user_id,
       partial_credit,
+      recovered_from_user_id,
     } = await queryRow(
       sql.select_variant_for_grading_job_update,
       { submission_id: originalGradingJob.submission_id },
@@ -184,7 +168,10 @@ export async function updateGradingJobAfterGrading({
     // even if the newer submission has not been graded yet. Cancel the job so it
     // no longer appears in flight, without changing the question's grade. Preview
     // variants have no instance question, so this check does not suppress their results.
-    if (has_newer_submission) {
+    if (
+      has_newer_submission ||
+      (recovered_from_user_id !== null && !(await canGradeRecoveredVariant(variant_id)))
+    ) {
       return await queryRow(sql.cancel_grading_job, { grading_job_id }, GradingJobSchema);
     }
 

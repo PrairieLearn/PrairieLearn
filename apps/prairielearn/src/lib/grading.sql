@@ -40,38 +40,11 @@ FROM
   submissions AS s
 WHERE
   s.variant_id = $variant_id
-  -- The grading timestamp distinguishes parse diagnostics from failures during grading.
-  AND NOT (
-    s.recovered_from_user_id IS NOT NULL
-    AND s.broken IS TRUE
-    AND s.graded_at IS NULL
-  )
 ORDER BY
+  s.date DESC,
   s.id DESC
 LIMIT
   1;
-
--- BLOCK has_newer_submission_for_instance_question
-SELECT
-  EXISTS (
-    SELECT
-      1
-    FROM
-      submissions AS s
-      JOIN variants AS v ON (v.id = s.variant_id)
-      JOIN variants AS newer_variant ON (
-        newer_variant.instance_question_id = v.instance_question_id
-      )
-      JOIN submissions AS newer ON (newer.variant_id = newer_variant.id)
-    WHERE
-      s.id = $submission_id
-      AND newer.id > s.id
-      AND NOT (
-        newer.recovered_from_user_id IS NOT NULL
-        AND newer.broken IS TRUE
-        AND newer.graded_at IS NULL
-      )
-  );
 
 -- BLOCK update_variant_true_answer
 WITH
@@ -153,34 +126,18 @@ WITH
     -- grading job will not affect the overall instance question grade and
     -- status. For instructor preview and public preview variants, this is done
     -- for consistency.
-    -- Also cancel recovered jobs on other variants of the same question so an
-    -- interrupted dispatch cannot leave superseded work in the requested state.
-    -- Save and the grading result handler both hold the assessment instance lock
-    -- before updating jobs or submissions across these variants.
     UPDATE grading_jobs AS gj
     SET
       grading_request_canceled_at = now(),
       grading_request_canceled_by = $auth_user_id
     FROM
       submissions AS s
-      JOIN variants AS v ON (v.id = s.variant_id)
     WHERE
-      (
-        v.id = $variant_id
-        OR v.instance_question_id = $instance_question_id
-      )
-      AND (
-        v.id = $variant_id
-        OR s.recovered_from_user_id IS NOT NULL
-      )
+      s.variant_id = $variant_id
       AND gj.submission_id = s.id
       AND gj.graded_at IS NULL
       AND gj.grading_requested_at IS NOT NULL
       AND gj.grading_request_canceled_at IS NULL
-      AND NOT (
-        $recovered_from_user_id::bigint IS NOT NULL
-        AND $broken IS TRUE
-      )
     RETURNING
       gj.*
   ),
@@ -235,6 +192,13 @@ RETURNING
 
 -- BLOCK update_instance_question_post_submission
 WITH
+  deleted_draft AS (
+    DELETE FROM unsaved_submissions
+    WHERE
+      instance_question_id = $instance_question_id
+      AND user_id = $user_id
+      AND NOT $broken
+  ),
   updated_instance_question AS (
     UPDATE instance_questions
     SET

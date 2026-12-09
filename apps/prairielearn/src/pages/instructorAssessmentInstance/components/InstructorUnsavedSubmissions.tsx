@@ -78,8 +78,15 @@ function DraftPreview({
   const hasMultipleDrafts = drafts.length > 1;
   const promotion = useMutation({
     ...trpc.unsavedSubmissions.promote.mutationOptions(),
-    onSuccess: () => window.location.reload(),
+    onSuccess: ({ gradingFailed }) => {
+      if (!gradingFailed) window.location.reload();
+    },
   });
+  const close = () => {
+    if (promotion.isPending) return;
+    if (promotion.isSuccess) window.location.reload();
+    else setShow(false);
+  };
   const error = getAppError<UnsavedSubmissionsError['promote']>(promotion.error);
   const titleId = `unsaved-work-${drafts[0].unsaved_submission.id}`;
 
@@ -95,14 +102,7 @@ function DraftPreview({
       >
         View
       </Button>
-      <Modal
-        show={show}
-        size="xl"
-        aria-labelledby={titleId}
-        onHide={() => {
-          if (!promotion.isPending) setShow(false);
-        }}
-      >
+      <Modal show={show} size="xl" aria-labelledby={titleId} onHide={close}>
         <Modal.Header closeButton={!promotion.isPending}>
           <Modal.Title id={titleId}>Unsaved work</Modal.Title>
         </Modal.Header>
@@ -115,7 +115,7 @@ function DraftPreview({
               <Form.Label>Draft author</Form.Label>
               <Form.Select
                 value={selectedId}
-                disabled={promotion.isPending}
+                disabled={promotion.isPending || promotion.isSuccess}
                 onChange={(event) => {
                   promotion.reset();
                   setSelectedId(event.target.value);
@@ -145,6 +145,12 @@ function DraftPreview({
               answer, but it cannot be saved or graded.
             </Alert>
           )}
+          {promotion.data?.gradingFailed && (
+            <Alert variant="warning">
+              Saved as submission #{promotion.data.submission_id}. Grading did not finish. Review
+              the saved submission and adjust the score if needed.
+            </Alert>
+          )}
           <AppErrorAlert
             error={error}
             render={{
@@ -164,7 +170,7 @@ function DraftPreview({
             title="Unsaved work preview"
             className="w-100 border rounded"
             style={{ height: '60vh' }}
-            sandbox="allow-scripts allow-downloads"
+            sandbox="allow-downloads"
             src={getInstructorUnsavedSubmissionPreviewUrl({
               courseInstanceId,
               assessmentInstanceId,
@@ -172,7 +178,7 @@ function DraftPreview({
               revision: selected.revision,
             })}
           />
-          {canPromote && !selected.variant_invalidated && (
+          {canPromote && !selected.variant_invalidated && !promotion.isSuccess && (
             <p className="mt-3 mb-0">
               Saving this draft creates a submission and grades it using the credit recorded with
               the draft.
@@ -180,13 +186,13 @@ function DraftPreview({
           )}
         </Modal.Body>
         <Modal.Footer>
-          <Button variant="secondary" disabled={promotion.isPending} onClick={() => setShow(false)}>
+          <Button variant="secondary" disabled={promotion.isPending} onClick={close}>
             Close
           </Button>
           {canPromote && (
             <Button
               variant="primary"
-              disabled={promotion.isPending || selected.variant_invalidated}
+              disabled={promotion.isPending || promotion.isSuccess || selected.variant_invalidated}
               onClick={() =>
                 promotion.mutate({
                   unsaved_submission_id: selectedId,

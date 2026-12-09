@@ -171,9 +171,12 @@ router.get(
     // Isolate question content even when this document is opened outside its preview frame.
     res.setHeader(
       'Content-Security-Policy',
-      "frame-ancestors 'self'; sandbox allow-scripts allow-downloads;",
+      "default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-downloads",
     );
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send((await renderUnsavedSubmissionPreview({ draftData, locals: res.locals })).toString());
   }),
 );

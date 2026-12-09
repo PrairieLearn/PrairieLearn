@@ -159,7 +159,6 @@ async function render({
     locals,
     caller: {
       userId: variant.user_id,
-      unsavedSubmissionUserId: submission?.recovered_from_user_id ?? undefined,
       groupId: variant.team_id,
       variantCourse: variant_course,
     },
@@ -600,9 +599,11 @@ export async function getAndRenderVariant(
   }
   Object.assign(locals, newLocals);
 
-  // Submissions can be very large. Load basic information for all submissions,
-  // then full details for the latest history entry and the submission used to
-  // fill the question. Other history entries are rendered when expanded.
+  // Submissions can be very large, and we only render the latest one on page
+  // load. The others only need basic information like timestamps, and are
+  // rendered on the fly if the user expands them. So we load submissions in
+  // two passes: basic information for all submissions to this variant, and
+  // then the full submission for only the ones that we need.
   const basicSubmissions = includeSubmissions
     ? await sqldb.queryRows(
         sql.select_basic_submissions,
@@ -612,11 +613,6 @@ export async function getAndRenderVariant(
     : [];
   const submissionCount = basicSubmissions.length;
 
-  // Failed recovery parses remain in history without replacing the saved answer.
-  const questionSubmissionId = basicSubmissions.find(
-    (s) => !(s.recovered_from_user_id !== null && s.broken && s.graded_at === null),
-  )?.id;
-
   // Non-Freeform questions serialize every submission into the HTML (see
   // `questionJsonBase64` below), so they need details for all of them. v2
   // questions don't have any easy way to support async rendering of
@@ -625,9 +621,9 @@ export async function getAndRenderVariant(
   const submissionDetails = await sqldb.queryRows(
     sql.select_detailed_submissions,
     {
-      submission_ids: basicSubmissions
-        .filter((s, idx) => needsAllSubmissions || idx === 0 || s.id === questionSubmissionId)
-        .map((s) => s.id),
+      submission_ids: (needsAllSubmissions ? basicSubmissions : basicSubmissions.slice(0, 1)).map(
+        (s) => s.id,
+      ),
     },
     SubmissionDetailedSchema,
   );
@@ -646,7 +642,6 @@ export async function getAndRenderVariant(
   });
 
   const submission = detailedSubmissions.at(0) ?? null;
-  const questionSubmission = detailedSubmissions.find((s) => s.id === questionSubmissionId) ?? null;
 
   const showCorrectAnswer = run(() => {
     if (showCorrectAnswerOverride !== undefined) {
@@ -680,7 +675,7 @@ export async function getAndRenderVariant(
     renderSelection,
     variant,
     question,
-    submission: isAiGradingPreview ? null : questionSubmission,
+    submission: isAiGradingPreview ? null : submission,
     submissions: submission ? [submission] : [],
     question_course,
     locals: {

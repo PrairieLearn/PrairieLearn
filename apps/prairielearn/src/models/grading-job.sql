@@ -6,23 +6,6 @@ FROM
 WHERE
   id = $grading_job_id;
 
--- BLOCK select_latest_grading_job_for_submission
-SELECT
-  id,
-  grading_method,
-  graded_at,
-  grading_request_canceled_at,
-  grading_submitted_at,
-  grading_received_at
-FROM
-  grading_jobs
-WHERE
-  submission_id = $submission_id
-ORDER BY
-  id DESC
-LIMIT
-  1;
-
 -- BLOCK insert_grading_job
 WITH
   grading_job_data AS (
@@ -123,12 +106,8 @@ SELECT
       JOIN submissions AS snew ON (snew.variant_id = vnew.id)
     WHERE
       vnew.instance_question_id = iq.id
-      AND snew.id > s.id
-      AND NOT (
-        snew.recovered_from_user_id IS NOT NULL
-        AND snew.broken IS TRUE
-        AND snew.graded_at IS NULL
-      )
+      AND s.id != snew.id
+      AND snew.date > s.date
   ) AS has_newer_submission
 FROM
   submissions AS s

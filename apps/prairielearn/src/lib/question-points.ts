@@ -4,6 +4,7 @@ import {
   execute,
   loadSqlEquiv,
   queryRow,
+  queryScalar,
   queryScalars,
   runInTransactionAsync,
 } from '@prairielearn/postgres';
@@ -20,6 +21,11 @@ import {
 import { insertIssue } from './issues.js';
 
 const sql = loadSqlEquiv(import.meta.url);
+
+/** Both promotion and its grading result must still apply to a viable attempt. */
+export async function canGradeRecoveredVariant(variant_id: string): Promise<boolean> {
+  return await queryScalar(sql.can_grade_recovered_variant, { variant_id }, z.boolean());
+}
 
 type InstanceQuestionsPoints = Pick<
   InstanceQuestion,

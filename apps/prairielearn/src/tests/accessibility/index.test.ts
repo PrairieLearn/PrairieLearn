@@ -25,7 +25,6 @@ import { selectAssessmentByTid } from '../../models/assessment.js';
 import { selectCourseInstanceById } from '../../models/course-instances.js';
 import { ensureUncheckedEnrollment } from '../../models/enrollment.js';
 import {
-  selectUnsavedSubmissionGeneration,
   selectUnsavedSubmissionsForAssessmentInstance,
   upsertUnsavedSubmission,
 } from '../../models/unsaved-submission.js';
@@ -271,7 +270,6 @@ const SKIP_ROUTES = [
   '/pl/static/elements/*',
 
   // File downloads.
-  /^\/pl\/unsaved_submission_preview\//,
   '/pl/course_instance/:course_instance_id/assessment_instance/:assessment_instance_id/file/:unsafe_file_id/:unsafe_display_filename',
   '/pl/course_instance/:course_instance_id/assessment/:assessment_id/clientFilesCourse/*',
   '/pl/course_instance/:course_instance_id/assessment/:assessment_id/clientFilesCourseInstance/*',
@@ -536,7 +534,6 @@ describe('accessibility', () => {
         instance_question_id,
         variant_id,
         user_id,
-        generation: await selectUnsavedSubmissionGeneration({ instance_question_id, user_id }),
         credit: 100,
         raw_submitted_answer: { c: '12' },
         uuid: randomUUID(),
