@@ -54,7 +54,7 @@ function Command({
         </span>
       )}
       <pre
-        className="mb-0 flex-grow-1 overflow-x-auto"
+        className="mb-0 flex-grow-1 min-w-0 overflow-x-auto"
         style={{ fontSize: '0.8125rem', lineHeight: 1.5 }}
       >
         <code className="user-select-all">{text}</code>
@@ -64,82 +64,111 @@ function Command({
   );
 }
 
-function setupSteps(serverUrl: string): { key: string; title: string; steps: ReactNode[] }[] {
+interface SetupStep {
+  label: ReactNode;
+  command?: { text: string; label: string; isShellCommand?: boolean };
+}
+
+function setupSteps(serverUrl: string): { key: string; title: string; steps: SetupStep[] }[] {
   return [
     {
       key: 'claude-code',
       title: 'Claude Code',
       steps: [
-        <>
-          <div>Add PrairieLearn as an MCP server:</div>
-          <Command
-            text={`claude mcp add --scope user --transport http ${SERVER_NAME} ${serverUrl}`}
-            label="Command to add PrairieLearn to Claude Code"
-          />
-        </>,
-        <>
-          <div>
-            Sign in from your terminal (or run <code>/mcp</code> inside Claude Code):
-          </div>
-          <Command
-            text={`claude mcp login ${SERVER_NAME}`}
-            label="Command to sign in to PrairieLearn from Claude Code"
-          />
-        </>,
-        <>Approve the connection in your browser.</>,
+        {
+          label: 'Add PrairieLearn as an MCP server:',
+          command: {
+            text: `claude mcp add --scope user --transport http ${SERVER_NAME} ${serverUrl}`,
+            label: 'Command to add PrairieLearn to Claude Code',
+          },
+        },
+        {
+          label: (
+            <>
+              Sign in from your terminal (or run <code>/mcp</code> inside Claude Code):
+            </>
+          ),
+          command: {
+            text: `claude mcp login ${SERVER_NAME}`,
+            label: 'Command to sign in to PrairieLearn from Claude Code',
+          },
+        },
+        { label: 'Approve the connection in your browser.' },
       ],
     },
     {
       key: 'codex',
       title: 'Codex',
       steps: [
-        <>
-          <div>Add PrairieLearn as an MCP server:</div>
-          <Command
-            text={`codex mcp add ${SERVER_NAME} --url ${serverUrl}`}
-            label="Command to add PrairieLearn to Codex"
-          />
-        </>,
-        <>
-          Approve the connection in your browser. If it does not open automatically, run{' '}
-          <code>codex mcp login {SERVER_NAME}</code>.
-        </>,
+        {
+          label: 'Add PrairieLearn as an MCP server:',
+          command: {
+            text: `codex mcp add ${SERVER_NAME} --url ${serverUrl}`,
+            label: 'Command to add PrairieLearn to Codex',
+          },
+        },
+        {
+          label: (
+            <>
+              Approve the connection in your browser. If it does not open automatically, run{' '}
+              <code>codex mcp login {SERVER_NAME}</code>.
+            </>
+          ),
+        },
       ],
     },
     {
       key: 'vs-code',
       title: 'VS Code',
       steps: [
-        <>
-          Open the Command Palette and run <strong>MCP: Add Server</strong>.
-        </>,
-        <>
-          <div>
-            Choose <strong>HTTP</strong>, enter this server address, and name it{' '}
-            <code>{SERVER_NAME}</code>:
-          </div>
-          <Command text={serverUrl} label="Server address" isShellCommand={false} />
-        </>,
-        <>
-          Choose <strong>Global</strong> (all workspaces) or <strong>Workspace</strong> (current
-          folder only).
-        </>,
-        <>Approve the connection in your browser when prompted.</>,
+        {
+          label: (
+            <>
+              Open the Command Palette and run <strong>MCP: Add Server</strong>.
+            </>
+          ),
+        },
+        {
+          label: (
+            <>
+              Choose <strong>HTTP</strong>, enter this server address, and name it{' '}
+              <code>{SERVER_NAME}</code>:
+            </>
+          ),
+          command: {
+            text: serverUrl,
+            label: 'Server address',
+            isShellCommand: false,
+          },
+        },
+        {
+          label: (
+            <>
+              Choose <strong>Global</strong> (all workspaces) or <strong>Workspace</strong> (current
+              folder only).
+            </>
+          ),
+        },
+        { label: 'Approve the connection in your browser when prompted.' },
       ],
     },
     {
       key: 'other',
       title: 'Other',
       steps: [
-        <>
-          <div>Add a remote MCP server (Streamable HTTP) using this server address:</div>
-          <Command text={serverUrl} label="Server address" isShellCommand={false} />
-        </>,
-        <>
-          Sign in when your agent prompts you. No API key or token is needed, and the agent must
-          support MCP OAuth with Client ID Metadata Documents.
-        </>,
-        <>Approve the connection in your browser.</>,
+        {
+          label: 'Add a remote MCP server (Streamable HTTP) using this server address:',
+          command: {
+            text: serverUrl,
+            label: 'Server address',
+            isShellCommand: false,
+          },
+        },
+        {
+          label:
+            'Sign in when your agent prompts you. No API key or token is needed, and the agent must support MCP OAuth with Client ID Metadata Documents.',
+        },
+        { label: 'Approve the connection in your browser.' },
       ],
     },
   ];
@@ -177,17 +206,26 @@ function ConnectAgentModal({
           {agentSetups.map(({ key, title, steps }) => (
             <Tab key={key} eventKey={key} title={title}>
               <ol className="list-unstyled mb-0 d-flex flex-column gap-3">
-                {steps.map((step, index) => (
+                {steps.map(({ label, command }, index) => (
                   // oxlint-disable-next-line react/no-array-index-key -- The steps are a fixed list.
-                  <li key={index} className="d-flex align-items-start gap-3">
-                    <span
-                      className="rounded-circle bg-primary-subtle text-primary fw-semibold small d-inline-flex align-items-center justify-content-center flex-shrink-0"
-                      style={{ width: '1.5rem', height: '1.5rem', marginTop: '1px' }}
-                      aria-hidden="true"
-                    >
-                      {index + 1}
-                    </span>
-                    <div className="flex-grow-1 min-w-0">{step}</div>
+                  <li key={index} className="min-w-0">
+                    <div className="d-flex align-items-start gap-2">
+                      <span
+                        className="rounded-circle bg-primary-subtle text-primary fw-semibold small d-inline-flex align-items-center justify-content-center flex-shrink-0"
+                        style={{ width: '1.5rem', height: '1.5rem', marginTop: '1px' }}
+                        aria-hidden="true"
+                      >
+                        {index + 1}
+                      </span>
+                      <div className="flex-grow-1 min-w-0">{label}</div>
+                    </div>
+                    {command && (
+                      <Command
+                        text={command.text}
+                        label={command.label}
+                        isShellCommand={command.isShellCommand}
+                      />
+                    )}
                   </li>
                 ))}
               </ol>
