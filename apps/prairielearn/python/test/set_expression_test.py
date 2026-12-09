@@ -175,6 +175,12 @@ def test_named_set_tokens_do_not_capture_variable_prefixes(name: str) -> None:
     assert result.expr == sympy.FiniteSet(sympy.Symbol(name))
 
 
+@pytest.mark.parametrize("name", ["U", "cup", "cap"])
+def test_set_operator_names_are_reserved(name: str) -> None:
+    with pytest.raises(ValueError, match="Set operators cannot be used"):
+        psu.validate_set_names([name], [])
+
+
 @pytest.mark.parametrize(
     "submission",
     [
