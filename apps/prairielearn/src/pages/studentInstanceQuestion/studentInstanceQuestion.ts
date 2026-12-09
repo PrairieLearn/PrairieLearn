@@ -1,4 +1,5 @@
 import assert from 'assert';
+import { randomUUID } from 'node:crypto';
 
 import { type Request, type Response, Router } from 'express';
 
@@ -9,10 +10,13 @@ import { loadSqlEquiv, queryOptionalScalar } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
 
-import checkPlanGrantsForQuestion from '../../ee/middlewares/checkPlanGrantsForQuestion.js';
 import { gradeAssessmentInstance } from '../../lib/assessment.js';
 import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
-import { getInstanceQuestionUrl } from '../../lib/client/url.js';
+import {
+  getInstanceQuestionTrpcUrl,
+  getInstanceQuestionUnsavedSubmissionDiscardUrl,
+  getInstanceQuestionUrl,
+} from '../../lib/client/url.js';
 import { config } from '../../lib/config.js';
 import { getQuestionCopyTargets } from '../../lib/copy-content.js';
 import { type File } from '../../lib/db-types.js';
@@ -27,13 +31,9 @@ import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { canCollectUnsavedSubmissions } from '../../lib/unsaved-submissions.js';
 import { getCanonicalHost } from '../../lib/url.js';
 import clientFingerprint from '../../middlewares/clientFingerprint.js';
-import { enterpriseOnly } from '../../middlewares/enterpriseOnly.js';
 import { logPageView } from '../../middlewares/logPageView.js';
 import { selectEnabledToolsForInstanceQuestion } from '../../models/assessment.js';
-import {
-  hasUnsavedSubmission,
-  selectOptionalUnsavedSubmissionMetadata,
-} from '../../models/unsaved-submission.js';
+import { selectOptionalUnsavedSubmissionMetadata } from '../../models/unsaved-submission.js';
 import { selectUserById } from '../../models/user.js';
 import { selectAndAuthzVariant, selectVariantsByInstanceQuestion } from '../../models/variant.js';
 
@@ -43,7 +43,6 @@ const sql = loadSqlEquiv(import.meta.url);
 
 const router = Router({ mergeParams: true });
 
-router.use(enterpriseOnly(() => checkPlanGrantsForQuestion));
 router.use((req, res, next) => {
   // We deliberately use `url` instead of `originalUrl`. The former is relative to
   // where this router is mounted, while the latter is absolute to the app.
@@ -383,39 +382,39 @@ router.get(
         features.enabledFromLocals('unsaved-submissions-ui', res.locals),
       ]);
       if (collectionEnabled || recoveryEnabled) {
-        const draftContext = {
+        const draft = await selectOptionalUnsavedSubmissionMetadata({
           instance_question_id: res.locals.instance_question.id,
           user_id: res.locals.user.id,
           variant_id: renderState.variant.id,
-        };
-        const draft = recoveryEnabled
-          ? await selectOptionalUnsavedSubmissionMetadata(draftContext)
-          : null;
-        if (collectionEnabled) {
-          const hasDraft = recoveryEnabled
-            ? draft !== null
-            : await hasUnsavedSubmission(draftContext);
-          getCounter(metrics.getMeter('prairielearn'), 'unsaved_submissions.page_loads').add(1, {
-            has_draft: hasDraft,
-          });
-        }
+        });
         const urlParts = {
           courseInstanceId: res.locals.course_instance.id,
           instanceQuestionId: res.locals.instance_question.id,
         };
         const clientOptions = {
-          ...urlParts,
+          url: getInstanceQuestionTrpcUrl(urlParts),
           csrfToken: generatePrefixCsrfToken(
             { url: getInstanceQuestionUrl(urlParts), authn_user_id: res.locals.authn_user.id },
             config.secretKey,
           ),
         };
-        if (collectionEnabled) unsavedSubmissionConfig = clientOptions;
-        if (draft !== null) {
+        if (collectionEnabled) {
+          getCounter(metrics.getMeter('prairielearn'), 'unsaved_submissions.page_loads').add(1, {
+            has_draft: draft !== null,
+          });
+          unsavedSubmissionConfig = {
+            ...clientOptions,
+            discardUrl: getInstanceQuestionUnsavedSubmissionDiscardUrl(urlParts),
+            uuid: randomUUID(),
+          };
+        }
+        if (recoveryEnabled && draft !== null) {
           unsavedSubmissionRecovery = {
-            clientOptions,
-            variantId: renderState.variant.id,
-            revision: draft.revision,
+            clientOptions: {
+              ...clientOptions,
+              variantId: renderState.variant.id,
+              revision: draft.revision,
+            },
             savedAtText: formatDate(draft.updated_at, res.locals.course_instance.display_timezone),
           };
         }

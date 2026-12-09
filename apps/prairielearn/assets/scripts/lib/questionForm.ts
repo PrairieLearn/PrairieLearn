@@ -29,7 +29,10 @@ export function isQuestionFormDirty(
   form: HTMLFormElement,
   captured = getQuestionFormData(form),
 ): boolean {
-  return form.dataset.originalFormData !== serializeQuestionFormData(form, captured);
+  return (
+    form.dataset.originalFormData !== undefined &&
+    form.dataset.originalFormData !== serializeQuestionFormData(form, captured)
+  );
 }
 
 function saveQuestionFormData(form: HTMLFormElement) {

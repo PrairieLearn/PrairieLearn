@@ -190,6 +190,13 @@ RETURNING
 
 -- BLOCK update_instance_question_post_submission
 WITH
+  deleted_draft AS (
+    DELETE FROM unsaved_submissions
+    WHERE
+      instance_question_id = $instance_question_id
+      AND user_id = $user_id
+      AND NOT $broken
+  ),
   updated_instance_question AS (
     UPDATE instance_questions
     SET

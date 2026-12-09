@@ -7,17 +7,11 @@ WHERE
   instance_question_id = $instance_question_id
   AND user_id = $user_id;
 
--- BLOCK select_latest_submission
-SELECT
-  *
-FROM
-  submissions
+-- BLOCK delete_unsaved_submission
+DELETE FROM unsaved_submissions
 WHERE
-  variant_id = $variant_id
-ORDER BY
-  id DESC
-LIMIT
-  1;
+  instance_question_id = $instance_question_id
+  AND user_id = $user_id;
 
 -- BLOCK close_assessment_instance
 UPDATE assessment_instances
@@ -33,54 +27,17 @@ WHERE
       id = $instance_question_id
   );
 
--- BLOCK request_external_grade
-WITH
-  requested_submission AS (
-    UPDATE submissions
-    SET
-      grading_requested_at = now()
-    WHERE
-      id = $submission_id
-    RETURNING
-      id,
-      auth_user_id,
-      grading_requested_at
-  )
-INSERT INTO
-  grading_jobs (
-    submission_id,
-    auth_user_id,
-    grading_requested_at,
-    grading_method
-  )
+-- BLOCK select_latest_submission
 SELECT
-  id,
-  auth_user_id,
-  grading_requested_at,
-  'External'
+  *
 FROM
-  requested_submission
-RETURNING
-  id;
-
--- BLOCK count_waiting_assessment_locks
-SELECT
-  count(*)::integer
-FROM
-  pg_stat_activity
-WHERE
-  datname = current_database()
-  AND wait_event_type = 'Lock'
-  AND query LIKE $query_pattern;
-
--- BLOCK count_parse_issues
-SELECT
-  count(*)::integer
-FROM
-  issues
+  submissions
 WHERE
   variant_id = $variant_id
-  AND instructor_message = 'Error: Fatal recovery parsing issue';
+ORDER BY
+  id DESC
+LIMIT
+  1;
 
 -- BLOCK select_group_instance_question
 SELECT

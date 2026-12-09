@@ -11,7 +11,6 @@ import { updateCourseInstanceUsagesForSubmission } from '../models/course-instan
 import { insertGradingJob, updateGradingJobAfterGrading } from '../models/grading-job.js';
 import { computeNextAllowedGradingTimeMs } from '../models/instance-question.js';
 import { insertSharedQuestionUsagesForSubmission } from '../models/shared-question-usages.js';
-import { deleteUnsavedSubmissions } from '../models/unsaved-submission.js';
 import { lockVariant } from '../models/variant.js';
 import * as questionServers from '../question-servers/index.js';
 
@@ -28,7 +27,6 @@ import {
   VariantSchema,
 } from './db-types.js';
 import * as externalGrader from './externalGrader.js';
-import { features } from './features/index.js';
 import { idsEqual } from './id.js';
 import { writeCourseIssues } from './issues.js';
 import * as ltiOutcomes from './ltiOutcomes.js';
@@ -64,7 +62,6 @@ type SubmissionDataForSaving = Pick<Submission, 'variant_id' | 'auth_user_id'> &
 type ParsedSubmission = SubmissionDataForSaving &
   questionServers.ParseResultData & {
     broken: boolean;
-    clearUnsavedSubmissions: boolean;
     question: Question;
   };
 
@@ -83,7 +80,6 @@ export async function insertParsedSubmission({
   user_id,
   auth_user_id,
   client_fingerprint_id,
-  clearUnsavedSubmissions,
   question,
 }: ParsedSubmission): Promise<{ submission_id: string; variant: Variant }> {
   return await sqldb.runInTransactionAsync(async () => {
@@ -159,18 +155,14 @@ export async function insertParsedSubmission({
     });
 
     if (variant.instance_question_id != null) {
-      if (clearUnsavedSubmissions) {
-        await deleteUnsavedSubmissions({
-          instance_question_id: variant.instance_question_id,
-          user_id,
-        });
-      }
       const instanceQuestion = await sqldb.queryRow(
         sql.update_instance_question_post_submission,
         {
           instance_question_id: variant.instance_question_id,
           assessment_instance_id: variant.assessment_instance_id,
           delta,
+          user_id,
+          broken,
           status: gradable ? 'saved' : 'invalid',
           requires_manual_grading: (variant.max_manual_points ?? 0) > 0,
         },
@@ -190,16 +182,6 @@ export async function parseSubmission(
   question: Question,
   variant_course: Course,
 ): Promise<ParsedSubmission> {
-  const featureContext = {
-    institution_id: variant_course.institution_id,
-    course_id: variant_course.id,
-    course_instance_id: variant.course_instance_id,
-    user_id: submissionData.auth_user_id ?? undefined,
-  };
-  const clearUnsavedSubmissions =
-    variant.instance_question_id !== null &&
-    ((await features.enabled('unsaved-submissions-collection', featureContext)) ||
-      (await features.enabled('unsaved-submissions-ui', featureContext)));
   const submission: Partial<Submission> & SubmissionDataForSaving = {
     ...submissionData,
     raw_submitted_answer: submissionData.submitted_answer,
@@ -283,7 +265,6 @@ export async function parseSubmission(
     ...data,
     gradable: !!data.gradable && !hasFatalIssue,
     broken: hasFatalIssue,
-    clearUnsavedSubmissions: clearUnsavedSubmissions && !hasFatalIssue,
     question,
   };
 }

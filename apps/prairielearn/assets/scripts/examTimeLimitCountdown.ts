@@ -88,6 +88,7 @@ onDocumentReady(() => {
     onServerUpdateFail: (remainingMS: number) => {
       // On time limit fail, reload the page
       if (timeLimitData.reloadOnFail) {
+        skipNextFormConfirmation();
         window.location.reload();
       } else {
         // Once the exam access period finishes, we expect updates of the remaining time

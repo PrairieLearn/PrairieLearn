@@ -1,7 +1,9 @@
+import { idsEqual } from './id.js';
 import type { ResLocalsForPage } from './res-locals.js';
 
 export function canCollectUnsavedSubmissions(locals: ResLocalsForPage<'instance-question'>) {
   return (
+    idsEqual(locals.authn_user.id, locals.user.id) &&
     locals.authz_result.authorized_edit &&
     locals.authz_result.active &&
     !locals.authz_result.time_limit_expired &&
