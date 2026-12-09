@@ -606,6 +606,7 @@ def test_mathjson_parse_error_escapes_student_details() -> None:
         ("floor(2)", ["Floor", 2], 'invalid function "floor"'),
         ("j-j", ["Subtract", "j", "j"], 'invalid symbol "j"'),
         ("0.1*0", ["Multiply", {"num": "0.1"}, 0], "floating-point number"),
+        ("atan2(1,1)", ["Arctan2", 1, 1], "Use of Arctan2 is not allowed"),
     ],
 )
 def test_mathjson_rejects_disallowed_operands_before_evaluation(

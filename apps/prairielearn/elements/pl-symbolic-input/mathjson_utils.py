@@ -868,6 +868,7 @@ trig_commands = {
     "Arcsin",
     "Arccos",
     "Arctan",
+    "Arctan2",
     "Arccot",
     "Arcsec",
     "Arccsc",

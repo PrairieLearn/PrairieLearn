@@ -495,6 +495,7 @@ interface KeyboardLayout {
     ]);
     let latexSyntax = latexSyntaxCache.get(cacheKey);
     if (!latexSyntax) {
+      const declaredNames = new Set([...variables, ...customFunctions]);
       const {
         LatexSyntax,
         CORE_DICTIONARY,
@@ -571,6 +572,13 @@ interface KeyboardLayout {
           ...STATISTICS_DICTIONARY,
           ...UNITS_DICTIONARY,
           ...OTHERS_DICTIONARY,
+          ...['atan2', 'arctan2']
+            .filter((name) => allowTrig && !declaredNames.has(name))
+            .map((symbolTrigger) => ({
+              kind: 'function' as const,
+              symbolTrigger,
+              parse: 'Arctan2',
+            })),
           ...variables.map((variable) => ({
             kind: 'symbol' as const,
             latexTrigger: variable,

@@ -128,8 +128,10 @@ test.describe('pl-symbolic-input formula editor', () => {
 
   test('recognizes typed trigonometric functions', async ({ page }) => {
     const functions = page.getByLabel('Symbolic expression for x', { exact: true });
-    await functions.pressSequentially('asin(y)');
-    await expect(page.locator('input[name="x-json"]')).toHaveValue(JSON.stringify(['Arcsin', 'y']));
+    await functions.pressSequentially('asin(y)+atan2(1,1)');
+    await expect(page.locator('input[name="x-json"]')).toHaveValue(
+      JSON.stringify(['Add', ['Arcsin', 'y'], ['Arctan2', 1, 1]]),
+    );
   });
 
   test('keeps preceding content outside square roots inserted from the context menu', async ({
