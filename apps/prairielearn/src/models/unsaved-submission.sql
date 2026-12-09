@@ -47,9 +47,9 @@ SELECT
   concat(
     us.id,
     ':',
-    extract(
-      epoch
-      from
+    EXTRACT(
+      EPOCH
+      FROM
         us.updated_at
     )
   ) AS revision
@@ -66,9 +66,9 @@ SELECT
   concat(
     id,
     ':',
-    extract(
-      epoch
-      from
+    EXTRACT(
+      EPOCH
+      FROM
         updated_at
     )
   ) AS revision
@@ -88,9 +88,9 @@ WHERE
   AND concat(
     id,
     ':',
-    extract(
-      epoch
-      from
+    EXTRACT(
+      EPOCH
+      FROM
         updated_at
     )
   ) = $revision;
@@ -117,9 +117,9 @@ SELECT
   concat(
     us.id,
     ':',
-    extract(
-      epoch
-      from
+    EXTRACT(
+      EPOCH
+      FROM
         us.updated_at
     )
   ) AS revision
@@ -159,9 +159,9 @@ SELECT
   concat(
     us.id,
     ':',
-    extract(
-      epoch
-      from
+    EXTRACT(
+      EPOCH
+      FROM
         us.updated_at
     )
   ) AS revision
