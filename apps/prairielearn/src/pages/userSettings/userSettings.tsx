@@ -114,6 +114,7 @@ router.get(
                 accessTokens={isExamMode ? [] : UserAccessTokenSchema.array().parse(accessTokens)}
                 newAccessTokens={isExamMode ? [] : newAccessTokens}
                 agentConnections={agentConnections}
+                timezone={authn_institution.display_timezone}
                 isExamMode={isExamMode}
                 csrfToken={res.locals.__csrf_token}
                 trpcCsrfToken={trpcCsrfToken}

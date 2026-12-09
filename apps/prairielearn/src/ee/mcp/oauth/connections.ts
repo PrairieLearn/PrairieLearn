@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { selectOauthGrantsForUser } from '../../models/oauth-record.js';
 
-import { OAUTH_SCOPES, type OauthScope, clientHostFromId } from './config.js';
+import { OAUTH_SCOPES, OAUTH_SCOPE_LABELS, type OauthScope, clientHostFromId } from './config.js';
 
 // The parts of the library's grant payload that are shown to the user.
 const GrantPayloadSchema = z.object({
@@ -23,7 +23,7 @@ export async function selectAgentConnections(user_id: string) {
       host: clientHostFromId(grant.clientId),
       permissions: scopes
         .filter((scope): scope is OauthScope => Object.hasOwn(OAUTH_SCOPES, scope))
-        .map((scope) => OAUTH_SCOPES[scope]),
+        .map((scope) => ({ label: OAUTH_SCOPE_LABELS[scope], description: OAUTH_SCOPES[scope] })),
       created_at: new Date(grant.iat * 1000),
       expires_at: oauth_grant.expires_at,
     };
