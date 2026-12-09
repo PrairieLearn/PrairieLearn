@@ -607,6 +607,12 @@ def generate(data):
       await page.getByRole('button', { name: /Save & Grade/ }).click();
       await expect.poll(() => submitRequests).toBe(1);
       await expect(page.getByText('Invalid', { exact: true }).first()).toBeVisible();
+
+      await fillFormulaEditor(formulaEditor, 'x+');
+      await blurFormulaEditor(formulaEditor);
+      await expect(formulaEditor).toHaveAccessibleErrorMessage(
+        "'+' is missing a value next to it.",
+      );
     } finally {
       await cleanupQuestion();
     }

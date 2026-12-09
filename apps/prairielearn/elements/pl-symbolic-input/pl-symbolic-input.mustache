@@ -96,15 +96,6 @@
             </span>
         {{/incorrect}}
     </span>
-    {{#formula_editor}}
-    {{^parse_error}}
-        <span
-            id="pl-symbolic-input-client-error-{{uuid}}"
-            class="invalid-feedback d-block invisible"
-            aria-live="polite"
-        >&nbsp;</span>
-    {{/parse_error}}
-    {{/formula_editor}}
     {{#parse_error}}
         <span class="invalid-feedback d-block">
             <span class="badge text-bg-danger">
@@ -125,6 +116,13 @@
             </a>
         </span>
     {{/parse_error}}
+    {{#formula_editor}}
+        <span
+            id="pl-symbolic-input-client-error-{{uuid}}"
+            class="invalid-feedback d-block invisible"
+            aria-live="polite"
+        >&nbsp;</span>
+    {{/formula_editor}}
 {{#inline}}</span>{{/inline}}
 {{/question}}
 
