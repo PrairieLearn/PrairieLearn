@@ -30,12 +30,15 @@ function toolsRefusal(tools: unknown, allowed: Set<string>): string | null {
 export function modelRequestRefusal(body: {
   tools?: unknown;
   input?: unknown;
+  stream?: unknown;
   background?: unknown;
   service_tier?: unknown;
   prompt?: unknown;
 }): string | null {
   // A stored prompt can declare tools that the checks below never see.
   if (body.prompt !== undefined) return 'Stored prompts are not available';
+  // Non-streaming requests cannot be cancelled on Stop and hide generation time until completion.
+  if (body.stream !== true) return 'Only streaming requests are available';
   // Usage is priced at standard rates when the response finishes. A background request finishes
   // after its response returns, and other service tiers bill at other rates.
   if (body.background !== undefined && body.background !== false) {

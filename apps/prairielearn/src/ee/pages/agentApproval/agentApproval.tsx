@@ -1,7 +1,9 @@
 import { Router } from 'express';
+import { errors } from 'oidc-provider';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
+import { runInTransactionAsync } from '@prairielearn/postgres';
 
 import { PageLayout } from '../../../components/PageLayout.js';
 import { features } from '../../../lib/features/index.js';
@@ -10,24 +12,32 @@ import {
   OAUTH_SCOPES,
   OAUTH_SCOPE_NAMES,
   type OauthScope,
+  clientHostFromId,
   getMcpResource,
-} from '../../lib/oauth/config.js';
-import { getOauthProvider } from '../../lib/oauth/provider.js';
+  isLoopbackHostname,
+  isMcpResource,
+  sanitizeClientName,
+} from '../../mcp/oauth/config.js';
+import { getOauthProvider } from '../../mcp/oauth/provider.js';
+import {
+  deleteOauthGrantsForUserAndClient,
+  updateOauthGrantClientName,
+} from '../../models/oauth-record.js';
 
 const router = Router();
 
 /**
- * Where approving sends the user, which is where the access goes. The library allows anything but
- * an HTTPS website only for an app on the user's own computer: a loopback address or the app's own
- * URL scheme.
+ * Classifies the redirect target as a local app or external website.
  */
 function redirectTarget(redirectUri: string) {
   const url = new URL(redirectUri);
-  if (url.protocol === 'https:') return { website: url.host, local: null };
-  return {
-    website: null,
-    local: url.protocol === 'http:' ? url.hostname : `${url.protocol}//${url.host}`,
-  };
+  if (url.protocol === 'http:' && isLoopbackHostname(url.hostname)) {
+    return { website: null, local: url.hostname };
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return { website: null, local: url.host ? `${url.protocol}//${url.host}` : redirectUri };
+  }
+  return { website: url.host, local: null };
 }
 
 /**
@@ -41,12 +51,14 @@ function requestedScopes(scope: unknown): OauthScope[] {
 
 function ApprovalForm({
   clientName,
+  clientHost,
   redirectUri,
   scopes,
   userName,
   csrfToken,
 }: {
   clientName: string;
+  clientHost: string | null;
   redirectUri: string;
   scopes: OauthScope[];
   userName: string;
@@ -68,19 +80,26 @@ function ApprovalForm({
           )}
           .
         </p>
-        {/* Any app can register under any name. A website could pose as a known agent to receive
-            the access, so it gets a warning; an app on this computer gets a quieter note, since a
-            warning on every sign-in would teach users to ignore it. */}
         {website ? (
           <div className="alert alert-warning" role="alert">
             <i className="bi bi-exclamation-triangle me-2" aria-hidden="true" />
-            This agent's access will go to <strong>{website}</strong>. PrairieLearn can't verify the
-            name it gave, so only continue if you started this from an agent on that site.
+            This agent's access will go to <strong>{website}</strong>.
+            {clientHost ? (
+              <>
+                {' '}
+                App details come from <strong>{clientHost}</strong>.
+              </>
+            ) : null}{' '}
+            Only continue if you started this from an agent on that site.
           </div>
         ) : (
           <p className="small text-muted">
-            PrairieLearn can't verify the name this app gave. Only continue if you just started
-            connecting it on this computer.
+            {clientHost ? (
+              <>
+                App details come from <strong>{clientHost}</strong>.{' '}
+              </>
+            ) : null}
+            Only continue if you started connecting this app yourself on this computer.
           </p>
         )}
         <h2 className="h6">This agent will be able to</h2>
@@ -89,7 +108,7 @@ function ApprovalForm({
             <li key={scope}>{OAUTH_SCOPES[scope]}</li>
           ))}
         </ul>
-        <p className="small text-muted">Access ends after 90 days.</p>
+        <p className="small text-muted">Access ends after 30 days unused, or after 90 days.</p>
         <form method="POST" className="d-flex justify-content-end gap-2">
           <input type="hidden" name="__csrf_token" value={csrfToken} />
           <button type="submit" name="__action" value="deny" className="btn btn-outline-secondary">
@@ -116,13 +135,33 @@ router.use(
   }),
 );
 
+async function loadInteractionDetails(
+  req: Parameters<ReturnType<typeof getOauthProvider>['interactionDetails']>[0],
+  res: Parameters<ReturnType<typeof getOauthProvider>['interactionDetails']>[1],
+) {
+  const provider = getOauthProvider();
+  try {
+    return { provider, details: await provider.interactionDetails(req, res) };
+  } catch (err) {
+    if (err instanceof errors.SessionNotFound) {
+      throw new HttpStatusError(
+        400,
+        'This connection request expired. Start connecting again from your agent.',
+      );
+    }
+    throw err;
+  }
+}
+
 router.get(
   '/:uid',
   typedAsyncHandler<'plain'>(async (req, res) => {
-    const provider = getOauthProvider();
-    const { params } = await provider.interactionDetails(req, res);
+    const {
+      provider,
+      details: { params },
+    } = await loadInteractionDetails(req, res);
     const client = await provider.Client.find(z.string().parse(params.client_id));
-    if (!client) throw new HttpStatusError(400, 'This app is not registered with PrairieLearn.');
+    if (!client) throw new HttpStatusError(400, 'This app cannot be identified by PrairieLearn.');
     const { authn_user } = res.locals;
     res.send(
       PageLayout({
@@ -131,7 +170,8 @@ router.get(
         navContext: { type: 'plain', page: 'user_settings' },
         content: (
           <ApprovalForm
-            clientName={client.clientName ?? 'An unnamed app'}
+            clientName={sanitizeClientName(client.clientName) ?? 'An unnamed app'}
+            clientHost={clientHostFromId(client.clientId)}
             redirectUri={z.string().parse(params.redirect_uri)}
             scopes={requestedScopes(params.scope)}
             userName={authn_user.name ?? authn_user.uid}
@@ -146,8 +186,10 @@ router.get(
 router.post(
   '/:uid',
   typedAsyncHandler<'plain'>(async (req, res) => {
-    const provider = getOauthProvider();
-    const { params } = await provider.interactionDetails(req, res);
+    const {
+      provider,
+      details: { params },
+    } = await loadInteractionDetails(req, res);
     const { __action } = z.object({ __action: z.enum(['approve', 'deny']) }).parse(req.body);
     if (__action === 'deny') {
       await provider.interactionFinished(req, res, {
@@ -157,15 +199,34 @@ router.post(
       return;
     }
 
+    const clientId = z.string().parse(params.client_id);
+    const client = await provider.Client.find(clientId);
+    if (!client) throw new HttpStatusError(400, 'This app cannot be identified by PrairieLearn.');
+
     const accountId = res.locals.authn_user.id;
-    const grant = new provider.Grant({ accountId, clientId: z.string().parse(params.client_id) });
+    const grant = new provider.Grant({ accountId, clientId });
     // The scopes are the MCP server's, and its tokens are the only ones issued. The library also
-    // has to know them as its own, because agents name them when they register, and then expects
+    // has to know them as its own, because agents name them when they authorize, and then expects
     // them granted as its own too.
     const scopes = requestedScopes(params.scope).join(' ');
     grant.addOIDCScope(scopes);
     grant.addResourceScope(getMcpResource(), scopes);
-    const grantId = await grant.save();
+    if (isMcpResource(params.resource) && params.resource !== getMcpResource()) {
+      grant.addResourceScope(params.resource, scopes);
+    }
+    const grantId = await runInTransactionAsync(async () => {
+      const savedGrantId = await grant.save();
+      await updateOauthGrantClientName({
+        id: savedGrantId,
+        client_name: sanitizeClientName(client.clientName),
+      });
+      await deleteOauthGrantsForUserAndClient({
+        user_id: accountId,
+        client_id: clientId,
+        keep_grant_id: savedGrantId,
+      });
+      return savedGrantId;
+    });
     await provider.interactionFinished(req, res, {
       // PrairieLearn's session says who the user is. The library keeps a session of its own, which
       // is made to end with the browser's so that it can't outlast PrairieLearn's and approve a

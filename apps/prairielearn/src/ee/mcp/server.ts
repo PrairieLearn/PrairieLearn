@@ -8,10 +8,10 @@ import { logger } from '@prairielearn/logger';
 
 import { pullAndUpdateCourse } from '../../lib/course.js';
 import { getJobSequence } from '../../lib/server-jobs.js';
-import { getOauthIssuer } from '../lib/oauth/config.js';
 
 import type { McpAuth } from './auth.js';
 import { McpAccessError, authorizeMcpCourse } from './course-access.js';
+import { getOauthIssuer } from './oauth/config.js';
 import { getSkillCatalog, listSkills, readSkillFile } from './skills.js';
 
 // Hosted agents give up on a tool call after a few minutes, so a long sync isn't waited for.

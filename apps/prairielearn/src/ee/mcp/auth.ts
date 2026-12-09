@@ -5,7 +5,8 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { features } from '../../lib/features/index.js';
 import { selectOptionalUserById } from '../../models/user.js';
-import { findActiveAccessToken } from '../lib/oauth/provider.js';
+
+import { findActiveAccessToken } from './oauth/provider.js';
 
 /**
  * Who an MCP request acts for, through which connection, and what the user allowed, taken from its

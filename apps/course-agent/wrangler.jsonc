@@ -10,8 +10,8 @@
     "OPENAI_MODEL": "gpt-6-luna",
     "AGENT_TURN_SECONDS": "18000",
     "USER_IDLE_SECONDS": "600",
-    // A Cloudflare instance type: lite or standard-1 through standard-4.
-    "SANDBOX_INSTANCE_TYPE": "standard-2",
+    // A Cloudflare instance type (lite or standard-1 through standard-4), or a custom size as JSON.
+    "SANDBOX_INSTANCE_TYPE": "{\"vcpu\":4,\"memoryMib\":6144,\"diskMb\":12000}",
     "SENTRY_ENVIRONMENT": "development",
     // The PrairieLearn origin that receives usage reports and the Worker's other requests.
     "PL_SERVICE_URL": "http://localhost:3000"
@@ -63,7 +63,7 @@
       "images": {
         "courseAgent": {
           "dockerfile": "container/Dockerfile",
-          "build_context": "container"
+          "build_context": "../.."
         }
       }
     }
@@ -81,8 +81,8 @@
         "OPENAI_MODEL": "gpt-6-luna",
         "AGENT_TURN_SECONDS": "18000",
         "USER_IDLE_SECONDS": "600",
-        // A Cloudflare instance type: lite or standard-1 through standard-4.
-        "SANDBOX_INSTANCE_TYPE": "standard-2",
+        // A Cloudflare instance type (lite or standard-1 through standard-4), or a custom size as JSON.
+        "SANDBOX_INSTANCE_TYPE": "{\"vcpu\":4,\"memoryMib\":6144,\"diskMb\":12000}",
         "SENTRY_ENVIRONMENT": "staging",
         "PL_SERVICE_URL": "https://staging.prairielearn.com"
       },
@@ -123,7 +123,7 @@
           "images": {
             "courseAgent": {
               "dockerfile": "container/Dockerfile",
-              "build_context": "container"
+              "build_context": "../.."
             }
           }
         }
@@ -144,8 +144,8 @@
         "OPENAI_MODEL": "gpt-6-luna",
         "AGENT_TURN_SECONDS": "18000",
         "USER_IDLE_SECONDS": "600",
-        // A Cloudflare instance type: lite or standard-1 through standard-4.
-        "SANDBOX_INSTANCE_TYPE": "standard-2",
+        // A Cloudflare instance type (lite or standard-1 through standard-4), or a custom size as JSON.
+        "SANDBOX_INSTANCE_TYPE": "{\"vcpu\":4,\"memoryMib\":6144,\"diskMb\":12000}",
         "SENTRY_ENVIRONMENT": "production",
         "PL_SERVICE_URL": "https://us.prairielearn.com"
       },
@@ -186,7 +186,7 @@
           "images": {
             "courseAgent": {
               "dockerfile": "container/Dockerfile",
-              "build_context": "container"
+              "build_context": "../.."
             }
           }
         }
