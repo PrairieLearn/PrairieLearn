@@ -953,7 +953,6 @@ export const EnrollmentSchema = z.object({
   is_guest: z.boolean(),
   lti13_course_instance_id: IdSchema.nullable(),
   pending_email: z.string().nullable(),
-  pending_lti13_course_instance_id: z.unknown(),
   pending_lti13_sub: z.string().nullable(),
   pending_name: z.string().nullable(),
   pending_uid: z.string().nullable(),
