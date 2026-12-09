@@ -2,7 +2,6 @@ import { parseHTMLElement } from '@prairielearn/browser-utils';
 import { html } from '@prairielearn/html';
 
 import { skipNextFormConfirmation } from '../../../src/lib/client/confirm-on-unload.js';
-import type { ExamGraceClientContext } from '../../../src/lib/client/exam-grace.js';
 
 import { setupCountdown } from './countdown.js';
 import type { ServerClock } from './serverClock.js';
@@ -59,14 +58,15 @@ export function initializeExamTimeLimitCountdown(
   options: {
     onExpire?: () => void;
     serverClock?: ServerClock;
-    onServerUpdate?: (context?: ExamGraceClientContext | 'untimed' | null) => void;
+    onServerUpdate?: (deadline: string | null) => void;
     signal?: AbortSignal;
   } = {},
 ) {
   setupCountdown<{
-    serverRemainingMS: number;
-    serverTimeLimitMS: number;
-    examGrace?: ExamGraceClientContext | 'untimed' | null;
+    serverRemainingMS: number | null;
+    serverTimeLimitMS: number | null;
+    serverNow: string;
+    untimed: boolean;
   }>({
     displaySelector: '#countdownDisplay',
     progressSelector: '#countdownProgress',
@@ -77,8 +77,15 @@ export function initializeExamTimeLimitCountdown(
     confirmExpiryWithServer: !options.onExpire,
     serverClock: options.serverClock,
     signal: options.signal,
-    serverUpdateHeaders: options.onServerUpdate ? { 'X-Exam-Grace': '1' } : undefined,
-    onServerUpdate: (data) => options.onServerUpdate?.(data.examGrace),
+    onServerUpdate: (data) => {
+      if (data.untimed) {
+        options.onServerUpdate?.(null);
+      } else if (data.serverRemainingMS != null) {
+        options.onServerUpdate?.(
+          new Date(Date.parse(data.serverNow) + data.serverRemainingMS).toISOString(),
+        );
+      }
+    },
     onTimerOut: () => {
       const countdown = document.querySelector('#countdownDisplay');
       if (countdown) countdown.innerHTML = 'expired';

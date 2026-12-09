@@ -1,27 +1,21 @@
 import { TRPCError } from '@trpc/server';
-import type { Request } from 'express';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
-import { callRow } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
 import { checkPlanGrantsForQuestion } from '../../ee/lib/billing/plan-grants.js';
-import { resolveModernAssessmentAccess } from '../../lib/assessment-access-control/authz.js';
-import { type Question, SprocAuthzAssessmentSchema } from '../../lib/db-types.js';
-import { createExamGraceContext } from '../../lib/exam-grace-context.js';
+import { isExamGraceEnabled } from '../../lib/exam-grace-context.js';
 import {
   finishExamGracePeriod,
   getExamGraceStatus,
   saveExamGraceSubmission,
 } from '../../lib/exam-grace.js';
-import { features } from '../../lib/features/index.js';
 import { isEnterprise } from '../../lib/license.js';
 import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import { getCurrentRequestDate, getRequestReceivedDate } from '../../middlewares/date.js';
-import { hasCorrectAssessmentPassword } from '../../middlewares/studentAssessmentAccess.js';
 
-import { requireAssessmentInstanceAccess, requireExamGraceCapability, t } from './init.js';
+import { requireAssessmentPassword, requireExamGraceAccess, t } from './init.js';
 
 async function action<T>(callback: () => Promise<T>): Promise<T> {
   try {
@@ -38,88 +32,25 @@ async function action<T>(callback: () => Promise<T>): Promise<T> {
   }
 }
 
-function requireAssessmentPassword(req: Request, password: string | null) {
-  if (!hasCorrectAssessmentPassword(req, password)) {
-    throw new TRPCError({
-      code: 'FORBIDDEN',
-      message: 'The current assessment password is required',
-    });
-  }
-}
-
-const enabledProcedure = t.procedure.use(async ({ ctx, next }) => {
-  if (
-    !(await features.enabled('exam-grace-period', {
-      institution_id: ctx.course.institution_id,
-      course_id: ctx.course.id,
-      course_instance_id: ctx.courseInstance.id,
-      user_id: ctx.user.id,
-    }))
-  ) {
-    throw new TRPCError({ code: 'FORBIDDEN', message: 'Exam grace periods are not available' });
-  }
-  return next();
-});
-
-const context = enabledProcedure.use(requireAssessmentInstanceAccess).query(async ({ ctx }) =>
-  action(async () => {
-    const grant = await createExamGraceContext(ctx.assessmentInstanceLocals);
-    if (!grant) throw new TRPCError({ code: 'FORBIDDEN', message: 'No timed exam is available' });
-    if (grant === 'untimed' || grant.canSave) {
-      requireAssessmentPassword(ctx.req, ctx.assessmentInstanceLocals.authz_result.password);
-    }
-    if (grant === 'untimed') return null;
-    return { ...grant, serverNow: ctx.assessmentInstanceLocals.req_date.toISOString() };
-  }),
-);
-
-// The signed capability and fresh ownership checks permit only this expiry-specific workflow.
 const graceProcedure = t.procedure
-  .input(z.object({ token: z.string() }))
-  .use(requireExamGraceCapability);
+  .use(async ({ ctx, next }) => {
+    if (!(await isExamGraceEnabled(ctx.locals))) {
+      throw new TRPCError({ code: 'FORBIDDEN', message: 'Exam grace periods are not available' });
+    }
+    return next();
+  })
+  .use(requireExamGraceAccess);
 
 const status = graceProcedure.query(({ ctx }) =>
-  getExamGraceStatus(ctx.grace, getCurrentRequestDate(ctx.locals)),
+  ctx.grace.deadline === null
+    ? { phase: 'untimed' as const }
+    : getExamGraceStatus(ctx.grace, getCurrentRequestDate(ctx.locals)),
 );
 
-const graceSaveProcedure = graceProcedure.use(async ({ ctx, next }) => {
-  if (!ctx.grace.canSave) {
-    throw new TRPCError({ code: 'FORBIDDEN', message: 'This exam save is no longer available' });
-  }
-  // The original access window can require a password even when the current window is read-only.
-  const { assessment, issuedAt, mode } = ctx.grace;
-  const authzData = { ...ctx.locals.authz_data, mode };
-  const access = assessment.modern_access_control
-    ? await resolveModernAssessmentAccess({
-        assessment,
-        userId: ctx.grace.userId,
-        courseInstance: ctx.courseInstance,
-        authzData,
-        reqDate: issuedAt,
-      })
-    : await callRow(
-        'authz_assessment',
-        [assessment.id, authzData, issuedAt],
-        SprocAuthzAssessmentSchema.pick({ active: true, password: true }),
-      );
-  if (!access.active) {
-    throw new TRPCError({ code: 'FORBIDDEN', message: 'This exam save is no longer available' });
-  }
-  requireAssessmentPassword(ctx.req, access.password);
-  return next({
-    ctx: {
-      grace: {
-        ...ctx.grace,
-        hasQuestionPlanGrants: async (question: Question) =>
-          !isEnterprise() || (await checkPlanGrantsForQuestion(ctx.locals, question)),
-      },
-    },
-  });
-});
-
-const save = graceSaveProcedure
+const save = graceProcedure
   .input(
     z.object({
+      deadline: z.iso.datetime(),
       variantId: IdSchema,
       saveId: z.uuid(),
       formData: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
@@ -127,21 +58,30 @@ const save = graceSaveProcedure
   )
   .mutation(async ({ input, ctx }) =>
     action(async () => {
+      if (ctx.grace.deadline === null || input.deadline !== ctx.grace.deadline.toISOString()) {
+        throw new TRPCError({ code: 'FORBIDDEN', message: 'The exam deadline has changed' });
+      }
+      requireAssessmentPassword(ctx.req, ctx.grace.password);
       const clientFingerprintId = await getClientFingerprintId(ctx.req, ctx.res);
       return await saveExamGraceSubmission({
-        context: ctx.grace,
+        context: {
+          ...ctx.grace,
+          hasQuestionPlanGrants: async (question) =>
+            !isEnterprise() || (await checkPlanGrantsForQuestion(ctx.locals, question)),
+        },
         variantId: input.variantId,
         saveId: input.saveId,
         formData: input.formData,
         receivedAt: getRequestReceivedDate(ctx.locals),
         clientFingerprintId,
-        course: ctx.course,
+        course: ctx.locals.course,
       });
     }),
   );
 
 const finish = graceProcedure.mutation(async ({ ctx }) =>
   action(async () => {
+    if (ctx.grace.deadline === null) return { status: 'untimed' as const };
     const clientFingerprintId = await getClientFingerprintId(ctx.req, ctx.res);
     return await finishExamGracePeriod({
       context: ctx.grace,
@@ -151,4 +91,4 @@ const finish = graceProcedure.mutation(async ({ ctx }) =>
   }),
 );
 
-export const examGraceRouter = t.router({ context, status, save, finish });
+export const examGraceRouter = t.router({ status, save, finish });

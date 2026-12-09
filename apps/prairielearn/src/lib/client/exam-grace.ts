@@ -18,41 +18,18 @@ export async function waitForExamGraceSave(save: Promise<void>, serverEnd: numbe
   }
 }
 
+export function examGraceRequestOptions() {
+  return { signal: AbortSignal.timeout(5_000) };
+}
+
 export type ExamGraceSource = 'assessment' | 'prairietest';
 
-export interface ExamGraceClientContext {
-  token: string;
-  canSave: boolean;
-  deadline: string;
-  source: ExamGraceSource;
-  assessmentInstanceId: string;
-  courseInstanceId: string;
-}
-
 export interface ExamGraceClientConfig {
-  context: ExamGraceClientContext;
+  deadline: string;
+  courseInstanceId: string;
+  assessmentInstanceId: string;
   csrfToken: string;
   serverNow: string;
-}
-
-function getExamGraceStorageKey(assessmentInstanceId: string): string {
-  return `exam-grace-token:${assessmentInstanceId}`;
-}
-
-export function readExamGraceToken(assessmentInstanceId: string): string | null {
-  try {
-    return sessionStorage.getItem(getExamGraceStorageKey(assessmentInstanceId));
-  } catch {
-    return null;
-  }
-}
-
-export function rememberExamGraceToken({ assessmentInstanceId, token }: ExamGraceClientContext) {
-  try {
-    sessionStorage.setItem(getExamGraceStorageKey(assessmentInstanceId), token);
-  } catch {
-    // This tab can still use its in-memory token when browser storage is unavailable.
-  }
 }
 
 export function getExamGraceOverviewUrl({

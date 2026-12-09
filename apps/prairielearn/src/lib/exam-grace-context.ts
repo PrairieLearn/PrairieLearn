@@ -1,48 +1,22 @@
 import { z } from 'zod';
 
-import { loadSqlEquiv, queryOptionalRow, queryRows } from '@prairielearn/postgres';
-import { generateSignedToken, getCheckedSignedTokenData } from '@prairielearn/signed-token';
+import { callRow, loadSqlEquiv, queryOptionalRow, queryRows } from '@prairielearn/postgres';
 import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 
-import {
-  EXAM_GRACE_SERVER_DURATION_MS,
-  type ExamGraceClientContext,
-  type ExamGraceSource,
-} from './client/exam-grace.js';
-import { config } from './config.js';
+import { resolveModernAssessmentAccess } from './assessment-access-control/authz.js';
+import { EXAM_GRACE_SERVER_DURATION_MS, type ExamGraceSource } from './client/exam-grace.js';
 import {
   type Assessment,
   type AssessmentInstance,
   AssessmentInstanceSchema,
   AssessmentSchema,
-  type Course,
-  type CourseInstance,
-  type EnumMode,
-  EnumModeSchema,
-  type User,
+  SprocAuthzAssessmentSchema,
 } from './db-types.js';
+import { ipToMode } from './exam-mode.js';
 import { features } from './features/index.js';
-import { idsEqual } from './id.js';
 import type { ResLocalsForPage } from './res-locals.js';
 
 const sql = loadSqlEquiv(import.meta.url);
-
-const TokenDataSchema = z.object({
-  type: z.literal('exam-grace-period'),
-  assessmentInstanceId: IdSchema,
-  assessmentId: IdSchema,
-  courseId: IdSchema,
-  courseInstanceId: IdSchema,
-  userId: IdSchema,
-  authnUserId: IdSchema,
-  issuedAt: z.iso.datetime(),
-  deadline: z.iso.datetime(),
-  source: z.enum(['assessment', 'prairietest']),
-  canSave: z.boolean(),
-  reservationId: IdSchema.nullable(),
-  credit: z.number().nullable(),
-  mode: EnumModeSchema,
-});
 
 const ReservationSchema = z.object({
   id: IdSchema,
@@ -50,31 +24,26 @@ const ReservationSchema = z.object({
   access_end: DateFromISOString,
 });
 
-type ExamGraceLocals = Pick<
-  ResLocalsForPage<'assessment-instance'>,
-  | 'course'
-  | 'course_instance'
-  | 'assessment'
-  | 'assessment_instance'
-  | 'user'
-  | 'authn_user'
-  | 'authz_data'
-  | 'authz_result'
-  | 'req_date'
->;
-
-export interface VerifiedExamGraceContext {
+export interface ExamGraceContext {
   assessment: Assessment;
   assessmentInstance: AssessmentInstance;
-  issuedAt: Date;
   deadline: Date;
   source: ExamGraceSource;
   reservationId: string | null;
-  canSave: boolean;
-  credit: number | null;
-  mode: EnumMode;
   userId: string;
   authnUserId: string;
+}
+
+// Use the effective student for grace, including when an instructor is acting as that student.
+export function isExamGraceEnabled(
+  locals: Pick<ResLocalsForPage<'course-instance'>, 'course' | 'course_instance' | 'user'>,
+) {
+  return features.enabled('exam-grace-period', {
+    institution_id: locals.course.institution_id,
+    course_id: locals.course.id,
+    course_instance_id: locals.course_instance.id,
+    user_id: locals.user.id,
+  });
 }
 
 export function canUseOrdinaryExamOverview({
@@ -108,14 +77,16 @@ export async function resolveExamGraceDeadline({
   assessmentInstance,
   userId,
   examAccessEnd,
+  asOf,
 }: {
   assessmentId: string;
   assessmentInstance: Pick<AssessmentInstance, 'date' | 'date_limit' | 'mode'>;
   userId: string;
   examAccessEnd: Date | null;
+  asOf?: Date;
 }) {
   const reservation =
-    examAccessEnd !== null || assessmentInstance.mode === 'Exam'
+    asOf || examAccessEnd !== null || assessmentInstance.mode === 'Exam'
       ? await queryOptionalRow(
           sql.select_optional_reservation,
           {
@@ -125,6 +96,7 @@ export async function resolveExamGraceDeadline({
             exam_access_end: examAccessEnd,
             date_limit: assessmentInstance.date_limit,
             reference_date: examAccessEnd === null ? assessmentInstance.date : null,
+            as_of: asOf ?? null,
           },
           ReservationSchema,
         )
@@ -181,16 +153,6 @@ export async function shouldDeferExamAutoFinish({
   return false;
 }
 
-// Use the student scope so auto-finish can check the same grant without an authenticated request.
-async function enabled(course: Course, courseInstance: CourseInstance, user: User) {
-  return await features.enabled('exam-grace-period', {
-    institution_id: course.institution_id,
-    course_id: course.id,
-    course_instance_id: courseInstance.id,
-    user_id: user.id,
-  });
-}
-
 export async function selectOptionalExamGraceInstance({
   assessmentInstanceId,
   courseId,
@@ -214,66 +176,80 @@ export async function selectOptionalExamGraceInstance({
   );
 }
 
-/** Returns the exam grant, or distinguishes an accessible untimed exam from one without access. */
-export async function createExamGraceContext(
-  locals: ExamGraceLocals,
-): Promise<ExamGraceClientContext | 'untimed' | null> {
-  const {
-    course,
-    course_instance: courseInstance,
-    assessment,
-    assessment_instance: assessmentInstance,
-    authz_result: authzResult,
-  } = locals;
-  if (
-    assessment.type !== 'Exam' ||
-    !assessmentInstance.open ||
-    !authzResult.authorized_edit ||
-    !(await enabled(course, courseInstance, locals.user))
-  ) {
-    return null;
-  }
+/** Use ordinary student access at the last instant of editing, even after a reservation ends. */
+export async function selectOptionalExamGraceAccess(
+  locals: ResLocalsForPage<'course-instance'>,
+  assessmentInstanceId: string,
+  ip: string | undefined,
+) {
+  const userId = locals.user.id;
+  const instance = await selectOptionalExamGraceInstance({
+    courseId: locals.course.id,
+    courseInstanceId: locals.course_instance.id,
+    assessmentInstanceId,
+    userId,
+  });
+  if (instance?.assessment.type !== 'Exam') return null;
+  const { assessment, assessment_instance: assessmentInstance } = instance;
   const expiry = await resolveExamGraceDeadline({
     assessmentId: assessment.id,
     assessmentInstance,
-    userId: locals.user.id,
-    examAccessEnd: authzResult.exam_access_end,
+    userId,
+    examAccessEnd: null,
+    asOf: locals.req_date,
   });
-  if (!expiry) return authzResult.active ? 'untimed' : null;
-  const canSave = expiry.deadline > locals.req_date;
-  if (canSave ? !authzResult.active : expiry.source !== 'assessment') return null;
-  if (authzResult.exam_access_end !== null && expiry.reservationId === null) return null;
-
-  const token = generateSignedToken(
-    {
-      type: 'exam-grace-period',
-      assessmentInstanceId: assessmentInstance.id,
-      assessmentId: assessment.id,
-      courseId: course.id,
-      courseInstanceId: courseInstance.id,
-      userId: locals.user.id,
-      authnUserId: locals.authn_user.id,
-      issuedAt: locals.req_date.toISOString(),
-      deadline: expiry.deadline.toISOString(),
-      source: expiry.source,
-      canSave,
-      reservationId: expiry.reservationId,
-      credit: authzResult.credit,
-      mode: locals.authz_data.mode,
-    } satisfies z.input<typeof TokenDataSchema>,
-    config.secretKey,
-  );
+  const expired = expiry !== null && expiry.deadline <= locals.req_date;
+  const date = expired ? new Date(expiry.deadline.getTime() - 1) : locals.req_date;
+  if (assessmentInstance.date && date < assessmentInstance.date) return null;
+  const mode = expired
+    ? await ipToMode({ ip, date, authn_user_id: userId })
+    : locals.authz_data.mode;
+  const authzData = { ...locals.authz_data, mode };
+  const access = assessment.modern_access_control
+    ? await resolveModernAssessmentAccess({
+        assessment,
+        userId,
+        courseInstance: locals.course_instance,
+        authzData,
+        reqDate: date,
+      })
+    : await callRow(
+        'authz_assessment',
+        [assessment.id, authzData, date],
+        SprocAuthzAssessmentSchema.pick({
+          authorized: true,
+          active: true,
+          credit: true,
+          password: true,
+          exam_access_end: true,
+        }),
+      );
+  const authorizedExpiry = effectiveDeadline(assessmentInstance.date_limit, access.exam_access_end);
+  if (!access.authorized || !access.active) return null;
+  if (!expiry) {
+    return assessmentInstance.open && !authorizedExpiry
+      ? { deadline: null, password: access.password }
+      : null;
+  }
+  if (
+    authorizedExpiry?.source !== expiry.source ||
+    authorizedExpiry.deadline.getTime() !== expiry.deadline.getTime()
+  ) {
+    return null;
+  }
   return {
-    token,
-    deadline: expiry.deadline.toISOString(),
-    source: expiry.source,
-    canSave,
-    assessmentInstanceId: assessmentInstance.id,
-    courseInstanceId: courseInstance.id,
+    assessment,
+    assessmentInstance,
+    userId,
+    authnUserId: locals.authn_user.id,
+    ...expiry,
+    credit: access.credit,
+    mode,
+    password: access.password,
   };
 }
 
-export async function isExamGraceDeadlineCurrent(context: VerifiedExamGraceContext) {
+export async function isExamGraceDeadlineCurrent(context: ExamGraceContext) {
   let reservation: z.infer<typeof ReservationSchema> | null = null;
   if (context.reservationId !== null) {
     reservation = await queryOptionalRow(
@@ -285,6 +261,7 @@ export async function isExamGraceDeadlineCurrent(context: VerifiedExamGraceConte
         exam_access_end: null,
         date_limit: null,
         reference_date: null,
+        as_of: null,
       },
       ReservationSchema,
     );
@@ -297,59 +274,4 @@ export async function isExamGraceDeadlineCurrent(context: VerifiedExamGraceConte
   return (
     expiry?.source === context.source && expiry.deadline.getTime() === context.deadline.getTime()
   );
-}
-
-/** Checks this capability against current ownership and the current exam deadline. */
-export async function verifyExamGraceContext({
-  token,
-  assessmentInstanceId,
-  course,
-  courseInstance,
-  user,
-  authnUser,
-}: {
-  token: string;
-  assessmentInstanceId: string;
-  course: Course;
-  courseInstance: CourseInstance;
-  user: User;
-  authnUser: User;
-}): Promise<VerifiedExamGraceContext | null> {
-  const parsed = TokenDataSchema.safeParse(getCheckedSignedTokenData(token, config.secretKey));
-  if (!parsed.success) return null;
-  const data = parsed.data;
-  if (
-    !idsEqual(data.assessmentInstanceId, assessmentInstanceId) ||
-    !idsEqual(data.courseId, course.id) ||
-    !idsEqual(data.courseInstanceId, courseInstance.id) ||
-    !idsEqual(data.userId, user.id) ||
-    !idsEqual(data.authnUserId, authnUser.id) ||
-    !(await enabled(course, courseInstance, user))
-  ) {
-    return null;
-  }
-  const current = await selectOptionalExamGraceInstance({
-    assessmentInstanceId: data.assessmentInstanceId,
-    courseInstanceId: courseInstance.id,
-    courseId: course.id,
-    userId: user.id,
-  });
-  if (current?.assessment.type !== 'Exam' || !idsEqual(current.assessment.id, data.assessmentId)) {
-    return null;
-  }
-
-  const context = {
-    assessment: current.assessment,
-    assessmentInstance: current.assessment_instance,
-    issuedAt: new Date(data.issuedAt),
-    deadline: new Date(data.deadline),
-    source: data.source,
-    reservationId: data.reservationId,
-    canSave: data.canSave,
-    credit: data.credit,
-    mode: data.mode,
-    userId: user.id,
-    authnUserId: authnUser.id,
-  };
-  return (await isExamGraceDeadlineCurrent(context)) ? context : null;
 }

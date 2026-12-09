@@ -113,7 +113,7 @@ export async function selectOptionalAuthorizedAssessmentInstance(req: Request, r
   };
 }
 
-export async function selectAndAuthzAssessmentInstance(req: Request, res: Response) {
+async function selectAndAuthzAssessmentInstance(req: Request, res: Response) {
   const instance = await selectOptionalAuthorizedAssessmentInstance(req, res);
   if (!instance) throw new error.HttpStatusError(403, 'Access denied');
   Object.assign(res.locals, instance);

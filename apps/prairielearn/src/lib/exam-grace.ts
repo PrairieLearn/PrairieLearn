@@ -19,6 +19,7 @@ import {
 } from './client/exam-grace.js';
 import {
   AssessmentInstanceSchema,
+  type EnumMode,
   EnumQuestionAccessModeSchema,
   InstanceQuestionSchema,
   type Question,
@@ -26,11 +27,11 @@ import {
   VariantSchema,
 } from './db-types.js';
 import {
-  type VerifiedExamGraceContext,
+  type ExamGraceContext,
   isExamGraceDeadlineCurrent,
+  isExamGraceEnabled,
   resolveExamGraceDeadline,
 } from './exam-grace-context.js';
-import { features } from './features/index.js';
 import { saveSubmission } from './grading.js';
 import { getGroupConfig, getGroupInfo, getQuestionGroupPermissions } from './groups.js';
 import { idsEqual } from './id.js';
@@ -54,7 +55,7 @@ async function lockAssessmentInstance(assessmentInstanceId: string) {
   );
 }
 
-async function lockAssessmentInstanceForExamGrace(context: VerifiedExamGraceContext) {
+async function lockAssessmentInstanceForExamGrace(context: ExamGraceContext) {
   const instance = await lockAssessmentInstance(context.assessmentInstance.id);
   if (context.reservationId !== null) {
     // A proctor may change the reservation independently of the assessment instance.
@@ -66,7 +67,9 @@ async function lockAssessmentInstanceForExamGrace(context: VerifiedExamGraceCont
   return instance;
 }
 
-type ExamGraceSaveContext = VerifiedExamGraceContext & {
+type ExamGraceSaveContext = ExamGraceContext & {
+  credit: number | null;
+  mode: EnumMode;
   hasQuestionPlanGrants: (question: Question) => Promise<boolean>;
 };
 
@@ -124,7 +127,7 @@ export async function saveExamGraceSubmission({
   clientFingerprintId: string;
   course: Parameters<typeof saveSubmission>[3];
 }) {
-  if (!context.canSave || receivedAt < context.deadline) {
+  if (receivedAt < context.deadline) {
     throw new HttpStatusError(403, 'This exam save is no longer available');
   }
   return await runInTransactionAsync(async () => {
@@ -169,7 +172,7 @@ export async function saveExamGraceSubmission({
   });
 }
 
-export function getExamGraceStatus(context: VerifiedExamGraceContext, now: Date) {
+export function getExamGraceStatus(context: ExamGraceContext, now: Date) {
   const clientEnd = context.deadline.getTime() + EXAM_GRACE_CLIENT_DURATION_MS;
   const serverEnd = context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
   return {
@@ -195,7 +198,7 @@ export async function finishExamGracePeriod({
   now,
   clientFingerprintId,
 }: {
-  context: VerifiedExamGraceContext;
+  context: ExamGraceContext;
   now: () => Date;
   clientFingerprintId: string;
 }) {
@@ -238,7 +241,6 @@ export async function finishExamGraceIfEnabled(
     | 'assessment'
     | 'assessment_instance'
     | 'authz_result'
-    | 'authz_data'
     | 'user'
     | 'authn_user'
     | 'req_date'
@@ -246,18 +248,7 @@ export async function finishExamGraceIfEnabled(
   >,
   clientFingerprintId: string,
 ) {
-  const deadline = locals.assessment_instance.date_limit;
-  if (
-    !deadline ||
-    !(await features.enabled('exam-grace-period', {
-      institution_id: locals.course.institution_id,
-      course_id: locals.course.id,
-      course_instance_id: locals.course_instance.id,
-      user_id: locals.user.id,
-    }))
-  ) {
-    return null;
-  }
+  if (!locals.assessment_instance.date_limit || !(await isExamGraceEnabled(locals))) return null;
   const expiry = await resolveExamGraceDeadline({
     assessmentId: locals.assessment.id,
     assessmentInstance: locals.assessment_instance,
@@ -269,13 +260,7 @@ export async function finishExamGraceIfEnabled(
     context: {
       assessment: locals.assessment,
       assessmentInstance: locals.assessment_instance,
-      issuedAt: locals.req_date,
-      deadline: expiry.deadline,
-      canSave: false,
-      source: expiry.source,
-      reservationId: expiry.reservationId,
-      credit: locals.authz_result.credit,
-      mode: locals.authz_data.mode,
+      ...expiry,
       userId: locals.user.id,
       authnUserId: locals.authn_user.id,
     },
