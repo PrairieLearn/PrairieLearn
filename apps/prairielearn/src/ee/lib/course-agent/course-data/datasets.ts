@@ -12,7 +12,6 @@ import {
   EnumInstanceQuestionStatusSchema,
   EnumModeSchema,
 } from '../../../../lib/db-types.js';
-import { toJsonSchema } from '../json-schema.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -546,11 +545,14 @@ const COURSE_DATA_VERSION = 1;
 export function courseDataSchema() {
   return {
     version: COURSE_DATA_VERSION,
-    query: toJsonSchema(CourseDataQuerySchema),
+    query: z.toJSONSchema(CourseDataQuerySchema),
     datasets: Object.fromEntries(
       Object.entries(COURSE_DATA_DATASETS).map(([name, dataset]) => [
         name,
-        { description: dataset.description, schema: toJsonSchema(dataset.schema) },
+        {
+          description: dataset.description,
+          schema: z.toJSONSchema(dataset.schema),
+        },
       ]),
     ),
   };

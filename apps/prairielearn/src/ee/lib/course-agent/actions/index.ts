@@ -1,9 +1,10 @@
+import { z } from 'zod';
+
 import type { CourseActionCatalog } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import { runInTransactionAsync } from '@prairielearn/postgres';
 
 import type { User } from '../../../../lib/db-types.js';
-import { toJsonSchema } from '../json-schema.js';
 
 import type { CourseAction } from './action.js';
 import { assessmentInstanceActions } from './assessment-instances.js';
@@ -28,7 +29,10 @@ export function courseActionCatalog(): CourseActionCatalog {
     actions: Object.fromEntries(
       Object.entries(COURSE_AGENT_ACTIONS).map(([name, action]) => [
         name,
-        { description: action.description, input: toJsonSchema(action.input) },
+        {
+          description: action.description,
+          input: z.toJSONSchema(action.input),
+        },
       ]),
     ),
   };
