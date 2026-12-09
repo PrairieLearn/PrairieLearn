@@ -70,7 +70,9 @@ const save = graceProcedure
         variantId: input.variantId,
         saveId: input.saveId,
         formData: input.formData,
-        receivedAt: getRequestReceivedDate(ctx.locals),
+        requestStartedAt: getRequestReceivedDate(ctx.locals),
+        // req_date is recorded after the JSON body is parsed and before the access checks.
+        bodyParsedAt: ctx.locals.req_date,
         clientFingerprintId,
         course: ctx.locals.course,
       });

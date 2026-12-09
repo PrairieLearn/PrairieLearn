@@ -40,6 +40,7 @@ import { parseSubmissionBody } from './question-submission.js';
 import type { ResLocalsForPage } from './res-locals.js';
 
 const sql = loadSqlEquiv(import.meta.url);
+const EXAM_GRACE_UPLOAD_ALLOWANCE_MS = 5_000;
 
 const GraceVariantSchema = z.object({
   variant: VariantSchema,
@@ -116,7 +117,8 @@ export async function saveExamGraceSubmission({
   variantId,
   saveId,
   formData,
-  receivedAt,
+  requestStartedAt,
+  bodyParsedAt,
   clientFingerprintId,
   course,
 }: {
@@ -124,13 +126,15 @@ export async function saveExamGraceSubmission({
   variantId: string;
   saveId: string;
   formData: Record<string, string | string[]>;
-  receivedAt: Date;
+  requestStartedAt: Date;
+  bodyParsedAt: Date;
   clientFingerprintId: string;
   course: Course;
 }) {
-  if (receivedAt < context.deadline) {
+  if (requestStartedAt < context.deadline) {
     throw new HttpStatusError(403, 'This exam save is no longer available');
   }
+  const serverEnd = context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
   async function checkSave(open: boolean) {
     const submissionId = await selectOptionalSubmissionIdForGraceSave({
       assessment_instance_id: context.assessmentInstance.id,
@@ -141,7 +145,8 @@ export async function saveExamGraceSubmission({
     if (submissionId !== null) return { submissionId };
     if (
       !open ||
-      receivedAt.getTime() >= context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS
+      requestStartedAt.getTime() >= serverEnd ||
+      bodyParsedAt.getTime() > serverEnd + EXAM_GRACE_UPLOAD_ALLOWANCE_MS
     ) {
       throw new HttpStatusError(403, 'This exam is no longer accepting submissions');
     }

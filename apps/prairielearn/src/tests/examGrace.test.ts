@@ -25,6 +25,7 @@ import { config } from '../lib/config.js';
 import { SubmissionSchema, type User } from '../lib/db-types.js';
 import { resolveExamGraceDeadline } from '../lib/exam-grace-context.js';
 import { features } from '../lib/features/index.js';
+import * as requestDate from '../middlewares/date.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
@@ -405,7 +406,7 @@ describe('Exam grace server', { concurrent: false }, () => {
       const grace = client(fixture, at(20_000));
       const [first, retry] = await Promise.all([grace.save.mutate(save), grace.save.mutate(save)]);
       expect(retry).toEqual(first);
-      const finished = client(fixture, at(EXAM_GRACE_SERVER_DURATION_MS + 1_000));
+      const finished = client(fixture, at(120_000));
       expect(await finished.finish.mutate()).toEqual({ status: 'finished' });
       expect(await finished.save.mutate(save)).toEqual(first);
       await withExam(async (other) => {
@@ -471,6 +472,20 @@ describe('Exam grace server', { concurrent: false }, () => {
         status: 'finished',
       });
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
+    });
+  });
+
+  test('gives an on-time upload five seconds to finish arriving', async () => {
+    await withExam(async (fixture) => {
+      using receivedAt = vi.spyOn(requestDate, 'getRequestReceivedDate');
+      receivedAt.mockReturnValue(at(EXAM_GRACE_SERVER_DURATION_MS - 1));
+      const uploadCutoff = EXAM_GRACE_SERVER_DURATION_MS + 5_000;
+      await expect(
+        client(fixture, at(uploadCutoff)).save.mutate(saveInput(fixture)),
+      ).resolves.toHaveProperty('submissionId');
+      await expect(
+        client(fixture, at(uploadCutoff + 1)).save.mutate(saveInput(fixture)),
+      ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
     });
   });
 
