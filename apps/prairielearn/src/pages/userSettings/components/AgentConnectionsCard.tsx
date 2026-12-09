@@ -1,13 +1,13 @@
 import { type ReactNode, useState } from 'react';
 import { Modal, Tab, Tabs } from 'react-bootstrap';
 
-import { formatDate } from '@prairielearn/formatter';
+import { FriendlyDate } from '../../../components/FriendlyDate.js';
 
 interface ConnectedAgent {
   id: string;
   name: string;
   host: string | null;
-  permissions: string[];
+  permissions: { label: string; description: string }[];
   created_at: Date;
   expires_at: Date;
 }
@@ -307,26 +307,48 @@ export function AgentConnectionsCard({
         </div>
         <ul className="list-group list-group-flush">
           {agents.length === 0 && (
-            <li className="list-group-item">
+            <li className="list-group-item py-3">
               <span className="text-muted">You don't currently have any connected agents.</span>
             </li>
           )}
           {agents.map((agent) => (
-            <li key={agent.id} className="list-group-item d-flex align-items-center gap-3">
-              <div className="d-flex flex-column">
+            <li key={agent.id} className="list-group-item py-3 d-flex align-items-center gap-3">
+              <div className="d-flex flex-column min-w-0">
                 <div>
                   <strong>{agent.name}</strong>
                   {agent.host && <span className="text-muted"> ({agent.host})</span>}
                 </div>
-                <span className="small">{agent.permissions.join('; ')}</span>
-                <span className="text-muted small">
-                  Connected {formatDate(agent.created_at, timezone)} &middot; Expires{' '}
-                  {formatDate(agent.expires_at, timezone)} (or after 30 days unused)
+                {agent.permissions.length > 0 && (
+                  <div className="d-flex flex-wrap gap-1 mt-1">
+                    {agent.permissions.map((permission) => (
+                      <span
+                        key={permission.label}
+                        className="badge rounded-pill text-bg-light border text-body-secondary fw-normal"
+                        title={permission.description}
+                      >
+                        {permission.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <span className="text-muted small mt-1">
+                  Connected{' '}
+                  <FriendlyDate
+                    date={agent.created_at}
+                    timezone={timezone}
+                    options={{ dateOnly: true, includeTz: false }}
+                  />{' '}
+                  &middot; Expires{' '}
+                  <FriendlyDate
+                    date={agent.expires_at}
+                    timezone={timezone}
+                    options={{ dateOnly: true, includeTz: false }}
+                  />
                 </span>
               </div>
               <button
                 type="button"
-                className="btn btn-outline-danger btn-sm ms-auto"
+                className="btn btn-outline-danger btn-sm ms-auto flex-shrink-0"
                 onClick={() => setAgentToDisconnect(agent)}
               >
                 Disconnect

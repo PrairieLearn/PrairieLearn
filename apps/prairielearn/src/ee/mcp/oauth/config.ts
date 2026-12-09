@@ -14,6 +14,11 @@ export const OAUTH_SCOPES = {
 
 export type OauthScope = keyof typeof OAUTH_SCOPES;
 
+/** Short labels for scope badges on the user settings page. */
+export const OAUTH_SCOPE_LABELS: Record<OauthScope, string> = {
+  'skills:read': 'Course instructions',
+};
+
 export const OAUTH_SCOPE_NAMES = Object.keys(OAUTH_SCOPES) as OauthScope[];
 
 function getOrigin() {
