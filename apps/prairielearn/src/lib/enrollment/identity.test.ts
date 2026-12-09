@@ -303,14 +303,6 @@ describe('enrollment identity selection and admission decisions', { concurrent: 
       expectedAllowed: true,
     },
     {
-      name: 'denies a UIN invitation with a guest bound invited enrollment',
-      status: 'invited',
-      isGuest: true,
-      source: { type: 'invitation', matchedBy: 'institution_uin' },
-      expectedAllowed: false,
-      expectedReason: 'guest_state',
-    },
-    {
       name: 'denies a UIN invitation with a removed enrollment',
       status: 'removed',
       isGuest: false,

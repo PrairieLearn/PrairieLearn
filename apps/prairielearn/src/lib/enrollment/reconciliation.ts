@@ -420,7 +420,7 @@ export async function rejectUidInvitation(
 
 /**
  * Hides a pending UIN invitation without binding the user or changing a paired
- * `left` enrollment. A later import may set the invitation back to `invited`,
+ * bound enrollment. A later import may set the invitation back to `invited`,
  * making the course appear on the homepage again.
  */
 export async function rejectInstitutionUinInvitation(

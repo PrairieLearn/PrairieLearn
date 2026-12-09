@@ -542,9 +542,11 @@ async function _inviteExistingEnrollment({
   // They can only transition them directly back to `joined`.
   assertEnrollmentStatus(lockedEnrollment, ['rejected', 'left']);
 
+  // Leave identity fields unchanged: a previously joined enrollment stays bound
+  // to its user, and a rejected invitation keeps its pending identity.
   const newEnrollment = await queryRow(
-    sql.invite_existing_enrollment,
-    { enrollment_id: lockedEnrollment.id },
+    sql.set_enrollment_status,
+    { enrollment_id: lockedEnrollment.id, status: 'invited' },
     EnrollmentSchema,
   );
 
@@ -912,7 +914,7 @@ export async function cancelInvitation({
   authzData: AuthzDataWithEffectiveUser;
   requiredRole: ('Student Data Editor' | 'System')[];
   fromManualSync?: boolean;
-}): Promise<{ enrollment: Enrollment; deleted: boolean }> {
+}): Promise<'deleted' | 'removed'> {
   assertHasRole(authzData, requiredRole);
 
   return await runWithSharedEnrollmentBarrier(enrollment.course_instance_id, async () => {
@@ -938,10 +940,10 @@ export async function cancelInvitation({
         agentAuthnUserId: authzData.authn_user.id,
       });
 
-      return { enrollment: newEnrollment, deleted: false };
+      return 'removed';
     }
 
-    const deletedEnrollment = await queryRow(
+    await queryRow(
       sql.delete_enrollment_by_id,
       { enrollment_id: lockedEnrollment.id },
       EnrollmentSchema,
@@ -954,13 +956,13 @@ export async function cancelInvitation({
       rowId: lockedEnrollment.id,
       oldRow: lockedEnrollment,
       newRow: null,
-      subjectUserId: lockedEnrollment.user_id,
+      subjectUserId: null,
       courseInstanceId: lockedEnrollment.course_instance_id,
       agentUserId: authzData.user.id,
       agentAuthnUserId: authzData.authn_user.id,
     });
 
-    return { enrollment: deletedEnrollment, deleted: true };
+    return 'deleted';
   });
 }
 
