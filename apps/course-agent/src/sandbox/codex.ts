@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import {
   COURSE_DIR,
+  type CourseActionCatalog,
   CourseDataQuerySchema,
   type InputRequestPart,
   type NavigationPart,
@@ -73,21 +74,37 @@ const ItemEvent = z.object({
   turnId: z.string(),
   item: z.looseObject({ id: z.string(), type: z.string() }),
 });
+export type CourseActionCatalogLoad =
+  | { status: 'loaded'; actions: CourseActionCatalog['actions'] }
+  | { status: 'unavailable' }
+  | { status: 'failed' };
+
+export const COURSE_ACTIONS_NAMESPACE = 'course_actions';
+
 /**
- * `request_changes` and `request_course_action` show as a review card, and an offered page or reload
- * as its own part; only a failed call needs a tool entry.
+ * `request_changes`, course actions, and an offered page or reload show as their own cards/parts;
+ * only a failed call needs a tool entry. Legacy `request_course_action` stays listed for resumed
+ * threads started before per-action tools.
  */
-const CardToolItem = z.object({
-  type: z.literal('dynamicToolCall'),
-  tool: z.enum(['request_changes', 'request_course_action', 'offer_page', 'offer_reload']),
-  success: z.boolean().nullable(),
-});
+const CardToolItem = z.union([
+  z.object({
+    type: z.literal('dynamicToolCall'),
+    namespace: z.null().optional(),
+    tool: z.enum(['request_changes', 'request_course_action', 'offer_page', 'offer_reload']),
+    success: z.boolean().nullable(),
+  }),
+  z.object({
+    type: z.literal('dynamicToolCall'),
+    namespace: z.literal(COURSE_ACTIONS_NAMESPACE),
+    success: z.boolean().nullable(),
+  }),
+]);
 /** A dynamic tool call from Codex; each tool validates its own arguments. */
 const DynamicToolCall = z.object({
   threadId: z.string(),
   turnId: z.string(),
   callId: z.string(),
-  namespace: z.null(),
+  namespace: z.string().nullable(),
   tool: z.string(),
   arguments: z.unknown(),
 });
@@ -162,15 +179,17 @@ const ReportFeedbackArguments = z.strictObject({
 });
 export type AgentFeedback = z.infer<typeof ReportFeedbackArguments>;
 
+const ACTION_NAME_PATTERN = /^[a-z][a-z0-9_]{0,99}$/;
+const CourseActionInputArguments = z.record(z.string(), z.unknown());
 const ListCourseActionsArguments = z.strictObject({});
 const CourseActionArguments = z.strictObject({
   action: z
     .string()
-    .regex(/^[a-z][a-z0-9_]{0,99}$/)
+    .regex(ACTION_NAME_PATTERN)
     .describe('Action to ask for, from list_course_actions.'),
-  input: z
-    .record(z.string(), z.unknown())
-    .describe("The action's input, as list_course_actions describes it."),
+  input: CourseActionInputArguments.describe(
+    "The action's input, as list_course_actions describes it.",
+  ),
 });
 export type CourseActionRequest = z.infer<typeof CourseActionArguments>;
 
@@ -410,6 +429,19 @@ export class CodexAppServerClient {
     if (!call.success || call.data.threadId !== this.threadId) {
       throw new Error('Invalid dynamic tool call');
     }
+    if (call.data.namespace === COURSE_ACTIONS_NAMESPACE) {
+      if (!ACTION_NAME_PATTERN.test(call.data.tool)) {
+        throw new Error(`Unknown tool: ${call.data.namespace}.${call.data.tool}`);
+      }
+      const input = CourseActionInputArguments.safeParse(call.data.arguments);
+      if (!input.success) return invalidArguments(input.error);
+      return await replyWithError(() =>
+        this.courseTools.requestCourseAction({ action: call.data.tool, input: input.data }),
+      );
+    }
+    if (call.data.namespace !== null) {
+      throw new Error(`Unknown tool: ${call.data.namespace}.${call.data.tool}`);
+    }
     switch (call.data.tool) {
       case listCourseDatasetsTool.name: {
         const request = ListCourseDatasetsArguments.safeParse(call.data.arguments);
@@ -428,12 +460,13 @@ export class CodexAppServerClient {
           this.courseTools.migrateAssessmentAllowAccess(request.data),
         );
       }
-      case listCourseActionsTool.name: {
+      // Legacy tools kept for threads resumed from before per-action tools were registered at start.
+      case 'list_course_actions': {
         const request = ListCourseActionsArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
         return await replyWithError(() => this.courseTools.listCourseActions());
       }
-      case requestCourseActionTool.name: {
+      case 'request_course_action': {
         const request = CourseActionArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
         return await replyWithError(() => this.courseTools.requestCourseAction(request.data));
@@ -529,6 +562,7 @@ export class CodexAppServerClient {
     instructions: string;
     threadId: string | null;
     pages: PageCatalog;
+    actions?: CourseActionCatalogLoad;
   }) {
     const settings = {
       model: config.model,
@@ -556,8 +590,7 @@ export class CodexAppServerClient {
               listCourseDatasetsTool,
               courseDataTool,
               migrateAssessmentAllowAccessTool,
-              listCourseActionsTool,
-              requestCourseActionTool,
+              ...courseActionTools(config.actions ?? { status: 'unavailable' }),
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
               reportFeedbackTool,
@@ -846,6 +879,42 @@ const requestCourseActionTool = {
     'Ask PrairieLearn to run one action from list_course_actions as the instructor. First say in your message what you are about to change. The instructor may have to approve it: the reply says what happened if it ran, or that they were asked, in which case end your turn and the outcome arrives in a later message. Never say a change happened unless a reply says so.',
   inputSchema: toolInputSchema(CourseActionArguments),
 } satisfies DynamicToolSpec;
+
+/**
+ * Registers each PrairieLearn course action as a deferred function tool in the `course_actions`
+ * namespace so full input schemas are loaded on demand only when an action is needed. Falls back
+ * to the on-demand legacy pair if loading the catalog failed transiently at thread start.
+ */
+function courseActionTools(load: CourseActionCatalogLoad): DynamicToolSpec[] {
+  if (load.status === 'failed') {
+    return [listCourseActionsTool, requestCourseActionTool];
+  }
+  if (load.status === 'unavailable') {
+    return [];
+  }
+  const entries = Object.entries(load.actions).filter(
+    ([name, action]) => ACTION_NAME_PATTERN.test(name) && action.input.type === 'object',
+  );
+  if (entries.length === 0) return [];
+  return [
+    {
+      type: 'namespace',
+      name: COURSE_ACTIONS_NAMESPACE,
+      description:
+        'Actions that change PrairieLearn state outside course files, such as closing or reopening issues, managing student labels, managing publishing extensions, or changing assessment instance time limits. First say in your message what you are about to change, then call the matching action tool. It runs as the instructor once approved: the reply says what happened if it ran, or that they were asked, in which case end your turn and the outcome arrives in a later message. Never say a change happened unless a reply says so. IDs are strings and come from course data (get_course_data).',
+      tools: entries.map(([name, action]) => {
+        const { $schema: _schema, ...inputSchema } = action.input;
+        return {
+          type: 'function',
+          name,
+          description: action.description,
+          inputSchema: inputSchema as JsonValue,
+          deferLoading: true,
+        };
+      }),
+    },
+  ];
+}
 
 const requestChangesTool = {
   type: 'function',

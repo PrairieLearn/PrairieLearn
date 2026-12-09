@@ -81,7 +81,7 @@ import {
   summarizeReview,
   turnMarker,
 } from './catch-up.js';
-import { listCourseActions, runCourseAction } from './course-actions.js';
+import { fetchCourseActionCatalog, listCourseActions, runCourseAction } from './course-actions.js';
 import { getCourseData, listCourseDatasets } from './course-data.js';
 import { buildInstructions, describePageLocation } from './instructions.js';
 import { resolveNavigation } from './navigation.js';
@@ -1291,6 +1291,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
               );
             }
           : undefined,
+      loadActions: (signal) =>
+        fetchCourseActionCatalog(this.prairieLearnContext(), {
+          signal,
+          onError: (error) => this.reportError(error),
+        }),
       thread: {
         model: this.record.config.model,
         instructions: buildInstructions(this.record.courseContext ?? undefined, source.type),
