@@ -328,6 +328,43 @@ describe('admitUserToCourseInstance', { concurrent: false }, () => {
     });
   });
 
+  it('copies lti13_course_instance_id onto a surviving bound enrollment', async () => {
+    const user = await createUser({ prefix: 'lti-bound-survivor' });
+    const oldLink = await createLti13CourseInstance(courseInstance);
+    const newLink = await createLti13CourseInstance(courseInstance);
+    const boundLeft = await createEnrollment({
+      courseInstance,
+      userId: user.id,
+      status: 'left',
+      firstJoinedAt: new Date('2024-01-01T00:00:00Z'),
+      lti13CourseInstanceId: oldLink.id,
+    });
+    const ltiInvite = await createEnrollment({
+      courseInstance,
+      pendingUin: user.uin,
+      lti13CourseInstanceId: newLink.id,
+      pendingLti13Sub: 'bound-survivor-sub',
+    });
+
+    const admitted = await admit(user, {
+      source: {
+        type: 'invitation',
+        matchedBy: 'lti13',
+        lti13CourseInstanceId: newLink.id,
+        sub: 'bound-survivor-sub',
+      },
+      expectedInvitationEnrollmentId: ltiInvite.id,
+      validateAdmission: async () => {},
+    });
+    expect(admitted).toMatchObject({
+      id: boundLeft.id,
+      lti13_course_instance_id: newLink.id,
+      pending_lti13_sub: null,
+      status: 'joined',
+      user_id: user.id,
+    });
+  });
+
   // Student labels and assessment access-control rules are unioned, while
   // publishing extensions retain the one with the latest end date.
   it('merges dependents and history into the bound survivor and audits every changed enrollment', async () => {

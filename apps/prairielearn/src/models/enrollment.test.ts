@@ -341,12 +341,6 @@ describe('DB validation of enrollment', () => {
       uin: 'valid5',
       email: 'valid_user_5@example.com',
     });
-    const user6 = await getOrCreateUser({
-      uid: 'valid_user_6@example.com',
-      name: 'Valid User 6',
-      uin: 'valid6',
-      email: 'valid_user_6@example.com',
-    });
     const lti13CourseInstance = await queryRow(
       `INSERT INTO lti13_course_instances (course_instance_id, deployment_id, context_id)
        VALUES ($course_instance_id, 'expected-identity-deployment', 'expected-identity-context')
@@ -431,15 +425,6 @@ describe('DB validation of enrollment', () => {
         pending_lti13_sub: 'lti-expected-uid-sub',
         lti13_course_instance_id: lti13CourseInstance.id,
       },
-      // A resolved enrollment keeps the LTI link it came from
-      {
-        user_id: user6.id,
-        status: 'joined',
-        created_at: '2025-01-01',
-        first_joined_at: '2025-01-01',
-        pending_uid: null,
-        lti13_course_instance_id: lti13CourseInstance.id,
-      },
       // status is 'rejected', first_joined_at can be null or not null
       {
         user_id: null,
@@ -463,13 +448,14 @@ describe('DB validation of enrollment', () => {
         pending_uid: null,
         pending_uin: 'rejected-uin',
       },
-      // status is 'joined', first_joined_at must not be null
+      // status is 'joined', first_joined_at must not be null (may keep its LTI link)
       {
         user_id: user3.id,
         status: 'joined',
         created_at: '2025-01-01',
         first_joined_at: '2025-01-01',
         pending_uid: null,
+        lti13_course_instance_id: lti13CourseInstance.id,
       },
       // status is 'left', first_joined_at must not be null
       {

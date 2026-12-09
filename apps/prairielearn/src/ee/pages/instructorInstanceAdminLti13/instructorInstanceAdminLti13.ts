@@ -11,6 +11,7 @@ import { InsufficientCoursePermissionsCardPage } from '../../../components/Insuf
 import { getCourseOwners } from '../../../lib/course.js';
 import {
   AssessmentSchema,
+  EnrollmentSchema,
   Lti13AssessmentSchema,
   Lti13CourseInstanceSchema,
   Lti13InstanceSchema,
@@ -20,6 +21,7 @@ import { typedAsyncHandler } from '../../../lib/res-locals.js';
 import { createServerJob } from '../../../lib/server-jobs.js';
 import { getCanonicalHost } from '../../../lib/url.js';
 import { createAuthzMiddleware } from '../../../middlewares/authzHelper.js';
+import { insertAuditEvent } from '../../../models/audit-event.js';
 import { insertAuditLog } from '../../../models/audit-log.js';
 import { getLti13CourseDisplayName } from '../../lib/lti13-course-instance.js';
 import {
@@ -178,9 +180,27 @@ router.post(
       await runWithExclusiveEnrollmentBarrier(res.locals.course_instance.id, async () => {
         const params = {
           course_instance_id: res.locals.course_instance.id,
-          lti13_course_instance_id: req.params.unsafe_lti13_course_instance_id,
+          lti13_course_instance_id: instance.lti13_course_instance.id,
         };
-        await execute(sql.delete_lti13_pending_enrollments, params);
+        const deletedPendingEnrollments = await queryRows(
+          sql.delete_lti13_pending_enrollments,
+          params,
+          EnrollmentSchema,
+        );
+        for (const deletedEnrollment of deletedPendingEnrollments) {
+          await insertAuditEvent({
+            tableName: 'enrollments',
+            action: 'delete',
+            actionDetail: 'invitation_deleted',
+            rowId: deletedEnrollment.id,
+            oldRow: deletedEnrollment,
+            newRow: null,
+            subjectUserId: null,
+            courseInstanceId: deletedEnrollment.course_instance_id,
+            agentUserId: res.locals.user.id,
+            agentAuthnUserId: res.locals.authn_user.id,
+          });
+        }
         await execute(sql.clear_lti13_enrollment_links, params);
         const deleted_lti13_course_instance = await queryRow(
           sql.delete_lti13_course_instance,

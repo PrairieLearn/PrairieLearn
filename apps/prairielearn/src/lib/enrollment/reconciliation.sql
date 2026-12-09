@@ -107,6 +107,10 @@ SET
   pending_name = NULL,
   pending_email = NULL,
   pending_lti13_sub = NULL,
+  lti13_course_instance_id = COALESCE(
+    $invitation_lti13_course_instance_id,
+    lti13_course_instance_id
+  ),
   is_guest = $is_guest,
   first_joined_at = COALESCE($first_joined_at::timestamptz, now())
 WHERE

@@ -840,6 +840,13 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
         pendingLti13Sub: 'delete-link-pending-sub',
         pendingUin: 'delete-link-pending-uin',
       });
+      const unboundPreviouslyJoined = await createEnrollment({
+        courseInstance,
+        firstJoinedAt: new Date('2024-01-01T00:00:00Z'),
+        lti13CourseInstanceId: link.id,
+        pendingLti13Sub: 'delete-link-legacy-sub',
+        pendingUin: 'delete-link-legacy-uin',
+      });
       const student = await selectOrInsertUserByUid('delete-link-student@example.com');
       const joined = await createEnrollment({
         courseInstance,
@@ -862,7 +869,10 @@ describe('LTI 1.3 course instance linking', { concurrent: false }, () => {
       });
       assert.equal(postRes.status, 302);
 
-      expect(await selectEnrollments([invitation.id, joined.id])).toEqual([
+      expect(
+        await selectEnrollments([invitation.id, unboundPreviouslyJoined.id, joined.id]),
+      ).toEqual([
+        { ...unboundPreviouslyJoined, lti13_course_instance_id: null, pending_lti13_sub: null },
         { ...joined, lti13_course_instance_id: null },
       ]);
       assert.isNull(
