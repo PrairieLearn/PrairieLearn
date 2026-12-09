@@ -5,8 +5,6 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createTRPCClient, httpLink } from '@trpc/client';
-import superjson from 'superjson';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -17,19 +15,19 @@ import {
   queryScalar,
   runInTransactionAsync,
 } from '@prairielearn/postgres';
-import { generatePrefixCsrfToken, generateSignedToken } from '@prairielearn/signed-token';
+import { generateSignedToken } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
 
 import { selectAccessControlRulesForAssessment } from '../lib/assessment-access-control/data.js';
 import * as assessmentLib from '../lib/assessment.js';
 import * as authn from '../lib/authn.js';
 import { SUBMISSION_GRACE_SERVER_DURATION_MS } from '../lib/client/submission-grace.js';
-import { getAssessmentInstanceTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { SubmissionSchema, type User, VariantSchema } from '../lib/db-types.js';
 import { features } from '../lib/features/index.js';
 import { saveSubmission } from '../lib/grading.js';
 import { resolveSubmissionGraceDeadline } from '../lib/submission-grace-context.js';
+import { generateCsrfToken } from '../middlewares/csrfToken.js';
 import * as requestDate from '../middlewares/date.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
@@ -37,7 +35,6 @@ import { selectCourseById } from '../models/course.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
 import { selectQuestionByQid } from '../models/question.js';
 import * as questionServers from '../question-servers/index.js';
-import type { AssessmentInstanceRouter } from '../trpc/assessmentInstance/trpc.js';
 
 import * as helperClient from './helperClient.js';
 import { runInTransactionAndRollback } from './helperDb.js';
@@ -121,7 +118,19 @@ async function createFixture(
 
 type Fixture = Awaited<ReturnType<typeof createFixture>>;
 
-function client(
+type SaveInput = Omit<ReturnType<typeof saveInput>, 'formData'> & {
+  formData: Record<string, string | string[]> | null;
+};
+
+function saveForm(input: SaveInput) {
+  return new URLSearchParams({
+    ...input,
+    __action: 'save',
+    formData: JSON.stringify(input.formData),
+  });
+}
+
+function graceClient(
   fixture: Fixture,
   date: Date,
   mode = fixture.mode,
@@ -129,26 +138,37 @@ function client(
   password?: string,
   extraCookies?: string,
 ) {
-  const url = getAssessmentInstanceTrpcUrl({
-    courseInstanceId,
-    assessmentInstanceId: fixture.assessmentInstanceId,
-  });
-  return createTRPCClient<AssessmentInstanceRouter>({
-    links: [
-      httpLink({
-        url: `${siteUrl}${url}`,
-        transformer: superjson,
-        headers: {
-          'X-TRPC': 'true',
-          'X-CSRF-Token': generatePrefixCsrfToken(
-            { url, authn_user_id: user.id },
-            config.secretKey,
-          ),
-          Cookie: [cookie(date, mode, password), extraCookies].filter(Boolean).join('; '),
-        },
+  const path = `${fixture.overviewPath}/grace`;
+  const headers = {
+    Accept: 'application/json',
+    Cookie: [cookie(date, mode, password), extraCookies].filter(Boolean).join('; '),
+  };
+  const post = (body: URLSearchParams, signal?: AbortSignal) =>
+    fetch(`${siteUrl}${path}`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        ...headers,
+        'X-CSRF-Token': generateCsrfToken({ url: path, authnUserId: user.id }),
+      },
+      body,
+      signal,
+    });
+  return {
+    status: () =>
+      fetch(`${siteUrl}${fixture.overviewPath}/time_remaining?grace=1`, {
+        headers,
+        redirect: 'manual',
       }),
-    ],
-  }).submissionGrace;
+    save: (input: SaveInput) => post(saveForm(input)),
+    finish: (signal?: AbortSignal) => post(new URLSearchParams({ __action: 'finish' }), signal),
+  };
+}
+
+async function successJson(request: Promise<Response>) {
+  const response = await request;
+  expect(response.status).toBe(200);
+  return (await response.json()) as unknown;
 }
 
 async function withExam(
@@ -193,28 +213,20 @@ function finishViaForm(
     headers: { Cookie: cookie(date, fixture.mode), ...headers },
     body: new URLSearchParams({
       __action: action,
-      __csrf_token: generatePrefixCsrfToken(
-        { url: path, authn_user_id: fixture.user.id },
-        config.secretKey,
-      ),
+      __csrf_token: generateCsrfToken({ url: path, authnUserId: fixture.user.id }),
     }),
   });
 }
 
 async function delaySave(fixture: Fixture, date: Date) {
-  const path = `${getAssessmentInstanceTrpcUrl({ courseInstanceId, assessmentInstanceId: fixture.assessmentInstanceId })}/submissionGrace.save`;
-  const input = saveInput(fixture);
-  const body = JSON.stringify({ json: input });
+  const path = `${fixture.overviewPath}/grace`;
+  const body = saveForm(saveInput(fixture)).toString();
   const pending = request(`${siteUrl}${path}`, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
+      'Content-Type': 'application/x-www-form-urlencoded',
       'Content-Length': Buffer.byteLength(body),
-      'X-TRPC': 'true',
-      'X-CSRF-Token': generatePrefixCsrfToken(
-        { url: path, authn_user_id: fixture.user.id },
-        config.secretKey,
-      ),
+      'X-CSRF-Token': generateCsrfToken({ url: path, authnUserId: fixture.user.id }),
       Cookie: cookie(date, fixture.mode),
       Expect: '100-continue',
     },
@@ -239,36 +251,61 @@ describe('Submission grace server', { concurrent: false }, () => {
   test('only allows the owner to use the saving period when the feature is enabled', async () => {
     await withExam(async (fixture) => {
       await withConfig({ features: { 'submission-grace-period': false } }, async () => {
-        await expect(
-          client(fixture, at(1_000)).save.mutate(saveInput(fixture)),
-        ).rejects.toMatchObject({
-          data: { code: 'FORBIDDEN' },
+        const ordinaryTimer = await successJson(
+          fetch(`${siteUrl}${fixture.overviewPath}/time_remaining`, {
+            headers: { Cookie: cookie(start, fixture.mode) },
+          }),
+        );
+        expect(ordinaryTimer).toMatchObject({
+          serverRemainingMS: 60_000,
+          serverTimeLimitMS: 60_000,
         });
+        expect((await graceClient(fixture, at(1_000)).save(saveInput(fixture))).status).toBe(403);
       });
       const [otherUser] = await generateAndEnrollUsers({
         count: 1,
         course_instance_id: courseInstanceId,
       });
       await withUser(otherUser, async () => {
-        const grace = client(fixture, at(1_000), 'Public', otherUser);
-        await expect(grace.save.mutate(saveInput(fixture))).rejects.toMatchObject({
-          data: { code: 'FORBIDDEN' },
-        });
+        const grace = graceClient(fixture, at(1_000), 'Public', otherUser);
+        expect((await grace.save(saveInput(fixture))).status).toBe(403);
       });
 
       await setInstanceDates(fixture.assessmentInstanceId, null);
-      const untimed = client(fixture, at(1_000));
-      expect(await untimed.status.query()).toEqual({ phase: 'untimed' });
-      await expect(untimed.save.mutate(saveInput(fixture))).rejects.toMatchObject({
-        data: { code: 'FORBIDDEN' },
-      });
+      const untimed = graceClient(fixture, at(1_000));
+      expect(await successJson(untimed.status())).toEqual({ phase: 'untimed' });
+      expect((await untimed.save(saveInput(fixture))).status).toBe(403);
       await withUser(otherUser, async () => {
-        await expect(
-          client(fixture, at(1_000), 'Public', otherUser).status.query(),
-        ).rejects.toMatchObject({
-          data: { code: 'FORBIDDEN' },
-        });
+        expect((await graceClient(fixture, at(1_000), 'Public', otherUser).status()).status).toBe(
+          403,
+        );
       });
+    });
+  });
+
+  test('requires CSRF for the grace URL and rejects malformed save data', async () => {
+    await withExam(async (fixture) => {
+      const path = `${fixture.overviewPath}/grace`;
+      const body = saveForm(saveInput(fixture));
+      const post = () =>
+        fetch(`${siteUrl}${path}`, {
+          method: 'POST',
+          headers: { Accept: 'application/json', Cookie: cookie(at(1_000), fixture.mode) },
+          body,
+        });
+      for (const token of [null, fixture.questionCsrfToken]) {
+        if (token) body.set('__csrf_token', token);
+        const response = await post();
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({ error: 'CSRF fail' });
+      }
+
+      body.set('__csrf_token', generateCsrfToken({ url: path, authnUserId: fixture.user.id }));
+      body.set('formData', '{');
+      expect((await post()).status).toBe(400);
+      expect(
+        await queryScalar(sql.count_submissions, { variant_id: fixture.variantId }, z.number()),
+      ).toBe(0);
     });
   });
 
@@ -278,7 +315,7 @@ describe('Submission grace server', { concurrent: false }, () => {
       await withConfig({ features: { 'submission-grace-period': false } }, () =>
         withUser(instructor, async () => {
           const impersonating = (date: Date) =>
-            client(
+            graceClient(
               fixture,
               date,
               fixture.mode,
@@ -288,20 +325,16 @@ describe('Submission grace server', { concurrent: false }, () => {
             );
           await features.enable('submission-grace-period', { user_id: instructor.id });
           try {
-            await expect(
-              impersonating(at(1_000)).save.mutate(saveInput(fixture)),
-            ).rejects.toMatchObject({
-              data: { code: 'FORBIDDEN' },
-            });
+            expect((await impersonating(at(1_000)).save(saveInput(fixture))).status).toBe(403);
           } finally {
             await features.delete('submission-grace-period', { user_id: instructor.id });
           }
 
           await features.enable('submission-grace-period', { user_id: fixture.user.id });
           try {
-            await expect(
-              impersonating(at(1_000)).save.mutate(saveInput(fixture)),
-            ).resolves.toHaveProperty('submissionId');
+            expect(
+              await successJson(impersonating(at(1_000)).save(saveInput(fixture))),
+            ).toHaveProperty('submissionId');
           } finally {
             await features.delete('submission-grace-period', { user_id: fixture.user.id });
           }
@@ -313,7 +346,7 @@ describe('Submission grace server', { concurrent: false }, () => {
   test('enforces workspace plan grants when saving', async () => {
     await withExam(
       async (fixture) => {
-        const grace = client(fixture, at(1_000));
+        const grace = graceClient(fixture, at(1_000));
         await withConfig(
           {
             isEnterprise: true,
@@ -323,11 +356,11 @@ describe('Submission grace server', { concurrent: false }, () => {
             },
           },
           async () => {
-            const forbidden = {
-              data: { code: 'FORBIDDEN' },
-              message: 'Access denied (plan grants missing)',
-            };
-            await expect(grace.save.mutate(saveInput(fixture))).rejects.toMatchObject(forbidden);
+            const response = await grace.save(saveInput(fixture));
+            expect(response.status).toBe(403);
+            expect(await response.json()).toMatchObject({
+              error: 'Access denied (plan grants missing)',
+            });
           },
         );
       },
@@ -338,7 +371,7 @@ describe('Submission grace server', { concurrent: false }, () => {
   test('rechecks the current assessment password when saving', async () => {
     await withExam(async (fixture) => {
       const withPassword = (password: string) =>
-        client(fixture, at(1_000), fixture.mode, fixture.user, password);
+        graceClient(fixture, at(1_000), fixture.mode, fixture.user, password);
       const setPassword = (password: string | null) =>
         execute(sql.set_assessment_password, {
           assessment_instance_id: fixture.assessmentInstanceId,
@@ -346,11 +379,7 @@ describe('Submission grace server', { concurrent: false }, () => {
         });
       try {
         await setPassword('original-password');
-        await expect(
-          client(fixture, at(1_000)).save.mutate(saveInput(fixture)),
-        ).rejects.toMatchObject({
-          data: { code: 'FORBIDDEN' },
-        });
+        expect((await graceClient(fixture, at(1_000)).save(saveInput(fixture))).status).toBe(403);
 
         await setPassword('updated-password');
         const blockedPage = await fetch(fixture.questionUrl, {
@@ -360,13 +389,13 @@ describe('Submission grace server', { concurrent: false }, () => {
         expect(blockedPage.status).toBe(302);
         expect(blockedPage.headers.get('location')).toBe('/pl/password');
         const save = saveInput(fixture);
-        await expect(withPassword('original-password').save.mutate(save)).rejects.toMatchObject({
-          data: { code: 'FORBIDDEN' },
-        });
-        await withPassword('updated-password').save.mutate(save);
+        expect((await withPassword('original-password').save(save)).status).toBe(403);
+        await successJson(withPassword('updated-password').save(save));
 
-        expect((await client(fixture, at(2_000)).status.query()).phase).toBe('grace');
-        expect(await client(fixture, at(60_001)).finish.mutate()).toEqual({
+        expect(await successJson(graceClient(fixture, at(2_000)).status())).toMatchObject({
+          phase: 'grace',
+        });
+        expect(await successJson(graceClient(fixture, at(60_001)).finish())).toEqual({
           status: 'finished',
         });
       } finally {
@@ -389,15 +418,13 @@ describe('Submission grace server', { concurrent: false }, () => {
         }),
       });
       expect(ordinary.status).toBe(403);
-      const grace = client(fixture, at(1_000));
+      const grace = graceClient(fixture, at(1_000));
       const save = saveInput(fixture);
-      await expect(grace.save.mutate({ ...save, formData: null })).rejects.toMatchObject({
-        data: { code: 'FORBIDDEN' },
-      });
-      await expect(
-        grace.save.mutate({ ...save, formData: { __variant_id: '0', c: '17' } }),
-      ).rejects.toMatchObject({ data: { code: 'BAD_REQUEST' } });
-      await grace.save.mutate(save);
+      expect((await grace.save({ ...save, formData: null })).status).toBe(403);
+      expect((await grace.save({ ...save, formData: { __variant_id: '0', c: '17' } })).status).toBe(
+        400,
+      );
+      await successJson(grace.save(save));
       const submission = await latestSubmission(fixture);
       expect(submission).toMatchObject({
         raw_submitted_answer: { c: '17' },
@@ -436,15 +463,13 @@ describe('Submission grace server', { concurrent: false }, () => {
     await withExam(async (fixture) => {
       const [rule] = await selectAccessControlRulesForAssessment(fixture.assessment);
       const dueDate = rule.rule.dateControl!.due!.date!;
-      const grace = client(fixture, new Date(dueDate.getTime() + 2_000));
+      const grace = graceClient(fixture, new Date(dueDate.getTime() + 2_000));
       const afterAccessEnds = new Date(dueDate.getTime() + 1_000);
       await setInstanceDates(fixture.assessmentInstanceId, afterAccessEnds);
-      await expect(grace.save.mutate(saveInput(fixture, afterAccessEnds))).rejects.toMatchObject({
-        data: { code: 'FORBIDDEN' },
-      });
+      expect((await grace.save(saveInput(fixture, afterAccessEnds))).status).toBe(403);
 
       await setInstanceDates(fixture.assessmentInstanceId, dueDate);
-      await grace.save.mutate(saveInput(fixture, dueDate));
+      await successJson(grace.save(saveInput(fixture, dueDate)));
       expect((await latestSubmission(fixture)).credit).toBe(100);
     });
   });
@@ -452,19 +477,24 @@ describe('Submission grace server', { concurrent: false }, () => {
   test('confirms the same submission on a retry, including after Finish', async () => {
     await withExam(async (fixture) => {
       const save = saveInput(fixture);
-      const grace = client(fixture, at(20_000));
-      const [first, retry] = await Promise.all([grace.save.mutate(save), grace.save.mutate(save)]);
+      const grace = graceClient(fixture, at(20_000));
+      const [first, retry] = await Promise.all([
+        successJson(grace.save(save)),
+        successJson(grace.save(save)),
+      ]);
       expect(retry).toEqual(first);
-      const finished = client(fixture, at(120_000));
-      expect(await finished.finish.mutate()).toEqual({ status: 'finished' });
-      expect(await finished.save.mutate(save)).toEqual(first);
+      const finished = graceClient(fixture, at(120_000));
+      expect(await successJson(finished.finish())).toEqual({ status: 'finished' });
+      expect(await successJson(finished.save(save))).toEqual(first);
       await withExam(async (other) => {
         const otherSave = { ...saveInput(other), saveId: save.saveId };
-        await expect(
-          client(other, at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000)).save.mutate(otherSave),
-        ).rejects.toMatchObject({
-          data: { code: 'FORBIDDEN' },
-        });
+        expect(
+          (
+            await graceClient(other, at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000)).save(
+              otherSave,
+            )
+          ).status,
+        ).toBe(403);
       });
       expect(
         await queryScalar(sql.count_submissions, { variant_id: fixture.variantId }, z.number()),
@@ -474,40 +504,40 @@ describe('Submission grace server', { concurrent: false }, () => {
 
   test('overlapping Finish requests both report finished and only grade once', async () => {
     await withExam(async (fixture) => {
-      const grace = client(fixture, at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000));
+      const grace = graceClient(fixture, at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000));
       const gradeAssessmentInstance = assessmentLib.gradeAssessmentInstance;
       using grade = vi.spyOn(assessmentLib, 'gradeAssessmentInstance');
       grade.mockImplementationOnce(async (options) => {
         // Finish the second request while the first still has grading outstanding.
-        const second = await grace.finish.mutate(undefined, { signal: AbortSignal.timeout(5_000) });
+        const second = await successJson(grace.finish(AbortSignal.timeout(5_000)));
         expect(second).toEqual({ status: 'finished' });
         await gradeAssessmentInstance(options);
       });
 
-      expect(await grace.finish.mutate()).toEqual({ status: 'finished' });
+      expect(await successJson(grace.finish())).toEqual({ status: 'finished' });
       expect(grade).toHaveBeenCalledTimes(1);
     });
   });
 
   test('rejects a grace save if Finish closes the exam during parsing', async () => {
     await withExam(async (fixture) => {
-      const grace = client(fixture, at(1_000));
-      const previous = await grace.save.mutate(saveInput(fixture));
+      const grace = graceClient(fixture, at(1_000));
+      const previous = z
+        .object({ submissionId: IdSchema })
+        .parse(await successJson(grace.save(saveInput(fixture))));
       const questionModule = questionServers.getModule('Freeform');
       const parse = questionModule.parse;
       const parseSpy = vi.spyOn(questionModule, 'parse').mockImplementationOnce(async (...args) => {
         const result = await parse(...args);
-        const afterCutoff = client(fixture, at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000));
+        const afterCutoff = graceClient(fixture, at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000));
         // Bound the wait in case parsing still holds the lock that Finish needs.
-        await afterCutoff.finish.mutate(undefined, { signal: AbortSignal.timeout(5_000) });
+        await successJson(afterCutoff.finish(AbortSignal.timeout(5_000)));
         return result;
       });
       try {
         const save = saveInput(fixture);
         save.formData.c = '23';
-        await expect(grace.save.mutate(save)).rejects.toMatchObject({
-          data: { code: 'FORBIDDEN' },
-        });
+        expect((await grace.save(save)).status).toBe(403);
       } finally {
         parseSpy.mockRestore();
       }
@@ -522,19 +552,18 @@ describe('Submission grace server', { concurrent: false }, () => {
   test('bounds the grace save window and rejects a stale deadline', async () => {
     await withExam(async (fixture) => {
       const save = saveInput(fixture);
-      const forbidden = { data: { code: 'FORBIDDEN' } };
-      await expect(client(fixture, at(-1_000)).save.mutate(save)).rejects.toMatchObject(forbidden);
-      const grace = client(fixture, at(1_000));
-      expect(await grace.status.query()).toMatchObject({
+      expect((await graceClient(fixture, at(-1_000)).save(save)).status).toBe(403);
+      const grace = graceClient(fixture, at(1_000));
+      expect(await successJson(grace.status())).toMatchObject({
         phase: 'grace',
       });
-      await expect(grace.save.mutate(saveInput(fixture, at(-1)))).rejects.toMatchObject(forbidden);
-      expect(await client(fixture, at(30_000)).finish.mutate()).toEqual({
+      expect((await grace.save(saveInput(fixture, at(-1)))).status).toBe(403);
+      expect(await successJson(graceClient(fixture, at(30_000)).finish())).toEqual({
         status: 'waiting',
       });
-      const afterCutoff = client(fixture, at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000));
-      await expect(afterCutoff.save.mutate(save)).rejects.toMatchObject(forbidden);
-      expect(await afterCutoff.finish.mutate()).toEqual({
+      const afterCutoff = graceClient(fixture, at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000));
+      expect((await afterCutoff.save(save)).status).toBe(403);
+      expect(await successJson(afterCutoff.finish())).toEqual({
         status: 'finished',
       });
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
@@ -583,17 +612,15 @@ describe('Submission grace server', { concurrent: false }, () => {
                 course,
               );
             }
-            const grace = client(fixture, at(1_000));
+            const grace = graceClient(fixture, at(1_000));
             const input = { ...saveInput(fixture), formData: null };
             await writeFile(answerPath, 'saved after expiry');
             await withConfig({ workspaceMaxGradedFilesSize: 1 }, async () => {
-              await expect(grace.save.mutate(input)).rejects.toMatchObject({
-                data: { code: 'BAD_REQUEST' },
-              });
+              expect((await grace.save(input)).status).toBe(400);
             });
-            const saved = await grace.save.mutate(input);
+            const saved = await successJson(grace.save(input));
             await writeFile(answerPath, 'changed after Save');
-            expect(await grace.save.mutate(input)).toEqual(saved);
+            expect(await successJson(grace.save(input))).toEqual(saved);
             const submission = await latestSubmission(fixture);
             expect(submission).toMatchObject({
               grace_period_save_uuid: input.saveId,
@@ -623,12 +650,12 @@ describe('Submission grace server', { concurrent: false }, () => {
       using receivedAt = vi.spyOn(requestDate, 'getRequestReceivedDate');
       receivedAt.mockReturnValue(at(SUBMISSION_GRACE_SERVER_DURATION_MS - 1));
       const uploadCutoff = SUBMISSION_GRACE_SERVER_DURATION_MS + 5_000;
-      await expect(
-        client(fixture, at(uploadCutoff)).save.mutate(saveInput(fixture)),
-      ).resolves.toHaveProperty('submissionId');
-      await expect(
-        client(fixture, at(uploadCutoff + 1)).save.mutate(saveInput(fixture)),
-      ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      expect(
+        await successJson(graceClient(fixture, at(uploadCutoff)).save(saveInput(fixture))),
+      ).toHaveProperty('submissionId');
+      expect(
+        (await graceClient(fixture, at(uploadCutoff + 1)).save(saveInput(fixture))).status,
+      ).toBe(403);
     });
   });
 
@@ -666,7 +693,7 @@ describe('Submission grace server', { concurrent: false }, () => {
           try {
             vi.setSystemTime(parsedAt);
             if (finishFirst) {
-              await client(fixture, parsedAt).finish.mutate();
+              await successJson(graceClient(fixture, parsedAt).finish());
             }
           } finally {
             upload.release();
@@ -721,9 +748,7 @@ describe('Submission grace server', { concurrent: false }, () => {
       const finished = await finishViaForm(fixture, start, 'finish');
       expect(finished.status).toBe(302);
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
-      await expect(
-        client(fixture, at(1_000)).save.mutate(saveInput(fixture)),
-      ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      expect((await graceClient(fixture, at(1_000)).save(saveInput(fixture))).status).toBe(403);
     });
   });
 
@@ -787,7 +812,7 @@ describe('Submission grace server', { concurrent: false }, () => {
               if (procedure === 'finish') {
                 await setInstanceDates(fixture.assessmentInstanceId, at(-10_000));
               }
-              const grace = client(
+              const grace = graceClient(
                 fixture,
                 procedure === 'finish' ? at(61_000) : at(1_000),
                 'Public',
@@ -798,19 +823,17 @@ describe('Submission grace server', { concurrent: false }, () => {
                   access_end: procedure === 'finish' ? at(-20_000) : at(120_000),
                 });
                 const request =
-                  procedure === 'finish'
-                    ? grace.finish.mutate()
-                    : grace.save.mutate(saveInput(fixture));
-                const pending = request.catch((error: unknown) => error);
+                  procedure === 'finish' ? grace.finish() : grace.save(saveInput(fixture));
+
                 // The save or finish must recheck the deadline after the proctor releases the row.
                 await expect
                   .poll(() => queryScalar(sql.is_blocking_other_transaction, z.boolean()), {
                     timeout: 5_000,
                   })
                   .toBe(true);
-                return { pending };
+                return { pending: request };
               });
-              expect(await pending).toMatchObject({ data: { code: 'FORBIDDEN' } });
+              expect((await pending).status).toBe(403);
               expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(
                 true,
               );
@@ -842,8 +865,8 @@ describe('Submission grace server', { concurrent: false }, () => {
             );
             const fixture = await createFixture(user, { prairieTest: true });
             const save = saveInput(fixture);
-            const regular = client(fixture, at(1_000), 'Public');
-            const lockdown = client(
+            const regular = graceClient(fixture, at(1_000), 'Public');
+            const lockdown = graceClient(
               fixture,
               at(1_000),
               'Public',
@@ -852,11 +875,9 @@ describe('Submission grace server', { concurrent: false }, () => {
               fixture.sessionCookies,
             );
 
-            await expect(regular.save.mutate(save)).rejects.toMatchObject({
-              data: { code: 'FORBIDDEN' },
-            });
-            const saved = await lockdown.save.mutate(save);
-            expect(await regular.save.mutate(save)).toEqual(saved);
+            expect((await regular.save(save)).status).toBe(403);
+            const saved = await successJson(lockdown.save(save));
+            expect(await successJson(regular.save(save))).toEqual(saved);
             expect(
               await queryScalar(
                 sql.count_submissions,
@@ -903,14 +924,16 @@ describe('Submission grace server', { concurrent: false }, () => {
                   headers: { Cookie: cookie(at(1_000), 'Public') },
                 });
                 expect(ordinary.status).toBe(403);
-                const grace = client(fixture, at(1_000), 'Public');
-                expect(await grace.status.query()).toMatchObject({
+                const grace = graceClient(fixture, at(1_000), 'Public');
+                expect(await successJson(grace.status())).toMatchObject({
                   phase: 'grace',
                   source: 'prairietest',
                 });
-                await grace.save.mutate(saveInput(fixture));
+                await successJson(grace.save(saveInput(fixture)));
                 expect((await latestSubmission(fixture)).mode).toBe('Exam');
-                expect(await client(fixture, at(60_001), 'Public').finish.mutate()).toEqual({
+                expect(
+                  await successJson(graceClient(fixture, at(60_001), 'Public').finish()),
+                ).toEqual({
                   status: 'expired',
                 });
                 expect(
@@ -920,16 +943,14 @@ describe('Submission grace server', { concurrent: false }, () => {
                   user_id: user.id,
                   access_end: at(120_000),
                 });
-                await expect(grace.save.mutate(saveInput(fixture))).rejects.toMatchObject({
-                  data: { code: 'FORBIDDEN' },
-                });
-                expect(await client(fixture, at(1_000)).status.query()).toMatchObject({
+                expect((await grace.save(saveInput(fixture))).status).toBe(403);
+                expect(await successJson(graceClient(fixture, at(1_000)).status())).toMatchObject({
                   phase: 'active',
                   deadline: at(120_000).toISOString(),
                 });
                 if (accessModel === 'legacy') return;
                 await setInstanceDates(fixture.assessmentInstanceId, at(150_000));
-                const late = client(fixture, at(211_000), 'Public');
+                const late = graceClient(fixture, at(211_000), 'Public');
                 const timerFinished = await finishViaForm(
                   { ...fixture, mode: 'Public' },
                   at(211_000),
@@ -937,7 +958,7 @@ describe('Submission grace server', { concurrent: false }, () => {
                 );
                 expect(timerFinished.status).toBe(302);
                 expect(timerFinished.headers.get('location')).toMatch(/\?timeLimitExpired=true$/);
-                expect(await late.finish.mutate()).toEqual({
+                expect(await successJson(late.finish())).toEqual({
                   status: 'expired',
                 });
                 expect(

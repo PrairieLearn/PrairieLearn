@@ -1,3 +1,4 @@
+import type { Request } from 'express';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
@@ -10,6 +11,7 @@ import {
 } from '@prairielearn/postgres';
 
 import { getCurrentRequestDate } from '../middlewares/date.js';
+import { hasCorrectAssessmentPassword } from '../middlewares/studentAssessmentAccess.js';
 import {
   selectOptionalLatestSubmissionRawAnswer,
   selectOptionalSubmissionIdByGracePeriodSaveUuid,
@@ -40,6 +42,7 @@ import {
   isSubmissionGraceDeadlineCurrent,
   isSubmissionGraceEnabled,
   resolveSubmissionGraceDeadline,
+  selectOptionalSubmissionGraceAccess,
 } from './submission-grace-context.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -51,6 +54,26 @@ const GraceVariantSchema = z.object({
   question: QuestionSchema,
   question_access_mode: EnumQuestionAccessModeSchema,
 });
+
+export async function requireSubmissionGraceAccess(
+  req: Request,
+  locals: ResLocalsForPage<'course-instance'>,
+  assessmentInstanceId: string,
+  action: 'status' | 'save' | 'finish',
+) {
+  if (!(await isSubmissionGraceEnabled(locals))) {
+    throw new HttpStatusError(403, 'Submission grace periods are not available');
+  }
+  const grace = await selectOptionalSubmissionGraceAccess(locals, assessmentInstanceId, req.ip);
+  if (!grace) throw new HttpStatusError(403, 'This exam saving period is no longer available');
+  if (
+    (action === 'save' || grace.deadline === null || locals.req_date < grace.deadline) &&
+    !hasCorrectAssessmentPassword(req, grace.password)
+  ) {
+    throw new HttpStatusError(403, 'The current assessment password is required');
+  }
+  return grace;
+}
 
 async function lockAssessmentInstance(assessmentInstanceId: string) {
   return await queryRow(
@@ -284,8 +307,9 @@ export async function finishSubmissionGraceIfEnabled(
   >,
   clientFingerprintId: string,
 ) {
-  if (!locals.assessment_instance.date_limit || !(await isSubmissionGraceEnabled(locals)))
-    {return null;}
+  if (!locals.assessment_instance.date_limit || !(await isSubmissionGraceEnabled(locals))) {
+    return null;
+  }
   const expiry = await resolveSubmissionGraceDeadline({
     assessmentId: locals.assessment.id,
     assessmentInstance: locals.assessment_instance,

@@ -1,23 +1,22 @@
-import { TRPCClientError } from '@trpc/client';
-
 import { decodeData, onDocumentReady } from '@prairielearn/browser-utils';
+import { HttpStatusError } from '@prairielearn/error';
 
-import { submissionGraceRequestOptions } from '../../src/lib/client/submission-grace.js';
 import {
-  type AssessmentInstanceTrpcClientOptions,
-  createAssessmentInstanceTrpcClient,
-} from '../../src/trpc/assessmentInstance/client.js';
+  type SubmissionGraceClientConfig,
+  fetchSubmissionGraceStatus,
+  postSubmissionGraceAction,
+} from '../../src/lib/client/submission-grace.js';
 
 onDocumentReady(() => {
-  const options = decodeData<AssessmentInstanceTrpcClientOptions>('submission-grace-overview-data');
-  const client = createAssessmentInstanceTrpcClient(options);
+  const { overviewUrl, csrfToken } = decodeData<
+    Pick<SubmissionGraceClientConfig, 'overviewUrl' | 'csrfToken'>
+  >('submission-grace-overview-data');
   const heading = document.getElementById('submission-grace-heading')!;
   const message = document.getElementById('submission-grace-message')!;
   const countdown = document.getElementById('submission-grace-countdown')!;
   const retry = document.getElementById('submission-grace-retry')!;
   let interval: number | undefined;
   let timeout: number | undefined;
-  const ordinaryOverview = `/pl/course_instance/${options.courseInstanceId}/assessment_instance/${options.assessmentInstanceId}`;
 
   const clearTimers = () => {
     window.clearInterval(interval);
@@ -37,12 +36,9 @@ onDocumentReady(() => {
     retry.classList.add('d-none');
     try {
       const startedAt = performance.now();
-      const status = await client.submissionGrace.status.query(
-        undefined,
-        submissionGraceRequestOptions(),
-      );
+      const status = await fetchSubmissionGraceStatus(overviewUrl);
       if (status.phase === 'untimed' || status.phase === 'active') {
-        window.location.replace(ordinaryOverview);
+        window.location.replace(overviewUrl);
       } else if (status.phase === 'grace') {
         heading.textContent = 'Save your work on other tabs';
         message.textContent =
@@ -57,7 +53,7 @@ onDocumentReady(() => {
       } else if (status.source === 'prairietest') {
         unavailable();
       } else if (status.phase === 'finished') {
-        window.location.replace(`${ordinaryOverview}?timeLimitExpired=true`);
+        window.location.replace(`${overviewUrl}?timeLimitExpired=true`);
       } else {
         heading.textContent = 'Finishing your exam';
         message.textContent = 'Please wait while your saved answers are finalized.';
@@ -66,19 +62,20 @@ onDocumentReady(() => {
         if (remaining > 0) {
           timeout = window.setTimeout(() => void refresh(), remaining);
         } else {
-          const finished = await client.submissionGrace.finish.mutate(
-            undefined,
-            submissionGraceRequestOptions(),
+          const finished = await postSubmissionGraceAction<{ status: string }>(
+            window.location.pathname,
+            { __action: 'finish', __csrf_token: csrfToken },
+            AbortSignal.timeout(5_000),
           );
           if (finished.status === 'finished') {
-            window.location.replace(`${ordinaryOverview}?timeLimitExpired=true`);
+            window.location.replace(`${overviewUrl}?timeLimitExpired=true`);
           } else {
             timeout = window.setTimeout(() => void refresh(), 2000);
           }
         }
       }
     } catch (error) {
-      if (error instanceof TRPCClientError && error.data?.code === 'FORBIDDEN') {
+      if (error instanceof HttpStatusError && error.status === 403) {
         unavailable();
         return;
       }
