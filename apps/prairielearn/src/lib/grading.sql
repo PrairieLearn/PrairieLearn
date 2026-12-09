@@ -167,7 +167,7 @@ INSERT INTO
     gradable,
     broken,
     client_fingerprint_id,
-    grace_save_id
+    grace_period_save_uuid
   )
 VALUES
   (
@@ -185,7 +185,7 @@ VALUES
     $gradable,
     $broken,
     $client_fingerprint_id,
-    $grace_save_id
+    $grace_period_save_uuid
   )
 RETURNING
   id;

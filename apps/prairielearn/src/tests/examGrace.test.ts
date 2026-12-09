@@ -18,16 +18,19 @@ import { generatePrefixCsrfToken, generateSignedToken } from '@prairielearn/sign
 import { IdSchema } from '@prairielearn/zod';
 
 import { selectAccessControlRulesForAssessment } from '../lib/assessment-access-control/data.js';
-import { makeAssessmentInstance, selectAssessmentInstanceLog } from '../lib/assessment.js';
+import * as assessmentLib from '../lib/assessment.js';
+import * as authn from '../lib/authn.js';
 import { EXAM_GRACE_SERVER_DURATION_MS } from '../lib/client/exam-grace.js';
 import { getAssessmentInstanceTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { SubmissionSchema, type User } from '../lib/db-types.js';
 import { resolveExamGraceDeadline } from '../lib/exam-grace-context.js';
 import { features } from '../lib/features/index.js';
+import * as requestDate from '../middlewares/date.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
+import * as questionServers from '../question-servers/index.js';
 import type { AssessmentInstanceRouter } from '../trpc/assessmentInstance/trpc.js';
 
 import * as helperClient from './helperClient.js';
@@ -73,7 +76,7 @@ async function createFixture(
         : 'exam21-afterCompleteTimeLimit',
   });
   const mode: 'Exam' | 'Public' = prairieTest ? 'Exam' : 'Public';
-  const assessmentInstanceId = await makeAssessmentInstance({
+  const assessmentInstanceId = await assessmentLib.makeAssessmentInstance({
     assessment,
     user_id: user.id,
     authn_user_id: user.id,
@@ -99,9 +102,14 @@ async function createFixture(
     assessment,
     mode,
     assessmentInstanceId,
+    overviewPath: `/pl/course_instance/${courseInstanceId}/assessment_instance/${assessmentInstanceId}`,
     questionUrl,
     variantId: helperClient.extractAndSaveVariantId({}, page.$, '.question-form'),
     questionCsrfToken: helperClient.getCSRFToken(page.$),
+    sessionCookies: page.headers
+      .getSetCookie()
+      .map((value) => value.split(';')[0])
+      .join('; '),
   };
 }
 
@@ -113,7 +121,7 @@ function client(
   mode = fixture.mode,
   user = fixture.user,
   password?: string,
-  requestedUid?: string,
+  extraCookies?: string,
 ) {
   const url = getAssessmentInstanceTrpcUrl({
     courseInstanceId,
@@ -130,7 +138,7 @@ function client(
             { url, authn_user_id: user.id },
             config.secretKey,
           ),
-          Cookie: `${cookie(date, mode, password)}${requestedUid ? `; pl2_requested_uid=${requestedUid}` : ''}`,
+          Cookie: [cookie(date, mode, password), extraCookies].filter(Boolean).join('; '),
         },
       }),
     ],
@@ -164,12 +172,19 @@ function latestSubmission(fixture: Fixture) {
   );
 }
 
-function finishViaForm(fixture: Fixture, date: Date, action: 'finish' | 'timeLimitFinish') {
-  const path = `/pl/course_instance/${courseInstanceId}/assessment_instance/${fixture.assessmentInstanceId}`;
+function finishViaForm(
+  fixture: Fixture,
+  date: Date,
+  action: 'finish' | 'timeLimitFinish',
+  {
+    path = fixture.overviewPath,
+    headers,
+  }: { path?: string; headers?: Record<string, string> } = {},
+) {
   return fetch(`${siteUrl}${path}`, {
     method: 'POST',
     redirect: 'manual',
-    headers: { Cookie: cookie(date, fixture.mode) },
+    headers: { Cookie: cookie(date, fixture.mode), ...headers },
     body: new URLSearchParams({
       __action: action,
       __csrf_token: generatePrefixCsrfToken(
@@ -257,7 +272,14 @@ describe('Exam grace server', { concurrent: false }, () => {
       await withConfig({ features: { 'exam-grace-period': false } }, () =>
         withUser(instructor, async () => {
           const impersonating = (date: Date) =>
-            client(fixture, date, fixture.mode, instructor, undefined, fixture.user.uid);
+            client(
+              fixture,
+              date,
+              fixture.mode,
+              instructor,
+              undefined,
+              `pl2_requested_uid=${fixture.user.uid}`,
+            );
           await features.enable('exam-grace-period', { user_id: instructor.id });
           try {
             await expect(
@@ -369,10 +391,13 @@ describe('Exam grace server', { concurrent: false }, () => {
         raw_submitted_answer: { c: '17' },
         submitted_answer: { c: 17 },
         credit: 100,
-        grace_save_id: save.saveId,
+        grace_period_save_uuid: save.saveId,
         graded_at: null,
       });
-      const log = await selectAssessmentInstanceLog(fixture.assessmentInstanceId, false);
+      const log = await assessmentLib.selectAssessmentInstanceLog(
+        fixture.assessmentInstanceId,
+        false,
+      );
       expect(log).toContainEqual(
         expect.objectContaining({
           event_name: 'Submission',
@@ -418,7 +443,7 @@ describe('Exam grace server', { concurrent: false }, () => {
       const grace = client(fixture, at(20_000));
       const [first, retry] = await Promise.all([grace.save.mutate(save), grace.save.mutate(save)]);
       expect(retry).toEqual(first);
-      const finished = client(fixture, at(EXAM_GRACE_SERVER_DURATION_MS + 1_000));
+      const finished = client(fixture, at(120_000));
       expect(await finished.finish.mutate()).toEqual({ status: 'finished' });
       expect(await finished.save.mutate(save)).toEqual(first);
       await withExam(async (other) => {
@@ -432,6 +457,53 @@ describe('Exam grace server', { concurrent: false }, () => {
       expect(
         await queryScalar(sql.count_submissions, { variant_id: fixture.variantId }, z.number()),
       ).toBe(1);
+    });
+  });
+
+  test('overlapping Finish requests both report finished and only grade once', async () => {
+    await withExam(async (fixture) => {
+      const grace = client(fixture, at(EXAM_GRACE_SERVER_DURATION_MS + 1_000));
+      const gradeAssessmentInstance = assessmentLib.gradeAssessmentInstance;
+      using grade = vi.spyOn(assessmentLib, 'gradeAssessmentInstance');
+      grade.mockImplementationOnce(async (options) => {
+        // Finish the second request while the first still has grading outstanding.
+        const second = await grace.finish.mutate(undefined, { signal: AbortSignal.timeout(5_000) });
+        expect(second).toEqual({ status: 'finished' });
+        await gradeAssessmentInstance(options);
+      });
+
+      expect(await grace.finish.mutate()).toEqual({ status: 'finished' });
+      expect(grade).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  test('rejects a grace save if Finish closes the exam during parsing', async () => {
+    await withExam(async (fixture) => {
+      const grace = client(fixture, at(1_000));
+      const previous = await grace.save.mutate(saveInput(fixture));
+      const questionModule = questionServers.getModule('Freeform');
+      const parse = questionModule.parse;
+      const parseSpy = vi.spyOn(questionModule, 'parse').mockImplementationOnce(async (...args) => {
+        const result = await parse(...args);
+        const afterCutoff = client(fixture, at(EXAM_GRACE_SERVER_DURATION_MS + 1_000));
+        // Bound the wait in case parsing still holds the lock that Finish needs.
+        await afterCutoff.finish.mutate(undefined, { signal: AbortSignal.timeout(5_000) });
+        return result;
+      });
+      try {
+        const save = saveInput(fixture);
+        save.formData.c = '23';
+        await expect(grace.save.mutate(save)).rejects.toMatchObject({
+          data: { code: 'FORBIDDEN' },
+        });
+      } finally {
+        parseSpy.mockRestore();
+      }
+      expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
+      expect(await latestSubmission(fixture)).toMatchObject({
+        id: previous.submissionId,
+        raw_submitted_answer: { c: '17' },
+      });
     });
   });
 
@@ -454,6 +526,20 @@ describe('Exam grace server', { concurrent: false }, () => {
         status: 'finished',
       });
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
+    });
+  });
+
+  test('gives an on-time upload five seconds to finish arriving', async () => {
+    await withExam(async (fixture) => {
+      using receivedAt = vi.spyOn(requestDate, 'getRequestReceivedDate');
+      receivedAt.mockReturnValue(at(EXAM_GRACE_SERVER_DURATION_MS - 1));
+      const uploadCutoff = EXAM_GRACE_SERVER_DURATION_MS + 5_000;
+      await expect(
+        client(fixture, at(uploadCutoff)).save.mutate(saveInput(fixture)),
+      ).resolves.toHaveProperty('submissionId');
+      await expect(
+        client(fixture, at(uploadCutoff + 1)).save.mutate(saveInput(fixture)),
+      ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
     });
   });
 
@@ -509,6 +595,37 @@ describe('Exam grace server', { concurrent: false }, () => {
       });
     },
   );
+
+  test('timer forms return to the overview while waiting and record the closing request after grace', async () => {
+    await withExam(async (fixture) => {
+      for (const path of [fixture.overviewPath, new URL(fixture.questionUrl).pathname]) {
+        const waiting = await finishViaForm(fixture, at(1_000), 'timeLimitFinish', { path });
+        expect(waiting.status).toBe(302);
+        expect(waiting.headers.get('location')).toBe(fixture.overviewPath);
+      }
+      expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(true);
+
+      const userAgent = 'exam-grace-finish-test';
+      const finished = await finishViaForm(
+        fixture,
+        at(EXAM_GRACE_SERVER_DURATION_MS + 1_000),
+        'timeLimitFinish',
+        { headers: { 'User-Agent': userAgent } },
+      );
+      expect(finished.status).toBe(302);
+      expect(finished.headers.get('location')).toBe(
+        `${fixture.overviewPath}?timeLimitExpired=true`,
+      );
+      expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
+      const log = await assessmentLib.selectAssessmentInstanceLog(
+        fixture.assessmentInstanceId,
+        false,
+      );
+      expect(log.find((entry) => entry.event_name === 'Close')).toMatchObject({
+        client_fingerprint: { user_agent: userAgent },
+      });
+    });
+  });
 
   test('does not reopen an exam that the student finished manually', async () => {
     await withExam(async (fixture) => {
@@ -614,6 +731,55 @@ describe('Exam grace server', { concurrent: false }, () => {
       );
     },
   );
+
+  test('requires LockDown Browser for new grace saves but confirms an already-saved answer in either browser', async () => {
+    const [user] = await generateAndEnrollUsers({ count: 1, course_instance_id: courseInstanceId });
+    await withConfig({ features: { 'exam-grace-period': true } }, () =>
+      withUser(user, () =>
+        withPTReservation(
+          {
+            userId: user.id,
+            accessStart: start,
+            accessEnd: deadline,
+            examUuid: exam1AutomaticTestSuite.examUuid,
+            lockdownBrowser: true,
+          },
+          async () => {
+            // Establish the fixture session with the same browser flag as a PrairieTest sign-in.
+            const loadUser = authn.loadUser;
+            using login = vi.spyOn(authn, 'loadUser');
+            login.mockImplementationOnce((req, res, params, options) =>
+              loadUser(req, res, params, { ...options, lockdownBrowser: true }),
+            );
+            const fixture = await createFixture(user, { prairieTest: true });
+            const save = saveInput(fixture);
+            const regular = client(fixture, at(1_000), 'Public');
+            const lockdown = client(
+              fixture,
+              at(1_000),
+              'Public',
+              user,
+              undefined,
+              fixture.sessionCookies,
+            );
+
+            await expect(regular.save.mutate(save)).rejects.toMatchObject({
+              data: { code: 'FORBIDDEN' },
+            });
+            const saved = await lockdown.save.mutate(save);
+            expect(await regular.save.mutate(save)).toEqual(saved);
+            expect(
+              await queryScalar(
+                sql.count_submissions,
+                { variant_id: fixture.variantId },
+                z.number(),
+              ),
+            ).toBe(1);
+          },
+        ),
+      ),
+    );
+  });
 
   test.each(['modern', 'legacy'] as const)(
     'allows bounded PrairieTest recovery after ordinary access ends (%s)',

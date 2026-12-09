@@ -276,7 +276,7 @@ export async function closeAssessmentInstance({
  * @param params.authn_user_id - The current authenticated user.
  * @param params.requireOpen - Whether to enforce that the assessment instance is open before grading.
  * @param params.close - Whether to close the assessment instance after grading.
- * @param params.respectExamGracePeriod - Whether to defer automatic finishing during the exam saving window.
+ * @param params.respectSubmissionGracePeriod - Whether to defer automatic finishing while students can still save submissions.
  * @param params.ignoreGradeRateLimit - Whether to ignore grade rate limits.
  * @param params.ignoreRealTimeGradingDisabled - Whether to ignore real-time grading disabled checks.
  * @param params.client_fingerprint_id - The client fingerprint ID.
@@ -287,7 +287,7 @@ export async function gradeAssessmentInstance({
   authn_user_id,
   requireOpen,
   close,
-  respectExamGracePeriod = false,
+  respectSubmissionGracePeriod = false,
   ignoreGradeRateLimit,
   ignoreRealTimeGradingDisabled,
   client_fingerprint_id,
@@ -297,7 +297,7 @@ export async function gradeAssessmentInstance({
   authn_user_id: string | null;
   requireOpen: boolean;
   close: boolean;
-  respectExamGracePeriod?: boolean;
+  respectSubmissionGracePeriod?: boolean;
   ignoreGradeRateLimit: boolean;
   ignoreRealTimeGradingDisabled: boolean;
   client_fingerprint_id: string | null;
@@ -322,7 +322,7 @@ export async function gradeAssessmentInstance({
 
       if (close) {
         if (
-          respectExamGracePeriod &&
+          respectSubmissionGracePeriod &&
           (await shouldDeferExamAutoFinish({ assessmentInstance, now: new Date() }))
         ) {
           return false;

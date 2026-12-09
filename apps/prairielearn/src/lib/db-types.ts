@@ -1706,7 +1706,7 @@ export const SubmissionSchema = z.object({
   duration: IntervalSchema.nullable(),
   feedback: z.record(z.string(), z.any()).nullable(),
   format_errors: z.record(z.string(), z.any()).nullable(),
-  grace_save_id: z.string().nullable(),
+  grace_period_save_uuid: z.string().nullable(),
   gradable: z.boolean().nullable(),
   graded_at: DateFromISOString.nullable(),
   grading_requested_at: DateFromISOString.nullable(),

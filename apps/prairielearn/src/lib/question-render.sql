@@ -49,7 +49,7 @@ SELECT
   s.credit,
   s.date,
   s.duration,
-  s.grace_save_id,
+  s.grace_period_save_uuid,
   s.gradable,
   s.graded_at,
   s.grading_requested_at,
