@@ -1,7 +1,15 @@
 import { type RowData, flexRender } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import clsx from 'clsx';
-import { type ComponentProps, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ComponentProps,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import OverlayTrigger from 'react-bootstrap/OverlayTrigger';
 import Tooltip from 'react-bootstrap/Tooltip';
 import { useDebouncedCallback } from 'use-debounce';
@@ -18,7 +26,7 @@ import type {
 import { ColumnManager } from './ColumnManager.js';
 import {
   TanstackTableDownloadButton,
-  type TanstackTableDownloadButtonProps,
+  type TanstackTableDownloadButtonOptions,
 } from './TanstackTableDownloadButton.js';
 import { TanstackTableHeaderCell } from './TanstackTableHeaderCell.js';
 import { useAutoSizeColumns } from './useAutoSizeColumns.js';
@@ -30,6 +38,7 @@ function TableCell<RowDataModel extends RowData>({
   canSort,
   canFilter,
   wrapText,
+  pinned = false,
   handleGridKeyDown,
 }: {
   cell: TanstackTableCell<RowDataModel>;
@@ -38,6 +47,7 @@ function TableCell<RowDataModel extends RowData>({
   canSort: boolean;
   canFilter: boolean;
   wrapText: boolean;
+  pinned?: boolean;
   handleGridKeyDown: (e: React.KeyboardEvent, rowIdx: number, colIdx: number) => void;
 }) {
   return (
@@ -53,9 +63,8 @@ function TableCell<RowDataModel extends RowData>({
         minWidth: 0,
         maxWidth: cell.column.getSize(),
         flexShrink: 0,
-        position: cell.column.getIsPinned() === 'start' ? 'sticky' : undefined,
-        insetInlineStart:
-          cell.column.getIsPinned() === 'start' ? cell.column.getStart() : undefined,
+        position: pinned ? 'sticky' : undefined,
+        insetInlineStart: pinned ? cell.column.getStart() : undefined,
         verticalAlign: 'middle',
       }}
       onKeyDown={(e) => handleGridKeyDown(e, rowIdx, colIdx)}
@@ -100,6 +109,7 @@ interface TanstackTableProps<RowDataModel extends RowData> {
 }
 
 const DEFAULT_FILTER_MAP = {};
+const MIN_SCROLLABLE_WIDTH = 128;
 
 /**
  * A generic component that renders a full-width, resizeable Tanstack Table.
@@ -126,6 +136,19 @@ export function TanstackTable<RowDataModel extends RowData>({
   const parentRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = scrollRef ?? parentRef;
+  const [viewportWidth, setViewportWidth] = useState(Infinity);
+
+  useLayoutEffect(() => {
+    const viewport = scrollContainerRef.current;
+    if (!viewport) return;
+
+    // A table can be narrowed by a surrounding layout without a window resize.
+    const measure = () => setViewportWidth(viewport.clientWidth);
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    measure();
+    return () => observer.disconnect();
+  }, [scrollContainerRef]);
 
   const rows = [...table.getTopRows(), ...table.getCenterRows(), ...table.getBottomRows()];
   const rowVirtualizer = useVirtualizer({
@@ -139,6 +162,23 @@ export function TanstackTable<RowDataModel extends RowData>({
 
   const visibleColumns = table.getVisibleLeafColumns();
   const centerColumns = visibleColumns.filter((col) => !col.getIsPinned());
+  const startColumns = table.getStartVisibleLeafColumns();
+  const pinnedCount = run(() => {
+    if (table.getTotalSize() <= viewportWidth) return startColumns.length;
+
+    // Keep the leading pins that fit and leave room to interact with scrolling columns.
+    // The saved preference still determines column order and returns at wider widths.
+    const maxPinnedWidth = viewportWidth - MIN_SCROLLABLE_WIDTH;
+    let width = 0;
+    const firstScrollingIndex = startColumns.findIndex((column) => {
+      width += column.getSize();
+      return width > maxPinnedWidth;
+    });
+    return firstScrollingIndex === -1 ? startColumns.length : firstScrollingIndex;
+  });
+  const releasedWidth = startColumns
+    .slice(pinnedCount)
+    .reduce((width, column) => width + column.getSize(), 0);
 
   const columnVirtualizer = useVirtualizer({
     enabled: virtualized,
@@ -149,13 +189,15 @@ export function TanstackTable<RowDataModel extends RowData>({
     getScrollElement: () => scrollContainerRef.current,
     horizontal: true,
     overscan: 3,
+    // Released pins still render before the virtual list and now take up scroll distance.
+    paddingStart: releasedWidth,
   });
 
   const virtualColumns = columnVirtualizer.getVirtualItems();
 
   const virtualPaddingLeft = run(() => {
     if (virtualized && virtualColumns.length > 0) {
-      return virtualColumns[0]?.start ?? 0;
+      return virtualColumns[0].start - releasedWidth;
     }
     return null;
   });
@@ -319,7 +361,7 @@ export function TanstackTable<RowDataModel extends RowData>({
                 style={{ minWidth: `${table.getTotalSize()}px` }}
               >
                 {/* Start-pinned columns */}
-                {startPinnedHeaders.map((header) => {
+                {startPinnedHeaders.map((header, index) => {
                   return (
                     <TanstackTableHeaderCell
                       key={header.id}
@@ -327,7 +369,7 @@ export function TanstackTable<RowDataModel extends RowData>({
                       filters={filters}
                       table={table}
                       handleResizeEnd={handleResizeEnd}
-                      isPinned="start"
+                      isPinned={index < pinnedCount ? 'start' : false}
                     />
                   );
                 })}
@@ -406,6 +448,7 @@ export function TanstackTable<RowDataModel extends RowData>({
                           canSort={canSort}
                           canFilter={canFilter}
                           wrapText={wrapText}
+                          pinned={colIdx < pinnedCount}
                           handleGridKeyDown={handleGridKeyDown}
                         />
                       );
@@ -509,7 +552,7 @@ export function TanstackTable<RowDataModel extends RowData>({
  * @param params.globalFilter - Configuration for the global filter
  * @param params.globalFilter.placeholder - Placeholder text for the search input
  * @param params.tableOptions - Specific options for the table. See {@link TanstackTableProps} for more details.
- * @param params.downloadButtonOptions - Specific options for the download button. See {@link TanstackTableDownloadButtonProps} for more details.
+ * @param params.downloadButtonOptions - Specific options for the download button. See {@link TanstackTableDownloadButtonOptions} for more details.
  * @param params.statusContent - Optional content to replace the default "Showing X of Y" status text.
  * @param params.onResetColumnFilters - Callback that if provided, adds a clear filters control.
  */
@@ -541,10 +584,10 @@ export function TanstackTableCard<RowDataModel extends RowData>({
     placeholder: string;
   };
   tableOptions: Partial<Omit<TanstackTableProps<RowDataModel>, 'table'>>;
-  downloadButtonOptions?: Omit<
-    TanstackTableDownloadButtonProps<RowDataModel>,
-    'table' | 'singularLabel' | 'pluralLabel'
-  > & { pluralLabel?: string; singularLabel?: string };
+  downloadButtonOptions?: TanstackTableDownloadButtonOptions<RowDataModel> & {
+    pluralLabel?: string;
+    singularLabel?: string;
+  };
   statusContent?: ReactNode;
   onResetColumnFilters?: () => void;
 } & Omit<ComponentProps<'div'>, 'class'>) {

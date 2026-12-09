@@ -76,7 +76,7 @@ When the response is code or a file, written in the browser or uploaded from dis
 - [`pl-file-upload`](pl-file-upload.md): Provide a submission area to obtain a file with a specific naming scheme.
 - [`pl-file-editor`](pl-file-editor.md): Provide an in-browser code editor for writing and submitting code.
 
-For code that needs a richer environment (multiple files, a terminal, an IDE, or a build/run loop), use a [workspace](../workspaces/index.md) with the [`<pl-workspace>`](../workspaces/index.md) element to embed the workspace launcher in the question.
+For code that needs a richer environment (multiple files, a terminal, an IDE, or a build/run loop), use a [workspace](../workspaces/index.md) with the [`pl-workspace`](pl-workspace.md) element to embed the workspace launcher in the question.
 
 ??? note "Decision flowchart"
 
@@ -88,11 +88,14 @@ Display elements render content to students — figures, code, data, files, and 
 
 ### Media & figures
 
-For showing images, plots, graphs, or downloadable files alongside the question.
+For playing audio or showing images, plots, graphs, or downloadable files alongside the question.
 
+- [`pl-audio-player`](pl-audio-player.md): Play audio prompts with optional playback limits.
 - [`pl-figure`](pl-figure.md): Embed an image file in the question.
 - [`pl-file-download`](pl-file-download.md): Enable file downloads for data-centric questions.
 - [`pl-graph`](pl-graph.md): Display graphs using [GraphViz DOT notation](https://graphviz.org/doc/info/lang.html), an adjacency matrix, or a [`networkx`](https://networkx.org/) graph.
+
+For [video playback](../question/video.md), no custom element is necessary.
 
 ### Code, data & variables
 
@@ -151,6 +154,7 @@ For showing what the student submitted and the results that come back from gradi
 | Element                                                           | Type           | Purpose                                       |
 | ----------------------------------------------------------------- | -------------- | --------------------------------------------- |
 | [`pl-answer-panel`](pl-answer-panel.md)                           | Panel          | Show only in the answer panel.                |
+| [`pl-audio-player`](pl-audio-player.md)                           | Display        | Play audio with optional playback limits.     |
 | [`pl-big-o-input`](pl-big-o-input.md)                             | Submission     | Asymptotic complexity expression.             |
 | [`pl-card`](pl-card.md)                                           | Display        | Card-styled content wrapper.                  |
 | [`pl-checkbox`](pl-checkbox.md)                                   | Submission     | Select multiple options from a list/dropdown. |
@@ -193,6 +197,7 @@ For showing what the student submitted and the results that come back from gradi
 | [`pl-units-input`](pl-units-input.md)                             | Submission     | Number with units.                            |
 | [`pl-variable-output`](pl-variable-output.md)                     | Display        | Matrix as code in supported languages.        |
 | [`pl-variable-score`](pl-variable-score.md)                       | **Deprecated** | See [migration](#deprecated-elements).        |
+| [`pl-workspace`](pl-workspace.md)                                 | Submission     | For code that needs a richer environment.     |
 | [`pl-xss-safe`](pl-xss-safe.md)                                   | Display        | Sanitize HTML content.                        |
 
 ## Deprecated elements
@@ -253,6 +258,7 @@ For showing what the student submitted and the results that come back from gradi
     'pl-units-input-element': 'pl-units-input/',
     'pl-variable-output-element': 'pl-variable-output/',
     'pl-variable-score-element': 'pl-variable-score/',
+    'pl-workspace': 'pl-workspace/',
     'pl-xss-safe-element': 'pl-xss-safe/',
   };
 

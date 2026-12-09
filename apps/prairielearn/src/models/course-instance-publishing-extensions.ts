@@ -57,6 +57,22 @@ export async function selectPublishingExtensionById({
   assertPublishingExtensionBelongsToCourseInstance(extension, courseInstance);
   return extension;
 }
+
+/** The course instance's publishing extension with this ID, or null if it has none. */
+export async function selectOptionalPublishingExtensionById({
+  id,
+  courseInstance,
+}: {
+  id: string;
+  courseInstance: CourseInstance;
+}) {
+  return await queryOptionalRow(
+    sql.select_publishing_extension_by_id_in_course_instance,
+    { id, course_instance_id: courseInstance.id },
+    CourseInstancePublishingExtensionSchema,
+  );
+}
+
 /**
  * Finds the latest publishing extension that applies to a specific enrollment.
  */
@@ -299,7 +315,7 @@ export async function selectEnrollmentsForPublishingExtension({
   );
 }
 /**
- * Updates a publishing extension.
+ * Updates a publishing extension. Omitted fields are left unchanged.
  */
 export async function updatePublishingExtension({
   extension,
@@ -307,15 +323,17 @@ export async function updatePublishingExtension({
   endDate,
 }: {
   extension: CourseInstancePublishingExtension;
-  name: string | null;
-  endDate: Date | null;
+  name?: string | null;
+  endDate?: Date | null;
 }): Promise<CourseInstancePublishingExtension> {
   const updatedExtension = await queryRow(
     sql.update_publishing_extension,
     {
       extension_id: extension.id,
-      name,
-      end_date: endDate,
+      update_name: name !== undefined,
+      name: name ?? null,
+      update_end_date: endDate !== undefined,
+      end_date: endDate ?? null,
     },
     CourseInstancePublishingExtensionSchema,
   );

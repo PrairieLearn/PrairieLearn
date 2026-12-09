@@ -1,15 +1,12 @@
 {
   "name": "@prairielearn/migrations",
-  "version": "5.2.5",
-  "type": "module",
+  "version": "5.2.7",
   "repository": {
     "type": "git",
     "url": "https://github.com/PrairieLearn/PrairieLearn.git",
     "directory": "packages/migrations"
   },
-  "engines": {
-    "node": ">=24.0.0"
-  },
+  "type": "module",
   "main": "./dist/index.js",
   "scripts": {
     "build": "tsc && tscp",
@@ -22,17 +19,20 @@
     "@prairielearn/named-locks": "workspace:^",
     "@prairielearn/postgres": "workspace:^",
     "fs-extra": "^11.4.1",
-    "serialize-error": "^13.0.1",
+    "serialize-error": "^13.1.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
     "@types/fs-extra": "^11.0.4",
-    "@types/node": "^24.19.0",
+    "@types/node": "^24.19.4",
     "@typescript/native": "npm:typescript@^7.0.2",
-    "@vitest/coverage-v8": "^5.0.2",
+    "@vitest/coverage-v8": "^5.1.2",
     "tmp-promise": "^3.0.3",
     "typescript-cp": "^0.1.11",
-    "vitest": "^5.0.2"
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=24.0.0"
   }
 }

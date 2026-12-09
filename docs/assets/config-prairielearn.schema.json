@@ -2,10 +2,6 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
-    "startServer": {
-      "default": true,
-      "type": "boolean"
-    },
     "postgresqlUser": {
       "default": "postgres",
       "type": "string"
@@ -169,6 +165,22 @@
     "serverCanonicalHost": {
       "default": null,
       "type": ["string", "null"]
+    },
+    "printingCloudflareAccountId": {
+      "default": null,
+      "type": ["string", "null"]
+    },
+    "printingCloudflareApiToken": {
+      "default": null,
+      "type": ["string", "null"]
+    },
+    "printExportQueuePrefix": {
+      "default": null,
+      "type": ["string", "null"]
+    },
+    "printExportWorkerActive": {
+      "default": true,
+      "type": "boolean"
     },
     "runMigrations": {
       "default": true,
@@ -1041,6 +1053,10 @@
       "default": true,
       "type": "boolean"
     },
+    "compiledAssetsDevMode": {
+      "default": null,
+      "type": ["boolean", "null"]
+    },
     "azureClientID": {
       "default": "<your_client_id>",
       "type": "string"
@@ -1272,6 +1288,20 @@
       "default": 1,
       "type": "number"
     },
+    "courseAgentSessionLimitDollars": {
+      "default": 2,
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "courseAgentWeeklyLimitDollars": {
+      "default": 10,
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "courseAgentWebSearchCallCostDollars": {
+      "default": 0.01,
+      "type": "number"
+    },
     "administratorOpenAiApiKey": {
       "default": null,
       "type": ["string", "null"]
@@ -1332,6 +1362,32 @@
     "courseFilesApiUrl": {
       "default": null,
       "type": ["string", "null"]
+    },
+    "courseAgentServiceUrl": {
+      "default": null,
+      "type": ["string", "null"]
+    },
+    "courseAgentServiceToken": {
+      "default": null,
+      "anyOf": [
+        {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "newsFeedUrl": {
       "default": null,

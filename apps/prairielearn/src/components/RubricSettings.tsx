@@ -11,10 +11,14 @@ import { dispatchInstanceQuestionGradingPanelUpdate } from '../lib/client/manual
 import { mathjaxTypeset } from '../lib/client/mathjax.js';
 import type { StaffAssessmentQuestion } from '../lib/client/safe-db-types.js';
 import type { RubricItem } from '../lib/db-types.js';
-import type { RenderedRubricItem, RubricData } from '../lib/manualGrading.types.js';
+import type {
+  RenderedRubricItem,
+  RubricData,
+  RubricTemplateKeys,
+} from '../lib/manualGrading.types.js';
 
 type RubricItemData = Omit<RenderedRubricItem, 'rubric_item' | 'num_submissions'> & {
-  rubric_item: Omit<RubricItem, 'rubric_id' | 'id' | 'number' | 'points'> & {
+  rubric_item: Omit<RubricItem, 'rubric_id' | 'id' | 'number' | 'points' | 'show_to_students'> & {
     id?: string;
     points: number | null;
   };
@@ -57,13 +61,29 @@ function rubricItemEquals(a: RubricItemData['rubric_item'], b: RubricItemData['r
   );
 }
 
+export function getRubricExportFileName({
+  courseShortName,
+  courseInstanceShortName,
+  assessmentTid,
+  questionQid,
+}: {
+  courseShortName: string | null;
+  courseInstanceShortName: string | null;
+  assessmentTid: string | null;
+  questionQid: string | null;
+}) {
+  const base = `${courseShortName}__${courseInstanceShortName}__${assessmentTid}__${questionQid}__rubric_settings`;
+  return base.replaceAll(/[^a-zA-Z0-9_-]/g, '_') + '.json';
+}
+
 export function RubricSettings({
   hasCourseInstancePermissionEdit,
   assessmentQuestion,
   rubricData,
   csrfToken,
   aiGradingStats,
-  context,
+  exportFileName,
+  templateKeys,
   onSaved,
 }: {
   hasCourseInstancePermissionEdit: boolean;
@@ -71,7 +91,8 @@ export function RubricSettings({
   rubricData: RubricData | null | undefined;
   csrfToken: string;
   aiGradingStats: AiGradingGeneralStats | null;
-  context: Record<string, any>;
+  exportFileName: string;
+  templateKeys: RubricTemplateKeys;
   onSaved?: (data: {
     rubric_data: RubricData | null;
     aiGradingStats: AiGradingGeneralStats | null;
@@ -88,15 +109,10 @@ export function RubricSettings({
           ? rubricItemsWithDisagreementCount[item.rubric_item.id]
           : null,
     })) ?? [];
-  const { variant_params, variant_true_answer, submission_submitted_answer } = context;
-  const groups = {
-    params: variant_params,
-    correct_answers: variant_true_answer,
-    submitted_answers: submission_submitted_answer,
-  };
-  const params = Object.entries(groups).flatMap(([groupName, groupParams]) => {
-    return Object.keys(groupParams || {}).map((groupParam) => `{{${groupName}.${groupParam}}}`);
-  });
+  // Underscore-prefixed keys (e.g. `_files`) are reserved for system-defined data.
+  const params = (['params', 'correct_answers', 'submitted_answers'] as const).flatMap((group) =>
+    templateKeys[group].filter((key) => !key.startsWith('_')).map((key) => `{{${group}.${key}}}`),
+  );
 
   // Define states
   const [rubricItems, setRubricItems] = useState<RubricItemData[]>(rubricItemDataMerged);
@@ -290,12 +306,6 @@ export function RubricSettings({
       })),
     };
 
-    const { course_short_name, course_instance_short_name, assessment_tid, question_qid } = context;
-    const exportFileName =
-      `${course_short_name}__${course_instance_short_name}__${assessment_tid}__${question_qid}__rubric_settings`.replaceAll(
-        /[^a-zA-Z0-9_-]/g,
-        '_',
-      ) + '.json';
     downloadAsJSON(rubricData, exportFileName);
   };
 
