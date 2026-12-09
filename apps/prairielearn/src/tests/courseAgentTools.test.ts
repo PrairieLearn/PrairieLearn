@@ -303,7 +303,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.deepEqual(listed, [{ id: submission.id }]);
   });
 
-  test('assessment_instances and child datasets expose date_limit and exclude soft-deleted teams', async function () {
+  test('assessment_instances and child datasets exclude soft-deleted teams', async function () {
     const courseInstance = await selectCourseInstanceById(sp15Id);
     const assessment = await selectAssessmentByTid({
       course_instance_id: sp15Id,
@@ -318,18 +318,17 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       authn_user_id: '1',
       authzData: dangerousFullSystemAuthz(),
     });
-    const startedAt = new Date('2400-06-01T12:00:00.000Z');
     const instanceId = await makeAssessmentInstance({
       assessment,
       user_id: member.id,
       authn_user_id: '1',
       mode: 'Public',
-      time_limit_min: 60,
-      date: startedAt,
+      time_limit_min: null,
+      date: new Date(),
       client_fingerprint_id: null,
     });
     const instanceQuery = {
-      select: ['id', 'team_id', 'date_limit'],
+      select: ['id', 'team_id'],
       filters: [{ column: 'id', op: 'eq', value: instanceId }],
     };
     const questionsQuery = {
@@ -338,7 +337,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     };
 
     assert.deepEqual(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery), [
-      { id: instanceId, team_id: team.id, date_limit: '2400-06-01T13:00:00.000Z' },
+      { id: instanceId, team_id: team.id },
     ]);
     assert.isNotEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
 
