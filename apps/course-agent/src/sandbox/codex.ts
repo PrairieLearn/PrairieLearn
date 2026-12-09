@@ -74,12 +74,12 @@ const ItemEvent = z.object({
   item: z.looseObject({ id: z.string(), type: z.string() }),
 });
 /**
- * `request_changes` shows as a review card, and an offered page or reload as its own part; only a
- * failed call needs a tool entry.
+ * `request_changes` and `request_course_action` show as a review card, and an offered page or reload
+ * as its own part; only a failed call needs a tool entry.
  */
 const CardToolItem = z.object({
   type: z.literal('dynamicToolCall'),
-  tool: z.enum(['request_changes', 'offer_page', 'offer_reload']),
+  tool: z.enum(['request_changes', 'request_course_action', 'offer_page', 'offer_reload']),
   success: z.boolean().nullable(),
 });
 /** A dynamic tool call from Codex; each tool validates its own arguments. */
@@ -97,11 +97,90 @@ const CourseDataArguments = CourseDataQuerySchema.extend({
   dataset: z.string().describe('Dataset to download, from list_course_datasets.'),
 });
 export type CourseDataRequest = z.infer<typeof CourseDataArguments>;
+const AllowAccessMigrationArguments = z.strictObject({
+  allowAccess: z
+    .array(z.record(z.string(), z.unknown()))
+    .describe("The assessment's allowAccess rules, as in its infoAssessment.json."),
+  fallbackReleaseDate: z
+    .string()
+    .describe(
+      'Release date for rules with no start date, as YYYY-MM-DDTHH:MM:SS in the course timezone: the start of the term the rules were written for.',
+    ),
+});
+export type AllowAccessMigrationRequest = z.infer<typeof AllowAccessMigrationArguments>;
 
-/** Serves the course data tools; replies go to the model. */
-export interface CourseDataTools {
+/**
+ * Filler that agents send instead of a real report, from Sentry's `submit_feedback_to_sentry_team`
+ * tool: https://github.com/getsentry/toolkit/blob/main/packages/mcp-core/src/tools/catalog/submit-feedback-to-sentry-team.ts
+ */
+const PLACEHOLDERS = new Set([
+  '',
+  'na',
+  'none',
+  'noop',
+  'null',
+  'placeholder',
+  'tbd',
+  'test',
+  'todo',
+  'undefined',
+]);
+
+/** Compares letters and digits alone, so "N/A", "n.a." and "NA" are all "na". */
+function isPlaceholder(text: string) {
+  return PLACEHOLDERS.has(text.toLowerCase().replaceAll(/[^\p{L}\p{N}]/gu, ''));
+}
+
+const ReportFeedbackArguments = z.strictObject({
+  task: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .describe('A short phrase naming what staff asked you to do.'),
+  kind: z
+    .enum(['missing', 'broken', 'confusing', 'idea'])
+    .describe(
+      'missing: nothing available to you could do it; broken: a tool or PrairieLearn feature failed or behaved wrongly; confusing: a tool, a feature, or its documentation was unclear or misleading; idea: a suggestion.',
+    ),
+  impact: z
+    .enum(['blocked', 'worked_around', 'friction'])
+    .describe(
+      'blocked: you could not finish; worked_around: you finished another way; friction: you finished, but it was harder than it should be.',
+    ),
+  description: z
+    .string()
+    .trim()
+    .max(4000)
+    .refine(
+      (text) => !isPlaceholder(text),
+      'Describe what you tried and what went wrong, or skip this tool if there is nothing to report.',
+    )
+    .describe(
+      'What you tried, including commands or tool calls and any error, and what went wrong.',
+    ),
+});
+export type AgentFeedback = z.infer<typeof ReportFeedbackArguments>;
+
+const ListCourseActionsArguments = z.strictObject({});
+const CourseActionArguments = z.strictObject({
+  action: z
+    .string()
+    .regex(/^[a-z][a-z0-9_]{0,99}$/)
+    .describe('Action to ask for, from list_course_actions.'),
+  input: z
+    .record(z.string(), z.unknown())
+    .describe("The action's input, as list_course_actions describes it."),
+});
+export type CourseActionRequest = z.infer<typeof CourseActionArguments>;
+
+/** Serves the course data and action tools; replies go to the model. */
+export interface CourseTools {
   listCourseDatasets(): Promise<ToolReply>;
   getCourseData(request: CourseDataRequest): Promise<ToolReply>;
+  migrateAssessmentAllowAccess(request: AllowAccessMigrationRequest): Promise<ToolReply>;
+  listCourseActions(): Promise<ToolReply>;
+  requestCourseAction(request: CourseActionRequest): Promise<ToolReply>;
 }
 /**
  * `request_user_input_async` completes an agent message whose text Codex never streams, so its
@@ -178,9 +257,11 @@ export class CodexAppServerClient {
 
   constructor(
     private sandbox: DurableObjectStub<CourseSandbox>,
-    private courseData: CourseDataTools,
+    private courseTools: CourseTools,
     /** Resolves a navigation target to the part the chat shows, failing with a message for the agent. */
     private resolveNavigation: (target: NavigationTarget) => Promise<NavigationPart>,
+    /** Sends the agent's feedback to the PrairieLearn developers, returning its ID, or null if capped. */
+    private sendFeedback: (feedback: AgentFeedback) => string | null,
   ) {}
 
   beginTurn(messageId: string, onReview?: (call: DynamicToolCallParams) => Promise<ToolReply>) {
@@ -333,12 +414,29 @@ export class CodexAppServerClient {
       case listCourseDatasetsTool.name: {
         const request = ListCourseDatasetsArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
-        return await replyWithError(() => this.courseData.listCourseDatasets());
+        return await replyWithError(() => this.courseTools.listCourseDatasets());
       }
       case courseDataTool.name: {
         const request = CourseDataArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
-        return await replyWithError(() => this.courseData.getCourseData(request.data));
+        return await replyWithError(() => this.courseTools.getCourseData(request.data));
+      }
+      case migrateAssessmentAllowAccessTool.name: {
+        const request = AllowAccessMigrationArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() =>
+          this.courseTools.migrateAssessmentAllowAccess(request.data),
+        );
+      }
+      case listCourseActionsTool.name: {
+        const request = ListCourseActionsArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() => this.courseTools.listCourseActions());
+      }
+      case requestCourseActionTool.name: {
+        const request = CourseActionArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() => this.courseTools.requestCourseAction(request.data));
       }
       case requestChangesTool.name: {
         // The tool is offered only when reviews are handled, so this call is a protocol error.
@@ -356,6 +454,21 @@ export class CodexAppServerClient {
           success: true,
           text: 'The instructor sees a "Reload this page" button; do not describe it.',
         };
+      case reportFeedbackTool.name: {
+        const feedback = ReportFeedbackArguments.safeParse(call.data.arguments);
+        if (!feedback.success) return invalidArguments(feedback.error);
+        const feedbackId = this.sendFeedback(feedback.data);
+        if (!feedbackId) {
+          return {
+            success: false,
+            text: 'Not sent: you have already reported as much as allowed. Do not call report_feedback again.',
+          };
+        }
+        return {
+          success: true,
+          text: `Reported to the PrairieLearn developers as feedback ${feedbackId}. They do not reply.`,
+        };
+      }
       default:
         throw new Error(`Unknown tool: ${call.data.tool}`);
     }
@@ -442,8 +555,12 @@ export class CodexAppServerClient {
               ...(this.onReview ? [requestChangesTool] : []),
               listCourseDatasetsTool,
               courseDataTool,
+              migrateAssessmentAllowAccessTool,
+              listCourseActionsTool,
+              requestCourseActionTool,
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
+              reportFeedbackTool,
             ],
           } satisfies ThreadStartParams,
           ThreadResult,
@@ -619,9 +736,9 @@ export class CodexAppServerClient {
     this.emit({ type: 'data-tool', id, data: call });
   }
 
-  /** Whether chunks still reach the turn's SDK response. */
+  /** Whether chunks still reach the turn's SDK response and tool replies still reach Codex. */
   get streaming() {
-    return this.controller !== null;
+    return this.controller !== null && this.rpc !== null && !this.failure;
   }
 
   emit(chunk: UIMessageChunk) {
@@ -706,6 +823,30 @@ const courseDataTool = {
   inputSchema: toolInputSchema(CourseDataArguments),
 } satisfies DynamicToolSpec;
 
+const migrateAssessmentAllowAccessTool = {
+  type: 'function',
+  name: 'migrate_assessment_allow_access',
+  description:
+    "Convert an assessment's legacy allowAccess rules to accessControl with PrairieLearn's converter, as its \"Migrate to modern format\" button does, rather than by hand. Returns the accessControl list to put in place of allowAccess, with the converter's notes, or the reasons it can't convert. To move an assessment to another term, convert first, then move all of its dates.",
+  inputSchema: toolInputSchema(AllowAccessMigrationArguments),
+} satisfies DynamicToolSpec;
+
+const listCourseActionsTool = {
+  type: 'function',
+  name: 'list_course_actions',
+  description:
+    'List the actions request_course_action can ask for, which change things in PrairieLearn that course files do not hold, such as closing or reopening an issue, or adding students to a student label. Each entry says what the action does and what input it takes. Listing them needs no approval.',
+  inputSchema: toolInputSchema(ListCourseActionsArguments),
+} satisfies DynamicToolSpec;
+
+const requestCourseActionTool = {
+  type: 'function',
+  name: 'request_course_action',
+  description:
+    'Ask PrairieLearn to run one action from list_course_actions as the instructor. First say in your message what you are about to change. The instructor may have to approve it: the reply says what happened if it ran, or that they were asked, in which case end your turn and the outcome arrives in a later message. Never say a change happened unless a reply says so.',
+  inputSchema: toolInputSchema(CourseActionArguments),
+} satisfies DynamicToolSpec;
+
 const requestChangesTool = {
   type: 'function',
   name: 'request_changes',
@@ -753,6 +894,14 @@ const offerReloadTool = {
   description:
     'Show the instructor a button that reloads the PrairieLearn page they are viewing, for example so it shows changes that were saved and synced. Nothing changes until they click it.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+} satisfies DynamicToolSpec;
+
+const reportFeedbackTool = {
+  type: 'function',
+  name: 'report_feedback',
+  description:
+    "Report a problem with PrairieLearn or your own tools to the PrairieLearn developers (not course staff): something you or staff needed that was missing, a tool that failed or returned something wrong, confusing or misleading documentation, or an idea. Call it yourself when one gets in your way, even if you then work around it, and when staff ask you to pass feedback on. Report each problem once. Skip it for your own mistakes, problems in the course's own files, or work that went fine; never use it to log progress or to test it. Never include student information, names of people, or secrets. The developers do not reply, so still tell staff what you could not do.",
+  inputSchema: toolInputSchema(ReportFeedbackArguments),
 } satisfies DynamicToolSpec;
 
 /** Models often send empty or null values for the params a page does not take. */

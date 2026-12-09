@@ -4,12 +4,15 @@ import { CourseDataQuerySchema, courseDataQuerySchema } from '@prairielearn/cour
 import { loadSqlEquiv } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
+import type { CourseRole, InstructorCourseInstanceRole } from '../../../../lib/authz-data-lib.js';
 import {
   EnumAssessmentTypeSchema,
+  EnumEnrollmentStatusSchema,
   EnumGradingMethodSchema,
   EnumInstanceQuestionStatusSchema,
   EnumModeSchema,
-} from '../../../lib/db-types.js';
+} from '../../../../lib/db-types.js';
+import { toJsonSchema } from '../json-schema.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -27,7 +30,9 @@ const AssessmentTidSchema = z
 const QidSchema = z
   .string()
   .nullable()
-  .describe("The question's directory within the course's questions/ directory.");
+  .describe(
+    "The question's directory within the course's questions/ directory. For a question an assessment imports from another course as @sharing_name/qid, its qid in that course; such questions are not in the questions dataset.",
+  );
 
 // PrairieLearn no longer uses the SEB mode, so it isn't offered.
 const ModeSchema = EnumModeSchema.exclude(['SEB']);
@@ -35,37 +40,77 @@ const ModeSchema = EnumModeSchema.exclude(['SEB']);
 // A JSON object from a jsonb column, such as a question's parameters.
 const JsonObjectSchema = z.record(z.string(), z.unknown());
 
+/**
+ * The least role that can read a dataset; higher roles can too. A course instance role limits the
+ * rows to course instances where the user has it.
+ */
+type DatasetAccess =
+  | { courseRole: CourseRole; courseInstanceRole?: never }
+  | { courseInstanceRole: InstructorCourseInstanceRole; courseRole?: never };
+
+// A dataset query can use this parameter, the IDs of the course instances where the user can view
+// student data, to hide student data in rows that are otherwise course content.
+const READABLE_COURSE_INSTANCE_IDS_PARAM = /\$readable_course_instance_ids\b/;
+
 function dataset<Shape extends Record<string, z.ZodType>>({
   description,
+  access,
   query,
   schema,
   largeColumns = [],
 }: {
   description: string;
+  access: DatasetAccess;
   query: string;
   schema: z.ZodObject<Shape>;
   /** Columns whose values can be large, so rows that include them are read a few at a time. */
   largeColumns?: (keyof Shape & string)[];
 }) {
+  // Rows are filtered by course_instance_id, so it must exist and be non-null.
+  const courseInstanceId = schema.shape.course_instance_id as z.ZodType | undefined;
+  if (
+    access.courseInstanceRole !== undefined &&
+    (!courseInstanceId || courseInstanceId.safeParse(null).success)
+  ) {
+    throw new Error(
+      'A dataset that requires a course instance role needs a non-null course_instance_id column.',
+    );
+  }
   return {
     description,
+    access,
     query,
+    usesReadableCourseInstanceIds: READABLE_COURSE_INSTANCE_IDS_PARAM.test(query),
     schema,
     largeColumns: new Set<string>(largeColumns),
     querySchema: courseDataQuerySchema(z.enum(Object.keys(schema.shape) as [keyof Shape & string])),
   };
 }
 
+type CourseDataset = ReturnType<typeof dataset>;
+
 /**
- * The course data datasets: the single source of truth for what the course agent can read. The
- * router and the request schemas are derived from this registry, and a test checks that each query
- * returns exactly its schema's columns. Within v1, only add datasets and columns; a removal,
- * rename, or change in meaning needs a new version, since a running conversation may still use
- * an older Worker.
+ * Whether a dataset holds student data: its rows come only from course instances where the user
+ * has a student data role.
+ */
+export function isStudentData(dataset: Pick<CourseDataset, 'access'>) {
+  return dataset.access.courseInstanceRole !== undefined;
+}
+
+/**
+ * The course data datasets: the single source of truth for what the course agent can read. Reads
+ * and the request schemas are derived from this registry, and a test checks that each query
+ * returns exactly its schema's columns. The course agent reads the datasets from PrairieLearn on
+ * each request, so they can change freely: a request for a dataset or column that no longer exists
+ * gets an error the model can recover from.
+ *
+ * No dataset returns a column that identifies a person, such as a name, UID, email, or UIN, so
+ * identities never leave the database. People appear only as IDs, which join rows across datasets.
  */
 export const COURSE_DATA_DATASETS = {
   course_instances: dataset({
     description: 'Offerings of the course, each with its own students and assessments.',
+    access: { courseRole: 'Previewer' },
     query: sql.select_course_instances_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -86,6 +131,7 @@ export const COURSE_DATA_DATASETS = {
   }),
   assessments: dataset({
     description: 'Assessments in each course instance.',
+    access: { courseRole: 'Previewer' },
     query: sql.select_assessments_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -110,7 +156,7 @@ export const COURSE_DATA_DATASETS = {
         .number()
         .nullable()
         .describe(
-          'Points needed for a score of 100%. Can be null for an assessment no student has started; every attempt in assessment_instances has it.',
+          "maxPoints from infoAssessment.json: points needed for a score of 100%. Null when not set; then each attempt computes its own max_points in assessment_instances from its questions' points minus max_bonus_points, so it can differ between attempts.",
         ),
       max_bonus_points: z
         .number()
@@ -124,6 +170,7 @@ export const COURSE_DATA_DATASETS = {
   }),
   questions: dataset({
     description: 'Questions in the course question bank.',
+    access: { courseRole: 'Previewer' },
     query: sql.select_questions_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -143,6 +190,7 @@ export const COURSE_DATA_DATASETS = {
   assessment_questions: dataset({
     description:
       'Questions as placed on an assessment, with their points and statistics. The statistics cover attempts that count in statistics and are recalculated every few minutes, so the latest activity may be missing.',
+    access: { courseRole: 'Previewer' },
     query: sql.select_assessment_questions_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -176,6 +224,7 @@ export const COURSE_DATA_DATASETS = {
   assessment_instances: dataset({
     description:
       'Attempts at assessments by students or teams, with totals. An assessment with multiple_instance can have several attempts per student.',
+    access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_assessment_instances_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -198,7 +247,7 @@ export const COURSE_DATA_DATASETS = {
         .number()
         .nullable()
         .describe(
-          "Estimated time spent on the attempt, in seconds: the time between the student's actions, skipping gaps over an hour.",
+          'Estimated time spent on the attempt, in seconds, summed from the gaps between its start and each submission. Gaps of an hour or more are skipped for Homework and while the attempt is open; a closed Exam counts every gap. Time after the last submission is not counted.',
         ),
       points: z.number().nullable().describe('Points earned on the attempt.'),
       max_points: z.number().nullable().describe('Points needed for a score of 100%.'),
@@ -215,6 +264,7 @@ export const COURSE_DATA_DATASETS = {
   }),
   instance_questions: dataset({
     description: "Questions in a student's assessment attempt, with their scores.",
+    access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_instance_questions_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -231,9 +281,8 @@ export const COURSE_DATA_DATASETS = {
       assessment_question_id: IdSchema,
       question_id: IdSchema,
       qid: QidSchema,
-      number: z.number().nullable().describe('Position of the question in the attempt.'),
       status: EnumInstanceQuestionStatusSchema.nullable().describe(
-        'unanswered: no submission. saved: answer saved but not graded. grading: waiting for an external grader. invalid: the latest answer could not be graded. incorrect: graded, never fully correct. correct: a submission was fully correct and more points are available. complete: no more points are available, from full points or no tries left, so it does not mean correct.',
+        'unanswered: no submission. saved: answer saved but not graded. grading: waiting for an external grader. invalid: the latest answer could not be graded. incorrect: graded, never fully correct. correct: a submission was fully correct and more points are available. complete: no more points are available, from full points or no tries left, or staff graded it manually, so it does not mean correct.',
       ),
       points: z
         .number()
@@ -261,6 +310,7 @@ export const COURSE_DATA_DATASETS = {
   variants: dataset({
     description:
       'Generated versions of a question that students saw. Instructor previews are excluded.',
+    access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_variants_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -299,6 +349,7 @@ export const COURSE_DATA_DATASETS = {
   }),
   submissions: dataset({
     description: 'Student answer submissions. Instructor previews are excluded.',
+    access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_submissions_by_course_id,
     schema: z.object({
       id: IdSchema,
@@ -336,13 +387,17 @@ export const COURSE_DATA_DATASETS = {
         .number()
         .nullable()
         .describe(
-          'Score from 0 to 1, including any score staff set in manual grading. Null if not graded. Manual grading points are in instance_questions.manual_points.',
+          'Automatic grading score from 0 to 1. When staff overrode it in manual grading (overridden), their value. Null if not graded. Manual grading points are not included; they are in instance_questions.manual_points.',
         ),
       correct: z
         .boolean()
         .nullable()
-        .describe('Whether the submission was fully correct. Null if not graded.'),
-      overridden: z.boolean().describe('Whether staff manually overrode the score.'),
+        .describe(
+          'Whether the submission was fully correct, or above 50% after a manual override. Null if not graded.',
+        ),
+      overridden: z
+        .boolean()
+        .describe('Whether staff overrode the automatic score in manual grading.'),
       credit: z
         .number()
         .nullable()
@@ -364,6 +419,116 @@ export const COURSE_DATA_DATASETS = {
     }),
     largeColumns: ['submitted_answer', 'partial_scores', 'feedback'],
   }),
+  issues: dataset({
+    description:
+      "Problems reported on the course's questions, by students or staff with the question's report button, or by PrairieLearn when a question's code fails. As on the Issues page, includes issues from deleted course instances and assessments, which other datasets leave out.",
+    // Viewer, not Previewer: question pages show the console output only to course Viewers.
+    access: { courseRole: 'Viewer' },
+    query: sql.select_issues_by_course_id,
+    schema: z.object({
+      id: IdSchema,
+      course_instance_id: IdSchema.nullable().describe(
+        'Course instance the issue was reported in. Null when reported from a question preview outside any course instance.',
+      ),
+      course_instance_short_name: CourseInstanceShortNameSchema.nullable(),
+      assessment_id: IdSchema.nullable().describe(
+        'Assessment the issue was reported in. Null when reported outside an assessment.',
+      ),
+      assessment_tid: AssessmentTidSchema,
+      question_id: IdSchema.nullable(),
+      qid: QidSchema,
+      instance_question_id: IdSchema.nullable().describe(
+        'The question in the attempt, as id in instance_questions. Null outside an assessment, outside a course instance, or when the instructor cannot view student data in the course instance.',
+      ),
+      variant_id: IdSchema.nullable().describe(
+        'Version of the question the reporter was looking at, as id in variants for an issue from an assessment. Null outside a course instance, or when the instructor cannot view student data in the course instance.',
+      ),
+      user_id: IdSchema.nullable().describe(
+        'User who was working on the question, who can be course staff. Null outside a course instance, or when the instructor cannot view student data in the course instance.',
+      ),
+      reported_at: TimestampSchema.nullable().describe('When the issue was reported.'),
+      open: z.boolean().describe('Whether the issue still waits for staff to resolve it.'),
+      manually_reported: z
+        .boolean()
+        .describe(
+          "True when a person reported it with the question's report button. False when PrairieLearn reported it because the question's code failed.",
+        ),
+      student_message: z
+        .string()
+        .nullable()
+        .describe("The reporter's description, or a short description of the failure."),
+      instructor_message: z
+        .string()
+        .nullable()
+        .describe(
+          "For a report from the report button, 'student-reported issue' or 'instructor-reported issue', which tells who reported it. For a code failure, the error the code raised.",
+        ),
+      console_output: z
+        .string()
+        .nullable()
+        .describe(
+          "What the question's code printed, with its errors, when it failed, as a question page shows it under Console log. Up to 10,000 characters, so select it only for the issues you need. Null when no output was captured, including for every report from the report button.",
+        ),
+    }),
+    largeColumns: ['console_output'],
+  }),
+  // TODO: Give the agent access to students' names, UIDs, and emails, so it can find a student
+  // the instructor names instead of sending them to the student's page.
+  students: dataset({
+    description:
+      'People enrolled in or invited to each course instance. Course staff are not listed. Students are identified only by enrollment_id and user_id; their names, UIDs, and emails are not available.',
+    access: { courseInstanceRole: 'Student Data Viewer' },
+    query: sql.select_students_by_course_id,
+    schema: z.object({
+      enrollment_id: IdSchema,
+      course_instance_id: IdSchema,
+      course_instance_short_name: CourseInstanceShortNameSchema,
+      user_id: IdSchema.nullable().describe(
+        'The user, as user_id in other datasets. Null when status is invited or rejected.',
+      ),
+      status: EnumEnrollmentStatusSchema.describe(
+        'invited: invited but not yet joined. joined: enrolled. rejected: declined the invitation. left: left on their own. removed: removed by staff. blocked: blocked by staff.',
+      ),
+      first_joined_at: TimestampSchema.nullable().describe(
+        'When the student first joined. Null for invitations and some older enrollments.',
+      ),
+    }),
+  }),
+  student_label_members: dataset({
+    description:
+      'Which students are in which student labels. Labels are defined in "studentLabels" in infoCourseInstance.json. Includes every enrollment status; join to students on enrollment_id for it.',
+    access: { courseInstanceRole: 'Student Data Viewer' },
+    query: sql.select_student_label_members_by_course_id,
+    schema: z.object({
+      course_instance_id: IdSchema,
+      course_instance_short_name: CourseInstanceShortNameSchema,
+      label_name: z.string().describe('Name of the label.'),
+      enrollment_id: IdSchema.describe('The student, as enrollment_id in students.'),
+      user_id: IdSchema.nullable().describe(
+        'The student, as user_id in other datasets. Null for an invitation that was not accepted.',
+      ),
+    }),
+  }),
+  publishing_extension_members: dataset({
+    description:
+      "Students with extended access to a course instance after it closes for everyone else, one row per student per extension. A student's latest end_date applies, and only when it is after publishing_end_date in course_instances. Includes every enrollment status; join to students on enrollment_id for it.",
+    access: { courseInstanceRole: 'Student Data Viewer' },
+    query: sql.select_publishing_extension_members_by_course_id,
+    schema: z.object({
+      extension_id: IdSchema.describe('The extension. A student can be in several.'),
+      course_instance_id: IdSchema,
+      course_instance_short_name: CourseInstanceShortNameSchema,
+      extension_name: z
+        .string()
+        .nullable()
+        .describe('Name of the extension. Null for an unnamed extension.'),
+      end_date: TimestampSchema.describe("When the extension's access ends."),
+      enrollment_id: IdSchema.describe('The student, as enrollment_id in students.'),
+      user_id: IdSchema.nullable().describe(
+        'The student, as user_id in other datasets. Null for an invitation that was not accepted.',
+      ),
+    }),
+  }),
 };
 
 type CourseDatasetName = keyof typeof COURSE_DATA_DATASETS;
@@ -373,18 +538,6 @@ export function isCourseDataset(name: string): name is CourseDatasetName {
 }
 
 const COURSE_DATA_VERSION = 1;
-
-/** Columns are serialized JSON, so an ID is a string of digits. */
-function toJsonSchema(schema: z.ZodType) {
-  return z.toJSONSchema(schema, {
-    unrepresentable: 'any',
-    override: ({ zodSchema, jsonSchema }) => {
-      if (zodSchema !== IdSchema) return;
-      for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
-      Object.assign(jsonSchema, { type: 'string', pattern: '^\\d+$' });
-    },
-  });
-}
 
 /** The dataset list endpoint's response. */
 export function courseDataSchema() {

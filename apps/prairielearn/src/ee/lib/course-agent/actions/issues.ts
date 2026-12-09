@@ -1,0 +1,69 @@
+import { z } from 'zod';
+
+import { HttpStatusError } from '@prairielearn/error';
+import { IdSchema } from '@prairielearn/zod';
+
+import { selectIssuesByIdsInCourse, updateIssuesOpen } from '../../../../models/issue.js';
+
+import { type CourseActionContext, action, canonicalIds, count, listSome } from './action.js';
+
+const IssuesInputSchema = z.strictObject({
+  issue_ids: z
+    .array(IdSchema)
+    .min(1)
+    .max(500)
+    .describe('IDs of the issues (their numbers on the Issues page, such as "12" for #12).'),
+});
+
+/** The course's issue IDs among `issueIds`; refused if any is not the course's. */
+async function selectIssueIds(ctx: CourseActionContext, issueIds: string[]) {
+  const ids = canonicalIds(issueIds);
+  const foundIds = await selectIssuesByIdsInCourse({ course_id: ctx.course.id, issue_ids: ids });
+  const found = new Set(foundIds);
+  const missing = ids.filter((id) => !found.has(id));
+  if (missing.length > 0) {
+    throw new HttpStatusError(404, `This course has no issue with ID ${listSome(missing)}.`);
+  }
+  return foundIds;
+}
+
+export const issueActions = {
+  issues_close: action({
+    description:
+      'Close open issues, as on the Issues page. Issues that are already closed are left unchanged.',
+    courseRole: 'Editor',
+    input: IssuesInputSchema,
+    run: async ({ ctx, input }) => {
+      const issue_ids = await selectIssueIds(ctx, input.issue_ids);
+      const { updatedCount: closed } = await updateIssuesOpen({
+        issue_ids,
+        open: false,
+        course_id: ctx.course.id,
+        authn_user_id: ctx.user.id,
+      });
+      const unchanged = issue_ids.length - closed;
+      return {
+        summary: `Closed ${count(closed, 'issue')}${unchanged > 0 ? `, and left ${unchanged} already closed` : ''}.`,
+      };
+    },
+  }),
+  issues_reopen: action({
+    description:
+      'Reopen closed issues, as on the Issues page. Issues that are already open are left unchanged.',
+    courseRole: 'Editor',
+    input: IssuesInputSchema,
+    run: async ({ ctx, input }) => {
+      const issue_ids = await selectIssueIds(ctx, input.issue_ids);
+      const { updatedCount: reopened } = await updateIssuesOpen({
+        issue_ids,
+        open: true,
+        course_id: ctx.course.id,
+        authn_user_id: ctx.user.id,
+      });
+      const unchanged = issue_ids.length - reopened;
+      return {
+        summary: `Reopened ${count(reopened, 'issue')}${unchanged > 0 ? `, and left ${unchanged} already open` : ''}.`,
+      };
+    },
+  }),
+};
