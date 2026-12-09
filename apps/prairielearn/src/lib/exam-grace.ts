@@ -72,6 +72,7 @@ async function lockAssessmentInstanceForExamGrace(context: ExamGraceContext) {
 type ExamGraceSaveContext = ExamGraceContext & {
   credit: number | null;
   mode: EnumMode;
+  needsLockdownBrowser: boolean;
   hasQuestionPlanGrants: (question: Question) => Promise<boolean>;
 };
 
@@ -155,6 +156,9 @@ export async function saveExamGraceSubmission({
 
   const previous = await checkSave(context.assessmentInstance.open);
   if (previous) return previous;
+  if (context.needsLockdownBrowser) {
+    throw new HttpStatusError(403, 'Open this exam in LockDown Browser to save your answer.');
+  }
   const { variant, question } = await selectGraceVariant(context, variantId);
   const { variant_id, submitted_answer } = parseSubmissionBody(formData, question.type);
   if (!variant_id || !idsEqual(variant_id, variant.id)) {

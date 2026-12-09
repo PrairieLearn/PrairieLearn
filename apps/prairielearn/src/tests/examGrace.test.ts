@@ -19,6 +19,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { selectAccessControlRulesForAssessment } from '../lib/assessment-access-control/data.js';
 import { makeAssessmentInstance, selectAssessmentInstanceLog } from '../lib/assessment.js';
+import * as authn from '../lib/authn.js';
 import { EXAM_GRACE_SERVER_DURATION_MS } from '../lib/client/exam-grace.js';
 import { getAssessmentInstanceTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
@@ -104,6 +105,10 @@ async function createFixture(
     questionUrl,
     variantId: helperClient.extractAndSaveVariantId({}, page.$, '.question-form'),
     questionCsrfToken: helperClient.getCSRFToken(page.$),
+    sessionCookies: page.headers
+      .getSetCookie()
+      .map((value) => value.split(';')[0])
+      .join('; '),
   };
 }
 
@@ -115,7 +120,7 @@ function client(
   mode = fixture.mode,
   user = fixture.user,
   password?: string,
-  requestedUid?: string,
+  extraCookies?: string,
 ) {
   const url = getAssessmentInstanceTrpcUrl({
     courseInstanceId,
@@ -132,7 +137,7 @@ function client(
             { url, authn_user_id: user.id },
             config.secretKey,
           ),
-          Cookie: `${cookie(date, mode, password)}${requestedUid ? `; pl2_requested_uid=${requestedUid}` : ''}`,
+          Cookie: [cookie(date, mode, password), extraCookies].filter(Boolean).join('; '),
         },
       }),
     ],
@@ -245,7 +250,14 @@ describe('Exam grace server', { concurrent: false }, () => {
       await withConfig({ features: { 'exam-grace-period': false } }, () =>
         withUser(instructor, async () => {
           const impersonating = (date: Date) =>
-            client(fixture, date, fixture.mode, instructor, undefined, fixture.user.uid);
+            client(
+              fixture,
+              date,
+              fixture.mode,
+              instructor,
+              undefined,
+              `pl2_requested_uid=${fixture.user.uid}`,
+            );
           await features.enable('exam-grace-period', { user_id: instructor.id });
           try {
             await expect(
@@ -646,6 +658,55 @@ describe('Exam grace server', { concurrent: false }, () => {
       );
     },
   );
+
+  test('requires LockDown Browser for new grace saves but confirms an already-saved answer in either browser', async () => {
+    const [user] = await generateAndEnrollUsers({ count: 1, course_instance_id: courseInstanceId });
+    await withConfig({ features: { 'exam-grace-period': true } }, () =>
+      withUser(user, () =>
+        withPTReservation(
+          {
+            userId: user.id,
+            accessStart: start,
+            accessEnd: deadline,
+            examUuid: exam1AutomaticTestSuite.examUuid,
+            lockdownBrowser: true,
+          },
+          async () => {
+            // Establish the fixture session with the same browser flag as a PrairieTest sign-in.
+            const loadUser = authn.loadUser;
+            using login = vi.spyOn(authn, 'loadUser');
+            login.mockImplementationOnce((req, res, params, options) =>
+              loadUser(req, res, params, { ...options, lockdownBrowser: true }),
+            );
+            const fixture = await createFixture(user, { prairieTest: true });
+            const save = saveInput(fixture);
+            const regular = client(fixture, at(1_000), 'Public');
+            const lockdown = client(
+              fixture,
+              at(1_000),
+              'Public',
+              user,
+              undefined,
+              fixture.sessionCookies,
+            );
+
+            await expect(regular.save.mutate(save)).rejects.toMatchObject({
+              data: { code: 'FORBIDDEN' },
+            });
+            const saved = await lockdown.save.mutate(save);
+            expect(await regular.save.mutate(save)).toEqual(saved);
+            expect(
+              await queryScalar(
+                sql.count_submissions,
+                { variant_id: fixture.variantId },
+                z.number(),
+              ),
+            ).toBe(1);
+          },
+        ),
+      ),
+    );
+  });
 
   test.each(['modern', 'legacy'] as const)(
     'allows bounded PrairieTest recovery after ordinary access ends (%s)',

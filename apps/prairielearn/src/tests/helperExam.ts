@@ -62,11 +62,13 @@ export async function withPTReservation<T>(
     accessStart,
     accessEnd,
     examUuid,
+    lockdownBrowser = false,
   }: {
     userId: string;
     accessStart: Date;
     accessEnd: Date;
     examUuid: string;
+    lockdownBrowser?: boolean;
   },
   fn: () => Promise<T>,
 ) {
@@ -76,6 +78,7 @@ export async function withPTReservation<T>(
       access_start: accessStart,
       access_end: accessEnd,
       exam_uuid: examUuid,
+      lockdown_browser: lockdownBrowser,
     });
     return await fn();
   } finally {
