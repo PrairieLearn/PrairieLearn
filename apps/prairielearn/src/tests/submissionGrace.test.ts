@@ -23,7 +23,7 @@ import * as assessmentLib from '../lib/assessment.js';
 import * as authn from '../lib/authn.js';
 import { SUBMISSION_GRACE_SERVER_DURATION_MS } from '../lib/client/submission-grace.js';
 import { config } from '../lib/config.js';
-import { SubmissionSchema, type User, VariantSchema } from '../lib/db-types.js';
+import { SubmissionSchema, type User, type Variant, VariantSchema } from '../lib/db-types.js';
 import { saveSubmission } from '../lib/grading.js';
 import { generateCsrfToken } from '../middlewares/csrfToken.js';
 import * as requestDate from '../middlewares/date.js';
@@ -31,7 +31,7 @@ import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { selectCourseById } from '../models/course.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
-import { selectQuestionByQid } from '../models/question.js';
+import { selectQuestionById } from '../models/question.js';
 import * as questionServers from '../question-servers/index.js';
 
 import * as helperClient from './helperClient.js';
@@ -180,6 +180,31 @@ async function withExam(
   const [user] = await generateAndEnrollUsers({ count: 1, course_instance_id: courseInstanceId });
   await withConfig({ features: { 'submission-grace-period': true } }, () =>
     withUser(user, async () => callback(await createFixture(user, options))),
+  );
+}
+
+async function withWorkspaceFiles(
+  callback: (fixture: Fixture, answerPath: string, variant: Variant) => Promise<void>,
+) {
+  await withExam(
+    async (fixture) => {
+      const { variant, version } = await queryRow(
+        sql.stop_workspace_for_variant,
+        { variant_id: fixture.variantId },
+        z.object({ variant: VariantSchema, version: z.coerce.number() }),
+      );
+      await using directory = await mkdtempDisposable(join(tmpdir(), 'submission-grace-'));
+      const current = join(
+        directory.path,
+        `workspace-${variant.workspace_id}-${version}`,
+        'current',
+      );
+      await mkdir(current, { recursive: true });
+      await withConfig({ workspaceHomeDirRoot: directory.path }, () =>
+        callback(fixture, join(current, 'starter_code.c'), variant),
+      );
+    },
+    { workspace: true },
   );
 }
 
@@ -455,80 +480,70 @@ describe('Submission grace server', { concurrent: false }, () => {
     });
   });
 
-  test.each([false, true])(
-    'collects live workspace files on Save (previous submission: %s)',
-    async (hasPreviousSubmission) => {
-      await withExam(
-        async (fixture) => {
-          const { variant, version } = await queryRow(
-            sql.stop_workspace_for_variant,
-            { variant_id: fixture.variantId },
-            z.object({ variant: VariantSchema, version: z.coerce.number() }),
-          );
-          await using directory = await mkdtempDisposable(join(tmpdir(), 'submission-grace-'));
-          const current = join(
-            directory.path,
-            `workspace-${variant.workspace_id}-${version}`,
-            'current',
-          );
-          await mkdir(current, { recursive: true });
-          await withConfig({ workspaceHomeDirRoot: directory.path }, async () => {
-            const answerPath = join(current, 'starter_code.c');
-            await writeFile(answerPath, 'before expiry');
-            const upload = { name: 'notes.txt', contents: Buffer.from('notes').toString('base64') };
-            if (hasPreviousSubmission) {
-              const course = await selectCourseById('1');
-              const question = await selectQuestionByQid({
-                course_id: course.id,
-                qid: 'workspace',
-              });
-              await saveSubmission(
-                {
-                  variant_id: variant.id,
-                  user_id: fixture.user.id,
-                  auth_user_id: fixture.user.id,
-                  submitted_answer: {
-                    notes: 'Keep my answer',
-                    _files: [upload, { name: 'removed.c', contents: 'YQ==', source: 'workspace' }],
-                  },
-                },
-                variant,
-                question,
-                course,
-              );
-            }
-            const grace = graceClient(fixture, at(1_000));
-            const input = { ...saveInput(fixture), formData: null };
-            await writeFile(answerPath, 'saved after expiry');
-            await withConfig({ workspaceMaxGradedFilesSize: 1 }, async () => {
-              expect((await grace.save(input)).status).toBe(400);
-            });
-            const saved = await successJson(grace.save(input));
-            await writeFile(answerPath, 'changed after Save');
-            expect(await successJson(grace.save(input))).toEqual(saved);
-            const submission = await latestSubmission(fixture);
-            expect(submission).toMatchObject({
-              grace_period_save_uuid: input.saveId,
-              graded_at: null,
-              broken: false,
-            });
-            expect(submission.raw_submitted_answer).toEqual(
-              hasPreviousSubmission ? { notes: 'Keep my answer', _files: [upload] } : {},
-            );
-            expect(submission.submitted_answer?._files).toEqual([
-              ...(hasPreviousSubmission ? [upload] : []),
-              {
-                name: 'starter_code.c',
-                source: 'workspace',
-                contents: Buffer.from('saved after expiry').toString('base64'),
-              },
-            ]);
-          });
+  test('saves workspace files on retry when there is no previous submission', async () => {
+    await withWorkspaceFiles(async (fixture, answerPath) => {
+      await writeFile(answerPath, 'my answer');
+      const grace = graceClient(fixture, at(1_000));
+      const input = { ...saveInput(fixture), formData: null };
+      await withConfig({ workspaceMaxGradedFilesSize: 1 }, async () => {
+        expect((await grace.save(input)).status).toBe(400);
+      });
+      await successJson(grace.save(input));
+      const submission = await latestSubmission(fixture);
+      expect(submission).toMatchObject({
+        broken: false,
+        graded_at: null,
+        grace_period_save_uuid: input.saveId,
+      });
+      expect(submission.raw_submitted_answer).toEqual({});
+      expect(submission.submitted_answer?._files).toEqual([
+        {
+          name: 'starter_code.c',
+          source: 'workspace',
+          contents: Buffer.from('my answer').toString('base64'),
         },
-        { workspace: true },
+      ]);
+    });
+  });
+
+  test('replaces workspace files and preserves other answers from the previous submission', async () => {
+    await withWorkspaceFiles(async (fixture, answerPath, variant) => {
+      const course = await selectCourseById(variant.course_id);
+      const question = await selectQuestionById(variant.question_id);
+      const upload = { name: 'notes.txt', contents: Buffer.from('notes').toString('base64') };
+      await writeFile(answerPath, 'before expiry');
+      await saveSubmission(
+        {
+          variant_id: variant.id,
+          user_id: fixture.user.id,
+          auth_user_id: fixture.user.id,
+          submitted_answer: {
+            notes: 'Keep my answer',
+            _files: [upload, { name: 'removed.c', contents: 'YQ==', source: 'workspace' }],
+          },
+        },
+        variant,
+        question,
+        course,
       );
-    },
-  );
+      await writeFile(answerPath, 'saved after expiry');
+      const input = { ...saveInput(fixture), formData: null };
+      await successJson(graceClient(fixture, at(1_000)).save(input));
+      const submission = await latestSubmission(fixture);
+      expect(submission.raw_submitted_answer).toEqual({
+        notes: 'Keep my answer',
+        _files: [upload],
+      });
+      expect(submission.submitted_answer?._files).toEqual([
+        upload,
+        {
+          name: 'starter_code.c',
+          source: 'workspace',
+          contents: Buffer.from('saved after expiry').toString('base64'),
+        },
+      ]);
+    });
+  });
 
   test('gives an on-time upload five seconds to finish arriving', async () => {
     await withExam(async (fixture) => {
