@@ -22,6 +22,7 @@ export type OauthScope = keyof typeof OAUTH_SCOPES;
 export const OAUTH_SCOPE_LABELS: Record<OauthScope, string> = {
   'skills:read': 'Course instructions',
   'course:sync': 'Sync courses',
+  'course_data:read': 'Course data',
 };
 
 export const OAUTH_SCOPE_NAMES = Object.keys(OAUTH_SCOPES) as OauthScope[];
