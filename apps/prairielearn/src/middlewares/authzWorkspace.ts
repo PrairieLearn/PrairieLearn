@@ -7,6 +7,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { getExamGraceOverviewUrl } from '../lib/client/exam-grace.js';
 import { type Course, type Question, UserSchema } from '../lib/db-types.js';
+import { isExamGraceEnabled } from '../lib/exam-grace-context.js';
 import { getModeForRequest } from '../lib/exam-mode.js';
 import { features } from '../lib/features/index.js';
 import { isEnterprise } from '../lib/license.js';
@@ -142,11 +143,10 @@ export default function authzWorkspace(
           res.locals.assessment.type === 'Exam' &&
           res.locals.authz_result.authorized_edit &&
           res.locals.assessment_instance_time_limit_expired &&
-          (await features.enabled('exam-grace-period', {
-            institution_id: res.locals.course.institution_id,
-            course_id: res.locals.course.id,
-            course_instance_id: res.locals.course_instance.id,
-            user_id: res.locals.authn_user.id,
+          (await isExamGraceEnabled({
+            course: res.locals.course,
+            course_instance: res.locals.course_instance,
+            user: res.locals.user,
           }))
         ) {
           res.redirect(

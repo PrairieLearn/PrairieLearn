@@ -83,7 +83,10 @@ WHERE
   )
   AND (
     $reference_date::timestamptz IS NULL
-    OR $reference_date BETWEEN r.access_start AND r.access_end
+    OR (
+      r.access_start <= COALESCE($as_of::timestamptz, $reference_date)
+      AND $reference_date <= r.access_end
+    )
   )
   AND (
     (
@@ -117,6 +120,9 @@ WHERE
     )
   )
 ORDER BY
+  CASE
+    WHEN $as_of::timestamptz IS NOT NULL THEN r.access_end
+  END DESC,
   (r.access_end <= $date_limit::timestamptz) DESC,
   r.id
 LIMIT

@@ -20,10 +20,7 @@ export default defineConfig({
         '@prairielearn/require-trpc-permission-middleware': [
           'error',
           {
-            additionalPermissionMiddlewareNames: [
-              'requireAssessmentInstanceAccess',
-              'requireExamGraceCapability',
-            ],
+            additionalPermissionMiddlewareNames: ['requireExamGraceAccess'],
           },
         ],
       },

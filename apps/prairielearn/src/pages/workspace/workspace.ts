@@ -63,7 +63,7 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
               assessment_instance: res.locals.assessment_instance,
               user: res.locals.user,
               authn_user: res.locals.authn_user,
-              authz_data: res.locals.authz_data,
+              assessment_instance_remaining_ms: res.locals.assessment_instance_remaining_ms,
               authz_result: res.locals.authz_result,
               req_date: res.locals.req_date,
             })

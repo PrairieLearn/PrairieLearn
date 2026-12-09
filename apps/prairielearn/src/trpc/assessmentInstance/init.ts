@@ -1,18 +1,15 @@
-import { TRPCError, type TRPCMiddlewareFunction, initTRPC } from '@trpc/server';
+import { TRPCError, initTRPC } from '@trpc/server';
 import type { CreateExpressContextOptions } from '@trpc/server/adapters/express';
+import type { Request } from 'express';
 import superjson from 'superjson';
 import { z } from 'zod';
 
-import { HttpStatusError } from '@prairielearn/error';
 import { appErrorFormatter } from '@prairielearn/trpc/server';
 import { IdSchema, parseRequestParams } from '@prairielearn/zod';
 
-import {
-  type VerifiedExamGraceContext,
-  verifyExamGraceContext,
-} from '../../lib/exam-grace-context.js';
+import { selectOptionalExamGraceAccess } from '../../lib/exam-grace-context.js';
 import type { ResLocalsForPage } from '../../lib/res-locals.js';
-import { selectAndAuthzAssessmentInstance } from '../../middlewares/selectAndAuthzAssessmentInstance.js';
+import { hasCorrectAssessmentPassword } from '../../middlewares/studentAssessmentAccess.js';
 
 const ParamsSchema = z.object({ assessment_instance_id: IdSchema });
 
@@ -24,10 +21,6 @@ export function createContext({ req, res }: CreateExpressContextOptions) {
     res,
     locals,
     assessmentInstanceId: params.assessment_instance_id,
-    course: locals.course,
-    courseInstance: locals.course_instance,
-    user: locals.user,
-    authnUser: locals.authn_user,
   };
 }
 
@@ -38,40 +31,29 @@ export const t = initTRPC.context<TRPCContext>().create({
   errorFormatter: appErrorFormatter,
 });
 
-export const requireAssessmentInstanceAccess = t.middleware(async ({ ctx, next }) => {
-  try {
-    await selectAndAuthzAssessmentInstance(ctx.req, ctx.res);
-  } catch (err) {
-    if (err instanceof HttpStatusError && err.status === 403) {
-      throw new TRPCError({ code: 'FORBIDDEN', message: err.message, cause: err });
-    }
-    throw err;
+export function requireAssessmentPassword(req: Request, password: string | null) {
+  if (!hasCorrectAssessmentPassword(req, password)) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: 'The current assessment password is required',
+    });
   }
-  const assessmentInstanceLocals = ctx.res.locals as ResLocalsForPage<'assessment-instance'>;
-  return next({ ctx: { assessmentInstanceLocals } });
-});
+}
 
-// This middleware requires the procedure's input parser to validate the token first.
-export const requireExamGraceCapability: TRPCMiddlewareFunction<
-  TRPCContext,
-  object,
-  object,
-  { grace: VerifiedExamGraceContext },
-  { token: string }
-> = async ({ input, ctx, next }) => {
-  const grace = await verifyExamGraceContext({
-    token: input.token,
-    assessmentInstanceId: ctx.assessmentInstanceId,
-    course: ctx.course,
-    courseInstance: ctx.courseInstance,
-    user: ctx.user,
-    authnUser: ctx.authnUser,
-  });
+export const requireExamGraceAccess = t.middleware(async ({ ctx, next }) => {
+  const grace = await selectOptionalExamGraceAccess(
+    ctx.locals,
+    ctx.assessmentInstanceId,
+    ctx.req.ip,
+  );
   if (!grace) {
     throw new TRPCError({
       code: 'FORBIDDEN',
       message: 'This exam saving period is no longer available',
     });
   }
+  if (grace.deadline === null || ctx.locals.req_date < grace.deadline) {
+    requireAssessmentPassword(ctx.req, grace.password);
+  }
   return next({ ctx: { grace } });
-};
+});

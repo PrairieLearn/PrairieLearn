@@ -10,8 +10,7 @@ import { PageLayout } from '../../components/PageLayout.js';
 import { compiledScriptTag } from '../../lib/assets.js';
 import { getAssessmentInstanceTrpcUrl } from '../../lib/client/url.js';
 import { config } from '../../lib/config.js';
-import { canUseOrdinaryExamOverview } from '../../lib/exam-grace-context.js';
-import { features } from '../../lib/features/index.js';
+import { canUseOrdinaryExamOverview, isExamGraceEnabled } from '../../lib/exam-grace-context.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { selectOptionalAuthorizedAssessmentInstance } from '../../middlewares/selectAndAuthzAssessmentInstance.js';
 
@@ -22,7 +21,7 @@ router.get(
   '/',
   typedAsyncHandler<'course-instance'>(async (req, res, next) => {
     const params = parseRequestParams(req, ParamsSchema);
-    if (!(await features.enabledFromLocals('exam-grace-period', res.locals))) return next();
+    if (!(await isExamGraceEnabled(res.locals))) return next();
     const ids = {
       courseInstanceId: res.locals.course_instance.id,
       assessmentInstanceId: params.assessment_instance_id,

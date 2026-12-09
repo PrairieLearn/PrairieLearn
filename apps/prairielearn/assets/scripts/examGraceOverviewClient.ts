@@ -1,23 +1,16 @@
+import { TRPCClientError } from '@trpc/client';
+
 import { decodeData, onDocumentReady } from '@prairielearn/browser-utils';
 
-import { readExamGraceToken } from '../../src/lib/client/exam-grace.js';
+import { examGraceRequestOptions } from '../../src/lib/client/exam-grace.js';
 import {
   type AssessmentInstanceTrpcClientOptions,
   createAssessmentInstanceTrpcClient,
 } from '../../src/trpc/assessmentInstance/client.js';
 
-import {
-  createExamGraceStatusRequests,
-  isExamGraceForbidden,
-} from './lib/examGraceStatusRequests.js';
-
 onDocumentReady(() => {
   const options = decodeData<AssessmentInstanceTrpcClientOptions>('exam-grace-overview-data');
   const client = createAssessmentInstanceTrpcClient(options);
-  const requests = createExamGraceStatusRequests(
-    client,
-    readExamGraceToken(options.assessmentInstanceId),
-  );
   const heading = document.getElementById('exam-grace-heading')!;
   const message = document.getElementById('exam-grace-message')!;
   const countdown = document.getElementById('exam-grace-countdown')!;
@@ -43,7 +36,8 @@ onDocumentReady(() => {
     clearTimers();
     retry.classList.add('d-none');
     try {
-      const { status, startedAt } = await requests.load();
+      const startedAt = performance.now();
+      const status = await client.examGrace.status.query(undefined, examGraceRequestOptions());
       if (status.phase === 'untimed' || status.phase === 'active') {
         window.location.replace(ordinaryOverview);
       } else if (status.phase === 'grace') {
@@ -69,10 +63,11 @@ onDocumentReady(() => {
         if (remaining > 0) {
           timeout = window.setTimeout(() => void refresh(), remaining);
         } else {
-          const finished = await requests.finish();
-          if (finished.status === 'untimed' || finished.status === 'active') {
-            window.location.replace(ordinaryOverview);
-          } else if (finished.status === 'finished') {
+          const finished = await client.examGrace.finish.mutate(
+            undefined,
+            examGraceRequestOptions(),
+          );
+          if (finished.status === 'finished') {
             window.location.replace(`${ordinaryOverview}?timeLimitExpired=true`);
           } else {
             timeout = window.setTimeout(() => void refresh(), 2000);
@@ -80,7 +75,7 @@ onDocumentReady(() => {
         }
       }
     } catch (error) {
-      if (isExamGraceForbidden(error)) {
+      if (error instanceof TRPCClientError && error.data?.code === 'FORBIDDEN') {
         unavailable();
         return;
       }

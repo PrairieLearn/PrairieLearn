@@ -1,8 +1,8 @@
 import type { ServerClock } from './serverClock.js';
 
 interface CountdownUpdate {
-  serverRemainingMS: number;
-  serverTimeLimitMS: number;
+  serverRemainingMS: number | null;
+  serverTimeLimitMS: number | null;
   serverNow?: string;
 }
 
@@ -16,7 +16,6 @@ export function setupCountdown<T extends CountdownUpdate>(options: {
   confirmExpiryWithServer?: boolean;
   signal?: AbortSignal;
   onTimerOut?: () => void;
-  serverUpdateHeaders?: HeadersInit;
   onServerUpdate?: (data: T) => void;
   onRemainingTime?: Record<number, () => void>;
   onServerUpdateFail?: (remainingMS: number) => void;
@@ -59,8 +58,8 @@ export function setupCountdown<T extends CountdownUpdate>(options: {
 
   function handleServerResponseRemainingMS(data: CountdownUpdate, sampleAgeMS = 0) {
     if (options.signal?.aborted) return;
-    serverRemainingMS = data.serverRemainingMS - sampleAgeMS;
-    serverTimeLimitMS = data.serverTimeLimitMS;
+    serverRemainingMS = (data.serverRemainingMS ?? 0) - sampleAgeMS;
+    serverTimeLimitMS = data.serverTimeLimitMS ?? 0;
     clientStart = Date.now();
     monotonicStart = performance.now();
 
@@ -86,14 +85,13 @@ export function setupCountdown<T extends CountdownUpdate>(options: {
       const requestedAt = performance.now();
       fetch(options.serverUpdateURL, {
         signal: options.signal,
-        headers: options.serverUpdateHeaders,
       })
         .then(async (response) => {
           const data: T = await response.json();
           if (options.signal?.aborted) return;
           let sampleAgeMS = 0;
           if (options.serverClock) {
-            // Polls may overlap. Compare server samples before replacing the timer or its grant.
+            // Polls may overlap. Compare server samples before replacing the timer.
             if (lastSample) {
               const older =
                 data.serverNow && lastSample.serverNow && data.serverNow !== lastSample.serverNow

@@ -18,11 +18,11 @@ import type { File } from '../../lib/db-types.js';
 import { createExamGraceClientConfig } from '../../lib/exam-grace-client.js';
 import {
   canUseOrdinaryExamOverview,
+  isExamGraceEnabled,
   resolveExamGraceDeadline,
   selectOptionalExamGraceInstance,
 } from '../../lib/exam-grace-context.js';
 import { finishExamGraceIfEnabled } from '../../lib/exam-grace.js';
-import { features } from '../../lib/features/index.js';
 import { deleteFile, uploadFile } from '../../lib/file-store.js';
 import {
   getGroupConfig,
@@ -60,7 +60,7 @@ router.get(
       Object.assign(res.locals, instance);
       if (canUseOrdinaryExamOverview(instance)) return next();
     }
-    if (await features.enabledFromLocals('exam-grace-period', res.locals)) {
+    if (await isExamGraceEnabled(res.locals)) {
       // After a PrairieTest reservation ends, ordinary access can no longer find it.
       const current =
         instance ??
@@ -76,6 +76,7 @@ router.get(
           assessmentInstance: current.assessment_instance,
           userId: res.locals.user.id,
           examAccessEnd: instance?.authz_result.exam_access_end ?? null,
+          asOf: res.locals.req_date,
         });
         if (expiry && expiry.deadline <= res.locals.req_date) {
           res.redirect(

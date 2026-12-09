@@ -1,6 +1,5 @@
 import { Router } from 'express';
 
-import { createExamGraceContext } from '../../lib/exam-grace-context.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import selectAndAuthzAssessmentInstance from '../../middlewares/selectAndAuthzAssessmentInstance.js';
 import studentAssessmentAccess from '../../middlewares/studentAssessmentAccess.js';
@@ -12,23 +11,20 @@ router.use(studentAssessmentAccess);
 
 router.get(
   '/',
-  typedAsyncHandler<'assessment-instance'>(async (req, res, next) => {
+  typedAsyncHandler<'assessment-instance'>(async (_req, res, next) => {
     if (res.locals.assessment.type !== 'Exam') return next();
 
-    // Deliver the grant and its timer together, even for extensions shorter than one polling interval.
-    const includeGrant = req.get('X-Exam-Grace') === '1';
-    if (includeGrant) res.set('Cache-Control', 'private, no-store');
-    const context = includeGrant ? await createExamGraceContext(res.locals) : null;
+    res.set('Cache-Control', 'private, no-store');
     res.send(
       JSON.stringify({
-        ...(includeGrant
-          ? {
-              examGrace: context,
-              serverNow: res.locals.req_date.toISOString(),
-            }
-          : {}),
+        serverNow: res.locals.req_date.toISOString(),
         serverRemainingMS: res.locals.assessment_instance_remaining_ms,
         serverTimeLimitMS: res.locals.assessment_instance_time_limit_ms,
+        untimed:
+          res.locals.assessment_instance_remaining_ms === null &&
+          res.locals.assessment_instance.open &&
+          res.locals.authz_result.active &&
+          res.locals.authz_result.authorized_edit,
       }),
     );
   }),
