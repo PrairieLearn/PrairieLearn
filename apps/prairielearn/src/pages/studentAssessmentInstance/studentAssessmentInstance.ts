@@ -13,7 +13,6 @@ import {
 } from '../../lib/assessment.js';
 import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
 import type { File } from '../../lib/db-types.js';
-import { finishExamGraceIfEnabled } from '../../lib/exam-grace.js';
 import { deleteFile, uploadFile } from '../../lib/file-store.js';
 import {
   getGroupConfig,
@@ -25,6 +24,7 @@ import {
 import { canUserAssignGroupRoles } from '../../lib/groups.shared.js';
 import { idsEqual } from '../../lib/id.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
+import { finishSubmissionGraceIfEnabled } from '../../lib/submission-grace.js';
 import clientFingerprint, { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import logPageView from '../../middlewares/logPageView.js';
 import selectAndAuthzAssessmentInstance from '../../middlewares/selectAndAuthzAssessmentInstance.js';
@@ -163,7 +163,7 @@ router.post(
 
       const clientFingerprintId = await getClientFingerprintId(req, res);
       const grace = timeLimitFinish
-        ? await finishExamGraceIfEnabled(
+        ? await finishSubmissionGraceIfEnabled(
             res.locals as ResLocalsForPage<'assessment-instance'>,
             clientFingerprintId,
           )

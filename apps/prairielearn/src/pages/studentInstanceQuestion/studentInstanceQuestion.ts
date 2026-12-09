@@ -11,7 +11,6 @@ import { gradeAssessmentInstance } from '../../lib/assessment.js';
 import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
 import { getQuestionCopyTargets } from '../../lib/copy-content.js';
 import { type File } from '../../lib/db-types.js';
-import { finishExamGraceIfEnabled } from '../../lib/exam-grace.js';
 import { features } from '../../lib/features/index.js';
 import { deleteFile, uploadFile } from '../../lib/file-store.js';
 import { getQuestionGroupPermissions } from '../../lib/groups.js';
@@ -20,6 +19,7 @@ import { reportIssueFromForm } from '../../lib/issues.js';
 import { getAndRenderVariant, renderPanelsForSubmission } from '../../lib/question-render.js';
 import { processSubmission } from '../../lib/question-submission.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
+import { finishSubmissionGraceIfEnabled } from '../../lib/submission-grace.js';
 import { getCanonicalHost } from '../../lib/url.js';
 import clientFingerprint from '../../middlewares/clientFingerprint.js';
 import { enterpriseOnly } from '../../middlewares/enterpriseOnly.js';
@@ -235,7 +235,10 @@ router.post(
       }
 
       const overviewUrl = `${res.locals.urlPrefix}/assessment_instance/${res.locals.assessment_instance.id}`;
-      const grace = await finishExamGraceIfEnabled(res.locals, res.locals.client_fingerprint_id);
+      const grace = await finishSubmissionGraceIfEnabled(
+        res.locals,
+        res.locals.client_fingerprint_id,
+      );
       if (grace?.status === 'waiting') return res.redirect(overviewUrl);
       if (!grace) {
         await gradeAssessmentInstance({

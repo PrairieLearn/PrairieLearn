@@ -407,7 +407,7 @@ export async function initExpress(): Promise<Express> {
     // Grace saves need the same room as ordinary forms for uploads of up to 5 MiB
     // before base64 encoding.
     const limit =
-      /^\/pl\/course_instance\/\d+\/assessment_instance\/\d+\/trpc\/examGrace\.save\/?$/.test(
+      /^\/pl\/course_instance\/\d+\/assessment_instance\/\d+\/trpc\/submissionGrace\.save\/?$/.test(
         req.path,
       )
         ? MAX_SUBMISSION_BODY_BYTES

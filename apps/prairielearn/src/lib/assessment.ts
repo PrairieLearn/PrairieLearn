@@ -24,12 +24,12 @@ import {
   type User,
   VariantSchema,
 } from './db-types.js';
-import { shouldDeferExamAutoFinish } from './exam-grace-context.js';
 import { gradeVariant } from './grading.js';
 import { getGroupId } from './groups.js';
 import * as ltiOutcomes from './ltiOutcomes.js';
 import { renderMustache } from './mustache.js';
 import { createServerJob } from './server-jobs.js';
+import { shouldDeferExamAutoFinish } from './submission-grace-context.js';
 
 const debug = debugfn('prairielearn:assessment');
 const sql = sqldb.loadSqlEquiv(import.meta.url);

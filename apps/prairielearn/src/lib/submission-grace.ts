@@ -14,9 +14,9 @@ import { selectOptionalSubmissionIdByGracePeriodSaveUuid } from '../models/submi
 
 import { closeAssessmentInstance, gradeAssessmentInstance } from './assessment.js';
 import {
-  EXAM_GRACE_CLIENT_DURATION_MS,
-  EXAM_GRACE_SERVER_DURATION_MS,
-} from './client/exam-grace.js';
+  SUBMISSION_GRACE_CLIENT_DURATION_MS,
+  SUBMISSION_GRACE_SERVER_DURATION_MS,
+} from './client/submission-grace.js';
 import {
   AssessmentInstanceSchema,
   type Course,
@@ -27,20 +27,20 @@ import {
   QuestionSchema,
   VariantSchema,
 } from './db-types.js';
-import {
-  type ExamGraceContext,
-  isExamGraceDeadlineCurrent,
-  isExamGraceEnabled,
-  resolveExamGraceDeadline,
-} from './exam-grace-context.js';
 import { insertParsedSubmission, parseSubmission } from './grading.js';
 import { getGroupConfig, getGroupInfo, getQuestionGroupPermissions } from './groups.js';
 import { idsEqual } from './id.js';
 import { parseSubmissionBody } from './question-submission.js';
 import type { ResLocalsForPage } from './res-locals.js';
+import {
+  type SubmissionGraceContext,
+  isSubmissionGraceDeadlineCurrent,
+  isSubmissionGraceEnabled,
+  resolveSubmissionGraceDeadline,
+} from './submission-grace-context.js';
 
 const sql = loadSqlEquiv(import.meta.url);
-const EXAM_GRACE_UPLOAD_ALLOWANCE_MS = 5_000;
+const SUBMISSION_GRACE_UPLOAD_ALLOWANCE_MS = 5_000;
 
 const GraceVariantSchema = z.object({
   variant: VariantSchema,
@@ -57,26 +57,26 @@ async function lockAssessmentInstance(assessmentInstanceId: string) {
   );
 }
 
-async function lockAssessmentInstanceForExamGrace(context: ExamGraceContext) {
+async function lockAssessmentInstanceForSubmissionGrace(context: SubmissionGraceContext) {
   const instance = await lockAssessmentInstance(context.assessmentInstance.id);
   if (context.reservationId !== null) {
     // A proctor may change the reservation independently of the assessment instance.
     await execute(sql.lock_reservation, { reservation_id: context.reservationId });
   }
-  if (!(await isExamGraceDeadlineCurrent({ ...context, assessmentInstance: instance }))) {
+  if (!(await isSubmissionGraceDeadlineCurrent({ ...context, assessmentInstance: instance }))) {
     throw new HttpStatusError(403, 'The exam deadline has changed');
   }
   return instance;
 }
 
-type ExamGraceSaveContext = ExamGraceContext & {
+type SubmissionGraceSaveContext = SubmissionGraceContext & {
   credit: number | null;
   mode: EnumMode;
   needsLockdownBrowser: boolean;
   hasQuestionPlanGrants: (question: Question) => Promise<boolean>;
 };
 
-async function selectGraceVariant(context: ExamGraceSaveContext, variantId: string) {
+async function selectGraceVariant(context: SubmissionGraceSaveContext, variantId: string) {
   const row = await queryOptionalRow(
     sql.select_variant,
     { variant_id: variantId, assessment_instance_id: context.assessmentInstance.id },
@@ -113,7 +113,7 @@ async function selectGraceVariant(context: ExamGraceSaveContext, variantId: stri
   return row;
 }
 
-export async function saveExamGraceSubmission({
+export async function saveSubmissionDuringGracePeriod({
   context,
   variantId,
   gracePeriodSaveUuid,
@@ -123,7 +123,7 @@ export async function saveExamGraceSubmission({
   clientFingerprintId,
   course,
 }: {
-  context: ExamGraceSaveContext;
+  context: SubmissionGraceSaveContext;
   variantId: string;
   gracePeriodSaveUuid: string;
   formData: Record<string, string | string[]>;
@@ -135,7 +135,7 @@ export async function saveExamGraceSubmission({
   if (requestStartedAt < context.deadline) {
     throw new HttpStatusError(403, 'This exam save is no longer available');
   }
-  const serverEnd = context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
+  const serverEnd = context.deadline.getTime() + SUBMISSION_GRACE_SERVER_DURATION_MS;
   async function checkSave(open: boolean) {
     const submissionId = await selectOptionalSubmissionIdByGracePeriodSaveUuid({
       assessment_instance_id: context.assessmentInstance.id,
@@ -147,7 +147,7 @@ export async function saveExamGraceSubmission({
     if (
       !open ||
       requestStartedAt.getTime() >= serverEnd ||
-      bodyParsedAt.getTime() > serverEnd + EXAM_GRACE_UPLOAD_ALLOWANCE_MS
+      bodyParsedAt.getTime() > serverEnd + SUBMISSION_GRACE_UPLOAD_ALLOWANCE_MS
     ) {
       throw new HttpStatusError(403, 'This exam is no longer accepting submissions');
     }
@@ -182,7 +182,7 @@ export async function saveExamGraceSubmission({
 
   return await runInTransactionAsync(async () => {
     // Finish, another Save, or a permissions change can happen while the answer is being parsed.
-    const instance = await lockAssessmentInstanceForExamGrace(context);
+    const instance = await lockAssessmentInstanceForSubmissionGrace(context);
     const concurrentSave = await checkSave(instance.open);
     if (concurrentSave) return concurrentSave;
     await selectGraceVariant(context, variantId);
@@ -191,9 +191,9 @@ export async function saveExamGraceSubmission({
   });
 }
 
-export function getExamGraceStatus(context: ExamGraceContext, now: Date) {
-  const clientEnd = context.deadline.getTime() + EXAM_GRACE_CLIENT_DURATION_MS;
-  const serverEnd = context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
+export function getSubmissionGraceStatus(context: SubmissionGraceContext, now: Date) {
+  const clientEnd = context.deadline.getTime() + SUBMISSION_GRACE_CLIENT_DURATION_MS;
+  const serverEnd = context.deadline.getTime() + SUBMISSION_GRACE_SERVER_DURATION_MS;
   return {
     serverNow: now.toISOString(),
     deadline: context.deadline.toISOString(),
@@ -212,21 +212,21 @@ export function getExamGraceStatus(context: ExamGraceContext, now: Date) {
   };
 }
 
-export async function finishExamGracePeriod({
+export async function finishSubmissionGracePeriod({
   context,
   now,
   clientFingerprintId,
 }: {
-  context: ExamGraceContext;
+  context: SubmissionGraceContext;
   now: () => Date;
   clientFingerprintId: string;
 }) {
   if (context.source === 'prairietest') return { status: 'expired' as const };
   const shouldGrade = await runInTransactionAsync(async () => {
-    const instance = await lockAssessmentInstanceForExamGrace(context);
+    const instance = await lockAssessmentInstanceForSubmissionGrace(context);
     // autoFinishExams retries grading if the request that closed the exam was interrupted.
     if (!instance.open) return false;
-    if (now().getTime() < context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS) {
+    if (now().getTime() < context.deadline.getTime() + SUBMISSION_GRACE_SERVER_DURATION_MS) {
       return null;
     }
     await closeAssessmentInstance({
@@ -252,7 +252,7 @@ export async function finishExamGracePeriod({
   return { status: 'finished' as const };
 }
 
-export async function finishExamGraceIfEnabled(
+export async function finishSubmissionGraceIfEnabled(
   locals: Pick<
     ResLocalsForPage<'assessment-instance'>,
     | 'course'
@@ -267,15 +267,16 @@ export async function finishExamGraceIfEnabled(
   >,
   clientFingerprintId: string,
 ) {
-  if (!locals.assessment_instance.date_limit || !(await isExamGraceEnabled(locals))) return null;
-  const expiry = await resolveExamGraceDeadline({
+  if (!locals.assessment_instance.date_limit || !(await isSubmissionGraceEnabled(locals)))
+    {return null;}
+  const expiry = await resolveSubmissionGraceDeadline({
     assessmentId: locals.assessment.id,
     assessmentInstance: locals.assessment_instance,
     userId: locals.user.id,
     examAccessEnd: locals.authz_result.exam_access_end,
   });
   if (!expiry) return null;
-  return await finishExamGracePeriod({
+  return await finishSubmissionGracePeriod({
     context: {
       assessment: locals.assessment,
       assessmentInstance: locals.assessment_instance,
