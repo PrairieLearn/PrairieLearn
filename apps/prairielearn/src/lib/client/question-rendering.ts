@@ -173,7 +173,8 @@ export function replaceCanvasesWithImages(
   const replacements: { layers: DrawingLayer[]; image: HTMLImageElement }[] = [];
   const collect = (root: ParentNode) => {
     const canvases = [...root.querySelectorAll('canvas')].filter(
-      (canvas) => canvas.width > 0 && canvas.height > 0,
+      // A canvas has no layout box when it or an ancestor has display: none.
+      (canvas) => canvas.width > 0 && canvas.height > 0 && canvas.getClientRects().length > 0,
     );
     for (const canvas of canvases) {
       if (++count > maxCanvases || canvas.width * canvas.height > maxPixels) {

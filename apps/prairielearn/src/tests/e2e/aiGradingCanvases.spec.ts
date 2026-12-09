@@ -354,6 +354,33 @@ test('captures inline and dynamically created canvases after registered asynchro
   expect(parts.filter((part) => part.type === 'file')).toHaveLength(2);
 });
 
+test('omits canvases hidden by display: none on themselves or their ancestors', async ({
+  baseURL,
+}) => {
+  const result = await prepareCanvasHtmlForAiGrading({
+    urlPrefix: `${baseURL}/pl/course_instance/1/instructor`,
+    assetScope: scope,
+    extraHeadersHtml: '<style>.hidden-drawing { display: none; }</style>',
+    panelHtml: `
+      <canvas id="visible" width="2" height="2" aria-label="Visible drawing"></canvas>
+      <canvas class="hidden-drawing" width="2" height="2" aria-label="Hidden drawing"></canvas>
+      <div style="display: none">
+        <canvas width="2" height="2" aria-label="Hidden parent drawing"></canvas>
+      </div>
+      <script>
+        const context = document.getElementById('visible').getContext('2d');
+        context.fillStyle = 'red';
+        context.fillRect(0, 0, 2, 2);
+      </script>`,
+  });
+  const $ = cheerio.load(result);
+  expect($('img')).toHaveLength(1);
+  expect($('img').attr('alt')).toBe('Visible drawing');
+  const png = Buffer.from($('img').attr('src')!.split(',')[1], 'base64');
+  const pixels = await sharp(png).ensureAlpha().raw().toBuffer();
+  expect([...pixels.subarray(0, 4)]).toEqual([255, 0, 0, 255]);
+});
+
 test('captures pl-drawing shapes and waits for asynchronous MathJax labels', async ({
   baseURL,
 }) => {
