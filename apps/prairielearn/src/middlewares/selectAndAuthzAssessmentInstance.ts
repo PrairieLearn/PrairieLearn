@@ -35,7 +35,9 @@ const SelectAndAuthzAssessmentInstanceBaseSchema = z.object({
   assessment: AssessmentSchema,
   assessment_set: AssessmentSetSchema,
   file_list: z.array(FileSchema),
-  instance_group_uid_list: z.array(z.string()),
+  instance_group_members: z.array(
+    z.object({ uid: z.string(), enrollment_id: IdSchema.nullable() }),
+  ),
 });
 
 // See `user_team_xor` constraint

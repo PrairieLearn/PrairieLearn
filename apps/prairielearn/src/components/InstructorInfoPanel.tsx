@@ -1,8 +1,7 @@
 import { formatDate, formatInterval } from '@prairielearn/formatter';
-import { type HtmlValue, html } from '@prairielearn/html';
+import { type HtmlValue, html, joinHtml } from '@prairielearn/html';
 import { DateFromISOString, IntervalSchema } from '@prairielearn/zod';
 
-import { getStudentEnrollmentUrl } from '../lib/client/url.js';
 import {
   type Assessment,
   type AssessmentInstance,
@@ -16,6 +15,7 @@ import {
 } from '../lib/db-types.js';
 
 import type { QuestionContext } from './QuestionContainer.types.js';
+import { UidLink } from './UidLink.js';
 
 export function InstructorInfoPanel({
   course,
@@ -29,7 +29,7 @@ export function InstructorInfoPanel({
   questionActions,
   variant,
   instance_group,
-  instance_group_uid_list,
+  instance_group_members,
   instance_user,
   instance_enrollment_id,
   authz_data,
@@ -48,7 +48,7 @@ export function InstructorInfoPanel({
   questionActions?: HtmlValue;
   variant?: Variant;
   instance_group?: Group | null;
-  instance_group_uid_list?: string[] | null;
+  instance_group_members?: { uid: string; enrollment_id: string | null }[] | null;
   instance_user?: User | null;
   instance_enrollment_id?: string | null;
   authz_data: Record<string, any>;
@@ -83,7 +83,7 @@ export function InstructorInfoPanel({
           instance_user,
           instance_enrollment_id,
           instance_group,
-          instance_group_uid_list,
+          instance_group_members,
           courseInstanceId: course_instance?.id,
         }),
         QuestionInfo({
@@ -126,13 +126,13 @@ function InstanceUserInfo({
   instance_user,
   instance_enrollment_id,
   instance_group,
-  instance_group_uid_list,
+  instance_group_members,
   courseInstanceId,
 }: {
   instance_user?: User | null;
   instance_enrollment_id?: string | null;
   instance_group?: Group | null;
-  instance_group_uid_list?: string[] | null;
+  instance_group_members?: { uid: string; enrollment_id: string | null }[] | null;
   courseInstanceId?: string;
 }) {
   if (instance_user == null && instance_group == null) return '';
@@ -149,25 +149,29 @@ function InstanceUserInfo({
             ? html`
                 <div class="d-flex flex-wrap">
                   <div class="pe-1">${instance_group.name}</div>
-                  <div class="pe-1">(${instance_group_uid_list?.join(', ')})</div>
+                  <div class="pe-1">
+                    (${joinHtml(
+                      (instance_group_members ?? []).map((member) =>
+                        UidLink({
+                          uid: member.uid,
+                          enrollmentId: member.enrollment_id,
+                          courseInstanceId,
+                        }),
+                      ),
+                      ', ',
+                    )})
+                  </div>
                 </div>
               `
             : html`
                 <div class="d-flex flex-wrap mt-2">
                   <div class="pe-1">${instance_user?.name}</div>
                   <div class="pe-1">
-                    ${
-                      // Enrollment ID is not expected to be null, this is a
-                      // defensive check for potential old instances with
-                      // deleted enrollments
-                      instance_enrollment_id && courseInstanceId
-                        ? html`<a
-                            href="${getStudentEnrollmentUrl(courseInstanceId, instance_enrollment_id)}"
-                          >
-                            ${instance_user?.uid}
-                          </a>`
-                        : instance_user?.uid
-                    }
+                    ${UidLink({
+                      uid: instance_user?.uid ?? '',
+                      enrollmentId: instance_enrollment_id,
+                      courseInstanceId,
+                    })}
                   </div>
                 </div>
               `

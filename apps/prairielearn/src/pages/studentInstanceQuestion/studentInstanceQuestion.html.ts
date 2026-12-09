@@ -282,7 +282,7 @@ export function StudentInstanceQuestion({
             question: resLocals.question,
             variant: renderState?.variant ?? undefined,
             instance_group: resLocals.instance_group,
-            instance_group_uid_list: resLocals.instance_group_uid_list,
+            instance_group_members: resLocals.instance_group_members,
             instance_user: resLocals.instance_user,
             instance_enrollment_id: resLocals.instance_enrollment_id,
             authz_data: resLocals.authz_data,

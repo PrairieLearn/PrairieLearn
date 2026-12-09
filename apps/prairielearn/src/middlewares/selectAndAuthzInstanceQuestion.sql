@@ -43,6 +43,28 @@ WITH
     WHERE
       f.instance_question_id = $instance_question_id
       AND f.deleted_at IS NULL
+  ),
+  team_members AS (
+    SELECT
+      tu.team_id,
+      jsonb_agg(
+        jsonb_build_object('uid', u.uid, 'enrollment_id', e.id)
+        ORDER BY
+          u.uid
+      ) AS members
+    FROM
+      instance_questions AS iq
+      JOIN assessment_instances AS ai ON (ai.id = iq.assessment_instance_id)
+      JOIN team_users AS tu ON (tu.team_id = ai.team_id)
+      JOIN users AS u ON (u.id = tu.user_id)
+      LEFT JOIN enrollments AS e ON (
+        e.user_id = u.id
+        AND e.course_instance_id = $course_instance_id
+      )
+    WHERE
+      iq.id = $instance_question_id
+    GROUP BY
+      tu.team_id
   )
 SELECT
   to_jsonb(ai) AS assessment_instance,
@@ -50,7 +72,7 @@ SELECT
   e.id AS instance_enrollment_id,
   users_get_displayed_role (u.id, ci.id) AS instance_role,
   to_jsonb(g) AS instance_group,
-  teams_uid_list (g.id) AS instance_group_uid_list,
+  coalesce(tm.members, '[]'::jsonb) AS instance_group_members,
   to_jsonb(iq) AS instance_question,
   jsonb_build_object(
     'id',
@@ -87,6 +109,7 @@ FROM
     g.id = ai.team_id
     AND g.deleted_at IS NULL
   )
+  LEFT JOIN team_members AS tm ON (tm.team_id = g.id)
   LEFT JOIN users AS u ON (u.id = ai.user_id)
   LEFT JOIN enrollments AS e ON (
     e.user_id = ai.user_id
