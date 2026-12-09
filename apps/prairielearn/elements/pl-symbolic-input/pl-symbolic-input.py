@@ -1,3 +1,4 @@
+import html
 import pathlib
 import random
 from enum import Enum
@@ -548,7 +549,7 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
                 simplify_expression=simplify_expression,
             )
         except MathJsonStudentError as exc:
-            result = psu.SympyParseFailure(f"Parse error: {exc}")
+            result = psu.SympyParseFailure(f"Parse error: {html.escape(str(exc))}")
         except Exception:
             result = psu.SympyParseFailure(
                 "Parse error: Could not parse submitted answer."

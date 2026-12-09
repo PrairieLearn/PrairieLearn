@@ -1925,20 +1925,20 @@ def _parse_failure_from_exception(
         case HasInvalidFunctionError():
             if exc.offset == -1:
                 return SympyParseFailure(
-                    f'Your answer calls an invalid function "{exc.text}".'
+                    f'Your answer calls an invalid function "{html.escape(exc.text)}".'
                 )
             return SympyParseFailure(
-                f'Your answer calls an invalid function "{exc.text}". '
+                f'Your answer calls an invalid function "{html.escape(exc.text)}". '
                 f"<br><br><pre>{point_to_error(raw_input, exc.offset)}</pre>"
                 "Note that the location of the syntax error is approximate."
             )
         case FunctionNameWithoutArgumentsError():
             if exc.offset == -1:
                 return SympyParseFailure(
-                    f'Your answer mentions the function "{exc.text}" without applying it to anything.'
+                    f'Your answer mentions the function "{html.escape(exc.text)}" without applying it to anything.'
                 )
             return SympyParseFailure(
-                f'Your answer mentions the function "{exc.text}" without '
+                f'Your answer mentions the function "{html.escape(exc.text)}" without '
                 "applying it to anything. "
                 f"<br><br><pre>{point_to_error(raw_input, exc.offset)}</pre>"
                 "Note that the location of the syntax error is approximate."
@@ -1950,7 +1950,7 @@ def _parse_failure_from_exception(
                 else find_symbol_offset(raw_input, exc.symbol)
             )
             return SympyParseFailure(
-                f'Your answer refers to an invalid symbol "{exc.symbol}". '
+                f'Your answer refers to an invalid symbol "{html.escape(exc.symbol)}". '
                 f"<br><br><pre>{point_to_error(raw_input, offset)}</pre>"
                 "Note that the location of the syntax error is approximate."
             )

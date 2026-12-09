@@ -14,7 +14,7 @@ from sympy.core.symbol import Str
 
 
 class MathJsonStudentError(Exception):
-    """Raised when a MathJSON failure message is safe to show to students."""
+    """A plain-text MathJSON error that can be shown to students."""
 
 
 class MathJsonParseError(MathJsonStudentError, ValueError):

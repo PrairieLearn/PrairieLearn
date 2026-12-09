@@ -549,6 +549,17 @@ def test_mathjson_submission_reapplies_custom_function_checks(
     assert data["submitted_answers"]["test"] is None
 
 
+def test_mathjson_parse_error_escapes_student_details() -> None:
+    data = make_question_data(
+        submitted_answers={"test": "x<y", "test-json": '["Error", {"str":"x<y & z"}]'}
+    )
+    symbolic_input.parse(build_element_html('formula-editor="true"'), data)
+    assert (
+        data["format_errors"]["test"]
+        == "Parse error: Formula editor parse error: x&lt;y &amp; z"
+    )
+
+
 @pytest.mark.parametrize(
     ("simplify_expression", "expected_latex"), [(False, "x + x"), (True, "2 x")]
 )
