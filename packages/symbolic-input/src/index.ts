@@ -1,5 +1,6 @@
 // oxlint-disable typescript/consistent-type-imports -- Import declarations would mark the emitted standalone browser asset as an ES module.
 type LatexSyntax = import('@cortex-js/compute-engine').LatexSyntax;
+type LatexSyntaxModule = typeof import('@cortex-js/compute-engine/latex-syntax');
 type MathJsonExpression = import('@cortex-js/compute-engine').MathJsonExpression;
 type ExpressionParseHandler = import('@cortex-js/compute-engine').ExpressionParseHandler;
 type MathfieldElement = import('mathlive').MathfieldElement;
@@ -14,7 +15,6 @@ type SymbolicInputWindow = typeof window & {
   PLSymbolicInputParseError: (uuid: string) => void;
   PLSymbolicInputPopover: (uuid: string) => void;
   mathVirtualKeyboard: import('mathlive').VirtualKeyboardInterface & EventTarget;
-  ComputeEngine: typeof import('@cortex-js/compute-engine');
   $: JQueryFactory;
 };
 
@@ -486,7 +486,7 @@ interface KeyboardLayout {
 
   const latexSyntaxCache = new Map<string, LatexSyntax>();
 
-  function createSyntax(el: HTMLElement): LatexSyntax {
+  function createSyntax(el: HTMLElement, parser: LatexSyntaxModule): LatexSyntax {
     const variables = el.dataset.variables?.split(',').filter(Boolean) ?? [];
     const customFunctions = el.getAttribute('custom-functions')?.split(',').filter(Boolean) ?? [];
     const allowSets = el.hasAttribute('allow-sets');
@@ -514,7 +514,7 @@ interface KeyboardLayout {
         STATISTICS_DICTIONARY,
         UNITS_DICTIONARY,
         OTHERS_DICTIONARY,
-      } = symbolicInputWindow.ComputeEngine;
+      } = parser;
 
       // https://github.com/cortex-js/compute-engine/blob/b8db7dbf7ebd39d65b1c9f071936226ee2ce4885/src/compute-engine/latex-syntax/dictionary/default-dictionary.ts#L82-L103
       latexSyntax = new LatexSyntax({
@@ -1566,15 +1566,15 @@ interface KeyboardLayout {
     const placeholderText = mf.dataset.placeholderText;
     mf.setAttribute('placeholder', `\\text{${placeholderText}}`);
 
-    // Set up sync between input box and hidden submission data inputs
+    let syntax: LatexSyntax | undefined;
     const updateSubmissionData = function () {
       const latex = mf.getValue('latex-unstyled');
       $('#symbolic-input-sub-' + uuid).val(mf.getValue('plain-text'));
       $('#symbolic-input-latex-' + uuid).val(latex.trim() === '' ? '' : latex);
 
-      // Use the custom syntax parser with the same settings
-      const ls = createSyntax(mf);
-      const json = parseLatex(ls, latex);
+      // An immediate submission can still use the text/LaTeX fields while the parser loads.
+      if (!syntax) return;
+      const json = parseLatex(syntax, latex);
       $('#symbolic-input-json-' + uuid).val(JSON.stringify(json));
 
       // The student is editing again: clear any error feedback from the last
@@ -1611,11 +1611,22 @@ interface KeyboardLayout {
     // soon as the student resumes editing. Validation never blocks submission:
     // both "Save only" and "Save & Grade" always submit, and the server
     // reports any remaining errors on the submission itself.
-    mf.addEventListener('blur', () => {
+    let blurredBeforeParserLoaded = false;
+    const validateOnBlur = () => {
+      if (!syntax) {
+        blurredBeforeParserLoaded = true;
+        return;
+      }
       const latex = mf.getValue('latex-unstyled');
-      let json = parseLatex(createSyntax(mf), latex);
-      if (insertMissingValuePlaceholders(mf, latex, json)) json = updateSubmissionData();
+      let json = parseLatex(syntax, latex);
+      if (insertMissingValuePlaceholders(mf, latex, json)) json = updateSubmissionData() ?? json;
       syncClientParseError(mf, clientErrorEl, json);
+    };
+    mf.addEventListener('blur', validateOnBlur);
+    void import('@cortex-js/compute-engine/latex-syntax').then((parser) => {
+      syntax = createSyntax(mf, parser);
+      updateSubmissionData();
+      if (blurredBeforeParserLoaded && document.activeElement !== mf) validateOnBlur();
     });
     mf.addEventListener('selection-change', () => updateActiveErrorPrompt(mf));
     // selection-change fires during the focus transition, before the field

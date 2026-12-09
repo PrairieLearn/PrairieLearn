@@ -2,10 +2,14 @@
   "controller": "pl-symbolic-input.py",
   "dependencies": {
     "nodeModulesScripts": [
-      "@cortex-js/compute-engine/dist/umd-min/compute-engine.cjs",
       "mathlive/mathlive.min.js",
       "@prairielearn/symbolic-input/dist/index.js"
     ],
     "nodeModulesStyles": ["@prairielearn/symbolic-input/style.css"]
+  },
+  "dynamicDependencies": {
+    "nodeModulesScripts": {
+      "@cortex-js/compute-engine/latex-syntax": "@cortex-js/compute-engine/dist/esm-min/latex-syntax.js"
+    }
   }
 }
