@@ -248,7 +248,7 @@ describe('Submission grace server', { concurrent: false }, () => {
   beforeAll(helperServer.before());
   afterAll(helperServer.after);
 
-  test('requires CSRF for the grace URL and rejects malformed save data', async () => {
+  test('rejects malformed save data or missing CSRF on grace endpoint', async () => {
     await withExam(async (fixture) => {
       const path = `${fixture.overviewPath}/grace`;
       const body = saveForm(saveInput(fixture));
