@@ -15,6 +15,7 @@ import {
 } from '../models/course-instance-publishing-extensions.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import {
+  cancelInvitation,
   inviteStudentByUid,
   selectOptionalEnrollmentByPendingUid,
   selectOptionalEnrollmentByUserId,
@@ -557,6 +558,36 @@ describe('Homepage student courses', () => {
         assert.equal(enrollment.status, action === 'accept' ? 'joined' : 'rejected');
         assert.equal(enrollment.user_id, user.id);
         assert.deepEqual(enrollment.first_joined_at, firstJoinedAt);
+
+        if (action === 'reject') {
+          const authzData = dangerousFullSystemAuthz();
+          assert.equal(
+            await cancelInvitation({ enrollment, authzData, requiredRole: ['System'] }),
+            'removed',
+          );
+          const [cancelled] = await selectEnrollments([leftEnrollment.id]);
+          assert.equal(cancelled.status, 'removed');
+          assert.equal(cancelled.user_id, user.id);
+
+          const unbound = await inviteStudentByUid({
+            uid: 'reinvite-cancel-unbound@example.com',
+            courseInstance,
+            authzData,
+            requiredRole: ['System'],
+          });
+          assert.equal(
+            await cancelInvitation({ enrollment: unbound, authzData, requiredRole: ['System'] }),
+            'deleted',
+          );
+          assert.isNull(
+            await selectOptionalEnrollmentByPendingUid({
+              pendingUid: 'reinvite-cancel-unbound@example.com',
+              courseInstance,
+              authzData,
+              requiredRole: ['System'],
+            }),
+          );
+        }
       } finally {
         await execute(sql.delete_enrollment_by_id, { enrollment_id: leftEnrollment.id });
       }

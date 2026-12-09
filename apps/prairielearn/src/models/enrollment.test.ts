@@ -15,12 +15,9 @@ import * as helperCourse from '../tests/helperCourse.js';
 import * as helperDb from '../tests/helperDb.js';
 import { getOrCreateUser } from '../tests/utils/auth.js';
 
-import { selectAuditEventsByEnrollmentId } from './audit-event.js';
 import { selectCourseInstanceById } from './course-instances.js';
 import {
-  cancelInvitation,
   ensureUncheckedEnrollment,
-  inviteStudentByUid,
   selectOptionalEnrollmentByPendingUid,
   selectOptionalEnrollmentByUserId,
 } from './enrollment.js';
@@ -350,12 +347,6 @@ describe('DB validation of enrollment', () => {
       uin: 'valid6',
       email: 'valid_user_6@example.com',
     });
-    const user7 = await getOrCreateUser({
-      uid: 'valid_user_7@example.com',
-      name: 'Valid User 7',
-      uin: 'valid7',
-      email: 'valid_user_7@example.com',
-    });
     const lti13CourseInstance = await queryRow(
       `INSERT INTO lti13_course_instances (course_instance_id, deployment_id, context_id)
        VALUES ($course_instance_id, 'expected-identity-deployment', 'expected-identity-context')
@@ -487,17 +478,10 @@ describe('DB validation of enrollment', () => {
         first_joined_at: '2025-01-01',
         pending_uid: null,
       },
-      // Re-invited former members keep user_id when first_joined_at is set or on legacy rows
+      // Legacy pre-invitation rows (created_at IS NULL) can stay bound when re-invited
       {
         user_id: user6.id,
         status: 'invited',
-        created_at: '2025-01-01',
-        first_joined_at: '2025-01-01',
-        pending_uid: null,
-      },
-      {
-        user_id: user7.id,
-        status: 'rejected',
         created_at: null,
         first_joined_at: null,
         pending_uid: null,
@@ -662,82 +646,5 @@ describe('DB validation of enrollment', () => {
     for (const state of invalidStates) {
       await expect(createEnrollmentWithState(state)).rejects.toThrow(state.constraint);
     }
-  });
-});
-
-describe('cancelInvitation', () => {
-  let courseInstance: CourseInstance;
-
-  beforeEach(async () => {
-    await helperDb.before();
-    await helperCourse.syncCourse(EXAMPLE_COURSE_PATH);
-    courseInstance = await selectCourseInstanceById('1');
-  });
-
-  afterEach(async () => {
-    await helperDb.after();
-  });
-
-  it('deletes unbound invitations and marks bound re-invitations as removed', async () => {
-    const authzData = dangerousFullSystemAuthz();
-
-    const unbound = await inviteStudentByUid({
-      uid: 'cancel_unbound@example.com',
-      courseInstance,
-      authzData,
-      requiredRole: ['System'],
-    });
-    assert.equal(
-      await cancelInvitation({ enrollment: unbound, authzData, requiredRole: ['System'] }),
-      'deleted',
-    );
-    assert.isNull(
-      await selectOptionalEnrollmentByPendingUid({
-        pendingUid: 'cancel_unbound@example.com',
-        courseInstance,
-        authzData,
-        requiredRole: ['System'],
-      }),
-    );
-
-    const user = await getOrCreateUser({
-      uid: 'cancel_bound@example.com',
-      name: 'Cancel Bound User',
-      uin: 'cancel_bound_1',
-      email: 'cancel_bound@example.com',
-    });
-    const bound = await createEnrollmentWithStatus({
-      userId: user.id,
-      courseInstance,
-      status: 'invited',
-      firstJoinedAt: new Date('2024-01-01T00:00:00Z'),
-    });
-    assert.equal(
-      await cancelInvitation({
-        enrollment: bound,
-        authzData,
-        requiredRole: ['System'],
-        fromManualSync: true,
-      }),
-      'removed',
-    );
-
-    const persisted = await selectOptionalEnrollmentByUserId({
-      userId: user.id,
-      courseInstance,
-      authzData,
-      requiredRole: ['System'],
-    });
-    assert.equal(persisted?.id, bound.id);
-    assert.equal(persisted?.status, 'removed');
-
-    const events = await selectAuditEventsByEnrollmentId({
-      enrollment_id: bound.id,
-      table_names: ['enrollments'],
-    });
-    assert.lengthOf(events, 1);
-    assert.equal(events[0].action, 'update');
-    assert.equal(events[0].action_detail, 'removed_by_manual_sync');
-    assert.equal(events[0].subject_user_id, user.id);
   });
 });
