@@ -24,7 +24,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   return (
     <button
       type="button"
-      className="btn btn-sm btn-outline-secondary flex-shrink-0 js-copy-button"
+      className="btn btn-sm btn-outline-secondary bg-body flex-shrink-0 js-copy-button"
       data-clipboard-text={text}
       aria-label={label}
     >
@@ -33,10 +33,32 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-function Command({ text, label }: { text: string; label: string }) {
+function Command({
+  text,
+  label,
+  isShellCommand = true,
+}: {
+  text: string;
+  label: string;
+  isShellCommand?: boolean;
+}) {
   return (
-    <div className="d-flex align-items-center gap-2 border rounded bg-body-tertiary px-2 py-1 mt-1">
-      <code className="flex-grow-1 text-body text-break user-select-all">{text}</code>
+    <div className="d-flex align-items-center gap-2 rounded-2 border bg-body-tertiary ps-3 pe-2 py-2 mt-2">
+      {isShellCommand && (
+        <span
+          className="font-monospace text-body-tertiary user-select-none flex-shrink-0"
+          style={{ fontSize: '0.8125rem' }}
+          aria-hidden="true"
+        >
+          $
+        </span>
+      )}
+      <pre
+        className="mb-0 flex-grow-1 overflow-x-auto"
+        style={{ fontSize: '0.8125rem', lineHeight: 1.5 }}
+      >
+        <code className="user-select-all">{text}</code>
+      </pre>
       <CopyButton text={text} label={`Copy ${label.toLowerCase()}`} />
     </div>
   );
@@ -49,14 +71,16 @@ function setupSteps(serverUrl: string): { key: string; title: string; steps: Rea
       title: 'Claude Code',
       steps: [
         <>
-          In a terminal, run:
+          <div>Add PrairieLearn as an MCP server:</div>
           <Command
             text={`claude mcp add --scope user --transport http ${SERVER_NAME} ${serverUrl}`}
             label="Command to add PrairieLearn to Claude Code"
           />
         </>,
         <>
-          Sign in (or run <code>/mcp</code> inside Claude Code):
+          <div>
+            Sign in from your terminal (or run <code>/mcp</code> inside Claude Code):
+          </div>
           <Command
             text={`claude mcp login ${SERVER_NAME}`}
             label="Command to sign in to PrairieLearn from Claude Code"
@@ -70,7 +94,7 @@ function setupSteps(serverUrl: string): { key: string; title: string; steps: Rea
       title: 'Codex',
       steps: [
         <>
-          In a terminal, run:
+          <div>Add PrairieLearn as an MCP server:</div>
           <Command
             text={`codex mcp add ${SERVER_NAME} --url ${serverUrl}`}
             label="Command to add PrairieLearn to Codex"
@@ -90,9 +114,11 @@ function setupSteps(serverUrl: string): { key: string; title: string; steps: Rea
           Open the Command Palette and run <strong>MCP: Add Server</strong>.
         </>,
         <>
-          Choose <strong>HTTP</strong>, enter this server address, and name it{' '}
-          <code>{SERVER_NAME}</code>:
-          <Command text={serverUrl} label="Server address" />
+          <div>
+            Choose <strong>HTTP</strong>, enter this server address, and name it{' '}
+            <code>{SERVER_NAME}</code>:
+          </div>
+          <Command text={serverUrl} label="Server address" isShellCommand={false} />
         </>,
         <>
           Choose <strong>Global</strong> (all workspaces) or <strong>Workspace</strong> (current
@@ -106,8 +132,8 @@ function setupSteps(serverUrl: string): { key: string; title: string; steps: Rea
       title: 'Other',
       steps: [
         <>
-          Add a remote MCP server (Streamable HTTP) using this server address:
-          <Command text={serverUrl} label="Server address" />
+          <div>Add a remote MCP server (Streamable HTTP) using this server address:</div>
+          <Command text={serverUrl} label="Server address" isShellCommand={false} />
         </>,
         <>
           Sign in when your agent prompts you. No API key or token is needed, and the agent must
@@ -132,24 +158,44 @@ function ConnectAgentModal({
 
   return (
     <Modal show={show} size="lg" onHide={onClose}>
-      <Modal.Header closeButton>
-        <Modal.Title>Connect an AI agent</Modal.Title>
+      <Modal.Header className="border-bottom-0 pb-0 align-items-start" closeButton>
+        <div>
+          <Modal.Title as="h2" className="h5 mb-1">
+            Connect an AI agent
+          </Modal.Title>
+          <p className="text-muted small mb-0">
+            Choose your agent to connect it to PrairieLearn using MCP.
+          </p>
+        </div>
       </Modal.Header>
-      <Modal.Body>
-        <Tabs defaultActiveKey={agentSetups[0].key} className="mb-3">
+      <Modal.Body className="pt-3">
+        <Tabs
+          defaultActiveKey={agentSetups[0].key}
+          variant="underline"
+          className="mb-4 border-bottom"
+        >
           {agentSetups.map(({ key, title, steps }) => (
             <Tab key={key} eventKey={key} title={title}>
-              <ol className="mb-0 d-flex flex-column gap-2">
+              <ol className="list-unstyled mb-0 d-flex flex-column gap-3">
                 {steps.map((step, index) => (
                   // oxlint-disable-next-line react/no-array-index-key -- The steps are a fixed list.
-                  <li key={index}>{step}</li>
+                  <li key={index} className="d-flex align-items-start gap-3">
+                    <span
+                      className="rounded-circle bg-primary-subtle text-primary fw-semibold small d-inline-flex align-items-center justify-content-center flex-shrink-0"
+                      style={{ width: '1.5rem', height: '1.5rem', marginTop: '1px' }}
+                      aria-hidden="true"
+                    >
+                      {index + 1}
+                    </span>
+                    <div className="flex-grow-1 min-w-0">{step}</div>
+                  </li>
                 ))}
               </ol>
             </Tab>
           ))}
         </Tabs>
       </Modal.Body>
-      <Modal.Footer>
+      <Modal.Footer className="border-top-0 pt-0">
         <button type="button" className="btn btn-secondary" onClick={onClose}>
           Close
         </button>
