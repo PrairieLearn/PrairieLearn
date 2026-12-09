@@ -27,10 +27,6 @@ const unusedCourseTools: CourseTools = {
     success: false,
     text: 'Not used in this test',
   }),
-  listCourseActions: async (): Promise<ToolReply> => ({
-    success: false,
-    text: 'Not used in this test',
-  }),
   requestCourseAction: async (_request: CourseActionRequest): Promise<ToolReply> => ({
     success: false,
     text: 'Not used in this test',
@@ -580,15 +576,12 @@ describe('course agent turns', () => {
     const turn = new SandboxTurn(sandbox, native, {
       ...options(() => accepted.resolve(undefined)),
       loadActions: async () => ({
-        status: 'loaded',
-        actions: {
-          issues_close: {
-            description: 'Close open issues.',
-            input: {
-              $schema: 'https://json-schema.org/draft/2020-12/schema',
-              type: 'object',
-              properties: { issue_ids: { type: 'array', items: { type: 'string' } } },
-            },
+        issues_close: {
+          description: 'Close open issues.',
+          input: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            type: 'object',
+            properties: { issue_ids: { type: 'array', items: { type: 'string' } } },
           },
         },
       }),
@@ -631,19 +624,11 @@ describe('course agent turns', () => {
         },
       });
     call(20, COURSE_ACTIONS_NAMESPACE, 'issues_close', { issue_ids: ['12'] });
-    call(21, null, 'request_course_action', {
-      action: 'issues_close',
-      input: { issue_ids: ['13'] },
-    });
     const replies = () => commands.filter((command) => 'result' in command);
-    await vi.waitFor(() => expect(replies()).toHaveLength(2));
-    expect(requestCourseAction).toHaveBeenNthCalledWith(1, {
+    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    expect(requestCourseAction).toHaveBeenCalledWith({
       action: 'issues_close',
       input: { issue_ids: ['12'] },
-    });
-    expect(requestCourseAction).toHaveBeenNthCalledWith(2, {
-      action: 'issues_close',
-      input: { issue_ids: ['13'] },
     });
 
     for (const [id, success, tool] of [

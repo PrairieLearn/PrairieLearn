@@ -1,13 +1,10 @@
 import type { UIMessageChunk } from 'ai';
 
+import type { CourseActionCatalog } from '@prairielearn/course-agent-types';
+
 import type { DynamicToolCallParams } from '../../generated/types/v2/DynamicToolCallParams.js';
 
-import type {
-  CodexAppServerClient,
-  CourseActionCatalogLoad,
-  ToolReply,
-  TurnInput,
-} from './codex.js';
+import type { CodexAppServerClient, ToolReply, TurnInput } from './codex.js';
 import type { CourseSandbox } from './sandbox.js';
 
 interface TurnResult {
@@ -36,7 +33,7 @@ export class SandboxTurn {
       /** Runs alongside the runner start; the thread starts only after both finish. */
       addCourseFiles?: () => Promise<void>;
       /** Loads PrairieLearn's action catalog in parallel with startup when starting a new thread. */
-      loadActions?: (signal: AbortSignal) => Promise<CourseActionCatalogLoad>;
+      loadActions?: (signal: AbortSignal) => Promise<CourseActionCatalog['actions'] | null>;
       thread: Parameters<CodexAppServerClient['thread']>[0];
       /** The course's timezone, for the sandbox's clock. */
       timezone?: string;

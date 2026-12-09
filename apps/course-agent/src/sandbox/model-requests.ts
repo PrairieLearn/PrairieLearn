@@ -15,6 +15,7 @@ function toolsRefusal(tools: unknown, allowed: Set<string>): string | null {
     if (typeof tool?.type !== 'string' || !allowed.has(tool.type)) {
       return `Tool type ${JSON.stringify(tool?.type)} is not available`;
     }
+    // OpenAI's only other `tool_search` execution mode is `"server"` (hosted search); Codex only uses `"client"`.
     if (tool.type === 'tool_search' && tool.execution !== 'client') {
       return `Tool type "tool_search" with execution ${JSON.stringify(tool.execution)} is not available`;
     }
