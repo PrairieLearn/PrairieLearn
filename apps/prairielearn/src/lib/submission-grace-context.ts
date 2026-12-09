@@ -124,6 +124,9 @@ export async function shouldDeferExamAutoFinish({
 }): Promise<boolean> {
   const isWithinWindow = (deadline: Date) =>
     deadline <= now && now.getTime() < deadline.getTime() + SUBMISSION_GRACE_SERVER_DURATION_MS;
+  // For untimed attempts started in Public mode, we skip the PrairieTest lookup.
+  // If the student later uses a reservation, idle cleanup could close the attempt
+  // during its final saving minute. We accept that unlikely overlap.
   if (
     assessmentInstance.mode !== 'Exam' &&
     (!assessmentInstance.date_limit || !isWithinWindow(assessmentInstance.date_limit))
