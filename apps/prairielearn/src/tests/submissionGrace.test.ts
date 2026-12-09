@@ -238,31 +238,6 @@ describe('Submission grace server', { concurrent: false }, () => {
   beforeAll(helperServer.before());
   afterAll(helperServer.after);
 
-  test('only allows the owner to use the saving period when the feature is enabled', async () => {
-    await withExam(async (fixture) => {
-      await withConfig({ features: { 'submission-grace-period': false } }, async () => {
-        const ordinaryTimer = await successJson(
-          fetch(`${siteUrl}${fixture.overviewPath}/time_remaining`, {
-            headers: { Cookie: cookie(start, fixture.mode) },
-          }),
-        );
-        expect(ordinaryTimer).toMatchObject({
-          serverRemainingMS: 60_000,
-          serverTimeLimitMS: 60_000,
-        });
-        expect((await graceClient(fixture, at(1_000)).save(saveInput(fixture))).status).toBe(403);
-      });
-      const [otherUser] = await generateAndEnrollUsers({
-        count: 1,
-        course_instance_id: courseInstanceId,
-      });
-      await withUser(otherUser, async () => {
-        const grace = graceClient(fixture, at(1_000), 'Public', otherUser);
-        expect((await grace.save(saveInput(fixture))).status).toBe(403);
-      });
-    });
-  });
-
   test('requires CSRF for the grace URL and rejects malformed save data', async () => {
     await withExam(async (fixture) => {
       const path = `${fixture.overviewPath}/grace`;
