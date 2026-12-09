@@ -458,11 +458,13 @@ The possible colors for assessment sets, topic, and tags are:
 
 ## Course staff
 
-Access permissions for course staff can be configured on the "Staff" tab. Course staff permissions are separated into _course content roles_ and _student data roles_. These can be mixed and matched arbitrarily, so any combination is possible.
+Access permissions for course staff can be configured on the **Staff** page. Course staff permissions are separated into _course content roles_ and _student data roles_. These can be mixed and matched arbitrarily, so any combination is possible.
 
-!!! note
+### GitHub repository access
 
-    Course staff permissions and GitHub repository permissions are managed separately. Course Owners can grant themselves Admin access to the course's GitHub repository from the "Course settings" page. If you are not an Owner, ask a course Owner for access. You can find the list of Owners on the "Staff" page.
+Course staff permissions in PrairieLearn and GitHub repository permissions are managed separately — adding or removing someone on the **Staff** page does not change their GitHub repository access, and you do not need GitHub access to edit files in the browser, grade student work, or sync the course.
+
+Course Owners on hosted PrairieLearn can grant themselves GitHub Admin access from **Course settings** and then manage collaborators on GitHub; other staff can ask a course Owner listed on the **Staff** page for access. See [GitHub repository access](../sync.md#github-repository-access) for step-by-step instructions and eligibility details (such as self-hosted servers or repositories outside the `PrairieLearn` organization).
 
 ### Exporting and importing staff with CSV
 
@@ -506,16 +508,17 @@ The usual staff editing restrictions apply: only administrators can remove Owner
 
 Course content access roles grant permission to access all course content, such as questions and assessments, including aggregate statistics from student usage.
 
-| Action                                            | None | Previewer | Viewer | Editor | Owner |
-| :------------------------------------------------ | :--: | :-------: | :----: | :----: | :---: |
-| View questions and assessments                    |  ⋅   |     ✓     |   ✓    |   ✓    |   ✓   |
-| View issues                                       |  ⋅   |     ✓     |   ✓    |   ✓    |   ✓   |
-| View aggregate statistics in all course instances |  ⋅   |     ✓     |   ✓    |   ✓    |   ✓   |
-| View question code and JSON files                 |  ⋅   |     ⋅     |   ✓    |   ✓    |   ✓   |
-| Close issues                                      |  ⋅   |     ⋅     |   ⋅    |   ✓    |   ✓   |
-| Edit question code and JSON files                 |  ⋅   |     ⋅     |   ⋅    |   ✓    |   ✓   |
-| Sync from GitHub                                  |  ⋅   |     ⋅     |   ⋅    |   ✓    |   ✓   |
-| Edit course staff permissions                     |  ⋅   |     ⋅     |   ⋅    |   ⋅    |   ✓   |
+| Action                                                    | None | Previewer | Viewer | Editor | Owner |
+| :-------------------------------------------------------- | :--: | :-------: | :----: | :----: | :---: |
+| View questions and assessments                            |  ⋅   |     ✓     |   ✓    |   ✓    |   ✓   |
+| View issues                                               |  ⋅   |     ✓     |   ✓    |   ✓    |   ✓   |
+| View aggregate statistics in all course instances         |  ⋅   |     ✓     |   ✓    |   ✓    |   ✓   |
+| View question code and JSON files                         |  ⋅   |     ⋅     |   ✓    |   ✓    |   ✓   |
+| Close issues                                              |  ⋅   |     ⋅     |   ⋅    |   ✓    |   ✓   |
+| Edit question code and JSON files                         |  ⋅   |     ⋅     |   ⋅    |   ✓    |   ✓   |
+| Sync from GitHub                                          |  ⋅   |     ⋅     |   ⋅    |   ✓    |   ✓   |
+| Edit course staff permissions                             |  ⋅   |     ⋅     |   ⋅    |   ⋅    |   ✓   |
+| Grant yourself GitHub repository access (where supported) |  ⋅   |     ⋅     |   ⋅    |   ⋅    |   ✓   |
 
 ### Student data access roles
 

@@ -4,6 +4,15 @@ Have a question or issue that wasn't listed here, but you think it should be?
 
 Consider **[adding the question or issue](https://github.com/PrairieLearn/PrairieLearn/edit/master/docs/faq.md)** to the FAQ.
 
+## How do I get or grant access to my course's GitHub repository?
+
+Course staff permissions in PrairieLearn and GitHub repository permissions are managed separately. You do **not** need GitHub access to edit files in the browser, grade student work, or use the **Sync** page — only to view the repository on GitHub, clone it locally, or manage collaborators. Because course repositories are private, accessing one without permission shows a **404 (Page not found)** or `Repository not found` error.
+
+- **Course Owners:** On hosted PrairieLearn (for repositories in the `PrairieLearn` organization on `github.com`), open **Course settings**, click **Grant myself access**, and accept the GitHub invitation from the confirmation banner or email. Once you have GitHub Admin access, you can add or remove other staff directly on GitHub.
+- **Other staff:** Ask a course Owner (listed on the **Staff** page) to add your GitHub username to the repository.
+
+See [GitHub repository access](sync.md#github-repository-access) for step-by-step instructions, including self-hosted servers and repositories in other organizations.
+
 ## How do I let a student continue working on an exam or take the exam again?
 
 There are three different ways to let a student re-attempt or continue an exam:
