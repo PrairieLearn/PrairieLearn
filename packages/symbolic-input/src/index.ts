@@ -615,7 +615,7 @@ interface KeyboardLayout {
           ...(allowSets
             ? [
                 ...SETS_DICTIONARY,
-                ...['|', 'u', 'U', 'cup'].map((latexTrigger) => ({
+                ...['|', 'U', 'cup'].map((latexTrigger) => ({
                   latexTrigger,
                   kind: 'infix' as const,
                   precedence: 350,
