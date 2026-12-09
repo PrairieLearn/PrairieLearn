@@ -8,6 +8,8 @@ import { selectAndAuthzVariant } from '../models/variant.js';
 import type { Question } from './db-types.js';
 import { saveAndGradeSubmission, saveSubmission } from './grading.js';
 
+export const MAX_SUBMISSION_BODY_BYTES = 7.5 * 1024 * 1024;
+
 export function parseSubmissionBody(body: Record<string, any>, questionType: Question['type']) {
   let variant_id: string, submitted_answer: Record<string, any>;
   if (questionType === 'Freeform') {
