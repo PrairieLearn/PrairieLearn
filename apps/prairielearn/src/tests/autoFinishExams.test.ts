@@ -4,7 +4,7 @@ import * as sqldb from '@prairielearn/postgres';
 
 import * as autoFinishExams from '../cron/autoFinishExams.js';
 import { makeAssessmentInstance } from '../lib/assessment.js';
-import { EXAM_GRACE_SERVER_DURATION_MS } from '../lib/client/exam-grace.js';
+import { SUBMISSION_GRACE_SERVER_DURATION_MS } from '../lib/client/submission-grace.js';
 import { config } from '../lib/config.js';
 import { features } from '../lib/features/index.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
@@ -51,7 +51,7 @@ describe('Auto-finish exams', () => {
   afterAll(helperServer.after);
 
   test("keeps an enabled student's idle exam open through the grace period", async () => {
-    await withConfig({ features: { 'exam-grace-period': false } }, async () => {
+    await withConfig({ features: { 'submission-grace-period': false } }, async () => {
       const deadline = new Date(Date.now() - 1_000);
       const disabledExam = await createIdleExam(deadline);
       await autoFinishExams.run();
@@ -60,18 +60,18 @@ describe('Auto-finish exams', () => {
       );
 
       const { assessmentInstanceId, user } = await createIdleExam(deadline);
-      await features.enable('exam-grace-period', { user_id: user.id });
+      await features.enable('submission-grace-period', { user_id: user.id });
       try {
         await autoFinishExams.run();
         const assessmentInstance = await selectAssessmentInstanceById(assessmentInstanceId);
         expect(assessmentInstance.open).toBe(true);
         vi.useFakeTimers({ toFake: ['Date'] });
-        vi.setSystemTime(new Date(deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS));
+        vi.setSystemTime(new Date(deadline.getTime() + SUBMISSION_GRACE_SERVER_DURATION_MS));
         await autoFinishExams.run();
         expect((await selectAssessmentInstanceById(assessmentInstanceId)).open).toBe(false);
       } finally {
         vi.useRealTimers();
-        await features.delete('exam-grace-period', { user_id: user.id });
+        await features.delete('submission-grace-period', { user_id: user.id });
       }
     });
   });
@@ -82,7 +82,7 @@ describe('Auto-finish exams', () => {
   ])(
     'auto-closes an idle PrairieTest exam when its save window ends $name',
     async ({ nativeOffset }) => {
-      await withConfig({ features: { 'exam-grace-period': true } }, async () => {
+      await withConfig({ features: { 'submission-grace-period': true } }, async () => {
         const deadline = new Date(Date.now() - 1_000);
         const nativeDeadline =
           nativeOffset === null ? null : new Date(deadline.getTime() + nativeOffset);
@@ -100,7 +100,7 @@ describe('Auto-finish exams', () => {
             expect((await selectAssessmentInstanceById(assessmentInstanceId)).open).toBe(true);
             try {
               vi.useFakeTimers({ toFake: ['Date'] });
-              vi.setSystemTime(new Date(deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS));
+              vi.setSystemTime(new Date(deadline.getTime() + SUBMISSION_GRACE_SERVER_DURATION_MS));
               await autoFinishExams.run();
               expect((await selectAssessmentInstanceById(assessmentInstanceId)).open).toBe(false);
             } finally {

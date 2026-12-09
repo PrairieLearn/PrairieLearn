@@ -7,8 +7,8 @@ import { z } from 'zod';
 import { appErrorFormatter } from '@prairielearn/trpc/server';
 import { IdSchema, parseRequestParams } from '@prairielearn/zod';
 
-import { selectOptionalExamGraceAccess } from '../../lib/exam-grace-context.js';
 import type { ResLocalsForPage } from '../../lib/res-locals.js';
+import { selectOptionalSubmissionGraceAccess } from '../../lib/submission-grace-context.js';
 import { hasCorrectAssessmentPassword } from '../../middlewares/studentAssessmentAccess.js';
 
 const ParamsSchema = z.object({ assessment_instance_id: IdSchema });
@@ -40,8 +40,8 @@ export function requireAssessmentPassword(req: Request, password: string | null)
   }
 }
 
-export const requireExamGraceAccess = t.middleware(async ({ ctx, next }) => {
-  const grace = await selectOptionalExamGraceAccess(
+export const requireSubmissionGraceAccess = t.middleware(async ({ ctx, next }) => {
+  const grace = await selectOptionalSubmissionGraceAccess(
     ctx.locals,
     ctx.assessmentInstanceId,
     ctx.req.ip,

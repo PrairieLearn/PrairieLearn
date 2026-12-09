@@ -20,7 +20,7 @@ import { QuestionContainer, QuestionTitle } from '../../components/QuestionConta
 import { QuestionNavSideGroup } from '../../components/QuestionNavigation.js';
 import { QuestionScorePanel } from '../../components/QuestionScore.js';
 import { assetPath, compiledScriptTag, nodeModulesAssetPath } from '../../lib/assets.js';
-import type { ExamGraceClientConfig } from '../../lib/client/exam-grace.js';
+import type { SubmissionGraceClientConfig } from '../../lib/client/submission-grace.js';
 import { type CopyTarget } from '../../lib/copy-content.js';
 import type { AssessmentTool, User } from '../../lib/db-types.js';
 import { getRoleNamesForUser } from '../../lib/groups.shared.js';
@@ -37,7 +37,7 @@ export function StudentInstanceQuestion({
   lastGrader,
   questionCopyTargets,
   enabledTools = [],
-  examGrace,
+  submissionGrace,
 }: {
   independentScrolling: boolean;
   resLocals: ResLocalsForPage<'instance-question'>;
@@ -47,7 +47,7 @@ export function StudentInstanceQuestion({
   lastGrader?: User | null;
   questionCopyTargets?: CopyTarget[] | null;
   enabledTools?: AssessmentTool[];
-  examGrace?: ExamGraceClientConfig | null;
+  submissionGrace?: SubmissionGraceClientConfig | null;
 }) {
   const questionContext =
     resLocals.assessment.type === 'Exam' ? 'student_exam' : 'student_homework';
@@ -76,7 +76,7 @@ export function StudentInstanceQuestion({
       ${
         resLocals.assessment.type === 'Exam'
           ? html`
-              ${compiledScriptTag(examGrace ? 'examGraceClient.ts' : 'examTimeLimitCountdown.ts')}
+              ${compiledScriptTag(submissionGrace ? 'submissionGraceClient.ts' : 'examTimeLimitCountdown.ts')}
               ${EncodedData(
                 {
                   serverRemainingMS: resLocals.assessment_instance_remaining_ms,
@@ -86,7 +86,7 @@ export function StudentInstanceQuestion({
                   showsTimeoutWarning: true,
                   reloadOnFail: true,
                   csrfToken: resLocals.__csrf_token,
-                  ...(examGrace ? { examGrace } : {}),
+                  ...(submissionGrace ? { submissionGrace } : {}),
                 },
                 'time-limit-data',
               )}

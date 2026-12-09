@@ -4,31 +4,34 @@ import { z } from 'zod';
 import { IdSchema } from '@prairielearn/zod';
 
 import { checkPlanGrantsForQuestion } from '../../ee/lib/billing/plan-grants.js';
-import { isExamGraceEnabled } from '../../lib/exam-grace-context.js';
-import {
-  finishExamGracePeriod,
-  getExamGraceStatus,
-  saveExamGraceSubmission,
-} from '../../lib/exam-grace.js';
 import { isEnterprise } from '../../lib/license.js';
+import { isSubmissionGraceEnabled } from '../../lib/submission-grace-context.js';
+import {
+  finishSubmissionGracePeriod,
+  getSubmissionGraceStatus,
+  saveSubmissionDuringGracePeriod,
+} from '../../lib/submission-grace.js';
 import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import { getCurrentRequestDate, getRequestReceivedDate } from '../../middlewares/date.js';
 
-import { requireAssessmentPassword, requireExamGraceAccess, t } from './init.js';
+import { requireAssessmentPassword, requireSubmissionGraceAccess, t } from './init.js';
 
 const graceProcedure = t.procedure
   .use(async ({ ctx, next }) => {
-    if (!(await isExamGraceEnabled(ctx.locals))) {
-      throw new TRPCError({ code: 'FORBIDDEN', message: 'Exam grace periods are not available' });
+    if (!(await isSubmissionGraceEnabled(ctx.locals))) {
+      throw new TRPCError({
+        code: 'FORBIDDEN',
+        message: 'Submission grace periods are not available',
+      });
     }
     return next();
   })
-  .use(requireExamGraceAccess);
+  .use(requireSubmissionGraceAccess);
 
 const status = graceProcedure.query(({ ctx }) =>
   ctx.grace.deadline === null
     ? { phase: 'untimed' as const }
-    : getExamGraceStatus(ctx.grace, getCurrentRequestDate(ctx.locals)),
+    : getSubmissionGraceStatus(ctx.grace, getCurrentRequestDate(ctx.locals)),
 );
 
 const save = graceProcedure
@@ -46,7 +49,7 @@ const save = graceProcedure
     }
     requireAssessmentPassword(ctx.req, ctx.grace.password);
     const clientFingerprintId = await getClientFingerprintId(ctx.req, ctx.res);
-    return await saveExamGraceSubmission({
+    return await saveSubmissionDuringGracePeriod({
       context: {
         ...ctx.grace,
         hasQuestionPlanGrants: async (question) =>
@@ -66,11 +69,11 @@ const save = graceProcedure
 const finish = graceProcedure.mutation(async ({ ctx }) => {
   if (ctx.grace.deadline === null) return { status: 'untimed' as const };
   const clientFingerprintId = await getClientFingerprintId(ctx.req, ctx.res);
-  return await finishExamGracePeriod({
+  return await finishSubmissionGracePeriod({
     context: ctx.grace,
     now: () => getCurrentRequestDate(ctx.locals),
     clientFingerprintId,
   });
 });
 
-export const examGraceRouter = t.router({ status, save, finish });
+export const submissionGraceRouter = t.router({ status, save, finish });

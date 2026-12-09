@@ -16,7 +16,7 @@ import { StudentAvailableCredit } from '../../components/StudentAvailableCredit.
 import { TimeLimitExpiredModal } from '../../components/TimeLimitExpiredModal.js';
 import type { AssessmentInstanceAuthzResult } from '../../lib/assessment-access-control/authz-result.js';
 import { compiledScriptTag } from '../../lib/assets.js';
-import type { ExamGraceClientConfig } from '../../lib/client/exam-grace.js';
+import type { SubmissionGraceClientConfig } from '../../lib/client/submission-grace.js';
 import { type Assessment, type AssessmentInstance, type GroupConfig } from '../../lib/db-types.js';
 import { formatPoints } from '../../lib/format.js';
 import { type GroupInfo, getRoleNamesForUser } from '../../lib/groups.shared.js';
@@ -34,11 +34,11 @@ export function StudentAssessmentInstance({
   userCanAssignRoles,
   userCanDeleteAssessmentInstance,
   resLocals,
-  examGrace,
+  submissionGrace,
 }: {
   instance_question_rows: InstanceQuestionRow[];
   showTimeLimitExpiredModal: boolean;
-  examGrace?: ExamGraceClientConfig | null;
+  submissionGrace?: SubmissionGraceClientConfig | null;
   userCanDeleteAssessmentInstance: boolean;
   resLocals: ResLocalsForPage<'assessment-instance'> & {
     has_manual_grading_question: boolean;
@@ -169,7 +169,7 @@ export function StudentAssessmentInstance({
     headContent: html`
       ${
         resLocals.assessment.type === 'Exam'
-          ? html`${compiledScriptTag(examGrace ? 'examGraceClient.ts' : 'examTimeLimitCountdown.ts')}
+          ? html`${compiledScriptTag(submissionGrace ? 'submissionGraceClient.ts' : 'examTimeLimitCountdown.ts')}
             ${EncodedData(
               {
                 serverRemainingMS: resLocals.assessment_instance_remaining_ms,
@@ -179,7 +179,7 @@ export function StudentAssessmentInstance({
                 showsTimeoutWarning: true,
                 reloadOnFail: true,
                 csrfToken: resLocals.__csrf_token,
-                ...(examGrace ? { examGrace } : {}),
+                ...(submissionGrace ? { submissionGrace } : {}),
               },
               'time-limit-data',
             )}`

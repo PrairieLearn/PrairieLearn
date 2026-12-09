@@ -10,8 +10,11 @@ import { PageLayout } from '../../components/PageLayout.js';
 import { compiledScriptTag } from '../../lib/assets.js';
 import { getAssessmentInstanceTrpcUrl } from '../../lib/client/url.js';
 import { config } from '../../lib/config.js';
-import { canUseOrdinaryExamOverview, isExamGraceEnabled } from '../../lib/exam-grace-context.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
+import {
+  canUseOrdinaryExamOverview,
+  isSubmissionGraceEnabled,
+} from '../../lib/submission-grace-context.js';
 import { selectOptionalAuthorizedAssessmentInstance } from '../../middlewares/selectAndAuthzAssessmentInstance.js';
 
 const router = Router({ mergeParams: true });
@@ -21,7 +24,7 @@ router.get(
   '/',
   typedAsyncHandler<'course-instance'>(async (req, res, next) => {
     const params = parseRequestParams(req, ParamsSchema);
-    if (!(await isExamGraceEnabled(res.locals))) return next();
+    if (!(await isSubmissionGraceEnabled(res.locals))) return next();
     const ids = {
       courseInstanceId: res.locals.course_instance.id,
       assessmentInstanceId: params.assessment_instance_id,
@@ -38,7 +41,7 @@ router.get(
         navContext: { type: 'plain', page: 'assessment_instance' },
         options: { enableNavbar: false, showFooter: false },
         headContent: html`
-          ${compiledScriptTag('examGraceOverviewClient.ts')}
+          ${compiledScriptTag('submissionGraceOverviewClient.ts')}
           ${EncodedData(
             {
               ...ids,
@@ -50,21 +53,21 @@ router.get(
                 config.secretKey,
               ),
             },
-            'exam-grace-overview-data',
+            'submission-grace-overview-data',
           )}
         `,
         content: html`
           <div class="card mx-auto mt-5" style="max-width: 42rem;">
             <div class="card-body p-4 text-center">
-              <h1 class="h3" id="exam-grace-heading">Exam time limit expired</h1>
-              <p id="exam-grace-message" role="status">Checking your saving period…</p>
+              <h1 class="h3" id="submission-grace-heading">Exam time limit expired</h1>
+              <p id="submission-grace-message" role="status">Checking your saving period…</p>
               <div
                 class="display-6 mb-3"
-                id="exam-grace-countdown"
+                id="submission-grace-countdown"
                 role="timer"
                 aria-label="Saving time remaining"
               ></div>
-              <button type="button" class="btn btn-primary d-none" id="exam-grace-retry">
+              <button type="button" class="btn btn-primary d-none" id="submission-grace-retry">
                 Try again
               </button>
             </div>

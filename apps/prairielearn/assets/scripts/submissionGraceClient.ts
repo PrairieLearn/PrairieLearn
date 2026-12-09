@@ -1,16 +1,16 @@
 import { decodeData, onDocumentReady } from '@prairielearn/browser-utils';
 
-import type { ExamGraceClientConfig } from '../../src/lib/client/exam-grace.js';
+import type { SubmissionGraceClientConfig } from '../../src/lib/client/submission-grace.js';
 
-import { initializeExamGrace } from './lib/examGrace.js';
 import { type ExamTimeLimitData, initializeExamTimeLimitCountdown } from './lib/examTimeLimit.js';
+import { initializeSubmissionGrace } from './lib/submissionGrace.js';
 
 onDocumentReady(() => {
-  const data = decodeData<ExamTimeLimitData & { examGrace: ExamGraceClientConfig }>(
+  const data = decodeData<ExamTimeLimitData & { submissionGrace: SubmissionGraceClientConfig }>(
     'time-limit-data',
   );
-  const controller = initializeExamGrace(data.examGrace, { onResume: startCountdown });
-  const examStart = Date.parse(data.examGrace.deadline) - data.serverTimeLimitMS;
+  const controller = initializeSubmissionGrace(data.submissionGrace, { onResume: startCountdown });
+  const examStart = Date.parse(data.submissionGrace.deadline) - data.serverTimeLimitMS;
 
   function removeCountdown() {
     document.getElementById('examCountdown')?.remove();
@@ -24,7 +24,7 @@ onDocumentReady(() => {
       return;
     }
     const abortController = new AbortController();
-    const serverTimeLimitMS = Date.parse(data.examGrace.deadline) - examStart;
+    const serverTimeLimitMS = Date.parse(data.submissionGrace.deadline) - examStart;
     initializeExamTimeLimitCountdown(
       { ...data, serverRemainingMS, serverTimeLimitMS },
       {
@@ -42,10 +42,10 @@ onDocumentReady(() => {
             removeCountdown();
             return;
           }
-          data.examGrace.deadline = deadline;
+          data.submissionGrace.deadline = deadline;
         },
       },
     );
   }
-  startCountdown(controller.serverClock.remainingEditingMS(data.examGrace.deadline));
+  startCountdown(controller.serverClock.remainingEditingMS(data.submissionGrace.deadline));
 });
