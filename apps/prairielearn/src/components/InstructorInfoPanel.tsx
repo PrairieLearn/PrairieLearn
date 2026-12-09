@@ -71,6 +71,18 @@ export function InstructorInfoPanel({
     return '';
   }
 
+  // This panel is also shown on student pages to users with only course preview
+  // permission, who can't view the enrollment page. This only matters if such a
+  // user is themselves enrolled, or is in a group with enrolled users. In that
+  // case, we omit the enrollment IDs so that no links are rendered.
+  if (!authz_data.has_course_instance_permission_view) {
+    instance_enrollment_id = null;
+    instance_group_members = instance_group_members?.map((member) => ({
+      ...member,
+      enrollment_id: null,
+    }));
+  }
+
   const timeZone = course_instance?.display_timezone ?? course.display_timezone;
 
   return html`
@@ -84,9 +96,7 @@ export function InstructorInfoPanel({
           instance_enrollment_id,
           instance_group,
           instance_group_members,
-          courseInstanceId: authz_data.has_course_instance_permission_view
-            ? course_instance?.id
-            : undefined,
+          courseInstanceId: course_instance?.id,
         }),
         QuestionInfo({
           course,
