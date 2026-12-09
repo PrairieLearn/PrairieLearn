@@ -1,3 +1,7 @@
+import { HttpStatusError } from '@prairielearn/error';
+
+import type { getSubmissionGraceStatus } from '../submission-grace.js';
+
 export const SUBMISSION_GRACE_CLIENT_DURATION_MS = 30_000;
 export const SUBMISSION_GRACE_SERVER_DURATION_MS = 60_000;
 
@@ -18,26 +22,53 @@ export async function waitForSubmissionGraceSave(save: Promise<void>, serverEnd:
   }
 }
 
-export function submissionGraceRequestOptions() {
-  return { signal: AbortSignal.timeout(5_000) };
+async function fetchGraceJson<T>(url: string, init: RequestInit): Promise<T> {
+  const response = await fetch(url, { ...init, headers: { Accept: 'application/json' } });
+  if (!response.ok) throw new HttpStatusError(response.status, response.statusText);
+  return await response.json();
+}
+
+export function fetchSubmissionGraceStatus(overviewUrl: string) {
+  return fetchGraceJson<ReturnType<typeof getSubmissionGraceStatus> | { phase: 'untimed' }>(
+    `${overviewUrl}/time_remaining?grace=1`,
+    { signal: AbortSignal.timeout(5_000) },
+  );
+}
+
+export function postSubmissionGraceAction<T>(
+  overviewUrl: string,
+  fields: Record<string, string>,
+  signal?: AbortSignal,
+) {
+  return fetchGraceJson<T>(`${overviewUrl}/grace`, {
+    method: 'POST',
+    body: new URLSearchParams(fields),
+    signal,
+  });
 }
 
 export type SubmissionGraceSource = 'assessment' | 'prairietest';
 
 export interface SubmissionGraceClientConfig {
   deadline: string;
-  courseInstanceId: string;
-  assessmentInstanceId: string;
+  overviewUrl: string;
   csrfToken: string;
   serverNow: string;
 }
 
-export function getSubmissionGraceOverviewUrl({
+export function getStudentAssessmentInstanceUrl({
   courseInstanceId,
   assessmentInstanceId,
 }: {
   courseInstanceId: string;
   assessmentInstanceId: string;
 }): string {
-  return `/pl/course_instance/${courseInstanceId}/assessment_instance/${assessmentInstanceId}/grace`;
+  return `/pl/course_instance/${courseInstanceId}/assessment_instance/${assessmentInstanceId}`;
+}
+
+export function getSubmissionGraceOverviewUrl(ids: {
+  courseInstanceId: string;
+  assessmentInstanceId: string;
+}) {
+  return `${getStudentAssessmentInstanceUrl(ids)}/grace`;
 }

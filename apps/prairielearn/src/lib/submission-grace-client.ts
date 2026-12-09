@@ -1,8 +1,9 @@
-import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
+import { generateCsrfToken } from '../middlewares/csrfToken.js';
 
-import type { SubmissionGraceClientConfig } from './client/submission-grace.js';
-import { getAssessmentInstanceTrpcUrl } from './client/url.js';
-import { config } from './config.js';
+import {
+  type SubmissionGraceClientConfig,
+  getStudentAssessmentInstanceUrl,
+} from './client/submission-grace.js';
 import type { ResLocalsForPage } from './res-locals.js';
 import { isSubmissionGraceEnabled } from './submission-grace-context.js';
 
@@ -32,17 +33,17 @@ export async function createSubmissionGraceClientConfig(
   ) {
     return null;
   }
-  const ids = {
+  const overviewUrl = getStudentAssessmentInstanceUrl({
     assessmentInstanceId: locals.assessment_instance.id,
     courseInstanceId: locals.course_instance.id,
-  };
+  });
   return {
-    ...ids,
+    overviewUrl,
     deadline: new Date(locals.req_date.getTime() + remaining).toISOString(),
     serverNow: locals.req_date.toISOString(),
-    csrfToken: generatePrefixCsrfToken(
-      { url: getAssessmentInstanceTrpcUrl(ids), authn_user_id: locals.authn_user.id },
-      config.secretKey,
-    ),
+    csrfToken: generateCsrfToken({
+      url: `${overviewUrl}/grace`,
+      authnUserId: locals.authn_user.id,
+    }),
   };
 }

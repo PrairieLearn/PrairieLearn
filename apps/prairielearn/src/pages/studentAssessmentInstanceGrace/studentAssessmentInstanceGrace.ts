@@ -3,13 +3,11 @@ import { z } from 'zod';
 
 import { EncodedData } from '@prairielearn/browser-utils';
 import { html } from '@prairielearn/html';
-import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { IdSchema, parseRequestParams } from '@prairielearn/zod';
 
 import { PageLayout } from '../../components/PageLayout.js';
 import { compiledScriptTag } from '../../lib/assets.js';
-import { getAssessmentInstanceTrpcUrl } from '../../lib/client/url.js';
-import { config } from '../../lib/config.js';
+import { getStudentAssessmentInstanceUrl } from '../../lib/client/submission-grace.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import {
   canUseOrdinaryExamOverview,
@@ -25,13 +23,13 @@ router.get(
   typedAsyncHandler<'course-instance'>(async (req, res, next) => {
     const params = parseRequestParams(req, ParamsSchema);
     if (!(await isSubmissionGraceEnabled(res.locals))) return next();
-    const ids = {
+    const overviewUrl = getStudentAssessmentInstanceUrl({
       courseInstanceId: res.locals.course_instance.id,
       assessmentInstanceId: params.assessment_instance_id,
-    };
+    });
     const instance = await selectOptionalAuthorizedAssessmentInstance(req, res);
     if (instance?.assessment_instance.open && canUseOrdinaryExamOverview(instance)) {
-      res.redirect(`${res.locals.urlPrefix}/assessment_instance/${ids.assessmentInstanceId}`);
+      res.redirect(overviewUrl);
       return;
     }
     res.send(
@@ -43,16 +41,7 @@ router.get(
         headContent: html`
           ${compiledScriptTag('submissionGraceOverviewClient.ts')}
           ${EncodedData(
-            {
-              ...ids,
-              csrfToken: generatePrefixCsrfToken(
-                {
-                  url: getAssessmentInstanceTrpcUrl(ids),
-                  authn_user_id: res.locals.authn_user.id,
-                },
-                config.secretKey,
-              ),
-            },
+            { overviewUrl, csrfToken: res.locals.__csrf_token },
             'submission-grace-overview-data',
           )}
         `,

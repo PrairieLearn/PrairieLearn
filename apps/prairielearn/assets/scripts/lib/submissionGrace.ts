@@ -7,11 +7,10 @@ import {
   SUBMISSION_GRACE_CLIENT_DURATION_MS,
   SUBMISSION_GRACE_SERVER_DURATION_MS,
   type SubmissionGraceClientConfig,
-  getSubmissionGraceOverviewUrl,
-  submissionGraceRequestOptions,
+  fetchSubmissionGraceStatus,
+  postSubmissionGraceAction,
   waitForSubmissionGraceSave,
 } from '../../../src/lib/client/submission-grace.js';
-import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessmentInstance/client.js';
 
 import { getQuestionFormData, isQuestionFormDirty } from './questionForm.js';
 import { createServerClock } from './serverClock.js';
@@ -20,20 +19,16 @@ export function initializeSubmissionGrace(
   config: SubmissionGraceClientConfig,
   { onResume }: { onResume: (remainingMS: number | null) => void },
 ) {
-  const client = createAssessmentInstanceTrpcClient(config);
   const serverClock = createServerClock(config.serverNow);
 
   const redirect = () => {
     skipNextFormConfirmation();
-    window.location.assign(getSubmissionGraceOverviewUrl(config));
+    window.location.assign(`${config.overviewUrl}/grace`);
   };
 
   const readStatus = async () => {
     const startedAt = performance.now();
-    const status = await client.submissionGrace.status.query(
-      undefined,
-      submissionGraceRequestOptions(),
-    );
+    const status = await fetchSubmissionGraceStatus(config.overviewUrl);
     if (status.phase !== 'untimed') serverClock.observeSample(status.serverNow, startedAt);
     return status;
   };
@@ -241,11 +236,13 @@ export function initializeSubmissionGrace(
       errorMessage.hidden = true;
       saveId ??= crypto.randomUUID();
       try {
-        const save = client.submissionGrace.save.mutate({
+        const save = postSubmissionGraceAction(config.overviewUrl, {
+          __action: 'save',
+          __csrf_token: config.csrfToken,
           deadline: saveDeadline,
           variantId,
           saveId,
-          formData,
+          formData: JSON.stringify(formData),
         });
         await waitForSubmissionGraceSave(
           save.then(() => {

@@ -1,4 +1,4 @@
-import type { Page, TestInfo } from '@playwright/test';
+import type { Page, Request, Route, TestInfo } from '@playwright/test';
 import { z } from 'zod';
 
 import {
@@ -30,6 +30,29 @@ const sql = loadSqlEquiv(import.meta.url);
 const start = new Date('2026-04-05T00:00:00Z');
 const deadline = new Date(start.getTime() + 60_000);
 const afterDeadline = (offset: number) => new Date(deadline.getTime() + offset);
+
+const graceStatusUrl = '**/time_remaining?grace=1';
+
+function isGraceAction(request: Request, action: 'save' | 'finish') {
+  return (
+    request.method() === 'POST' &&
+    new URL(request.url()).pathname.endsWith('/grace') &&
+    request.postDataJSON().__action === action
+  );
+}
+
+async function routeGraceAction(
+  page: Page,
+  action: 'save' | 'finish',
+  handle: (route: Route) => Promise<void>,
+) {
+  const handler = async (route: Route) => {
+    if (!isGraceAction(route.request(), action)) return route.fallback();
+    await page.unroute('**/grace', handler);
+    await handle(route);
+  };
+  await page.route('**/grace', handler);
+}
 
 function studentIdentity(testInfo: TestInfo) {
   const identifier = `submission-grace-${testInfo.testId}-${testInfo.retry}`;
@@ -167,7 +190,7 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
         page.getByRole('heading', { name: 'Save your work on other tabs' }),
       ).toBeVisible();
       // The request stays pending until the overview's own timeout restores Retry.
-      await page.route('**/trpc/submissionGrace.status*', () => {}, { times: 1 });
+      await page.route(graceStatusUrl, () => {}, { times: 1 });
       await page.reload();
       await expect(page.getByRole('heading', { name: 'Unable to check your exam' })).toBeVisible({
         timeout: 10_000,
@@ -308,18 +331,14 @@ for (const { outcome, deadlineOffset } of [
       afterDeadline(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000),
       'Public',
     );
-    await page.route(
-      '**/trpc/submissionGrace.finish',
-      async (route) => {
-        await setExamDeadline(
-          exam.assessmentInstanceId,
-          student,
-          deadlineOffset === null ? null : afterDeadline(deadlineOffset),
-        );
-        await route.continue();
-      },
-      { times: 1 },
-    );
+    await routeGraceAction(page, 'finish', async (route) => {
+      await setExamDeadline(
+        exam.assessmentInstanceId,
+        student,
+        deadlineOffset === null ? null : afterDeadline(deadlineOffset),
+      );
+      await route.continue();
+    });
     await page.goto(`${exam.overviewUrl}/grace`);
     if (deadlineOffset === SUBMISSION_GRACE_SERVER_DURATION_MS) {
       await expect(
@@ -407,18 +426,14 @@ test('retries the same frozen answer after the decision window when its successf
   await page.clock.fastForward(88_000);
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
   await expect(modal).toBeVisible();
-  await page.route(
-    '**/trpc/submissionGrace.save',
-    async (route) => {
-      const response = await route.fetch();
-      expect(response.ok()).toBe(true);
-      // Keep the response pending after the server records the submission.
-    },
-    { times: 1 },
-  );
-  const firstSaveRequest = page.waitForRequest('**/trpc/submissionGrace.save');
+  await routeGraceAction(page, 'save', async (route) => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    // Keep the response pending after the server records the submission.
+  });
+  const firstSaveRequest = page.waitForRequest((request) => isGraceAction(request, 'save'));
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  const firstSave = (await firstSaveRequest).postDataJSON() as { json: { saveId: string } };
+  const firstSave = (await firstSaveRequest).postDataJSON() as { saveId: string };
   await setDate(page, baseURL, afterDeadline(57_000), 'Public');
   await page.clock.fastForward(29_000);
   await expect(modal.getByRole('alert')).toBeVisible();
@@ -433,10 +448,10 @@ test('retries the same frozen answer after the decision window when its successf
   await answer.evaluate((input: HTMLInputElement) => {
     input.value = '99';
   });
-  const retriedSaveRequest = page.waitForRequest('**/trpc/submissionGrace.save');
+  const retriedSaveRequest = page.waitForRequest((request) => isGraceAction(request, 'save'));
   await modal.getByRole('button', { name: 'Try again', exact: true }).click();
-  const retriedSave = (await retriedSaveRequest).postDataJSON() as { json: { saveId: string } };
-  expect(retriedSave.json.saveId).toBe(firstSave.json.saveId);
+  const retriedSave = (await retriedSaveRequest).postDataJSON() as { saveId: string };
+  expect(retriedSave.saveId).toBe(firstSave.saveId);
   await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
   const submission = await queryRow(
     sql.select_latest_submission,
@@ -445,7 +460,7 @@ test('retries the same frozen answer after the decision window when its successf
   );
   expect(submission).toMatchObject({
     raw_submitted_answer: { c: '17' },
-    grace_period_save_uuid: firstSave.json.saveId,
+    grace_period_save_uuid: firstSave.saveId,
   });
   expect(
     await queryScalar(
@@ -468,19 +483,14 @@ test('stops an unconfirmed save when the frozen answer would be retried under a 
   await page.goto(exam.questionUrl);
   await page.getByPlaceholder('number (3 sig figs)', { exact: true }).fill('17');
   await setDate(page, baseURL, afterDeadline(1_000), 'Public');
-  const statusUrl = '**/trpc/submissionGrace.status*';
-  const firstStatus = page.waitForResponse(statusUrl);
+  const firstStatus = page.waitForResponse(graceStatusUrl);
   await page.clock.fastForward(61_000);
   expect((await firstStatus).ok()).toBe(true);
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
-  await page.route(
-    '**/trpc/submissionGrace.save',
-    async (route) => {
-      expect((await route.fetch()).ok()).toBe(true);
-      await route.abort();
-    },
-    { times: 1 },
-  );
+  await routeGraceAction(page, 'save', async (route) => {
+    expect((await route.fetch()).ok()).toBe(true);
+    await route.abort();
+  });
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
   await expect(modal.getByRole('button', { name: 'Try again' })).toBeEnabled();
 
@@ -514,9 +524,8 @@ test('keeps Save available while the server still reports time to choose', async
   await page.goto(exam.questionUrl);
   await page.getByPlaceholder('number (3 sig figs)', { exact: true }).fill('17');
 
-  const statusUrl = '**/trpc/submissionGrace.status*';
   await page.route(
-    statusUrl,
+    graceStatusUrl,
     async (route) => {
       await page.clock.fastForward(6_000);
       await route.continue();
@@ -524,13 +533,13 @@ test('keeps Save available while the server still reports time to choose', async
     { times: 1 },
   );
   await setDate(page, baseURL, afterDeadline(25_000), 'Public');
-  const initialStatus = page.waitForResponse(statusUrl);
+  const initialStatus = page.waitForResponse(graceStatusUrl);
   await page.clock.fastForward(61_000);
   expect((await initialStatus).ok()).toBe(true);
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
   const remaining = modal.getByRole('timer', { name: 'Saving time remaining' });
   await expect(remaining).toHaveText(/^[45] seconds$/);
-  const checkedAgain = page.waitForResponse(statusUrl);
+  const checkedAgain = page.waitForResponse(graceStatusUrl);
   await page.clock.fastForward(6_000);
   expect((await checkedAgain).ok()).toBe(true);
   await expect(remaining).toHaveText(/^[45] seconds$/);
@@ -562,8 +571,7 @@ test('does not restart the save countdown when a grace response arrives after it
   await page.getByPlaceholder('number (3 sig figs)', { exact: true }).fill('17');
 
   await setDate(page, baseURL, afterDeadline(1_000), 'Public');
-  const statusUrl = '**/trpc/submissionGrace.status*';
-  const initialStatus = page.waitForResponse(statusUrl);
+  const initialStatus = page.waitForResponse(graceStatusUrl);
   await page.clock.fastForward(61_000);
   expect((await initialStatus).ok()).toBe(true);
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
@@ -571,7 +579,7 @@ test('does not restart the save countdown when a grace response arrives after it
 
   await setDate(page, baseURL, afterDeadline(25_000), 'Public');
   await page.route(
-    statusUrl,
+    graceStatusUrl,
     async (route) => {
       const response = await route.fetch();
       await setDate(page, baseURL, afterDeadline(31_000), 'Public');
@@ -601,14 +609,14 @@ test('keeps the question editable after a deadline extension', async ({
   await answer.fill('17');
   // A conservative local timer can reach zero before the server deadline.
   await setDate(page, baseURL, afterDeadline(-8_000), 'Public');
-  const earlyCheck = page.waitForResponse('**/trpc/submissionGrace.status*');
+  const earlyCheck = page.waitForResponse(graceStatusUrl);
   await page.clock.fastForward(61_000);
   expect((await earlyCheck).ok()).toBe(true);
   await expect(page.getByText(/Time remaining:\s*[78] sec/)).toBeVisible();
   await answer.fill('19');
   await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(60_000));
   await setDate(page, baseURL, afterDeadline(1_000), 'Public');
-  const statusRefresh = page.waitForResponse('**/trpc/submissionGrace.status*');
+  const statusRefresh = page.waitForResponse(graceStatusUrl);
   await page.clock.fastForward(9_000);
   expect((await statusRefresh).ok()).toBe(true);
   await expect(page.getByText(/Time remaining:\s*[1-9]\d* sec/)).toBeVisible();
@@ -761,7 +769,7 @@ test('restores the draft when time is extended while the student leaves the prom
   await answer.fill('17');
 
   await setDate(page, baseURL, afterDeadline(1_000), 'Public');
-  const initialStatus = page.waitForResponse('**/trpc/submissionGrace.status*');
+  const initialStatus = page.waitForResponse(graceStatusUrl);
   await page.clock.fastForward(61_000);
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
   await expect(modal).toBeVisible();
@@ -794,18 +802,13 @@ test('keeps an extended exam open after an earlier successful save response arri
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
   const saved = withResolvers<undefined>();
   const release = withResolvers<undefined>();
-  const saveUrl = '**/trpc/submissionGrace.save';
-  await page.route(
-    saveUrl,
-    async (route) => {
-      const response = await route.fetch();
-      expect(response.ok()).toBe(true);
-      saved.resolve(undefined);
-      await release.promise;
-      await route.fulfill({ response });
-    },
-    { times: 1 },
-  );
+  await routeGraceAction(page, 'save', async (route) => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    saved.resolve(undefined);
+    await release.promise;
+    await route.fulfill({ response });
+  });
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
   await saved.promise;
 
@@ -818,7 +821,9 @@ test('keeps an extended exam open after an earlier successful save response arri
   await expect(modal).not.toBeVisible();
   await answer.fill('23');
 
-  const delayedResponse = page.waitForResponse(saveUrl);
+  const delayedResponse = page.waitForResponse((response) =>
+    isGraceAction(response.request(), 'save'),
+  );
   release.resolve(undefined);
   await (await delayedResponse).finished();
   await setDate(page, baseURL, afterDeadline(151_000), 'Public');
