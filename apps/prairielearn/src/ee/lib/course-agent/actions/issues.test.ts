@@ -7,7 +7,7 @@ import { IdSchema } from '@prairielearn/zod';
 import { insertIssue } from '../../../../lib/issues.js';
 import * as helperDb from '../../../../tests/helperDb.js';
 
-import { type CourseActionTestFixture, setupCourseActionTest } from './test-helpers.js';
+import { type CourseActionTestFixture, setupCourseActionTest } from './test-utils.js';
 
 import { COURSE_AGENT_ACTIONS } from './index.js';
 
