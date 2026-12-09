@@ -225,10 +225,17 @@ export async function initExpress(): Promise<Express> {
       [
         // API routes and stateless MCP/OAuth endpoints don't utilize sessions; don't run
         // session/flash middleware for them (otherwise cookie-less requests write empty sessions).
+        // Each excluded MCP/OAuth route terminates inside `ee/mcp/router.ts` so unmatched requests
+        // cannot fall through to `middlewares/authn` without `req.session`.
         '/pl/api/',
-        /^\/pl\/mcp(?:\/|$)/i,
-        /^\/\.well-known\//i,
-        /^\/pl\/oauth\/(?:token|revoke|jwks)(?:\/|$)/i,
+        ...(isEnterprise()
+          ? [
+              /^\/pl\/mcp(?:\/|$)/i,
+              /^\/\.well-known\/oauth-protected-resource\/pl\/mcp$/i,
+              /^\/\.well-known\/oauth-authorization-server\/pl\/oauth$/i,
+              /^\/pl\/oauth\/(?:token|revoke|jwks)$/i,
+            ]
+          : []),
         // Static assets don't need to read from or write to sessions.
         //
         // Note that the assets route is configured to turn any missing files into 404
@@ -571,7 +578,11 @@ export async function initExpress(): Promise<Express> {
   // than cookies.
   app.use(
     excludeRoutes(
-      ['/pl/api/', /^\/pl\/oauth\//i, /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/i],
+      [
+        '/pl/api/',
+        /^\/pl\/oauth\/(?:token|revoke|session\/end\/confirm)$/i,
+        /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/i,
+      ],
       (await import('./middlewares/csrfToken.js')).default,
     ),
   );

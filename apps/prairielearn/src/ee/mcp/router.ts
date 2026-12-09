@@ -30,6 +30,7 @@ import { getOauthProvider } from './oauth/provider.js';
 import { buildMcpServer } from './server.js';
 
 const TOKEN_REQUESTS_PER_MINUTE = 120;
+const MCP_REQUESTS_PER_MINUTE = 120;
 
 const resource = new URL(getMcpResource());
 const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(resource);
@@ -42,6 +43,16 @@ const tokenLimiter = new RedisRateLimiter({
     return redis;
   },
   keyPrefix: () => config.cacheKeyPrefix + 'oauth-token:',
+  intervalSeconds: 60,
+});
+
+const mcpLimiter = new RedisRateLimiter({
+  redis: () => {
+    const redis = new Redis<'legacy'>(config.nonVolatileRedisUrl!);
+    redis.on('error', (err) => logger.error('MCP request limiter Redis error', err));
+    return redis;
+  },
+  keyPrefix: () => config.cacheKeyPrefix + 'mcp-req:',
   intervalSeconds: 60,
 });
 
@@ -59,6 +70,25 @@ const rateLimitTokenEndpoint = asyncHandler(async (req, res, next) => {
   next();
 });
 
+const rateLimitMcpEndpoint = asyncHandler(async (req, res, next) => {
+  if (config.nonVolatileRedisUrl && req.auth) {
+    const { user_id } = mcpAuthFromAuthInfo(req.auth);
+    const used = await mcpLimiter.addToIntervalUsage(user_id, 1);
+    if (used > MCP_REQUESTS_PER_MINUTE) {
+      res
+        .status(429)
+        .set('Retry-After', '60')
+        .json({
+          jsonrpc: '2.0',
+          error: { code: -32000, message: 'Too many requests. Try again shortly.' },
+          id: null,
+        });
+      return;
+    }
+  }
+  next();
+});
+
 /**
  * Unauthenticated MCP and non-browser OAuth endpoints mounted before session authentication.
  */
@@ -70,6 +100,9 @@ const OAUTH_METADATA_PATH = '/.well-known/oauth-authorization-server';
 router.get(`${OAUTH_METADATA_PATH}${OAUTH_PATH}`, (req, res, next) => {
   req.url = `${OAUTH_PATH}${OAUTH_METADATA_PATH}`;
   next();
+});
+router.all(`${OAUTH_METADATA_PATH}${OAUTH_PATH}`, (_req, res) => {
+  res.sendStatus(405);
 });
 
 function rejectCrossOriginOauth(req: Request, res: Response, next: NextFunction) {
@@ -102,10 +135,19 @@ oauthPublicRouter.get(OAUTH_METADATA_PATH, oauth);
 oauthPublicRouter.get('/jwks', oauth);
 oauthPublicRouter.post('/token', rejectCrossOriginOauth, rateLimitTokenEndpoint, oauth);
 oauthPublicRouter.post('/revoke', rejectCrossOriginOauth, rateLimitTokenEndpoint, oauth);
+// Terminate unmatched methods on sessionless OAuth endpoints (and disabled DCR `/register`)
+// so they never fall through to session authn/CSRF.
+oauthPublicRouter.all(['/jwks', '/token', '/revoke'], (_req, res) => {
+  res.sendStatus(405);
+});
+oauthPublicRouter.all('/register', (_req, res) => {
+  res.sendStatus(404);
+});
 router.use(OAUTH_PATH, oauthPublicRouter);
 
 // Tells a client which authorization server protects the MCP server (RFC 9728).
-router.get(new URL(resourceMetadataUrl).pathname, (req, res) => {
+const resourceMetadataPath = new URL(resourceMetadataUrl).pathname;
+router.get(resourceMetadataPath, (req, res) => {
   res.json({
     resource: resource.href,
     authorization_servers: [getOauthIssuer()],
@@ -113,6 +155,9 @@ router.get(new URL(resourceMetadataUrl).pathname, (req, res) => {
     bearer_methods_supported: ['header'],
     resource_name: 'PrairieLearn',
   });
+});
+router.all(resourceMetadataPath, (_req, res) => {
+  res.sendStatus(405);
 });
 
 function reportError(err: Error) {
@@ -149,12 +194,20 @@ router.all(
     resourceMetadataUrl,
     expectedResource: resource,
   }),
-  asyncHandler(async (req, res) => {
+  (req, _res, next) => {
     // The server is built from the token's details alone, so the caller's address rides along.
     if (req.auth) req.auth.extra = { ...req.auth.extra, ip: req.ip ?? null };
+    next();
+  },
+  rateLimitMcpEndpoint,
+  asyncHandler(async (req, res) => {
     await mcpHandler(req, res);
   }),
 );
+// Terminate unmatched subpaths under `/pl/mcp` so they never reach session authn.
+router.use(MCP_PATH, (_req, res) => {
+  res.sendStatus(404);
+});
 
 /**
  * Browser-facing OAuth routes (`/authorize` and session handoff), gated behind PrairieLearn login,
@@ -176,6 +229,7 @@ const browserOauthGate = [
 const oauthBrowserSubrouter = Router();
 oauthBrowserSubrouter.get('/authorize', ...browserOauthGate, oauth);
 oauthBrowserSubrouter.get('/authorize/:uid', ...browserOauthGate, oauth);
+// oidc-provider submits this self-hosted form (with its own XSRF token) when switching accounts.
 oauthBrowserSubrouter.post('/session/end/confirm', ...browserOauthGate, oauth);
 mcpBrowserOauthRouter.use(OAUTH_PATH, oauthBrowserSubrouter);
 

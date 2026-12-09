@@ -12,7 +12,9 @@ export class McpAccessError extends Error {}
 /**
  * Checks that a connected agent may act in a course with the user's own access there right now.
  * The role is looked up on every call, so removing someone from a course ends their agent's access
- * at once. Administrator rights never apply.
+ * at once. Course-level staff access (`course_role !== 'None'`) is intentionally required here,
+ * matching `/pl/course/:course_id/*` and the embedded course agent (course-instance-only staff
+ * without a course role are refused). Global administrator rights never apply.
  */
 export async function authorizeMcpCourse({
   auth,

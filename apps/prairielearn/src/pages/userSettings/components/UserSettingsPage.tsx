@@ -245,7 +245,7 @@ function TokenList({
 }) {
   if (isExamMode) {
     return (
-      <li className="list-group-item py-3">
+      <li className="list-group-item">
         <span className="text-muted">Access tokens are not available in exam mode.</span>
       </li>
     );
@@ -253,7 +253,7 @@ function TokenList({
 
   if (accessTokens.length === 0) {
     return (
-      <li className="list-group-item py-3">
+      <li className="list-group-item">
         <span className="text-muted">You don't currently have any access tokens.</span>
       </li>
     );
@@ -262,7 +262,7 @@ function TokenList({
   return (
     <>
       {accessTokens.map((token) => (
-        <li key={token.id} className="list-group-item py-3 d-flex align-items-center gap-3">
+        <li key={token.id} className="list-group-item d-flex align-items-center gap-3">
           <div className="d-flex flex-column min-w-0">
             <strong>{token.name}</strong>
             <span className="text-muted small mt-1">
