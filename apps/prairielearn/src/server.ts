@@ -82,7 +82,6 @@ import {
   initPrintExportWorker,
   waitForPrintExportWorkers,
 } from './lib/printing/print-exports.js';
-import { MAX_SUBMISSION_BODY_BYTES } from './lib/question-submission.js';
 import * as serverJobs from './lib/server-jobs.js';
 import * as serverJobProgressSocket from './lib/serverJobProgressSocket.js';
 import { PostgresSessionStore } from './lib/session-store.js';
@@ -102,7 +101,6 @@ import * as freeformServer from './question-servers/freeform.js';
 import * as sprocs from './sprocs/index.js';
 import { administratorTrpcRouter } from './trpc/administrator/trpc.js';
 import { assessmentTrpcRouter } from './trpc/assessment/trpc.js';
-import { assessmentInstanceTrpcRouter } from './trpc/assessmentInstance/trpc.js';
 import { assessmentQuestionTrpcRouter } from './trpc/assessmentQuestion/trpc.js';
 import { courseTrpcRouter } from './trpc/course/trpc.js';
 import { courseInstanceTrpcRouter } from './trpc/courseInstance/trpc.js';
@@ -404,19 +402,13 @@ export async function initExpress(): Promise<Express> {
     // Leave multipart bodies untouched for multer routes and tRPC FormData inputs.
     if (isMultipartRequest(req)) return next();
 
-    // Grace saves need the same room as ordinary forms for uploads of up to 5 MiB
-    // before base64 encoding.
-    const limit =
-      /^\/pl\/course_instance\/\d+\/assessment_instance\/\d+\/trpc\/submissionGrace\.save\/?$/.test(
-        req.path,
-      )
-        ? MAX_SUBMISSION_BODY_BYTES
-        : 5 * 1024 * 1024;
-    bodyParser.json({ limit })(req, res, next);
+    bodyParser.json({ limit: 5 * 1024 * 1024 })(req, res, next);
   });
   app.use((req, res, next) => {
     if (isMultipartRequest(req)) return next();
-    bodyParser.urlencoded({ extended: false, limit: MAX_SUBMISSION_BODY_BYTES })(req, res, next);
+    // A 5 MiB file upload needs additional space for base64 encoding in the submission form.
+    const maxSubmissionBodyBytes = 7.5 * 1024 * 1024;
+    bodyParser.urlencoded({ extended: false, limit: maxSubmissionBodyBytes })(req, res, next);
   });
   app.use(cookieParser());
   app.use(passport.initialize());
@@ -1606,8 +1598,9 @@ export async function initExpress(): Promise<Express> {
     (await import('./pages/studentAssessment/studentAssessment.js')).default,
   );
   app.use(
-    '/pl/course_instance/:course_instance_id(\\d+)/assessment_instance/:assessment_instance_id(\\d+)/trpc',
-    assessmentInstanceTrpcRouter,
+    '/pl/course_instance/:course_instance_id(\\d+)/assessment_instance/:assessment_instance_id(\\d+)/grace',
+    (await import('./pages/studentAssessmentInstanceGrace/studentAssessmentInstanceGrace.js'))
+      .default,
   );
   app.use(
     '/pl/course_instance/:course_instance_id(\\d+)/assessment_instance/:assessment_instance_id(\\d+)/file',
