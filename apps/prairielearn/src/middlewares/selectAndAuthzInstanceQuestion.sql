@@ -47,6 +47,7 @@ WITH
 SELECT
   to_jsonb(ai) AS assessment_instance,
   to_jsonb(u) AS instance_user,
+  e.id AS instance_enrollment_id,
   users_get_displayed_role (u.id, ci.id) AS instance_role,
   to_jsonb(g) AS instance_group,
   teams_uid_list (g.id) AS instance_group_uid_list,
@@ -87,6 +88,10 @@ FROM
     AND g.deleted_at IS NULL
   )
   LEFT JOIN users AS u ON (u.id = ai.user_id)
+  LEFT JOIN enrollments AS e ON (
+    e.user_id = ai.user_id
+    AND e.course_instance_id = ci.id
+  )
   JOIN LATERAL authz_assessment_instance (ai.id, $authz_data, $req_date, a.team_work) AS aai ON TRUE
   CROSS JOIN file_list AS fl
 WHERE

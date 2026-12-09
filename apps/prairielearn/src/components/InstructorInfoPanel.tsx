@@ -2,6 +2,7 @@ import { formatDate, formatInterval } from '@prairielearn/formatter';
 import { type HtmlValue, html } from '@prairielearn/html';
 import { DateFromISOString, IntervalSchema } from '@prairielearn/zod';
 
+import { getStudentEnrollmentUrl } from '../lib/client/url.js';
 import {
   type Assessment,
   type AssessmentInstance,
@@ -30,6 +31,7 @@ export function InstructorInfoPanel({
   instance_group,
   instance_group_uid_list,
   instance_user,
+  instance_enrollment_id,
   authz_data,
   question_is_shared,
   questionContext,
@@ -48,6 +50,7 @@ export function InstructorInfoPanel({
   instance_group?: Group | null;
   instance_group_uid_list?: string[] | null;
   instance_user?: User | null;
+  instance_enrollment_id?: string | null;
   authz_data: Record<string, any>;
   question_is_shared?: boolean;
   questionContext: QuestionContext;
@@ -76,7 +79,13 @@ export function InstructorInfoPanel({
         <h2>Staff information</h2>
       </div>
       ${ListGroup([
-        InstanceUserInfo({ instance_user, instance_group, instance_group_uid_list }),
+        InstanceUserInfo({
+          instance_user,
+          instance_enrollment_id,
+          instance_group,
+          instance_group_uid_list,
+          courseInstanceId: course_instance?.id,
+        }),
         QuestionInfo({
           course,
           course_instance,
@@ -115,12 +124,16 @@ function ListGroup(children: HtmlValue[]) {
 
 function InstanceUserInfo({
   instance_user,
+  instance_enrollment_id,
   instance_group,
   instance_group_uid_list,
+  courseInstanceId,
 }: {
   instance_user?: User | null;
+  instance_enrollment_id?: string | null;
   instance_group?: Group | null;
   instance_group_uid_list?: string[] | null;
+  courseInstanceId?: string;
 }) {
   if (instance_user == null && instance_group == null) return '';
   return html`
@@ -142,7 +155,20 @@ function InstanceUserInfo({
             : html`
                 <div class="d-flex flex-wrap mt-2">
                   <div class="pe-1">${instance_user?.name}</div>
-                  <div class="pe-1">${instance_user?.uid}</div>
+                  <div class="pe-1">
+                    ${
+                      // Enrollment ID is not expected to be null, this is a
+                      // defensive check for potential old instances with
+                      // deleted enrollments
+                      instance_enrollment_id && courseInstanceId
+                        ? html`<a
+                            href="${getStudentEnrollmentUrl(courseInstanceId, instance_enrollment_id)}"
+                          >
+                            ${instance_user?.uid}
+                          </a>`
+                        : instance_user?.uid
+                    }
+                  </div>
                 </div>
               `
         }

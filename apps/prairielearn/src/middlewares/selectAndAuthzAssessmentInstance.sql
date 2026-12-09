@@ -20,6 +20,7 @@ WITH
 SELECT
   to_jsonb(ai) AS assessment_instance,
   to_jsonb(u) AS instance_user,
+  e.id AS instance_enrollment_id,
   users_get_displayed_role (u.id, ci.id) AS instance_role,
   to_jsonb(a) AS assessment,
   to_jsonb(aset) AS assessment_set,
@@ -34,6 +35,10 @@ FROM
   JOIN assessment_sets AS aset ON (aset.id = a.assessment_set_id)
   LEFT JOIN teams AS g ON (g.id = ai.team_id) -- Ignore deleted_at, as we want to show the team even if it's deleted
   LEFT JOIN users AS u ON (u.id = ai.user_id) -- Only used for non-team instances
+  LEFT JOIN enrollments AS e ON (
+    e.user_id = ai.user_id
+    AND e.course_instance_id = ci.id
+  )
   JOIN LATERAL authz_assessment_instance (ai.id, $authz_data, $req_date, a.team_work) AS aai ON TRUE
   CROSS JOIN file_list AS fl
 WHERE

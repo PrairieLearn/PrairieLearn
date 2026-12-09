@@ -58,6 +58,7 @@ type InstanceQuestionInfo = z.infer<typeof InstanceQuestionInfoSchema>;
 
 const SelectAndAuthzInstanceQuestionRowSchema = z.object({
   assessment_instance: AssessmentInstanceSchema,
+  instance_enrollment_id: IdSchema.nullable(),
   instance_user: UserSchema.nullable(),
   instance_role: SprocUsersGetDisplayedRoleSchema,
   instance_group: GroupSchema.nullable(),

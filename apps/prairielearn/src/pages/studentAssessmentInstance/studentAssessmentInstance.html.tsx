@@ -456,6 +456,7 @@ export function StudentAssessmentInstance({
         instance_group: resLocals.instance_group,
         instance_group_uid_list: resLocals.instance_group_uid_list,
         instance_user: resLocals.instance_user,
+        instance_enrollment_id: resLocals.instance_enrollment_id,
         authz_data: resLocals.authz_data,
         questionContext: resLocals.assessment.type === 'Exam' ? 'student_exam' : 'student_homework',
         csrfToken: resLocals.__csrf_token,
