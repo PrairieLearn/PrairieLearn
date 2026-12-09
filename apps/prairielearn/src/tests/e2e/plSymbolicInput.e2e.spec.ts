@@ -132,6 +132,14 @@ test.describe('pl-symbolic-input formula editor', () => {
     await expect(page.locator('input[name="x-json"]')).toHaveValue(
       JSON.stringify(['Add', ['Arcsin', 'y'], ['Arctan2', 1, 1]]),
     );
+
+    const noTrig = page.locator('.pl-symbolic-input:has(input[name="no_trig-json"]) math-field');
+    await noTrig.pressSequentially('sin(x)');
+    await expect(page.locator('input[name="no_trig-json"]')).toHaveValue('["Sin","x"]');
+    await noTrig.press('Tab');
+    await expect(
+      page.getByText('Trigonometric functions are not allowed in this answer.'),
+    ).toBeVisible();
   });
 
   test('keeps preceding content outside square roots inserted from the context menu', async ({

@@ -131,10 +131,7 @@ interface KeyboardLayout {
     'sign',
   ]);
 
-  const mathJSONUnaryFunctionHeads = new Set([
-    'Abs',
-    'AiryAi',
-    'AiryBi',
+  const mathJSONUnaryTrigHeads = new Set([
     'Arccos',
     'Arccot',
     'Arccsc',
@@ -147,13 +144,26 @@ interface KeyboardLayout {
     'Arsech',
     'Arsinh',
     'Artanh',
-    'Ceil',
     'Cos',
     'Cosh',
     'Cot',
     'Coth',
     'Csc',
     'Csch',
+    'Sec',
+    'Sech',
+    'Sin',
+    'Sinh',
+    'Tan',
+    'Tanh',
+  ]);
+
+  const mathJSONUnaryFunctionHeads = new Set([
+    ...mathJSONUnaryTrigHeads,
+    'Abs',
+    'AiryAi',
+    'AiryBi',
+    'Ceil',
     'Conjugate',
     'Denominator',
     'Digamma',
@@ -180,17 +190,11 @@ interface KeyboardLayout {
     'Negate',
     'Numerator',
     'Real',
-    'Sec',
-    'Sech',
     'Sign',
-    'Sin',
     'Sinc',
-    'Sinh',
     'Sqrt',
     'Square',
     'Subfactorial',
-    'Tan',
-    'Tanh',
     'Zeta',
   ]);
 
@@ -485,10 +489,8 @@ interface KeyboardLayout {
   function createSyntax(el: HTMLElement): LatexSyntax {
     const variables = el.dataset.variables?.split(',').filter(Boolean) ?? [];
     const customFunctions = el.getAttribute('custom-functions')?.split(',').filter(Boolean) ?? [];
-    const allowTrig = el.hasAttribute('allow-trig');
     const allowSets = el.hasAttribute('allow-sets');
     const cacheKey = JSON.stringify([
-      allowTrig,
       allowSets,
       [...customFunctions].sort(),
       [...variables].sort(),
@@ -572,8 +574,17 @@ interface KeyboardLayout {
           ...STATISTICS_DICTIONARY,
           ...UNITS_DICTIONARY,
           ...OTHERS_DICTIONARY,
+          // With trig disabled, instructors can declare names such as "sin" themselves.
+          ...TRIGONOMETRY_DICTIONARY.filter(
+            (entry) =>
+              !(
+                'symbolTrigger' in entry &&
+                entry.symbolTrigger &&
+                declaredNames.has(entry.symbolTrigger)
+              ),
+          ),
           ...['atan2', 'arctan2']
-            .filter((name) => allowTrig && !declaredNames.has(name))
+            .filter((name) => !declaredNames.has(name))
             .map((symbolTrigger) => ({
               kind: 'function' as const,
               symbolTrigger,
@@ -601,7 +612,6 @@ interface KeyboardLayout {
               parse: fun,
             })),
           ),
-          ...(allowTrig ? TRIGONOMETRY_DICTIONARY : []),
           ...(allowSets
             ? [
                 ...SETS_DICTIONARY,
@@ -682,11 +692,14 @@ interface KeyboardLayout {
 
   function collectMathJSONConversionErrors(
     expr: unknown,
-    options: { allowSets: boolean },
+    options: { allowSets: boolean; allowTrig: boolean },
   ): string[] {
     if (Array.isArray(expr)) {
       const [head, ...args] = expr;
       if (typeof head !== 'string') return [];
+      if (!options.allowTrig && (mathJSONUnaryTrigHeads.has(head) || head === 'Arctan2')) {
+        return ['Trigonometric functions are not allowed in this answer.'];
+      }
 
       const arityError = validateMathJSONArity(head, args, options);
       if (arityError) return [arityError];
@@ -731,7 +744,7 @@ interface KeyboardLayout {
 
   function collectMathJSONClientErrors(
     expr: MathJsonExpression,
-    options: { allowSets: boolean },
+    options: { allowSets: boolean; allowTrig: boolean },
   ): ClientErrorItem[] {
     const parseErrors = collectMathJSONParseErrors(expr);
     if (parseErrors.length > 0) return parseErrors;
@@ -1005,6 +1018,7 @@ interface KeyboardLayout {
   ) {
     const items = collectMathJSONClientErrors(mathJSON, {
       allowSets: inputEl.hasAttribute('allow-sets'),
+      allowTrig: inputEl.hasAttribute('allow-trig'),
     });
     if (items.length === 0) {
       clearClientParseError(inputEl, errorEl);
@@ -1708,7 +1722,7 @@ interface KeyboardLayout {
    */
   function setUpSymbolicInputMacros(mf: MathfieldElement) {
     const additionalFunctions = mf.getAttribute('custom-functions')?.split(',') ?? [];
-    const allowTrig = mf.getAttribute('allow-trig');
+    const variables = mf.dataset.variables?.split(',') ?? [];
     const allowSets = mf.getAttribute('allow-sets');
 
     const customFunctions = new Set(additionalFunctions.concat([...defaultFunctions]));
@@ -1744,17 +1758,18 @@ interface KeyboardLayout {
       infinity: {
         value: '\\infty',
       },
+      // Recognize trig names even when disabled; validation can then explain the restriction.
+      ...Object.fromEntries(
+        [...trigFunctions].map((name) => {
+          const shortcut = variables.includes(name) ? undefined : mf.inlineShortcuts[name];
+          return [name, shortcut ?? `\\operatorname{${name}}`];
+        }),
+      ),
       ...Object.fromEntries(
         [...customFunctions].map((f) => [f, { value: `\\operatorname{${f}}` }]),
       ),
       ...Object.fromEntries([...greekLetters].map((l) => [l, { value: `\\${l}` }])),
       ...Object.fromEntries([...greekLettersToUnicode.keys()].map((l) => [l, { value: `\\${l}` }])),
-      // Use math-field inlineShortcuts for trig functions if they are allowed, this prevents \sin from being converted to \operatorname{sin} so backend grader can directly recognize it as a trig function
-      ...(allowTrig
-        ? Object.fromEntries(
-            [...trigFunctions].map((f) => [f, mf.inlineShortcuts[f] ?? `\\operatorname{${f}}`]),
-          )
-        : {}),
       ...(allowSets
         ? {
             cup: { value: '{#@} \\cup {#?}' },
