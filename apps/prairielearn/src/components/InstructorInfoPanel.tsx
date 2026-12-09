@@ -84,7 +84,9 @@ export function InstructorInfoPanel({
           instance_enrollment_id,
           instance_group,
           instance_group_members,
-          courseInstanceId: course_instance?.id,
+          courseInstanceId: authz_data.has_course_instance_permission_view
+            ? course_instance?.id
+            : undefined,
         }),
         QuestionInfo({
           course,

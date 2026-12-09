@@ -94,6 +94,9 @@ export function InstructorAssessmentInstance({
   actionRow: AssessmentInstanceActionRow;
   trpcCsrfToken: string;
 }) {
+  const studentDataCourseInstanceId = resLocals.authz_data.has_course_instance_permission_view
+    ? resLocals.course_instance.id
+    : undefined;
   const headingLabel = resLocals.instance_group
     ? html`${resLocals.instance_group.name} <i class="fas fa-users"></i>`
     : html`${resLocals.instance_user.name} (${resLocals.instance_user.uid})`;
@@ -177,7 +180,7 @@ export function InstructorAssessmentInstance({
                               UidLink({
                                 uid: member.uid,
                                 enrollmentId: member.enrollment_id,
-                                courseInstanceId: resLocals.course_instance.id,
+                                courseInstanceId: studentDataCourseInstanceId,
                               }),
                             ),
                             ', ',
@@ -192,7 +195,7 @@ export function InstructorAssessmentInstance({
                           ${UidLink({
                             uid: resLocals.instance_user.uid,
                             enrollmentId: resLocals.instance_enrollment_id,
-                            courseInstanceId: resLocals.course_instance.id,
+                            courseInstanceId: studentDataCourseInstanceId,
                           })}
                         </td>
                       </tr>
