@@ -9,7 +9,7 @@ export const MCP_PATH = '/pl/mcp';
  * the scopes of the MCP server's access tokens.
  */
 export const OAUTH_SCOPES = {
-  'skills:read': "Read PrairieLearn's instructions for writing course content",
+  'skills:read': "Read PrairieLearn's guides for working with and managing courses",
   'course:sync':
     'Sync courses you can edit, so that changes pushed to their repositories take effect',
   'course_data:read':
@@ -20,9 +20,9 @@ export type OauthScope = keyof typeof OAUTH_SCOPES;
 
 /** Short labels for scope badges on the user settings page. */
 export const OAUTH_SCOPE_LABELS: Record<OauthScope, string> = {
-  'skills:read': 'Course instructions',
+  'skills:read': 'Read PrairieLearn guides',
   'course:sync': 'Sync courses',
-  'course_data:read': 'Course data',
+  'course_data:read': 'Read course data',
 };
 
 export const OAUTH_SCOPE_NAMES = Object.keys(OAUTH_SCOPES) as OauthScope[];

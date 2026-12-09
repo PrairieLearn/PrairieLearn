@@ -27,6 +27,16 @@ SET
   user_id = excluded.user_id,
   expires_at = excluded.expires_at;
 
+-- BLOCK lock_oauth_grant
+SELECT
+  1
+FROM
+  oauth_records
+WHERE
+  model = 'Grant'
+  AND id = $grant_id
+FOR UPDATE;
+
 -- BLOCK upsert_refresh_token
 WITH
   deleted_superseded AS (
@@ -166,6 +176,24 @@ WHERE
   model = 'Grant'
   AND user_id = $user_id
   AND expires_at > now()
+  AND EXISTS (
+    SELECT
+      1
+    FROM
+      oauth_records AS tok
+    WHERE
+      tok.grant_id = oauth_records.id
+      AND tok.model IN (
+        'AccessToken',
+        'RefreshToken',
+        'AuthorizationCode'
+      )
+      AND tok.expires_at > now()
+      AND (
+        tok.model <> 'RefreshToken'
+        OR tok.consumed_at IS NULL
+      )
+  )
 ORDER BY
   payload -> 'iat' DESC,
   id;
@@ -181,27 +209,32 @@ WHERE
 -- BLOCK delete_expired_oauth_records
 DELETE FROM oauth_records
 WHERE
-  expires_at < now();
-
--- BLOCK delete_oauth_grants_for_user_and_client
-WITH
-  deleted_grants AS (
-    DELETE FROM oauth_records
-    WHERE
-      model = 'Grant'
-      AND user_id = $user_id
-      AND payload ->> 'clientId' = $client_id
-      AND id <> $keep_grant_id
-    RETURNING
-      id
-  )
-DELETE FROM oauth_records
-WHERE
-  grant_id IN (
-    SELECT
-      id
-    FROM
-      deleted_grants
+  expires_at < now()
+  OR (
+    model = 'Grant'
+    AND (payload ->> 'iat')::bigint < extract(
+      epoch
+      FROM
+        now() - interval '10 minutes'
+    )
+    AND NOT EXISTS (
+      SELECT
+        1
+      FROM
+        oauth_records AS tok
+      WHERE
+        tok.grant_id = oauth_records.id
+        AND tok.model IN (
+          'AccessToken',
+          'RefreshToken',
+          'AuthorizationCode'
+        )
+        AND tok.expires_at > now()
+        AND (
+          tok.model <> 'RefreshToken'
+          OR tok.consumed_at IS NULL
+        )
+    )
   );
 
 -- BLOCK delete_oauth_grant_for_user

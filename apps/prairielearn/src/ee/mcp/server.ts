@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from 'node:util';
 
 import { McpServer } from '@modelcontextprotocol/server';
 import type { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
+import { Redis } from 'ioredis';
 import { z } from 'zod';
 
 import {
@@ -15,8 +16,11 @@ import { logger } from '@prairielearn/logger';
 import * as Sentry from '@prairielearn/sentry';
 import { IdSchema } from '@prairielearn/zod';
 
+import { config } from '../../lib/config.js';
 import { pullAndUpdateCourse } from '../../lib/course.js';
+import { RedisRateLimiter } from '../../lib/redis-rate-limiter.js';
 import { getJobSequence } from '../../lib/server-jobs.js';
+import { parseAndMigrateAllowAccess } from '../lib/course-agent/allow-access-migration.js';
 import { openCourseDatasetRows } from '../lib/course-agent/course-data.js';
 import { courseDataSchema } from '../lib/course-agent/course-data/datasets.js';
 
@@ -28,6 +32,23 @@ import { getSkillCatalog, listSkills, readSkillFile } from './skills.js';
 // Hosted agents give up on a tool call after a few minutes, so a long sync isn't waited for.
 const SYNC_WAIT_MS = 60_000;
 const SYNC_OUTPUT_MAX_CHARS = 4000;
+const SYNC_COURSE_PER_MINUTE = 6;
+const COURSE_DATA_PER_MINUTE = 20;
+
+function makeToolLimiter(name: string) {
+  return new RedisRateLimiter({
+    redis: () => {
+      const redis = new Redis<'legacy'>(config.nonVolatileRedisUrl!);
+      redis.on('error', (err) => logger.error(`MCP ${name} limiter Redis error`, err));
+      return redis;
+    },
+    keyPrefix: () => `${config.cacheKeyPrefix}mcp-${name}:`,
+    intervalSeconds: 60,
+  });
+}
+
+const syncCourseLimiter = makeToolLimiter('sync');
+const courseDataLimiter = makeToolLimiter('course-data');
 
 // Claude Code refuses tool output over 25,000 tokens by default, and JSON takes about 3 characters
 // a token, so a reply of rows stays well under it.
@@ -40,6 +61,49 @@ const COURSE_DATA_SCHEMA = describeCourseDatasets(
 const CourseIdSchema = IdSchema.describe(
   'The course\'s ID: the number after "/pl/course/" in the address of any of its PrairieLearn pages.',
 );
+
+const AllowAccessMigrationArguments = z.strictObject({
+  allowAccess: z
+    .array(z.record(z.string(), z.unknown()))
+    .describe("The assessment's allowAccess rules, as in its infoAssessment.json."),
+  fallbackReleaseDate: z
+    .string()
+    .describe(
+      'Release date for rules with no start date, as YYYY-MM-DDTHH:MM:SS in the course timezone: the start of the term the rules were written for.',
+    ),
+});
+
+function formatList(label: string, items: string[]) {
+  return items.length > 0 ? [`${label}:`, ...items.map((item) => `- ${item}`)] : [];
+}
+
+function migrateAssessmentAllowAccess(args: z.infer<typeof AllowAccessMigrationArguments>) {
+  try {
+    const result = parseAndMigrateAllowAccess(args);
+    if (result.accessControl === null) {
+      return reply(
+        [
+          'PrairieLearn cannot convert these allowAccess rules automatically.',
+          ...formatList('Errors', result.errors),
+          ...formatList('Notes', result.notes),
+        ].join('\n'),
+        true,
+      );
+    }
+    return reply(
+      [
+        'Replace allowAccess in infoAssessment.json with this accessControl:',
+        JSON.stringify(result.accessControl, null, 2),
+        ...formatList('Notes', result.notes),
+      ].join('\n'),
+    );
+  } catch (err) {
+    if (err instanceof HttpStatusError && err.status < 500) {
+      return reply(err.message, true);
+    }
+    throw err;
+  }
+}
 
 function reply(text: string, isError = false) {
   return { content: [{ type: 'text' as const, text }], isError };
@@ -145,6 +209,15 @@ async function getSkill(catalog: SkillCatalog, { name, path }: { name?: string; 
 /** Pulls and syncs a course as the Sync button does, and reports how it went. */
 async function syncCourse(auth: McpAuth, course_id: string) {
   const { course } = await authorizeMcpCourse({ auth, course_id, requiredRole: ['Editor'] });
+  if (config.nonVolatileRedisUrl) {
+    const used = await syncCourseLimiter.addToIntervalUsage(course.id, 1);
+    if (used > SYNC_COURSE_PER_MINUTE) {
+      return reply(
+        `Course ${course.id} was synced too many times recently. Wait a minute before syncing again.`,
+        true,
+      );
+    }
+  }
   const { jobSequenceId, jobPromise } = await pullAndUpdateCourse({
     course,
     userId: auth.user_id,
@@ -218,6 +291,15 @@ async function getCourseData(
   { course_id, dataset, ...request }: z.infer<typeof GetCourseDataArguments>,
 ) {
   const { course, authzData } = await authorizeMcpCourse({ auth, course_id });
+  if (config.nonVolatileRedisUrl) {
+    const used = await courseDataLimiter.addToIntervalUsage(auth.user_id, 1);
+    if (used > COURSE_DATA_PER_MINUTE) {
+      return reply(
+        'Too many course data queries in the last minute. Wait a minute before querying again.',
+        true,
+      );
+    }
+  }
   const result = await openCourseDatasetRows({ course, authzData, dataset, request });
   const { lines, full } = await collectRows(result.rows, ROWS_MAX_CHARS).finally(result.close);
 
@@ -271,6 +353,21 @@ export async function buildMcpServer(auth: McpAuth) {
       async (args) =>
         await runTool('get_skill', auth, { skill: args.name, path: args.path }, () =>
           getSkill(catalog, args),
+        ),
+    );
+
+    server.registerTool(
+      'migrate_assessment_allow_access',
+      {
+        title: 'Migrate legacy allowAccess rules',
+        description:
+          "Convert an assessment's legacy allowAccess rules to accessControl with PrairieLearn's converter, as its \"Migrate to modern format\" button does, rather than by hand. Returns the accessControl list to put in place of allowAccess, with the converter's notes, or the reasons it can't convert. To move an assessment to another term, convert first, then move all of its dates.",
+        inputSchema: AllowAccessMigrationArguments,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      async (args) =>
+        await runTool('migrate_assessment_allow_access', auth, {}, async () =>
+          migrateAssessmentAllowAccess(args),
         ),
     );
   }

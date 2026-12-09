@@ -9,7 +9,6 @@ interface ConnectedAgent {
   host: string | null;
   permissions: { label: string; description: string }[];
   created_at: Date;
-  expires_at: Date;
 }
 
 export interface AgentConnections {
@@ -307,12 +306,12 @@ export function AgentConnectionsCard({
         </div>
         <ul className="list-group list-group-flush">
           {agents.length === 0 && (
-            <li className="list-group-item py-3">
+            <li className="list-group-item">
               <span className="text-muted">You don't currently have any connected agents.</span>
             </li>
           )}
           {agents.map((agent) => (
-            <li key={agent.id} className="list-group-item py-3 d-flex align-items-center gap-3">
+            <li key={agent.id} className="list-group-item d-flex align-items-center gap-3">
               <div className="d-flex flex-column min-w-0">
                 <div>
                   <strong>{agent.name}</strong>
@@ -335,12 +334,6 @@ export function AgentConnectionsCard({
                   Connected{' '}
                   <FriendlyDate
                     date={agent.created_at}
-                    timezone={timezone}
-                    options={{ dateOnly: true, includeTz: false }}
-                  />{' '}
-                  &middot; Expires{' '}
-                  <FriendlyDate
-                    date={agent.expires_at}
                     timezone={timezone}
                     options={{ dateOnly: true, includeTz: false }}
                   />

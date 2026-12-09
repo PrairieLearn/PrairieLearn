@@ -1,4 +1,10 @@
-import { execute, loadSqlEquiv, queryOptionalRow, queryRows } from '@prairielearn/postgres';
+import {
+  execute,
+  loadSqlEquiv,
+  queryOptionalRow,
+  queryRows,
+  runInTransactionAsync,
+} from '@prairielearn/postgres';
 
 import { type OauthRecord, OauthRecordSchema } from '../../lib/db-types.js';
 
@@ -13,11 +19,19 @@ export async function upsertOauthRecord(
   await execute(sql.upsert_oauth_record, { ...record, payload: JSON.stringify(record.payload) });
 }
 
-/** Inserts a refresh token after removing any unconsumed sibling for the same grant. */
+/**
+ * Inserts a refresh token after removing any unconsumed sibling for the same grant.
+ * Serializes on the parent Grant row so overlapping grace-window refreshes cannot fork the chain.
+ */
 export async function upsertRefreshToken(
   record: Pick<OauthRecord, 'id' | 'payload' | 'grant_id' | 'uid' | 'user_id' | 'expires_at'>,
 ) {
-  await execute(sql.upsert_refresh_token, { ...record, payload: JSON.stringify(record.payload) });
+  await runInTransactionAsync(async () => {
+    if (record.grant_id) {
+      await execute(sql.lock_oauth_grant, { grant_id: record.grant_id });
+    }
+    await execute(sql.upsert_refresh_token, { ...record, payload: JSON.stringify(record.payload) });
+  });
 }
 
 /** A record that has not expired. */
@@ -106,23 +120,6 @@ export async function updateOauthGrantClientName({
 
 export async function deleteExpiredOauthRecords() {
   await execute(sql.delete_expired_oauth_records, {});
-}
-
-/** Deletes other grants and tokens for the same user and client when re-approving. */
-export async function deleteOauthGrantsForUserAndClient({
-  user_id,
-  client_id,
-  keep_grant_id,
-}: {
-  user_id: string;
-  client_id: string;
-  keep_grant_id: string;
-}) {
-  await execute(sql.delete_oauth_grants_for_user_and_client, {
-    user_id,
-    client_id,
-    keep_grant_id,
-  });
 }
 
 /**

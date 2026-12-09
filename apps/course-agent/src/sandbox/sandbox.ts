@@ -409,14 +409,15 @@ export class CourseSandbox extends DurableObject<Env> {
     }
     // Codex loads skills from /etc/codex/skills (its admin scope): read-only for the agent and
     // outside the checkpointed workspace, so each sandbox gets this Worker deploy's skills.
+    await this.exec(['sh', '-c', 'rm -rf /etc/codex/skills && mkdir -p /etc/codex/skills']);
     await new Files(this.container).writeFile(
-      '/tmp/skills.tar.gz',
+      '/etc/codex/skills.tar.gz',
       Buffer.from(SKILLS_TAR_GZ_BASE64, 'base64'),
     );
     await this.exec([
       'sh',
       '-c',
-      'rm -rf /etc/codex/skills && mkdir -p /etc/codex/skills && tar -xzf /tmp/skills.tar.gz -C /etc/codex/skills --no-same-owner && chmod -R a+rX,go-w /etc/codex/skills && rm -f /tmp/skills.tar.gz',
+      'tar -xzf /etc/codex/skills.tar.gz -C /etc/codex/skills --no-same-owner && chmod -R a+rX,go-w /etc/codex/skills && rm -f /etc/codex/skills.tar.gz',
     ]);
     this.freshContainer = true;
     // Returned rather than only logged: this Durable Object's logs can arrive late or not at all

@@ -25,7 +25,6 @@ export async function selectAgentConnections(user_id: string) {
         .filter((scope): scope is OauthScope => Object.hasOwn(OAUTH_SCOPES, scope))
         .map((scope) => ({ label: OAUTH_SCOPE_LABELS[scope], description: OAUTH_SCOPES[scope] })),
       created_at: new Date(grant.iat * 1000),
-      expires_at: oauth_grant.expires_at,
     };
   });
 }
