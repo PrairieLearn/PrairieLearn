@@ -562,6 +562,12 @@ def test_mathjson_submission_reapplies_custom_function_checks(
     [
         ('variables="i"', "i+1", ["Add", "i", 1], sympy.Symbol("i") + 1),
         ('allow-complex="true"', "j^2", ["Power", "j", 2], -1),
+        (
+            'allow-sets="true"',
+            "{1}+{2}",
+            ["Add", ["Set", 1], ["Set", 2]],
+            sympy.FiniteSet(1, 2),
+        ),
     ],
 )
 def test_mathjson_submission_contextual_notation(

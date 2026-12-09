@@ -825,7 +825,6 @@ interface KeyboardLayout {
 
     switch (head) {
       case 'Apply':
-      case 'Add':
       case 'Multiply':
       case 'InvisibleOperator':
       case 'Divide':
@@ -837,6 +836,7 @@ interface KeyboardLayout {
       case 'Ln':
       case 'KroneckerDelta':
         return true;
+      case 'Add':
       case 'Subtract':
         return !(
           options.allowSets && args.every((arg) => mathJSONExpressionKind(arg, options) === 'set')
@@ -879,6 +879,13 @@ interface KeyboardLayout {
         return 'logical';
       }
       if (mathJSONSetHeads.has(head)) return 'set';
+      if (
+        options.allowSets &&
+        (head === 'Add' || head === 'Subtract') &&
+        expr.slice(1).every((arg) => mathJSONExpressionKind(arg, options) === 'set')
+      ) {
+        return 'set';
+      }
       if (head === 'List' && options.allowSets) return 'set';
       if (mathJSONTupleHeads.has(head)) return 'collection';
       if (head === 'Delimiter' && expr.length === 2) {

@@ -635,6 +635,8 @@ def _function(
     match head:
         case "Add":
             _require_arity(head, args, 1, None)
+            if options.allow_sets and all(isinstance(arg, sympy.Set) for arg in args):
+                return sympy.Union(*args)
             return sympy.Add(*_as_exprs(args))
         case "Subtract":
             _require_arity(head, args, 1, None)
