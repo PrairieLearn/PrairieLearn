@@ -104,7 +104,7 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
 
   async function seedDraft(
     user = student,
-    submittedAnswer = { c: String(groupQuestion.variant.true_answer!.c) },
+    submittedAnswer: Record<string, string> = { c: String(groupQuestion.variant.true_answer!.c) },
     question = groupQuestion,
   ) {
     const key = {
@@ -291,6 +291,35 @@ describe('Instructor unsaved submission recovery', { concurrent: false }, () => 
         }),
       ),
     ).toEqual({ assessment_open: false, question_open: false, variant_open: false });
+  });
+
+  test('keeps a teammate’s draft without grading a solved homework variant again', async () => {
+    const homework = await selectAssessmentByTid({
+      course_instance_id: courseInstanceId,
+      tid: 'hw6-templateGroupWork2',
+    });
+    await createClient(student, homework.id).assessmentGroups.addGroup.mutate({
+      groupName: 'HomeworkRecovery',
+      uids: [student.uid, teammate.uid, viewer.uid].join(','),
+    });
+    const question = await openQuestion(await createInstance(homework), 'demo/demoNewton-page2');
+    const answer = { F: String(question.variant.true_answer!.F) };
+    const draft = await seedDraft(teammate, answer, question);
+    await helperClient.saveOrGrade(question.url, answer, 'grade');
+    const points = () =>
+      queryScalar(
+        sql.select_question_auto_points,
+        { instance_question_id: question.instance_question_id },
+        z.number(),
+      );
+    expect(await points()).toBe(1);
+    await withConfig({ features: enabled }, async () => {
+      await expect(promote(draft.input, homework.id)).rejects.toMatchObject({
+        data: { code: 'BAD_REQUEST' },
+      });
+    });
+    expect(await points()).toBe(1);
+    expect(await draft.select()).not.toBeNull();
   });
 
   test('leaves the draft and points alone when an exam has no attempts left', async () => {

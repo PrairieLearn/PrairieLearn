@@ -62,6 +62,7 @@ type SubmissionDataForSaving = Pick<Submission, 'variant_id' | 'auth_user_id'> &
 type ParsedSubmission = SubmissionDataForSaving &
   questionServers.ParseResultData & {
     broken: boolean;
+    workspaceFilesUnavailable: boolean;
     question: Question;
   };
 
@@ -201,6 +202,7 @@ export async function parseSubmission(
     gradable: true,
   };
 
+  let workspaceFilesUnavailable = false;
   // if workspace, get workspace_id
   if (question.workspace_image != null) {
     const workspace_id = await sqldb.queryOptionalScalar(
@@ -238,6 +240,7 @@ export async function parseSubmission(
         }
       } catch (err) {
         if (err instanceof workspaceHelper.SubmissionFormatError) {
+          workspaceFilesUnavailable = true;
           ((submission.format_errors ??= {})._files ??= []).push(err.message);
         } else {
           throw err;
@@ -278,6 +281,7 @@ export async function parseSubmission(
     ...data,
     gradable: !!data.gradable && !hasFatalIssue,
     broken: hasFatalIssue,
+    workspaceFilesUnavailable,
     question,
   };
 }

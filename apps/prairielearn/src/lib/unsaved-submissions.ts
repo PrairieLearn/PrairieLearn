@@ -70,7 +70,7 @@ export async function promoteUnsavedSubmission({
     draft.question,
     course,
   );
-  if (parsed.broken || !parsed.gradable || parsed.format_errors._files) {
+  if (parsed.workspaceFilesUnavailable || !parsed.gradable) {
     throw new HttpStatusError(
       400,
       'These answers could not be prepared for grading. The draft has been kept.',
@@ -83,7 +83,7 @@ export async function promoteUnsavedSubmission({
     if (!(await canGradeRecoveredVariant(draft.variant.id))) {
       throw new HttpStatusError(
         400,
-        'This variant is no longer current or the question has no remaining attempt. The draft has been kept.',
+        'This variant has been replaced or has no grading attempts left. The draft has been kept.',
       );
     }
     if (

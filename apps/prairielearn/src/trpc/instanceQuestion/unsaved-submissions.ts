@@ -175,6 +175,13 @@ const restore = recoveryProcedure.input(RecoveryInputSchema).mutation(async ({ i
     ctx.question,
     ctx.course,
   );
+  if (parsed.workspaceFilesUnavailable) {
+    throw new TRPCError({
+      code: 'BAD_REQUEST',
+      message:
+        'Could not read your workspace files. Your draft has been kept. Try again when your workspace is ready.',
+    });
+  }
   if (parsed.broken) {
     throw new TRPCError({
       code: 'BAD_REQUEST',

@@ -14,6 +14,7 @@ import {
 } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { SubmissionSchema, UnsavedSubmissionSchema, type User } from '../lib/db-types.js';
+import * as workspace from '../lib/workspace.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
 import {
@@ -58,12 +59,23 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
     });
   }
 
-  function latestSubmission() {
-    return queryOptionalRow(
-      sql.select_latest_submission,
-      { variant_id: variantId },
-      SubmissionSchema,
+  async function openQuestion(assessmentInstanceId: string, qid: string) {
+    const id = await queryScalar(
+      sql.select_instance_question,
+      { assessment_instance_id: assessmentInstanceId, qid },
+      IdSchema,
     );
+    const page = await helperClient.fetchCheerio(
+      `${siteUrl}/pl/course_instance/${courseInstanceId}/instance_question/${id}`,
+    );
+    return {
+      instance_question_id: id,
+      variant_id: page.$('input[name="__variant_id"]').val() as string,
+    };
+  }
+
+  function latestSubmission(id = variantId) {
+    return queryOptionalRow(sql.select_latest_submission, { variant_id: id }, SubmissionSchema);
   }
 
   function seedRecoverableDraft(answer = '17') {
@@ -327,6 +339,19 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
     });
   });
 
+  test('restores an incomplete answer so the student can finish editing it', async () => {
+    await seedRecoverableDraft('1e');
+    const input = await selectRecoveryInput();
+    await withConfig({ features: { 'unsaved-submissions-ui': true } }, async () => {
+      await createClient().unsavedSubmissions.restore.mutate(input);
+    });
+    expect(await latestSubmission()).toMatchObject({
+      raw_submitted_answer: { c: '1e' },
+      gradable: false,
+    });
+    expect(await selectDraft()).toBeNull();
+  });
+
   test('failed recovery leaves the previous submission and draft intact', async () => {
     await helperClient.saveOrGrade(instanceQuestionUrl, { c: '5' }, 'save');
     const previous = await latestSubmission();
@@ -355,6 +380,48 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
       expect(await selectDraft()).toEqual(draft);
       expect(await latestSubmission()).toEqual(previous);
     });
+  });
+
+  test('keeps the draft when Restore cannot read workspace files', async () => {
+    const assessment = await selectAssessmentByTid({
+      course_instance_id: courseInstanceId,
+      tid: 'hw2-miscProblems',
+    });
+    const instanceId = await makeAssessmentInstance({
+      assessment,
+      user_id: user.id,
+      authn_user_id: user.id,
+      mode: 'Public',
+      time_limit_min: null,
+      date: new Date(),
+      client_fingerprint_id: null,
+    });
+    const question = await openQuestion(instanceId, 'workspace');
+    const key = { ...question, user_id: user.id };
+    await upsertUnsavedSubmission({
+      ...key,
+      uuid: randomUUID(),
+      credit: 100,
+      raw_submitted_answer: { notes: 'unfinished' },
+    });
+    const draft = (await selectOptionalUnsavedSubmission(key))!;
+    const files = vi
+      .spyOn(workspace, 'getGradedFiles')
+      .mockRejectedValueOnce(new workspace.SubmissionFormatError('Workspace is still launching'));
+    try {
+      await withConfig({ features: { 'unsaved-submissions-ui': true } }, async () => {
+        await expect(
+          createClient(user.id, question.instance_question_id).unsavedSubmissions.restore.mutate({
+            variant_id: question.variant_id,
+            revision: draft.revision,
+          }),
+        ).rejects.toMatchObject({ message: expect.stringContaining('workspace files') });
+      });
+    } finally {
+      files.mockRestore();
+    }
+    expect(await selectOptionalUnsavedSubmission(key)).toEqual(draft);
+    expect(await latestSubmission(question.variant_id)).toBeNull();
   });
 
   test('keeps newer work if the draft changes while the old answer is being parsed', async () => {
@@ -414,17 +481,8 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
       date: new Date(),
       client_fingerprint_id: null,
     });
-    const groupQuestionId = await queryScalar(
-      sql.select_group_instance_question,
-      {
-        assessment_instance_id: assessmentInstanceId,
-      },
-      IdSchema,
-    );
-    const page = await helperClient.fetchCheerio(
-      `${siteUrl}/pl/course_instance/${courseInstanceId}/instance_question/${groupQuestionId}`,
-    );
-    const groupVariantId = page.$('input[name="__variant_id"]').val() as string;
+    const { instance_question_id: groupQuestionId, variant_id: groupVariantId } =
+      await openQuestion(assessmentInstanceId, 'addNumbers');
     const mine = {
       instance_question_id: groupQuestionId,
       variant_id: groupVariantId,

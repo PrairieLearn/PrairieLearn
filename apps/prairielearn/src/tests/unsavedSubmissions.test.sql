@@ -39,7 +39,7 @@ ORDER BY
 LIMIT
   1;
 
--- BLOCK select_group_instance_question
+-- BLOCK select_instance_question
 SELECT
   iq.id
 FROM
@@ -48,4 +48,4 @@ FROM
   JOIN questions AS q ON (q.id = aq.question_id)
 WHERE
   iq.assessment_instance_id = $assessment_instance_id
-  AND q.qid = 'addNumbers';
+  AND q.qid = $qid;

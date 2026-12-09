@@ -18,9 +18,9 @@ There are three different ways to let a student re-attempt or continue an exam:
 
 If draft recovery is enabled, open the student's assessment instance from the **Students** tab. In the **Questions** table, choose **View** under **Unsaved work**. Check the author, capture time, and answer. For group work, each member can have a separate draft.
 
-Staff with permission to edit student data can use **Save and grade** when instructor recovery is enabled. This creates a submission at the credit recorded with the draft, even after the exam closes. The log records who recovered it. If the question was reset or its scoring attempts are exhausted, you can still inspect the draft and [adjust the score manually](manualGrading/index.md).
+Staff with permission to edit student data can use **Save and grade** when instructor recovery is enabled. This creates a submission at the credit recorded with the draft, even after the exam closes. The log records who recovered it. If the question was reset, the exam question has no attempts left, or the homework variant has already closed, you can still inspect the draft and [adjust the score manually](manualGrading/index.md).
 
-Drafts are captured periodically and expire 90 days after their last update. A draft may be missing the student's most recent edits. If the question uses workspace files, recovery reads the current workspace files.
+Drafts are captured periodically and expire 90 days after their last update. A draft may be missing the student's most recent edits. In-progress drawings made with [`pl-sketch`](elements/pl-sketch.md) are only captured when the student submits the form. If the question uses workspace files, recovery reads the current files. If they are unavailable, the draft is kept so you can try again.
 
 ## How do I submit an answer on behalf of a student?
 

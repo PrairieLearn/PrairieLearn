@@ -104,9 +104,13 @@ SELECT
           AND newer.id > v.id
       )
       AND (
-        a.type != 'Exam'
+        (
+          a.type = 'Homework'
+          AND v.open
+        )
         OR (
-          iq.points_list_original[iq.number_attempts + 1] >= coalesce(aq.max_manual_points, 0)
+          a.type = 'Exam'
+          AND iq.points_list_original[iq.number_attempts + 1] >= coalesce(aq.max_manual_points, 0)
           AND (
             coalesce(aq.max_manual_points, 0) > 0
             OR coalesce(iq.highest_submission_score, 0) < 1
