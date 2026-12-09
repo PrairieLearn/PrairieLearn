@@ -6,7 +6,7 @@ const sql = loadSqlEquiv(import.meta.url);
 export default makeBatchedMigration({
   async getParameters() {
     const bounds = await selectTableIdBounds('enrollments');
-    return { ...bounds, batchSize: 1000 };
+    return { ...bounds, batchSize: 10_000 };
   },
   async execute(start: bigint, end: bigint): Promise<void> {
     await execute(sql.bind_reinvited_enrollments, { start, end });

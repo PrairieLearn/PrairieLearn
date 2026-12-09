@@ -16,7 +16,7 @@ import { config } from '../../lib/config.js';
 import { getGradebookRows } from '../../lib/gradebook.js';
 import { selectAuditEventsByEnrollmentId } from '../../models/audit-event.js';
 import {
-  deleteEnrollment,
+  cancelInvitation,
   inviteEnrollment,
   selectEnrollmentById,
   setEnrollmentStatus,
@@ -173,13 +173,16 @@ router.post(
         if (!['invited', 'rejected'].includes(enrollment.status)) {
           throw new HttpStatusError(400, 'Enrollment is not invited or rejected');
         }
-        await deleteEnrollment({
+        const { deleted } = await cancelInvitation({
           enrollment,
-          actionDetail: 'invitation_deleted',
           authzData,
           requiredRole: ['Student Data Editor'],
         });
-        res.redirect(`/pl/course_instance/${courseInstance.id}/instructor/instance_admin/students`);
+        res.redirect(
+          deleted
+            ? `/pl/course_instance/${courseInstance.id}/instructor/instance_admin/students`
+            : req.originalUrl,
+        );
         break;
       }
       // TODO: `unblock_student` is retained for backward compatibility with clients.
