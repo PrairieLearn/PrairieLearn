@@ -9,7 +9,6 @@ FROM
   JOIN courses c ON c.id = ci.course_id
 WHERE
   ai.id = $assessment_instance_id
-  AND a.id = $assessment_id
   AND ci.id = $course_instance_id
   AND c.id = $course_id
   AND a.deleted_at IS NULL
@@ -84,7 +83,10 @@ WHERE
   )
   AND (
     $reference_date::timestamptz IS NULL
-    OR $reference_date BETWEEN r.access_start AND r.access_end
+    OR (
+      r.access_start <= COALESCE($as_of::timestamptz, $reference_date)
+      AND $reference_date <= r.access_end
+    )
   )
   AND (
     (
@@ -118,6 +120,9 @@ WHERE
     )
   )
 ORDER BY
+  CASE
+    WHEN $as_of::timestamptz IS NOT NULL THEN r.access_end
+  END DESC,
   (r.access_end <= $date_limit::timestamptz) DESC,
   r.id
 LIMIT
