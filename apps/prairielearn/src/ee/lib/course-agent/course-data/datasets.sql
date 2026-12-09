@@ -1,8 +1,10 @@
 -- Each block returns exactly the columns of its dataset's schema in datasets.ts, limited to the course
--- in $course_id. The router wraps a block as a subquery to select, filter, sort, and limit its rows,
+-- in $course_id. query.ts wraps a block as a subquery to select, filter, sort, and limit its rows,
 -- so joins should follow indexed paths down from course_instances. Keep each block a plain join,
 -- without DISTINCT, GROUP BY, window functions, or LIMIT, so that Postgres flattens the wrapper and
--- reads only the selected columns.
+-- reads only the selected columns. A block whose rows are course content but carry some student
+-- data, such as who reported an issue, can use $readable_course_instance_ids (the IDs of the course
+-- instances where the user can view student data; cast it with ::bigint[]) to hide that data elsewhere.
 -- BLOCK select_course_instances_by_course_id
 SELECT
   ci.id,
@@ -128,7 +130,6 @@ SELECT
   iq.assessment_question_id,
   aq.question_id,
   q.qid,
-  iq.number,
   iq.status,
   iq.points,
   iq.auto_points,
@@ -227,3 +228,96 @@ WHERE
   ci.course_id = $course_id
   AND ci.deleted_at IS NULL
   AND a.deleted_at IS NULL;
+
+-- BLOCK select_issues_by_course_id
+SELECT
+  i.id,
+  i.course_instance_id,
+  ci.short_name AS course_instance_short_name,
+  i.assessment_id,
+  a.tid AS assessment_tid,
+  i.question_id,
+  q.qid,
+  -- As on the Issues page, who reported an issue, and what they were working on, show only in
+  -- course instances where the user can view student data.
+  CASE
+    WHEN i.course_instance_id = ANY ($readable_course_instance_ids::bigint[]) THEN i.instance_question_id
+  END AS instance_question_id,
+  CASE
+    WHEN i.course_instance_id = ANY ($readable_course_instance_ids::bigint[]) THEN i.variant_id
+  END AS variant_id,
+  CASE
+    WHEN i.course_instance_id = ANY ($readable_course_instance_ids::bigint[]) THEN i.user_id
+  END AS user_id,
+  i.date AS reported_at,
+  i.open IS TRUE AS open,
+  i.manually_reported IS TRUE AS manually_reported,
+  i.student_message,
+  i.instructor_message,
+  i.system_data -> 'courseErrData' ->> 'outputBoth' AS console_output
+FROM
+  issues AS i
+  -- Left joins on primary keys, so Postgres skips each unless its column is selected or filtered.
+  LEFT JOIN course_instances AS ci ON (ci.id = i.course_instance_id)
+  LEFT JOIN assessments AS a ON (a.id = i.assessment_id)
+  LEFT JOIN questions AS q ON (q.id = i.question_id)
+WHERE
+  i.course_id = $course_id
+  -- Issues caused by PrairieLearn itself are not the course's to resolve.
+  AND i.course_caused;
+
+-- BLOCK select_students_by_course_id
+SELECT
+  e.id AS enrollment_id,
+  ci.id AS course_instance_id,
+  ci.short_name AS course_instance_short_name,
+  e.user_id,
+  e.status,
+  e.first_joined_at
+FROM
+  course_instances AS ci
+  JOIN enrollments AS e ON (e.course_instance_id = ci.id)
+WHERE
+  ci.course_id = $course_id
+  AND ci.deleted_at IS NULL
+  -- As in PrairieLearn's student counts, staff are not students. An invitation has no user yet.
+  AND (
+    e.user_id IS NULL
+    OR NOT users_is_instructor_in_course_instance (e.user_id, ci.id)
+  );
+
+-- BLOCK select_student_label_members_by_course_id
+SELECT
+  ci.id AS course_instance_id,
+  ci.short_name AS course_instance_short_name,
+  sl.name AS label_name,
+  e.id AS enrollment_id,
+  e.user_id
+FROM
+  course_instances AS ci
+  JOIN student_labels AS sl ON (sl.course_instance_id = ci.id)
+  JOIN student_label_enrollments AS sle ON (sle.student_label_id = sl.id)
+  JOIN enrollments AS e ON (e.id = sle.enrollment_id)
+WHERE
+  ci.course_id = $course_id
+  AND ci.deleted_at IS NULL;
+
+-- BLOCK select_publishing_extension_members_by_course_id
+SELECT
+  pe.id AS extension_id,
+  ci.id AS course_instance_id,
+  ci.short_name AS course_instance_short_name,
+  pe.name AS extension_name,
+  pe.end_date,
+  e.id AS enrollment_id,
+  e.user_id
+FROM
+  course_instances AS ci
+  JOIN course_instance_publishing_extensions AS pe ON (pe.course_instance_id = ci.id)
+  JOIN course_instance_publishing_extension_enrollments AS pee ON (
+    pee.course_instance_publishing_extension_id = pe.id
+  )
+  JOIN enrollments AS e ON (e.id = pee.enrollment_id)
+WHERE
+  ci.course_id = $course_id
+  AND ci.deleted_at IS NULL;
