@@ -895,25 +895,51 @@ export async function reenrollEnrollmentFromSync({
 }
 
 /**
- * Deletes an enrollment.
+ * Cancels a pending or rejected invitation.
+ *
+ * Unbound invitations (students who have never joined) are hard-deleted. Bound
+ * enrollments (former students who were re-invited) transition to `removed` so
+ * their enrollment history, labels, extensions, and access control rules are
+ * preserved.
  */
-export async function deleteEnrollment({
+export async function cancelInvitation({
   enrollment,
-  actionDetail,
   authzData,
   requiredRole,
+  fromManualSync = false,
 }: {
   enrollment: Enrollment;
-  actionDetail: SupportedActionsForTable<'enrollments'>;
   authzData: AuthzDataWithEffectiveUser;
-  requiredRole: 'Student Data Editor'[];
-}): Promise<Enrollment> {
+  requiredRole: ('Student Data Editor' | 'System')[];
+  fromManualSync?: boolean;
+}): Promise<{ enrollment: Enrollment; deleted: boolean }> {
   assertHasRole(authzData, requiredRole);
 
   return await runWithSharedEnrollmentBarrier(enrollment.course_instance_id, async () => {
     const lockedEnrollment = await _selectAndLockEnrollment(enrollment.id);
 
     assertEnrollmentStatus(lockedEnrollment, ['invited', 'rejected']);
+
+    if (lockedEnrollment.user_id !== null) {
+      const newEnrollment = await queryRow(
+        sql.set_enrollment_status,
+        { enrollment_id: lockedEnrollment.id, status: 'removed' },
+        EnrollmentSchema,
+      );
+
+      await insertAuditEvent({
+        tableName: 'enrollments',
+        action: 'update',
+        actionDetail: fromManualSync ? 'removed_by_manual_sync' : 'removed',
+        rowId: newEnrollment.id,
+        oldRow: lockedEnrollment,
+        newRow: newEnrollment,
+        agentUserId: authzData.user.id,
+        agentAuthnUserId: authzData.authn_user.id,
+      });
+
+      return { enrollment: newEnrollment, deleted: false };
+    }
 
     const deletedEnrollment = await queryRow(
       sql.delete_enrollment_by_id,
@@ -924,17 +950,17 @@ export async function deleteEnrollment({
     await insertAuditEvent({
       tableName: 'enrollments',
       action: 'delete',
-      actionDetail,
+      actionDetail: fromManualSync ? 'invitation_deleted_by_manual_sync' : 'invitation_deleted',
       rowId: lockedEnrollment.id,
       oldRow: lockedEnrollment,
       newRow: null,
-      subjectUserId: null,
+      subjectUserId: lockedEnrollment.user_id,
       courseInstanceId: lockedEnrollment.course_instance_id,
       agentUserId: authzData.user.id,
       agentAuthnUserId: authzData.authn_user.id,
     });
 
-    return deletedEnrollment;
+    return { enrollment: deletedEnrollment, deleted: true };
   });
 }
 
