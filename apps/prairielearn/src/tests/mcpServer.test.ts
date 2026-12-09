@@ -89,11 +89,13 @@ async function connect({
   clientId = AGENT_CLIENT_ID,
   redirectUri = LOCAL_REDIRECT_URI,
   resource = `${siteUrl}/pl/mcp`,
+  scope = 'skills:read',
 }: {
   browser?: typeof fetch;
   clientId?: string;
   redirectUri?: string;
   resource?: string;
+  scope?: string;
 } = {}) {
   const verifier = crypto.randomBytes(32).toString('base64url');
   const approvalPage = await browser(
@@ -103,7 +105,7 @@ async function connect({
       redirect_uri: redirectUri,
       code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
       code_challenge_method: 'S256',
-      scope: 'skills:read',
+      scope,
       resource,
     })}`,
   );
@@ -282,6 +284,10 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       body: JSON.stringify({ redirect_uris: [LOCAL_REDIRECT_URI] }),
     });
     assert.equal(register.status, 404);
+
+    // Unmatched /.well-known and /pl/mcp subpaths must not crash session-dependent authn with 500.
+    assert.equal((await fetch(`${siteUrl}/.well-known/security.txt`)).status, 404);
+    assert.equal((await fetch(`${siteUrl}/pl/mcp/unknown`)).status, 404);
   });
 
   test('an agent the user approves via CIMD can read the skills', async function () {
@@ -301,7 +307,7 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       const { tools } = await client.listTools();
       assert.sameMembers(
         tools.map((tool) => tool.name),
-        ['get_skill'],
+        ['get_skill', 'migrate_assessment_allow_access'],
       );
 
       const result = await client.callTool({
@@ -309,6 +315,16 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
         arguments: { name: 'prairielearn-questions' },
       });
       assert.include((result.content as { text: string }[])[0].text, '# PrairieLearn questions');
+
+      const migrated = await client.callTool({
+        name: 'migrate_assessment_allow_access',
+        arguments: {
+          allowAccess: [{ credit: 100, startDate: '2026-01-15T00:00:00' }],
+          fallbackReleaseDate: '2026-01-12T00:00:00',
+        },
+      });
+      assert.isFalse(migrated.isError);
+      assert.include((migrated.content as { text: string }[])[0].text, 'accessControl');
 
       // The skills extension serves the same skill; the client checks the file against its digest.
       const skills = new SkillsClient(client);
@@ -374,19 +390,24 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     assert.include(first.approvalAlertText, 'App details come from web-agent.example.');
 
     // A second authorize request in the same session still routes through approval and
-    // replaces the earlier grant for this client.
+    // keeps earlier connections active so multiple devices can stay connected.
     const second = await connect({
       browser,
       clientId: WEB_AGENT_CLIENT_ID,
       redirectUri: WEB_REDIRECT_URI,
     });
     assert.include(second.approvalAlertText, "This agent's access will go to web-agent.example.");
-    assert.equal(await mcpStatus(first.tokens.access_token), 401);
+    assert.notEqual(await mcpStatus(first.tokens.access_token), 401);
     assert.notEqual(await mcpStatus(second.tokens.access_token), 401);
 
     const settings = await fetch(`${siteUrl}/pl/settings`);
     const $ = cheerio.load(await settings.text());
-    assert.equal($('.list-group-item:contains("Web agent (web-agent.example)")').length, 1);
+    assert.equal($('.list-group-item:contains("Web agent (web-agent.example)")').length, 2);
+  });
+
+  test('an agent requesting openid alongside MCP scopes completes approval', async function () {
+    const { tokens } = await connect({ scope: 'openid skills:read' });
+    assert.notEqual(await mcpStatus(tokens.access_token), 401);
   });
 
   test('client metadata scope values are stripped before validation', async function () {

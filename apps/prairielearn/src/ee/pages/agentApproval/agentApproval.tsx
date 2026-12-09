@@ -21,10 +21,7 @@ import {
   sanitizeClientName,
 } from '../../mcp/oauth/config.js';
 import { getOauthProvider } from '../../mcp/oauth/provider.js';
-import {
-  deleteOauthGrantsForUserAndClient,
-  updateOauthGrantClientName,
-} from '../../models/oauth-record.js';
+import { updateOauthGrantClientName } from '../../models/oauth-record.js';
 
 const router = Router();
 
@@ -173,8 +170,7 @@ function ApprovalForm({
       </div>
 
       <p className="text-center text-muted small mt-3 mb-0">
-        Access expires after 30 days unused, or after 90 days. You can disconnect anytime in
-        Settings.
+        You can disconnect this agent anytime in Settings.
       </p>
     </div>
   );
@@ -280,6 +276,9 @@ router.post(
     const accountId = res.locals.authn_user.id;
     const grant = new provider.Grant({ accountId, clientId });
     grant.addOIDCScope(OAUTH_SCOPE_NAMES.join(' '));
+    // oidc-provider advertises `openid` in authorization-server metadata; reject it explicitly so
+    // clients that request it do not bounce back to approval in a loop.
+    grant.rejectOIDCScope('openid');
     grant.addResourceScope(getMcpResource(), OAUTH_SCOPE_NAMES.join(' '));
     if (isMcpResource(params.resource) && params.resource !== getMcpResource()) {
       grant.addResourceScope(params.resource, OAUTH_SCOPE_NAMES.join(' '));
@@ -289,11 +288,6 @@ router.post(
       await updateOauthGrantClientName({
         id: savedGrantId,
         client_name: sanitizeClientName(client.clientName),
-      });
-      await deleteOauthGrantsForUserAndClient({
-        user_id: accountId,
-        client_id: clientId,
-        keep_grant_id: savedGrantId,
       });
       return savedGrantId;
     });
