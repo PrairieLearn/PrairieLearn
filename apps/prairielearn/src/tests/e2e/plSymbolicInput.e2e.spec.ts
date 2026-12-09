@@ -126,7 +126,7 @@ test.describe('pl-symbolic-input formula editor', () => {
     await expect(page.locator('input[name="x"]')).toHaveValue('3|(y)/(2)|');
   });
 
-  test('recognizes typed trigonometric functions', async ({ page }) => {
+  test('recognizes typed function and set shortcuts before validating them', async ({ page }) => {
     const functions = page.getByLabel('Symbolic expression for x', { exact: true });
     await functions.pressSequentially('asin(y)+atan2(1,1)');
     await expect(page.locator('input[name="x-json"]')).toHaveValue(
@@ -140,6 +140,12 @@ test.describe('pl-symbolic-input formula editor', () => {
     await expect(
       page.getByText('Trigonometric functions are not allowed in this answer.'),
     ).toBeVisible();
+
+    const sets = page.getByLabel('Set notation expression', { exact: true });
+    await sets.pressSequentially('{1}&{2}');
+    await expect(page.locator('input[name="interval_notation-json"]')).toHaveValue(
+      JSON.stringify(['Intersection', ['Set', 1], ['Set', 2]]),
+    );
   });
 
   test('keeps preceding content outside square roots inserted from the context menu', async ({

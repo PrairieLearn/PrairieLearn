@@ -1770,17 +1770,11 @@ interface KeyboardLayout {
       ),
       ...Object.fromEntries([...greekLetters].map((l) => [l, { value: `\\${l}` }])),
       ...Object.fromEntries([...greekLettersToUnicode.keys()].map((l) => [l, { value: `\\${l}` }])),
-      ...(allowSets
-        ? {
-            cup: { value: '{#@} \\cup {#?}' },
-            '\\cup': mf.inlineShortcuts.cup,
-            U: mf.inlineShortcuts.cup,
-            cap: { value: '{#@} \\cap {#?}' },
-            '\\cap': mf.inlineShortcuts.cap,
-            '&': mf.inlineShortcuts.cap,
-          }
-        : {}),
     };
+    if (allowSets) {
+      for (const alias of ['cup', '\\cup', 'U']) inlineShortcuts[alias] = '{#@} \\cup {#?}';
+      for (const alias of ['cap', '\\cap', '&']) inlineShortcuts[alias] = '{#@} \\cap {#?}';
+    }
 
     const shortcutProxy = makeShortcutProxy(inlineShortcuts, mf);
 
