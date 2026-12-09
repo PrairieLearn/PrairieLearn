@@ -19,6 +19,7 @@ import {
 } from './client/exam-grace.js';
 import {
   AssessmentInstanceSchema,
+  type Course,
   type EnumMode,
   EnumQuestionAccessModeSchema,
   InstanceQuestionSchema,
@@ -32,7 +33,7 @@ import {
   isExamGraceEnabled,
   resolveExamGraceDeadline,
 } from './exam-grace-context.js';
-import { saveSubmission } from './grading.js';
+import { insertParsedSubmission, parseSubmission } from './grading.js';
 import { getGroupConfig, getGroupInfo, getQuestionGroupPermissions } from './groups.js';
 import { idsEqual } from './id.js';
 import { parseSubmissionBody } from './question-submission.js';
@@ -125,50 +126,59 @@ export async function saveExamGraceSubmission({
   formData: Record<string, string | string[]>;
   receivedAt: Date;
   clientFingerprintId: string;
-  course: Parameters<typeof saveSubmission>[3];
+  course: Course;
 }) {
   if (receivedAt < context.deadline) {
     throw new HttpStatusError(403, 'This exam save is no longer available');
   }
-  return await runInTransactionAsync(async () => {
-    const instance = await lockAssessmentInstanceForExamGrace(context);
-    // Finish and every save on this exam take the same lock, including retries.
-    const previous = await selectOptionalSubmissionIdForGraceSave({
-      assessment_instance_id: instance.id,
+  async function checkSave(open: boolean) {
+    const submissionId = await selectOptionalSubmissionIdForGraceSave({
+      assessment_instance_id: context.assessmentInstance.id,
       variant_id: variantId,
       auth_user_id: context.authnUserId,
       grace_save_id: saveId,
     });
-    if (previous !== null) return { submissionId: previous };
-
-    // An on-time upload can finish parsing after the cutoff while the exam is still open.
+    if (submissionId !== null) return { submissionId };
     if (
-      !instance.open ||
+      !open ||
       receivedAt.getTime() >= context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS
     ) {
       throw new HttpStatusError(403, 'This exam is no longer accepting submissions');
     }
-    const { variant, question } = await selectGraceVariant(context, variantId);
-    const parsed = parseSubmissionBody(formData, question.type);
-    if (!parsed.variant_id || !idsEqual(parsed.variant_id, variant.id)) {
-      throw new HttpStatusError(400, 'The submitted variant does not match the requested variant');
-    }
-    const result = await saveSubmission(
-      {
-        variant_id: variant.id,
-        user_id: context.userId,
-        auth_user_id: context.authnUserId,
-        submitted_answer: parsed.submitted_answer,
-        credit: context.credit,
-        mode: context.mode,
-        client_fingerprint_id: clientFingerprintId,
-        grace_save_id: saveId,
-      },
-      variant,
-      question,
-      course,
-    );
-    return { submissionId: result.submission_id };
+    return null;
+  }
+
+  const previous = await checkSave(context.assessmentInstance.open);
+  if (previous) return previous;
+  const { variant, question } = await selectGraceVariant(context, variantId);
+  const { variant_id, submitted_answer } = parseSubmissionBody(formData, question.type);
+  if (!variant_id || !idsEqual(variant_id, variant.id)) {
+    throw new HttpStatusError(400, 'The submitted variant does not match the requested variant');
+  }
+  const parsed = await parseSubmission(
+    {
+      variant_id: variant.id,
+      user_id: context.userId,
+      auth_user_id: context.authnUserId,
+      submitted_answer,
+      credit: context.credit,
+      mode: context.mode,
+      client_fingerprint_id: clientFingerprintId,
+      grace_save_id: saveId,
+    },
+    variant,
+    question,
+    course,
+  );
+
+  return await runInTransactionAsync(async () => {
+    // Finish, another Save, or a permissions change can happen while the answer is being parsed.
+    const instance = await lockAssessmentInstanceForExamGrace(context);
+    const concurrentSave = await checkSave(instance.open);
+    if (concurrentSave) return concurrentSave;
+    await selectGraceVariant(context, variantId);
+    const { submission_id } = await insertParsedSubmission(parsed);
+    return { submissionId: submission_id };
   });
 }
 

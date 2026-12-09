@@ -28,6 +28,7 @@ import { features } from '../lib/features/index.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
+import * as questionServers from '../question-servers/index.js';
 import type { AssessmentInstanceRouter } from '../trpc/assessmentInstance/trpc.js';
 
 import * as helperClient from './helperClient.js';
@@ -418,6 +419,36 @@ describe('Exam grace server', { concurrent: false }, () => {
       expect(
         await queryScalar(sql.count_submissions, { variant_id: fixture.variantId }, z.number()),
       ).toBe(1);
+    });
+  });
+
+  test('rejects a grace save if Finish closes the exam during parsing', async () => {
+    await withExam(async (fixture) => {
+      const grace = client(fixture, at(1_000));
+      const previous = await grace.save.mutate(saveInput(fixture));
+      const questionModule = questionServers.getModule('Freeform');
+      const parse = questionModule.parse;
+      const parseSpy = vi.spyOn(questionModule, 'parse').mockImplementationOnce(async (...args) => {
+        const result = await parse(...args);
+        const afterCutoff = client(fixture, at(EXAM_GRACE_SERVER_DURATION_MS + 1_000));
+        // Bound the wait in case parsing still holds the lock that Finish needs.
+        await afterCutoff.finish.mutate(undefined, { signal: AbortSignal.timeout(5_000) });
+        return result;
+      });
+      try {
+        const save = saveInput(fixture);
+        save.formData.c = '23';
+        await expect(grace.save.mutate(save)).rejects.toMatchObject({
+          data: { code: 'FORBIDDEN' },
+        });
+      } finally {
+        parseSpy.mockRestore();
+      }
+      expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
+      expect(await latestSubmission(fixture)).toMatchObject({
+        id: previous.submissionId,
+        raw_submitted_answer: { c: '17' },
+      });
     });
   });
 
