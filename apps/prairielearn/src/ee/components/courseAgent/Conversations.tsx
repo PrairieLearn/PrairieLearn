@@ -58,7 +58,7 @@ import { ConversationStats } from './ConversationStats.js';
 import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
 import { PlanChecklist, planOf } from './Plan.js';
-import { RequestChangesCard } from './RequestChangesCard.js';
+import { ReviewCard } from './ReviewCard.js';
 import { ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
@@ -570,7 +570,18 @@ function Chat({
     throttle: 100,
     getInitialMessages: null,
   });
-  const resume = useMutation(trpc.courseAgent.resume.mutationOptions());
+  const resume = useMutation(
+    trpc.courseAgent.resume.mutationOptions({
+      // Resume asks PrairieLearn about the usage limits, which may have changed since they loaded.
+      // Cancel an in-flight initial fetch so TanStack Query does not reuse pre-Resume data.
+      onSettled: () => {
+        const queryKey = trpc.courseAgent.limits.queryKey();
+        void queryClient
+          .cancelQueries({ queryKey })
+          .then(() => queryClient.invalidateQueries({ queryKey }));
+      },
+    }),
+  );
   const resumeError = getAppError<CourseAgentError['Resume']>(resume.error);
   const pendingReview = lifecycle?.reviewId != null;
   const agentIdle = lifecycle?.status === 'offline' || lifecycle?.status === 'waiting_for_user';
@@ -594,7 +605,9 @@ function Chat({
     pendingReview &&
     agentIdle &&
     (review.data?.status === 'pending' ||
-      (review.data?.status === 'decided' && review.data.result?.viaMessage === true));
+      (review.data?.status === 'decided' &&
+        review.data.result?.decision === 'denied' &&
+        review.data.result.viaMessage === true));
   const deny = useMutation({
     ...trpc.courseAgent.postReviewDecision.mutationOptions(),
     retry: false,
@@ -614,7 +627,7 @@ function Chat({
     setAutoApprovingReviewId(lifecycle.reviewId);
   }
   const answeredReviewId = lifecycle?.reviewAutoApproving ? null : autoApprovingReviewId;
-  // PrairieLearn records the decision before the agent service stops asking, so refetch then. A
+  // The agent service records the decision before clearing reviewAutoApproving, so refetch then. A
   // first fetch still in flight started before the decision, and invalidating alone would reuse it.
   useEffect(() => {
     if (!answeredReviewId) return;
@@ -625,7 +638,9 @@ function Chat({
     void queryClient
       .cancelQueries({ queryKey })
       .then(() => queryClient.invalidateQueries({ queryKey }))
-      .finally(() => setAutoApprovingReviewId(null));
+      .finally(() =>
+        setAutoApprovingReviewId((current) => (current === answeredReviewId ? null : current)),
+      );
   }, [answeredReviewId, conversationId, queryClient, trpc]);
   const canStop = lifecycle?.status === 'starting' || lifecycle?.status === 'waiting_for_agent';
   // A message sent while the agent works joins the turn that is running, so it is not sent as a
@@ -860,7 +875,7 @@ function Chat({
             lifecycle?.reviewId &&
             lifecycle.reviewId !== hiddenReviewId &&
             !reviewInHistory(messages, lifecycle.reviewId) && (
-              <RequestChangesCard
+              <ReviewCard
                 conversationId={conversationId}
                 reviewId={lifecycle.reviewId}
                 autoApproving={autoApprovingReviewId === lifecycle.reviewId}
@@ -939,7 +954,7 @@ function Chat({
         disabled={!connected || !(readyToSend || replyDenies || canSteer) || deny.isPending}
         placeholder={
           replyDenies
-            ? 'Explain what to change…'
+            ? 'Explain what to do instead…'
             : inputRequestOpen
               ? 'Reply to the agent, or ask something else…'
               : undefined
@@ -1170,7 +1185,7 @@ function Message({
   arriving: boolean;
   conversationId: string;
   uploadsUrl: string;
-  /** A review PrairieLearn is deciding whether to approve under auto-approve. */
+  /** A review the agent service is approving automatically. */
   autoApprovingReviewId: string | null;
   onAlwaysApprove: () => void;
   /** A review requested by the running turn, whose card waits for the turn to end. */
@@ -1197,10 +1212,11 @@ function Message({
   const renderCard = (card: Card) =>
     card.kind === 'review' ? (
       // One key per review, so the card keeps its state when the marker arrives.
-      <RequestChangesCard
+      <ReviewCard
         key={`review-${card.reviewId}`}
         conversationId={conversationId}
         reviewId={card.reviewId}
+        action={card.action}
         autoApproving={autoApprovingReviewId === card.reviewId}
         onAlwaysApprove={onAlwaysApprove}
       />
@@ -1267,8 +1283,8 @@ function Message({
       endSteps();
       rendered.push(<ReloadCard key={key} />);
     } else if (part.type === 'data-review') {
-      const { reviewId } = ReviewPartSchema.parse(part.data);
-      if (reviewId !== hiddenReviewId) cards.push({ kind: 'review', reviewId });
+      const { reviewId, action } = ReviewPartSchema.parse(part.data);
+      if (reviewId !== hiddenReviewId) cards.push({ kind: 'review', reviewId, action });
     } else if (part.type === 'data-input-request') {
       const request = InputRequestPartSchema.safeParse(part.data).data;
       if (request) cards.push({ kind: 'input', key, request });

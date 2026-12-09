@@ -6,18 +6,19 @@ import { run } from '@prairielearn/run';
 import { IdSchema } from '@prairielearn/zod';
 
 import { courseAgentEnabled } from '../../ee/lib/course-agent/access.js';
-import {
-  getReview,
-  postReviewDecision,
-  resumeConversation,
-} from '../../ee/lib/course-agent/apply-changes.js';
+import { getReview, postReviewDecision } from '../../ee/lib/course-agent/apply-changes.js';
 import {
   createCourseAgentConversation,
   createLocalCourseAgentConversation,
+  resumeCourseAgentConversation,
   setCourseAgentApprovalMode,
 } from '../../ee/lib/course-agent/client.js';
 import { buildPageCatalog } from '../../ee/lib/course-agent/pages.js';
 import { formatCourseAgentConversationTitle } from '../../ee/lib/course-agent/title.js';
+import {
+  CourseAgentUsageLimitSchema,
+  selectCourseAgentUsageLimits,
+} from '../../ee/lib/course-agent/usage.js';
 import {
   insertCourseAgentConversation,
   selectCourseAgentConversationsForUser,
@@ -86,13 +87,7 @@ export const courseAgentRouter = t.router({
         user_id: ctx.locals.authn_user.id,
       });
       if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
-      return postReviewDecision({
-        ...input,
-        course: ctx.course,
-        conversation,
-        user: ctx.locals.user,
-        authzData: ctx.authz_data,
-      });
+      return postReviewDecision({ ...input, conversation });
     }),
   list: courseAgentProcedure.query(async ({ ctx }) => {
     const conversations = await selectCourseAgentConversationsForUser({
@@ -115,6 +110,10 @@ export const courseAgentRouter = t.router({
       return selectCourseAgentConversationUsage(conversation.id);
     }),
 
+  limits: courseAgentProcedure
+    .output(z.array(CourseAgentUsageLimitSchema))
+    .query(async ({ ctx }) => selectCourseAgentUsageLimits(ctx.locals.authn_user.id)),
+
   resume: courseAgentProcedure
     .input(z.object({ conversationId: IdSchema }))
     .output(z.strictObject({ recovered: z.literal(true) }))
@@ -125,7 +124,7 @@ export const courseAgentRouter = t.router({
         user_id: ctx.locals.authn_user.id,
       });
       if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
-      return resumeConversation(conversation);
+      return resumeCourseAgentConversation(conversation.agent_conversation_id);
     }),
 
   // Record only conversations whose Cloudflare startup succeeded.
@@ -238,6 +237,7 @@ export const courseAgentRouter = t.router({
 export interface CourseAgentError {
   List: never;
   Usage: never;
+  Limits: never;
   Create: never;
   Resume: never;
   GetReview: never;

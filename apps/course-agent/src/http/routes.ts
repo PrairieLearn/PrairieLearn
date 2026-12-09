@@ -7,7 +7,7 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_THUMBNAIL_BYTES,
   PageCatalogSchema,
-  RequestChangesResultSchema,
+  ReviewDecisionInput,
   SetApprovalModeInput,
   UUID_PATTERN,
 } from '@prairielearn/course-agent-types';
@@ -181,18 +181,22 @@ conversations.put('/:id/approval-mode', async (c) => {
 
 conversations.get('/:id/reviews/:reviewId', async (c) => {
   const conversation = await getAgentByName(c.env.Conversation, c.req.param('id'));
-  return c.json(await conversation.getReview(c.req.param('reviewId')));
+  return c.json(
+    await conversation.getReview(c.req.param('reviewId'), {
+      forSave: c.req.query('snapshot') === 'running',
+    }),
+  );
 });
 
-// PrairieLearn may send a result more than once; the review ID makes repeats harmless.
-conversations.post('/:id/reviews/:reviewId/outcome', async (c) => {
-  const result = RequestChangesResultSchema.safeParse(await c.req.json().catch(() => null));
-  if (!result.success) return c.text('Invalid result', 400);
+// PrairieLearn relays the instructor's decision once it has checked they own the conversation.
+conversations.post('/:id/reviews/:reviewId/decision', async (c) => {
+  const input = ReviewDecisionInput.safeParse(await c.req.json().catch(() => null));
+  if (!input.success) return c.text('Invalid decision', 400);
   const conversation = await getAgentByName(c.env.Conversation, c.req.param('id'));
-  if (!(await conversation.recordReviewResult(c.req.param('reviewId'), result.data))) {
-    return c.text('This review already has a different result', 409);
-  }
-  return c.json({ outcomeRecorded: true });
+  const decided = await conversation.decideReview(c.req.param('reviewId'), input.data);
+  if (!decided) return c.text('No such review', 404);
+  if ('conflict' in decided) return c.text(decided.conflict, 409);
+  return c.json(decided);
 });
 
 conversations.on('GET', ['/:id', '/:id/get-messages'], async (c) => {
