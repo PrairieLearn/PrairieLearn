@@ -126,6 +126,12 @@ test.describe('pl-symbolic-input formula editor', () => {
     await expect(page.locator('input[name="x"]')).toHaveValue('3|(y)/(2)|');
   });
 
+  test('recognizes typed trigonometric functions', async ({ page }) => {
+    const functions = page.getByLabel('Symbolic expression for x', { exact: true });
+    await functions.pressSequentially('asin(y)');
+    await expect(page.locator('input[name="x-json"]')).toHaveValue(JSON.stringify(['Arcsin', 'y']));
+  });
+
   test('keeps preceding content outside square roots inserted from the context menu', async ({
     page,
   }) => {

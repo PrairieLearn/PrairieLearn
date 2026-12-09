@@ -109,7 +109,6 @@ interface KeyboardLayout {
     'cosh',
     'cot',
     'csc',
-    'exp',
     'sec',
     'sin',
     'sinh',
@@ -1744,7 +1743,9 @@ interface KeyboardLayout {
       ...Object.fromEntries([...greekLettersToUnicode.keys()].map((l) => [l, { value: `\\${l}` }])),
       // Use math-field inlineShortcuts for trig functions if they are allowed, this prevents \sin from being converted to \operatorname{sin} so backend grader can directly recognize it as a trig function
       ...(allowTrig
-        ? Object.fromEntries([...trigFunctions].map((f) => [f, mf.inlineShortcuts[f]]))
+        ? Object.fromEntries(
+            [...trigFunctions].map((f) => [f, mf.inlineShortcuts[f] ?? `\\operatorname{${f}}`]),
+          )
         : {}),
       ...(allowSets
         ? {
