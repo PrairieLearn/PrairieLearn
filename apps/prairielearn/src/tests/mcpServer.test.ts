@@ -165,7 +165,7 @@ async function connect({
   assert.equal(tokens.status, 200);
   return {
     client_id: clientId,
-    approvalPageText: $('h1').parent().text(),
+    approvalPageText: $('.card').text(),
     approvalAlertText: $('.alert-warning').text(),
     tokens: (await tokens.json()) as { access_token: string; refresh_token: string },
   };
@@ -325,10 +325,10 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       resource: `${siteUrl}/pl/mcp/`,
     });
     assert.include(cimdState.capturedUserAgent, 'PrairieLearn-OAuth/');
-    assert.include(approvalPageText, 'Connect Test agent to PrairieLearn?');
+    assert.include(approvalPageText, 'Connect Test agent to PrairieLearn');
     assert.notInclude(approvalPageText, '\u0007');
-    assert.include(approvalPageText, 'an app on this computer, at 127.0.0.1.');
-    assert.include(approvalPageText, 'App details come from agent.example.');
+    assert.include(approvalPageText, 'an app on this computer (127.0.0.1)');
+    assert.include(approvalPageText, 'App details from agent.example');
     assert.equal(approvalAlertText, '');
     // Without a refresh token the user would have to approve again every hour.
     assert.isString(tokens.refresh_token);
