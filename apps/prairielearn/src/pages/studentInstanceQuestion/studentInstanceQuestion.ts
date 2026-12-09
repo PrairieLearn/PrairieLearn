@@ -234,26 +234,23 @@ router.post(
         return res.redirect(req.originalUrl);
       }
 
-      if (await finishExamGraceIfEnabled(res.locals, res.locals.client_fingerprint_id)) {
-        return res.redirect(
-          `${res.locals.urlPrefix}/assessment_instance/${res.locals.assessment_instance.id}?timeLimitExpired=true`,
-        );
+      const overviewUrl = `${res.locals.urlPrefix}/assessment_instance/${res.locals.assessment_instance.id}`;
+      const grace = await finishExamGraceIfEnabled(res.locals, res.locals.client_fingerprint_id);
+      if (grace?.status === 'waiting') return res.redirect(overviewUrl);
+      if (!grace) {
+        await gradeAssessmentInstance({
+          assessment_instance_id: res.locals.assessment_instance.id,
+          user_id: res.locals.user.id,
+          authn_user_id: res.locals.authn_user.id,
+          requireOpen: true,
+          close: true,
+          ignoreGradeRateLimit: false,
+          ignoreRealTimeGradingDisabled: false,
+          client_fingerprint_id: res.locals.client_fingerprint_id,
+        });
       }
 
-      await gradeAssessmentInstance({
-        assessment_instance_id: res.locals.assessment_instance.id,
-        user_id: res.locals.user.id,
-        authn_user_id: res.locals.authn_user.id,
-        requireOpen: true,
-        close: true,
-        ignoreGradeRateLimit: false,
-        ignoreRealTimeGradingDisabled: false,
-        client_fingerprint_id: res.locals.client_fingerprint_id,
-      });
-
-      res.redirect(
-        `${res.locals.urlPrefix}/assessment_instance/${res.locals.assessment_instance.id}?timeLimitExpired=true`,
-      );
+      res.redirect(`${overviewUrl}?timeLimitExpired=true`);
     } else if (req.body.__action === 'attach_file') {
       const variant_id = await processFileUpload(req, res);
       res.redirect(

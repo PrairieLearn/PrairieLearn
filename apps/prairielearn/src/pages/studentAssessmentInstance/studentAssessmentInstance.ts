@@ -25,7 +25,7 @@ import {
 import { canUserAssignGroupRoles } from '../../lib/groups.shared.js';
 import { idsEqual } from '../../lib/id.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
-import clientFingerprint from '../../middlewares/clientFingerprint.js';
+import clientFingerprint, { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import logPageView from '../../middlewares/logPageView.js';
 import selectAndAuthzAssessmentInstance from '../../middlewares/selectAndAuthzAssessmentInstance.js';
 import studentAssessmentAccess from '../../middlewares/studentAssessmentAccess.js';
@@ -155,38 +155,35 @@ router.post(
       await processDeleteFile(req, res);
       res.redirect(req.originalUrl);
     } else if (['grade', 'finish', 'timeLimitFinish'].includes(req.body.__action)) {
-      if (req.body.__action === 'timeLimitFinish') {
-        // Only close if the timer expired due to time limit, not for access end
-        if (!res.locals.assessment_instance_time_limit_expired) {
-          return res.redirect(req.originalUrl);
-        }
-        if (
-          await finishExamGraceIfEnabled(
+      const timeLimitFinish = req.body.__action === 'timeLimitFinish';
+      // The timer can also fire when access ends before the exam's own time limit.
+      if (timeLimitFinish && !res.locals.assessment_instance_time_limit_expired) {
+        return res.redirect(req.originalUrl);
+      }
+
+      const clientFingerprintId = await getClientFingerprintId(req, res);
+      const grace = timeLimitFinish
+        ? await finishExamGraceIfEnabled(
             res.locals as ResLocalsForPage<'assessment-instance'>,
-            res.locals.client_fingerprint_id,
+            clientFingerprintId,
           )
-        ) {
-          return res.redirect(req.originalUrl + '?timeLimitExpired=true');
-        }
+        : null;
+      if (grace?.status === 'waiting') return res.redirect(req.baseUrl);
+      if (!grace) {
+        const isFinishing = req.body.__action !== 'grade';
+        await gradeAssessmentInstance({
+          assessment_instance_id: res.locals.assessment_instance.id,
+          user_id: res.locals.user.id,
+          authn_user_id: res.locals.authn_user.id,
+          requireOpen: true,
+          close: isFinishing,
+          ignoreGradeRateLimit: isFinishing,
+          ignoreRealTimeGradingDisabled: isFinishing,
+          client_fingerprint_id: clientFingerprintId,
+        });
       }
 
-      const isFinishing = ['finish', 'timeLimitFinish'].includes(req.body.__action);
-      await gradeAssessmentInstance({
-        assessment_instance_id: res.locals.assessment_instance.id,
-        user_id: res.locals.user.id,
-        authn_user_id: res.locals.authn_user.id,
-        requireOpen: true,
-        close: isFinishing,
-        ignoreGradeRateLimit: isFinishing,
-        ignoreRealTimeGradingDisabled: isFinishing,
-        client_fingerprint_id: res.locals.client_fingerprint_id,
-      });
-
-      if (req.body.__action === 'timeLimitFinish') {
-        res.redirect(req.originalUrl + '?timeLimitExpired=true');
-      } else {
-        res.redirect(req.originalUrl);
-      }
+      res.redirect(timeLimitFinish ? `${req.baseUrl}?timeLimitExpired=true` : req.originalUrl);
     } else if (req.body.__action === 'cross_lockpoint') {
       if (!res.locals.authz_result.authorized_edit) {
         throw new HttpStatusError(403, 'Action is only permitted to the assessment owner');
@@ -233,9 +230,7 @@ router.post(
 
 router.get(
   '/',
-  // We only handle fingerprints on the GET handler. The POST handler won't log
-  // page views, and we only want to track fingerprint changes when we'll also
-  // have a corresponding page view event to show in the logs.
+  // Only track fingerprint changes alongside page views.
   clientFingerprint,
   logPageView('studentAssessmentInstance'),
   typedAsyncHandler<

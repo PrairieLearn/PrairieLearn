@@ -102,6 +102,7 @@ async function createFixture(
     assessment,
     mode,
     assessmentInstanceId,
+    overviewPath: `/pl/course_instance/${courseInstanceId}/assessment_instance/${assessmentInstanceId}`,
     questionUrl,
     variantId: helperClient.extractAndSaveVariantId({}, page.$, '.question-form'),
     questionCsrfToken: helperClient.getCSRFToken(page.$),
@@ -171,12 +172,19 @@ function latestSubmission(fixture: Fixture) {
   );
 }
 
-function finishViaForm(fixture: Fixture, date: Date, action: 'finish' | 'timeLimitFinish') {
-  const path = `/pl/course_instance/${courseInstanceId}/assessment_instance/${fixture.assessmentInstanceId}`;
+function finishViaForm(
+  fixture: Fixture,
+  date: Date,
+  action: 'finish' | 'timeLimitFinish',
+  {
+    path = fixture.overviewPath,
+    headers,
+  }: { path?: string; headers?: Record<string, string> } = {},
+) {
   return fetch(`${siteUrl}${path}`, {
     method: 'POST',
     redirect: 'manual',
-    headers: { Cookie: cookie(date, fixture.mode) },
+    headers: { Cookie: cookie(date, fixture.mode), ...headers },
     body: new URLSearchParams({
       __action: action,
       __csrf_token: generatePrefixCsrfToken(
@@ -553,6 +561,34 @@ describe('Exam grace server', { concurrent: false }, () => {
       });
     },
   );
+
+  test('timer forms return to the overview while waiting and record the closing request after grace', async () => {
+    await withExam(async (fixture) => {
+      for (const path of [fixture.overviewPath, new URL(fixture.questionUrl).pathname]) {
+        const waiting = await finishViaForm(fixture, at(1_000), 'timeLimitFinish', { path });
+        expect(waiting.status).toBe(302);
+        expect(waiting.headers.get('location')).toBe(fixture.overviewPath);
+      }
+      expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(true);
+
+      const userAgent = 'exam-grace-finish-test';
+      const finished = await finishViaForm(
+        fixture,
+        at(EXAM_GRACE_SERVER_DURATION_MS + 1_000),
+        'timeLimitFinish',
+        { headers: { 'User-Agent': userAgent } },
+      );
+      expect(finished.status).toBe(302);
+      expect(finished.headers.get('location')).toBe(
+        `${fixture.overviewPath}?timeLimitExpired=true`,
+      );
+      expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
+      const log = await selectAssessmentInstanceLog(fixture.assessmentInstanceId, false);
+      expect(log.find((entry) => entry.event_name === 'Close')).toMatchObject({
+        client_fingerprint: { user_agent: userAgent },
+      });
+    });
+  });
 
   test('does not reopen an exam that the student finished manually', async () => {
     await withExam(async (fixture) => {
