@@ -196,8 +196,8 @@ export function getEnrollmentAdmissionDecision(
   source: EnrollmentAdmissionSource,
 ): EnrollmentAdmissionDecision {
   // Bound joined/blocked state wins over every pending identity. Other bound
-  // states remain relevant below: only a non-guest `left` enrollment can be
-  // paired with a UIN- or LTI-matched invitation.
+  // states remain relevant below: only a non-guest `left`, `invited`, or
+  // `rejected` enrollment can be paired with a UIN- or LTI-matched invitation.
   const boundStatus = classification.boundCandidate?.enrollment.status;
   if (boundStatus === 'blocked') return { allowed: false, reason: 'blocked', source };
   if (boundStatus === 'joined') return { allowed: false, reason: 'already_joined', source };

@@ -495,13 +495,13 @@ router.post(
                   continue;
                 }
 
-                const { deleted } = await cancelInvitation({
+                const outcome = await cancelInvitation({
                   enrollment,
                   authzData,
                   requiredRole: ['Student Data Editor'],
                   fromManualSync: true,
                 });
-                if (deleted) {
+                if (outcome === 'deleted') {
                   job.info(`${uid}: Invitation cancelled`);
                   cancelled++;
                 } else {

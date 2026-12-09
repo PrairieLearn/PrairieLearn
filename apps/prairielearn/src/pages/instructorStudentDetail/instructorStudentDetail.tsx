@@ -173,13 +173,13 @@ router.post(
         if (!['invited', 'rejected'].includes(enrollment.status)) {
           throw new HttpStatusError(400, 'Enrollment is not invited or rejected');
         }
-        const { deleted } = await cancelInvitation({
+        const outcome = await cancelInvitation({
           enrollment,
           authzData,
           requiredRole: ['Student Data Editor'],
         });
         res.redirect(
-          deleted
+          outcome === 'deleted'
             ? `/pl/course_instance/${courseInstance.id}/instructor/instance_admin/students`
             : req.originalUrl,
         );

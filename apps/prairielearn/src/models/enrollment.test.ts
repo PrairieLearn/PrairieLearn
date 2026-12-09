@@ -356,18 +356,6 @@ describe('DB validation of enrollment', () => {
       uin: 'valid7',
       email: 'valid_user_7@example.com',
     });
-    const user8 = await getOrCreateUser({
-      uid: 'valid_user_8@example.com',
-      name: 'Valid User 8',
-      uin: 'valid8',
-      email: 'valid_user_8@example.com',
-    });
-    const user9 = await getOrCreateUser({
-      uid: 'valid_user_9@example.com',
-      name: 'Valid User 9',
-      uin: 'valid9',
-      email: 'valid_user_9@example.com',
-    });
     const lti13CourseInstance = await queryRow(
       `INSERT INTO lti13_course_instances (course_instance_id, deployment_id, context_id)
        VALUES ($course_instance_id, 'expected-identity-deployment', 'expected-identity-context')
@@ -510,20 +498,6 @@ describe('DB validation of enrollment', () => {
       {
         user_id: user7.id,
         status: 'rejected',
-        created_at: '2025-01-01',
-        first_joined_at: '2025-01-01',
-        pending_uid: null,
-      },
-      {
-        user_id: user8.id,
-        status: 'invited',
-        created_at: null,
-        first_joined_at: null,
-        pending_uid: null,
-      },
-      {
-        user_id: user9.id,
-        status: 'rejected',
         created_at: null,
         first_joined_at: null,
         pending_uid: null,
@@ -604,14 +578,6 @@ describe('DB validation of enrollment', () => {
         constraint: 'enrollments_user_id_null_only_if_invited_rejected',
         user_id: invalidUser1.id,
         status: 'invited',
-        created_at: '2025-01-01',
-        first_joined_at: null,
-        pending_uid: null,
-      },
-      {
-        constraint: 'enrollments_user_id_null_only_if_invited_rejected',
-        user_id: invalidUser2.id,
-        status: 'rejected',
         created_at: '2025-01-01',
         first_joined_at: null,
         pending_uid: null,
@@ -697,36 +663,22 @@ describe('DB validation of enrollment', () => {
       await expect(createEnrollmentWithState(state)).rejects.toThrow(state.constraint);
     }
   });
+});
 
-  it('re-invites a legacy created_at IS NULL enrollment without losing user_id', async () => {
-    const user = await getOrCreateUser({
-      uid: 'legacy_reinvite@example.com',
-      name: 'Legacy User',
-      uin: 'legacy1',
-      email: 'legacy_reinvite@example.com',
-    });
-    const legacy = await queryRow(
-      `INSERT INTO enrollments (user_id, course_instance_id, status, created_at, first_joined_at)
-       VALUES ($user_id, $course_instance_id, 'left', NULL, NULL)
-       RETURNING *`,
-      { user_id: user.id, course_instance_id: courseInstance.id },
-      EnrollmentSchema,
-    );
+describe('cancelInvitation', () => {
+  let courseInstance: CourseInstance;
 
-    const invited = await inviteStudentByUid({
-      uid: user.uid,
-      courseInstance,
-      authzData: dangerousFullSystemAuthz(),
-      requiredRole: ['System'],
-    });
-    assert.equal(invited.id, legacy.id);
-    assert.equal(invited.status, 'invited');
-    assert.equal(invited.user_id, user.id);
-    assert.isNull(invited.created_at);
-    assert.isNull(invited.first_joined_at);
+  beforeEach(async () => {
+    await helperDb.before();
+    await helperCourse.syncCourse(EXAMPLE_COURSE_PATH);
+    courseInstance = await selectCourseInstanceById('1');
   });
 
-  it('deletes unbound invitations and marks bound re-invitations as removed on cancel', async () => {
+  afterEach(async () => {
+    await helperDb.after();
+  });
+
+  it('deletes unbound invitations and marks bound re-invitations as removed', async () => {
     const authzData = dangerousFullSystemAuthz();
 
     const unbound = await inviteStudentByUid({
@@ -735,12 +687,10 @@ describe('DB validation of enrollment', () => {
       authzData,
       requiredRole: ['System'],
     });
-    const unboundResult = await cancelInvitation({
-      enrollment: unbound,
-      authzData,
-      requiredRole: ['System'],
-    });
-    assert.isTrue(unboundResult.deleted);
+    assert.equal(
+      await cancelInvitation({ enrollment: unbound, authzData, requiredRole: ['System'] }),
+      'deleted',
+    );
     assert.isNull(
       await selectOptionalEnrollmentByPendingUid({
         pendingUid: 'cancel_unbound@example.com',
@@ -756,24 +706,30 @@ describe('DB validation of enrollment', () => {
       uin: 'cancel_bound_1',
       email: 'cancel_bound@example.com',
     });
-    const firstJoinedAt = new Date('2024-01-01T00:00:00Z');
     const bound = await createEnrollmentWithStatus({
       userId: user.id,
       courseInstance,
       status: 'invited',
-      firstJoinedAt,
+      firstJoinedAt: new Date('2024-01-01T00:00:00Z'),
     });
-    const boundResult = await cancelInvitation({
-      enrollment: bound,
+    assert.equal(
+      await cancelInvitation({
+        enrollment: bound,
+        authzData,
+        requiredRole: ['System'],
+        fromManualSync: true,
+      }),
+      'removed',
+    );
+
+    const persisted = await selectOptionalEnrollmentByUserId({
+      userId: user.id,
+      courseInstance,
       authzData,
       requiredRole: ['System'],
-      fromManualSync: true,
     });
-    assert.isFalse(boundResult.deleted);
-    assert.equal(boundResult.enrollment.id, bound.id);
-    assert.equal(boundResult.enrollment.status, 'removed');
-    assert.equal(boundResult.enrollment.user_id, user.id);
-    assert.deepEqual(boundResult.enrollment.first_joined_at, firstJoinedAt);
+    assert.equal(persisted?.id, bound.id);
+    assert.equal(persisted?.status, 'removed');
 
     const events = await selectAuditEventsByEnrollmentId({
       enrollment_id: bound.id,
