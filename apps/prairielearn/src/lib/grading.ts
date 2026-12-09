@@ -54,7 +54,10 @@ const VariantForSubmissionSchema = VariantSchema.extend({
 });
 
 type SubmissionDataForSaving = Pick<Submission, 'variant_id' | 'auth_user_id'> &
-  Pick<Partial<Submission>, 'credit' | 'mode' | 'client_fingerprint_id' | 'grace_save_id'> & {
+  Pick<
+    Partial<Submission>,
+    'credit' | 'mode' | 'client_fingerprint_id' | 'grace_period_save_uuid'
+  > & {
     submitted_answer: NonNullable<Submission['submitted_answer']>;
     user_id: string;
   };
@@ -62,7 +65,7 @@ type SubmissionDataForSaving = Pick<Submission, 'variant_id' | 'auth_user_id'> &
 type ParsedSubmission = SubmissionDataForSaving &
   questionServers.ParseResultData & {
     broken: boolean;
-    grace_save_id: Submission['grace_save_id'];
+    grace_period_save_uuid: Submission['grace_period_save_uuid'];
     question: Question;
   };
 
@@ -81,7 +84,7 @@ export async function insertParsedSubmission({
   user_id,
   auth_user_id,
   client_fingerprint_id,
-  grace_save_id,
+  grace_period_save_uuid,
   question,
 }: ParsedSubmission): Promise<{ submission_id: string; variant: Variant }> {
   return await sqldb.runInTransactionAsync(async () => {
@@ -144,7 +147,7 @@ export async function insertParsedSubmission({
         gradable,
         broken,
         client_fingerprint_id,
-        grace_save_id,
+        grace_period_save_uuid,
       },
       IdSchema,
     );
@@ -266,7 +269,7 @@ export async function parseSubmission(
     ...data,
     gradable: !!data.gradable && !hasFatalIssue,
     broken: hasFatalIssue,
-    grace_save_id: submissionData.grace_save_id ?? null,
+    grace_period_save_uuid: submissionData.grace_period_save_uuid ?? null,
     question,
   };
 }

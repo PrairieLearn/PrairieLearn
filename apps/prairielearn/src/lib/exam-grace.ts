@@ -10,7 +10,7 @@ import {
 } from '@prairielearn/postgres';
 
 import { getCurrentRequestDate } from '../middlewares/date.js';
-import { selectOptionalSubmissionIdForGraceSave } from '../models/submission.js';
+import { selectOptionalSubmissionIdByGracePeriodSaveUuid } from '../models/submission.js';
 
 import { closeAssessmentInstance, gradeAssessmentInstance } from './assessment.js';
 import {
@@ -116,7 +116,7 @@ async function selectGraceVariant(context: ExamGraceSaveContext, variantId: stri
 export async function saveExamGraceSubmission({
   context,
   variantId,
-  saveId,
+  gracePeriodSaveUuid,
   formData,
   requestStartedAt,
   bodyParsedAt,
@@ -125,7 +125,7 @@ export async function saveExamGraceSubmission({
 }: {
   context: ExamGraceSaveContext;
   variantId: string;
-  saveId: string;
+  gracePeriodSaveUuid: string;
   formData: Record<string, string | string[]>;
   requestStartedAt: Date;
   bodyParsedAt: Date;
@@ -137,11 +137,11 @@ export async function saveExamGraceSubmission({
   }
   const serverEnd = context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
   async function checkSave(open: boolean) {
-    const submissionId = await selectOptionalSubmissionIdForGraceSave({
+    const submissionId = await selectOptionalSubmissionIdByGracePeriodSaveUuid({
       assessment_instance_id: context.assessmentInstance.id,
       variant_id: variantId,
       auth_user_id: context.authnUserId,
-      grace_save_id: saveId,
+      grace_period_save_uuid: gracePeriodSaveUuid,
     });
     if (submissionId !== null) return { submissionId };
     if (
@@ -173,7 +173,7 @@ export async function saveExamGraceSubmission({
       credit: context.credit,
       mode: context.mode,
       client_fingerprint_id: clientFingerprintId,
-      grace_save_id: saveId,
+      grace_period_save_uuid: gracePeriodSaveUuid,
     },
     variant,
     question,

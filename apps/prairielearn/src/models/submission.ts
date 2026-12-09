@@ -36,11 +36,15 @@ export async function selectOptionalSubmissionById({ submission_id }: { submissi
   return await queryOptionalRow(sql.select_submission, { submission_id }, SubmissionSchema);
 }
 
-export async function selectOptionalSubmissionIdForGraceSave(params: {
+export async function selectOptionalSubmissionIdByGracePeriodSaveUuid(params: {
   assessment_instance_id: string;
   variant_id: string;
   auth_user_id: string;
-  grace_save_id: string;
+  grace_period_save_uuid: string;
 }) {
-  return await queryOptionalScalar(sql.select_submission_id_for_grace_save, params, IdSchema);
+  return await queryOptionalScalar(
+    sql.select_submission_id_by_grace_period_save_uuid,
+    params,
+    IdSchema,
+  );
 }

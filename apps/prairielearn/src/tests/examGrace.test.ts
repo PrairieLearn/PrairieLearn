@@ -377,7 +377,7 @@ describe('Exam grace server', { concurrent: false }, () => {
         raw_submitted_answer: { c: '17' },
         submitted_answer: { c: 17 },
         credit: 100,
-        grace_save_id: save.saveId,
+        grace_period_save_uuid: save.saveId,
         graded_at: null,
       });
       const log = await assessmentLib.selectAssessmentInstanceLog(

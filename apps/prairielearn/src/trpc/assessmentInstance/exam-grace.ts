@@ -51,7 +51,7 @@ const save = graceProcedure
           !isEnterprise() || (await checkPlanGrantsForQuestion(ctx.locals, question)),
       },
       variantId: input.variantId,
-      saveId: input.saveId,
+      gracePeriodSaveUuid: input.saveId,
       formData: input.formData,
       requestStartedAt: getRequestReceivedDate(ctx.locals),
       // req_date is recorded after the JSON body is parsed and before the access checks.
