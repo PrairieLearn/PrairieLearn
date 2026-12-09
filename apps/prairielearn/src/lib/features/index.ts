@@ -15,6 +15,9 @@ const featureNames = [
   // Should be applied to courses only.
   'ai-question-generation-course-toggle',
 
+  // Should be applied globally or to users.
+  'prairiehub',
+
   // Can be applied to any context.
   'course-agent',
   'ai-question-generation',

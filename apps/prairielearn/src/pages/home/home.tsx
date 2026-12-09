@@ -31,6 +31,8 @@ import {
   rejectInstitutionUinInvitation,
   rejectUidInvitation,
 } from '../../lib/enrollment/reconciliation.js';
+import { getModeForRequest } from '../../lib/exam-mode.js';
+import { features } from '../../lib/features/index.js';
 import { idsEqual } from '../../lib/id.js';
 import { isEnterprise } from '../../lib/license.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
@@ -274,6 +276,9 @@ router.get(
       withAuthzData: false,
     });
 
+    const showContentHub =
+      (await features.enabledFromLocals('prairiehub', res.locals)) &&
+      (await getModeForRequest(req, res)) === 'Public';
     const search = getUrl(req).search;
 
     res.send(
@@ -291,6 +296,7 @@ router.get(
         content: (
           <Home
             canAddCourses={authn_provider_name !== 'LTI'}
+            showContentHub={showContentHub}
             csrfToken={__csrf_token}
             instructorCourses={instructorCourses}
             studentCourses={studentCourses}

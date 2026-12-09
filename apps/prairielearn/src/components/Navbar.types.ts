@@ -20,6 +20,7 @@ export type NavbarType = z.infer<typeof NavbarTypeSchema>;
 
 export const NavPageSchema = z
   .enum([
+    'public_hub',
     'public_assessment',
     'public_question',
     'public_questions',
