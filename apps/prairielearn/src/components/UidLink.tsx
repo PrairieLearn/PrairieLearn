@@ -11,9 +11,8 @@ export function UidLink({
   enrollmentId?: string | null;
   courseInstanceId?: string;
 }) {
-  // Enrollment ID is not expected to be null, this is a
-  // defensive check for potential old instances with
-  // deleted enrollments
+  // The enrollment ID is null when the instance owner was never enrolled, e.g.
+  // an instructor who viewed the course as a student without enrolling.
   if (!enrollmentId || !courseInstanceId) return uid;
   return html`<a href="${getStudentEnrollmentUrl(courseInstanceId, enrollmentId)}">${uid}</a>`;
 }
