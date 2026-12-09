@@ -131,12 +131,9 @@ export function hasCorrectAssessmentPassword(
  */
 export function checkPasswordOrRedirect(req: Request, res: Response): boolean {
   if (hasCorrectAssessmentPassword(req, res.locals.authz_result?.password)) return true;
-  badPassword(req, res);
-  return false;
-}
 
-function badPassword(req: Request, res: Response) {
   logger.verbose(`invalid password attempt for ${res.locals.user.uid}`);
   setCookie(res, ['pl_pw_origUrl', 'pl2_pw_original_url'], req.originalUrl);
   res.redirect('/pl/password');
+  return false;
 }
