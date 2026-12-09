@@ -15,6 +15,15 @@ A bonus question is treated as an ordinary question: there is no built-in config
 
 If you wish to highlight a question to students as a bonus question, you may put it in a [zone](assessment/configuration.md#question-specification) titled "Bonus question" or similar. This title is purely for display purposes and does not affect scoring.
 
+## How do I get or grant access to my course's GitHub repository?
+
+Course staff permissions in PrairieLearn and GitHub repository permissions are managed separately — you don't need GitHub access to edit in the browser, grade student work, or sync the course. Because course repositories are private, accessing one without permission shows a **404 (Page not found)** or `Repository not found` error.
+
+- **Course Owners:** Open **Course settings**, click **Grant myself access**, and accept the GitHub invitation; once you have Admin access, you can manage other staff on GitHub.
+- **Other staff:** Ask a course Owner (listed on the **Staff** page) to add your GitHub username to the repository.
+
+See [GitHub repository access](sync.md#github-repository-access) for step-by-step instructions and eligibility details (including self-hosted servers and repositories outside the `PrairieLearn` organization).
+
 ## How do I let a student continue working on an exam or take the exam again?
 
 There are three different ways to let a student re-attempt or continue an exam:
