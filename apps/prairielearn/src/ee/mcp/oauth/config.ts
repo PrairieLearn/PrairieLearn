@@ -20,7 +20,7 @@ export type OauthScope = keyof typeof OAUTH_SCOPES;
 
 export const OAUTH_SCOPE_NAMES = Object.keys(OAUTH_SCOPES) as OauthScope[];
 
-function getOrigin() {
+export function getOrigin() {
   const host = config.serverCanonicalHost ?? `http://localhost:${config.serverPort}`;
   return host.replace(/\/+$/, '');
 }

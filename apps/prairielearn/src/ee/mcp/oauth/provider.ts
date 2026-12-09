@@ -4,6 +4,7 @@ import Provider, { type Configuration, errors } from 'oidc-provider';
 
 import { html } from '@prairielearn/html';
 import { logger } from '@prairielearn/logger';
+import { type PublicFetchInit, publicFetch } from '@prairielearn/public-fetch';
 import * as Sentry from '@prairielearn/sentry';
 
 import { config } from '../../../lib/config.js';
@@ -128,6 +129,7 @@ function configuration(): Configuration {
       devInteractions: { enabled: false },
       dPoP: { enabled: false },
       pushedAuthorizationRequests: { enabled: false },
+      rpInitiatedLogout: { enabled: false },
       userinfo: { enabled: false },
       registration: { enabled: false },
       clientIdMetadataDocument: {
@@ -161,11 +163,18 @@ function configuration(): Configuration {
         },
       },
     },
-    fetch(url, options) {
-      // Send a descriptive User-Agent so WAFs do not reject outbound CIMD fetches with 403.
+    async fetch(url, options) {
+      // Strip oidc-provider's post-connect dispatcher and route through publicFetch, which
+      // validates public unicast IPs before connecting and pins the resolved address with SNI.
+      const { dispatcher: _dispatcher, ...rest } = (options ?? {}) as Record<string, unknown>;
+      const target = typeof url === 'string' || url instanceof URL ? url : url.url;
       const headers = new Headers(options?.headers);
+      // Send a descriptive User-Agent so WAFs do not reject outbound CIMD fetches with 403.
       headers.set('user-agent', 'PrairieLearn-OAuth/1.0 (+https://prairielearn.com)');
-      return globalThis.fetch(url, { ...options, headers });
+      return (await publicFetch(target, {
+        ...(rest as PublicFetchInit),
+        headers: [...headers.entries()],
+      })) as unknown as Response;
     },
   };
 }

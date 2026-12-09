@@ -28,6 +28,9 @@ export async function authorizeMcpCourse({
   course_id: string;
   requiredRole?: Role[];
 }) {
+  if (auth.ip === null) {
+    throw new McpAccessError('PrairieLearn could not determine the request IP address.');
+  }
   const user = await selectUserById(auth.user_id);
   const { authzData, course } = await constructCourseOrInstanceContext({
     user,

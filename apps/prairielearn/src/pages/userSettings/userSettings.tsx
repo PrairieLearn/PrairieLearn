@@ -9,6 +9,7 @@ import * as sqldb from '@prairielearn/postgres';
 import { Hydrate } from '@prairielearn/react/server';
 import { run } from '@prairielearn/run';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
+import { parseRequestBody } from '@prairielearn/zod';
 
 import { PageLayout } from '../../components/PageLayout.js';
 import { UserSettingsPurchasesCard } from '../../ee/lib/billing/components/UserSettingsPurchasesCard.js';
@@ -30,6 +31,7 @@ import { UserSettingsPage } from './components/UserSettingsPage.js';
 
 const router = Router();
 const sql = sqldb.loadSqlEquiv(import.meta.url);
+const DisconnectAgentBodySchema = z.object({ oauth_grant_id: z.string().min(1) });
 
 router.get(
   '/',
@@ -163,8 +165,9 @@ router.post(
       });
       res.redirect(req.originalUrl);
     } else if (req.body.__action === 'agent_disconnect') {
+      const { oauth_grant_id } = parseRequestBody(req, DisconnectAgentBodySchema);
       const disconnected = await deleteOauthGrantForUser({
-        id: z.string().parse(req.body.oauth_grant_id),
+        id: oauth_grant_id,
         user_id: res.locals.authn_user.id,
       });
       if (!disconnected) throw new HttpStatusError(404, 'Connected agent not found.');

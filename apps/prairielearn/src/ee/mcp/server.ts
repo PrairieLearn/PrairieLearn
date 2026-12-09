@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 
 import { McpServer } from '@modelcontextprotocol/server';
+import type { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { z } from 'zod';
 
 import {
@@ -11,6 +12,8 @@ import {
 } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import { logger } from '@prairielearn/logger';
+import * as Sentry from '@prairielearn/sentry';
+import { IdSchema } from '@prairielearn/zod';
 
 import { pullAndUpdateCourse } from '../../lib/course.js';
 import { getJobSequence } from '../../lib/server-jobs.js';
@@ -19,8 +22,7 @@ import { courseDataSchema } from '../lib/course-agent/course-data/datasets.js';
 
 import type { McpAuth } from './auth.js';
 import { McpAccessError, authorizeMcpCourse } from './course-access.js';
-import { getOauthIssuer } from './oauth/config.js';
-import { collectRows } from './rows.js';
+import { getOrigin } from './oauth/config.js';
 import { getSkillCatalog, listSkills, readSkillFile } from './skills.js';
 
 // Hosted agents give up on a tool call after a few minutes, so a long sync isn't waited for.
@@ -31,12 +33,13 @@ const SYNC_OUTPUT_MAX_CHARS = 4000;
 // a token, so a reply of rows stays well under it.
 const ROWS_MAX_CHARS = 50_000;
 
-const CourseIdSchema = z
-  .string()
-  .regex(/^\d+$/)
-  .describe(
-    'The course\'s ID: the number after "/pl/course/" in the address of any of its PrairieLearn pages.',
-  );
+const COURSE_DATA_SCHEMA = describeCourseDatasets(
+  CourseDataSchemaResponse.parse(courseDataSchema()),
+);
+
+const CourseIdSchema = IdSchema.describe(
+  'The course\'s ID: the number after "/pl/course/" in the address of any of its PrairieLearn pages.',
+);
 
 function reply(text: string, isError = false) {
   return { content: [{ type: 'text' as const, text }], isError };
@@ -44,7 +47,8 @@ function reply(text: string, isError = false) {
 
 /**
  * Runs a tool and logs it. A refusal, or a request the agent can correct, becomes an error result
- * the agent can read; anything else is a real failure.
+ * the agent can read and relay; unexpected failures are reported internally and returned as a
+ * generic error so internal details are not leaked to the agent.
  */
 async function runTool(
   tool: string,
@@ -73,12 +77,21 @@ async function runTool(
       return reply(err.message, true);
     }
     log('failed');
-    throw err;
+    Sentry.captureException(err);
+    logger.error('MCP tool failed', {
+      tool,
+      user_id: auth.user_id,
+      oauth_grant_id: auth.oauth_grant_id,
+      elapsed_ms: Date.now() - started,
+      ...details,
+      err,
+    });
+    return reply('An unexpected error occurred.', true);
   }
 }
 
-async function buildInstructions(auth: McpAuth) {
-  const skills = auth.scopes.includes('skills:read') ? await listSkills() : [];
+async function buildInstructions(auth: McpAuth, catalog: SkillCatalog | null) {
+  const skills = catalog ? await listSkills(catalog) : [];
   return [
     'PrairieLearn is a platform for online assessments. Use these tools to help course staff with their PrairieLearn course.',
     "Use PrairieLearn's own terms, and look up anything these tools and skills do not cover in its documentation at docs.prairielearn.com.",
@@ -101,14 +114,14 @@ async function buildInstructions(auth: McpAuth) {
   ].join('\n');
 }
 
-async function getSkill({ name, path }: { name?: string; path?: string }) {
+async function getSkill(catalog: SkillCatalog, { name, path }: { name?: string; path?: string }) {
   if (name === undefined) {
-    const skills = await listSkills();
+    const skills = await listSkills(catalog);
     return reply(
       ['Skills:', ...skills.map((skill) => `- ${skill.name}: ${skill.description}`)].join('\n'),
     );
   }
-  const file = await readSkillFile(name, path);
+  const file = await readSkillFile(name, path, catalog);
   if (file === null) {
     return reply(
       path === undefined
@@ -148,7 +161,8 @@ async function syncCourse(auth: McpAuth, course_id: string) {
   ]);
   waiting.abort();
 
-  const jobPage = `${getOauthIssuer()}/pl/course/${course.id}/jobSequence/${jobSequenceId}`;
+  const origin = getOrigin();
+  const jobPage = `${origin}/pl/course/${course.id}/jobSequence/${jobSequenceId}`;
   if (!finished) {
     return reply(
       `The sync is still running after ${SYNC_WAIT_MS / 1000} seconds. The user can follow it at ${jobPage}.`,
@@ -164,7 +178,7 @@ async function syncCourse(auth: McpAuth, course_id: string) {
     [
       succeeded ? 'The sync succeeded.' : `The sync did not succeed (${jobSequence.status}).`,
       `Full output: ${jobPage}`,
-      `Questions with sync errors or warnings are marked on ${getOauthIssuer()}/pl/course/${course.id}/course_admin/questions`,
+      `Questions with sync errors or warnings are marked on ${origin}/pl/course/${course.id}/course_admin/questions`,
       '',
       output.length > SYNC_OUTPUT_MAX_CHARS
         ? `End of the output:\n…${output.slice(-SYNC_OUTPUT_MAX_CHARS)}`
@@ -178,6 +192,22 @@ const GetCourseDataArguments = CourseDataQuerySchema.extend({
   course_id: CourseIdSchema,
   dataset: z.string().describe('Dataset to read, from list_course_datasets.'),
 });
+
+/**
+ * Reads rows as JSON lines until the next one would take them past `maxChars`, counting a newline
+ * after each. Stops reading there, so the rest are never fetched.
+ */
+async function collectRows(rows: AsyncIterable<Record<string, unknown>>, maxChars: number) {
+  const lines: string[] = [];
+  let chars = 0;
+  for await (const row of rows) {
+    const line = JSON.stringify(row);
+    if (chars + line.length + 1 > maxChars) return { lines, full: true };
+    lines.push(line);
+    chars += line.length + 1;
+  }
+  return { lines, full: false };
+}
 
 /**
  * Reads rows of a course dataset straight from the database into one reply, as JSON lines, until
@@ -207,20 +237,21 @@ async function getCourseData(
  * the tools the user allowed.
  */
 export async function buildMcpServer(auth: McpAuth) {
+  const catalog = auth.scopes.includes('skills:read') ? await getSkillCatalog() : null;
   const server = new McpServer(
     { name: 'prairielearn', title: 'PrairieLearn', version: '0.1.0' },
     {
-      instructions: await buildInstructions(auth),
+      instructions: await buildInstructions(auth, catalog),
       // The tools and skills only change with a deploy. Saying so keeps agents from holding a
       // request open to wait for changes.
       capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
     },
   );
 
-  if (auth.scopes.includes('skills:read')) {
+  if (catalog) {
     // Agents that support the skills extension find and load the skills themselves. get_skill
     // stays for the ones that do not.
-    (await getSkillCatalog()).attach(server);
+    catalog.attach(server);
 
     server.registerTool(
       'get_skill',
@@ -239,7 +270,7 @@ export async function buildMcpServer(auth: McpAuth) {
       },
       async (args) =>
         await runTool('get_skill', auth, { skill: args.name, path: args.path }, () =>
-          getSkill(args),
+          getSkill(catalog, args),
         ),
     );
   }
@@ -275,9 +306,7 @@ export async function buildMcpServer(auth: McpAuth) {
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       async () =>
-        await runTool('list_course_datasets', auth, {}, async () =>
-          reply(describeCourseDatasets(CourseDataSchemaResponse.parse(courseDataSchema()))),
-        ),
+        await runTool('list_course_datasets', auth, {}, async () => reply(COURSE_DATA_SCHEMA)),
     );
 
     server.registerTool(
