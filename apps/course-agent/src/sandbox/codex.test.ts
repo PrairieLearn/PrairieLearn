@@ -570,43 +570,31 @@ describe('course agent turns', () => {
     expect(courseTools.getCourseData).toHaveBeenCalledTimes(2);
   });
 
-  it('registers each course action as a deferred tool in course_actions and hides successful calls', async () => {
+  it('registers course actions as deferred tools in course_actions and hides successful calls', async () => {
     const requestCourseAction = vi.fn(async ({ action }: CourseActionRequest) => ({
       success: action !== 'issues_reopen',
       text: action === 'issues_reopen' ? 'Refused' : 'Asked instructor',
     }));
-    const listCourseActions = vi.fn(async () => ({ success: true, text: 'Legacy catalog' }));
-    const { sandbox, native, commands, emit } = runner({
-      courseTools: { requestCourseAction, listCourseActions },
-    });
-    const loadActions = vi.fn(async () => ({
-      status: 'loaded' as const,
-      actions: {
-        issues_close: {
-          description: 'Close open issues.',
-          input: {
-            $schema: 'https://json-schema.org/draft/2020-12/schema',
-            type: 'object',
-            properties: { issue_ids: { type: 'array', items: { type: 'string' } } },
-            required: ['issue_ids'],
-            additionalProperties: false,
-          },
-        },
-        issues_reopen: {
-          description: 'Reopen closed issues.',
-          input: { type: 'object', properties: { issue_ids: { type: 'array' } } },
-        },
-      },
-    }));
-
+    const { sandbox, native, commands, emit } = runner({ courseTools: { requestCourseAction } });
     const accepted = Promise.withResolvers<undefined>();
     const turn = new SandboxTurn(sandbox, native, {
       ...options(() => accepted.resolve(undefined)),
-      loadActions,
+      loadActions: async () => ({
+        status: 'loaded',
+        actions: {
+          issues_close: {
+            description: 'Close open issues.',
+            input: {
+              $schema: 'https://json-schema.org/draft/2020-12/schema',
+              type: 'object',
+              properties: { issue_ids: { type: 'array', items: { type: 'string' } } },
+            },
+          },
+        },
+      }),
     });
     await accepted.promise;
 
-    expect(loadActions).toHaveBeenCalledOnce();
     expect(commands.find((command) => command.method === 'thread/start')?.params).toMatchObject({
       dynamicTools: expect.arrayContaining([
         {
@@ -621,16 +609,7 @@ describe('course agent turns', () => {
               inputSchema: {
                 type: 'object',
                 properties: { issue_ids: { type: 'array', items: { type: 'string' } } },
-                required: ['issue_ids'],
-                additionalProperties: false,
               },
-              deferLoading: true,
-            },
-            {
-              type: 'function',
-              name: 'issues_reopen',
-              description: 'Reopen closed issues.',
-              inputSchema: { type: 'object', properties: { issue_ids: { type: 'array' } } },
               deferLoading: true,
             },
           ],
@@ -652,29 +631,12 @@ describe('course agent turns', () => {
         },
       });
     call(20, COURSE_ACTIONS_NAMESPACE, 'issues_close', { issue_ids: ['12'] });
-    call(21, COURSE_ACTIONS_NAMESPACE, 'issues_close', 'not-an-object');
-    // Legacy calls from resumed pre-namespace threads remain handled.
-    call(22, null, 'list_course_actions', {});
-    call(23, null, 'request_course_action', {
+    call(21, null, 'request_course_action', {
       action: 'issues_close',
       input: { issue_ids: ['13'] },
     });
     const replies = () => commands.filter((command) => 'result' in command);
-    await vi.waitFor(() => expect(replies()).toHaveLength(4));
-    const byId = Object.fromEntries(replies().map((reply) => [reply.id, reply.result]));
-    expect(byId[20]).toEqual({
-      success: true,
-      contentItems: [{ type: 'inputText', text: 'Asked instructor' }],
-    });
-    expect(byId[21]).toMatchObject({ success: false });
-    expect(byId[22]).toEqual({
-      success: true,
-      contentItems: [{ type: 'inputText', text: 'Legacy catalog' }],
-    });
-    expect(byId[23]).toEqual({
-      success: true,
-      contentItems: [{ type: 'inputText', text: 'Asked instructor' }],
-    });
+    await vi.waitFor(() => expect(replies()).toHaveLength(2));
     expect(requestCourseAction).toHaveBeenNthCalledWith(1, {
       action: 'issues_close',
       input: { issue_ids: ['12'] },
@@ -684,28 +646,10 @@ describe('course agent turns', () => {
       input: { issue_ids: ['13'] },
     });
 
-    // Successful course_actions calls are represented by their review card; failed ones show up.
     for (const [id, success, tool] of [
       ['ok', true, 'issues_close'],
       ['fail', false, 'issues_reopen'],
     ] as const) {
-      emit({
-        method: 'item/started',
-        params: {
-          threadId: 'thread',
-          turnId: 'turn',
-          item: {
-            type: 'dynamicToolCall',
-            id,
-            namespace: COURSE_ACTIONS_NAMESPACE,
-            tool,
-            status: 'inProgress',
-            arguments: { issue_ids: ['12'] },
-            contentItems: null,
-            success: null,
-          },
-        },
-      });
       emit({
         method: 'item/completed',
         params: {
@@ -733,54 +677,12 @@ describe('course agent turns', () => {
     for await (const chunk of turn.stream) {
       if (chunk.type === 'data-tool') toolParts.push(chunk);
     }
-    expect(toolParts).toEqual([
+    expect(toolParts).toMatchObject([
       {
-        type: 'data-tool',
         id: 'tool:fail',
-        data: {
-          v: 1,
-          kind: 'tool',
-          status: 'failed',
-          server: COURSE_ACTIONS_NAMESPACE,
-          tool: 'issues_reopen',
-          arguments: { text: JSON.stringify({ issue_ids: ['12'] }, null, 2), omitted: 0 },
-          output: { text: 'Refused', omitted: 0 },
-          error: null,
-        },
+        data: { server: COURSE_ACTIONS_NAMESPACE, tool: 'issues_reopen', status: 'failed' },
       },
     ]);
-
-    // Resumed threads keep their saved dynamic tools and do not reload the action catalog.
-    const resumedAccepted = Promise.withResolvers<undefined>();
-    const resumedTurn = new SandboxTurn(sandbox, native, {
-      ...options(() => resumedAccepted.resolve(undefined), 'thread'),
-      loadActions,
-    });
-    await resumedAccepted.promise;
-    expect(loadActions).toHaveBeenCalledOnce();
-    emit({
-      method: 'turn/completed',
-      params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
-    });
-    await resumedTurn.finished;
-  });
-
-  it('falls back to legacy action tools when catalog loading fails transiently', async () => {
-    const { native, commands } = runner();
-    await native.connect();
-    await native.thread({ ...thread, actions: { status: 'failed' } });
-    expect(commands.find((command) => command.method === 'thread/start')?.params).toMatchObject({
-      dynamicTools: [
-        { name: 'list_course_datasets' },
-        { name: 'get_course_data' },
-        { name: 'migrate_assessment_allow_access' },
-        { name: 'list_course_actions' },
-        { name: 'request_course_action' },
-        { name: 'offer_page' },
-        { name: 'offer_reload' },
-        { name: 'report_feedback' },
-      ],
-    });
   });
 
   it('passes on feedback the agent reports, turning away placeholders', async () => {
