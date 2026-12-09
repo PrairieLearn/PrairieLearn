@@ -46,7 +46,6 @@ ORDER BY
   id DESC;
 
 -- BLOCK insert_audit_events
--- One statement for any number of events; the singular helper passes an array of one.
 WITH
   input AS (
     SELECT
