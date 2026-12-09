@@ -466,9 +466,13 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
     fixed_statements_order = pl.get_boolean_attrib(
         element, "fixed-order", FIXED_STATEMENTS_ORDER_DEFAULT
     )
-    fixed_options_order = pl.get_boolean_attrib(
-        element, "fixed-options-order", FIXED_OPTIONS_ORDER_DEFAULT
-    )
+    fixed_options_order = FIXED_OPTIONS_ORDER_DEFAULT
+    if preset_option is not None:
+        fixed_options_order = True
+    else:
+        fixed_options_order = pl.get_boolean_attrib(
+            element, "fixed-options-order", FIXED_OPTIONS_ORDER_DEFAULT
+        )
 
     number_statements = pl.get_integer_attrib(
         element, "number-statements", len(statements)
