@@ -137,7 +137,7 @@ export const courseAgentRouter = t.router({
       z
         .object({
           text: z.string().trim().max(20_000),
-          /** Names the conversation until the agent titles it, when the first message is only files. */
+          /** Names a conversation whose first message is only files. */
           filenames: z
             .array(z.string().trim().min(1).max(255))
             .max(MAX_ATTACHMENTS_PER_MESSAGE)

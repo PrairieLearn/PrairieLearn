@@ -180,7 +180,7 @@ function ConversationPicker({
     setInitialAttachments(drafts.attachments);
     create.mutate({
       text,
-      filenames: drafts.attachments.map(({ file }) => file.name),
+      filenames: text ? [] : drafts.attachments.map(({ file }) => file.name),
       approvalMode: newApprovalMode,
     });
     setDraft('');

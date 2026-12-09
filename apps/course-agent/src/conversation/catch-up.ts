@@ -109,15 +109,20 @@ export function describeDenialMessage(text: string, action?: string) {
     return [
       `The instructor denied the action ${action} by sending this message. It did not run.`,
       'Respond to their message. If it asks for a different change, ask for that instead. If it only asks a question, answer it, then ask for the same action again. If it says to drop the action, do not ask for it again.',
-      `Their message:\n\n${text}`,
+      theirMessage(text),
     ].join('\n\n');
   }
   return [
     DENIED_BY_MESSAGE,
     DENIAL_NOT_SAVED,
     'Respond to their message. If it asks for changes, make them and submit the revised changes for review. If it only asks a question, answer it, then submit the same changes for review again. If it says to drop the changes, do not resubmit.',
-    text.trim() ? `Their message:\n\n${text}` : 'Their message has only the attached files.',
+    theirMessage(text),
   ].join('\n\n');
+}
+
+/** Staff can send only files, which are listed with the message. */
+function theirMessage(text: string) {
+  return text.trim() ? `Their message:\n\n${text}` : 'Their message has only the attached files.';
 }
 
 /**
@@ -132,7 +137,7 @@ export function describeResultWithMessage(
   return [
     describeReviewResult(result, source),
     'The instructor has since sent a message, which comes first if it changes what to do next.',
-    `Their message:\n\n${text}`,
+    theirMessage(text),
   ].join('\n\n');
 }
 
