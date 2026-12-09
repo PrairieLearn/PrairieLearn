@@ -41,7 +41,7 @@ it('adds, edits, and removes a publishing extension, only for course Editors aft
     uids: [fixture.student.uid, fixture.classmate.uid],
   };
   expect(COURSE_AGENT_ACTIONS.publishing_extensions_add.describe(add)).toBe(
-    'Extend 2 students\' access to Sp15 until Jun 1, 2400, 12:00 PM, as "Makeup week"',
+    'Add publishing extension "Makeup week" for 2 students in Sp15 until Jun 1, 2400, 12:00 PM',
   );
   // The Publishing page needs course Editor access as well as Student Data Editor.
   await expect(fixture.run('publishing_extensions_add', add, fixture.assistant)).rejects.toThrow(
@@ -90,9 +90,7 @@ it('adds, edits, and removes a publishing extension, only for course Editors aft
       name: null,
       enrollment_ids: [`0${fixture.classmateEnrollmentId}`, fixture.classmateEnrollmentId],
     }),
-  ).toBe(
-    `Change publishing extension ${extension_id} in Sp15 to have no name and cover only 1 student`,
-  );
+  ).toBe(`Update publishing extension ${extension_id} in Sp15: clear name, cover only 1 student`);
   await expect(
     fixture.run('publishing_extensions_edit', {
       course_instance_short_name: 'Sp15',

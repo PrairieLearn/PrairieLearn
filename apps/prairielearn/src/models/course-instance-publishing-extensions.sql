@@ -30,14 +30,6 @@ ORDER BY
 LIMIT
   1;
 
--- BLOCK select_publishing_extension_by_id
-SELECT
-  *
-FROM
-  course_instance_publishing_extensions
-WHERE
-  id = $id;
-
 -- BLOCK select_publishing_extension_by_name
 SELECT
   *
@@ -118,3 +110,13 @@ FROM
 WHERE
   id = $id
   AND course_instance_id = $course_instance_id;
+
+-- BLOCK select_publishing_extension_by_id_in_course_instance_for_update
+SELECT
+  *
+FROM
+  course_instance_publishing_extensions
+WHERE
+  id = $id
+  AND course_instance_id = $course_instance_id
+FOR UPDATE;

@@ -37,7 +37,7 @@ export function PublishingExtensions({
       const res = await fetch(window.location.pathname + '/extension/data.json');
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.message);
+        throw new Error(data.error ?? data.message ?? 'Failed to load extensions');
       }
       const parsedData = z.array(CourseInstancePublishingExtensionRowSchema).safeParse(data);
       if (!parsedData.success) throw new Error('Failed to parse extensions');
