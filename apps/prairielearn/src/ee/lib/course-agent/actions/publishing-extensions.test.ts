@@ -81,6 +81,9 @@ it('adds, edits, and removes a publishing extension, only for course Editors aft
       (a, b) => Number(a) - Number(b),
     ),
   });
+  await expect(fixture.run('publishing_extensions_add', add)).rejects.toMatchObject({
+    status: 409,
+  });
 
   const extension_id = added.id;
   expect(
@@ -121,5 +124,11 @@ it('adds, edits, and removes a publishing extension, only for course Editors aft
       extension_id,
     }),
   ).resolves.toEqual({ summary: 'Removed the publishing extension, which covered 1 student.' });
+  await expect(
+    fixture.run('publishing_extensions_remove', {
+      course_instance_short_name: 'Sp15',
+      extension_id,
+    }),
+  ).rejects.toMatchObject({ status: 404 });
   expect(await extensions()).toEqual([]);
 });

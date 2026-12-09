@@ -329,6 +329,21 @@ router.post(
       );
     }
 
+    const selectEnrollmentsByUids = async (uids: string[]) => {
+      const enrollments = (
+        await selectUsersAndEnrollmentsByUidsInCourseInstance({
+          uids,
+          courseInstance,
+          requiredRole: ['Student Data Viewer'],
+          authzData,
+        })
+      ).map((record) => record.enrollment);
+      if (enrollments.length === 0) {
+        throw new error.HttpStatusError(400, 'No enrollments found for any of the provided UIDs');
+      }
+      return enrollments;
+    };
+
     if (req.body.__action === 'add_extension') {
       const EmailsSchema = z
         .array(z.string().trim().pipe(z.email()))
@@ -362,23 +377,7 @@ router.post(
         courseInstance,
         name: body.name,
         endDate: plainDateTimeStringToDate(body.end_date, courseInstance.display_timezone),
-        enrollments: async () => {
-          const enrollments = (
-            await selectUsersAndEnrollmentsByUidsInCourseInstance({
-              uids: body.uids,
-              courseInstance,
-              requiredRole: ['Student Data Viewer'],
-              authzData,
-            })
-          ).map((record) => record.enrollment);
-          if (enrollments.length === 0) {
-            throw new error.HttpStatusError(
-              400,
-              'No enrollments found for any of the provided UIDs',
-            );
-          }
-          return enrollments;
-        },
+        enrollments: () => selectEnrollmentsByUids(body.uids),
       });
 
       res.sendStatus(204);
@@ -442,20 +441,7 @@ router.post(
         endDate: body.end_date
           ? plainDateTimeStringToDate(body.end_date, courseInstance.display_timezone)
           : undefined,
-        enrollments: async () => {
-          const desiredEnrollments = (
-            await selectUsersAndEnrollmentsByUidsInCourseInstance({
-              uids: body.uids,
-              courseInstance,
-              authzData,
-              requiredRole: ['Student Data Viewer'],
-            })
-          ).map((record) => record.enrollment);
-          if (desiredEnrollments.length === 0) {
-            throw new error.HttpStatusError(400, 'No enrollments found for provided UIDs');
-          }
-          return desiredEnrollments;
-        },
+        enrollments: () => selectEnrollmentsByUids(body.uids),
         // Match ExtensionModifyModal, which skips end-date validation in edit mode.
         validateEndDate: false,
       });
