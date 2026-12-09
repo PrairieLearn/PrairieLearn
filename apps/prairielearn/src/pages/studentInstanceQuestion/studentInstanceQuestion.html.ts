@@ -1,5 +1,5 @@
 import { EncodedData } from '@prairielearn/browser-utils';
-import { compiledStylesheetTag } from '@prairielearn/compiled-assets';
+import { compiledScriptPath, compiledStylesheetTag } from '@prairielearn/compiled-assets';
 import { html, unsafeHtml } from '@prairielearn/html';
 
 import {
@@ -47,7 +47,10 @@ export function StudentInstanceQuestion({
   lastGrader?: User | null;
   questionCopyTargets?: CopyTarget[] | null;
   enabledTools?: AssessmentTool[];
-  unsavedSubmissionConfig?: InstanceQuestionTrpcClientOptions;
+  unsavedSubmissionConfig?: InstanceQuestionTrpcClientOptions & {
+    uuid: string;
+    discardUrl: string;
+  };
 }) {
   const questionContext =
     resLocals.assessment.type === 'Exam' ? 'student_exam' : 'student_homework';
@@ -77,7 +80,7 @@ export function StudentInstanceQuestion({
         unsavedSubmissionConfig
           ? html`
               ${EncodedData(unsavedSubmissionConfig, 'unsaved-submission-data')}
-              ${compiledScriptTag('unsavedSubmissionsClient.ts')}
+              <script defer src="${compiledScriptPath('unsavedSubmissionsClient.ts')}"></script>
             `
           : ''
       }

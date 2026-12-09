@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
-import { type IncomingMessage, request } from 'node:http';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
@@ -15,10 +13,6 @@ import { config } from '../lib/config.js';
 import { UnsavedSubmissionSchema, type User } from '../lib/db-types.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
-import {
-  deleteUnsavedSubmissions,
-  selectUnsavedSubmissionGeneration,
-} from '../models/unsaved-submission.js';
 import * as questionServers from '../question-servers/index.js';
 import { createInstanceQuestionTrpcClient } from '../trpc/instanceQuestion/client.js';
 
@@ -39,17 +33,16 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
   let variantId: string;
 
   function createClient(authnUserId = user.id) {
+    const url = getInstanceQuestionTrpcUrl({ courseInstanceId, instanceQuestionId });
     return createInstanceQuestionTrpcClient({
       csrfToken: generatePrefixCsrfToken(
         {
-          url: getInstanceQuestionTrpcUrl({ courseInstanceId, instanceQuestionId }),
+          url,
           authn_user_id: authnUserId,
         },
         config.secretKey,
       ),
-      courseInstanceId,
-      instanceQuestionId,
-      urlBase: siteUrl,
+      url: `${siteUrl}${url}`,
     });
   }
 
@@ -61,69 +54,15 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
     );
   }
 
-  function captureInput(uuid: string, generation: number) {
-    return {
+  function capture(uuid: string) {
+    return createClient().unsavedSubmissions.upsert.mutate({
       uuid,
-      generation,
       formData: {
         __variant_id: variantId,
         c: 'unfinished',
         repeated: ['one', 'two'],
       },
-    };
-  }
-
-  function selectGeneration() {
-    return selectUnsavedSubmissionGeneration({
-      instance_question_id: instanceQuestionId,
-      user_id: user.id,
     });
-  }
-
-  async function capture(uuid: string, generation?: number) {
-    return createClient().unsavedSubmissions.upsert.mutate(
-      captureInput(uuid, generation ?? (await selectGeneration())),
-    );
-  }
-
-  async function delayCapture(uuid: string, generation: number) {
-    const body = JSON.stringify({ json: captureInput(uuid, generation) });
-    const path = `${getInstanceQuestionTrpcUrl({ courseInstanceId, instanceQuestionId })}/unsavedSubmissions.upsert`;
-    const pending = request(`${siteUrl}${path}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(body),
-        'X-TRPC': 'true',
-        'X-CSRF-Token': generatePrefixCsrfToken(
-          { url: path, authn_user_id: user.id },
-          config.secretKey,
-        ),
-        Expect: '100-continue',
-      },
-    });
-    const response = new Promise<IncomingMessage>((resolve, reject) => {
-      pending.once('response', resolve);
-      pending.once('error', reject);
-    });
-    pending.flushHeaders();
-    await once(pending, 'continue');
-    // Keep the final byte back so parsing cannot finish until the competing action completes.
-    pending.write(body.slice(0, -1));
-
-    return {
-      finish: async () => {
-        pending.end(body.slice(-1));
-        const received = await response;
-        let text = '';
-        for await (const chunk of received) text += chunk.toString();
-        return { status: received.statusCode, body: JSON.parse(text) };
-      },
-      cancel: async () => {
-        pending.destroy();
-        await response.catch(() => undefined);
-      },
-    };
   }
 
   function createDiscardCsrfToken(authnUserId = user.id) {
@@ -136,7 +75,7 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
     );
   }
 
-  async function discard(uuid: string, csrfToken?: string, generation?: number) {
+  async function discard(uuid: string, csrfToken?: string) {
     const path = getInstanceQuestionUnsavedSubmissionDiscardUrl({
       courseInstanceId,
       instanceQuestionId,
@@ -145,7 +84,6 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
       method: 'POST',
       body: new URLSearchParams({
         uuid,
-        generation: String(generation ?? (await selectGeneration())),
         ...(csrfToken ? { __csrf_token: csrfToken } : {}),
       }),
     });
@@ -174,10 +112,39 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
   });
 
   beforeEach(async () => {
-    await deleteUnsavedSubmissions({
+    await execute(sql.delete_unsaved_submission, {
       instance_question_id: instanceQuestionId,
       user_id: user.id,
     });
+  });
+
+  test('background requests from a signed-out student leave the login return URL alone', async () => {
+    const paths = { courseInstanceId, instanceQuestionId };
+    const cookie = 'pl2_disable_auto_authn=1';
+    const response = await fetch(
+      `${siteUrl}${getInstanceQuestionTrpcUrl(paths)}/unsavedSubmissions.upsert`,
+      {
+        method: 'POST',
+        headers: { Cookie: cookie, 'X-TRPC': 'true' },
+        redirect: 'manual',
+      },
+    );
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({
+      error: { json: { data: { code: 'UNAUTHORIZED' } } },
+    });
+    expect(response.headers.getSetCookie().join(' ')).not.toContain('pl2_pre_auth_url=');
+
+    const beacon = await fetch(
+      `${siteUrl}${getInstanceQuestionUnsavedSubmissionDiscardUrl(paths)}`,
+      {
+        method: 'POST',
+        headers: { Cookie: cookie },
+        redirect: 'manual',
+      },
+    );
+    expect(beacon.status).toBe(401);
+    expect(beacon.headers.getSetCookie().join(' ')).not.toContain('pl2_pre_auth_url=');
   });
 
   test('requires collection to be enabled and stores unparsed answers with server context', async () => {
@@ -186,17 +153,13 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
       const page = await helperClient.fetchCheerio(instanceQuestionUrl);
       expect(page.$('script[src*="unsavedSubmissionsClient"]')).toHaveLength(0);
       await expect(capture(uuid)).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
-      await expect(createClient().unsavedSubmissions.generation.query()).rejects.toMatchObject({
-        data: { code: 'FORBIDDEN' },
-      });
     });
     expect(await selectDraft()).toBeNull();
 
     await withConfig({ features: { 'unsaved-submissions-collection': true } }, async () => {
       const page = await helperClient.fetchCheerio(instanceQuestionUrl);
       expect(page.$('script[src*="unsavedSubmissionsClient"]')).toHaveLength(1);
-      const generation = await createClient().unsavedSubmissions.generation.query();
-      expect(await capture(uuid, generation)).toEqual({ saved: true });
+      expect(await capture(uuid)).toEqual({ saved: true });
     });
     expect(await selectDraft()).toMatchObject({
       variant_id: variantId,
@@ -207,38 +170,30 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
     });
   });
 
-  test('guards discard requests and preserves drafts when collection is disabled', async () => {
-    const oldUuid = randomUUID();
-    const currentUuid = randomUUID();
-    const replacementUuid = randomUUID();
-    const csrfToken = createDiscardCsrfToken();
+  test('discards only the current tab’s draft and requires a CSRF token', async () => {
     await withConfig({ features: { 'unsaved-submissions-collection': true } }, async () => {
+      const oldUuid = randomUUID();
+      const currentUuid = randomUUID();
       await capture(oldUuid);
-      const delayed = await delayCapture(oldUuid, await selectGeneration());
-      try {
-        await capture(currentUuid);
-        expect((await discard(currentUuid)).status).toBe(403);
-        expect((await discard(oldUuid, csrfToken)).status).toBe(204);
-        expect(await selectDraft()).toMatchObject({ uuid: currentUuid });
-        expect(await delayed.finish()).toMatchObject({
-          status: 200,
-          body: { result: { data: { json: { saved: false } } } },
-        });
-        expect(await selectDraft()).toMatchObject({ uuid: currentUuid });
-        expect((await discard(currentUuid, csrfToken)).status).toBe(204);
-        expect(await selectDraft()).toBeNull();
-        expect(await capture(replacementUuid)).toEqual({ saved: true });
-      } finally {
-        await delayed.cancel();
-      }
+      await capture(currentUuid);
+      expect((await discard(currentUuid)).status).toBe(403);
+      expect((await discard(oldUuid, createDiscardCsrfToken())).status).toBe(204);
+      expect(await selectDraft()).toMatchObject({ uuid: currentUuid });
+      expect((await discard(currentUuid, createDiscardCsrfToken())).status).toBe(204);
+      expect(await selectDraft()).toBeNull();
     });
+  });
+
+  test('clears an existing draft on a real save even after collection is disabled', async () => {
+    const uuid = randomUUID();
+    await withConfig({ features: { 'unsaved-submissions-collection': true } }, () => capture(uuid));
 
     await withConfig({ features: { 'unsaved-submissions-collection': false } }, async () => {
-      expect((await discard(replacementUuid, csrfToken)).status).toBe(403);
-      expect(await selectDraft()).toMatchObject({ uuid: replacementUuid });
+      expect((await discard(uuid, createDiscardCsrfToken())).status).toBe(403);
+      expect(await selectDraft()).toMatchObject({ uuid });
       const response = await helperClient.saveOrGrade(instanceQuestionUrl, { c: '5' }, 'save');
       expect(response.status).toBe(200);
-      expect(await selectDraft()).toMatchObject({ uuid: replacementUuid });
+      expect(await selectDraft()).toBeNull();
     });
   });
 
@@ -250,7 +205,6 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
         await expect(
           createClient(otherUser.id).unsavedSubmissions.upsert.mutate({
             uuid: randomUUID(),
-            generation: await selectGeneration(),
             formData: { __variant_id: variantId, c: 'other user' },
           }),
         ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
@@ -260,39 +214,10 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
     expect(await selectDraft()).toMatchObject({ uuid, user_id: user.id });
   });
 
-  test.each(['save', 'discard'] as const)(
-    'rejects an in-flight capture whose body arrives after %s',
-    async (action) => {
-      await withConfig({ features: { 'unsaved-submissions-collection': true } }, async () => {
-        const uuid = randomUUID();
-        const generation = await createClient().unsavedSubmissions.generation.query();
-        const delayed = await delayCapture(uuid, generation);
-        try {
-          const invalidated =
-            action === 'save'
-              ? await helperClient.saveOrGrade(instanceQuestionUrl, { c: '5' }, 'save')
-              : await discard(uuid, createDiscardCsrfToken(), generation);
-          expect(invalidated.status).toBe(action === 'save' ? 200 : 204);
-
-          expect(await delayed.finish()).toMatchObject({
-            status: 200,
-            body: { result: { data: { json: { saved: false } } } },
-          });
-          expect(await selectDraft()).toBeNull();
-          const freshGeneration = await createClient().unsavedSubmissions.generation.query();
-          expect(await capture(randomUUID(), freshGeneration)).toEqual({ saved: true });
-        } finally {
-          await delayed.cancel();
-        }
-      });
-    },
-  );
-
-  test('preserves the draft and generation when saving reports a fatal parse issue', async () => {
+  test('preserves the draft when saving reports a fatal parse issue', async () => {
     await withConfig({ features: { 'unsaved-submissions-collection': true } }, async () => {
       await capture(randomUUID());
       const draft = await selectDraft();
-      const generation = await selectGeneration();
       const questionModule = questionServers.getModule('Freeform');
       const parse = questionModule.parse;
       const parseSpy = vi.spyOn(questionModule, 'parse').mockImplementationOnce(async (...args) => {
@@ -307,20 +232,14 @@ describe('Unsaved submission collection', { concurrent: false }, () => {
         expect(response.status).toBe(200);
         expect(await response.text()).toContain('Error parsing submission');
         expect(await selectDraft()).toEqual(draft);
-        expect(await selectGeneration()).toBe(generation);
       } finally {
         parseSpy.mockRestore();
       }
     });
   });
 
-  test('clears drafts on real saves and retains work after closure', async () => {
+  test('retains work when navigation happens after the assessment closes', async () => {
     await withConfig({ features: { 'unsaved-submissions-collection': true } }, async () => {
-      await capture(randomUUID());
-      const response = await helperClient.saveOrGrade(instanceQuestionUrl, { c: '5' }, 'save');
-      expect(response.status).toBe(200);
-      expect(await selectDraft()).toBeNull();
-
       const uuid = randomUUID();
       await capture(uuid);
       await execute(sql.close_assessment_instance, { instance_question_id: instanceQuestionId });

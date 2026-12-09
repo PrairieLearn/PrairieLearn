@@ -1621,6 +1621,9 @@ export async function initExpress(): Promise<Express> {
     '/pl/course_instance/:course_instance_id(\\d+)/instance_question/:instance_question_id(\\d+)',
     (await import('./middlewares/selectAndAuthzInstanceQuestion.js')).default,
     (await import('./middlewares/studentAssessmentAccess.js')).default,
+    await enterpriseOnly(
+      async () => (await import('./ee/middlewares/checkPlanGrantsForQuestion.js')).default,
+    ),
   );
 
   app.use(

@@ -97,64 +97,31 @@ test('retries failed captures and uploads only changes since the last successful
   expect(uploads).toEqual(['first', 'first', 'second', initialAnswer]);
 });
 
-test('leaves an obsolete capture cleared and captures later edits from the same tab', async ({
+test('retries a rejected answer only after an edit and stops when collection is disabled', async ({
   page,
   courseInstance,
 }) => {
   await page.clock.install();
   await openQuestion(page, courseInstance);
-  let uploads = 0;
-  let generationQueries = 0;
-  let releaseCapture!: () => void;
-  let captureArrived!: () => void;
-  const captureGate = new Promise<void>((resolve) => {
-    releaseCapture = resolve;
-  });
-  const captureStarted = new Promise<void>((resolve) => {
-    captureArrived = resolve;
-  });
-  page.on('request', (request) => {
-    if (request.url().includes('/trpc/unsavedSubmissions.generation')) generationQueries++;
-  });
+  const attempts: string[] = [];
   await page.route('**/trpc/unsavedSubmissions.upsert', async (route) => {
-    uploads++;
-    if (uploads === 1) {
-      captureArrived();
-      await captureGate;
-    }
-    await route.continue();
+    attempts.push(route.request().postDataJSON().json.formData.c);
+    await route.fulfill({ status: attempts.length === 1 ? 413 : 403, body: 'Request rejected' });
   });
-  await page.locator('input[name="c"]').fill('unfinished');
-  await page.clock.fastForward(30_000);
-  await captureStarted;
-
-  const otherTab = await page.context().newPage();
-  await otherTab.goto(page.url());
-  await otherTab.locator('input[name="c"]').fill('17');
-  await otherTab.getByRole('button', { name: 'Save only', exact: true }).click();
-  await expect(otherTab.getByRole('heading', { name: 'Submitted answer' })).toBeVisible();
-  await otherTab.close();
-
-  const isCapture = (response: Response) =>
-    response.url().includes('/trpc/unsavedSubmissions.upsert');
-  const obsolete = page.waitForResponse(isCapture);
-  releaseCapture();
-  const obsoleteResponse = await obsolete;
-  expect(obsoleteResponse.status()).toBe(200);
-  expect((await obsoleteResponse.json()).result.data.json).toEqual({ saved: false });
-
-  await page.clock.runFor(90_000);
-  expect(uploads).toBe(1);
-  expect(generationQueries).toBe(1);
-
-  await page.locator('input[name="c"]').fill('19');
-  const changed = page.waitForResponse(isCapture);
-  await page.clock.fastForward(30_000);
-  const changedResponse = await changed;
-  expect(changedResponse.status()).toBe(200);
-  expect((await changedResponse.json()).result.data.json).toEqual({ saved: true });
-  expect(uploads).toBe(2);
-  expect(generationQueries).toBe(2);
+  const editAndCapture = async (answer: string) => {
+    await page.locator('input[name="c"]').fill(answer);
+    const response = page.waitForResponse((res) =>
+      res.url().includes('/trpc/unsavedSubmissions.upsert'),
+    );
+    await page.clock.fastForward(30_000);
+    await (await response).finished();
+  };
+  await editAndCapture('too large');
+  await page.clock.runFor(60_000);
+  await editAndCapture('smaller');
+  await page.locator('input[name="c"]').fill('another edit');
+  await page.clock.runFor(60_000);
+  expect(attempts).toEqual(['too large', 'smaller']);
 });
 
 test('captures dirty work and discards it only after navigation is accepted', async ({

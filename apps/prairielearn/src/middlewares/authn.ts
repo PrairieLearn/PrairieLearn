@@ -1,6 +1,7 @@
 import asyncHandler from 'express-async-handler';
 import z from 'zod';
 
+import { HttpStatusError } from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
 import { getCheckedSignedTokenData } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
@@ -160,6 +161,10 @@ export default asyncHandler(async (req, res, next) => {
 
     // Clear the auth cookie in case it was bad
     clearCookie(res, ['pl_authn', 'pl2_authn']);
+
+    if (authnLib.isBackgroundAuthRequest(req)) {
+      throw new HttpStatusError(401, 'Your session has expired. Sign in again to continue.');
+    }
 
     // If we're in the middle of a PrairieTest login flow, propagate that to
     // the login page so we can show a message to the user.

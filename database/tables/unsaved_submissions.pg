@@ -11,6 +11,7 @@ columns
 indexes
     unsaved_submissions_pkey: PRIMARY KEY (id) USING btree (id)
     unsaved_submissions_instance_question_id_user_id_key: UNIQUE (instance_question_id, user_id) USING btree (instance_question_id, user_id)
+    unsaved_submissions_updated_at_idx: USING btree (updated_at)
     unsaved_submissions_user_id_idx: USING btree (user_id)
     unsaved_submissions_variant_id_idx: USING btree (variant_id)
 
