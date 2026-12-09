@@ -267,8 +267,9 @@ export async function finishSubmissionGraceIfEnabled(
   >,
   clientFingerprintId: string,
 ) {
-  if (!locals.assessment_instance.date_limit || !(await isSubmissionGraceEnabled(locals)))
-    {return null;}
+  if (!locals.assessment_instance.date_limit || !(await isSubmissionGraceEnabled(locals))) {
+    return null;
+  }
   const expiry = await resolveSubmissionGraceDeadline({
     assessmentId: locals.assessment.id,
     assessmentInstance: locals.assessment_instance,
