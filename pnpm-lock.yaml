@@ -974,6 +974,9 @@ importers:
       filesize:
         specifier: ^11.0.35
         version: 11.0.35
+      formualizer:
+        specifier: 0.9.3
+        version: 0.9.3
       fs-extra:
         specifier: ^11.4.1
         version: 11.4.1
@@ -1160,6 +1163,9 @@ importers:
       react-bootstrap:
         specifier: 3.0.0-beta.5
         version: 3.0.0-beta.5(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react-data-grid:
+        specifier: 7.0.0-beta.61
+        version: 7.0.0-beta.61(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react-dom:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
@@ -8804,6 +8810,9 @@ packages:
     resolution: {integrity: sha512-buewHzMvYL29jdeQTVILecSaZKnt/RJWjoZCF5OW60Z67/GmSLBkOFM7qh1PI3zFNtJbaZL5eQu1vLfazOwj4g==}
     engines: {node: '>=12.20.0'}
 
+  formualizer@0.9.3:
+    resolution: {integrity: sha512-Qj1jWbLfbegQ9UVCUwGfkA8aRdC0enm37bdBfWAqxSlz7sC8xbjkPs9HywjXafY+Oy9ryOx+k3M8NJtU/cNRng==}
+
   forwarded-parse@2.2.0:
     resolution: {integrity: sha512-jYQDJm+NayL3VZVE+tydz/Ja3dy8xurckRr9R1mmVkpdOdQlTqJktv4ZVDThu2iZj3mLZL/qpL3CKfJe1eS7Cw==}
 
@@ -10798,6 +10807,12 @@ packages:
     peerDependenciesMeta:
       '@types/react':
         optional: true
+
+  react-data-grid@7.0.0-beta.61:
+    resolution: {integrity: sha512-YTfOzvj/V/3vMoz7A/kaXFp869j7C8JW5PmH4JAnAsfaa2SMzDeOHvuoGezEDBk1G3nwOFXNVyl9tC9sosEIjA==}
+    peerDependencies:
+      react: ^19.2
+      react-dom: ^19.2
 
   react-dom@19.3.1:
     resolution: {integrity: sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==}
@@ -17847,6 +17862,8 @@ snapshots:
     dependencies:
       fetch-blob: 3.2.0
 
+  formualizer@0.9.3: {}
+
   forwarded-parse@2.2.0: {}
 
   forwarded@0.2.0: {}
@@ -20219,6 +20236,11 @@ snapshots:
       warning: 4.0.3
     optionalDependencies:
       '@types/react': 19.3.3
+
+  react-data-grid@7.0.0-beta.61(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+    dependencies:
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
 
   react-dom@19.3.1(react@19.3.1):
     dependencies:

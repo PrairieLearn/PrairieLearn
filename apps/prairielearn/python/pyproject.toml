@@ -16,6 +16,7 @@ classifiers = ["Private :: Do Not Upload"]
 dependencies = [
   "chevron==0.14.0",
   "coloraide==8.13",
+  "formualizer==0.9.3",
   "jsonschema==4.26.0",
   "lxml==6.1.3",
   "networkx==3.7",
