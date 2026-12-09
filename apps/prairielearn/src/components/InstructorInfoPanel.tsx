@@ -152,14 +152,14 @@ function InstanceUserInfo({
     <div>
       <details>
         <summary>
-          <h3 class="card-title ${instance_group != null ? 'h5' : 'd-inline-block h5 mb-0'}">
+          <h3 class="card-title d-inline-block h5 mb-0">
             ${instance_group != null ? 'Group details' : 'Student details'}
           </h3>
         </summary>
-        ${
-          instance_group != null
-            ? html`
-                <div class="d-flex flex-wrap">
+        <div class="d-flex flex-wrap mt-2">
+          ${
+            instance_group != null
+              ? html`
                   <div class="pe-1">${instance_group.name}</div>
                   <div class="pe-1">
                     (${joinHtml(
@@ -173,10 +173,8 @@ function InstanceUserInfo({
                       ', ',
                     )})
                   </div>
-                </div>
-              `
-            : html`
-                <div class="d-flex flex-wrap mt-2">
+                `
+              : html`
                   <div class="pe-1">${instance_user?.name}</div>
                   <div class="pe-1">
                     ${UidLink({
@@ -185,9 +183,9 @@ function InstanceUserInfo({
                       courseInstanceId,
                     })}
                   </div>
-                </div>
-              `
-        }
+                `
+          }
+        </div>
       </details>
     </div>
   `;
