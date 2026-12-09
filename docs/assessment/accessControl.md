@@ -64,7 +64,7 @@ Available credit is the maximum percentage score a student can earn during a par
 
 For example, on a 10-point assessment with 80% available credit, a student who earns 9/10 points receives an 80% score because the access window caps the percentage score. With 110% available credit, a student who earns 10/10 points receives 110%, while a student who earns 8/10 points still receives 80%.
 
-Credit should only be used in assessments that rely exclusively on auto-grading. Manually graded questions do not currently support available credit and assume a credit of 100% by default.
+Credit should only be used in assessments that rely exclusively on auto-grading. Manually graded questions do not currently support available credit and assume a credit of 100% by default. Similarly, manually grading a question that was previously auto-graded will override any credit settings used in the assessment.
 
 #### Early and late deadlines
 
