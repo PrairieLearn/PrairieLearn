@@ -46,7 +46,6 @@ WITH
   ),
   group_members AS (
     SELECT
-      gu.team_id,
       jsonb_agg(
         jsonb_build_object('uid', u.uid, 'enrollment_id', e.id)
         ORDER BY
@@ -63,8 +62,6 @@ WITH
       )
     WHERE
       iq.id = $instance_question_id
-    GROUP BY
-      gu.team_id
   )
 SELECT
   to_jsonb(ai) AS assessment_instance,
@@ -109,7 +106,7 @@ FROM
     g.id = ai.team_id
     AND g.deleted_at IS NULL
   )
-  LEFT JOIN group_members AS gm ON (gm.team_id = g.id)
+  LEFT JOIN group_members AS gm ON (g.id IS NOT NULL)
   LEFT JOIN users AS u ON (u.id = ai.user_id)
   LEFT JOIN enrollments AS e ON (
     e.user_id = ai.user_id
