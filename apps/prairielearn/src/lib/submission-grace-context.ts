@@ -142,7 +142,7 @@ export async function shouldDeferExamAutoFinish({
   return false;
 }
 
-export async function selectOptionalSubmissionGraceInstance({
+async function selectOptionalSubmissionGraceInstance({
   assessmentInstanceId,
   courseId,
   courseInstanceId,
