@@ -119,9 +119,10 @@
     {{#formula_editor}}
         <span
             id="pl-symbolic-input-client-error-{{uuid}}"
-            class="invalid-feedback d-block invisible"
+            class="invalid-feedback d-block pl-symbolic-input-client-error"
             aria-live="polite"
-        >&nbsp;</span>
+            aria-atomic="true"
+        ></span>
     {{/formula_editor}}
 {{#inline}}</span>{{/inline}}
 {{/question}}

@@ -79,6 +79,11 @@ math-field::part(virtual-keyboard-toggle) {
   padding-right: 0.1rem;
 }
 
+/* Reserve one line for blur feedback when there is no server error below the field. */
+.pl-symbolic-input + .pl-symbolic-input-client-error {
+  min-height: 1lh;
+}
+
 /* Per-error prompts under the formula editor. The prompt whose highlight
    contains the caret is emphasized so students can tell which prompt matches
    which highlight in the field. */

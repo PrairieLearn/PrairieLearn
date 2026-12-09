@@ -1078,7 +1078,6 @@ interface KeyboardLayout {
       return promptEl;
     });
     errorEl.replaceChildren(...promptEls);
-    errorEl.classList.remove('invisible');
     return promptEls;
   }
 
@@ -1096,9 +1095,7 @@ interface KeyboardLayout {
     delete inputEl.dataset.clientParseError;
     errorPromptState.delete(inputEl);
 
-    if (!errorEl) return;
-    errorEl.textContent = '\u00a0'; // NBSP to preserve element height
-    errorEl.classList.add('invisible');
+    errorEl?.replaceChildren();
   }
 
   function applySourceErrorHighlights(
