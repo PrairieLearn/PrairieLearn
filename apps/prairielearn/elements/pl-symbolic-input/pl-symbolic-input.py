@@ -476,8 +476,7 @@ def _apply_parse_constraints_to_sympy_expr(
     )
     expr_json["_variables"] = variables
     expr_json["_custom_functions"] = custom_functions
-    if assumptions is not None:
-        expr_json["_assumptions"] = assumptions
+    expr_json["_assumptions"] = assumptions or {}
 
     return psu.json_to_sympy(
         expr_json,
@@ -549,6 +548,7 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
                     | psu.get_builtin_callable_functions(
                         allow_sets=allow_sets, allow_trig_functions=allow_trig
                     ),
+                    allow_complex=allow_complex,
                 ),
             )
             parsed = _apply_parse_constraints_to_sympy_expr(

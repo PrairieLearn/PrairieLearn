@@ -33,6 +33,7 @@ class MathJsonScope:
 
     symbols: set[str]
     functions: set[str]
+    allow_complex: bool
 
     def check_function(self, name: str) -> None:
         if psu.greek_unicode_transform(name) not in self.functions:
@@ -53,6 +54,14 @@ class _ConversionOptions:
     def symbol(self, name: str) -> sympy.Basic:
         name = _normalize_symbol(name)
         if self.scope is not None:
+            if name == "ImaginaryUnit" and not self.scope.allow_complex:
+                raise psu.HasComplexError
+            if name in {"i", "j"}:
+                if self.scope.allow_complex:
+                    return sympy.I
+                if name in self.scope.symbols:
+                    return sympy.Symbol(name)
+                raise psu.HasInvalidSymbolError(name)
             if (
                 name not in _CONSTANTS
                 and psu.greek_unicode_transform(name) not in self.scope.symbols

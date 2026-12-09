@@ -557,6 +557,32 @@ def test_mathjson_submission_reapplies_custom_function_checks(
     assert data["submitted_answers"]["test"] is None
 
 
+@pytest.mark.parametrize(
+    ("attributes", "submission", "mathjson", "expected"),
+    [
+        ('variables="i"', "i+1", ["Add", "i", 1], sympy.Symbol("i") + 1),
+        ('allow-complex="true"', "j^2", ["Power", "j", 2], -1),
+    ],
+)
+def test_mathjson_submission_contextual_notation(
+    attributes: str,
+    submission: str,
+    mathjson: MathJsonExpression,
+    expected: sympy.Basic,
+) -> None:
+    element_html = build_element_html(
+        'formula-editor="true"', attributes, f'correct-answer="{expected!s}"'
+    )
+    data = make_question_data(
+        submitted_answers={"test": submission, "test-json": json.dumps(mathjson)}
+    )
+    symbolic_input.prepare(element_html, data)
+    symbolic_input.parse(element_html, data)
+    assert not data["format_errors"]
+    symbolic_input.grade(element_html, data)
+    assert data["partial_scores"]["test"]["score"] == 1
+
+
 def test_mathjson_parse_error_escapes_student_details() -> None:
     data = make_question_data(
         submitted_answers={"test": "x<y", "test-json": '["Error", {"str":"x<y & z"}]'}
