@@ -438,7 +438,6 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     const settings = await fetch(`${siteUrl}/pl/settings`);
     const htmlText = await settings.text();
     const $ = cheerio.load(htmlText);
-    assert.equal($('#agent-server-address').val(), `${siteUrl}/pl/mcp`);
     assert.include($('.list-group-item').text(), 'Test agent (agent.example)');
 
     const record = await selectOptionalOauthRecord({

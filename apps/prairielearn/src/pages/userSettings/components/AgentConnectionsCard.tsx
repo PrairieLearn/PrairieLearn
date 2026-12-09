@@ -35,7 +35,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 
 function Command({ text, label }: { text: string; label: string }) {
   return (
-    <div className="input-group mt-1 mb-2">
+    <div className="input-group mt-1">
       <input
         type="text"
         className="form-control font-monospace"
@@ -62,7 +62,7 @@ function setupSteps(serverUrl: string): { key: string; title: string; steps: Rea
           />
         </>,
         <>
-          Start Claude Code, type <code>/mcp</code>, choose <strong>{SERVER_NAME}</strong>, and sign
+          Start Claude Code, run <code>/mcp</code>, select <strong>{SERVER_NAME}</strong>, and sign
           in.
         </>,
       ],
@@ -79,7 +79,7 @@ function setupSteps(serverUrl: string): { key: string; title: string; steps: Rea
           />
         </>,
         <>
-          Then sign in:
+          Sign in:
           <Command
             text={`codex mcp login ${SERVER_NAME}`}
             label="Command to sign in to PrairieLearn from Codex"
@@ -95,24 +95,67 @@ function setupSteps(serverUrl: string): { key: string; title: string; steps: Rea
           Open the Command Palette and run <strong>MCP: Add Server</strong>.
         </>,
         <>
-          Choose <strong>HTTP</strong>, paste the server address, and name the server{' '}
-          <code>{SERVER_NAME}</code>.
+          Choose <strong>HTTP</strong>, enter this server address, and name it{' '}
+          <code>{SERVER_NAME}</code>:
+          <Command text={serverUrl} label="Server address" />
         </>,
-        <>Allow VS Code to sign in when it asks.</>,
       ],
     },
     {
       key: 'other',
       title: 'Other',
       steps: [
-        <>Add a remote MCP server (Streamable HTTP) with the server address above.</>,
         <>
-          Sign in when the agent asks. The agent must support MCP OAuth sign-in (Client ID Metadata
-          Documents); there is no key or token to paste.
+          Add a remote MCP server (Streamable HTTP) using this server address:
+          <Command text={serverUrl} label="Server address" />
+        </>,
+        <>
+          Sign in when your agent prompts you (no API key or token is needed; the agent must support
+          MCP OAuth with Client ID Metadata Documents).
         </>,
       ],
     },
   ];
+}
+
+function ConnectAgentModal({
+  show,
+  serverUrl,
+  onClose,
+}: {
+  show: boolean;
+  serverUrl: string;
+  onClose: () => void;
+}) {
+  const agentSetups = setupSteps(serverUrl);
+
+  return (
+    <Modal show={show} size="lg" onHide={onClose}>
+      <Modal.Header closeButton>
+        <Modal.Title>Connect an AI agent</Modal.Title>
+      </Modal.Header>
+      <Modal.Body>
+        <Tabs defaultActiveKey={agentSetups[0].key} className="mb-3">
+          {agentSetups.map(({ key, title, steps }) => (
+            <Tab key={key} eventKey={key} title={title}>
+              <ol className="mb-0 d-flex flex-column gap-2">
+                {steps.map((step, index) => (
+                  // oxlint-disable-next-line react/no-array-index-key -- The steps are a fixed list.
+                  <li key={index}>{step}</li>
+                ))}
+                <li>Approve the connection in your browser.</li>
+              </ol>
+            </Tab>
+          ))}
+        </Tabs>
+      </Modal.Body>
+      <Modal.Footer>
+        <button type="button" className="btn btn-secondary" onClick={onClose}>
+          Close
+        </button>
+      </Modal.Footer>
+    </Modal>
+  );
 }
 
 function DisconnectAgentModal({
@@ -127,7 +170,7 @@ function DisconnectAgentModal({
   return (
     <Modal show={agent !== null} onHide={onClose}>
       <Modal.Header closeButton>
-        <Modal.Title>Disconnect this agent</Modal.Title>
+        <Modal.Title>Disconnect agent</Modal.Title>
       </Modal.Header>
       <Modal.Body>
         <form method="POST" id="disconnect-agent-form">
@@ -135,9 +178,9 @@ function DisconnectAgentModal({
           <input type="hidden" name="__csrf_token" value={csrfToken} />
           <input type="hidden" name="oauth_grant_id" value={agent?.id ?? ''} />
           <p className="mb-0">
-            {agent?.name}
-            {agent?.host ? ` (${agent.host})` : ''} will no longer be able to use PrairieLearn. To
-            use it again, you will need to connect it again.
+            <strong>{agent?.name}</strong>
+            {agent?.host ? ` (${agent.host})` : ''} will lose access to PrairieLearn immediately. To
+            use it again, you will need to reconnect it.
           </p>
         </form>
       </Modal.Body>
@@ -146,7 +189,7 @@ function DisconnectAgentModal({
           Cancel
         </button>
         <button type="submit" className="btn btn-danger" form="disconnect-agent-form">
-          Disconnect agent
+          Disconnect
         </button>
       </Modal.Footer>
     </Modal>
@@ -160,56 +203,23 @@ export function AgentConnectionsCard({
   agentConnections: AgentConnections;
   csrfToken: string;
 }) {
+  const [showConnectModal, setShowConnectModal] = useState(false);
   const [agentToDisconnect, setAgentToDisconnect] = useState<ConnectedAgent | null>(null);
-  const agentSetups = setupSteps(serverUrl);
 
   return (
     <>
       <div className="card mb-4">
         <div className="card-header bg-primary text-white d-flex align-items-center">
           <h2>AI agents</h2>
-        </div>
-        <div className="card-body">
-          <p>
-            Connect an AI agent you already use, such as Claude Code or Codex, to PrairieLearn. A
-            connected agent can read PrairieLearn's instructions for writing course content.
-          </p>
-
-          <label className="form-label fw-semibold" htmlFor="agent-server-address">
-            Server address
-          </label>
-          <div className="input-group mb-4">
-            <input
-              type="text"
-              className="form-control font-monospace"
-              id="agent-server-address"
-              value={serverUrl}
-              readOnly
-            />
-            <CopyButton text={serverUrl} label="Copy server address" />
-          </div>
-
-          <h3 className="h6">Set up your agent</h3>
-          <Tabs defaultActiveKey={agentSetups[0].key} className="mb-3">
-            {agentSetups.map(({ key, title, steps }) => (
-              <Tab key={key} eventKey={key} title={title}>
-                <ol className="mb-0">
-                  {steps.map((step, index) => (
-                    // oxlint-disable-next-line react/no-array-index-key -- The steps are a fixed list.
-                    <li key={index}>{step}</li>
-                  ))}
-                  <li>
-                    PrairieLearn opens in your browser. Check what the agent may do, then select{' '}
-                    <strong>Allow</strong>.
-                  </li>
-                </ol>
-              </Tab>
-            ))}
-          </Tabs>
-        </div>
-
-        <div className="card-header border-top">
-          <h3 className="h6 mb-0">Connected agents</h3>
+          <button
+            type="button"
+            className="btn btn-light btn-sm ms-auto"
+            aria-label="Connect agent"
+            onClick={() => setShowConnectModal(true)}
+          >
+            <i className="bi bi-plus-lg me-1" aria-hidden="true" />
+            <span className="d-none d-sm-inline">Connect agent</span>
+          </button>
         </div>
         <ul className="list-group list-group-flush">
           {agents.length === 0 && (
@@ -218,18 +228,16 @@ export function AgentConnectionsCard({
             </li>
           )}
           {agents.map((agent) => (
-            <li key={agent.id} className="list-group-item d-flex align-items-center">
-              <div className="d-flex flex-column me-3">
+            <li key={agent.id} className="list-group-item d-flex align-items-center gap-3">
+              <div className="d-flex flex-column">
                 <div>
                   <strong>{agent.name}</strong>
                   {agent.host && <span className="text-muted"> ({agent.host})</span>}
                 </div>
-                <span>Allowed to: {agent.permissions.join('; ')}</span>
-                <span className="text-muted">
-                  Connected at {formatDate(agent.created_at, timezone)}
-                </span>
-                <span className="text-muted">
-                  Access ends by {formatDate(agent.expires_at, timezone)} (or after 30 days unused)
+                <span className="small">{agent.permissions.join('; ')}</span>
+                <span className="text-muted small">
+                  Connected {formatDate(agent.created_at, timezone)} &middot; Expires{' '}
+                  {formatDate(agent.expires_at, timezone)} (or after 30 days unused)
                 </span>
               </div>
               <button
@@ -243,10 +251,15 @@ export function AgentConnectionsCard({
           ))}
         </ul>
         <div className="card-footer small">
-          A connected agent can do only what is listed for it here. Disconnecting an agent ends its
-          access at once.
+          Connect AI agents such as Claude Code or Codex to PrairieLearn using MCP.
         </div>
       </div>
+
+      <ConnectAgentModal
+        show={showConnectModal}
+        serverUrl={serverUrl}
+        onClose={() => setShowConnectModal(false)}
+      />
 
       <DisconnectAgentModal
         agent={agentToDisconnect}
