@@ -568,10 +568,11 @@ export async function initExpress(): Promise<Express> {
   );
 
   // Set and check `res.locals.__csrf_token`. We exclude API routes, OAuth endpoints (which manage
-  // their own state/XSRF), and course data token routes.
+  // their own state/XSRF), and the course agent service's tool requests, which use tokens rather
+  // than cookies.
   app.use(
     excludeRoutes(
-      ['/pl/api/', '/pl/oauth/', /^\/pl\/course\/\d+\/course_agent\/data(?:\/|$)/],
+      ['/pl/api/', '/pl/oauth/', /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/i],
       (await import('./middlewares/csrfToken.js')).default,
     ),
   );
@@ -804,6 +805,16 @@ export async function initExpress(): Promise<Express> {
     (await import('./middlewares/authzHasCoursePreviewOrInstanceView.js')).default,
   );
 
+  // The routes behind the course agent's tools run before the instructor page chain below so authz
+  // failures return JSON rather than an HTML page and skip navbar issue/task counts.
+  // middlewares/authn.ts authenticates them with the service token and conversation header.
+  if (isEnterprise()) {
+    app.use(
+      '/pl/course/:course_id(\\d+)/course_agent/tools',
+      (await import('./ee/routers/courseAgentTools/index.js')).default,
+    );
+  }
+
   // all pages under /pl/course require authorization
   app.use('/pl/course/:course_id(\\d+)', [
     (await import('./middlewares/forbidAccessInExamMode.js')).default,
@@ -825,11 +836,6 @@ export async function initExpress(): Promise<Express> {
     app.use(
       '/pl/course/:course_id(\\d+)/course_agent/file',
       (await import('./ee/routers/courseAgentFile.js')).default,
-    );
-    // The course agent service's course data requests; middlewares/authn.ts authenticates them.
-    app.use(
-      '/pl/course/:course_id(\\d+)/course_agent/data',
-      (await import('./ee/routers/courseAgentData/index.js')).default,
     );
     app.use(
       '/pl/course/:course_id(\\d+)/course_agent',
