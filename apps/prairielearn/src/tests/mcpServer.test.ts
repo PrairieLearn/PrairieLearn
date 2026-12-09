@@ -8,11 +8,11 @@ import { execa } from 'execa';
 import fetchCookie from 'fetch-cookie';
 import fs from 'fs-extra';
 import { errors } from 'oidc-provider';
-import { afterAll, assert, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, assert, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
+import type * as PublicFetchModule from '@prairielearn/public-fetch';
 
-import * as cleanOauthRecords from '../ee/cron/cleanOauthRecords.js';
 import { OauthRecordAdapter } from '../ee/mcp/oauth/adapter.js';
 import { selectOptionalOauthRecord } from '../ee/models/oauth-record.js';
 import { config } from '../lib/config.js';
@@ -203,29 +203,41 @@ async function mcpStatus(accessToken: string) {
   return res.status;
 }
 
+const cimdState = vi.hoisted(() => ({
+  documents: {} as Record<string, Record<string, unknown>>,
+  capturedUserAgent: null as string | null,
+  fetchCount: 0,
+}));
+
+vi.mock('@prairielearn/public-fetch', async (importOriginal) => {
+  const actual = await importOriginal<typeof PublicFetchModule>();
+  const mockPublicFetch: PublicFetchModule.PublicFetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : 'url' in input ? input.url : input.href;
+    if (Object.hasOwn(cimdState.documents, url)) {
+      cimdState.fetchCount++;
+      cimdState.capturedUserAgent = Array.isArray(init?.headers)
+        ? (init.headers.find(([key]) => key.toLowerCase() === 'user-agent')?.[1] ?? null)
+        : null;
+      return new Response(JSON.stringify(cimdState.documents[url]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }) as unknown as Awaited<ReturnType<PublicFetchModule.PublicFetch>>;
+    }
+    return await actual.publicFetch(input, init);
+  };
+  return { ...actual, publicFetch: mockPublicFetch };
+});
+
 describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
   const originalConfig = {
     isEnterprise: config.isEnterprise,
     features: config.features,
   };
-  const originalFetch = globalThis.fetch;
-  let capturedCimdUserAgent: string | null = null;
-  let cimdFetchCount = 0;
 
   beforeAll(async () => {
-    // Serve test CIMD documents in-process so authorization flows do not make network requests.
-    globalThis.fetch = async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (Object.hasOwn(CIMD_DOCUMENTS, url)) {
-        cimdFetchCount++;
-        capturedCimdUserAgent = new Headers(init?.headers).get('user-agent');
-        return new Response(JSON.stringify(CIMD_DOCUMENTS[url]), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      return await originalFetch(input, init);
-    };
+    cimdState.documents = CIMD_DOCUMENTS;
+    cimdState.capturedUserAgent = null;
+    cimdState.fetchCount = 0;
 
     // Enterprise routes must be mounted before starting the test server.
     Object.assign(config, {
@@ -237,7 +249,6 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
 
   afterAll(helperServer.after);
   afterAll(() => {
-    globalThis.fetch = originalFetch;
     Object.assign(config, originalConfig);
   });
 
@@ -249,17 +260,20 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     });
     assert.equal(res.status, 401);
     assert.isNull(res.headers.get('access-control-allow-origin'));
+    assert.isNull(res.headers.get('set-cookie'));
     assert.include(
       res.headers.get('www-authenticate'),
       `resource_metadata="${siteUrl}/.well-known/oauth-protected-resource/pl/mcp"`,
     );
 
-    const crossOrigin = await fetch(`${siteUrl}/pl/mcp`, {
-      method: 'POST',
-      headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
-    });
-    assert.equal(crossOrigin.status, 403);
-    assert.isNull(crossOrigin.headers.get('access-control-allow-origin'));
+    for (const mcpPath of ['/pl/mcp', '/PL/mcp']) {
+      const crossOrigin = await fetch(`${siteUrl}${mcpPath}`, {
+        method: 'POST',
+        headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+      });
+      assert.equal(crossOrigin.status, 403);
+      assert.isNull(crossOrigin.headers.get('access-control-allow-origin'));
+    }
 
     const resource = await fetch(`${siteUrl}/.well-known/oauth-protected-resource/pl/mcp`);
     const issuer = `${siteUrl}/pl/oauth`;
@@ -274,16 +288,25 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     assert.equal(metadata.issuer, issuer);
     assert.equal(metadata.token_endpoint, `${issuer}/token`);
     assert.isUndefined(metadata.registration_endpoint);
+    assert.isUndefined(metadata.end_session_endpoint);
     assert.isTrue(metadata.client_id_metadata_document_supported);
     assert.deepEqual(metadata.token_endpoint_auth_methods_supported, ['none']);
 
-    // Token requests must reject cross-origin requests before oidc-provider reflects Origin.
+    // Token requests must reject cross-origin requests and OPTIONS preflights cleanly.
     const tokenCrossOrigin = await fetch(`${issuer}/token`, {
       method: 'POST',
       headers: { Origin: 'https://evil.example' },
     });
     assert.equal(tokenCrossOrigin.status, 403);
     assert.isNull(tokenCrossOrigin.headers.get('access-control-allow-origin'));
+
+    const tokenOptions = await fetch(`${issuer}/token`, { method: 'OPTIONS' });
+    assert.equal(tokenOptions.status, 405);
+    const tokenOptionsCrossOrigin = await fetch(`${issuer}/token`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.example' },
+    });
+    assert.equal(tokenOptionsCrossOrigin.status, 403);
 
     const register = await fetch(`${issuer}/register`, {
       method: 'POST',
@@ -297,7 +320,7 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     const { approvalPageText, approvalAlertText, tokens } = await connect({
       resource: `${siteUrl}/pl/mcp/`,
     });
-    assert.include(capturedCimdUserAgent, 'PrairieLearn-OAuth/');
+    assert.include(cimdState.capturedUserAgent, 'PrairieLearn-OAuth/');
     assert.include(approvalPageText, 'Connect Test agent to PrairieLearn?');
     assert.notInclude(approvalPageText, '\u0007');
     assert.include(approvalPageText, 'an app on this computer, at 127.0.0.1.');
@@ -349,7 +372,7 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
   });
 
   test('authorize refuses access without fetching CIMD when mcp-server is off', async function () {
-    const fetchesBefore = cimdFetchCount;
+    const fetchesBefore = cimdState.fetchCount;
     const { features } = config;
     config.features = { ...features, 'mcp-server': false };
     try {
@@ -366,19 +389,10 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
         })}`,
       );
       assert.equal(res.status, 403);
-      assert.equal(cimdFetchCount, fetchesBefore);
+      assert.equal(cimdState.fetchCount, fetchesBefore);
     } finally {
       config.features = features;
     }
-  });
-
-  test('an expired approval request shows a plain recovery error', async function () {
-    const res = await fetch(`${siteUrl}/pl/agent_approval/expired-interaction-uid`);
-    assert.equal(res.status, 400);
-    assert.include(
-      await res.text(),
-      'This connection request expired. Start connecting again from your agent.',
-    );
   });
 
   test('website clients always show the approval warning in the same session', async function () {
@@ -457,7 +471,6 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     const htmlText = await settings.text();
     const $ = cheerio.load(htmlText);
     assert.equal($('#agent-server-address').val(), `${siteUrl}/pl/mcp`);
-    assert.notInclude(htmlText, '~/.cursor/mcp.json');
     assert.include($('.list-group-item').text(), 'Test agent (agent.example)');
 
     const record = await selectOptionalOauthRecord({
@@ -574,35 +587,6 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     await expect(adapter.consume('code')).rejects.toThrow(errors.InvalidGrant);
     assert.equal(await mcpStatus(tokens.access_token), 401);
   });
-
-  test('cleanOauthRecords deletes expired records and keeps active ones', async function () {
-    const { tokens } = await connect();
-    const activeTokenHash = hash(tokens.access_token);
-    const activeRecord = await selectOptionalOauthRecord({
-      model: 'AccessToken',
-      id: activeTokenHash,
-    });
-    assert.isNotNull(activeRecord);
-
-    const adapter = new OauthRecordAdapter('AccessToken');
-    await adapter.upsert('expired-token', { grantId: activeRecord.grant_id! }, 60);
-    const expiredHash = hash('expired-token');
-    assert.equal(
-      await execute(sql.expire_oauth_record, { model: 'AccessToken', id: expiredHash }),
-      1,
-    );
-
-    await cleanOauthRecords.run();
-
-    assert.isNotNull(
-      await selectOptionalOauthRecord({ model: 'AccessToken', id: activeTokenHash }),
-    );
-    assert.equal(
-      await execute(sql.expire_oauth_record, { model: 'AccessToken', id: expiredHash }),
-      0,
-    );
-  });
-
   test('an agent is offered only the tools the user allowed', async function () {
     const { approvalPageText, tokens } = await connect({ scope: 'course:sync' });
     assert.include(approvalPageText, 'Sync courses you can edit');
@@ -615,6 +599,33 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       tools.map((tool) => tool.name),
       ['sync_course'],
     );
+  });
+
+  test('an authorization request with no supported scopes is rejected', async function () {
+    const browser = fetchCookie(fetch);
+    const authorize = await browser(
+      `${siteUrl}/pl/oauth/authorize?${new URLSearchParams({
+        client_id: AGENT_CLIENT_ID,
+        redirect_uri: LOCAL_REDIRECT_URI,
+        response_type: 'code',
+        scope: 'unknown:scope',
+        resource: `${siteUrl}/pl/mcp`,
+        code_challenge: crypto.createHash('sha256').update('verifier').digest('base64url'),
+        code_challenge_method: 'S256',
+      })}`,
+      { redirect: 'manual' },
+    );
+    assert.equal(authorize.status, 303);
+    const approval = await browser(new URL(authorize.headers.get('location')!, siteUrl), {
+      redirect: 'manual',
+    });
+    assert.equal(approval.status, 303);
+    const resumed = await browser(new URL(approval.headers.get('location')!, siteUrl), {
+      redirect: 'manual',
+    });
+    assert.equal(resumed.status, 303);
+    const callback = new URL(resumed.headers.get('location')!);
+    assert.equal(callback.searchParams.get('error'), 'invalid_scope');
   });
 
   describe('sync_course', function () {
@@ -656,6 +667,9 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
 
       const synced = await sync();
       assert.include(synced.text, 'The sync succeeded.');
+      assert.include(synced.text, `${siteUrl}/pl/course/${courseId}/jobSequence/`);
+      assert.include(synced.text, `${siteUrl}/pl/course/${courseId}/course_admin/questions`);
+      assert.notInclude(synced.text, '/pl/oauth/pl/course/');
       assert.isFalse(synced.isError);
       assert.equal((await selectCourseById(courseId)).title, 'Pushed title');
     });

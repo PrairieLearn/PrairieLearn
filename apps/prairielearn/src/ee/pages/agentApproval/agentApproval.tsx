@@ -3,7 +3,9 @@ import { errors } from 'oidc-provider';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
+import { logger } from '@prairielearn/logger';
 import { runInTransactionAsync } from '@prairielearn/postgres';
+import { parseRequestBody } from '@prairielearn/zod';
 
 import { PageLayout } from '../../../components/PageLayout.js';
 import { features } from '../../../lib/features/index.js';
@@ -41,8 +43,7 @@ function redirectTarget(redirectUri: string) {
 }
 
 /**
- * The scopes the agent asked for, which are the ones the user is asked to allow. The library has
- * already refused a request for any scope it doesn't know.
+ * The supported scopes the agent asked for, which are the ones the user is asked to allow.
  */
 function requestedScopes(scope: unknown): OauthScope[] {
   const requested = new Set(typeof scope === 'string' ? scope.split(' ') : []);
@@ -153,6 +154,25 @@ async function loadInteractionDetails(
   }
 }
 
+const PostBodySchema = z.object({ __action: z.enum(['approve', 'deny']) });
+
+async function findClient(provider: ReturnType<typeof getOauthProvider>, clientId: string) {
+  try {
+    const client = await provider.Client.find(clientId);
+    if (!client) throw new HttpStatusError(400, 'This app cannot be identified by PrairieLearn.');
+    return client;
+  } catch (err) {
+    if (err instanceof errors.InvalidClient || err instanceof errors.InvalidClientMetadata) {
+      logger.warn('OAuth client metadata document error during approval', {
+        client_id: clientId,
+        error: err.error_description,
+      });
+      throw new HttpStatusError(400, 'This app cannot be identified by PrairieLearn.');
+    }
+    throw err;
+  }
+}
+
 router.get(
   '/:uid',
   typedAsyncHandler<'plain'>(async (req, res) => {
@@ -160,8 +180,15 @@ router.get(
       provider,
       details: { params },
     } = await loadInteractionDetails(req, res);
-    const client = await provider.Client.find(z.string().parse(params.client_id));
-    if (!client) throw new HttpStatusError(400, 'This app cannot be identified by PrairieLearn.');
+    const scopes = requestedScopes(params.scope);
+    if (scopes.length === 0) {
+      await provider.interactionFinished(req, res, {
+        error: 'invalid_scope',
+        error_description: 'No supported scope was requested.',
+      });
+      return;
+    }
+    const client = await findClient(provider, z.string().parse(params.client_id));
     const { authn_user } = res.locals;
     res.send(
       PageLayout({
@@ -173,7 +200,7 @@ router.get(
             clientName={sanitizeClientName(client.clientName) ?? 'An unnamed app'}
             clientHost={clientHostFromId(client.clientId)}
             redirectUri={z.string().parse(params.redirect_uri)}
-            scopes={requestedScopes(params.scope)}
+            scopes={scopes}
             userName={authn_user.name ?? authn_user.uid}
             csrfToken={res.locals.__csrf_token}
           />
@@ -186,11 +213,11 @@ router.get(
 router.post(
   '/:uid',
   typedAsyncHandler<'plain'>(async (req, res) => {
+    const { __action } = parseRequestBody(req, PostBodySchema);
     const {
       provider,
       details: { params },
     } = await loadInteractionDetails(req, res);
-    const { __action } = z.object({ __action: z.enum(['approve', 'deny']) }).parse(req.body);
     if (__action === 'deny') {
       await provider.interactionFinished(req, res, {
         error: 'access_denied',
@@ -199,16 +226,24 @@ router.post(
       return;
     }
 
+    const scopesList = requestedScopes(params.scope);
+    if (scopesList.length === 0) {
+      await provider.interactionFinished(req, res, {
+        error: 'invalid_scope',
+        error_description: 'No supported scope was requested.',
+      });
+      return;
+    }
+
     const clientId = z.string().parse(params.client_id);
-    const client = await provider.Client.find(clientId);
-    if (!client) throw new HttpStatusError(400, 'This app cannot be identified by PrairieLearn.');
+    const client = await findClient(provider, clientId);
 
     const accountId = res.locals.authn_user.id;
     const grant = new provider.Grant({ accountId, clientId });
     // The scopes are the MCP server's, and its tokens are the only ones issued. The library also
     // has to know them as its own, because agents name them when they authorize, and then expects
     // them granted as its own too.
-    const scopes = requestedScopes(params.scope).join(' ');
+    const scopes = scopesList.join(' ');
     grant.addOIDCScope(scopes);
     grant.addResourceScope(getMcpResource(), scopes);
     if (isMcpResource(params.resource) && params.resource !== getMcpResource()) {

@@ -4,16 +4,10 @@ import * as path from 'node:path';
 import type { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { loadSkills } from '@modelcontextprotocol/server/ext/skills/node';
 
+import { SKILLS_DIR } from '@prairielearn/course-agent-skills';
 import { logger } from '@prairielearn/logger';
 
 import { config } from '../../lib/config.js';
-import { REPOSITORY_ROOT_PATH } from '../../lib/paths.js';
-
-/**
- * The course agent's skills, which its sandbox image also copies. Serving them from here means a
- * connected agent always gets the skills that match this PrairieLearn version.
- */
-const SKILLS_ROOT = path.join(REPOSITORY_ROOT_PATH, 'packages/course-agent-skills/skills');
 
 let skillCatalog: Promise<SkillCatalog> | undefined;
 
@@ -23,7 +17,7 @@ let skillCatalog: Promise<SkillCatalog> | undefined;
  */
 export async function getSkillCatalog() {
   const load = () =>
-    loadSkills(SKILLS_ROOT, {
+    loadSkills(SKILLS_DIR, {
       prefix: 'prairielearn',
       onWarning: (warning) => logger.warn('MCP skill not served as published', warning),
     });
@@ -43,9 +37,9 @@ interface SkillSummary {
   description: string;
 }
 
-export async function listSkills(): Promise<SkillSummary[]> {
-  const catalog = await getSkillCatalog();
-  return catalog.entries
+export async function listSkills(catalog?: SkillCatalog): Promise<SkillSummary[]> {
+  const loaded = catalog ?? (await getSkillCatalog());
+  return loaded.entries
     .map((entry) => ({
       name: entry.frontmatter.name,
       description: entry.frontmatter.description,
@@ -55,18 +49,17 @@ export async function listSkills(): Promise<SkillSummary[]> {
 
 /** Every file in a skill, as paths relative to the skill's directory. */
 async function listSkillFiles(name: string) {
-  const entries = await fs.readdir(path.join(SKILLS_ROOT, name), {
+  const skillDir = path.join(SKILLS_DIR, name);
+  const entries = await fs.readdir(skillDir, {
     recursive: true,
     withFileTypes: true,
   });
   return entries
     .filter((entry) => entry.isFile())
     .map((entry) =>
-      path
-        .relative(path.join(SKILLS_ROOT, name), path.join(entry.parentPath, entry.name))
-        .split(path.sep)
-        .join('/'),
+      path.relative(skillDir, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'),
     )
+    .filter((relativePath) => !relativePath.split('/').some((part) => part.startsWith('.')))
     .sort();
 }
 
@@ -77,11 +70,12 @@ async function listSkillFiles(name: string) {
 export async function readSkillFile(
   name: string,
   filePath = 'SKILL.md',
+  catalog?: SkillCatalog,
 ): Promise<{ text: string; files: string[] } | null> {
-  const skills = await listSkills();
+  const skills = await listSkills(catalog);
   if (!skills.some((skill) => skill.name === name)) return null;
   const files = await listSkillFiles(name);
   if (!files.includes(filePath)) return null;
-  const text = await fs.readFile(path.join(SKILLS_ROOT, name, ...filePath.split('/')), 'utf8');
+  const text = await fs.readFile(path.join(SKILLS_DIR, name, ...filePath.split('/')), 'utf8');
   return { text, files };
 }
