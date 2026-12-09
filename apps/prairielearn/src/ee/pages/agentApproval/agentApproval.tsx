@@ -3,7 +3,9 @@ import { errors } from 'oidc-provider';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
+import { logger } from '@prairielearn/logger';
 import { runInTransactionAsync } from '@prairielearn/postgres';
+import { parseRequestBody } from '@prairielearn/zod';
 
 import { PageLayout } from '../../../components/PageLayout.js';
 import { features } from '../../../lib/features/index.js';
@@ -141,6 +143,25 @@ async function loadInteractionDetails(
   }
 }
 
+const PostBodySchema = z.object({ __action: z.enum(['approve', 'deny']) });
+
+async function findClient(provider: ReturnType<typeof getOauthProvider>, clientId: string) {
+  try {
+    const client = await provider.Client.find(clientId);
+    if (!client) throw new HttpStatusError(400, 'This app cannot be identified by PrairieLearn.');
+    return client;
+  } catch (err) {
+    if (err instanceof errors.InvalidClient || err instanceof errors.InvalidClientMetadata) {
+      logger.warn('OAuth client metadata document error during approval', {
+        client_id: clientId,
+        error: err.error_description,
+      });
+      throw new HttpStatusError(400, 'This app cannot be identified by PrairieLearn.');
+    }
+    throw err;
+  }
+}
+
 router.get(
   '/:uid',
   typedAsyncHandler<'plain'>(async (req, res) => {
@@ -148,8 +169,7 @@ router.get(
       provider,
       details: { params },
     } = await loadInteractionDetails(req, res);
-    const client = await provider.Client.find(z.string().parse(params.client_id));
-    if (!client) throw new HttpStatusError(400, 'This app cannot be identified by PrairieLearn.');
+    const client = await findClient(provider, z.string().parse(params.client_id));
     const { authn_user } = res.locals;
     res.send(
       PageLayout({
@@ -173,11 +193,11 @@ router.get(
 router.post(
   '/:uid',
   typedAsyncHandler<'plain'>(async (req, res) => {
+    const { __action } = parseRequestBody(req, PostBodySchema);
     const {
       provider,
       details: { params },
     } = await loadInteractionDetails(req, res);
-    const { __action } = z.object({ __action: z.enum(['approve', 'deny']) }).parse(req.body);
     if (__action === 'deny') {
       await provider.interactionFinished(req, res, {
         error: 'access_denied',
@@ -187,8 +207,7 @@ router.post(
     }
 
     const clientId = z.string().parse(params.client_id);
-    const client = await provider.Client.find(clientId);
-    if (!client) throw new HttpStatusError(400, 'This app cannot be identified by PrairieLearn.');
+    const client = await findClient(provider, clientId);
 
     const accountId = res.locals.authn_user.id;
     const grant = new provider.Grant({ accountId, clientId });

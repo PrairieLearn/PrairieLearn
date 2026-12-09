@@ -318,6 +318,9 @@ importers:
       '@cloudflare/sandbox':
         specifier: 1.0.3
         version: 1.0.3
+      '@prairielearn/course-agent-skills':
+        specifier: workspace:^
+        version: link:../../packages/course-agent-skills
       '@prairielearn/course-agent-types':
         specifier: workspace:^
         version: link:../../packages/course-agent-types
@@ -605,6 +608,9 @@ importers:
       '@prairielearn/config':
         specifier: workspace:^
         version: link:../../packages/config
+      '@prairielearn/course-agent-skills':
+        specifier: workspace:^
+        version: link:../../packages/course-agent-skills
       '@prairielearn/course-agent-types':
         specifier: workspace:^
         version: link:../../packages/course-agent-types
@@ -1855,6 +1861,8 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.19.4)(@vitest/coverage-v8@5.1.2)(jsdom@30.1.1)(vite@8.3.5(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.105.0)(tsx@4.23.15)(yaml@2.9.1))
+
+  packages/course-agent-skills: {}
 
   packages/course-agent-types:
     dependencies:

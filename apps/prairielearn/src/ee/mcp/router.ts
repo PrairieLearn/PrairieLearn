@@ -84,6 +84,20 @@ function rejectCrossOriginOauth(req: Request, res: Response, next: NextFunction)
 }
 
 const oauthPublicRouter = Router();
+oauthPublicRouter.use((req, res, next) => {
+  if (req.method === 'OPTIONS') {
+    if (req.headers.origin !== undefined) {
+      res.status(403).json({
+        error: 'invalid_request',
+        error_description: 'Cross-origin requests are not allowed.',
+      });
+      return;
+    }
+    res.sendStatus(405);
+    return;
+  }
+  next();
+});
 oauthPublicRouter.get(OAUTH_METADATA_PATH, oauth);
 oauthPublicRouter.get('/jwks', oauth);
 oauthPublicRouter.post('/token', rejectCrossOriginOauth, rateLimitTokenEndpoint, oauth);
@@ -146,8 +160,7 @@ router.all(
  * exam mode, and the `mcp-server` feature flag.
  */
 export const mcpBrowserOauthRouter = Router();
-mcpBrowserOauthRouter.use(
-  OAUTH_PATH,
+const browserOauthGate = [
   forbidAccessInExamMode,
   typedAsyncHandler<'plain'>(async (req, res, next) => {
     const { authn_user } = res.locals;
@@ -158,7 +171,11 @@ mcpBrowserOauthRouter.use(
     if (!enabled) throw new HttpStatusError(403, 'Connecting agents is not turned on for you.');
     next();
   }),
-  oauth,
-);
+];
+const oauthBrowserSubrouter = Router();
+oauthBrowserSubrouter.get('/authorize', ...browserOauthGate, oauth);
+oauthBrowserSubrouter.get('/authorize/:uid', ...browserOauthGate, oauth);
+oauthBrowserSubrouter.post('/session/end/confirm', ...browserOauthGate, oauth);
+mcpBrowserOauthRouter.use(OAUTH_PATH, oauthBrowserSubrouter);
 
 export default router;

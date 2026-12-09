@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from 'react';
-import { Modal, Nav, Tab } from 'react-bootstrap';
+import { Modal, Tab, Tabs } from 'react-bootstrap';
 
 import { formatDate } from '@prairielearn/formatter';
 
@@ -190,31 +190,22 @@ export function AgentConnectionsCard({
           </div>
 
           <h3 className="h6">Set up your agent</h3>
-          <Tab.Container defaultActiveKey={agentSetups[0].key}>
-            <Nav variant="tabs" className="mb-3">
-              {agentSetups.map(({ key, title }) => (
-                <Nav.Item key={key}>
-                  <Nav.Link eventKey={key}>{title}</Nav.Link>
-                </Nav.Item>
-              ))}
-            </Nav>
-            <Tab.Content>
-              {agentSetups.map(({ key, steps }) => (
-                <Tab.Pane key={key} eventKey={key}>
-                  <ol className="mb-0">
-                    {steps.map((step, index) => (
-                      // oxlint-disable-next-line react/no-array-index-key -- The steps are a fixed list.
-                      <li key={index}>{step}</li>
-                    ))}
-                    <li>
-                      PrairieLearn opens in your browser. Check what the agent may do, then select{' '}
-                      <strong>Allow</strong>.
-                    </li>
-                  </ol>
-                </Tab.Pane>
-              ))}
-            </Tab.Content>
-          </Tab.Container>
+          <Tabs defaultActiveKey={agentSetups[0].key} className="mb-3">
+            {agentSetups.map(({ key, title, steps }) => (
+              <Tab key={key} eventKey={key} title={title}>
+                <ol className="mb-0">
+                  {steps.map((step, index) => (
+                    // oxlint-disable-next-line react/no-array-index-key -- The steps are a fixed list.
+                    <li key={index}>{step}</li>
+                  ))}
+                  <li>
+                    PrairieLearn opens in your browser. Check what the agent may do, then select{' '}
+                    <strong>Allow</strong>.
+                  </li>
+                </ol>
+              </Tab>
+            ))}
+          </Tabs>
         </div>
 
         <div className="card-header border-top">

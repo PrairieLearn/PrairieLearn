@@ -1,4 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/server';
+import type { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { z } from 'zod';
 
 import { logger } from '@prairielearn/logger';
@@ -10,8 +11,8 @@ function reply(text: string, isError = false) {
   return { content: [{ type: 'text' as const, text }], isError };
 }
 
-async function buildInstructions() {
-  const skills = await listSkills();
+async function buildInstructions(catalog: SkillCatalog) {
+  const skills = await listSkills(catalog);
   return [
     'PrairieLearn is a platform for online assessments. Use these tools to help course staff with their PrairieLearn course.',
     "Use PrairieLearn's own terms, and look up anything these tools and skills do not cover in its documentation at docs.prairielearn.com.",
@@ -20,14 +21,14 @@ async function buildInstructions() {
   ].join('\n');
 }
 
-async function getSkill({ name, path }: { name?: string; path?: string }) {
+async function getSkill(catalog: SkillCatalog, { name, path }: { name?: string; path?: string }) {
   if (name === undefined) {
-    const skills = await listSkills();
+    const skills = await listSkills(catalog);
     return reply(
       ['Skills:', ...skills.map((skill) => `- ${skill.name}: ${skill.description}`)].join('\n'),
     );
   }
-  const file = await readSkillFile(name, path);
+  const file = await readSkillFile(name, path, catalog);
   if (file === null) {
     return reply(
       path === undefined
@@ -50,10 +51,11 @@ async function getSkill({ name, path }: { name?: string; path?: string }) {
 
 /** A server for one request, acting for the user and within the limits of `auth`. */
 export async function buildMcpServer(auth: McpAuth) {
+  const catalog = await getSkillCatalog();
   const server = new McpServer(
     { name: 'prairielearn', title: 'PrairieLearn', version: '0.1.0' },
     {
-      instructions: await buildInstructions(),
+      instructions: await buildInstructions(catalog),
       // The tools and skills only change with a deploy. Saying so keeps agents from holding a
       // request open to wait for changes.
       capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
@@ -62,7 +64,7 @@ export async function buildMcpServer(auth: McpAuth) {
 
   // Agents that support the skills extension find and load the skills themselves. get_skill
   // stays for the ones that do not.
-  (await getSkillCatalog()).attach(server);
+  catalog.attach(server);
 
   server.registerTool(
     'get_skill',
@@ -80,7 +82,7 @@ export async function buildMcpServer(auth: McpAuth) {
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     async (args) => {
-      const result = await getSkill(args);
+      const result = await getSkill(catalog, args);
       logger.info('MCP tool call', {
         tool: 'get_skill',
         outcome: result.isError ? 'error' : 'ok',

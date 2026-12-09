@@ -223,8 +223,12 @@ export async function initExpress(): Promise<Express> {
   app.use(
     excludeRoutes(
       [
-        // API routes don't utilize sessions; don't run the session/flash middleware for them.
+        // API routes and stateless MCP/OAuth endpoints don't utilize sessions; don't run
+        // session/flash middleware for them (otherwise cookie-less requests write empty sessions).
         '/pl/api/',
+        /^\/pl\/mcp(?:\/|$)/i,
+        /^\/\.well-known\//i,
+        /^\/pl\/oauth\/(?:token|revoke|jwks)(?:\/|$)/i,
         // Static assets don't need to read from or write to sessions.
         //
         // Note that the assets route is configured to turn any missing files into 404
@@ -398,7 +402,7 @@ export async function initExpress(): Promise<Express> {
     // Leave multipart bodies untouched for multer routes and tRPC FormData inputs.
     if (isMultipartRequest(req)) return next();
     // The OAuth authorization server and MCP server read request bodies themselves.
-    if (req.path.startsWith('/pl/oauth/') || req.path === '/pl/mcp' || req.path === '/pl/mcp/') {
+    if (/^\/pl\/(?:oauth\/|mcp(?:\/|$))/i.test(req.path)) {
       return next();
     }
 
@@ -406,12 +410,7 @@ export async function initExpress(): Promise<Express> {
     bodyParser.json({ limit: 5 * 1024 * 1024 })(req, res, next);
   });
   app.use((req, res, next) => {
-    if (
-      isMultipartRequest(req) ||
-      req.path.startsWith('/pl/oauth/') ||
-      req.path === '/pl/mcp' ||
-      req.path === '/pl/mcp/'
-    ) {
+    if (isMultipartRequest(req) || /^\/pl\/(?:oauth\/|mcp(?:\/|$))/i.test(req.path)) {
       return next();
     }
     bodyParser.urlencoded({ extended: false, limit: 5 * 1536 * 1024 })(req, res, next);
@@ -484,7 +483,7 @@ export async function initExpress(): Promise<Express> {
   app.use((await import('./middlewares/logResponse.js')).default); // defers to end of response
   app.use(
     excludeRoutes(
-      ['/pl/oauth/', '/.well-known/', /^\/pl\/mcp(?:\/|$)/],
+      [/^\/pl\/oauth\//i, /^\/\.well-known\//i, /^\/pl\/mcp(?:\/|$)/i],
       (await import('./middlewares/cors.js')).default,
     ),
   );
@@ -572,7 +571,7 @@ export async function initExpress(): Promise<Express> {
   // than cookies.
   app.use(
     excludeRoutes(
-      ['/pl/api/', '/pl/oauth/', /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/i],
+      ['/pl/api/', /^\/pl\/oauth\//i, /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/i],
       (await import('./middlewares/csrfToken.js')).default,
     ),
   );

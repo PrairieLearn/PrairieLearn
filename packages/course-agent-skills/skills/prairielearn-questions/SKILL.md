@@ -13,7 +13,7 @@ The staff request decides what the question asks. The course's existing question
 2. For a new question, read the two or three existing questions most like the request (same topic, assessment, or input type). Staff expect new questions to look like these. If they share a layout, start from a copy of the closest one and adapt it (give the copy a new `uuid`, and don't carry over `sharePublicly`, `shareSourcePublicly`, or `sharingSets` unless staff ask), keeping its structure, wording style, labels and units, worked-solution format, QID and `answers-name` naming, `info.json` topics and tags, helpers and `clientFiles`, and grading tolerances. If the course has no similar questions, write a plain question.
 3. Look up each element you use in PrairieLearn's documentation at docs.prairielearn.com.
 4. Write the question following the rules below.
-5. Before requesting review, check the files against this list, even where the course's existing questions differ:
+5. Before finishing, check the files against this list, even where the course's existing questions differ:
    - every input element is outside all panels;
    - TeX in attributes uses single backslashes;
    - no Mustache tag sits directly inside TeX braces;
