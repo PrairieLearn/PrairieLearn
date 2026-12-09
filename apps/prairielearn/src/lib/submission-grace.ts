@@ -18,6 +18,7 @@ import { closeAssessmentInstance, gradeAssessmentInstance } from './assessment.j
 import {
   SUBMISSION_GRACE_CLIENT_DURATION_MS,
   SUBMISSION_GRACE_SERVER_DURATION_MS,
+  type TimedSubmissionGraceStatus,
 } from './client/submission-grace.js';
 import {
   AssessmentInstanceSchema,
@@ -214,7 +215,10 @@ export async function saveSubmissionDuringGracePeriod({
   });
 }
 
-export function getSubmissionGraceStatus(context: SubmissionGraceContext, now: Date) {
+export function getSubmissionGraceStatus(
+  context: SubmissionGraceContext,
+  now: Date,
+): TimedSubmissionGraceStatus {
   const clientEnd = context.deadline.getTime() + SUBMISSION_GRACE_CLIENT_DURATION_MS;
   const serverEnd = context.deadline.getTime() + SUBMISSION_GRACE_SERVER_DURATION_MS;
   return {
@@ -224,14 +228,14 @@ export function getSubmissionGraceStatus(context: SubmissionGraceContext, now: D
     serverEnd: new Date(serverEnd).toISOString(),
     source: context.source,
     phase: !context.assessmentInstance.open
-      ? ('finished' as const)
+      ? 'finished'
       : now < context.deadline
-        ? ('active' as const)
+        ? 'active'
         : now.getTime() < clientEnd
-          ? ('grace' as const)
+          ? 'grace'
           : context.source === 'prairietest'
-            ? ('expired' as const)
-            : ('finishing' as const),
+            ? 'expired'
+            : 'finishing',
   };
 }
 

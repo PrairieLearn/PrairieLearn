@@ -1,7 +1,5 @@
 import { HttpStatusError } from '@prairielearn/error';
 
-import type { getSubmissionGraceStatus } from '../submission-grace.js';
-
 export const SUBMISSION_GRACE_CLIENT_DURATION_MS = 30_000;
 export const SUBMISSION_GRACE_SERVER_DURATION_MS = 60_000;
 
@@ -28,8 +26,17 @@ async function fetchGraceJson<T>(url: string, init: RequestInit): Promise<T> {
   return await response.json();
 }
 
+export interface TimedSubmissionGraceStatus {
+  phase: 'active' | 'grace' | 'finishing' | 'expired' | 'finished';
+  source: SubmissionGraceSource;
+  deadline: string;
+  clientEnd: string;
+  serverEnd: string;
+  serverNow: string;
+}
+
 export function fetchSubmissionGraceStatus(overviewUrl: string) {
-  return fetchGraceJson<ReturnType<typeof getSubmissionGraceStatus> | { phase: 'untimed' }>(
+  return fetchGraceJson<TimedSubmissionGraceStatus | { phase: 'untimed' }>(
     `${overviewUrl}/time_remaining?grace=1`,
     { signal: AbortSignal.timeout(5_000) },
   );
