@@ -39,6 +39,7 @@ const AUTO_DETECTED_BUT_ALSO_IMPORTED = [
   'd3',
   'he',
   'marked',
+  'pagedjs',
   'qrcode-svg',
   'socket.io-client',
   'ace-builds',
@@ -199,7 +200,7 @@ const config: KnipConfig = {
     },
     'apps/course-agent': {
       // Worker runtime imports and the pinned CLI invoked by protocol generation.
-      ignoreDependencies: ['cloudflare', '@openai/codex'],
+      ignoreDependencies: ['@openai/codex'],
       project: ['**/*.{ts,cts,mts,tsx}'],
     },
     'apps/workspace-host': {

@@ -6,6 +6,7 @@ import { DateFromISOString, IdSchema, IntervalSchema } from '@prairielearn/zod';
 import { EnumAssessmentToolSchema, QuestionPreferencesSchemaJsonSchema } from '../schemas/index.js';
 
 import { AccessTimelineEntrySchema } from './assessment-access-control/timeline.js';
+import { PrintSettingsSchema } from './printing/print-settings.js';
 
 // *******************************************************************************
 // Enum schemas. These should be alphabetized by their corresponding enum name.
@@ -51,8 +52,8 @@ export const EnumChunkTypeSchema = z.enum([
 ]);
 export type EnumChunkType = z.infer<typeof EnumChunkTypeSchema>;
 
-export const EnumCourseAgentReviewDecisionSchema = z.enum(['approved', 'denied']);
-export type EnumCourseAgentReviewDecision = z.infer<typeof EnumCourseAgentReviewDecisionSchema>;
+export const EnumCourseAgentApprovalModeSchema = z.enum(['approval_required', 'always_approve']);
+export type EnumCourseAgentApprovalMode = z.infer<typeof EnumCourseAgentApprovalModeSchema>;
 
 export const EnumCourseRoleSchema = z.enum(['None', 'Previewer', 'Viewer', 'Editor', 'Owner']);
 export type EnumCourseRole = z.infer<typeof EnumCourseRoleSchema>;
@@ -733,19 +734,12 @@ export const CourseAgentConversationSchema = z.object({
 });
 export type CourseAgentConversation = z.infer<typeof CourseAgentConversationSchema>;
 
-export const CourseAgentReviewSchema = z.object({
-  agent_review_id: z.string(),
-  course_agent_conversation_id: IdSchema,
-  created_at: DateFromISOString,
-  decision: EnumCourseAgentReviewDecisionSchema,
-  delivery_expired_at: DateFromISOString.nullable(),
-  id: IdSchema,
-  job_sequence_id: IdSchema.nullable(),
-  result: z.unknown(),
-  result_delivered_at: DateFromISOString.nullable(),
-  stuck_delivery_reported_at: DateFromISOString.nullable(),
+export const CourseAgentUserSettingsSchema = z.object({
+  course_id: IdSchema,
+  default_approval_mode: EnumCourseAgentApprovalModeSchema,
+  user_id: IdSchema,
 });
-export type CourseAgentReview = z.infer<typeof CourseAgentReviewSchema>;
+export type CourseAgentUserSettings = z.infer<typeof CourseAgentUserSettingsSchema>;
 
 export const CourseAgentUsageReportSchema = z.object({
   cost: z.number(),
@@ -1443,6 +1437,48 @@ export const PlanGrantSchema = z.object({
 });
 export type PlanGrant = z.infer<typeof PlanGrantSchema>;
 
+export const PrintExportSchema = z.object({
+  assessment_id: IdSchema,
+  authn_user_id: IdSchema,
+  created_at: DateFromISOString,
+  failure_message: z.string().nullable(),
+  filename: z.string(),
+  finished_at: DateFromISOString.nullable(),
+  format: z.enum(['pdf', 'docx']),
+  id: IdSchema,
+  input_key: z.string(),
+  label: z.string(),
+  output_key: z.string().nullable(),
+  size_bytes: z.number().nullable(),
+  status: z.enum(['pending', 'succeeded', 'failed']),
+  user_id: IdSchema,
+});
+export type PrintExport = z.infer<typeof PrintExportSchema>;
+
+export const PrintFormSchema = z.object({
+  archived_at: DateFromISOString.nullable(),
+  assessment_id: IdSchema,
+  authn_user_id: IdSchema,
+  created_at: DateFromISOString,
+  id: IdSchema,
+  label: z.string().regex(/^[A-Z]+([1-9][0-9]*)?$/),
+  question_selection_locked_at: DateFromISOString.nullable(),
+  settings: PrintSettingsSchema,
+  user_id: IdSchema,
+});
+export type PrintForm = z.infer<typeof PrintFormSchema>;
+
+export const PrintFormQuestionSchema = z.object({
+  assessment_question_id: IdSchema,
+  id: IdSchema,
+  max_points: z.number(),
+  position: z.number(),
+  print_form_id: IdSchema,
+  question_number: z.string(),
+  variant_id: IdSchema,
+});
+export type PrintFormQuestion = z.infer<typeof PrintFormQuestionSchema>;
+
 export const QueryRunSchema = z.object({
   authn_user_id: IdSchema,
   date: DateFromISOString,
@@ -1517,6 +1553,49 @@ export const QuestionTagSchema = z.object({
   tag_id: IdSchema,
 });
 export type QuestionTag = z.infer<typeof QuestionTagSchema>;
+
+export const QuestionVersionSettingSchema = z.object({
+  client_files: z.array(z.string()).nullable(),
+  dependencies: z.any(),
+  directory: z.string(),
+  external_grading_enable_networking: z.boolean().nullable(),
+  external_grading_entrypoint: z.string().nullable(),
+  external_grading_environment: z.record(z.string(), z.string().nullable()),
+  external_grading_files: z.array(z.string()).nullable(),
+  external_grading_image: z.string().nullable(),
+  external_grading_timeout: z.number().nullable(),
+  grading_method: EnumGradingMethodSchema,
+  options: z.any().nullable(),
+  partial_credit: z.boolean().nullable(),
+  preferences_schema: QuestionPreferencesSchemaJsonSchema.nullable(),
+  question_version_id: IdSchema,
+  show_correct_answer: z.boolean().nullable(),
+  single_variant: z.boolean().nullable(),
+  template_directory: z.string().nullable(),
+  title: z.string(),
+  type: EnumQuestionTypeSchema,
+  workspace_args: z.string().nullable(),
+  workspace_enable_networking: z.boolean().nullable(),
+  workspace_environment: z.record(z.string(), z.string().nullable()),
+  workspace_graded_files: z.array(z.string()).nullable(),
+  workspace_home: z.string().nullable(),
+  workspace_image: z.string().nullable(),
+  workspace_port: z.number().nullable(),
+  workspace_url_rewrite: z.boolean().nullable(),
+});
+export type QuestionVersionSetting = z.infer<typeof QuestionVersionSettingSchema>;
+
+export const QuestionVersionSchema = z.object({
+  commit_hash: z.string().nullable(),
+  created_at: DateFromISOString,
+  dependency_hash: z.string(),
+  id: IdSchema,
+  question_id: IdSchema,
+  source_hash: z.string(),
+  superseded_at: DateFromISOString.nullable(),
+  uses_chunks: z.boolean(),
+});
+export type QuestionVersion = z.infer<typeof QuestionVersionSchema>;
 
 export const RubricSchema = z.object({
   created_at: DateFromISOString,
@@ -1869,8 +1948,8 @@ export const TableNames = [
   'chunks',
   'client_fingerprints',
   'course_agent_conversations',
-  'course_agent_reviews',
   'course_agent_usage_reports',
+  'course_agent_user_settings',
   'course_instance_access_rules',
   'course_instance_ai_grading_credentials',
   'course_instance_permissions',
@@ -1921,10 +2000,15 @@ export const TableNames = [
   'page_view_logs',
   'courses',
   'plan_grants',
+  'print_exports',
+  'print_form_questions',
+  'print_forms',
   'query_runs',
   'question_generation_context_embeddings',
   'question_score_logs',
   'question_tags',
+  'question_version_settings',
+  'question_versions',
   'questions',
   'rubric_grading_items',
   'rubric_gradings',

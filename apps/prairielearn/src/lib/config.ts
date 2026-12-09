@@ -169,9 +169,13 @@ export const ConfigSchema = z.object({
    * `https://us.prairielearn.com`.
    */
   serverCanonicalHost: z.string().nullable().default(null),
-  /** Cloudflare Browser Run account and API token for printable assessments. */
+  /** Cloudflare Browser Run account and API token for printing. */
   printingCloudflareAccountId: z.string().nullable().default(null),
   printingCloudflareApiToken: z.string().nullable().default(null),
+  /** Override the database-derived Redis namespace when hosts use different aliases for the same database. */
+  printExportQueuePrefix: z.string().nullable().default(null),
+  /** Whether this host renders queued print exports. Requires Chromium or Cloudflare credentials. */
+  printExportWorkerActive: z.boolean().default(true),
   runMigrations: z.boolean().default(true),
   runBatchedMigrations: z.boolean().default(true),
   /**
@@ -218,7 +222,6 @@ export const ConfigSchema = z.object({
   cronIntervalWorkspaceHostLoadsSec: z.number().default(10),
   cronIntervalWorkspaceHostTransitionsSec: z.number().default(10),
   cronIntervalChunksHostAutoScalingSec: z.number().default(10),
-  cronIntervalCourseAgentReviewResultsSec: z.number().default(60),
   cronIntervalCleanTimeSeriesSec: z.number().default(10 * 60),
   cronIntervalFetchNewsItemsSec: z.number().default(5 * 60),
   cronDailySec: z.number().default(8 * 60 * 60),
@@ -657,10 +660,13 @@ export const ConfigSchema = z.object({
    */
   aiQuestionGenerationRateLimitDollars: z.number().default(1),
   /**
-   * The hourly spending limit for the course agent, in US dollars. This is applied per user,
-   * across courses and conversations.
+   * The course agent's spending limits in US dollars, applied per user across courses and
+   * conversations. The session limit covers fixed five-hour UTC windows and the weekly limit
+   * covers seven-day windows resetting Monday at 00:00 UTC. Turn the agent off with its feature
+   * flag rather than a zero limit.
    */
-  courseAgentRateLimitDollars: z.number().default(50),
+  courseAgentSessionLimitDollars: z.number().positive().default(2),
+  courseAgentWeeklyLimitDollars: z.number().positive().default(10),
   /** What the course agent is charged for each web search command, in US dollars. */
   courseAgentWebSearchCallCostDollars: z.number().default(0.01),
   /**
