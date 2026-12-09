@@ -2,19 +2,19 @@ import { TRPCClientError } from '@trpc/client';
 
 import { decodeData, onDocumentReady } from '@prairielearn/browser-utils';
 
-import { examGraceRequestOptions } from '../../src/lib/client/exam-grace.js';
+import { submissionGraceRequestOptions } from '../../src/lib/client/submission-grace.js';
 import {
   type AssessmentInstanceTrpcClientOptions,
   createAssessmentInstanceTrpcClient,
 } from '../../src/trpc/assessmentInstance/client.js';
 
 onDocumentReady(() => {
-  const options = decodeData<AssessmentInstanceTrpcClientOptions>('exam-grace-overview-data');
+  const options = decodeData<AssessmentInstanceTrpcClientOptions>('submission-grace-overview-data');
   const client = createAssessmentInstanceTrpcClient(options);
-  const heading = document.getElementById('exam-grace-heading')!;
-  const message = document.getElementById('exam-grace-message')!;
-  const countdown = document.getElementById('exam-grace-countdown')!;
-  const retry = document.getElementById('exam-grace-retry')!;
+  const heading = document.getElementById('submission-grace-heading')!;
+  const message = document.getElementById('submission-grace-message')!;
+  const countdown = document.getElementById('submission-grace-countdown')!;
+  const retry = document.getElementById('submission-grace-retry')!;
   let interval: number | undefined;
   let timeout: number | undefined;
   const ordinaryOverview = `/pl/course_instance/${options.courseInstanceId}/assessment_instance/${options.assessmentInstanceId}`;
@@ -37,7 +37,10 @@ onDocumentReady(() => {
     retry.classList.add('d-none');
     try {
       const startedAt = performance.now();
-      const status = await client.examGrace.status.query(undefined, examGraceRequestOptions());
+      const status = await client.submissionGrace.status.query(
+        undefined,
+        submissionGraceRequestOptions(),
+      );
       if (status.phase === 'untimed' || status.phase === 'active') {
         window.location.replace(ordinaryOverview);
       } else if (status.phase === 'grace') {
@@ -63,9 +66,9 @@ onDocumentReady(() => {
         if (remaining > 0) {
           timeout = window.setTimeout(() => void refresh(), remaining);
         } else {
-          const finished = await client.examGrace.finish.mutate(
+          const finished = await client.submissionGrace.finish.mutate(
             undefined,
-            examGraceRequestOptions(),
+            submissionGraceRequestOptions(),
           );
           if (finished.status === 'finished') {
             window.location.replace(`${ordinaryOverview}?timeLimitExpired=true`);

@@ -1,8 +1,8 @@
-export const EXAM_GRACE_CLIENT_DURATION_MS = 30_000;
-export const EXAM_GRACE_SERVER_DURATION_MS = 60_000;
+export const SUBMISSION_GRACE_CLIENT_DURATION_MS = 30_000;
+export const SUBMISSION_GRACE_SERVER_DURATION_MS = 60_000;
 
 /** Allow time to retry a lost response without interrupting an upload that is still making progress. */
-export async function waitForExamGraceSave(save: Promise<void>, serverEnd: number) {
+export async function waitForSubmissionGraceSave(save: Promise<void>, serverEnd: number) {
   const remaining = Math.max(0, serverEnd - performance.now());
   const wait = remaining > 5_000 ? remaining - 5_000 : remaining;
   let timer: number | undefined;
@@ -18,13 +18,13 @@ export async function waitForExamGraceSave(save: Promise<void>, serverEnd: numbe
   }
 }
 
-export function examGraceRequestOptions() {
+export function submissionGraceRequestOptions() {
   return { signal: AbortSignal.timeout(5_000) };
 }
 
-export type ExamGraceSource = 'assessment' | 'prairietest';
+export type SubmissionGraceSource = 'assessment' | 'prairietest';
 
-export interface ExamGraceClientConfig {
+export interface SubmissionGraceClientConfig {
   deadline: string;
   courseInstanceId: string;
   assessmentInstanceId: string;
@@ -32,7 +32,7 @@ export interface ExamGraceClientConfig {
   serverNow: string;
 }
 
-export function getExamGraceOverviewUrl({
+export function getSubmissionGraceOverviewUrl({
   courseInstanceId,
   assessmentInstanceId,
 }: {

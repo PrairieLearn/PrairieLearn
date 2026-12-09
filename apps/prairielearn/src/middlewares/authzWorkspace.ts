@@ -5,12 +5,12 @@ import { HttpStatusError } from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import { getExamGraceOverviewUrl } from '../lib/client/exam-grace.js';
+import { getSubmissionGraceOverviewUrl } from '../lib/client/submission-grace.js';
 import { type Course, type Question, UserSchema } from '../lib/db-types.js';
-import { isExamGraceEnabled } from '../lib/exam-grace-context.js';
 import { getModeForRequest } from '../lib/exam-mode.js';
 import { features } from '../lib/features/index.js';
 import { isEnterprise } from '../lib/license.js';
+import { isSubmissionGraceEnabled } from '../lib/submission-grace-context.js';
 import { selectCourseById } from '../models/course.js';
 import { selectQuestionById } from '../models/question.js';
 import { selectAndAuthzVariant, selectUserOwnsVariant } from '../models/variant.js';
@@ -143,14 +143,14 @@ export default function authzWorkspace(
           res.locals.assessment.type === 'Exam' &&
           res.locals.authz_result.authorized_edit &&
           res.locals.assessment_instance_time_limit_expired &&
-          (await isExamGraceEnabled({
+          (await isSubmissionGraceEnabled({
             course: res.locals.course,
             course_instance: res.locals.course_instance,
             user: res.locals.user,
           }))
         ) {
           res.redirect(
-            getExamGraceOverviewUrl({
+            getSubmissionGraceOverviewUrl({
               courseInstanceId: res.locals.course_instance.id,
               assessmentInstanceId: res.locals.assessment_instance.id,
             }),

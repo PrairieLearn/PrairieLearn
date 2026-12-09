@@ -1,12 +1,12 @@
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 
-import type { ExamGraceClientConfig } from './client/exam-grace.js';
+import type { SubmissionGraceClientConfig } from './client/submission-grace.js';
 import { getAssessmentInstanceTrpcUrl } from './client/url.js';
 import { config } from './config.js';
-import { isExamGraceEnabled } from './exam-grace-context.js';
 import type { ResLocalsForPage } from './res-locals.js';
+import { isSubmissionGraceEnabled } from './submission-grace-context.js';
 
-export async function createExamGraceClientConfig(
+export async function createSubmissionGraceClientConfig(
   locals: Pick<
     ResLocalsForPage<'assessment-instance'>,
     | 'course'
@@ -19,7 +19,7 @@ export async function createExamGraceClientConfig(
     | 'authz_result'
     | 'req_date'
   >,
-): Promise<ExamGraceClientConfig | null> {
+): Promise<SubmissionGraceClientConfig | null> {
   const remaining = locals.assessment_instance_remaining_ms;
   if (
     locals.assessment.type !== 'Exam' ||
@@ -28,7 +28,7 @@ export async function createExamGraceClientConfig(
     !locals.authz_result.active ||
     remaining === null ||
     remaining <= 0 ||
-    !(await isExamGraceEnabled(locals))
+    !(await isSubmissionGraceEnabled(locals))
   ) {
     return null;
   }

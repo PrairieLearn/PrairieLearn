@@ -4,7 +4,10 @@ import { callRow, loadSqlEquiv, queryOptionalRow, queryRows } from '@prairielear
 import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 
 import { resolveModernAssessmentAccess } from './assessment-access-control/authz.js';
-import { EXAM_GRACE_SERVER_DURATION_MS, type ExamGraceSource } from './client/exam-grace.js';
+import {
+  SUBMISSION_GRACE_SERVER_DURATION_MS,
+  type SubmissionGraceSource,
+} from './client/submission-grace.js';
 import {
   type Assessment,
   type AssessmentInstance,
@@ -25,21 +28,21 @@ const ReservationSchema = z.object({
   access_end: DateFromISOString,
 });
 
-export interface ExamGraceContext {
+export interface SubmissionGraceContext {
   assessment: Assessment;
   assessmentInstance: AssessmentInstance;
   deadline: Date;
-  source: ExamGraceSource;
+  source: SubmissionGraceSource;
   reservationId: string | null;
   userId: string;
   authnUserId: string;
 }
 
 // Use the effective student for grace, including when an instructor is acting as that student.
-export function isExamGraceEnabled(
+export function isSubmissionGraceEnabled(
   locals: Pick<ResLocalsForPage<'course-instance'>, 'course' | 'course_instance' | 'user'>,
 ) {
-  return features.enabled('exam-grace-period', {
+  return features.enabled('submission-grace-period', {
     institution_id: locals.course.institution_id,
     course_id: locals.course.id,
     course_instance_id: locals.course_instance.id,
@@ -73,7 +76,7 @@ function effectiveDeadline(dateLimit: Date | null, examAccessEnd: Date | null) {
   return null;
 }
 
-export async function resolveExamGraceDeadline({
+export async function resolveSubmissionGraceDeadline({
   assessmentId,
   assessmentInstance,
   userId,
@@ -120,7 +123,7 @@ export async function shouldDeferExamAutoFinish({
   now: Date;
 }): Promise<boolean> {
   const isWithinWindow = (deadline: Date) =>
-    deadline <= now && now.getTime() < deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS;
+    deadline <= now && now.getTime() < deadline.getTime() + SUBMISSION_GRACE_SERVER_DURATION_MS;
   if (
     assessmentInstance.mode !== 'Exam' &&
     (!assessmentInstance.date_limit || !isWithinWindow(assessmentInstance.date_limit))
@@ -142,8 +145,8 @@ export async function shouldDeferExamAutoFinish({
     }),
   );
   for (const context of contexts) {
-    if (!(await features.enabled('exam-grace-period', context))) continue;
-    const expiry = await resolveExamGraceDeadline({
+    if (!(await features.enabled('submission-grace-period', context))) continue;
+    const expiry = await resolveSubmissionGraceDeadline({
       assessmentId: assessmentInstance.assessment_id,
       assessmentInstance,
       userId: context.user_id,
@@ -154,7 +157,7 @@ export async function shouldDeferExamAutoFinish({
   return false;
 }
 
-export async function selectOptionalExamGraceInstance({
+export async function selectOptionalSubmissionGraceInstance({
   assessmentInstanceId,
   courseId,
   courseInstanceId,
@@ -178,13 +181,13 @@ export async function selectOptionalExamGraceInstance({
 }
 
 /** Use ordinary student access at the last instant of editing, even after a reservation ends. */
-export async function selectOptionalExamGraceAccess(
+export async function selectOptionalSubmissionGraceAccess(
   locals: ResLocalsForPage<'course-instance'>,
   assessmentInstanceId: string,
   ip: string | undefined,
 ) {
   const userId = locals.user.id;
-  const instance = await selectOptionalExamGraceInstance({
+  const instance = await selectOptionalSubmissionGraceInstance({
     courseId: locals.course.id,
     courseInstanceId: locals.course_instance.id,
     assessmentInstanceId,
@@ -192,7 +195,7 @@ export async function selectOptionalExamGraceAccess(
   });
   if (instance?.assessment.type !== 'Exam') return null;
   const { assessment, assessment_instance: assessmentInstance } = instance;
-  const expiry = await resolveExamGraceDeadline({
+  const expiry = await resolveSubmissionGraceDeadline({
     assessmentId: assessment.id,
     assessmentInstance,
     userId,
@@ -259,7 +262,7 @@ export async function selectOptionalExamGraceAccess(
   };
 }
 
-export async function isExamGraceDeadlineCurrent(context: ExamGraceContext) {
+export async function isSubmissionGraceDeadlineCurrent(context: SubmissionGraceContext) {
   let reservation: z.infer<typeof ReservationSchema> | null = null;
   if (context.reservationId !== null) {
     reservation = await queryOptionalRow(

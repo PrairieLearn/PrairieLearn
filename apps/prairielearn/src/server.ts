@@ -82,6 +82,7 @@ import {
   initPrintExportWorker,
   waitForPrintExportWorkers,
 } from './lib/printing/print-exports.js';
+import { MAX_SUBMISSION_BODY_BYTES } from './lib/question-submission.js';
 import * as serverJobs from './lib/server-jobs.js';
 import * as serverJobProgressSocket from './lib/serverJobProgressSocket.js';
 import { PostgresSessionStore } from './lib/session-store.js';
@@ -403,17 +404,19 @@ export async function initExpress(): Promise<Express> {
     // Leave multipart bodies untouched for multer routes and tRPC FormData inputs.
     if (isMultipartRequest(req)) return next();
 
+    // Grace saves need the same room as ordinary forms for uploads of up to 5 MiB
+    // before base64 encoding.
     const limit =
-      /^\/pl\/course_instance\/\d+\/assessment_instance\/\d+\/trpc\/examGrace\.save\/?$/.test(
+      /^\/pl\/course_instance\/\d+\/assessment_instance\/\d+\/trpc\/submissionGrace\.save\/?$/.test(
         req.path,
       )
-        ? 5 * 1536 * 1024
+        ? MAX_SUBMISSION_BODY_BYTES
         : 5 * 1024 * 1024;
     bodyParser.json({ limit })(req, res, next);
   });
   app.use((req, res, next) => {
     if (isMultipartRequest(req)) return next();
-    bodyParser.urlencoded({ extended: false, limit: 5 * 1536 * 1024 })(req, res, next);
+    bodyParser.urlencoded({ extended: false, limit: MAX_SUBMISSION_BODY_BYTES })(req, res, next);
   });
   app.use(cookieParser());
   app.use(passport.initialize());

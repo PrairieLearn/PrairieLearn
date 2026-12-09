@@ -4,7 +4,7 @@ import { escapeHtml, html } from '@prairielearn/html';
 import { Modal } from '../../components/Modal.js';
 import { PageLayout } from '../../components/PageLayout.js';
 import { assetPath, compiledScriptTag } from '../../lib/assets.js';
-import type { ExamGraceClientConfig } from '../../lib/client/exam-grace.js';
+import type { SubmissionGraceClientConfig } from '../../lib/client/submission-grace.js';
 import type { UntypedResLocals } from '../../lib/res-locals.types.js';
 
 export function Workspace({
@@ -12,7 +12,7 @@ export function Workspace({
   pageNote,
   navTitle,
   navTitleHref,
-  examGrace,
+  submissionGrace,
   showLogs,
   heartbeatIntervalSec,
   visibilityTimeoutSec,
@@ -23,7 +23,7 @@ export function Workspace({
   pageNote?: string;
   navTitle: string;
   navTitleHref: string;
-  examGrace: ExamGraceClientConfig | null;
+  submissionGrace: SubmissionGraceClientConfig | null;
   showLogs: boolean;
   heartbeatIntervalSec: number;
   visibilityTimeoutSec: number;
@@ -32,7 +32,7 @@ export function Workspace({
 }) {
   const { workspace_id, urlPrefix, __csrf_token } = resLocals;
   const hasWorkspaceFiles =
-    !!examGrace && (resLocals.question.workspace_graded_files?.length ?? 0) > 0;
+    !!submissionGrace && (resLocals.question.workspace_graded_files?.length ?? 0) > 0;
 
   return PageLayout({
     resLocals,
@@ -59,7 +59,7 @@ export function Workspace({
       ${compiledScriptTag('workspaceClient.ts')}
       ${
         resLocals.assessment?.type === 'Exam' && resLocals.assessment_instance_remaining_ms
-          ? html`${compiledScriptTag(examGrace ? 'examGraceClient.ts' : 'examTimeLimitCountdown.ts')}
+          ? html`${compiledScriptTag(submissionGrace ? 'submissionGraceClient.ts' : 'examTimeLimitCountdown.ts')}
             ${EncodedData(
               {
                 serverRemainingMS: resLocals.assessment_instance_remaining_ms,
@@ -69,9 +69,9 @@ export function Workspace({
                 showsTimeoutWarning: true,
                 reloadOnFail: false,
                 csrfToken: resLocals.__csrf_token,
-                ...(examGrace
+                ...(submissionGrace
                   ? {
-                      examGrace,
+                      submissionGrace,
                       workspaceVariantId: resLocals.variant_id,
                       hasWorkspaceFiles,
                     }

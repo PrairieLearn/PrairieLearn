@@ -23,13 +23,13 @@ import { IdSchema } from '@prairielearn/zod';
 import { selectAccessControlRulesForAssessment } from '../lib/assessment-access-control/data.js';
 import * as assessmentLib from '../lib/assessment.js';
 import * as authn from '../lib/authn.js';
-import { EXAM_GRACE_SERVER_DURATION_MS } from '../lib/client/exam-grace.js';
+import { SUBMISSION_GRACE_SERVER_DURATION_MS } from '../lib/client/submission-grace.js';
 import { getAssessmentInstanceTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { SubmissionSchema, type User, VariantSchema } from '../lib/db-types.js';
-import { resolveExamGraceDeadline } from '../lib/exam-grace-context.js';
 import { features } from '../lib/features/index.js';
 import { saveSubmission } from '../lib/grading.js';
+import { resolveSubmissionGraceDeadline } from '../lib/submission-grace-context.js';
 import * as requestDate from '../middlewares/date.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
@@ -148,7 +148,7 @@ function client(
         },
       }),
     ],
-  }).examGrace;
+  }).submissionGrace;
 }
 
 async function withExam(
@@ -156,7 +156,7 @@ async function withExam(
   options: { workspace?: boolean } = {},
 ) {
   const [user] = await generateAndEnrollUsers({ count: 1, course_instance_id: courseInstanceId });
-  await withConfig({ features: { 'exam-grace-period': true } }, () =>
+  await withConfig({ features: { 'submission-grace-period': true } }, () =>
     withUser(user, async () => callback(await createFixture(user, options))),
   );
 }
@@ -202,7 +202,7 @@ function finishViaForm(
 }
 
 async function delaySave(fixture: Fixture, date: Date) {
-  const path = `${getAssessmentInstanceTrpcUrl({ courseInstanceId, assessmentInstanceId: fixture.assessmentInstanceId })}/examGrace.save`;
+  const path = `${getAssessmentInstanceTrpcUrl({ courseInstanceId, assessmentInstanceId: fixture.assessmentInstanceId })}/submissionGrace.save`;
   const input = saveInput(fixture);
   const body = JSON.stringify({ json: input });
   const pending = request(`${siteUrl}${path}`, {
@@ -232,13 +232,13 @@ async function delaySave(fixture: Fixture, date: Date) {
   return { release: () => pending.end(body.slice(-1)), status };
 }
 
-describe('Exam grace server', { concurrent: false }, () => {
+describe('Submission grace server', { concurrent: false }, () => {
   beforeAll(helperServer.before());
   afterAll(helperServer.after);
 
   test('only allows the owner to use the saving period when the feature is enabled', async () => {
     await withExam(async (fixture) => {
-      await withConfig({ features: { 'exam-grace-period': false } }, async () => {
+      await withConfig({ features: { 'submission-grace-period': false } }, async () => {
         await expect(
           client(fixture, at(1_000)).save.mutate(saveInput(fixture)),
         ).rejects.toMatchObject({
@@ -275,7 +275,7 @@ describe('Exam grace server', { concurrent: false }, () => {
   test('uses the student feature setting when an instructor acts as that student', async () => {
     const instructor = await getConfiguredUser();
     await withExam(async (fixture) => {
-      await withConfig({ features: { 'exam-grace-period': false } }, () =>
+      await withConfig({ features: { 'submission-grace-period': false } }, () =>
         withUser(instructor, async () => {
           const impersonating = (date: Date) =>
             client(
@@ -286,7 +286,7 @@ describe('Exam grace server', { concurrent: false }, () => {
               undefined,
               `pl2_requested_uid=${fixture.user.uid}`,
             );
-          await features.enable('exam-grace-period', { user_id: instructor.id });
+          await features.enable('submission-grace-period', { user_id: instructor.id });
           try {
             await expect(
               impersonating(at(1_000)).save.mutate(saveInput(fixture)),
@@ -294,16 +294,16 @@ describe('Exam grace server', { concurrent: false }, () => {
               data: { code: 'FORBIDDEN' },
             });
           } finally {
-            await features.delete('exam-grace-period', { user_id: instructor.id });
+            await features.delete('submission-grace-period', { user_id: instructor.id });
           }
 
-          await features.enable('exam-grace-period', { user_id: fixture.user.id });
+          await features.enable('submission-grace-period', { user_id: fixture.user.id });
           try {
             await expect(
               impersonating(at(1_000)).save.mutate(saveInput(fixture)),
             ).resolves.toHaveProperty('submissionId');
           } finally {
-            await features.delete('exam-grace-period', { user_id: fixture.user.id });
+            await features.delete('submission-grace-period', { user_id: fixture.user.id });
           }
         }),
       );
@@ -317,7 +317,10 @@ describe('Exam grace server', { concurrent: false }, () => {
         await withConfig(
           {
             isEnterprise: true,
-            features: { 'exam-grace-period': true, 'enforce-plan-grants-for-questions': true },
+            features: {
+              'submission-grace-period': true,
+              'enforce-plan-grants-for-questions': true,
+            },
           },
           async () => {
             const forbidden = {
@@ -413,7 +416,7 @@ describe('Exam grace server', { concurrent: false }, () => {
           data: expect.objectContaining({ grace_period: true }),
         }),
       );
-      await withConfig({ features: { 'exam-grace-period': false } }, () =>
+      await withConfig({ features: { 'submission-grace-period': false } }, () =>
         withUser(instructor, async () => {
           const page = await helperClient.fetchCheerio(
             `${siteUrl}/pl/course_instance/${courseInstanceId}/instructor/assessment_instance/${fixture.assessmentInstanceId}`,
@@ -458,7 +461,7 @@ describe('Exam grace server', { concurrent: false }, () => {
       await withExam(async (other) => {
         const otherSave = { ...saveInput(other), saveId: save.saveId };
         await expect(
-          client(other, at(EXAM_GRACE_SERVER_DURATION_MS + 1_000)).save.mutate(otherSave),
+          client(other, at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000)).save.mutate(otherSave),
         ).rejects.toMatchObject({
           data: { code: 'FORBIDDEN' },
         });
@@ -471,7 +474,7 @@ describe('Exam grace server', { concurrent: false }, () => {
 
   test('overlapping Finish requests both report finished and only grade once', async () => {
     await withExam(async (fixture) => {
-      const grace = client(fixture, at(EXAM_GRACE_SERVER_DURATION_MS + 1_000));
+      const grace = client(fixture, at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000));
       const gradeAssessmentInstance = assessmentLib.gradeAssessmentInstance;
       using grade = vi.spyOn(assessmentLib, 'gradeAssessmentInstance');
       grade.mockImplementationOnce(async (options) => {
@@ -494,7 +497,7 @@ describe('Exam grace server', { concurrent: false }, () => {
       const parse = questionModule.parse;
       const parseSpy = vi.spyOn(questionModule, 'parse').mockImplementationOnce(async (...args) => {
         const result = await parse(...args);
-        const afterCutoff = client(fixture, at(EXAM_GRACE_SERVER_DURATION_MS + 1_000));
+        const afterCutoff = client(fixture, at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000));
         // Bound the wait in case parsing still holds the lock that Finish needs.
         await afterCutoff.finish.mutate(undefined, { signal: AbortSignal.timeout(5_000) });
         return result;
@@ -529,7 +532,7 @@ describe('Exam grace server', { concurrent: false }, () => {
       expect(await client(fixture, at(30_000)).finish.mutate()).toEqual({
         status: 'waiting',
       });
-      const afterCutoff = client(fixture, at(EXAM_GRACE_SERVER_DURATION_MS + 1_000));
+      const afterCutoff = client(fixture, at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000));
       await expect(afterCutoff.save.mutate(save)).rejects.toMatchObject(forbidden);
       expect(await afterCutoff.finish.mutate()).toEqual({
         status: 'finished',
@@ -548,7 +551,7 @@ describe('Exam grace server', { concurrent: false }, () => {
             { variant_id: fixture.variantId },
             z.object({ variant: VariantSchema, version: z.coerce.number() }),
           );
-          await using directory = await mkdtempDisposable(join(tmpdir(), 'exam-grace-'));
+          await using directory = await mkdtempDisposable(join(tmpdir(), 'submission-grace-'));
           const current = join(
             directory.path,
             `workspace-${variant.workspace_id}-${version}`,
@@ -618,8 +621,8 @@ describe('Exam grace server', { concurrent: false }, () => {
   test('gives an on-time upload five seconds to finish arriving', async () => {
     await withExam(async (fixture) => {
       using receivedAt = vi.spyOn(requestDate, 'getRequestReceivedDate');
-      receivedAt.mockReturnValue(at(EXAM_GRACE_SERVER_DURATION_MS - 1));
-      const uploadCutoff = EXAM_GRACE_SERVER_DURATION_MS + 5_000;
+      receivedAt.mockReturnValue(at(SUBMISSION_GRACE_SERVER_DURATION_MS - 1));
+      const uploadCutoff = SUBMISSION_GRACE_SERVER_DURATION_MS + 5_000;
       await expect(
         client(fixture, at(uploadCutoff)).save.mutate(saveInput(fixture)),
       ).resolves.toHaveProperty('submissionId');
@@ -640,14 +643,14 @@ describe('Exam grace server', { concurrent: false }, () => {
     {
       timing: 'arrives during grace and finishes uploading after the cutoff on an open exam',
       receivedAt: at(1_000),
-      parsedAt: at(EXAM_GRACE_SERVER_DURATION_MS + 2_000),
+      parsedAt: at(SUBMISSION_GRACE_SERVER_DURATION_MS + 2_000),
       finishFirst: false,
       accepted: true,
     },
     {
       timing: 'arrives during grace but Finish closes the exam before the upload completes',
       receivedAt: at(1_000),
-      parsedAt: at(EXAM_GRACE_SERVER_DURATION_MS + 2_000),
+      parsedAt: at(SUBMISSION_GRACE_SERVER_DURATION_MS + 2_000),
       finishFirst: true,
       accepted: false,
     },
@@ -691,10 +694,10 @@ describe('Exam grace server', { concurrent: false }, () => {
       }
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(true);
 
-      const userAgent = 'exam-grace-finish-test';
+      const userAgent = 'submission-grace-finish-test';
       const finished = await finishViaForm(
         fixture,
-        at(EXAM_GRACE_SERVER_DURATION_MS + 1_000),
+        at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000),
         'timeLimitFinish',
         { headers: { 'User-Agent': userAgent } },
       );
@@ -747,7 +750,7 @@ describe('Exam grace server', { concurrent: false }, () => {
         await withPTReservation(
           { userId: user.id, accessStart: start, accessEnd: deadline, examUuid },
           async () => {
-            const expiry = await resolveExamGraceDeadline({
+            const expiry = await resolveSubmissionGraceDeadline({
               assessmentId: assessment.id,
               assessmentInstance: { date: start, date_limit: nativeDeadline, mode: 'Exam' },
               userId: user.id,
@@ -770,7 +773,7 @@ describe('Exam grace server', { concurrent: false }, () => {
         count: 1,
         course_instance_id: courseInstanceId,
       });
-      await withConfig({ features: { 'exam-grace-period': true } }, () =>
+      await withConfig({ features: { 'submission-grace-period': true } }, () =>
         withUser(user, () =>
           withPTReservation(
             {
@@ -820,7 +823,7 @@ describe('Exam grace server', { concurrent: false }, () => {
 
   test('requires LockDown Browser for new grace saves but confirms an already-saved answer in either browser', async () => {
     const [user] = await generateAndEnrollUsers({ count: 1, course_instance_id: courseInstanceId });
-    await withConfig({ features: { 'exam-grace-period': true } }, () =>
+    await withConfig({ features: { 'submission-grace-period': true } }, () =>
       withUser(user, () =>
         withPTReservation(
           {
@@ -885,7 +888,7 @@ describe('Exam grace server', { concurrent: false }, () => {
         });
       }
       try {
-        await withConfig({ features: { 'exam-grace-period': true } }, () =>
+        await withConfig({ features: { 'submission-grace-period': true } }, () =>
           withUser(user, () =>
             withPTReservation(
               {

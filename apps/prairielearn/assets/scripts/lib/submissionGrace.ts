@@ -4,20 +4,20 @@ import { html } from '@prairielearn/html';
 import { Modal } from '../../../src/components/Modal.js';
 import { skipNextFormConfirmation } from '../../../src/lib/client/confirm-on-unload.js';
 import {
-  EXAM_GRACE_CLIENT_DURATION_MS,
-  EXAM_GRACE_SERVER_DURATION_MS,
-  type ExamGraceClientConfig,
-  examGraceRequestOptions,
-  getExamGraceOverviewUrl,
-  waitForExamGraceSave,
-} from '../../../src/lib/client/exam-grace.js';
+  SUBMISSION_GRACE_CLIENT_DURATION_MS,
+  SUBMISSION_GRACE_SERVER_DURATION_MS,
+  type SubmissionGraceClientConfig,
+  getSubmissionGraceOverviewUrl,
+  submissionGraceRequestOptions,
+  waitForSubmissionGraceSave,
+} from '../../../src/lib/client/submission-grace.js';
 import { createAssessmentInstanceTrpcClient } from '../../../src/trpc/assessmentInstance/client.js';
 
 import { getQuestionFormData, isQuestionFormDirty } from './questionForm.js';
 import { createServerClock } from './serverClock.js';
 
-export function initializeExamGrace(
-  config: ExamGraceClientConfig,
+export function initializeSubmissionGrace(
+  config: SubmissionGraceClientConfig,
   { onResume }: { onResume: (remainingMS: number | null) => void },
 ) {
   const client = createAssessmentInstanceTrpcClient(config);
@@ -25,12 +25,15 @@ export function initializeExamGrace(
 
   const redirect = () => {
     skipNextFormConfirmation();
-    window.location.assign(getExamGraceOverviewUrl(config));
+    window.location.assign(getSubmissionGraceOverviewUrl(config));
   };
 
   const readStatus = async () => {
     const startedAt = performance.now();
-    const status = await client.examGrace.status.query(undefined, examGraceRequestOptions());
+    const status = await client.submissionGrace.status.query(
+      undefined,
+      submissionGraceRequestOptions(),
+    );
     if (status.phase !== 'untimed') serverClock.observeSample(status.serverNow, startedAt);
     return status;
   };
@@ -63,7 +66,7 @@ export function initializeExamGrace(
     }
     let saveDeadline =
       initialStatus && initialStatus.phase !== 'untimed' ? initialStatus.deadline : config.deadline;
-    let clientEnd = serverClock.toClientTime(saveDeadline) + EXAM_GRACE_CLIENT_DURATION_MS;
+    let clientEnd = serverClock.toClientTime(saveDeadline) + SUBMISSION_GRACE_CLIENT_DURATION_MS;
     const workspaceOnly = !!hasWorkspaceFiles && !dirty;
     if (!dirty && !workspaceOnly) {
       redirect();
@@ -83,7 +86,7 @@ export function initializeExamGrace(
     const modalElement = parseHTMLElement<HTMLDivElement>(
       document,
       Modal({
-        id: 'examGraceModal',
+        id: 'submissionGraceModal',
         title: 'Time limit expired',
         size: 'default',
         form: false,
@@ -136,7 +139,9 @@ export function initializeExamGrace(
     let saveId: string | undefined;
     // Only a save already attempted during the decision window can retry until the server cutoff.
     const saveEnd = () =>
-      saveId ? serverClock.toClientTime(saveDeadline) + EXAM_GRACE_SERVER_DURATION_MS : clientEnd;
+      saveId
+        ? serverClock.toClientTime(saveDeadline) + SUBMISSION_GRACE_SERVER_DURATION_MS
+        : clientEnd;
     let checkingExpiry = false;
     let finished = false;
     let timer: number;
@@ -255,13 +260,13 @@ export function initializeExamGrace(
       errorMessage.hidden = true;
       saveId ??= crypto.randomUUID();
       try {
-        const save = client.examGrace.save.mutate({
+        const save = client.submissionGrace.save.mutate({
           deadline: saveDeadline,
           variantId,
           saveId,
           formData: workspaceOnly ? null : formData,
         });
-        await waitForExamGraceSave(
+        await waitForSubmissionGraceSave(
           save.then(() => {
             if (finished) return;
             finished = true;

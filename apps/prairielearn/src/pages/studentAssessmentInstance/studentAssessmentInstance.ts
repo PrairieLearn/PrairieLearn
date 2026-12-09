@@ -13,16 +13,8 @@ import {
   updateAssessmentInstance,
 } from '../../lib/assessment.js';
 import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
-import { getExamGraceOverviewUrl } from '../../lib/client/exam-grace.js';
+import { getSubmissionGraceOverviewUrl } from '../../lib/client/submission-grace.js';
 import type { File } from '../../lib/db-types.js';
-import { createExamGraceClientConfig } from '../../lib/exam-grace-client.js';
-import {
-  canUseOrdinaryExamOverview,
-  isExamGraceEnabled,
-  resolveExamGraceDeadline,
-  selectOptionalExamGraceInstance,
-} from '../../lib/exam-grace-context.js';
-import { finishExamGraceIfEnabled } from '../../lib/exam-grace.js';
 import { deleteFile, uploadFile } from '../../lib/file-store.js';
 import {
   getGroupConfig,
@@ -34,6 +26,14 @@ import {
 import { canUserAssignGroupRoles } from '../../lib/groups.shared.js';
 import { idsEqual } from '../../lib/id.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
+import { createSubmissionGraceClientConfig } from '../../lib/submission-grace-client.js';
+import {
+  canUseOrdinaryExamOverview,
+  isSubmissionGraceEnabled,
+  resolveSubmissionGraceDeadline,
+  selectOptionalSubmissionGraceInstance,
+} from '../../lib/submission-grace-context.js';
+import { finishSubmissionGraceIfEnabled } from '../../lib/submission-grace.js';
 import clientFingerprint, { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import logPageView from '../../middlewares/logPageView.js';
 import selectAndAuthzAssessmentInstance, {
@@ -60,18 +60,18 @@ router.get(
       Object.assign(res.locals, instance);
       if (canUseOrdinaryExamOverview(instance)) return next();
     }
-    if (await isExamGraceEnabled(res.locals)) {
+    if (await isSubmissionGraceEnabled(res.locals)) {
       // After a PrairieTest reservation ends, ordinary access can no longer find it.
       const current =
         instance ??
-        (await selectOptionalExamGraceInstance({
+        (await selectOptionalSubmissionGraceInstance({
           assessmentInstanceId: params.assessment_instance_id,
           courseId: res.locals.course.id,
           courseInstanceId: res.locals.course_instance.id,
           userId: res.locals.user.id,
         }));
       if (current?.assessment.type === 'Exam' && current.assessment_instance.open) {
-        const expiry = await resolveExamGraceDeadline({
+        const expiry = await resolveSubmissionGraceDeadline({
           assessmentId: current.assessment.id,
           assessmentInstance: current.assessment_instance,
           userId: res.locals.user.id,
@@ -80,7 +80,7 @@ router.get(
         });
         if (expiry && expiry.deadline <= res.locals.req_date) {
           res.redirect(
-            getExamGraceOverviewUrl({
+            getSubmissionGraceOverviewUrl({
               courseInstanceId: res.locals.course_instance.id,
               assessmentInstanceId: current.assessment_instance.id,
             }),
@@ -217,7 +217,7 @@ router.post(
 
       const clientFingerprintId = await getClientFingerprintId(req, res);
       const grace = timeLimitFinish
-        ? await finishExamGraceIfEnabled(
+        ? await finishSubmissionGraceIfEnabled(
             res.locals as ResLocalsForPage<'assessment-instance'>,
             clientFingerprintId,
           )
@@ -330,14 +330,14 @@ router.get(
     res.locals.assessment_text_templated = assessment_text_templated;
 
     const showTimeLimitExpiredModal = req.query.timeLimitExpired === 'true';
-    const examGrace = await createExamGraceClientConfig(res.locals);
+    const submissionGrace = await createSubmissionGraceClientConfig(res.locals);
 
     if (!res.locals.assessment.team_work) {
       res.send(
         StudentAssessmentInstance({
           instance_question_rows,
           showTimeLimitExpiredModal,
-          examGrace,
+          submissionGrace,
           userCanDeleteAssessmentInstance: canDeleteAssessmentInstance(res.locals),
           resLocals: res.locals,
         }),
@@ -371,7 +371,7 @@ router.get(
       StudentAssessmentInstance({
         instance_question_rows,
         showTimeLimitExpiredModal,
-        examGrace,
+        submissionGrace,
         groupConfig,
         groupInfo,
         userCanAssignRoles,
