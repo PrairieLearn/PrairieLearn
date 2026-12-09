@@ -236,7 +236,7 @@ export function initializeSubmissionGrace(
       errorMessage.hidden = true;
       saveId ??= crypto.randomUUID();
       try {
-        const save = postSubmissionGraceAction(config.overviewUrl, {
+        const save = postSubmissionGraceAction(`${config.overviewUrl}/grace`, {
           __action: 'save',
           __csrf_token: config.csrfToken,
           deadline: saveDeadline,

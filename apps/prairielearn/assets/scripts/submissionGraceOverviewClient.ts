@@ -63,7 +63,7 @@ onDocumentReady(() => {
           timeout = window.setTimeout(() => void refresh(), remaining);
         } else {
           const finished = await postSubmissionGraceAction<{ status: string }>(
-            overviewUrl,
+            window.location.pathname,
             { __action: 'finish', __csrf_token: csrfToken },
             AbortSignal.timeout(5_000),
           );

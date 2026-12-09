@@ -36,11 +36,11 @@ export function fetchSubmissionGraceStatus(overviewUrl: string) {
 }
 
 export function postSubmissionGraceAction<T>(
-  overviewUrl: string,
+  actionUrl: string,
   fields: Record<string, string>,
   signal?: AbortSignal,
 ) {
-  return fetchGraceJson<T>(`${overviewUrl}/grace`, {
+  return fetchGraceJson<T>(actionUrl, {
     method: 'POST',
     body: new URLSearchParams(fields),
     signal,

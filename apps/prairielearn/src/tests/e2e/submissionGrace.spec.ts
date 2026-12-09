@@ -36,7 +36,7 @@ const graceStatusUrl = '**/time_remaining?grace=1';
 function isGraceAction(request: Request, action: 'save' | 'finish') {
   return (
     request.method() === 'POST' &&
-    new URL(request.url()).pathname.endsWith('/grace') &&
+    /\/grace\/?$/.test(new URL(request.url()).pathname) &&
     request.postDataJSON().__action === action
   );
 }
@@ -48,10 +48,10 @@ async function routeGraceAction(
 ) {
   const handler = async (route: Route) => {
     if (!isGraceAction(route.request(), action)) return route.fallback();
-    await page.unroute('**/grace', handler);
+    await page.unroute(/\/grace\/?$/, handler);
     await handle(route);
   };
-  await page.route('**/grace', handler);
+  await page.route(/\/grace\/?$/, handler);
 }
 
 function studentIdentity(testInfo: TestInfo) {
@@ -339,12 +339,12 @@ for (const { outcome, deadlineOffset } of [
       );
       await route.continue();
     });
-    await page.goto(`${exam.overviewUrl}/grace`);
+    await page.goto(`${exam.overviewUrl}/grace/`);
     if (deadlineOffset === SUBMISSION_GRACE_SERVER_DURATION_MS) {
       await expect(
         page.getByRole('heading', { name: 'Save your work on other tabs' }),
       ).toBeVisible();
-      await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+      await expect(page).toHaveURL(`${exam.overviewUrl}/grace/`);
     } else {
       await expect(page).toHaveURL(exam.overviewUrl);
     }

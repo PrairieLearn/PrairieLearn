@@ -1,14 +1,13 @@
 import type { CourseInstancePageAuthzData } from '../../../lib/authz-data-lib.js';
 import {
-  type Course,
   type CourseInstance,
   CourseInstanceSchema,
   type Institution,
   InstitutionSchema,
   type Question,
-  type User,
 } from '../../../lib/db-types.js';
 import { features } from '../../../lib/features/index.js';
+import type { ResLocalsForPage } from '../../../lib/res-locals.js';
 import {
   getPlanGrantsForPartialContexts,
   getPlanNamesFromPlanGrants,
@@ -89,14 +88,7 @@ export async function checkPlanGrants({
 }
 
 export async function checkPlanGrantsForQuestion(
-  locals: {
-    authz_data: AuthenticatedCourseRoles;
-    institution: Pick<Institution, 'id'>;
-    course: Pick<Course, 'id'>;
-    course_instance: Pick<CourseInstance, 'id'>;
-    authn_user: Pick<User, 'id'>;
-    user: Pick<User, 'id'>;
-  },
+  locals: ResLocalsForPage<'course-instance'>,
   question: Pick<Question, 'external_grading_image' | 'workspace_image'>,
 ) {
   if (userHasRole(locals.authz_data)) {
