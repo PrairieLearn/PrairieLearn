@@ -42,6 +42,24 @@ it('preserves mathematical symbols and XML punctuation in native Office Math', a
   expect(xml).not.toContain('&#x');
 });
 
+it('preserves math in question headings in Word', async () => {
+  const $ = load(`<article class="printing-question" data-question-number="1">
+    <div class="question-block"><div class="card-header"><h1>
+      Question 1 (10 points): Solve <span></span>
+    </h1></div></div>
+    <div class="question-body"><p>Question body</p></div>
+  </article>`);
+  $('span').attr('data-docx-math', '<math><mi>x</mi><mo>=</mo><mn>2</mn></math>');
+  const content = buildDocxContent($.html(), [], 700);
+  const zip = await JSZip.loadAsync(
+    await Packer.toBuffer(new Document({ sections: [{ children: content.children }] })),
+  );
+  const word = load(await zip.file('word/document.xml')!.async('string'), { xml: true });
+  const heading = word('w\\:p').first();
+  expect(heading.find('w\\:t, m\\:t').text()).toBe('Question 1 (10 points): Solve x=2');
+  expect(heading.find('m\\:oMath')).toHaveLength(1);
+});
+
 it('preserves response areas and matrix tables nested inside input groups', async () => {
   const html = `<article class="printing-question" data-question-number="1"><div class="question-body">
     <div class="input-group"><div class="printing-response-area"><div class="printing-response-instructions">At most 250 words</div><div class="printing-response-lines" data-docx-height="128"></div></div></div>
