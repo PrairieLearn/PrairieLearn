@@ -1,6 +1,7 @@
 import html
 import pathlib
 import random
+import re
 from enum import Enum
 from sys import get_int_max_str_digits
 from typing import Any, assert_never
@@ -529,7 +530,11 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
         and submitted_answer is not None
         and not (isinstance(submitted_answer, str) and not submitted_answer.strip())
     ):
-        from mathjson_utils import MathJsonStudentError, raw_mathjson_to_sympy_expr
+        from mathjson_utils import (
+            MathJsonScope,
+            MathJsonStudentError,
+            raw_mathjson_to_sympy_expr,
+        )
 
         try:
             expr = raw_mathjson_to_sympy_expr(
@@ -537,6 +542,14 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
                 allow_sets=allow_sets,
                 allow_trig=allow_trig,
                 simplify_expression=simplify_expression,
+                scope=MathJsonScope(
+                    symbols={psu.greek_unicode_transform(v) for v in variables}
+                    | psu.get_builtin_constants(allow_complex=allow_complex),
+                    functions={psu.greek_unicode_transform(f) for f in custom_functions}
+                    | psu.get_builtin_callable_functions(
+                        allow_sets=allow_sets, allow_trig_functions=allow_trig
+                    ),
+                ),
             )
             parsed = _apply_parse_constraints_to_sympy_expr(
                 expr,
@@ -551,6 +564,16 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
         except MathJsonStudentError as exc:
             result = psu.SympyParseFailure(f"Parse error: {html.escape(str(exc))}")
         except psu.BaseSympyError as exc:
+            # CE calls the ± notation Measurement, not a name the student entered.
+            if (
+                isinstance(exc, psu.HasInvalidFunctionError)
+                and exc.text in {"Measurement", "PlusMinus"}
+                and isinstance(
+                    latex := data["raw_submitted_answers"].get(name + "-latex"), str
+                )
+                and re.search(r"\\pm(?![a-zA-Z])|±", latex)
+            ):
+                exc = psu.HasInvalidSymbolError("±")
             result = psu.format_sympy_parse_error(
                 None, exc, allow_complex=allow_complex
             )

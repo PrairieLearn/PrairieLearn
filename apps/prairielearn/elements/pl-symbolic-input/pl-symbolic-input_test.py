@@ -522,11 +522,16 @@ def test_mathjson_submission_reapplies_variable_checks(
         'variables="x"',
         f'display-simplified-expression="{str(simplify_expression).lower()}"',
     )
-    data = make_question_data(submitted_answers={"test": "y", "test-json": '"y"'})
+    data = make_question_data(
+        submitted_answers={
+            "test": "x+z-z",
+            "test-json": '["Add","x",["Subtract","z","z"]]',
+        }
+    )
 
     symbolic_input.parse(element_html, data)
 
-    assert "test" in data["format_errors"]
+    assert 'invalid symbol "z"' in data["format_errors"]["test"]
     assert data["submitted_answers"]["test"] is None
 
 
@@ -540,12 +545,15 @@ def test_mathjson_submission_reapplies_custom_function_checks(
         f'display-simplified-expression="{str(simplify_expression).lower()}"',
     )
     data = make_question_data(
-        submitted_answers={"test": "f(x)", "test-json": '["Apply", "f", "x"]'}
+        submitted_answers={
+            "test": "0*f(x)",
+            "test-json": '["Multiply",0,["Apply","f","x"]]',
+        }
     )
 
     symbolic_input.parse(element_html, data)
 
-    assert "test" in data["format_errors"]
+    assert 'invalid function "f"' in data["format_errors"]["test"]
     assert data["submitted_answers"]["test"] is None
 
 
@@ -558,6 +566,27 @@ def test_mathjson_parse_error_escapes_student_details() -> None:
         data["format_errors"]["test"]
         == "Parse error: Formula editor parse error: x&lt;y &amp; z"
     )
+
+
+@pytest.mark.parametrize(
+    ("submission", "mathjson", "message"),
+    [
+        ("floor(2)", ["Floor", 2], 'invalid function "floor"'),
+        ("j-j", ["Subtract", "j", "j"], 'invalid symbol "j"'),
+        ("0.1*0", ["Multiply", {"num": "0.1"}, 0], "floating-point number"),
+    ],
+)
+def test_mathjson_rejects_disallowed_operands_before_evaluation(
+    submission: str, mathjson: MathJsonExpression, message: str
+) -> None:
+    data = make_question_data(
+        submitted_answers={"test": submission, "test-json": json.dumps(mathjson)}
+    )
+    symbolic_input.parse(
+        build_element_html('formula-editor="true"', 'allow-trig-functions="false"'),
+        data,
+    )
+    assert message in data["format_errors"]["test"]
 
 
 @pytest.mark.parametrize(

@@ -63,9 +63,10 @@ const backendErrorCases = [
     message: String.raw`Parse error: Formula editor parse errors: unexpected-command: \left; unexpected-delimiter: (`,
   },
   {
-    name: 'student-safe conversion errors',
+    name: 'disallowed set notation',
     mathJson: ['Add', ['Set', 1], 2],
-    message: 'Parse error: Expected a numeric expression.',
+    message:
+      'Your answer contains set notation, but set notation is not allowed for this question.',
   },
   {
     name: 'arity conversion errors',
