@@ -1,4 +1,4 @@
-import { loadSqlEquiv, queryRow, queryRows } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryRows } from '@prairielearn/postgres';
 
 import { type AuditEvent, AuditEventSchema, type EnumAuditEventAction } from '../lib/db-types.js';
 
@@ -77,7 +77,7 @@ export async function selectAuditEventsByInstitutionId({
   );
 }
 
-type InsertAuditEventParams = SupportedTableActionCombination & {
+export type InsertAuditEventParams = SupportedTableActionCombination & {
   action: EnumAuditEventAction;
   rowId: string;
   /** Most events should have an associated authenticated user */
@@ -104,30 +104,7 @@ type InsertAuditEventParams = SupportedTableActionCombination & {
   institutionId?: string | null;
 };
 
-/**
- * Inserts a new audit event. This should be done after the action has been performed.
- *
- * @param params Parameters for the audit event
- * @param params.action - The action that was performed
- * @param params.actionDetail - e.g. the column name that was updated
- * @param params.agentAuthnUserId - ID of the authenticated user performing the action
- * @param params.agentUserId - ID of the authorized user performing the action
- * @param params.context - Additional context, typically empty
- * @param params.courseId - Inferred from `course_instance_id`, `group_id`, `assessment_id`, `assessment_instance_id`, `assessment_question_id`
- * @param params.courseInstanceId - Inferred from `group_id`, `assessment_id`, `assessment_instance_id`, `assessment_question_id`
- * @param params.groupId - ID of the affected group
- * @param params.enrollmentId - ID of the affected enrollment
- * @param params.institutionId - Inferred from `subject_user_id`, `course_id`, `course_instance_id`, `group_id`, `assessment_id`, `assessment_instance_id`, `assessment_question_id`
- * @param params.newRow - The new row data
- * @param params.oldRow - The old row data
- * @param params.rowId - primary key ID of the affected row
- * @param params.subjectUserId - ID of the affected user
- * @param params.tableName - The name of the table that was affected
- * @param params.assessment_id - Inferred from `assessment_instance_id`, `assessment_question_id`
- * @param params.assessmentInstanceId - ID of the affected assessment instance
- * @param params.assessmentQuestionId - ID of the affected assessment question
- */
-export async function insertAuditEvent(params: InsertAuditEventParams): Promise<AuditEvent> {
+function resolveAuditEventParams(params: InsertAuditEventParams) {
   const {
     action,
     actionDetail: action_detail,
@@ -136,7 +113,7 @@ export async function insertAuditEvent(params: InsertAuditEventParams): Promise<
     assessmentId: assessment_id,
     assessmentInstanceId: assessment_instance_id,
     assessmentQuestionId: assessment_question_id,
-    context = {},
+    context,
     courseId: course_id,
     courseInstanceId: course_instance_id,
     enrollmentId: enrollment_id,
@@ -203,7 +180,7 @@ export async function insertAuditEvent(params: InsertAuditEventParams): Promise<
         ? assessment_question_id
         : ((table_name === 'assessment_questions' ? row_id : null) ??
           inferred_assessment_question_id),
-    context,
+    context: context ?? {},
     course_id:
       course_id !== undefined
         ? course_id
@@ -243,5 +220,73 @@ export async function insertAuditEvent(params: InsertAuditEventParams): Promise<
     );
   }
 
-  return await queryRow(sql.insert_audit_event, resolvedParams, AuditEventSchema);
+  return {
+    ...resolvedParams,
+    action_detail: resolvedParams.action_detail ?? null,
+    assessment_id: resolvedParams.assessment_id ?? null,
+    assessment_instance_id: resolvedParams.assessment_instance_id ?? null,
+    assessment_question_id: resolvedParams.assessment_question_id ?? null,
+    course_id: resolvedParams.course_id ?? null,
+    course_instance_id: resolvedParams.course_instance_id ?? null,
+    enrollment_id: resolvedParams.enrollment_id ?? null,
+    team_id: resolvedParams.team_id ?? null,
+    institution_id: resolvedParams.institution_id ?? null,
+    subject_user_id: resolvedParams.subject_user_id ?? null,
+  };
+}
+
+/**
+ * Inserts multiple audit events in a single statement. This should be done
+ * after the audited actions have been performed, and inside the same
+ * transaction when possible.
+ *
+ * Returned events are ordered to match `events`.
+ */
+export async function insertAuditEvents(events: InsertAuditEventParams[]): Promise<AuditEvent[]> {
+  if (events.length === 0) return [];
+
+  const resolvedEvents = events.map((event, ord) => ({
+    ord,
+    ...resolveAuditEventParams(event),
+  }));
+
+  const auditEvents = await queryRows(
+    sql.insert_audit_events,
+    { events: JSON.stringify(resolvedEvents) },
+    AuditEventSchema,
+  );
+
+  // `RETURNING` does not promise input order, but `id` follows the insert order
+  // that `ORDER BY ord` fixed.
+  return auditEvents.sort((a, b) =>
+    BigInt(a.id) < BigInt(b.id) ? -1 : BigInt(a.id) > BigInt(b.id) ? 1 : 0,
+  );
+}
+
+/**
+ * Inserts a new audit event. This should be done after the action has been performed.
+ *
+ * @param params Parameters for the audit event
+ * @param params.action - The action that was performed
+ * @param params.actionDetail - e.g. the column name that was updated
+ * @param params.agentAuthnUserId - ID of the authenticated user performing the action
+ * @param params.agentUserId - ID of the authorized user performing the action
+ * @param params.context - Additional context, typically empty
+ * @param params.courseId - Inferred from `course_instance_id`, `group_id`, `assessment_id`, `assessment_instance_id`, `assessment_question_id`
+ * @param params.courseInstanceId - Inferred from `group_id`, `assessment_id`, `assessment_instance_id`, `assessment_question_id`
+ * @param params.groupId - ID of the affected group
+ * @param params.enrollmentId - ID of the affected enrollment
+ * @param params.institutionId - Inferred from `subject_user_id`, `course_id`, `course_instance_id`, `group_id`, `assessment_id`, `assessment_instance_id`, `assessment_question_id`
+ * @param params.newRow - The new row data
+ * @param params.oldRow - The old row data
+ * @param params.rowId - primary key ID of the affected row
+ * @param params.subjectUserId - ID of the affected user
+ * @param params.tableName - The name of the table that was affected
+ * @param params.assessment_id - Inferred from `assessment_instance_id`, `assessment_question_id`
+ * @param params.assessmentInstanceId - ID of the affected assessment instance
+ * @param params.assessmentQuestionId - ID of the affected assessment question
+ */
+export async function insertAuditEvent(params: InsertAuditEventParams): Promise<AuditEvent> {
+  const [auditEvent] = await insertAuditEvents([params]);
+  return auditEvent;
 }

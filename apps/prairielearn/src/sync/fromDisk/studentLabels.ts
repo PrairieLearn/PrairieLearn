@@ -1,7 +1,7 @@
 import { execute, runInTransactionAsync } from '@prairielearn/postgres';
 
 import { type CourseInstance } from '../../lib/db-types.js';
-import { insertAuditEvent } from '../../models/audit-event.js';
+import { type InsertAuditEventParams, insertAuditEvents } from '../../models/audit-event.js';
 import {
   createStudentLabel,
   deleteStudentLabel,
@@ -55,6 +55,7 @@ export async function syncStudentLabels(
       await updateStudentLabel({ label: existing, name: label.name, color: label.color });
     }
 
+    const auditEvents: InsertAuditEventParams[] = [];
     for (const label of labelsToDelete) {
       const enrollments = await selectEnrollmentsInStudentLabel(label);
       const labelEnrollments = await selectStudentLabelEnrollmentsForLabel(label);
@@ -62,7 +63,7 @@ export async function syncStudentLabels(
       const userIdByEnrollmentId = new Map(enrollments.map((e) => [e.id, e.user_id]));
 
       for (const sle of labelEnrollments) {
-        await insertAuditEvent({
+        auditEvents.push({
           tableName: 'student_label_enrollments',
           action: 'delete',
           actionDetail: 'enrollment_removed',
@@ -79,5 +80,7 @@ export async function syncStudentLabels(
 
       await deleteStudentLabel(label);
     }
+
+    await insertAuditEvents(auditEvents);
   });
 }
