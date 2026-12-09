@@ -46,12 +46,12 @@ async function routeGraceAction(
   action: 'save' | 'finish',
   handle: (route: Route) => Promise<void>,
 ) {
-  const handler = async (route: Route) => {
-    if (!isGraceAction(route.request(), action)) return route.fallback();
-    await page.unroute(/\/grace\/?$/, handler);
+  let intercepted = false;
+  await page.route(/\/grace\/?$/, async (route) => {
+    if (intercepted || !isGraceAction(route.request(), action)) return route.fallback();
+    intercepted = true;
     await handle(route);
-  };
-  await page.route(/\/grace\/?$/, handler);
+  });
 }
 
 function studentIdentity(testInfo: TestInfo) {
