@@ -173,7 +173,7 @@
 
 {{#submission}}
     <table 
-        id="{{name}}_sp_table" 
+        id="{{submission_id}}"
         class="pl-radio-matrix-container
             table table-sm
             table-hover table-striped
@@ -192,13 +192,13 @@
                 <tr class="radio-matrix-header  ">
                     <th scope="col" class="px-2"></th>
                     {{#options}}
-                        <th id="{{name}}-submission-{{radio_matrix_name}}-{{option_id}}" scope="col" class="px-2">{{{html}}}</th>
+                        <th id="{{submission_id}}-{{radio_matrix_name}}-{{option_id}}" scope="col" class="px-2">{{{html}}}</th>
                     {{/options}}
                 </tr>
                 <!-- Statement Rows -->
                 {{#statement_list}}
-                    <tr class="radio-matrix-row {{#is_even_row}}even{{/is_even_row}} {{^is_even_row}}odd{{/is_even_row}} table-light align-middle" id="{{name}}-submission-statement-{{statement_id}}">
-                        <th id="{{name}}-submission-statement-label-{{statement_id}}" scope="row" class="statement-text">
+                    <tr class="radio-matrix-row {{#is_even_row}}even{{/is_even_row}} {{^is_even_row}}odd{{/is_even_row}} table-light align-middle" id="{{submission_id}}-statement-{{statement_id}}">
+                        <th id="{{submission_id}}-statement-label-{{statement_id}}" scope="row" class="statement-text">
                             {{{html}}}
                             {{#display_score_badge}}
                                 {{#correct}}
@@ -244,7 +244,7 @@
                                         {{^editable}}disabled{{/editable}} 
                                         {{#editable}}name="{{statement_name}}"{{/editable}}
                                         value="{{index}}" 
-                                        aria-labelledby="{{name}}-submission-statement-label-{{statement_id}} {{name}}-submission-{{radio_matrix_name}}-{{value.option_id}}"
+                                        aria-labelledby="{{submission_id}}-statement-label-{{statement_id}} {{submission_id}}-{{radio_matrix_name}}-{{value.option_id}}"
                                     >
                                 </label>
                             </td>

@@ -193,7 +193,7 @@ def build_radio_matrix_list(element: lxml.html.HtmlElement, data: pl.QuestionDat
         correct_answer_list = data["correct_answers"].get(name, [])
         partial_score = data["partial_scores"].get(name, {"score": None})
         score = partial_score.get("score", None)
-        display_score_badge = score is not None and not hide_score_badge  
+        display_score_badge = score is not None 
 
 
     radio_matrix_list = []
@@ -401,7 +401,6 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
         "allow-blank",
         "aria-label",
         "builtin-grading",
-        "reset-button",
         "fixed-options-order",
         "fixed-order",
         "hide-score-badge",
@@ -412,10 +411,10 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
         "number-statements",
         "partial-credit",
         "preset-options",
-        "statement-column-width",
         "repeat-header",
         "reset-button",
         "show-help-text",
+        "statement-column-width",
         "weight",
     ]
     pl.check_attribs(element, required_attribs, optional_attribs)
@@ -439,6 +438,10 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
         if pl.has_attrib(element, "weight"):
             raise ValueError(
                 '"weight" should not be set when builtin-grading is false.'
+            )
+        if pl.has_attrib(element, "hide-score-badge"):
+            raise ValueError(
+                '"hide-score-badge" should not be set when builtin-grading is false.'
             )
 
         for child in element:
@@ -577,8 +580,8 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
         chosen_option_names.append(opt["name"])
 
      # Build the statements to display to the student.
+    display_statements = []
     if builtin_grading:
-        display_statements = []
         correct_matches = []
         for i, statement in enumerate(statements):
             if nota and statement["match"] not in chosen_option_names:
@@ -598,7 +601,6 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
         data["params"][name] = (display_statements, display_options)
         data["correct_answers"][name] = correct_matches
     else:
-        display_statements = []
         for i, statement in enumerate(statements):
             keyed_statement = {
                 "key": str(i),
@@ -608,6 +610,9 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
 
         data["params"][name] = (display_statements, display_options)
         data["correct_answers"][name] = None
+    
+    if len(display_options) ==1:
+        raise ValueError("Only 1 option is displayed, please consider reframing the question")
 
     radio_solvability_error = ""
     
@@ -796,11 +801,6 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         element, "hide-score-badge", HIDE_SCORE_BADGE_DEFAULT
     )
 
-    if not builtin_grading:
-        partial_credit = False
-
-    show_answer_feedback = not hide_score_badge
-
     html = ""
     format_instructions = ""
     allow_blank_instruction = (
@@ -899,6 +899,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         html_params = {
             "aria_label": aria_label,
             "submission": True,
+            "submission_id": f"pl-radio-matrix-submission-{pl.get_uuid()}",
             "radio_matrix_list": radio_matrix_list,
             "statement-column-width": statement_column_width_str,
             "options": display_options,
@@ -954,10 +955,17 @@ def test(element_html: str, data: pl.ElementTestData) -> None:
     element = lxml.html.fragment_fromstring(element_html)
     name = pl.get_string_attrib(element, "answers-name")
     weight = pl.get_integer_attrib(element, "weight", WEIGHT_DEFAULT)
-
     display_statements, display_options = data["params"][name]
     display_option_count = len(display_options)
     correct_answers = data["correct_answers"].get(name, [])
+    min_response_per_option = pl.get_integer_attrib(
+            element, "min-response-per-option", MIN_RESPONSE_PER_OPTION_DEFAULT
+        )
+    max_response_per_option = pl.get_integer_attrib(
+            element, "max-response-per-option", MAX_RESPONSE_PER_OPTION_DEFAULT
+        )
+    
+    has_limit = min_response_per_option is not None or max_response_per_option is not None 
 
     result = data["test_type"]
 
@@ -966,16 +974,41 @@ def test(element_html: str, data: pl.ElementTestData) -> None:
         # Still test that valid and invalid submissions are handled correctly
 
         if result in {"correct", "incorrect"}:
-            for i in range(len(display_statements)):
-                expected_html_name = get_form_name(name, i)
-                data["raw_submitted_answers"][expected_html_name] = random.randint(0, display_option_count - 1)
+            if not has_limit:
+                for i in range(len(display_statements)):
+                    expected_html_name = get_form_name(name, i)
+                    data["raw_submitted_answers"][expected_html_name] = random.randint(0, display_option_count - 1)
+            else:
+                statement_count = len(display_statements)
+                minimum = min_response_per_option or 0
+                maximum = max_response_per_option if max_response_per_option is not None else statement_count
+                remaining = min(statement_count, maximum * display_option_count)
+                answers = [-1] * (statement_count - remaining)
+                # statements that must be left blank
+                # prepare() catches unsolveable matrix so we can assume
+                # blank is allowed here
+                # if all statements must be filled,
+                # then answers is empty
+                options = list(range(display_option_count))
+                random.shuffle(options)
+                for i, option in enumerate(options):
+                    options_left = display_option_count - i - 1
+                    # Leave enough responses and capacity for the remaining options.
+                    count = random.randint(
+                        max(minimum, remaining - maximum * options_left),
+                        min(maximum, remaining - minimum * options_left),
+                    )
+                    answers.extend([option] * count)
+                    remaining -= count
+                random.shuffle(answers)
+                # at the end, answers is guarenteed to have the same size as display_statements
+                for i, answer in enumerate(answers):
+                    data["raw_submitted_answers"][get_form_name(name, i)] = answer
         elif result == "invalid":
             for i in range(len(display_statements)):
-                # Note that we deliberately do NOT write `None` values to `data["raw_submitted_answers"]`.
-                # This mimics what a browser does when no value is selected: we simply get no value
-                # for that form field.
                 expected_html_name = get_form_name(name, i)
-                data["format_errors"][expected_html_name] = "No answer was submitted."
+                data["raw_submitted_answers"][expected_html_name] = "invalid"
+                data["format_errors"][expected_html_name] = "INVALID choice"
     
         return
     else:
@@ -986,16 +1019,26 @@ def test(element_html: str, data: pl.ElementTestData) -> None:
                 data["raw_submitted_answers"][expected_html_name] = correct_answer
             data["partial_scores"][name] = {"score": 1, "weight": weight}
         elif result == "incorrect":
-            for i in range(len(correct_answers)):
-                expected_html_name = get_form_name(name, i)
-                incorrect_answer = (correct_answers[i] + 1) % display_option_count
-                data["raw_submitted_answers"][expected_html_name] = incorrect_answer
+            incorrect_answers = []
+            if has_limit:
+                # Rotating all labels together preserves the per-option count bounds.
+                offset = random.randrange(1, display_option_count)
+                incorrect_answers = [(answer + offset) % display_option_count for answer in correct_answers]
+            else:
+                incorrect_answers = [select_incorrect_answer(display_option_count, answer) for answer in correct_answers]
+            for i, incorrect_answer in enumerate(incorrect_answers):
+                data["raw_submitted_answers"][get_form_name(name, i)] = incorrect_answer
             data["partial_scores"][name] = {"score": 0, "weight": weight}
         elif result == "invalid":
             for i in range(len(correct_answers)):
-                # Note that we deliberately do NOT write `None` values to `data["raw_submitted_answers"]`.
-                # This mimics what a browser does when no value is selected: we simply get no value
-                # for that form field.
                 expected_html_name = get_form_name(name, i)
-                data["format_errors"][expected_html_name] = "No answer was submitted."
+                data["raw_submitted_answers"][expected_html_name] = "invalid"
+                data["format_errors"][expected_html_name] = "INVALID choice"
             data["partial_scores"][name] = {"score": 0, "weight": weight}
+
+def select_incorrect_answer(n:int, i:int) -> int:
+    # return an incorrect answer
+    # n is the length of display options 
+    # i is the correct answer
+    x = random.randrange(n - 1)
+    return x + 1 if x >= i else x
