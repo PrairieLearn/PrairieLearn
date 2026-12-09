@@ -1,6 +1,6 @@
--- What PrairieLearn stores as an OAuth authorization server: registered clients, grants, sessions,
--- codes, and tokens. The oidc-provider library defines each record's payload; this table is its
--- storage adapter's only table.
+-- What PrairieLearn stores as an OAuth authorization server: grants, sessions, codes, and
+-- tokens. The oidc-provider library defines each record's payload; this table is its storage
+-- adapter's only table.
 CREATE TABLE IF NOT EXISTS oauth_records (
   -- The library's name for the kind of record, such as `Grant` or `AccessToken`.
   model text NOT NULL,
@@ -13,7 +13,9 @@ CREATE TABLE IF NOT EXISTS oauth_records (
   uid text,
   -- The user a grant, session, code, or token belongs to.
   user_id bigint REFERENCES users ON UPDATE CASCADE ON DELETE CASCADE,
-  expires_at timestamptz,
+  -- The client display name captured at approval, shown on the user's settings page.
+  client_name text,
+  expires_at timestamptz NOT NULL,
   -- Codes and refresh tokens work once. A second use means the value was copied.
   consumed_at timestamptz,
   PRIMARY KEY (model, id)
@@ -24,3 +26,5 @@ CREATE INDEX IF NOT EXISTS oauth_records_grant_id_idx ON oauth_records (grant_id
 CREATE INDEX IF NOT EXISTS oauth_records_user_id_idx ON oauth_records (user_id);
 
 CREATE INDEX IF NOT EXISTS oauth_records_uid_idx ON oauth_records (uid);
+
+CREATE INDEX IF NOT EXISTS oauth_records_expires_at_idx ON oauth_records (expires_at);

@@ -222,7 +222,6 @@ export const ConfigSchema = z.object({
   cronIntervalWorkspaceHostLoadsSec: z.number().default(10),
   cronIntervalWorkspaceHostTransitionsSec: z.number().default(10),
   cronIntervalChunksHostAutoScalingSec: z.number().default(10),
-  cronIntervalCourseAgentReviewResultsSec: z.number().default(60),
   cronIntervalCleanTimeSeriesSec: z.number().default(10 * 60),
   cronIntervalFetchNewsItemsSec: z.number().default(5 * 60),
   cronDailySec: z.number().default(8 * 60 * 60),
@@ -661,10 +660,13 @@ export const ConfigSchema = z.object({
    */
   aiQuestionGenerationRateLimitDollars: z.number().default(1),
   /**
-   * The hourly spending limit for the course agent, in US dollars. This is applied per user,
-   * across courses and conversations.
+   * The course agent's spending limits in US dollars, applied per user across courses and
+   * conversations. The session limit covers fixed five-hour UTC windows and the weekly limit
+   * covers seven-day windows resetting Monday at 00:00 UTC. Turn the agent off with its feature
+   * flag rather than a zero limit.
    */
-  courseAgentRateLimitDollars: z.number().default(50),
+  courseAgentSessionLimitDollars: z.number().positive().default(2),
+  courseAgentWeeklyLimitDollars: z.number().positive().default(10),
   /** What the course agent is charged for each web search command, in US dollars. */
   courseAgentWebSearchCallCostDollars: z.number().default(0.01),
   /**
@@ -702,11 +704,6 @@ export const ConfigSchema = z.object({
    * the service.
    */
   courseAgentServiceToken: KeyRingSchema.nullable().prefault(null),
-  /**
-   * How many agents one IP address can register with the MCP server's OAuth authorization server
-   * per hour. Generous, because a campus can share one address. Needs `nonVolatileRedisUrl`.
-   */
-  mcpOauthRegistrationsPerHour: z.number().default(60),
   /** URL of an RSS feed to display news alerts on the homepage. Set to null to disable. */
   newsFeedUrl: z.string().nullable().default(null),
   /** URL of the blog to link to from the news alert. If not set, no "View all posts" link is shown. */

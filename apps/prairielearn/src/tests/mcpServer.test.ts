@@ -12,7 +12,8 @@ import { afterAll, assert, beforeAll, describe, expect, test } from 'vitest';
 
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
-import { OauthRecordAdapter } from '../ee/lib/oauth/adapter.js';
+import * as cleanOauthRecords from '../ee/cron/cleanOauthRecords.js';
+import { OauthRecordAdapter } from '../ee/mcp/oauth/adapter.js';
 import { selectOptionalOauthRecord } from '../ee/models/oauth-record.js';
 import { config } from '../lib/config.js';
 import {
@@ -44,7 +45,51 @@ async function refresh(client_id: string, refresh_token: string) {
 }
 
 // Nothing listens here: the tests read the redirect instead of following it.
-const REDIRECT_URI = 'http://127.0.0.1:9/callback';
+const LOCAL_REDIRECT_URI = 'http://127.0.0.1:9/callback';
+const WEB_REDIRECT_URI = 'https://web-agent.example/callback';
+
+const AGENT_CLIENT_ID = 'https://agent.example/client.json';
+const WEB_AGENT_CLIENT_ID = 'https://web-agent.example/client.json';
+const INSECURE_WEB_CLIENT_ID = 'https://insecure-web.example/client.json';
+const STALE_SCOPE_CLIENT_ID = 'https://stale-scope.example/client.json';
+
+const CIMD_DOCUMENTS: Record<string, Record<string, unknown>> = {
+  [AGENT_CLIENT_ID]: {
+    client_id: AGENT_CLIENT_ID,
+    client_name: 'Test agent\u0007',
+    redirect_uris: [LOCAL_REDIRECT_URI],
+    token_endpoint_auth_method: 'none',
+    grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'],
+  },
+  [WEB_AGENT_CLIENT_ID]: {
+    client_id: WEB_AGENT_CLIENT_ID,
+    client_name: 'Web agent',
+    application_type: 'web',
+    redirect_uris: [WEB_REDIRECT_URI],
+    token_endpoint_auth_method: 'none',
+    grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'],
+  },
+  [INSECURE_WEB_CLIENT_ID]: {
+    client_id: INSECURE_WEB_CLIENT_ID,
+    client_name: 'Insecure web agent',
+    application_type: 'web',
+    redirect_uris: ['http://insecure-web.example/callback'],
+    token_endpoint_auth_method: 'none',
+    grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'],
+  },
+  [STALE_SCOPE_CLIENT_ID]: {
+    client_id: STALE_SCOPE_CLIENT_ID,
+    client_name: 'Stale scope agent',
+    redirect_uris: [LOCAL_REDIRECT_URI],
+    token_endpoint_auth_method: 'none',
+    scope: 'stale:scope',
+    grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'],
+  },
+};
 
 const siteUrl = `http://localhost:${config.serverPort}`;
 
@@ -54,37 +99,33 @@ function newBrowser(jar?: InstanceType<typeof fetchCookie.toughCookie.CookieJar>
 type Browser = ReturnType<typeof newBrowser>;
 
 /**
- * Connects an agent the way a real one does: it registers, the signed-in user approves it in a
- * browser (`browser` keeps that browser's cookies), and it exchanges the code for tokens.
+ * Connects an agent via CIMD: the server fetches its metadata document from `clientId`, the
+ * signed-in user approves it in a browser (`browser` keeps that browser's cookies), and the
+ * agent exchanges the code for tokens.
  */
 async function connect({
   browser = newBrowser(),
+  clientId = AGENT_CLIENT_ID,
+  redirectUri = LOCAL_REDIRECT_URI,
+  resource = `${siteUrl}/pl/mcp`,
   scope = 'skills:read',
-}: { browser?: Browser; scope?: string } = {}) {
-  const registration = await fetch(`${siteUrl}/pl/oauth/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      client_name: 'Test agent',
-      redirect_uris: [REDIRECT_URI],
-      token_endpoint_auth_method: 'none',
-      // Claude Code names the scope it will ask for, which the library only accepts if it knows it.
-      scope,
-    }),
-  });
-  assert.equal(registration.status, 201);
-  const { client_id } = (await registration.json()) as { client_id: string };
-
+}: {
+  browser?: Browser;
+  clientId?: string;
+  redirectUri?: string;
+  resource?: string;
+  scope?: string;
+} = {}) {
   const verifier = crypto.randomBytes(32).toString('base64url');
   const approvalPage = await browser(
     `${siteUrl}/pl/oauth/authorize?${new URLSearchParams({
       response_type: 'code',
-      client_id,
-      redirect_uri: REDIRECT_URI,
+      client_id: clientId,
+      redirect_uri: redirectUri,
       code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
       code_challenge_method: 'S256',
       scope,
-      resource: `${siteUrl}/pl/mcp`,
+      resource,
     })}`,
   );
   assert.equal(approvalPage.status, 200);
@@ -116,15 +157,16 @@ async function connect({
     body: new URLSearchParams({
       grant_type: 'authorization_code',
       code,
-      client_id,
-      redirect_uri: REDIRECT_URI,
+      client_id: clientId,
+      redirect_uri: redirectUri,
       code_verifier: verifier,
     }),
   });
   assert.equal(tokens.status, 200);
   return {
-    client_id,
+    client_id: clientId,
     approvalPageText: $('h1').parent().text(),
+    approvalAlertText: $('.alert-warning').text(),
     tokens: (await tokens.json()) as { access_token: string; refresh_token: string },
   };
 }
@@ -165,48 +207,106 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
   const originalConfig = {
     isEnterprise: config.isEnterprise,
     features: config.features,
-    mcpOauthRegistrationsPerHour: config.mcpOauthRegistrationsPerHour,
   };
+  const originalFetch = globalThis.fetch;
+  let capturedCimdUserAgent: string | null = null;
+  let cimdFetchCount = 0;
 
   beforeAll(async () => {
+    // Serve test CIMD documents in-process so authorization flows do not make network requests.
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (Object.hasOwn(CIMD_DOCUMENTS, url)) {
+        cimdFetchCount++;
+        capturedCimdUserAgent = new Headers(init?.headers).get('user-agent');
+        return new Response(JSON.stringify(CIMD_DOCUMENTS[url]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return await originalFetch(input, init);
+    };
+
     // Enterprise routes must be mounted before starting the test server.
     Object.assign(config, {
       isEnterprise: true,
       features: { ...config.features, 'mcp-server': true },
-      // Registrations are counted in Redis across test runs.
-      mcpOauthRegistrationsPerHour: Infinity,
     });
     await helperServer.before()();
   });
 
   afterAll(helperServer.after);
   afterAll(() => {
+    globalThis.fetch = originalFetch;
     Object.assign(config, originalConfig);
   });
 
-  test('a request without a token is told where to sign in', async function () {
-    const res = await fetch(`${siteUrl}/pl/mcp`, { method: 'POST' });
+  test('a request without a token is told where to sign in with CIMD discovery', async function () {
+    const res = await fetch(`${siteUrl}/pl/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{invalid json',
+    });
     assert.equal(res.status, 401);
+    assert.isNull(res.headers.get('access-control-allow-origin'));
     assert.include(
       res.headers.get('www-authenticate'),
       `resource_metadata="${siteUrl}/.well-known/oauth-protected-resource/pl/mcp"`,
     );
 
+    const crossOrigin = await fetch(`${siteUrl}/pl/mcp`, {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+    });
+    assert.equal(crossOrigin.status, 403);
+    assert.isNull(crossOrigin.headers.get('access-control-allow-origin'));
+
     const resource = await fetch(`${siteUrl}/.well-known/oauth-protected-resource/pl/mcp`);
     const issuer = `${siteUrl}/pl/oauth`;
-    assert.deepEqual((await resource.json()).authorization_servers, [issuer]);
+    const resourceMetadata = await resource.json();
+    assert.deepEqual(resourceMetadata.authorization_servers, [issuer]);
+    assert.sameMembers(resourceMetadata.scopes_supported, [
+      'skills:read',
+      'course:sync',
+      'course_data:read',
+    ]);
 
     // The address RFC 8414 gives for an issuer with a path, which is not where the library is.
     const server = await fetch(`${siteUrl}/.well-known/oauth-authorization-server/pl/oauth`);
+    assert.equal(server.headers.get('access-control-allow-origin'), '*');
     const metadata = await server.json();
     assert.equal(metadata.issuer, issuer);
     assert.equal(metadata.token_endpoint, `${issuer}/token`);
-    assert.equal(metadata.registration_endpoint, `${issuer}/register`);
+    assert.isUndefined(metadata.registration_endpoint);
+    assert.isTrue(metadata.client_id_metadata_document_supported);
+    assert.deepEqual(metadata.token_endpoint_auth_methods_supported, ['none']);
+
+    // Token requests must reject cross-origin requests before oidc-provider reflects Origin.
+    const tokenCrossOrigin = await fetch(`${issuer}/token`, {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example' },
+    });
+    assert.equal(tokenCrossOrigin.status, 403);
+    assert.isNull(tokenCrossOrigin.headers.get('access-control-allow-origin'));
+
+    const register = await fetch(`${issuer}/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ redirect_uris: [LOCAL_REDIRECT_URI] }),
+    });
+    assert.equal(register.status, 404);
   });
 
-  test('an agent the user approves can read the skills', async function () {
-    const { approvalPageText, tokens } = await connect();
+  test('an agent the user approves via CIMD can read the skills', async function () {
+    const { approvalPageText, approvalAlertText, tokens } = await connect({
+      resource: `${siteUrl}/pl/mcp/`,
+    });
+    assert.include(capturedCimdUserAgent, 'PrairieLearn-OAuth/');
+    assert.include(approvalPageText, 'Connect Test agent to PrairieLearn?');
+    assert.notInclude(approvalPageText, '\u0007');
     assert.include(approvalPageText, 'an app on this computer, at 127.0.0.1.');
+    assert.include(approvalPageText, 'App details come from agent.example.');
+    assert.equal(approvalAlertText, '');
     // Without a refresh token the user would have to approve again every hour.
     assert.isString(tokens.refresh_token);
 
@@ -236,17 +336,95 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     });
   });
 
-  test('tokens are stored only as hashes', async function () {
-    const { tokens } = await connect();
+  test('clients with non-loopback http redirect URIs are rejected', async function () {
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const res = await fetch(
+      `${siteUrl}/pl/oauth/authorize?${new URLSearchParams({
+        response_type: 'code',
+        client_id: INSECURE_WEB_CLIENT_ID,
+        redirect_uri: 'http://insecure-web.example/callback',
+        code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
+        code_challenge_method: 'S256',
+        scope: 'skills:read',
+        resource: `${siteUrl}/pl/mcp`,
+      })}`,
+    );
+    assert.equal(res.status, 400);
+  });
+
+  test('authorize refuses access without fetching CIMD when mcp-server is off', async function () {
+    const fetchesBefore = cimdFetchCount;
+    const { features } = config;
+    config.features = { ...features, 'mcp-server': false };
+    try {
+      const verifier = crypto.randomBytes(32).toString('base64url');
+      const res = await fetch(
+        `${siteUrl}/pl/oauth/authorize?${new URLSearchParams({
+          response_type: 'code',
+          client_id: AGENT_CLIENT_ID,
+          redirect_uri: LOCAL_REDIRECT_URI,
+          code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
+          code_challenge_method: 'S256',
+          scope: 'skills:read',
+          resource: `${siteUrl}/pl/mcp`,
+        })}`,
+      );
+      assert.equal(res.status, 403);
+      assert.equal(cimdFetchCount, fetchesBefore);
+    } finally {
+      config.features = features;
+    }
+  });
+
+  test('an expired approval request shows a plain recovery error', async function () {
+    const res = await fetch(`${siteUrl}/pl/agent_approval/expired-interaction-uid`);
+    assert.equal(res.status, 400);
+    assert.include(
+      await res.text(),
+      'This connection request expired. Start connecting again from your agent.',
+    );
+  });
+
+  test('website clients always show the approval warning in the same session', async function () {
+    const browser = fetchCookie(fetch);
+    const first = await connect({
+      browser,
+      clientId: WEB_AGENT_CLIENT_ID,
+      redirectUri: WEB_REDIRECT_URI,
+    });
+    assert.include(first.approvalAlertText, "This agent's access will go to web-agent.example.");
+    assert.include(first.approvalAlertText, 'App details come from web-agent.example.');
+
+    // A second authorize request in the same session still routes through approval and
+    // replaces the earlier grant for this client.
+    const second = await connect({
+      browser,
+      clientId: WEB_AGENT_CLIENT_ID,
+      redirectUri: WEB_REDIRECT_URI,
+    });
+    assert.include(second.approvalAlertText, "This agent's access will go to web-agent.example.");
+    assert.equal(await mcpStatus(first.tokens.access_token), 401);
+    assert.notEqual(await mcpStatus(second.tokens.access_token), 401);
+
+    const settings = await fetch(`${siteUrl}/pl/settings`);
+    const $ = cheerio.load(await settings.text());
+    assert.equal($('.list-group-item:contains("Web agent (web-agent.example)")').length, 1);
+  });
+
+  test('client metadata scope values are stripped before validation', async function () {
+    const { tokens } = await connect({ clientId: STALE_SCOPE_CLIENT_ID });
+    assert.notEqual(await mcpStatus(tokens.access_token), 401);
+  });
+
+  test('tokens are stored only as hashes and no Client row is persisted', async function () {
+    const { client_id, tokens } = await connect();
+    assert.isNull(await selectOptionalOauthRecord({ model: 'Client', id: client_id }));
     for (const [model, token] of [
       ['AccessToken', tokens.access_token],
       ['RefreshToken', tokens.refresh_token],
     ]) {
       assert.isNull(await selectOptionalOauthRecord({ model, id: token }));
-      const record = await selectOptionalOauthRecord({
-        model,
-        id: crypto.createHash('sha256').update(token).digest('hex'),
-      });
+      const record = await selectOptionalOauthRecord({ model, id: hash(token) });
       assert.notInclude(JSON.stringify(record!.payload), token);
     }
   });
@@ -272,21 +450,23 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
 
     const record = await selectOptionalOauthRecord({
       model: 'AccessToken',
-      id: crypto.createHash('sha256').update(tokens.access_token).digest('hex'),
+      id: hash(tokens.access_token),
     });
     assert.equal(record!.user_id, otherUser.id);
   });
 
-  test('the settings page lists a connected agent and can disconnect it', async function () {
+  test('the settings page lists a connected agent with host and can disconnect it', async function () {
     const { tokens } = await connect();
     const settings = await fetch(`${siteUrl}/pl/settings`);
-    const $ = cheerio.load(await settings.text());
+    const htmlText = await settings.text();
+    const $ = cheerio.load(htmlText);
     assert.equal($('#agent-server-address').val(), `${siteUrl}/pl/mcp`);
-    assert.include($('.list-group-item').text(), 'Test agent');
+    assert.notInclude(htmlText, '~/.cursor/mcp.json');
+    assert.include($('.list-group-item').text(), 'Test agent (agent.example)');
 
     const record = await selectOptionalOauthRecord({
       model: 'AccessToken',
-      id: crypto.createHash('sha256').update(tokens.access_token).digest('hex'),
+      id: hash(tokens.access_token),
     });
     const disconnect = await fetch(`${siteUrl}/pl/settings`, {
       method: 'POST',
@@ -297,6 +477,23 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       }),
     });
     assert.equal(disconnect.status, 200);
+    assert.equal(await mcpStatus(tokens.access_token), 401);
+  });
+
+  test('revoking an access token removes the grant and ends access', async function () {
+    const { client_id, tokens } = await connect();
+    const tokenRecord = await selectOptionalOauthRecord({
+      model: 'AccessToken',
+      id: hash(tokens.access_token),
+    });
+    const grantId = tokenRecord!.grant_id!;
+
+    const revoked = await fetch(`${siteUrl}/pl/oauth/revoke`, {
+      method: 'POST',
+      body: new URLSearchParams({ token: tokens.access_token, client_id }),
+    });
+    assert.equal(revoked.status, 200);
+    assert.isNull(await selectOptionalOauthRecord({ model: 'Grant', id: grantId }));
     assert.equal(await mcpStatus(tokens.access_token), 401);
   });
 
@@ -311,13 +508,46 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     }
   });
 
-  test('a refresh token replaced moments ago still works', async function () {
+  test('a refresh token replaced moments ago works without forking the chain', async function () {
     const { client_id, tokens } = await connect();
-    assert.equal((await refresh(client_id, tokens.refresh_token)).status, 200);
-    // As when two of an agent's sessions refresh at once.
+    const first = await refresh(client_id, tokens.refresh_token);
+    assert.equal(first.status, 200);
+    const { refresh_token: supersededRefresh } = await first.json();
+
+    // As when a client drops the first response and retries with the same token.
     const again = await refresh(client_id, tokens.refresh_token);
     assert.equal(again.status, 200);
-    assert.notEqual(await mcpStatus((await again.json()).access_token), 401);
+    const { access_token: winnerAccess, refresh_token: winnerRefresh } = await again.json();
+    assert.notEqual(await mcpStatus(winnerAccess), 401);
+
+    // Only the latest issued token survives; the superseded token is invalid without revoking.
+    const forked = await refresh(client_id, supersededRefresh);
+    assert.equal(forked.status, 400);
+    assert.equal((await forked.json()).error, 'invalid_grant');
+
+    const winnerNext = await refresh(client_id, winnerRefresh);
+    assert.equal(winnerNext.status, 200);
+  });
+
+  test('using the new refresh token ends the previous token grace window immediately', async function () {
+    const { client_id, tokens } = await connect();
+    const second = await refresh(client_id, tokens.refresh_token);
+    assert.equal(second.status, 200);
+    const { refresh_token: rt2 } = await second.json();
+
+    const third = await refresh(client_id, rt2);
+    assert.equal(third.status, 200);
+    const { access_token: at3, refresh_token: rt3 } = await third.json();
+
+    // Once the client proves it received RT2 by using it, replaying RT1 revokes the grant immediately.
+    const replayed = await refresh(client_id, tokens.refresh_token);
+    assert.equal(replayed.status, 400);
+    assert.equal((await replayed.json()).error, 'invalid_grant');
+    assert.equal(await mcpStatus(at3), 401);
+
+    const afterRevoke = await refresh(client_id, rt3);
+    assert.equal(afterRevoke.status, 400);
+    assert.equal((await afterRevoke.json()).error, 'invalid_grant');
   });
 
   test('a refresh token reused after the grace period ends the connection', async function () {
@@ -349,18 +579,32 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     assert.equal(await mcpStatus(tokens.access_token), 401);
   });
 
-  test('registration is refused over the hourly limit', async function () {
-    config.mcpOauthRegistrationsPerHour = 0;
-    try {
-      const res = await fetch(`${siteUrl}/pl/oauth/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ redirect_uris: [REDIRECT_URI], token_endpoint_auth_method: 'none' }),
-      });
-      assert.equal(res.status, 429);
-    } finally {
-      config.mcpOauthRegistrationsPerHour = Infinity;
-    }
+  test('cleanOauthRecords deletes expired records and keeps active ones', async function () {
+    const { tokens } = await connect();
+    const activeTokenHash = hash(tokens.access_token);
+    const activeRecord = await selectOptionalOauthRecord({
+      model: 'AccessToken',
+      id: activeTokenHash,
+    });
+    assert.isNotNull(activeRecord);
+
+    const adapter = new OauthRecordAdapter('AccessToken');
+    await adapter.upsert('expired-token', { grantId: activeRecord.grant_id! }, 60);
+    const expiredHash = hash('expired-token');
+    assert.equal(
+      await execute(sql.expire_oauth_record, { model: 'AccessToken', id: expiredHash }),
+      1,
+    );
+
+    await cleanOauthRecords.run();
+
+    assert.isNotNull(
+      await selectOptionalOauthRecord({ model: 'AccessToken', id: activeTokenHash }),
+    );
+    assert.equal(
+      await execute(sql.expire_oauth_record, { model: 'AccessToken', id: expiredHash }),
+      0,
+    );
   });
 
   test('an agent is offered only the tools the user allowed', async function () {

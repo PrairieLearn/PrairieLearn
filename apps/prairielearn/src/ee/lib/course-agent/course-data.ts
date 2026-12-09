@@ -4,19 +4,16 @@ import { z } from 'zod';
 import { HttpStatusError } from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
 
-import {
-  type CoursePageAuthzDataSchema,
-  type Role,
-  hasRole,
-  isCourseInstanceRole,
-} from '../../../lib/authz-data-lib.js';
+import { type CoursePageAuthzDataSchema, hasRole } from '../../../lib/authz-data-lib.js';
 import type { Course } from '../../../lib/db-types.js';
 import {
   type CourseInstanceAuthz,
+  hasCourseInstanceRole,
   selectCourseInstancesWithStaffAccess,
 } from '../../../models/course-instances.js';
-import { COURSE_DATA_DATASETS, isCourseDataset } from '../../routers/courseAgentData/datasets.js';
-import { selectCourseDatasetRowsQuery } from '../../routers/courseAgentData/query.js';
+
+import { COURSE_DATA_DATASETS, isCourseDataset, isStudentData } from './course-data/datasets.js';
+import { selectCourseDatasetRowsQuery } from './course-data/query.js';
 
 type CoursePageAuthzData = z.infer<typeof CoursePageAuthzDataSchema>;
 
@@ -32,35 +29,33 @@ const QUERY_TIMEOUT_MS = 60_000;
 const BATCH_SIZE = 1000;
 const LARGE_BATCH_SIZE = 10;
 
-/** Whether the user has one of `requiredRole` in this course instance. */
-function hasRoleInCourseInstance(
-  authzData: CoursePageAuthzData,
-  courseInstance: CourseInstanceAuthz,
-  requiredRole: Role[],
-) {
-  return hasRole(
-    {
-      ...authzData,
-      has_course_instance_permission_view: courseInstance.has_course_instance_permission_view,
-      has_course_instance_permission_edit: courseInstance.has_course_instance_permission_edit,
-    },
-    requiredRole,
-  );
-}
+// The most bytes of course instance names a note lists, URI-encoded as in the course agent's header,
+// before it counts the rest. Two lists keep a note well within HTTP header limits.
+const MAX_NAME_BYTES = 1500;
 
-/** Error message for an agent when the user lacks `requiredRole`. */
-function missingRoleMessage(requiredRole: Role[]) {
-  const where = requiredRole.some(isCourseInstanceRole)
-    ? 'in at least one course instance'
-    : 'to the course';
-  return `The instructor needs ${requiredRole.join(' or ')} access ${where} for this, which they do not have. Tell them, and do not retry. A course Owner can grant it on the Staff page.`;
+/** Names course instances by their directory names, which the agent can filter by. */
+function describeCourseInstances(courseInstances: CourseInstanceAuthz[]) {
+  const names: string[] = [];
+  let bytes = 0;
+  for (const ci of courseInstances) {
+    bytes += encodeURIComponent(`${ci.short_name}, `).length;
+    if (bytes > MAX_NAME_BYTES) break;
+    names.push(ci.short_name);
+  }
+  const more = courseInstances.length - names.length;
+  if (more === 0) return names.join(', ');
+  return names.length > 0
+    ? `${names.join(', ')}, and ${more} more`
+    : `${more} course instances with long names`;
 }
 
 /**
- * Opens the rows of one course dataset that the user may read, for the course agent's data route
- * and the MCP server's `get_course_data`. A request the agent can correct, or a role the user
- * lacks, is an `HttpStatusError` whose message is written for the agent. The caller must call
- * `close` once it stops reading, which releases the database connection.
+ * Opens the rows of one course dataset that the user may read. A request the agent can correct, or
+ * a role the user lacks, is an `HttpStatusError` whose message is written for the agent. The
+ * caller must call `close` once it stops reading, which releases the database connection.
+ *
+ * `notes` describe the result, such as course instances whose rows were left out. The agent needs
+ * them to read the rows correctly, so every caller passes them on as they are.
  */
 export async function openCourseDatasetRows({
   course,
@@ -85,23 +80,43 @@ export async function openCourseDatasetRows({
   const body = dataset.querySchema.safeParse(request);
   if (!body.success) throw new HttpStatusError(400, z.prettifyError(body.error));
 
-  let readableCourseInstances: CourseInstanceAuthz[] | null = null;
-  if (dataset.requiredRole.some(isCourseInstanceRole)) {
-    const courseInstances = await selectCourseInstancesWithStaffAccess({ course, authzData });
-    const permitted = courseInstances.filter((ci) =>
-      hasRoleInCourseInstance(authzData, ci, dataset.requiredRole),
+  const { courseRole, courseInstanceRole } = dataset.access;
+  if (courseRole && !hasRole(authzData, [courseRole])) {
+    throw new HttpStatusError(
+      403,
+      `The instructor needs ${courseRole} access to the course for this, which they do not have. Tell them, and do not retry. A course Owner can grant it on the Staff page.`,
     );
-    // A course with no course instances has no rows, so return none rather than a 403.
-    if (courseInstances.length > 0 && permitted.length === 0) {
-      throw new HttpStatusError(403, missingRoleMessage(dataset.requiredRole));
+  }
+
+  const notes: string[] = [];
+  let readableCourseInstanceIds: string[] | null = null;
+  if (courseInstanceRole || dataset.usesReadableCourseInstanceIds) {
+    // A course instance role limits rows to the course instances where the user has it. Other
+    // datasets use the course instances where the user can view student data.
+    const role = courseInstanceRole ?? 'Student Data Viewer';
+    const courseInstances = await selectCourseInstancesWithStaffAccess({ course, authzData });
+    const readable = courseInstances.filter((ci) => hasCourseInstanceRole(ci, role));
+    const unreadable = courseInstances.filter((ci) => !hasCourseInstanceRole(ci, role));
+    readableCourseInstanceIds = readable.map((ci) => ci.id);
+    if (courseInstanceRole) {
+      // A course with no course instances has no rows, so return none rather than a 403.
+      if (readable.length === 0 && unreadable.length > 0) {
+        throw new HttpStatusError(
+          403,
+          `The instructor needs ${role} access in at least one course instance for this, which they do not have. Tell them, and do not retry. A course Owner can grant it on the Staff page.`,
+        );
+      }
+      if (unreadable.length > 0) {
+        notes.push(
+          `Only includes rows from course instances where the instructor has ${role} access: ${describeCourseInstances(readable)}. Not included: ${describeCourseInstances(unreadable)}.`,
+        );
+      }
     }
-    readableCourseInstances = permitted;
-  } else if (!hasRole(authzData, dataset.requiredRole)) {
-    throw new HttpStatusError(403, missingRoleMessage(dataset.requiredRole));
   }
 
   const { rawSqlQuery, params } = selectCourseDatasetRowsQuery(dataset.query, body.data, {
-    courseInstanceIds: readableCourseInstances?.map((ci) => ci.id) ?? null,
+    readableCourseInstanceIds,
+    onlyReadableCourseInstances: isStudentData(dataset),
   });
   const timeout = AbortSignal.timeout(QUERY_TIMEOUT_MS);
   const cursor = await sqldb.queryCursor(
@@ -130,9 +145,7 @@ export async function openCourseDatasetRows({
     throw err;
   }
   return {
-    /** The course instances whose rows are included, or null if the dataset isn't limited to some. */
-    courseInstances: readableCourseInstances,
-    limit: body.data.limit,
+    notes,
     /** Aborts once the query has run too long, including time spent reading its rows. */
     timeout,
     rows: (async function* () {
@@ -145,11 +158,4 @@ export async function openCourseDatasetRows({
       await batches.return(undefined);
     },
   };
-}
-
-/** How the course instances whose rows were included are named to an agent. */
-export function describeCourseInstances(courseInstances: CourseInstanceAuthz[]) {
-  return courseInstances
-    .map((ci) => (ci.long_name ? `${ci.short_name}: ${ci.long_name}` : ci.short_name))
-    .join(', ');
 }

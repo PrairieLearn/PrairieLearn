@@ -49,7 +49,7 @@ describe('course data tools', () => {
     const reply = await listCourseDatasets(context);
 
     expect(fetch).toHaveBeenCalledWith(
-      new URL('http://pl.test/pl/course/12/course_agent/data'),
+      new URL('http://pl.test/pl/course/12/course_agent/tools/list_course_datasets'),
       expect.objectContaining({
         headers: { Authorization: 'Bearer token', 'X-Course-Agent-Conversation': 'conversation' },
       }),
@@ -73,8 +73,8 @@ describe('course data tools', () => {
       async () =>
         new Response('{"id":"1","score":0.25}\n{"id":"2","score":0}\n', {
           headers: {
-            'X-Course-Agent-Course-Instances': encodeURIComponent(
-              'Sp26: Spring 2026, Fa25: Fall 2025',
+            'X-Course-Data-Notes': encodeURIComponent(
+              JSON.stringify(['Only includes rows from Sp26 (Spring 2026). Not included: Fa25.']),
             ),
           },
         }),
@@ -97,7 +97,7 @@ describe('course data tools', () => {
     });
 
     expect(fetch).toHaveBeenCalledWith(
-      new URL('http://pl.test/pl/course/12/course_agent/data/submissions'),
+      new URL('http://pl.test/pl/course/12/course_agent/tools/get_course_data/submissions'),
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify({
@@ -113,7 +113,7 @@ describe('course data tools', () => {
     expect(sandbox.written()).toBe('{"id":"1","score":0.25}\n{"id":"2","score":0}\n');
     expect(reply).toEqual({
       success: true,
-      text: 'Wrote 2 rows (0.0 MB) to /workspace/session/course-data/submissions-1.jsonl. Filters: score lt 0.5 AND question_id in ["1","2","3","4","5",…] (7 values). The file holds only matching rows. Only includes these course instances, where the instructor has student data access: Sp26: Spring 2026, Fa25: Fall 2025. Limit: 2 rows, so more rows may match. Columns: id, score.',
+      text: 'Wrote 2 rows (0.0 MB) to /workspace/session/course-data/submissions-1.jsonl. Filters: score lt 0.5 AND question_id in ["1","2","3","4","5",…] (7 values). The file holds only matching rows. Only includes rows from Sp26 (Spring 2026). Not included: Fa25. Limit: 2 rows, so more rows may match. Columns: id, score.',
     });
   });
 

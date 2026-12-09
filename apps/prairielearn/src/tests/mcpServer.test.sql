@@ -5,3 +5,11 @@ SET
 WHERE
   model = $model
   AND id = $id;
+
+-- BLOCK expire_oauth_record
+UPDATE oauth_records
+SET
+  expires_at = now() - interval '1 minute'
+WHERE
+  model = $model
+  AND id = $id;

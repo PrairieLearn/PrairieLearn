@@ -14,12 +14,12 @@ import { logger } from '@prairielearn/logger';
 
 import { pullAndUpdateCourse } from '../../lib/course.js';
 import { getJobSequence } from '../../lib/server-jobs.js';
-import { describeCourseInstances, openCourseDatasetRows } from '../lib/course-agent/course-data.js';
-import { getOauthIssuer } from '../lib/oauth/config.js';
-import { courseDataSchema } from '../routers/courseAgentData/datasets.js';
+import { openCourseDatasetRows } from '../lib/course-agent/course-data.js';
+import { courseDataSchema } from '../lib/course-agent/course-data/datasets.js';
 
 import type { McpAuth } from './auth.js';
 import { McpAccessError, authorizeMcpCourse } from './course-access.js';
+import { getOauthIssuer } from './oauth/config.js';
 import { collectRows } from './rows.js';
 import { getSkillCatalog, listSkills, readSkillFile } from './skills.js';
 
@@ -196,12 +196,8 @@ async function getCourseData(
       ? lines.length === 0
         ? `The first row alone is larger than a reply can hold (${ROWS_MAX_CHARS} characters). Select fewer or smaller columns.`
         : `The first ${lines.length} rows, one JSON object per line. More rows match than fit in a reply (${ROWS_MAX_CHARS} characters). To get the rest, select fewer columns, add filters, or order by a column and filter past the last value here.`
-      : `${lines.length} rows, one JSON object per line.${result.limit === lines.length ? ` The limit was ${result.limit}, so more rows may match.` : ''}`,
-    ...(result.courseInstances
-      ? [
-          `Only rows from course instances where the user has this access are included: ${describeCourseInstances(result.courseInstances) || 'none'}.`,
-        ]
-      : []),
+      : `${lines.length} rows, one JSON object per line.${request.limit === lines.length ? ` The limit was ${request.limit}, so more rows may match.` : ''}`,
+    ...result.notes,
   ];
   return reply([...notes, ...lines].join('\n'), full && lines.length === 0);
 }

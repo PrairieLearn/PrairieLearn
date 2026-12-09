@@ -16,7 +16,7 @@
   "dependencies": {
     "bindings": "^1.5.0",
     "nan": "^2.30.0",
-    "node-gyp": "^13.1.0"
+    "node-gyp": "^13.2.0"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",
