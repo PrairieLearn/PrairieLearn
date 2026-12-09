@@ -5,7 +5,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { selectIssuesByIdsInCourse, updateIssuesOpen } from '../../../../models/issue.js';
 
-import { type CourseActionContext, canonicalIds, count, courseAction, listSome } from './action.js';
+import { type CourseActionContext, count, courseAction, listSome } from './action.js';
 
 const IssuesInputSchema = z.strictObject({
   issue_ids: z
@@ -17,7 +17,7 @@ const IssuesInputSchema = z.strictObject({
 
 /** The issues as the card names them, such as `issues #12 and #15`, or `40 issues`. */
 function describeIssues(issueIds: string[]) {
-  const ids = canonicalIds(issueIds);
+  const ids = [...new Set(issueIds)];
   if (ids.length > 5) return count(ids.length, 'issue');
   const numbers = ids.map((id) => `#${id}`);
   const last = numbers.pop();
@@ -26,7 +26,7 @@ function describeIssues(issueIds: string[]) {
 
 /** The course's issue IDs among `issueIds`; refused if any is not the course's. */
 async function selectIssueIds(ctx: CourseActionContext, issueIds: string[]) {
-  const ids = canonicalIds(issueIds);
+  const ids = [...new Set(issueIds)];
   const foundIds = await selectIssuesByIdsInCourse({ course_id: ctx.course.id, issue_ids: ids });
   const found = new Set(foundIds);
   const missing = ids.filter((id) => !found.has(id));

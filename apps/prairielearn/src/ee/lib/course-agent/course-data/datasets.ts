@@ -242,6 +242,9 @@ export const COURSE_DATA_DATASETS = {
       ),
       open: z.boolean().describe('Whether the attempt still accepts answers.'),
       started_at: TimestampSchema.nullable().describe('When the attempt started.'),
+      date_limit: TimestampSchema.nullable().describe(
+        'When the attempt closes due to its time limit. Null when the attempt has no time limit.',
+      ),
       closed_at: TimestampSchema.nullable().describe('When the attempt closed. Null while open.'),
       duration: z
         .number()
