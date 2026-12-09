@@ -10,9 +10,8 @@ const ACCESS_EXAMPLES = [
   {
     label: 'Change student data',
     icon: 'bi-lightning',
-    // TODO: Update with additional examples as more student-data actions are added.
     description:
-      'Add or remove students from student labels, in course instances where you can edit student data.',
+      'Change student labels, publishing extensions, or assessment time limits, in course instances where you can edit student data.',
   },
 ];
 

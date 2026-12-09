@@ -133,6 +133,7 @@ export function ReviewCard({
         {action ? (
           <ActionReview
             name={name}
+            sentence={action.sentence}
             description={action.description}
             input={action.input}
             decided={action.status === 'decided' ? action : null}
@@ -217,6 +218,7 @@ export function ReviewCard({
 /** An action request: what the agent wants to run, then the instructor's choice or its outcome. */
 function ActionReview({
   name,
+  sentence,
   description,
   input,
   decided,
@@ -228,6 +230,8 @@ function ActionReview({
   onApproveAlways,
 }: {
   name: string;
+  /** What this request does, in one plain sentence. */
+  sentence: string | null;
   description: string | null;
   input: Record<string, unknown> | null;
   decided: { autoApproved: boolean; result: CourseActionResult | null } | null;
@@ -278,11 +282,22 @@ function ActionReview({
   return (
     <>
       <CardBody>
-        <p className="small mb-0">
-          <i className="bi bi-lightning me-2 text-body-secondary" aria-hidden="true" />
-          The agent would like to run {code}.
+        <p className="small d-flex align-items-baseline gap-2 mb-0 mw-100">
+          <i className="bi bi-lightning text-body-secondary" aria-hidden="true" />
+          <span className="text-break">
+            {sentence ? (
+              <>
+                <span className="fw-semibold">{sentence}</span>{' '}
+                <span className="text-body-secondary">({code})</span>
+              </>
+            ) : (
+              <>The agent would like to run {code}.</>
+            )}
+          </span>
         </p>
-        {description && <p className="small text-body-secondary mb-0">{description}</p>}
+        {!sentence && description && (
+          <p className="small text-body-secondary text-break mw-100 mb-0">{description}</p>
+        )}
         {inputDetails}
         {children}
       </CardBody>

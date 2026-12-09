@@ -1,3 +1,4 @@
+import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
@@ -10,7 +11,8 @@ import {
   type PageAuthzData,
   hasRole,
 } from '../../../../lib/authz-data-lib.js';
-import type { Course, CourseInstance, User } from '../../../../lib/db-types.js';
+import type { Assessment, Course, CourseInstance, User } from '../../../../lib/db-types.js';
+import { selectOptionalAssessmentByTid } from '../../../../models/assessment.js';
 import { selectOptionalCourseInstanceByShortName } from '../../../../models/course-instances.js';
 import { buildCourseAgentOwnerAuthz } from '../access.js';
 
@@ -29,14 +31,44 @@ export interface CourseInstanceActionContext extends CourseActionContext {
   authz_data: CourseInstancePageAuthzData;
 }
 
+export interface AssessmentActionContext extends CourseInstanceActionContext {
+  assessment: Assessment;
+}
+
 /** What a successful run returns, in one sentence. */
 interface CourseActionResponse {
   summary: string;
 }
 
+/**
+ * Typed authoring definition passed to `courseAction`, `courseInstanceAction`, or
+ * `assessmentAction`. `describe` and `run` receive validated `z.infer<Schema>` input and the
+ * builder's scoped context.
+ */
+interface CourseActionDefinition<Schema extends z.ZodObject, Context extends CourseActionContext> {
+  /** What the action does, in a sentence or two, for the caller. */
+  description: string;
+  /** What this request does, in one plain sentence for the instructor's card, from the input alone. */
+  describe: (input: z.infer<Schema>) => string;
+  /** Every rule on the input that needs no lookup. */
+  input: Schema;
+  /**
+   * Carries the action out. Its caller holds a transaction, so throwing `HttpStatusError`, or
+   * anything else, leaves the course as it was; a run must only write to the database for that to
+   * hold.
+   */
+  run: (args: { ctx: Context; input: z.infer<Schema> }) => Promise<CourseActionResponse>;
+}
+
+/**
+ * Type-erased runtime entry stored in `COURSE_AGENT_ACTIONS`. Accepts untrusted `unknown` input,
+ * parses it against `input`, checks authorization, and dispatches to the underlying definition.
+ */
 export interface CourseAction {
   description: string;
   input: z.ZodObject;
+  /** The card's sentence for this input, or null if the input does not parse. */
+  describe: (input: unknown) => string | null;
   /** Validates input and permissions, then runs; the caller holds a transaction. */
   run: (user: User, course_id: string, input: unknown) => Promise<CourseActionResponse>;
 }
@@ -62,42 +94,41 @@ export function canonicalIds(ids: string[]) {
   return [...new Set(ids.map((id) => BigInt(id).toString()))];
 }
 
-function parseInput<Schema extends z.ZodObject>(schema: Schema, raw: unknown): z.infer<Schema> {
-  const parsed = schema.safeParse(raw);
-  // Zod's message says what is allowed, so the caller can correct its request.
-  if (!parsed.success) throw new HttpStatusError(400, z.prettifyError(parsed.error));
-  return parsed.data;
+function build<Schema extends z.ZodObject, Context extends CourseActionContext>(
+  definition: CourseActionDefinition<Schema, Context>,
+  /** Finds where the action runs, with the user's roles there, and refuses if they lack the role. */
+  locate: (user: User, course_id: string, input: z.infer<Schema>) => Promise<Context>,
+): CourseAction {
+  return {
+    description: definition.description,
+    input: definition.input,
+    describe: (raw) => {
+      const parsed = definition.input.safeParse(raw);
+      return parsed.success ? definition.describe(parsed.data) : null;
+    },
+    run: async (user, course_id, raw) => {
+      const parsed = definition.input.safeParse(raw);
+      // Zod's message says what is allowed, so the caller can correct its request.
+      if (!parsed.success) throw new HttpStatusError(400, z.prettifyError(parsed.error));
+      const ctx = await locate(user, course_id, parsed.data);
+      return await definition.run({ ctx, input: parsed.data });
+    },
+  };
 }
 
 /** An action on the course itself, which needs `courseRole` or higher in the course. */
-export function action<Schema extends z.ZodObject>({
-  description,
+export function courseAction<Schema extends z.ZodObject>({
   courseRole,
-  input: schema,
-  run,
-}: {
-  description: string;
+  ...definition
+}: CourseActionDefinition<Schema, CourseActionContext> & {
   courseRole: CourseRole;
-  input: Schema;
-  run: (args: {
-    ctx: CourseActionContext;
-    input: z.infer<Schema>;
-  }) => Promise<CourseActionResponse>;
 }): CourseAction {
-  return {
-    description,
-    input: schema,
-    run: async (user, course_id, raw) => {
-      const input = parseInput(schema, raw);
-      const owner = await buildCourseAgentOwnerAuthz({ user, course_id });
-      if (!owner) throw new HttpStatusError(403, NO_COURSE_ACCESS);
-      if (!hasRole(owner.authz_data, [courseRole])) throw missingRole(courseRole, 'to the course');
-      return await run({
-        ctx: { course: owner.course, user, authz_data: owner.authz_data },
-        input,
-      });
-    },
-  };
+  return build(definition, async (user, course_id) => {
+    const owner = await buildCourseAgentOwnerAuthz({ user, course_id });
+    if (!owner) throw new HttpStatusError(403, NO_COURSE_ACCESS);
+    if (!hasRole(owner.authz_data, [courseRole])) throw missingRole(courseRole, 'to the course');
+    return { course: owner.course, user, authz_data: owner.authz_data };
+  });
 }
 
 /** The input that says which course instance an action is in, named as the course files name it. */
@@ -108,58 +139,128 @@ export const COURSE_INSTANCE_INPUT = {
     .describe("The course instance's short name (its directory name under courseInstances/)."),
 };
 
+export const ASSESSMENT_INPUT = {
+  ...COURSE_INSTANCE_INPUT,
+  assessment_tid: z
+    .string()
+    .min(1)
+    .describe("The assessment's TID (its directory within its course instance's assessments/)."),
+};
+
+// Written out rather than reusing DatetimeLocalStringSchema, whose transforms the JSON Schema
+// shown to the course agent cannot express.
+export const LocalDateTimeSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:[0-5]\d)?$/, 'Use the form YYYY-MM-DDTHH:MM.')
+  .refine((value) => {
+    if (value.startsWith('0000-')) return false;
+    try {
+      Temporal.PlainDateTime.from(value, { overflow: 'reject' });
+      return true;
+    } catch {
+      return false;
+    }
+  }, 'Use a real date and time.');
+
+/** A `LocalDateTimeSchema` value as the card shows it, such as `May 20, 2025, 11:59 PM`. */
+export function formatLocalDateTime(value: string) {
+  const dt = Temporal.PlainDateTime.from(value);
+  // Format via UTC so the host server's timezone/DST transitions never shift the civil time.
+  return dt.toZonedDateTime('UTC').toLocaleString('en-US', {
+    dateStyle: 'medium',
+    timeStyle: dt.second === 0 ? 'short' : 'medium',
+  });
+}
+
+interface CourseInstanceRoles {
+  courseInstanceRole: InstructorCourseInstanceRole;
+  /** A course role the action also needs, as some pages need both. */
+  courseRole?: CourseRole;
+}
+
+/** The course instance, with the user's roles there; refused if they lack either role. */
+async function locateCourseInstance(
+  user: User,
+  course_id: string,
+  shortName: string,
+  { courseInstanceRole, courseRole }: CourseInstanceRoles,
+): Promise<CourseInstanceActionContext> {
+  // Verify course access before looking up the course instance so callers without access
+  // cannot probe instance short names.
+  if (!(await buildCourseAgentOwnerAuthz({ user, course_id }))) {
+    throw new HttpStatusError(403, NO_COURSE_ACCESS);
+  }
+  const course_instance = await selectOptionalCourseInstanceByShortName({
+    course: { id: course_id },
+    shortName,
+  });
+  if (!course_instance) {
+    throw new HttpStatusError(404, `This course has no course instance named "${shortName}".`);
+  }
+  const owner = await buildCourseAgentOwnerAuthz({
+    user,
+    course_id,
+    course_instance_id: course_instance.id,
+  });
+  if (!owner) throw new HttpStatusError(403, NO_COURSE_ACCESS);
+  const authz_data = CourseInstancePageAuthzDataSchema.parse(owner.authz_data);
+  if (!hasRole(authz_data, [courseInstanceRole])) {
+    throw missingRole(courseInstanceRole, `in the course instance "${course_instance.short_name}"`);
+  }
+  if (courseRole && !hasRole(authz_data, [courseRole])) {
+    throw missingRole(courseRole, 'to the course');
+  }
+  return { course: owner.course, course_instance, user, authz_data };
+}
+
 /**
- * An action in one course instance, which needs `courseInstanceRole` or higher there. Its input
- * includes `COURSE_INSTANCE_INPUT`.
+ * An action in one course instance, which needs `courseInstanceRole` or higher there, and
+ * `courseRole` or higher in the course if given. Its input includes `COURSE_INSTANCE_INPUT`.
  */
 export function courseInstanceAction<
   Schema extends z.ZodObject<typeof COURSE_INSTANCE_INPUT & z.ZodRawShape>,
 >({
-  description,
   courseInstanceRole,
-  input: schema,
-  run,
-}: {
-  description: string;
-  courseInstanceRole: InstructorCourseInstanceRole;
-  input: Schema;
-  run: (args: {
-    ctx: CourseInstanceActionContext;
-    input: z.infer<Schema>;
-  }) => Promise<CourseActionResponse>;
-}): CourseAction {
-  return {
-    description,
-    input: schema,
-    run: async (user, course_id, raw) => {
-      const input = parseInput(schema, raw);
-      // Verify course access before looking up the course instance so callers without access
-      // cannot probe instance short names.
-      if (!(await buildCourseAgentOwnerAuthz({ user, course_id }))) {
-        throw new HttpStatusError(403, NO_COURSE_ACCESS);
-      }
-      const shortName = String(input.course_instance_short_name);
-      const course_instance = await selectOptionalCourseInstanceByShortName({
-        course: { id: course_id },
-        shortName,
-      });
-      if (!course_instance) {
-        throw new HttpStatusError(404, `This course has no course instance named "${shortName}".`);
-      }
-      const owner = await buildCourseAgentOwnerAuthz({
-        user,
-        course_id,
-        course_instance_id: course_instance.id,
-      });
-      if (!owner) throw new HttpStatusError(403, NO_COURSE_ACCESS);
-      const authz_data = CourseInstancePageAuthzDataSchema.parse(owner.authz_data);
-      if (!hasRole(authz_data, [courseInstanceRole])) {
-        throw missingRole(
-          courseInstanceRole,
-          `in the course instance "${course_instance.short_name}"`,
-        );
-      }
-      return await run({ ctx: { course: owner.course, course_instance, user, authz_data }, input });
-    },
-  };
+  courseRole,
+  ...definition
+}: CourseActionDefinition<Schema, CourseInstanceActionContext> &
+  CourseInstanceRoles): CourseAction {
+  return build(definition, (user, course_id, input) =>
+    locateCourseInstance(user, course_id, String(input.course_instance_short_name), {
+      courseInstanceRole,
+      courseRole,
+    }),
+  );
+}
+
+/**
+ * An action on one assessment, with the roles of `courseInstanceAction`. Its input includes
+ * `ASSESSMENT_INPUT`.
+ */
+export function assessmentAction<
+  Schema extends z.ZodObject<typeof ASSESSMENT_INPUT & z.ZodRawShape>,
+>({
+  courseInstanceRole,
+  courseRole,
+  ...definition
+}: CourseActionDefinition<Schema, AssessmentActionContext> & CourseInstanceRoles): CourseAction {
+  return build(definition, async (user, course_id, input) => {
+    const shortName = String(input.course_instance_short_name);
+    const tid = String(input.assessment_tid);
+    const ctx = await locateCourseInstance(user, course_id, shortName, {
+      courseInstanceRole,
+      courseRole,
+    });
+    const assessment = await selectOptionalAssessmentByTid({
+      course_instance_id: ctx.course_instance.id,
+      tid,
+    });
+    if (!assessment) {
+      throw new HttpStatusError(
+        404,
+        `The course instance "${shortName}" has no assessment named "${tid}".`,
+      );
+    }
+    return { ...ctx, assessment };
+  });
 }

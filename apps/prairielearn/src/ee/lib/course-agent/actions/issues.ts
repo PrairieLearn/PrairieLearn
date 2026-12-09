@@ -5,7 +5,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { selectIssuesByIdsInCourse, updateIssuesOpen } from '../../../../models/issue.js';
 
-import { type CourseActionContext, action, canonicalIds, count, listSome } from './action.js';
+import { type CourseActionContext, canonicalIds, count, courseAction, listSome } from './action.js';
 
 const IssuesInputSchema = z.strictObject({
   issue_ids: z
@@ -14,6 +14,15 @@ const IssuesInputSchema = z.strictObject({
     .max(500)
     .describe('IDs of the issues (their numbers on the Issues page, such as "12" for #12).'),
 });
+
+/** The issues as the card names them, such as `issues #12 and #15`, or `40 issues`. */
+function describeIssues(issueIds: string[]) {
+  const ids = canonicalIds(issueIds);
+  if (ids.length > 5) return count(ids.length, 'issue');
+  const numbers = ids.map((id) => `#${id}`);
+  const last = numbers.pop();
+  return `${ids.length === 1 ? 'issue' : 'issues'} ${numbers.length > 0 ? `${numbers.join(', ')}${numbers.length > 1 ? ',' : ''} and ` : ''}${last}`;
+}
 
 /** The course's issue IDs among `issueIds`; refused if any is not the course's. */
 async function selectIssueIds(ctx: CourseActionContext, issueIds: string[]) {
@@ -28,9 +37,9 @@ async function selectIssueIds(ctx: CourseActionContext, issueIds: string[]) {
 }
 
 export const issueActions = {
-  issues_close: action({
-    description:
-      'Close open issues, as on the Issues page. Issues that are already closed are left unchanged.',
+  issues_close: courseAction({
+    description: 'Close open issues. Issues that are already closed are left unchanged.',
+    describe: (input) => `Close ${describeIssues(input.issue_ids)}`,
     courseRole: 'Editor',
     input: IssuesInputSchema,
     run: async ({ ctx, input }) => {
@@ -47,9 +56,9 @@ export const issueActions = {
       };
     },
   }),
-  issues_reopen: action({
-    description:
-      'Reopen closed issues, as on the Issues page. Issues that are already open are left unchanged.',
+  issues_reopen: courseAction({
+    description: 'Reopen closed issues. Issues that are already open are left unchanged.',
+    describe: (input) => `Reopen ${describeIssues(input.issue_ids)}`,
     courseRole: 'Editor',
     input: IssuesInputSchema,
     run: async ({ ctx, input }) => {

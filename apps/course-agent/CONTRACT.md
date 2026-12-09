@@ -180,7 +180,7 @@ Invariants:
 
 ### Actions
 
-An action is a change outside the course files, such as closing an issue or adding students to a student label. PrairieLearn defines the actions (`ee/lib/course-agent/actions/`): each has a description, an input schema, the roles it needs, and a run that calls the function the matching PrairieLearn page calls. As for file changes, the DO keeps the request and decision, decides whether to ask, and has PrairieLearn run it.
+An action is a change outside the course files, such as closing an issue or adding students to a student label. PrairieLearn defines the actions (`ee/lib/course-agent/actions/`): each has a description, an input schema, the roles it needs, a sentence built from the input that the instructor's card shows, and a run that calls the function the matching PrairieLearn page calls. As for file changes, the DO keeps the request and decision, decides whether to ask, and has PrairieLearn run it.
 
 | Fact                                 | Owner           | Held in                                                                                                 |
 | ------------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------- |
