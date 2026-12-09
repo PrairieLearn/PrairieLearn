@@ -17,9 +17,9 @@ WITH
       AND f.instance_question_id IS NULL
       AND f.deleted_at IS NULL
   ),
-  team_members AS (
+  group_members AS (
     SELECT
-      tu.team_id,
+      gu.team_id,
       jsonb_agg(
         jsonb_build_object('uid', u.uid, 'enrollment_id', e.id)
         ORDER BY
@@ -27,8 +27,8 @@ WITH
       ) AS members
     FROM
       assessment_instances AS ai
-      JOIN team_users AS tu ON (tu.team_id = ai.team_id)
-      JOIN users AS u ON (u.id = tu.user_id)
+      JOIN team_users AS gu ON (gu.team_id = ai.team_id)
+      JOIN users AS u ON (u.id = gu.user_id)
       LEFT JOIN enrollments AS e ON (
         e.user_id = u.id
         AND e.course_instance_id = $course_instance_id
@@ -36,7 +36,7 @@ WITH
     WHERE
       ai.id = $assessment_instance_id
     GROUP BY
-      tu.team_id
+      gu.team_id
   )
 SELECT
   to_jsonb(ai) AS assessment_instance,
@@ -48,14 +48,14 @@ SELECT
   to_jsonb(aai) AS authz_result,
   fl.list AS file_list,
   to_jsonb(g) AS instance_group,
-  coalesce(tm.members, '[]'::jsonb) AS instance_group_members
+  coalesce(gm.members, '[]'::jsonb) AS instance_group_members
 FROM
   assessment_instances AS ai
   JOIN assessments AS a ON (a.id = ai.assessment_id)
   JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
   JOIN assessment_sets AS aset ON (aset.id = a.assessment_set_id)
   LEFT JOIN teams AS g ON (g.id = ai.team_id) -- Ignore deleted_at, as we want to show the team even if it's deleted
-  LEFT JOIN team_members AS tm ON (tm.team_id = g.id)
+  LEFT JOIN group_members AS gm ON (gm.team_id = g.id)
   LEFT JOIN users AS u ON (u.id = ai.user_id) -- Only used for non-team instances
   LEFT JOIN enrollments AS e ON (
     e.user_id = ai.user_id
