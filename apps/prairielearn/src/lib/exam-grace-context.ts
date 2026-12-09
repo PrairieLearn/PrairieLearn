@@ -12,8 +12,9 @@ import {
   AssessmentSchema,
   SprocAuthzAssessmentSchema,
 } from './db-types.js';
-import { ipToMode } from './exam-mode.js';
+import { selectActiveReservationInfo } from './exam-mode.js';
 import { features } from './features/index.js';
+import { idsEqual } from './id.js';
 import type { ResLocalsForPage } from './res-locals.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -201,9 +202,17 @@ export async function selectOptionalExamGraceAccess(
   const expired = expiry !== null && expiry.deadline <= locals.req_date;
   const date = expired ? new Date(expiry.deadline.getTime() - 1) : locals.req_date;
   if (assessmentInstance.date && date < assessmentInstance.date) return null;
-  const mode = expired
-    ? await ipToMode({ ip, date, authn_user_id: userId })
-    : locals.authz_data.mode;
+  let mode = locals.authz_data.mode;
+  let needsLockdownBrowser = false;
+  if (expired) {
+    const reservation = await selectActiveReservationInfo({ ip, date, authn_user_id: userId });
+    mode = reservation.exam_mode ? 'Exam' : 'Public';
+    // Staff acting as a student keep the same browser exemption they have during the exam.
+    needsLockdownBrowser =
+      reservation.requires_lockdown_browser &&
+      idsEqual(locals.authn_user.id, userId) &&
+      !locals.lockdown_browser;
+  }
   const authzData = { ...locals.authz_data, mode };
   const access = assessment.modern_access_control
     ? await resolveModernAssessmentAccess({
@@ -245,6 +254,7 @@ export async function selectOptionalExamGraceAccess(
     ...expiry,
     credit: access.credit,
     mode,
+    needsLockdownBrowser,
     password: access.password,
   };
 }

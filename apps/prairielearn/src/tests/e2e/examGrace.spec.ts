@@ -201,7 +201,7 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
       expect(submission).toMatchObject({
         raw_submitted_answer: { c: '17' },
         submitted_answer: { c: 17 },
-        grace_save_id: expect.any(String),
+        grace_period_save_uuid: expect.any(String),
         graded_at: null,
       });
 
@@ -383,7 +383,7 @@ test('offers to save when only a sketch has changed', async ({
     ).toString(),
   ) as { data: { point: { x: number; y: number }[] } };
   expect(saved.data.point).toEqual([expect.objectContaining(expectedPoint)]);
-  expect(submission.grace_save_id).not.toBeNull();
+  expect(submission.grace_period_save_uuid).not.toBeNull();
 });
 
 test('retries the same frozen answer after the decision window when its successful response stalls', async ({
@@ -440,7 +440,7 @@ test('retries the same frozen answer after the decision window when its successf
   );
   expect(submission).toMatchObject({
     raw_submitted_answer: { c: '17' },
-    grace_save_id: firstSave.json.saveId,
+    grace_period_save_uuid: firstSave.json.saveId,
   });
   expect(
     await queryScalar(
@@ -540,7 +540,7 @@ test('keeps Save available while the server still reports time to choose', async
   );
   expect(submission).toMatchObject({
     raw_submitted_answer: { c: '17' },
-    grace_save_id: expect.any(String),
+    grace_period_save_uuid: expect.any(String),
   });
 });
 
@@ -625,7 +625,7 @@ test('keeps the question editable after a deadline extension', async ({
   );
   expect(submission).toMatchObject({
     raw_submitted_answer: { c: '23' },
-    grace_save_id: expect.any(String),
+    grace_period_save_uuid: expect.any(String),
   });
 });
 
@@ -903,7 +903,7 @@ test('offers to save when the only edit removes a previously submitted file', as
   );
   expect(submission.raw_submitted_answer).toEqual({ [fileFieldName!]: '[]' });
   expect(submission.submitted_answer?._files ?? []).toEqual([]);
-  expect(submission.grace_save_id).not.toBeNull();
+  expect(submission.grace_period_save_uuid).not.toBeNull();
 });
 
 test('unloads the workspace editor at expiry and offers the latest saved files on both tabs', async ({

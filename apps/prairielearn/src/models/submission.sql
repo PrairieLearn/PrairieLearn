@@ -14,7 +14,7 @@ FROM
 WHERE
   id = $submission_id;
 
--- BLOCK select_submission_id_for_grace_save
+-- BLOCK select_submission_id_by_grace_period_save_uuid
 SELECT
   s.id
 FROM
@@ -25,7 +25,7 @@ WHERE
   iq.assessment_instance_id = $assessment_instance_id
   AND s.variant_id = $variant_id
   AND s.auth_user_id = $auth_user_id
-  AND s.grace_save_id = $grace_save_id;
+  AND s.grace_period_save_uuid = $grace_period_save_uuid;
 
 -- BLOCK select_latest_submission_raw_answer
 SELECT
