@@ -228,7 +228,7 @@ describe('content-only question save', () => {
 
     await courseModel.publishCourseSyncState(courseId, before.commit_hash!, {
       ...state.fingerprint,
-      version: 0,
+      version: state.fingerprint.version - 1,
     });
     load.mockClear();
     await saveUnchangedFile();
