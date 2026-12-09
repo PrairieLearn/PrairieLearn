@@ -485,6 +485,12 @@ def generate(data):
       const declared = getFormulaEditor(page, 'declared');
       const inferred = getFormulaEditor(page, 'inferred');
       const product = getFormulaEditor(page, 'product');
+      await expect(
+        declared.locator('..').getByRole('button', { name: 'Symbolic' }),
+      ).toHaveAttribute('data-bs-content', /\btime2\b/);
+      await expect(
+        inferred.locator('..').getByRole('button', { name: 'Symbolic' }),
+      ).not.toHaveAttribute('data-bs-content', /\bposition\b/);
       await fillFormulaEditor(declared, 'time+time2+x');
       await fillFormulaEditor(inferred, 'position+x');
       await fillFormulaEditor(product, String.raw`a\cdot b`);

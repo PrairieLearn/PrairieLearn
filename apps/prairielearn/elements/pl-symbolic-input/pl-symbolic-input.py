@@ -221,7 +221,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
     info_params = {
         "format": True,
-        "variables": variables,
+        "variables": variables if pl.has_attrib(element, "variables") else [],
         "operators": operators,
         "constants": constants,
         "allow_complex": allow_complex,
