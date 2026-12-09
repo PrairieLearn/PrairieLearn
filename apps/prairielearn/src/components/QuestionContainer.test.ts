@@ -6,6 +6,7 @@ import { AIGradingExplanation } from './QuestionContainer.js';
 function renderExplanation(explanation: string) {
   return load(
     AIGradingExplanation({
+      model: null,
       explanation,
       hasImage: false,
       rotationCorrectionDegrees: null,
@@ -30,14 +31,17 @@ describe('AI grading explanation', () => {
     assert.equal(pre.find('code, img, strong').length, 0);
   });
 
-  it.each(['````', '~~~~'])('keeps shorter or different fences inside a %s block', (fence) => {
-    const code = `${fence}text\n$prompt\n\`\`\`\n~~~\n${fence}`;
-    const pre = renderExplanation(code + '\nMath: $x$.');
+  it.each(['````', '~~~~'])(
+    'keeps shorter, different, or trailing-text fences inside a %s block',
+    (fence) => {
+      const code = `${fence}text\n$prompt\n\`\`\`\n~~~\n${fence}not-a-close\n${fence}`;
+      const pre = renderExplanation(code + '\nMath: $x$.');
 
-    assert.equal(pre.find('.mathjax_ignore').length, 1);
-    assert.equal(pre.find('.mathjax_ignore').text(), code);
-    assert.equal(pre.contents().last().text(), '\nMath: $x$.\n');
-  });
+      assert.equal(pre.find('.mathjax_ignore').length, 1);
+      assert.equal(pre.find('.mathjax_ignore').text(), code);
+      assert.equal(pre.contents().last().text(), '\nMath: $x$.\n');
+    },
+  );
 
   it('excludes an unclosed fence through the end of the explanation', () => {
     const code = '```text\nuser@host:~$ echo $HOME';
@@ -45,5 +49,13 @@ describe('AI grading explanation', () => {
 
     assert.equal(pre.find('.mathjax_ignore').text(), code);
     assert.equal(pre.contents().first().text(), 'Math: $x$.\n');
+  });
+
+  it('does not open a fence for an inline backtick span on one line', () => {
+    const explanation = '```echo $HOME```\nMath: $x$.';
+    const pre = renderExplanation(explanation);
+
+    assert.equal(pre.find('.mathjax_ignore').length, 0);
+    assert.equal(pre.text(), explanation + '\n');
   });
 });

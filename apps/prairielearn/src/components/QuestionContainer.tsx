@@ -231,33 +231,57 @@ export function AIGradingPrompt({ prompt }: { prompt: string }) {
   `;
 }
 
+// Matches CommonMark-style code fence lines: 0-3 leading spaces, 3+ backticks
+// or tildes, and the remainder of the line (info string or trailing whitespace).
+const CODE_FENCE_LINE_RE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)/gm;
+
+/**
+ * Renders an AI grading explanation as plain text while wrapping fenced code
+ * blocks in `.mathjax_ignore` so paired `$` signs (e.g., shell prompts or
+ * variables) aren't parsed as LaTeX inside `<pre class="mathjax_process">`.
+ */
 function renderAiGradingExplanationText(explanation: string) {
   const parts: HtmlValue[] = [];
-  let fence: string | null = null;
-  let offset = 0;
+  let openFence: { char: string; length: number; start: number } | null = null;
+  let plainTextStart = 0;
 
-  // Preserve the plain text, including fence markers, while excluding fenced code from MathJax.
-  for (const match of explanation.matchAll(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)/gm)) {
-    const [, delimiter, suffix] = match;
-    if (fence === null) {
-      if (delimiter.startsWith('`') && suffix.includes('`')) continue;
-      parts.push(explanation.slice(offset, match.index));
-      offset = match.index;
-      fence = delimiter;
-    } else if (
-      delimiter.startsWith(fence[0]) &&
-      delimiter.length >= fence.length &&
-      /^[ \t]*$/.test(suffix)
-    ) {
-      const end = match.index + match[0].length;
-      parts.push(html`<span class="mathjax_ignore">${explanation.slice(offset, end)}</span>`);
-      offset = end;
-      fence = null;
+  for (const match of explanation.matchAll(CODE_FENCE_LINE_RE)) {
+    const [, delimiter, restOfLine] = match;
+
+    if (openFence === null) {
+      // In CommonMark, a backtick fence's info string cannot contain backticks
+      // (so a single-line inline code span like ```foo``` does not open a fence).
+      if (delimiter[0] === '`' && restOfLine.includes('`')) continue;
+
+      if (match.index > plainTextStart) {
+        parts.push(explanation.slice(plainTextStart, match.index));
+      }
+      openFence = { char: delimiter[0], length: delimiter.length, start: match.index };
+    } else {
+      // A closing fence must use the same character, be at least as long as the
+      // opening fence, and contain only optional trailing spaces/tabs.
+      const isClosingFence =
+        delimiter[0] === openFence.char &&
+        delimiter.length >= openFence.length &&
+        /^[ \t]*$/.test(restOfLine);
+      if (!isClosingFence) continue;
+
+      const fenceEnd = match.index + match[0].length;
+      parts.push(
+        html`<span class="mathjax_ignore">${explanation.slice(openFence.start, fenceEnd)}</span>`,
+      );
+      plainTextStart = fenceEnd;
+      openFence = null;
     }
   }
 
-  const remaining = explanation.slice(offset);
-  parts.push(fence === null ? remaining : html`<span class="mathjax_ignore">${remaining}</span>`);
+  if (openFence !== null) {
+    // Unclosed fences extend to the end of the explanation.
+    parts.push(html`<span class="mathjax_ignore">${explanation.slice(openFence.start)}</span>`);
+  } else if (plainTextStart < explanation.length) {
+    parts.push(explanation.slice(plainTextStart));
+  }
+
   return html`${parts}`;
 }
 
