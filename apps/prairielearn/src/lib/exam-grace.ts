@@ -224,9 +224,9 @@ export async function finishExamGracePeriod({
   if (context.source === 'prairietest') return { status: 'expired' as const };
   const shouldGrade = await runInTransactionAsync(async () => {
     const instance = await lockAssessmentInstanceForExamGrace(context);
-    const processingNow = now();
-    if (!instance.open) return instance.grading_needed;
-    if (processingNow.getTime() < context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS) {
+    // autoFinishExams retries grading if the request that closed the exam was interrupted.
+    if (!instance.open) return false;
+    if (now().getTime() < context.deadline.getTime() + EXAM_GRACE_SERVER_DURATION_MS) {
       return null;
     }
     await closeAssessmentInstance({

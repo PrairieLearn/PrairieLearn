@@ -18,7 +18,7 @@ import { generatePrefixCsrfToken, generateSignedToken } from '@prairielearn/sign
 import { IdSchema } from '@prairielearn/zod';
 
 import { selectAccessControlRulesForAssessment } from '../lib/assessment-access-control/data.js';
-import { makeAssessmentInstance, selectAssessmentInstanceLog } from '../lib/assessment.js';
+import * as assessmentLib from '../lib/assessment.js';
 import * as authn from '../lib/authn.js';
 import { EXAM_GRACE_SERVER_DURATION_MS } from '../lib/client/exam-grace.js';
 import { getAssessmentInstanceTrpcUrl } from '../lib/client/url.js';
@@ -76,7 +76,7 @@ async function createFixture(
         : 'exam21-afterCompleteTimeLimit',
   });
   const mode: 'Exam' | 'Public' = prairieTest ? 'Exam' : 'Public';
-  const assessmentInstanceId = await makeAssessmentInstance({
+  const assessmentInstanceId = await assessmentLib.makeAssessmentInstance({
     assessment,
     user_id: user.id,
     authn_user_id: user.id,
@@ -380,7 +380,10 @@ describe('Exam grace server', { concurrent: false }, () => {
         grace_save_id: save.saveId,
         graded_at: null,
       });
-      const log = await selectAssessmentInstanceLog(fixture.assessmentInstanceId, false);
+      const log = await assessmentLib.selectAssessmentInstanceLog(
+        fixture.assessmentInstanceId,
+        false,
+      );
       expect(log).toContainEqual(
         expect.objectContaining({
           event_name: 'Submission',
@@ -440,6 +443,23 @@ describe('Exam grace server', { concurrent: false }, () => {
       expect(
         await queryScalar(sql.count_submissions, { variant_id: fixture.variantId }, z.number()),
       ).toBe(1);
+    });
+  });
+
+  test('overlapping Finish requests both report finished and only grade once', async () => {
+    await withExam(async (fixture) => {
+      const grace = client(fixture, at(EXAM_GRACE_SERVER_DURATION_MS + 1_000));
+      const gradeAssessmentInstance = assessmentLib.gradeAssessmentInstance;
+      using grade = vi.spyOn(assessmentLib, 'gradeAssessmentInstance');
+      grade.mockImplementationOnce(async (options) => {
+        // Finish the second request while the first still has grading outstanding.
+        const second = await grace.finish.mutate(undefined, { signal: AbortSignal.timeout(5_000) });
+        expect(second).toEqual({ status: 'finished' });
+        await gradeAssessmentInstance(options);
+      });
+
+      expect(await grace.finish.mutate()).toEqual({ status: 'finished' });
+      expect(grade).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -583,7 +603,10 @@ describe('Exam grace server', { concurrent: false }, () => {
         `${fixture.overviewPath}?timeLimitExpired=true`,
       );
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
-      const log = await selectAssessmentInstanceLog(fixture.assessmentInstanceId, false);
+      const log = await assessmentLib.selectAssessmentInstanceLog(
+        fixture.assessmentInstanceId,
+        false,
+      );
       expect(log.find((entry) => entry.event_name === 'Close')).toMatchObject({
         client_fingerprint: { user_agent: userAgent },
       });
