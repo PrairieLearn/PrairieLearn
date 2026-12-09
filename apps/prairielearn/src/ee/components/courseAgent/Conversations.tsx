@@ -60,6 +60,7 @@ import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Naviga
 import { PlanChecklist, planOf } from './Plan.js';
 import { ReviewCard } from './ReviewCard.js';
 import { ToolCalls } from './ToolCalls.js';
+import { UsageLimitAlert, useUsageLimits } from './UsageLimits.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
 import { currentPageLocation } from './pageLocation.js';
@@ -142,6 +143,9 @@ function ConversationPicker({
 
   const selectedId = pickedId === NEW_CONVERSATION ? null : pickedId;
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId);
+  const usageLimits = useUsageLimits({ enabled: active });
+  const usageLimited =
+    usageLimits.reachedUntil !== null && usageLimits.reachedUntil > usageLimits.now;
 
   const [draft, setDraft] = useState('');
   const starter = useStarterPrompt(setDraft);
@@ -176,7 +180,7 @@ function ConversationPicker({
   const submitNew = (event?: SyntheticEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if (!text || create.isPending) return;
+    if (!text || create.isPending || usageLimited) return;
     setInitialAttachments(drafts.attachments);
     create.mutate({ text, approvalMode: newApprovalMode });
     setDraft('');
@@ -237,6 +241,7 @@ function ConversationPicker({
           conversationId={selectedId}
           showConversationStats={showConversationStats}
           chatCsrfToken={chatCsrfToken}
+          usageLimits={usageLimits}
           initialMessage={
             create.data?.id === selectedId && create.variables
               ? { text: create.variables.text, attachments: initialAttachments }
@@ -249,7 +254,7 @@ function ConversationPicker({
           onInitialMessageSent={create.reset}
         />
       ) : active ? (
-        <FileDropArea enabled={!create.isPending} onDrop={drafts.add}>
+        <FileDropArea enabled={!create.isPending && !usageLimited} onDrop={drafts.add}>
           <div className="flex-grow-1 overflow-auto p-3" style={{ minHeight: 0 }}>
             {create.isPending ? (
               <div className="d-flex flex-column gap-3">
@@ -259,6 +264,7 @@ function ConversationPicker({
             ) : (
               <EmptyConversation onStart={starter.start} />
             )}
+            <UsageLimitAlert usage={usageLimits} />
             {create.isError && (
               <AppErrorAlert error={createError} render={{ UNKNOWN: ({ message }) => message }} />
             )}
@@ -266,7 +272,7 @@ function ConversationPicker({
           <Composer
             ref={starter.composerRef}
             draft={draft}
-            disabled={create.isPending}
+            disabled={create.isPending || usageLimited}
             pending={create.isPending}
             attachments={drafts.attachments}
             approvalMode={newApprovalMode}
@@ -444,6 +450,7 @@ function Chat({
   courseId,
   conversationId,
   chatCsrfToken,
+  usageLimits,
   initialMessage,
   initialApprovalMode,
   onInitialMessageSent,
@@ -454,6 +461,7 @@ function Chat({
   conversationId: string;
   showConversationStats: boolean;
   chatCsrfToken: string;
+  usageLimits: ReturnType<typeof useUsageLimits>;
   initialMessage: { text: string; attachments: DraftAttachment[] } | undefined;
   initialApprovalMode: EnumCourseAgentApprovalMode | undefined;
   /** The instructor chose a mode, which their next new conversation starts in. */
@@ -482,6 +490,7 @@ function Chat({
   const savingTitleRef = useRef<string | null>(null);
   const [historyReady, setHistoryReady] = useState(false);
   const [lifecycle, setLifecycle] = useState<ConversationState | null>(null);
+  const prevLifecycleRef = useRef<ConversationState | null>(null);
   // The agent service holds the conversation's mode; keep the last known one across reconnects.
   const [knownApprovalMode, setKnownApprovalMode] = useState<EnumCourseAgentApprovalMode | null>(
     initialApprovalMode ?? null,
@@ -522,14 +531,29 @@ function Chat({
   // Text that first shows after history has rendered arrived while the chat was open, including
   // a reply that continues a message loaded with history, such as one to an approved review.
   const [historyRendered, setHistoryRendered] = useState(false);
+  const refreshUsageLimits = () => {
+    const queryKey = trpc.courseAgent.limits.queryKey();
+    void queryClient
+      .cancelQueries({ queryKey })
+      .then(() => queryClient.invalidateQueries({ queryKey }));
+  };
   const agent = useAgent<ConversationState>({
     agent: 'Conversation',
     basePath: `pl/course/${courseId}/course_agent/conversations/${conversationId}`,
     query: { csrfToken: chatCsrfToken },
     onStateUpdate: (state) => {
+      const prev = prevLifecycleRef.current;
+      prevLifecycleRef.current = state;
       setLifecycle(state);
       setKnownApprovalMode(state.approvalMode);
       if (state.status !== 'offline') setAwaitingStart(false);
+      // Refresh limits when a turn settles or the Worker reports a new limit decision.
+      const turnEnded =
+        (prev?.status === 'waiting_for_agent' || prev?.status === 'stopping') &&
+        (state.status === 'waiting_for_user' || state.status === 'offline');
+      const limitNotified =
+        state.usageLimitedUntil != null && state.usageLimitedUntil !== prev?.usageLimitedUntil;
+      if (turnEnded || limitNotified) refreshUsageLimits();
       // The agent service generates the title; the owner's browser saves it to the list.
       const savedTitle = queryClient
         .getQueryData(trpc.courseAgent.list.queryKey())
@@ -569,6 +593,8 @@ function Chat({
     agent,
     throttle: 100,
     getInitialMessages: null,
+    // A raced send rejected for a usage limit refreshes the banner right away.
+    onError: refreshUsageLimits,
   });
   const resume = useMutation(
     trpc.courseAgent.resume.mutationOptions({
@@ -583,10 +609,13 @@ function Chat({
     }),
   );
   const resumeError = getAppError<CourseAgentError['Resume']>(resume.error);
+  const usageLimited =
+    usageLimits.reachedUntil !== null && usageLimits.reachedUntil > usageLimits.now;
   const pendingReview = lifecycle?.reviewId != null;
   const agentIdle = lifecycle?.status === 'offline' || lifecycle?.status === 'waiting_for_user';
   // A result the agent has not received, for example after Stop, goes with the next message.
-  const readyToSend = (!pendingReview || lifecycle.reviewWaitsForMessage) && agentIdle;
+  const readyToSend =
+    !usageLimited && (!pendingReview || lifecycle.reviewWaitsForMessage) && agentIdle;
   const [draft, setDraft] = useState('');
   const starter = useStarterPrompt(setDraft);
   // A new conversation's first attachments start in the composer, where their uploads show progress.
@@ -602,6 +631,7 @@ function Chat({
   // A message sent while a review awaits a decision denies it, and the agent receives the denial
   // with the message. A denial by message the agent has not received can be sent again.
   const replyDenies =
+    !usageLimited &&
     pendingReview &&
     agentIdle &&
     (review.data?.status === 'pending' ||
@@ -786,6 +816,7 @@ function Chat({
   const waitingToSendFiles = canStop && !pendingReview && drafts.attachments.length > 0;
   // A sandbox that is starting has no turn to add a message to yet.
   const canSteer =
+    !usageLimited &&
     connected &&
     lifecycle?.status === 'waiting_for_agent' &&
     !pendingReview &&
@@ -905,6 +936,7 @@ function Chat({
               onResume={() => resume.mutate({ conversationId })}
             />
           )}
+          {!turnActive && <UsageLimitAlert usage={usageLimits} className="mb-0" />}
           {lifecycle?.sandboxLost && (
             <Alert variant="warning">
               The course agent stopped unexpectedly and lost the changes it made since it last
@@ -940,7 +972,7 @@ function Chat({
               Could not connect to the course agent.{!connectionError && ' Reconnecting…'}
             </Alert>
           )}
-          {error && (
+          {error && !usageLimited && (
             <Alert variant="danger" className="mb-0">
               {error.message || 'Something went wrong. Please try again.'}
             </Alert>
