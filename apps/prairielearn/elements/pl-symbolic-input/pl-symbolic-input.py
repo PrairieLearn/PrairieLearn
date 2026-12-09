@@ -550,6 +550,10 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
             )
         except MathJsonStudentError as exc:
             result = psu.SympyParseFailure(f"Parse error: {html.escape(str(exc))}")
+        except psu.BaseSympyError as exc:
+            result = psu.format_sympy_parse_error(
+                None, exc, allow_complex=allow_complex
+            )
         except Exception:
             result = psu.SympyParseFailure(
                 "Parse error: Could not parse submitted answer."

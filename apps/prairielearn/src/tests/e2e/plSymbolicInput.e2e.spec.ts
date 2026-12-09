@@ -351,7 +351,7 @@ test.describe('pl-symbolic-input plus-minus', () => {
     await expect(formulaEditor).toHaveClass(/is-invalid/);
     await expect(
       page.getByRole('button', { name: 'More info…', exact: true }).first(),
-    ).toHaveAttribute('data-bs-content', /Parse error: Could not parse submitted answer\./);
+    ).toHaveAttribute('data-bs-content', /Your answer has an invalid expression\./);
 
     await fillFormulaEditor(formulaEditor, '');
     for (const key of '2+-y') await formulaEditor.press(key);
