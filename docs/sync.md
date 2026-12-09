@@ -60,11 +60,11 @@ The **Grant myself access** button is only available to course Owners. Check the
 
 ## Which branch PrairieLearn syncs from
 
-Each course is configured with a single branch, which is shown in the "Branch" field on the course settings page. "Pull from remote git repository" only pulls from that branch, and edits made in the in-browser editor are only pushed to that branch. Other branches in the repository are ignored, so you can push work-in-progress branches without affecting your live course; merge them into the configured branch when you want them synced.
+Each course is configured with a single branch, which is shown in the **Branch** field on the **Course settings** page. **Pull from remote git repository** only pulls from that branch, and edits made in the in-browser editor are only pushed to that branch. Other branches in the repository are ignored, so you can push work-in-progress branches without affecting your live course; merge them into the configured branch when you want them synced.
 
 PrairieLearn does **not** use your repository's default branch on GitHub. Changing the default branch in your GitHub repository settings has no effect on which branch PrairieLearn syncs from.
 
-Instructors can't change the configured branch themselves. If you want PrairieLearn to sync from a different branch (for example, because you are renaming `master` to `main`), email [support@prairielearn.com](mailto:support@prairielearn.com) with your course's URL and the new branch name. If you run your own PrairieLearn server, an administrator can change it on the administrator "Courses" page. To avoid failed syncs, ask for the change at the same time as you rename the branch.
+Instructors can't change the configured branch themselves. If you want PrairieLearn to sync from a different branch (for example, because you are renaming `master` to `main`), email [support@prairielearn.com](mailto:support@prairielearn.com) with your course's URL and the new branch name. If you run your own PrairieLearn server, an administrator can change it on the administrator **Courses** page. To avoid failed syncs, ask for the change at the same time as you rename the branch.
 
 If the configured branch no longer exists in the repository, syncing will fail with an error like `Branch "master" does not exist in the remote git repository.` This usually means the branch was renamed or deleted on GitHub; ask for the course's branch to be updated as described above.
 
