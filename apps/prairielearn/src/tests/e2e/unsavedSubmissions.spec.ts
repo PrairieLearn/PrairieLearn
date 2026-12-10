@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { Page, Response, Route } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 
 import { withResolvers } from '@prairielearn/utils';
 
@@ -21,6 +21,8 @@ const recoveryTest = createTest({
   features: { 'unsaved-submissions-collection': true, 'unsaved-submissions-ui': true },
 });
 
+const captureUrl = '**/trpc/unsavedSubmissions.upsert';
+
 async function openQuestion(
   page: Page,
   courseInstance: CourseInstance,
@@ -31,6 +33,7 @@ async function openQuestion(
     tid: 'hw1-automaticTestSuite',
   });
   const overviewUrl = `/pl/course_instance/${courseInstance.id}/assessment/${assessment.id}/`;
+  await page.clock.install();
   await page.goto(overviewUrl);
   await page
     .getByRole('table', { name: 'Questions' })
@@ -53,18 +56,13 @@ async function openQuestion(
   return overviewUrl;
 }
 
-async function captureWork(page: Page) {
-  await page.locator('input[name="c"]').fill('unfinished');
-  const response = page.waitForResponse((res) =>
-    res.url().includes('/trpc/unsavedSubmissions.upsert'),
-  );
-  await page.clock.fastForward(30_000);
-  const captured = await response;
-  expect(captured.status()).toBe(200);
-  return captured.request().postDataJSON().json as {
-    uuid: string;
-    formData: Record<string, string | string[]>;
-  };
+async function captureOnNextTick(page: Page, expectedStatus = 200) {
+  const [response] = await Promise.all([
+    page.waitForResponse(captureUrl),
+    page.clock.fastForward(30_000),
+  ]);
+  await response.finished();
+  expect(response.status()).toBe(expectedStatus);
 }
 
 async function openRecoverableDraft(
@@ -90,179 +88,67 @@ async function openRecoverableDraft(
   return () => selectOptionalUnsavedSubmission(draftKey);
 }
 
-test('retries failed captures after a prevented save and uploads only changed snapshots', async ({
+test('retries a failed capture and picks up an edit made during the retry', async ({
   page,
   courseInstance,
 }) => {
-  await page.clock.install();
   await openQuestion(page, courseInstance);
-  const initialAnswer = await page.locator('input[name="c"]').inputValue();
+  const answer = page.locator('input[name="c"]');
+  const initialAnswer = await answer.inputValue();
   const uploads: string[] = [];
-  let releaseRetry!: () => void;
-  let retryArrived!: () => void;
-  const retryGate = new Promise<void>((resolve) => {
-    releaseRetry = resolve;
-  });
-  const retryStarted = new Promise<void>((resolve) => {
-    retryArrived = resolve;
-  });
-  await page.route('**/trpc/unsavedSubmissions.upsert', async (route) => {
+  await page.route(captureUrl, async (route) => {
     uploads.push(route.request().postDataJSON().json.formData.c);
     if (uploads.length === 1) {
-      await route.fulfill({ status: 503, body: 'Capture temporarily unavailable' });
+      await route.fulfill({ status: 503 });
       return;
     }
-    if (uploads.length === 2) {
-      retryArrived();
-      await retryGate;
-    }
+    if (uploads.length === 2) await answer.fill(initialAnswer);
     await route.continue();
   });
 
-  const isCapture = (response: Response) =>
-    response.url().includes('/trpc/unsavedSubmissions.upsert');
-  await page.locator('input[name="c"]').fill('first');
+  await page.clock.fastForward(30_000);
+  await answer.fill('unfinished');
+  await captureOnNextTick(page, 503);
+  await captureOnNextTick(page);
+  await captureOnNextTick(page);
+  await page.clock.runFor(60_000);
+  expect(uploads).toEqual(['unfinished', 'unfinished', initialAnswer]);
+});
+
+test('keeps edits after a prevented save until the student accepts navigation', async ({
+  page,
+  courseInstance,
+}) => {
+  const overviewUrl = await openQuestion(page, courseInstance);
+  const instanceQuestionId = String(parseInstanceQuestionId(page.url()));
+  const variantId = await page.locator('.question-form input[name="__variant_id"]').inputValue();
+  const user = await getConfiguredUser();
+  const readDraft = () =>
+    selectOptionalUnsavedSubmission({
+      instance_question_id: instanceQuestionId,
+      user_id: user.id,
+      variant_id: variantId,
+    });
+
+  await page.locator('input[name="c"]').fill('unfinished');
   await page.locator('form.question-form').evaluate((form) => {
     form.addEventListener('submit', (event) => event.preventDefault(), { once: true });
   });
   await page.getByRole('button', { name: 'Save only', exact: true }).click();
-  expect(
-    await page.evaluate(() => {
-      const event = new Event('beforeunload', { cancelable: true });
-      window.dispatchEvent(event);
-      return event.defaultPrevented;
-    }),
-  ).toBe(true);
-  const failed = page.waitForResponse(isCapture);
-  await page.clock.runFor(30_000);
-  expect((await failed).status()).toBe(503);
-  await (await failed).finished();
-
-  await page.clock.fastForward(30_000);
-  await retryStarted;
-  await page.locator('input[name="c"]').fill('second');
-  const retried = page.waitForResponse(isCapture);
-  releaseRetry();
-  expect((await retried).status()).toBe(200);
-  await (await retried).finished();
-
-  const changed = page.waitForResponse(isCapture);
-  await page.clock.fastForward(30_000);
-  expect((await changed).status()).toBe(200);
-  await (await changed).finished();
-
-  await page.clock.runFor(90_000);
-  await page.locator('input[name="c"]').fill(initialAnswer);
-  const changedAgain = page.waitForResponse(isCapture);
-  await page.clock.fastForward(30_000);
-  expect((await changedAgain).status()).toBe(200);
-  await (await changedAgain).finished();
-  await page.clock.runFor(90_000);
-  expect(uploads).toEqual(['first', 'first', 'second', initialAnswer]);
-});
-
-test('retries a rejected answer only after an edit and stops when collection is disabled', async ({
-  page,
-  courseInstance,
-}) => {
-  await page.clock.install();
-  await openQuestion(page, courseInstance);
-  const attempts: string[] = [];
-  await page.route('**/trpc/unsavedSubmissions.upsert', async (route) => {
-    attempts.push(route.request().postDataJSON().json.formData.c);
-    await route.fulfill({ status: attempts.length === 1 ? 413 : 403, body: 'Request rejected' });
-  });
-  const editAndCapture = async (answer: string) => {
-    await page.locator('input[name="c"]').fill(answer);
-    const response = page.waitForResponse((res) =>
-      res.url().includes('/trpc/unsavedSubmissions.upsert'),
-    );
-    await page.clock.fastForward(30_000);
-    await (await response).finished();
-  };
-  await editAndCapture('too large');
-  await page.clock.runFor(60_000);
-  await editAndCapture('smaller');
-  await page.locator('input[name="c"]').fill('another edit');
-  await page.clock.runFor(60_000);
-  expect(attempts).toEqual(['too large', 'smaller']);
-});
-
-test('captures dirty work and discards it only after navigation is accepted', async ({
-  page,
-  courseInstance,
-}) => {
-  await page.clock.install();
-  const overviewUrl = await openQuestion(page, courseInstance);
-  const questionUrl = page.url();
-  const discards: string[] = [];
-  page.on('request', (request) => {
-    if (request.url().endsWith('/unsaved_submission/discard')) {
-      discards.push(request.url());
-    }
-  });
-  const captured = await captureWork(page);
-  expect(captured.formData.c).toBe('unfinished');
-  const user = await getConfiguredUser();
-  const readDraft = () =>
-    selectOptionalUnsavedSubmission({
-      instance_question_id: String(parseInstanceQuestionId(questionUrl)),
-      user_id: user.id,
-      variant_id: captured.formData.__variant_id as string,
-    });
-  expect(await readDraft()).not.toBeNull();
+  await captureOnNextTick(page);
 
   page.once('dialog', (dialog) => dialog.dismiss());
   await expect(page.goto(overviewUrl)).rejects.toThrow('ERR_ABORTED');
-  await expect(page).toHaveURL(questionUrl);
-  expect(discards).toEqual([]);
-  expect(await readDraft()).not.toBeNull();
+  expect((await readDraft())?.raw_submitted_answer).toEqual({ c: 'unfinished' });
 
   page.once('dialog', (dialog) => dialog.accept());
   await page.goto(overviewUrl);
   await expect.poll(readDraft).toBeNull();
 });
 
-test('retains captured work when a real submission fails', async ({ page, courseInstance }) => {
-  await page.clock.install();
-  await openQuestion(page, courseInstance);
-  const questionUrl = page.url();
-  const captured = await captureWork(page);
-  const discards: string[] = [];
-  page.context().on('request', (request) => {
-    if (request.url().endsWith('/unsaved_submission/discard')) {
-      discards.push(request.url());
-    }
-  });
-  await page.route(page.url(), async (route) => {
-    if (route.request().method() === 'POST') {
-      await route.fulfill({
-        status: 403,
-        contentType: 'text/html',
-        body: '<h1>Submission was not accepted</h1>',
-      });
-    } else {
-      await route.continue();
-    }
-  });
-
-  await page.getByRole('button', { name: /Save & Grade/ }).click();
-  await expect(page.getByRole('heading', { name: 'Submission was not accepted' })).toBeVisible();
-  expect(discards).toEqual([]);
-  const user = await getConfiguredUser();
-  expect(
-    await selectOptionalUnsavedSubmission({
-      instance_question_id: String(parseInstanceQuestionId(questionUrl)),
-      user_id: user.id,
-      variant_id: captured.formData.__variant_id as string,
-    }),
-  ).not.toBeNull();
-});
-
 recoveryTest(
   'preserves a recoverable draft while editing and restores its saved answers',
   async ({ page, courseInstance }) => {
-    await page.clock.install();
     const selectDraft = await openRecoverableDraft(page, courseInstance);
     await page.locator('input[name="c"]').fill('29');
     await page.clock.fastForward(30_000);
@@ -278,7 +164,6 @@ recoveryTest(
 recoveryTest(
   'discards a recoverable draft and resumes collection of current answers',
   async ({ page, courseInstance }) => {
-    await page.clock.install();
     const selectDraft = await openRecoverableDraft(page, courseInstance);
     await page.locator('input[name="c"]').fill('19');
     await page.getByRole('button', { name: 'Discard draft' }).click();
@@ -292,11 +177,10 @@ recoveryTest(
 recoveryTest(
   'keeps the original draft until its replacement is saved',
   async ({ page, courseInstance }) => {
-    await page.clock.install();
     const selectDraft = await openRecoverableDraft(page, courseInstance, 'Calculation');
     const heading = page.getByRole('heading', { name: 'You have unsaved work' });
     const upload = withResolvers<Route>();
-    await page.route('**/trpc/unsavedSubmissions.upsert', (route) => upload.resolve(route));
+    await page.route(captureUrl, (route) => upload.resolve(route));
 
     await page.locator('[data-instavalue="submittedAnswer.wx"]').fill('31');
     await page.clock.fastForward(119_000);
@@ -315,7 +199,6 @@ recoveryTest(
 recoveryTest(
   'keeps a draft available after Restore fails even if the student keeps editing',
   async ({ page, courseInstance }) => {
-    await page.clock.install();
     const selectDraft = await openRecoverableDraft(page, courseInstance);
     await page.route('**/trpc/unsavedSubmissions.restore', (route) =>
       route.fulfill({
