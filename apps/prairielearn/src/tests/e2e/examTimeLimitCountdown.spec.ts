@@ -1,16 +1,20 @@
+import type { Page } from '@playwright/test';
+
 import { makeAssessmentInstance } from '../../lib/assessment.js';
+import type { CourseInstance } from '../../lib/db-types.js';
 import { selectAssessmentByTid } from '../../models/assessment.js';
+import { hasUnsavedSubmission } from '../../models/unsaved-submission.js';
+import { parseInstanceQuestionId } from '../helperClient.js';
 import { getConfiguredUser } from '../utils/auth.js';
 
-import { expect, test } from './fixtures.js';
+import { createTest, expect, test } from './fixtures.js';
 
-test('keeps unsaved answers when a timer refresh fails before expiry', async ({
-  page,
-  courseInstance,
-}) => {
+const testWithCollection = createTest({ features: { 'unsaved-submissions-collection': true } });
+
+async function openTimedQuestion(page: Page, courseInstance: CourseInstance, tid: string) {
   const assessment = await selectAssessmentByTid({
     course_instance_id: courseInstance.id,
-    tid: 'exam17-mixedRealTimeGrading',
+    tid,
   });
   const user = await getConfiguredUser();
   const instanceId = await makeAssessmentInstance({
@@ -27,6 +31,14 @@ test('keeps unsaved answers when a timer refresh fails before expiry', async ({
   await page.goto(`/pl/course_instance/${courseInstance.id}/assessment_instance/${instanceId}/`);
   await page.locator('a[href*="/instance_question/"]').first().click();
   await expect(page.locator('#countdownDisplay')).toHaveText(/min/);
+  return user.id;
+}
+
+test('keeps unsaved answers when a timer refresh fails before expiry', async ({
+  page,
+  courseInstance,
+}) => {
+  await openTimedQuestion(page, courseInstance, 'exam17-mixedRealTimeGrading');
   const answer = page.locator('input[name="s"]');
   await answer.fill('unfinished');
   await page.route('**/time_remaining', (route) => route.abort());
@@ -35,3 +47,39 @@ test('keeps unsaved answers when a timer refresh fails before expiry', async ({
   await expect(page.getByText('Failed to refresh exam timer.', { exact: false })).toBeVisible();
   await expect(answer).toHaveValue('unfinished');
 });
+
+testWithCollection(
+  'finishes an expired exam without prompting and keeps the captured draft',
+  async ({ page, baseURL, courseInstance }) => {
+    const userId = await openTimedQuestion(page, courseInstance, 'exam13-disableHonorCode');
+    const instanceQuestionId = String(parseInstanceQuestionId(page.url()));
+    const variantId = await page.locator('.question-form input[name="__variant_id"]').inputValue();
+    const draftExists = () =>
+      hasUnsavedSubmission({
+        instance_question_id: instanceQuestionId,
+        variant_id: variantId,
+        user_id: userId,
+      });
+    await expect(page.locator('form.question-form')).toHaveAttribute(
+      'data-original-form-data',
+      /c=/,
+    );
+    await page.locator('input[name="c"]').fill('42');
+    await page.clock.fastForward(30_000);
+    await expect.poll(draftExists).toBe(true);
+
+    // Reject a navigation prompt so that only an unattended finish can succeed.
+    page.on('dialog', (dialog) => dialog.dismiss());
+    await page.context().addCookies([
+      {
+        name: 'pl_test_date',
+        value: new Date(Date.now() + 60 * 60_000).toISOString(),
+        url: baseURL,
+      },
+    ]);
+    await page.clock.fastForward(60_000);
+
+    await expect(page.getByRole('dialog', { name: 'Time limit expired' })).toBeVisible();
+    expect(await draftExists()).toBe(true);
+  },
+);
