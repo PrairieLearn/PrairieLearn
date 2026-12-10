@@ -43,10 +43,10 @@ export interface SubmissionGracePeriodSaveAccess {
   password: string | null;
 }
 
-// Use the effective student for the grace period, including when an instructor is acting as that student.
 export function isSubmissionGracePeriodEnabled(
   locals: Pick<ResLocalsForPage<'course-instance'>, 'course' | 'course_instance' | 'user'>,
 ) {
+  // Use the effective student for the grace period, including when an instructor is acting as that student.
   return features.enabled('submission-grace-period', {
     institution_id: locals.course.institution_id,
     course_id: locals.course.id,
@@ -216,13 +216,13 @@ export async function selectOptionalSubmissionGracePeriodAccess(
   };
 }
 
-// Intentionally re-checks date_limit and the selected reservation without locking
-// pt_reservations (FOR SHARE), accepting narrow races with concurrent PrairieTest edits.
 export async function isSubmissionGracePeriodDeadlineCurrent(
   context: SubmissionGracePeriodContext,
 ) {
   let reservation: z.infer<typeof ReservationSchema> | null = null;
   if (context.reservationId !== null) {
+    // Intentionally re-reads the selected reservation without locking pt_reservations
+    // (FOR SHARE), accepting narrow races with concurrent PrairieTest edits.
     reservation = await queryOptionalRow(
       sql.select_optional_reservation_by_id,
       { reservation_id: context.reservationId },
