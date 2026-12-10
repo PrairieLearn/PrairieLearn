@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 import type { Page } from '@playwright/test';
 
 import { makeAssessmentInstance } from '../../lib/assessment.js';
@@ -73,8 +75,8 @@ testWithCollection(
       const request = route.request();
       if (request.method() === 'POST' && request.postDataJSON().__action === 'timeLimitFinish') {
         finishRequests++;
-        // Let the pending display update run before the first finish request completes.
-        if (finishRequests === 1) await page.clock.fastForward(1_000);
+        // Simulate a finish request that takes longer than one countdown display update.
+        if (finishRequests === 1) await delay(1_100);
       }
       await route.continue();
     });
