@@ -10,9 +10,11 @@ import fs from 'fs-extra';
 import { errors } from 'oidc-provider';
 import { type MockInstance, afterAll, assert, beforeAll, describe, expect, test, vi } from 'vitest';
 
-import { execute, loadSqlEquiv } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryScalar } from '@prairielearn/postgres';
 import * as publicFetchModule from '@prairielearn/public-fetch';
+import { IdSchema } from '@prairielearn/zod';
 
+import { COURSE_AGENT_ACTIONS } from '../ee/lib/course-agent/actions/index.js';
 import { OauthRecordAdapter } from '../ee/mcp/oauth/adapter.js';
 import { selectOptionalOauthRecord } from '../ee/models/oauth-record.js';
 import { config } from '../lib/config.js';
@@ -284,6 +286,7 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       'skills:read',
       'course:sync',
       'course_data:read',
+      'course_data:write',
     ]);
 
     // The address RFC 8414 gives for an issuer with a path, which is not where the library is.
@@ -783,5 +786,78 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     const unknownColumn = await call('get_course_data', { ...questions, select: ['name'] });
     assert.isTrue(unknownColumn.isError);
     assert.include(unknownColumn.text, 'select');
+  });
+
+  test("course write tools run with the user's own access and expose MCP annotations", async function () {
+    const issueId = await queryScalar(sql.insert_open_issue, { course_id: '1' }, IdSchema);
+    const staff = await getOrCreateUser({
+      uid: 'mcp-action-staff@example.com',
+      name: 'Action Staff',
+      uin: 'mcp-action-staff',
+      email: 'mcp-action-staff@example.com',
+    });
+
+    const { tokens } = await withUser(staff, () => connect({ scope: 'course_data:write' }));
+    const tools = await withMcpClient(
+      tokens.access_token,
+      async (client) => (await client.listTools()).tools,
+    );
+    assert.sameMembers(
+      tools.map((tool) => tool.name),
+      ['list_courses', ...Object.keys(COURSE_AGENT_ACTIONS)],
+    );
+    const closeTool = tools.find((tool) => tool.name === 'close_issues');
+    assert.deepInclude(closeTool?.annotations, {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+    });
+    const deleteExtensionTool = tools.find((tool) => tool.name === 'delete_publishing_extension');
+    assert.deepInclude(deleteExtensionTool?.annotations, {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+    });
+
+    const call = (name: string, args: Record<string, unknown>) =>
+      callTool(tokens.access_token, name, args);
+
+    // Refused before course access, and refused with Viewer role.
+    assert.include(
+      (await call('close_issues', { course_id: '1', issue_ids: [issueId] })).text,
+      'does not have access',
+    );
+    await insertCoursePermissionsByUserUid({
+      course_id: '1',
+      uid: staff.uid,
+      course_role: 'Viewer',
+      authn_user_id: '1',
+    });
+    assert.include(
+      (await call('close_issues', { course_id: '1', issue_ids: [issueId] })).text,
+      'requires Editor',
+    );
+
+    // Runs as Editor, and still enforces refined cross-field validation from the action schema.
+    await updateCoursePermissionsRole({
+      course_id: '1',
+      user_id: staff.id,
+      course_role: 'Editor',
+      authn_user_id: '1',
+    });
+    const closed = await call('close_issues', { course_id: '1', issue_ids: [issueId] });
+    assert.isFalse(closed.isError, closed.text);
+    assert.equal(closed.text, 'Closed 1 issue.');
+
+    const invalidCombination = await call('set_assessment_instance_time_limit', {
+      course_id: '1',
+      course_instance_short_name: 'Sp15',
+      assessment_tid: 'exam1-automaticTestSuite',
+      assessment_instance_ids: ['1'],
+      change: 'expire_now',
+      reopen_closed: true,
+    });
+    assert.isTrue(invalidCombination.isError);
+    assert.include(invalidCombination.text, 'Cannot use reopen_closed with expire_now');
   });
 });

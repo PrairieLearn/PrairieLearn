@@ -246,7 +246,7 @@ it('shows action reviews with their sentence and falls back to null for unknown 
     .mockResolvedValueOnce({
       id: review.id,
       kind: 'action',
-      action: 'issues_close',
+      action: 'close_issues',
       input: { issue_ids: ['12', '012'] },
       autoApproved: false,
       running: false,
@@ -264,7 +264,7 @@ it('shows action reviews with their sentence and falls back to null for unknown 
   expect(await getReview(course, conversation, review.id)).toMatchObject({
     status: 'pending',
     kind: 'action',
-    action: 'issues_close',
+    action: 'close_issues',
     sentence: 'Close issue #12',
     description: expect.any(String),
   });

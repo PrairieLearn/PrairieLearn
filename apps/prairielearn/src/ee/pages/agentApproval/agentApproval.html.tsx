@@ -18,6 +18,7 @@ const SCOPE_ICONS: Record<OauthScope, string> = {
   'skills:read': 'bi-book',
   'course:sync': 'bi-arrow-repeat',
   'course_data:read': 'bi-table',
+  'course_data:write': 'bi-pencil-square',
 };
 
 export function ApprovalForm({
