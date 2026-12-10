@@ -409,7 +409,9 @@ export async function initExpress(): Promise<Express> {
     // Leave multipart bodies untouched for multer routes and tRPC FormData inputs.
     if (isMultipartRequest(req)) return next();
     // The OAuth authorization server and MCP server read request bodies themselves.
-    if (/^\/pl\/(?:oauth\/|mcp(?:\/|$))/i.test(req.path)) {
+    // Skip body parsing on MCP and oidc-provider POST endpoints, which read the raw request stream.
+    // `/pl/oauth/approve` is a standard PrairieLearn form and needs urlencoded parsing + CSRF.
+    if (/^\/pl\/(?:oauth\/(?:token|revoke|session\/end\/confirm)$|mcp(?:\/|$))/i.test(req.path)) {
       return next();
     }
 
@@ -417,7 +419,10 @@ export async function initExpress(): Promise<Express> {
     bodyParser.json({ limit: 5 * 1024 * 1024 })(req, res, next);
   });
   app.use((req, res, next) => {
-    if (isMultipartRequest(req) || /^\/pl\/(?:oauth\/|mcp(?:\/|$))/i.test(req.path)) {
+    if (
+      isMultipartRequest(req) ||
+      /^\/pl\/(?:oauth\/(?:token|revoke|session\/end\/confirm)$|mcp(?:\/|$))/i.test(req.path)
+    ) {
       return next();
     }
     bodyParser.urlencoded({ extended: false, limit: 5 * 1536 * 1024 })(req, res, next);
