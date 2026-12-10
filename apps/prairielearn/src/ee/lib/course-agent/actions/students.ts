@@ -9,7 +9,7 @@ import {
 } from '../../../../models/enrollment.js';
 import { MAX_LABEL_UIDS } from '../../../../schemas/infoCourseInstance.js';
 
-import { type CourseInstanceActionContext, canonicalIds, count, listSome } from './action.js';
+import { type CourseInstanceActionContext, count, listSome } from './action.js';
 
 /** The inputs that name students: enrollment IDs or UIDs. */
 export const STUDENTS_INPUT = {
@@ -43,9 +43,7 @@ export const STUDENTS_NAMED_ONE_WAY = [
 
 /** How many students the input names, for the card, such as `3 students`. */
 export function countStudents(input: StudentsInput) {
-  const n = input.enrollment_ids
-    ? canonicalIds(input.enrollment_ids).length
-    : new Set(input.uids).size;
+  const n = input.enrollment_ids ? new Set(input.enrollment_ids).size : new Set(input.uids).size;
   return count(n, 'student');
 }
 
@@ -75,7 +73,7 @@ export async function selectStudents(
 
 async function selectNamedEnrollments(ctx: CourseInstanceActionContext, input: StudentsInput) {
   if (input.enrollment_ids) {
-    const ids = canonicalIds(input.enrollment_ids);
+    const ids = [...new Set(input.enrollment_ids)];
     const enrollments = await selectEnrollmentsByIdsInCourseInstance({
       ids,
       courseInstance: ctx.course_instance,

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   type AgentFeedback,
+  COURSE_ACTIONS_NAMESPACE,
   CodexAppServerClient,
   type CourseActionRequest,
   type CourseDataRequest,
@@ -23,10 +24,6 @@ const unusedCourseTools: CourseTools = {
     text: 'Not used in this test',
   }),
   migrateAssessmentAllowAccess: async (): Promise<ToolReply> => ({
-    success: false,
-    text: 'Not used in this test',
-  }),
-  listCourseActions: async (): Promise<ToolReply> => ({
     success: false,
     text: 'Not used in this test',
   }),
@@ -518,8 +515,6 @@ describe('course agent turns', () => {
         { name: 'list_course_datasets' },
         { name: 'get_course_data' },
         { name: 'migrate_assessment_allow_access' },
-        { name: 'list_course_actions' },
-        { name: 'request_course_action' },
         { name: 'offer_page' },
         { name: 'offer_reload' },
         { name: 'report_feedback' },
@@ -569,6 +564,110 @@ describe('course agent turns', () => {
     });
     expect(byId[13]).toMatchObject({ success: false });
     expect(courseTools.getCourseData).toHaveBeenCalledTimes(2);
+  });
+
+  it('registers course actions as deferred tools in course_actions and hides successful calls', async () => {
+    const requestCourseAction = vi.fn(async ({ action }: CourseActionRequest) => ({
+      success: action !== 'issues_reopen',
+      text: action === 'issues_reopen' ? 'Refused' : 'Asked instructor',
+    }));
+    const { sandbox, native, commands, emit } = runner({ courseTools: { requestCourseAction } });
+    const accepted = Promise.withResolvers<undefined>();
+    const turn = new SandboxTurn(sandbox, native, {
+      ...options(() => accepted.resolve(undefined)),
+      loadActions: async () => ({
+        issues_close: {
+          description: 'Close open issues.',
+          input: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            type: 'object',
+            properties: { issue_ids: { type: 'array', items: { type: 'string' } } },
+          },
+        },
+      }),
+    });
+    await accepted.promise;
+
+    expect(commands.find((command) => command.method === 'thread/start')?.params).toMatchObject({
+      dynamicTools: expect.arrayContaining([
+        {
+          type: 'namespace',
+          name: COURSE_ACTIONS_NAMESPACE,
+          description: expect.any(String),
+          tools: [
+            {
+              type: 'function',
+              name: 'issues_close',
+              description: 'Close open issues.',
+              inputSchema: {
+                type: 'object',
+                properties: { issue_ids: { type: 'array', items: { type: 'string' } } },
+              },
+              deferLoading: true,
+            },
+          ],
+        },
+      ]),
+    });
+
+    const call = (id: number, namespace: string | null, tool: string, args: unknown) =>
+      emit({
+        id,
+        method: 'item/tool/call',
+        params: {
+          threadId: 'thread',
+          turnId: 'turn',
+          callId: `call-${id}`,
+          namespace,
+          tool,
+          arguments: args,
+        },
+      });
+    call(20, COURSE_ACTIONS_NAMESPACE, 'issues_close', { issue_ids: ['12'] });
+    const replies = () => commands.filter((command) => 'result' in command);
+    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    expect(requestCourseAction).toHaveBeenCalledWith({
+      action: 'issues_close',
+      input: { issue_ids: ['12'] },
+    });
+
+    for (const [id, success, tool] of [
+      ['ok', true, 'issues_close'],
+      ['fail', false, 'issues_reopen'],
+    ] as const) {
+      emit({
+        method: 'item/completed',
+        params: {
+          threadId: 'thread',
+          turnId: 'turn',
+          item: {
+            type: 'dynamicToolCall',
+            id,
+            namespace: COURSE_ACTIONS_NAMESPACE,
+            tool,
+            status: 'completed',
+            arguments: { issue_ids: ['12'] },
+            contentItems: [{ type: 'inputText', text: success ? 'Asked instructor' : 'Refused' }],
+            success,
+          },
+        },
+      });
+    }
+    emit({
+      method: 'turn/completed',
+      params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
+    });
+    await turn.finished;
+    const toolParts: UIMessageChunk[] = [];
+    for await (const chunk of turn.stream) {
+      if (chunk.type === 'data-tool') toolParts.push(chunk);
+    }
+    expect(toolParts).toMatchObject([
+      {
+        id: 'tool:fail',
+        data: { server: COURSE_ACTIONS_NAMESPACE, tool: 'issues_reopen', status: 'failed' },
+      },
+    ]);
   });
 
   it('passes on feedback the agent reports, turning away placeholders', async () => {
@@ -711,8 +810,6 @@ describe('course agent turns', () => {
           { name: 'list_course_datasets' },
           { name: 'get_course_data' },
           { name: 'migrate_assessment_allow_access' },
-          { name: 'list_course_actions' },
-          { name: 'request_course_action' },
           {
             name: 'offer_page',
             inputSchema: {

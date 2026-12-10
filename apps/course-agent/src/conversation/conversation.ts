@@ -81,7 +81,7 @@ import {
   summarizeReview,
   turnMarker,
 } from './catch-up.js';
-import { listCourseActions, runCourseAction } from './course-actions.js';
+import { fetchCourseActionCatalog, runCourseAction } from './course-actions.js';
 import { getCourseData, listCourseDatasets } from './course-data.js';
 import { buildInstructions, describePageLocation } from './instructions.js';
 import { resolveNavigation } from './navigation.js';
@@ -1248,7 +1248,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
         migrateAssessmentAllowAccess: (request) =>
           migrateAssessmentAllowAccess({ ...this.prairieLearnContext(), request }),
-        listCourseActions: () => listCourseActions(this.prairieLearnContext()),
         requestCourseAction: (request) => this.requestCourseAction(request),
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
@@ -1291,6 +1290,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
               );
             }
           : undefined,
+      loadActions: (signal) =>
+        fetchCourseActionCatalog(this.prairieLearnContext(), {
+          signal,
+          onError: (error) => this.reportError(error),
+        }),
       thread: {
         model: this.record.config.model,
         instructions: buildInstructions(this.record.courseContext ?? undefined, source.type),
@@ -2037,7 +2041,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /**
-   * Serves `request_course_action`. The request holds the review slot until the agent has its
+   * Serves `course_actions` tool calls. The request holds the review slot until the agent has its
    * outcome. Under Always approve the action runs now and the reply says what happened; if the
    * turn stops, fails, or the object restarts first, the slot delivers the outcome instead.
    * Otherwise the instructor is asked, the call returns at once, and the outcome arrives in a
