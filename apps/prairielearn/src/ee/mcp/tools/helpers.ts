@@ -1,0 +1,36 @@
+import { HttpStatusError } from '@prairielearn/error';
+import { logger } from '@prairielearn/logger';
+import * as Sentry from '@prairielearn/sentry';
+
+import type { McpAuth } from '../auth.js';
+
+export function reply(text: string, isError = false) {
+  return { content: [{ type: 'text' as const, text }], isError };
+}
+
+/**
+ * Runs a tool. A refusal, or a request the agent can correct, becomes an error result the agent
+ * can read and relay; unexpected failures are reported internally and returned as a generic error
+ * so internal details are not leaked to the agent.
+ */
+export async function runTool(
+  tool: string,
+  auth: McpAuth,
+  run: () => Promise<ReturnType<typeof reply>>,
+) {
+  try {
+    return await run();
+  } catch (err) {
+    if (err instanceof HttpStatusError && err.status < 500) {
+      return reply(err.message, true);
+    }
+    Sentry.captureException(err);
+    logger.error('MCP tool failed', {
+      tool,
+      user_id: auth.user_id,
+      oauth_grant_id: auth.oauth_grant_id,
+      err,
+    });
+    return reply('An unexpected error occurred while running this tool.', true);
+  }
+}

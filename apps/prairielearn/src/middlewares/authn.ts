@@ -38,15 +38,16 @@ export default asyncHandler(async (req, res, next) => {
     return;
   }
 
-  // The course agent service reads course data with its own credentials, so these requests have
-  // no session. The path matches where server.ts mounts the course data router.
-  const courseAgentData = /^\/pl\/course\/(\d+)\/course_agent\/data(?:\/|$)/.exec(req.path);
-  if (courseAgentData && isEnterprise()) {
-    const { authenticateCourseAgentDataRequest } = await import('../ee/lib/course-agent/authn.js');
-    const agent = await authenticateCourseAgentDataRequest({
+  // The course agent service calls its tool routes with its own credentials, so these requests
+  // have no session. The path matches where server.ts mounts the tools router, ignoring case as
+  // Express does, so a session can't reach the router through a variant this skips.
+  const courseAgentTools = /^\/pl\/course\/(\d+)\/course_agent\/tools(?:\/|$)/i.exec(req.path);
+  if (courseAgentTools && isEnterprise()) {
+    const { authenticateCourseAgentToolRequest } = await import('../ee/lib/course-agent/authn.js');
+    const agent = await authenticateCourseAgentToolRequest({
       authorization: req.header('Authorization'),
       conversationId: req.header('X-Course-Agent-Conversation'),
-      courseId: courseAgentData[1],
+      courseId: courseAgentTools[1],
     });
     if ('error' in agent) {
       res.status(agent.status).send({ message: agent.error });

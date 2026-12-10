@@ -1,0 +1,579 @@
+import * as crypto from 'node:crypto';
+
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
+import * as cheerio from 'cheerio';
+import fetchCookie from 'fetch-cookie';
+import { errors } from 'oidc-provider';
+import { type MockInstance, afterAll, assert, beforeAll, describe, expect, test, vi } from 'vitest';
+
+import { execute, loadSqlEquiv } from '@prairielearn/postgres';
+import * as publicFetchModule from '@prairielearn/public-fetch';
+
+import { OauthRecordAdapter } from '../ee/mcp/oauth/adapter.js';
+import { selectOptionalOauthRecord } from '../ee/models/oauth-record.js';
+import { config } from '../lib/config.js';
+
+import * as helperServer from './helperServer.js';
+import { getOrCreateUser, withUser } from './utils/auth.js';
+
+const sql = loadSqlEquiv(import.meta.url);
+
+function hash(value: string) {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+async function refresh(client_id: string, refresh_token: string) {
+  return await fetch(`${siteUrl}/pl/oauth/token`, {
+    method: 'POST',
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token, client_id }),
+  });
+}
+
+// Nothing listens here: the tests read the redirect instead of following it.
+const LOCAL_REDIRECT_URI = 'http://127.0.0.1:9/callback';
+const WEB_REDIRECT_URI = 'https://web-agent.example/callback';
+
+const AGENT_CLIENT_ID = 'https://agent.example/client.json';
+const WEB_AGENT_CLIENT_ID = 'https://web-agent.example/client.json';
+const INSECURE_WEB_CLIENT_ID = 'https://insecure-web.example/client.json';
+const STALE_SCOPE_CLIENT_ID = 'https://stale-scope.example/client.json';
+
+const CIMD_DOCUMENTS: Record<string, Record<string, unknown>> = {
+  [AGENT_CLIENT_ID]: {
+    client_id: AGENT_CLIENT_ID,
+    client_name: 'Test agent\u0007',
+    redirect_uris: [LOCAL_REDIRECT_URI],
+    token_endpoint_auth_method: 'none',
+    grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'],
+  },
+  [WEB_AGENT_CLIENT_ID]: {
+    client_id: WEB_AGENT_CLIENT_ID,
+    client_name: 'Web agent',
+    application_type: 'web',
+    redirect_uris: [WEB_REDIRECT_URI],
+    token_endpoint_auth_method: 'none',
+    grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'],
+  },
+  [INSECURE_WEB_CLIENT_ID]: {
+    client_id: INSECURE_WEB_CLIENT_ID,
+    client_name: 'Insecure web agent',
+    application_type: 'web',
+    redirect_uris: ['http://insecure-web.example/callback'],
+    token_endpoint_auth_method: 'none',
+    grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'],
+  },
+  [STALE_SCOPE_CLIENT_ID]: {
+    client_id: STALE_SCOPE_CLIENT_ID,
+    client_name: 'Stale scope agent',
+    redirect_uris: [LOCAL_REDIRECT_URI],
+    token_endpoint_auth_method: 'none',
+    scope: 'stale:scope',
+    grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'],
+  },
+};
+
+const siteUrl = `http://localhost:${config.serverPort}`;
+
+/**
+ * Connects an agent via CIMD: the server fetches its metadata document from `clientId`, the
+ * signed-in user approves it in a browser (`browser` keeps that browser's cookies), and the
+ * agent exchanges the code for tokens.
+ */
+async function connect({
+  browser = fetchCookie(fetch),
+  clientId = AGENT_CLIENT_ID,
+  redirectUri = LOCAL_REDIRECT_URI,
+  resource = `${siteUrl}/pl/mcp`,
+  scope = 'skills:read',
+}: {
+  browser?: typeof fetch;
+  clientId?: string;
+  redirectUri?: string;
+  resource?: string;
+  scope?: string;
+} = {}) {
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  const approvalPage = await browser(
+    `${siteUrl}/pl/oauth/authorize?${new URLSearchParams({
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
+      code_challenge_method: 'S256',
+      scope,
+      resource,
+    })}`,
+  );
+  assert.equal(approvalPage.status, 200);
+  const $ = cheerio.load(await approvalPage.text());
+  const approval = await browser(approvalPage.url, {
+    method: 'POST',
+    redirect: 'manual',
+    body: new URLSearchParams({
+      __csrf_token: $('input[name="__csrf_token"]').val() as string,
+      __action: 'approve',
+    }),
+  });
+  let resumed = await browser(approval.headers.get('location')!, { redirect: 'manual' });
+  if (resumed.status === 200) {
+    // The authorization server's own session held another user, so it ends that session first,
+    // with a form that a browser submits by itself.
+    const form = cheerio.load(await resumed.text())('form');
+    const ended = await browser(form.attr('action')!, {
+      method: 'POST',
+      redirect: 'manual',
+      body: new URLSearchParams(form.serializeArray().map(({ name, value }) => [name, value])),
+    });
+    resumed = await browser(ended.headers.get('location')!, { redirect: 'manual' });
+  }
+  const code = new URL(resumed.headers.get('location')!).searchParams.get('code')!;
+
+  const tokens = await fetch(`${siteUrl}/pl/oauth/token`, {
+    method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+    }),
+  });
+  assert.equal(tokens.status, 200);
+  return {
+    client_id: clientId,
+    approvalPageText: $('.card').text(),
+    approvalAlertText: $('.alert-warning').text(),
+    tokens: (await tokens.json()) as { access_token: string; refresh_token: string },
+  };
+}
+
+async function withMcpClient<T>(accessToken: string, run: (client: Client) => Promise<T>) {
+  const client = new Client({ name: 'test', version: '1.0.0' });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${siteUrl}/pl/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${accessToken}` } },
+    }),
+  );
+  try {
+    return await run(client);
+  } finally {
+    await client.close();
+  }
+}
+
+async function mcpStatus(accessToken: string) {
+  const res = await fetch(`${siteUrl}/pl/mcp`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  return res.status;
+}
+
+const cimdState = {
+  capturedUserAgent: null as string | null,
+  fetchCount: 0,
+};
+
+describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
+  const originalConfig = {
+    isEnterprise: config.isEnterprise,
+    features: config.features,
+  };
+  let publicFetchSpy: MockInstance<typeof publicFetchModule.publicFetch> | undefined;
+
+  beforeAll(async () => {
+    cimdState.capturedUserAgent = null;
+    cimdState.fetchCount = 0;
+
+    // Spy on the live module binding rather than using vi.mock so this works under `isolate: false`
+    // even when an earlier test in the same Vitest worker has already imported `@prairielearn/public-fetch`.
+    const originalPublicFetch = publicFetchModule.publicFetch;
+    publicFetchSpy = vi
+      .spyOn(publicFetchModule, 'publicFetch')
+      .mockImplementation(async (input, init) => {
+        const url = typeof input === 'string' ? input : 'url' in input ? input.url : input.href;
+        if (Object.hasOwn(CIMD_DOCUMENTS, url)) {
+          cimdState.fetchCount++;
+          cimdState.capturedUserAgent = Array.isArray(init?.headers)
+            ? (init.headers.find(([key]) => key.toLowerCase() === 'user-agent')?.[1] ?? null)
+            : null;
+          return new Response(JSON.stringify(CIMD_DOCUMENTS[url]), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }) as unknown as Awaited<ReturnType<typeof publicFetchModule.publicFetch>>;
+        }
+        return await originalPublicFetch(input, init);
+      });
+
+    // Enterprise routes must be mounted before starting the test server.
+    Object.assign(config, {
+      isEnterprise: true,
+      features: { ...config.features, 'mcp-server': true },
+    });
+    await helperServer.before()();
+  });
+
+  afterAll(helperServer.after);
+  afterAll(() => {
+    publicFetchSpy?.mockRestore();
+    Object.assign(config, originalConfig);
+  });
+
+  test('a request without a token is told where to sign in with CIMD discovery', async function () {
+    const res = await fetch(`${siteUrl}/pl/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{invalid json',
+    });
+    assert.equal(res.status, 401);
+    assert.isNull(res.headers.get('access-control-allow-origin'));
+    assert.isNull(res.headers.get('set-cookie'));
+    assert.include(
+      res.headers.get('www-authenticate'),
+      `resource_metadata="${siteUrl}/.well-known/oauth-protected-resource/pl/mcp"`,
+    );
+    assert.include(res.headers.get('www-authenticate'), 'scope="skills:read"');
+
+    for (const mcpPath of ['/pl/mcp', '/PL/mcp']) {
+      const crossOrigin = await fetch(`${siteUrl}${mcpPath}`, {
+        method: 'POST',
+        headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+      });
+      assert.equal(crossOrigin.status, 403);
+      assert.isNull(crossOrigin.headers.get('access-control-allow-origin'));
+    }
+
+    const resource = await fetch(`${siteUrl}/.well-known/oauth-protected-resource/pl/mcp`);
+    const issuer = `${siteUrl}/pl/oauth`;
+    assert.deepEqual((await resource.json()).authorization_servers, [issuer]);
+
+    // The address RFC 8414 gives for an issuer with a path, which is not where the library is.
+    const server = await fetch(`${siteUrl}/.well-known/oauth-authorization-server/pl/oauth`);
+    assert.equal(server.headers.get('access-control-allow-origin'), '*');
+    const metadata = await server.json();
+    assert.equal(metadata.issuer, issuer);
+    assert.equal(metadata.token_endpoint, `${issuer}/token`);
+    assert.isUndefined(metadata.registration_endpoint);
+    assert.isUndefined(metadata.end_session_endpoint);
+    assert.isTrue(metadata.client_id_metadata_document_supported);
+    assert.deepEqual(metadata.token_endpoint_auth_methods_supported, ['none']);
+
+    // Token requests must reject cross-origin requests and OPTIONS preflights cleanly.
+    const tokenCrossOrigin = await fetch(`${issuer}/token`, {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example' },
+    });
+    assert.equal(tokenCrossOrigin.status, 403);
+    assert.isNull(tokenCrossOrigin.headers.get('access-control-allow-origin'));
+
+    const tokenOptions = await fetch(`${issuer}/token`, { method: 'OPTIONS' });
+    assert.equal(tokenOptions.status, 405);
+    const tokenOptionsCrossOrigin = await fetch(`${issuer}/token`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.example' },
+    });
+    assert.equal(tokenOptionsCrossOrigin.status, 403);
+
+    const register = await fetch(`${issuer}/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ redirect_uris: [LOCAL_REDIRECT_URI] }),
+    });
+    assert.equal(register.status, 404);
+
+    // Unmatched /.well-known and /pl/mcp subpaths must not crash session-dependent authn with 500.
+    assert.equal((await fetch(`${siteUrl}/.well-known/security.txt`)).status, 404);
+    assert.equal((await fetch(`${siteUrl}/pl/mcp/unknown`)).status, 404);
+  });
+
+  test('an agent the user approves via CIMD can read the skills', async function () {
+    const { approvalPageText, approvalAlertText, tokens } = await connect({
+      resource: `${siteUrl}/pl/mcp/`,
+    });
+    assert.include(cimdState.capturedUserAgent, 'PrairieLearn-OAuth/');
+    assert.include(approvalPageText, 'Connect Test agent to PrairieLearn');
+    assert.notInclude(approvalPageText, '\u0007');
+    assert.include(approvalPageText, 'an app on this computer (127.0.0.1)');
+    assert.include(approvalPageText, 'App details from agent.example');
+    assert.equal(approvalAlertText, '');
+    // Without a refresh token the user would have to approve again every hour.
+    assert.isString(tokens.refresh_token);
+
+    await withMcpClient(tokens.access_token, async (client) => {
+      const { tools } = await client.listTools();
+      assert.sameMembers(
+        tools.map((tool) => tool.name),
+        ['get_skill', 'migrate_assessment_allow_access'],
+      );
+
+      const result = await client.callTool({
+        name: 'get_skill',
+        arguments: { name: 'prairielearn-questions' },
+      });
+      assert.include((result.content as { text: string }[])[0].text, '# PrairieLearn questions');
+
+      const migrated = await client.callTool({
+        name: 'migrate_assessment_allow_access',
+        arguments: {
+          allowAccess: [{ credit: 100, startDate: '2026-01-15T00:00:00' }],
+          fallbackReleaseDate: '2026-01-12T00:00:00',
+        },
+      });
+      assert.isFalse(migrated.isError);
+      assert.include((migrated.content as { text: string }[])[0].text, 'accessControl');
+
+      // The skills extension serves the same skill; the client checks the file against its digest.
+      const skills = new SkillsClient(client);
+      const { skills: entries } = await skills.list();
+      const entry = entries.find((skill) => skill.frontmatter.name === 'prairielearn-questions')!;
+      assert.isTrue((await skills.read(entry)).verified);
+
+      // An agent told that the lists can change holds a request open to listen for changes.
+      const capabilities = client.getServerCapabilities()!;
+      assert.isFalse(capabilities.tools?.listChanged);
+      assert.isFalse(capabilities.resources?.listChanged);
+    });
+  });
+
+  test('clients with non-loopback http redirect URIs are rejected', async function () {
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const res = await fetch(
+      `${siteUrl}/pl/oauth/authorize?${new URLSearchParams({
+        response_type: 'code',
+        client_id: INSECURE_WEB_CLIENT_ID,
+        redirect_uri: 'http://insecure-web.example/callback',
+        code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
+        code_challenge_method: 'S256',
+        scope: 'skills:read',
+        resource: `${siteUrl}/pl/mcp`,
+      })}`,
+    );
+    assert.equal(res.status, 400);
+  });
+
+  test('authorize refuses access without fetching CIMD when mcp-server is off', async function () {
+    const fetchesBefore = cimdState.fetchCount;
+    const { features } = config;
+    config.features = { ...features, 'mcp-server': false };
+    try {
+      const verifier = crypto.randomBytes(32).toString('base64url');
+      const res = await fetch(
+        `${siteUrl}/pl/oauth/authorize?${new URLSearchParams({
+          response_type: 'code',
+          client_id: AGENT_CLIENT_ID,
+          redirect_uri: LOCAL_REDIRECT_URI,
+          code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
+          code_challenge_method: 'S256',
+          scope: 'skills:read',
+          resource: `${siteUrl}/pl/mcp`,
+        })}`,
+      );
+      assert.equal(res.status, 403);
+      assert.equal(cimdState.fetchCount, fetchesBefore);
+    } finally {
+      config.features = features;
+    }
+  });
+
+  test('website clients always show the approval warning in the same session', async function () {
+    const browser = fetchCookie(fetch);
+    const first = await connect({
+      browser,
+      clientId: WEB_AGENT_CLIENT_ID,
+      redirectUri: WEB_REDIRECT_URI,
+    });
+    assert.include(first.approvalAlertText, "This agent's access will go to web-agent.example.");
+    assert.include(first.approvalAlertText, 'App details come from web-agent.example.');
+
+    // A second authorize request in the same session still routes through approval and
+    // keeps earlier connections active so multiple devices can stay connected.
+    const second = await connect({
+      browser,
+      clientId: WEB_AGENT_CLIENT_ID,
+      redirectUri: WEB_REDIRECT_URI,
+    });
+    assert.include(second.approvalAlertText, "This agent's access will go to web-agent.example.");
+    assert.notEqual(await mcpStatus(first.tokens.access_token), 401);
+    assert.notEqual(await mcpStatus(second.tokens.access_token), 401);
+
+    const settings = await fetch(`${siteUrl}/pl/settings`);
+    const $ = cheerio.load(await settings.text());
+    assert.equal($('.list-group-item:contains("Web agent (web-agent.example)")').length, 2);
+  });
+
+  test('an agent requesting openid alongside MCP scopes completes approval', async function () {
+    const { tokens } = await connect({ scope: 'openid skills:read' });
+    assert.notEqual(await mcpStatus(tokens.access_token), 401);
+  });
+
+  test('client metadata scope values are stripped before validation', async function () {
+    const { tokens } = await connect({ clientId: STALE_SCOPE_CLIENT_ID });
+    assert.notEqual(await mcpStatus(tokens.access_token), 401);
+  });
+
+  test('tokens are stored only as hashes and no Client row is persisted', async function () {
+    const { client_id, tokens } = await connect();
+    assert.isNull(await selectOptionalOauthRecord({ model: 'Client', id: client_id }));
+    for (const [model, token] of [
+      ['AccessToken', tokens.access_token],
+      ['RefreshToken', tokens.refresh_token],
+    ]) {
+      assert.isNull(await selectOptionalOauthRecord({ model, id: token }));
+      const record = await selectOptionalOauthRecord({ model, id: hash(token) });
+      assert.notInclude(JSON.stringify(record!.payload), token);
+    }
+  });
+
+  test('the user who approves is the one signed in to PrairieLearn', async function () {
+    // One browser, in which a second user signs in to PrairieLearn after the first has approved
+    // an agent: it still holds the authorization server's own session cookies, which must not
+    // carry the first user over.
+    const firstJar = new fetchCookie.toughCookie.CookieJar();
+    await connect({ browser: fetchCookie(fetch, firstJar) });
+    const secondJar = new fetchCookie.toughCookie.CookieJar();
+    for (const cookie of await firstJar.getCookies(`${siteUrl}/pl/oauth/authorize`)) {
+      if (cookie.key.startsWith('_session')) await secondJar.setCookie(cookie, siteUrl);
+    }
+    const browser = fetchCookie(fetch, secondJar);
+    const other = { uid: 'other@example.com', name: 'Other User', uin: '000000002' };
+    const otherUser = await getOrCreateUser(other);
+    const { approvalPageText, tokens } = await withUser(
+      other,
+      async () => await connect({ browser }),
+    );
+    assert.include(approvalPageText, 'Other User');
+
+    const record = await selectOptionalOauthRecord({
+      model: 'AccessToken',
+      id: hash(tokens.access_token),
+    });
+    assert.equal(record!.user_id, otherUser.id);
+  });
+
+  test('the settings page lists a connected agent with host and can disconnect it', async function () {
+    const { tokens } = await connect();
+    const settings = await fetch(`${siteUrl}/pl/settings`);
+    const htmlText = await settings.text();
+    const $ = cheerio.load(htmlText);
+    assert.include($('.list-group-item').text(), 'Test agent (agent.example)');
+
+    const record = await selectOptionalOauthRecord({
+      model: 'AccessToken',
+      id: hash(tokens.access_token),
+    });
+    const disconnect = await fetch(`${siteUrl}/pl/settings`, {
+      method: 'POST',
+      body: new URLSearchParams({
+        __action: 'agent_disconnect',
+        __csrf_token: $('span[id=test_csrf_token]').text(),
+        oauth_grant_id: record!.grant_id!,
+      }),
+    });
+    assert.equal(disconnect.status, 200);
+    assert.equal(await mcpStatus(tokens.access_token), 401);
+  });
+
+  test('revoking an access token removes the grant and ends access', async function () {
+    const { client_id, tokens } = await connect();
+    const tokenRecord = await selectOptionalOauthRecord({
+      model: 'AccessToken',
+      id: hash(tokens.access_token),
+    });
+    const grantId = tokenRecord!.grant_id!;
+
+    const revoked = await fetch(`${siteUrl}/pl/oauth/revoke`, {
+      method: 'POST',
+      body: new URLSearchParams({ token: tokens.access_token, client_id }),
+    });
+    assert.equal(revoked.status, 200);
+    assert.isNull(await selectOptionalOauthRecord({ model: 'Grant', id: grantId }));
+    assert.equal(await mcpStatus(tokens.access_token), 401);
+  });
+
+  test('turning the feature off ends existing connections', async function () {
+    const { tokens } = await connect();
+    const { features } = config;
+    config.features = { ...features, 'mcp-server': false };
+    try {
+      assert.equal(await mcpStatus(tokens.access_token), 401);
+    } finally {
+      config.features = features;
+    }
+  });
+
+  test('a refresh token replaced moments ago works without forking the chain', async function () {
+    const { client_id, tokens } = await connect();
+    const first = await refresh(client_id, tokens.refresh_token);
+    assert.equal(first.status, 200);
+    const { refresh_token: supersededRefresh } = await first.json();
+
+    // As when a client drops the first response and retries with the same token.
+    const again = await refresh(client_id, tokens.refresh_token);
+    assert.equal(again.status, 200);
+    const { access_token: winnerAccess, refresh_token: winnerRefresh } = await again.json();
+    assert.notEqual(await mcpStatus(winnerAccess), 401);
+
+    // Only the latest issued token survives; the superseded token is invalid without revoking.
+    const forked = await refresh(client_id, supersededRefresh);
+    assert.equal(forked.status, 400);
+    assert.equal((await forked.json()).error, 'invalid_grant');
+
+    const winnerNext = await refresh(client_id, winnerRefresh);
+    assert.equal(winnerNext.status, 200);
+  });
+
+  test('using the new refresh token ends the previous token grace window immediately', async function () {
+    const { client_id, tokens } = await connect();
+    const second = await refresh(client_id, tokens.refresh_token);
+    assert.equal(second.status, 200);
+    const { refresh_token: rt2 } = await second.json();
+
+    const third = await refresh(client_id, rt2);
+    assert.equal(third.status, 200);
+    const { access_token: at3, refresh_token: rt3 } = await third.json();
+
+    // Once the client proves it received RT2 by using it, replaying RT1 revokes the grant immediately.
+    const replayed = await refresh(client_id, tokens.refresh_token);
+    assert.equal(replayed.status, 400);
+    assert.equal((await replayed.json()).error, 'invalid_grant');
+    assert.equal(await mcpStatus(at3), 401);
+
+    const afterRevoke = await refresh(client_id, rt3);
+    assert.equal(afterRevoke.status, 400);
+    assert.equal((await afterRevoke.json()).error, 'invalid_grant');
+  });
+
+  test('a refresh token reused after the grace period ends the connection', async function () {
+    const { client_id, tokens } = await connect();
+    const renewed = await refresh(client_id, tokens.refresh_token);
+    const { access_token } = await renewed.json();
+    await execute(sql.age_consumed_record, {
+      model: 'RefreshToken',
+      id: hash(tokens.refresh_token),
+    });
+
+    const reused = await refresh(client_id, tokens.refresh_token);
+    assert.equal(reused.status, 400);
+    assert.equal((await reused.json()).error, 'invalid_grant');
+    assert.equal(await mcpStatus(access_token), 401);
+  });
+
+  test('an authorization code used twice at once ends the connection', async function () {
+    const { tokens } = await connect();
+    const record = await selectOptionalOauthRecord({
+      model: 'AccessToken',
+      id: hash(tokens.access_token),
+    });
+    // Two exchanges at once both pass the library's own check, so the second reaches the adapter.
+    const adapter = new OauthRecordAdapter('AuthorizationCode');
+    await adapter.upsert('code', { grantId: record!.grant_id! }, 60);
+    await adapter.consume('code');
+    await expect(adapter.consume('code')).rejects.toThrow(errors.InvalidGrant);
+    assert.equal(await mcpStatus(tokens.access_token), 401);
+  });
+});

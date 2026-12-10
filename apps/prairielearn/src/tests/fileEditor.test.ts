@@ -1095,12 +1095,13 @@ function doFiles(data: {
         path: path.join(data.path, data.clientFilesDir, 'subdir', 'testfile.txt'),
       });
     });
-    describe('Server Files', function () {
-      if (data.serverFilesDir) {
+    const { serverFilesDir } = data;
+    if (serverFilesDir) {
+      describe('Server Files', function () {
         testUploadFile({
           fileViewBaseUrl: data.url,
           url: data.url,
-          path: path.join(data.path, data.serverFilesDir, 'testfile.txt'),
+          path: path.join(data.path, serverFilesDir, 'testfile.txt'),
           newButtonId: 'NewServer',
           contents: 'This is a line of text.',
           filename: 'testfile.txt',
@@ -1108,25 +1109,25 @@ function doFiles(data: {
 
         testUploadFile({
           fileViewBaseUrl: data.url,
-          url: data.url + '/' + encodePath(path.join(data.path, data.serverFilesDir)),
-          path: path.join(data.path, data.serverFilesDir, 'testfile.txt'),
+          url: data.url + '/' + encodePath(path.join(data.path, serverFilesDir)),
+          path: path.join(data.path, serverFilesDir, 'testfile.txt'),
           contents: 'This is a different line of text.',
           filename: 'anotherfile.txt',
         });
 
         testRenameFile({
-          url: data.url + '/' + encodePath(path.join(data.path, data.serverFilesDir)),
-          path: path.join(data.path, data.serverFilesDir, 'subdir', 'testfile.txt'),
+          url: data.url + '/' + encodePath(path.join(data.path, serverFilesDir)),
+          path: path.join(data.path, serverFilesDir, 'subdir', 'testfile.txt'),
           contents: 'This is a different line of text.',
           new_file_name: path.join('subdir', 'testfile.txt'),
         });
 
         testDeleteFile({
-          url: data.url + '/' + encodePath(path.join(data.path, data.serverFilesDir, 'subdir')),
-          path: path.join(data.path, data.serverFilesDir, 'subdir', 'testfile.txt'),
+          url: data.url + '/' + encodePath(path.join(data.path, serverFilesDir, 'subdir')),
+          path: path.join(data.path, serverFilesDir, 'subdir', 'testfile.txt'),
         });
-      }
-    });
+      });
+    }
     if (data.testFilesDir) {
       describe('Test Files', function () {
         if (data.testFilesDir) {

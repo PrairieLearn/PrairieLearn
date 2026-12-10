@@ -74,4 +74,16 @@ describe('formatRequest', () => {
     );
     expect(formatRequest('Fix the typo', [], new Set())).toBe('Fix the typo');
   });
+
+  it('leaves out the request when staff send only files', () => {
+    expect(formatRequest(' ', [{ id: SYLLABUS, filename: 'syllabus.pdf' }], new Set())).toBe(
+      [
+        '',
+        '# Files mentioned by the user:',
+        '',
+        `## syllabus.pdf: /uploads/${SYLLABUS}/syllabus.pdf`,
+        '',
+      ].join('\n'),
+    );
+  });
 });
