@@ -22,6 +22,7 @@ import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { withResolvers } from '@prairielearn/utils';
 
 import { buildPageCatalog } from '../ee/lib/course-agent/pages.js';
+import { selectCourseAgentUsageLimits } from '../ee/lib/course-agent/usage.js';
 import {
   insertCourseAgentConversation,
   selectOptionalCourseAgentConversation,
@@ -64,7 +65,6 @@ function createConversation(user: User) {
     user_id: user.id,
     agent_conversation_id: crypto.randomUUID(),
     title: 'Test conversation',
-    approval_mode: 'approval_required',
   });
 }
 
@@ -221,32 +221,92 @@ describe('Course agent access and conversation privacy', () => {
     expect(usage.cost).toBeCloseTo(0.03151, 8);
   });
 
-  test('limits hourly spending per user across conversations', async () => {
-    const a = (await createConversation(owner)).agent_conversation_id;
-    const b = (await createConversation(owner)).agent_conversation_id;
-    // gpt-6-luna output costs $0.50 per million tokens, so 80M tokens is $40.
-    expect(await decision(await report(a, usageReport(80_000_000)))).toEqual({
-      status: 'allowed',
-    });
-    expect(await decision(await report(b, usageReport(18_000_000)))).toEqual({
-      status: 'allowed',
-    });
-    const hourStart = Math.floor(Date.now() / 3_600_000) * 3_600_000;
-    expect(await decision(await report(a, usageReport(2_000_000)))).toEqual({
-      status: 'limited',
-      retryAt: new Date(hourStart + 3_600_000).toISOString(),
-    });
-    expect(await decision(await report(b, usageReport()))).toMatchObject({ status: 'limited' });
-    const other = await createConversation(otherOwner);
-    expect(await decision(await report(other.agent_conversation_id, usageReport()))).toEqual({
-      status: 'allowed',
-    });
-    const now = vi.spyOn(Date, 'now').mockReturnValue(hourStart + 3_600_000);
-    try {
-      expect(await decision(await report(a, usageReport()))).toEqual({ status: 'allowed' });
-    } finally {
-      now.mockRestore();
-    }
+  test('limits spending per user in fixed five-hour and weekly UTC windows', async () => {
+    await withConfig(
+      { courseAgentSessionLimitDollars: 50, courseAgentWeeklyLimitDollars: 100 },
+      async () => {
+        await execute(sql.delete_usage, { user_id: owner.id });
+        const a = (await createConversation(owner)).agent_conversation_id;
+        const b = (await createConversation(owner)).agent_conversation_id;
+        const other = await createConversation(otherOwner);
+        // 2026-12-06T23:00Z..2026-12-07T04:00Z is a 5-hour UTC window straddling Monday 00:00 UTC.
+        let nowMs = Date.UTC(2026, 11, 6, 23, 30, 0);
+        const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+        try {
+          // gpt-6-luna output costs $0.50 per million tokens, so 80M tokens is $40.
+          expect(await decision(await report(a, usageReport(80_000_000)))).toEqual({
+            status: 'allowed',
+          });
+          expect(await decision(await report(b, usageReport(18_000_000)))).toEqual({
+            status: 'allowed',
+          });
+          expect(await decision(await report(a, usageReport(2_000_000)))).toEqual({
+            status: 'limited',
+            retryAt: '2026-12-07T04:00:00.000Z',
+          });
+          expect(await decision(await report(b, usageReport()))).toMatchObject({
+            status: 'limited',
+          });
+          expect(await decision(await report(other.agent_conversation_id, usageReport()))).toEqual({
+            status: 'allowed',
+          });
+
+          // Crossing Monday 00:00 UTC resets the week while the straddling 5-hour window stays limited.
+          nowMs = Date.UTC(2026, 11, 7, 0, 30, 0);
+          expect(await decision(await report(a, usageReport()))).toEqual({
+            status: 'limited',
+            retryAt: '2026-12-07T04:00:00.000Z',
+          });
+          expect(await selectCourseAgentUsageLimits(owner.id)).toEqual([
+            { window: 'session', used: 1, resetsAt: new Date('2026-12-07T04:00:00.000Z') },
+            { window: 'week', used: 0, resetsAt: new Date('2026-12-14T00:00:00.000Z') },
+          ]);
+
+          // At 04:00 UTC the 5-hour window resets in full.
+          nowMs = Date.UTC(2026, 11, 7, 4, 0, 0);
+          expect(await decision(await report(a, usageReport(100_000_000)))).toEqual({
+            status: 'limited',
+            retryAt: '2026-12-07T09:00:00.000Z',
+          });
+
+          // In the next 5-hour window, session resets while the week keeps the earlier $50.
+          nowMs = Date.UTC(2026, 11, 7, 9, 0, 0);
+          expect(await decision(await report(a, usageReport()))).toEqual({ status: 'allowed' });
+          const [restarted, week] = await selectCourseAgentUsageLimits(owner.id);
+          expect(restarted).toEqual({
+            window: 'session',
+            used: 0,
+            resetsAt: new Date('2026-12-07T14:00:00.000Z'),
+          });
+          expect(week.used).toBeCloseTo(0.5, 6);
+
+          // Reaching both limits waits for the later reset, next Monday at 00:00 UTC.
+          const last = usageReport(100_000_000);
+          expect(await decision(await report(a, last))).toEqual({
+            status: 'limited',
+            retryAt: '2026-12-14T00:00:00.000Z',
+          });
+          // Retrying the same report ID does not count it twice.
+          expect(await decision(await report(a, last))).toEqual({
+            status: 'limited',
+            retryAt: '2026-12-14T00:00:00.000Z',
+          });
+          const [reached, reachedWeek] = await selectCourseAgentUsageLimits(owner.id);
+          expect(reached.used).toBeCloseTo(1, 6);
+          expect(reachedWeek.used).toBeCloseTo(1, 6);
+
+          // Next Monday at 00:00 UTC both windows have reset.
+          nowMs = Date.UTC(2026, 11, 14, 0, 0, 0);
+          expect(await decision(await report(a, usageReport()))).toEqual({ status: 'allowed' });
+          expect(await selectCourseAgentUsageLimits(owner.id)).toEqual([
+            { window: 'session', used: 0, resetsAt: new Date('2026-12-14T01:00:00.000Z') },
+            { window: 'week', used: 0, resetsAt: new Date('2026-12-21T00:00:00.000Z') },
+          ]);
+        } finally {
+          nowSpy.mockRestore();
+        }
+      },
+    );
   });
 
   test('rejects API and history access when the feature is disabled', async () => {
@@ -342,46 +402,20 @@ describe('Course agent access and conversation privacy', () => {
           approvalMode: 'always_approve',
         }),
       ).rejects.toMatchObject({ data: { code: 'NOT_FOUND' } });
-      expect(
-        await client.courseAgent.setApprovalMode.mutate({
-          conversationId: own.id,
-          approvalMode: 'always_approve',
-        }),
-      ).toMatchObject({ id: own.id, approval_mode: 'always_approve' });
+      expect(serviceRequests).toEqual([]);
+      await client.courseAgent.setApprovalMode.mutate({
+        conversationId: own.id,
+        approvalMode: 'always_approve',
+      });
       expect(await client.courseAgent.defaultApprovalMode.query()).toBe('always_approve');
     });
-    const stored = await Promise.all(
-      [own, other].map((conversation) =>
-        selectOptionalCourseAgentConversation({
-          id: conversation.id,
-          course_id: '1',
-          user_id: conversation.user_id,
-        }),
-      ),
-    );
-    expect(stored.map((conversation) => conversation?.approval_mode)).toEqual([
-      'always_approve',
-      'approval_required',
+    expect(serviceRequests).toEqual([
+      {
+        path: `/conversations/${own.agent_conversation_id}/approval-mode`,
+        body: { approvalMode: 'always_approve' },
+        authorization: 'Bearer test-token',
+      },
     ]);
-    expect(serviceRequests).toEqual([]);
-  });
-
-  test("answers an auto-approval request from the agent service with the conversation's mode", async () => {
-    const conversation = await createConversation(owner);
-    const requestAutoApproval = (token = 'test-token') =>
-      fetch(
-        `${siteUrl}/pl/api/course-agent/conversations/${conversation.agent_conversation_id}/reviews/${crypto.randomUUID()}/request-auto-approval`,
-        {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-          body: '{}',
-        },
-      );
-    expect((await requestAutoApproval('wrong')).status).toBe(401);
-    const response = await requestAutoApproval();
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ approved: false });
-    expect(serviceRequests).toEqual([]);
   });
 
   test('downloads a sent file, and displays an image preview', async () => {
@@ -441,6 +475,7 @@ describe('Course agent access and conversation privacy', () => {
           repository: 'PrairieLearn/test-course',
           branch: 'pilot-edits',
           pages: expect.arrayContaining([expect.objectContaining({ key: 'assessment.settings' })]),
+          approvalMode: 'always_approve',
         },
         authorization: 'Bearer test-token',
       },
@@ -450,10 +485,41 @@ describe('Course agent access and conversation privacy', () => {
       course_id: '1',
       user_id: owner.id,
     });
-    expect(stored).toMatchObject({
-      agent_conversation_id: serviceConversationId,
-      approval_mode: 'always_approve',
+    expect(stored).toMatchObject({ agent_conversation_id: serviceConversationId });
+  });
+
+  test('starts a conversation with only attachments, named by their files', async () => {
+    await updateCourseColumn({
+      courseId: '1',
+      columnName: 'repository',
+      value: 'git@github.com:PrairieLearn/test-course.git',
+      authnUserId: owner.id,
     });
+    await updateCourseColumn({
+      courseId: '1',
+      columnName: 'branch',
+      value: 'pilot-edits',
+      authnUserId: owner.id,
+    });
+    await withConfig({ fileEditorUseGit: true }, () =>
+      withUser(owner, async () => {
+        const client = createClient(owner);
+        const conversation = await client.courseAgent.create.mutate({
+          text: ' ',
+          filenames: ['Midterm 1.pdf', 'Answer key.pdf'],
+          approvalMode: 'approval_required',
+        });
+        expect(conversation.title).toBe('Midterm 1.pdf, Answer key.pdf');
+        await expect(
+          client.courseAgent.create.mutate({
+            text: ' ',
+            filenames: [],
+            approvalMode: 'approval_required',
+          }),
+        ).rejects.toMatchObject({ data: { code: 'BAD_REQUEST' } });
+      }),
+    );
+    expect(serviceRequests).toHaveLength(1);
   });
 
   test('rejects unbound creation before calling the service or recording a conversation', async () => {

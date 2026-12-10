@@ -1,6 +1,7 @@
 {
   "name": "@prairielearn/bind-mount",
   "version": "2.1.0",
+  "private": true,
   "repository": {
     "type": "git",
     "url": "https://github.com/PrairieLearn/PrairieLearn.git",
@@ -16,7 +17,7 @@
   "dependencies": {
     "bindings": "^1.5.0",
     "nan": "^2.30.0",
-    "node-gyp": "^13.1.0"
+    "node-gyp": "^13.2.0"
   },
   "devDependencies": {
     "@prairielearn/tsconfig": "workspace:^",

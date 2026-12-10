@@ -14,7 +14,9 @@
   "dependencies": {
     "@cloudflare/ai-chat": "0.12.3",
     "@cloudflare/sandbox": "1.0.3",
+    "@prairielearn/course-agent-skills": "workspace:^",
     "@prairielearn/course-agent-types": "workspace:^",
+    "@prairielearn/utils": "workspace:^",
     "@sentry/cloudflare": "^11.20.0",
     "agents": "0.34.1",
     "ai": "^7.0.184",

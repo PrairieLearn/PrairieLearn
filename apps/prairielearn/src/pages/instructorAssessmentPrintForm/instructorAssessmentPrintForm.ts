@@ -81,26 +81,20 @@ const QuestionBlockSizeOverrideSchema = z
     };
   });
 
+const BooleanQuerySchema = z.enum(['true', 'false']).transform((value) => value === 'true');
 const LayoutQuerySchema = z.strictObject({
   paper_size: z.enum(PAPER_SIZES),
   custom_instructions_digest: z
     .string()
     .regex(/^[a-f0-9]{40}$/)
     .optional(),
-  include_honor_code: z
-    .enum(['true', 'false'])
-    .transform((value) => value === 'true')
-    .optional(),
-  grading_table: z
-    .enum(['true', 'false'])
-    .default('false')
-    .transform((value) => value === 'true'),
-  include_cover: z
-    .enum(['true', 'false'])
-    .default('true')
-    .transform((value) => value === 'true'),
+  include_honor_code: BooleanQuerySchema.optional(),
+  grading_table: BooleanQuerySchema.default(false),
+  include_cover: BooleanQuerySchema.default(true),
   identity_field: IdentityFieldsSchema,
   block_size: QuestionBlockSizeSchema.optional(),
+  show_question_points: BooleanQuerySchema.default(true),
+  show_question_titles: BooleanQuerySchema.optional(),
   question_block_size: z
     .union([QuestionBlockSizeOverrideSchema, QuestionBlockSizeOverrideSchema.array()])
     .transform((overrides) => (Array.isArray(overrides) ? overrides : [overrides]))
@@ -118,14 +112,8 @@ const LayoutQuerySchema = z.strictObject({
       (numbers) => new Set(numbers).size === numbers.length,
       'exclude_question may only be specified once for each question',
     ),
-  show_zone_titles: z
-    .enum(['true', 'false'])
-    .default('false')
-    .transform((value) => value === 'true'),
-  page_break_between_zones: z
-    .enum(['true', 'false'])
-    .default('false')
-    .transform((value) => value === 'true'),
+  show_zone_titles: BooleanQuerySchema.default(false),
+  page_break_between_zones: BooleanQuerySchema.default(false),
 });
 const DocumentQuerySchema = LayoutQuerySchema.extend({
   document: z.enum(PRINT_DOCUMENTS).default('assessment'),
@@ -154,6 +142,8 @@ interface PrintLayout {
   customInstructions: string | undefined;
   identityFields: string[];
   blockSize: QuestionBlockSize | undefined;
+  showQuestionPoints: boolean;
+  showQuestionTitles: boolean | undefined;
   questionBlockSizeOverrides: ReadonlyMap<string, QuestionBlockSize>;
   excludedQuestionNumbers: ReadonlySet<string>;
   showZoneTitles: boolean;
@@ -183,6 +173,8 @@ function parsePrintLayout(
         : undefined,
     identityFields: query.identity_field,
     blockSize: query.block_size,
+    showQuestionPoints: query.show_question_points,
+    showQuestionTitles: query.show_question_titles,
     questionBlockSizeOverrides: new Map(
       query.question_block_size.map(({ questionNumber, blockSize }) => [questionNumber, blockSize]),
     ),
@@ -269,6 +261,8 @@ router.get(
     const printingResult = await renderPrintFormQuestions(res.locals, {
       signal,
       defaultQuestionBlockSize: layout.blockSize ?? 'auto',
+      showQuestionPoints: layout.showQuestionPoints,
+      showQuestionTitles: layout.showQuestionTitles,
       questionBlockSizeOverrides: layout.questionBlockSizeOverrides,
       excludedQuestionNumbers: layout.excludedQuestionNumbers,
       document,
