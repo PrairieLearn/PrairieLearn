@@ -8,10 +8,10 @@ import { execa } from 'execa';
 import fetchCookie from 'fetch-cookie';
 import fs from 'fs-extra';
 import { errors } from 'oidc-provider';
-import { afterAll, assert, beforeAll, describe, expect, test, vi } from 'vitest';
+import { type MockInstance, afterAll, assert, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
-import type * as PublicFetchModule from '@prairielearn/public-fetch';
+import * as publicFetchModule from '@prairielearn/public-fetch';
 
 import { OauthRecordAdapter } from '../ee/mcp/oauth/adapter.js';
 import { selectOptionalOauthRecord } from '../ee/models/oauth-record.js';
@@ -203,41 +203,41 @@ async function mcpStatus(accessToken: string) {
   return res.status;
 }
 
-const cimdState = vi.hoisted(() => ({
-  documents: {} as Record<string, Record<string, unknown>>,
+const cimdState = {
   capturedUserAgent: null as string | null,
   fetchCount: 0,
-}));
-
-vi.mock('@prairielearn/public-fetch', async (importOriginal) => {
-  const actual = await importOriginal<typeof PublicFetchModule>();
-  const mockPublicFetch: PublicFetchModule.PublicFetch = async (input, init) => {
-    const url = typeof input === 'string' ? input : 'url' in input ? input.url : input.href;
-    if (Object.hasOwn(cimdState.documents, url)) {
-      cimdState.fetchCount++;
-      cimdState.capturedUserAgent = Array.isArray(init?.headers)
-        ? (init.headers.find(([key]) => key.toLowerCase() === 'user-agent')?.[1] ?? null)
-        : null;
-      return new Response(JSON.stringify(cimdState.documents[url]), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }) as unknown as Awaited<ReturnType<PublicFetchModule.PublicFetch>>;
-    }
-    return await actual.publicFetch(input, init);
-  };
-  return { ...actual, publicFetch: mockPublicFetch };
-});
+};
 
 describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
   const originalConfig = {
     isEnterprise: config.isEnterprise,
     features: config.features,
   };
+  let publicFetchSpy: MockInstance<typeof publicFetchModule.publicFetch> | undefined;
 
   beforeAll(async () => {
-    cimdState.documents = CIMD_DOCUMENTS;
     cimdState.capturedUserAgent = null;
     cimdState.fetchCount = 0;
+
+    // Spy on the live module binding rather than using vi.mock so this works under `isolate: false`
+    // even when an earlier test in the same Vitest worker has already imported `@prairielearn/public-fetch`.
+    const originalPublicFetch = publicFetchModule.publicFetch;
+    publicFetchSpy = vi
+      .spyOn(publicFetchModule, 'publicFetch')
+      .mockImplementation(async (input, init) => {
+        const url = typeof input === 'string' ? input : 'url' in input ? input.url : input.href;
+        if (Object.hasOwn(CIMD_DOCUMENTS, url)) {
+          cimdState.fetchCount++;
+          cimdState.capturedUserAgent = Array.isArray(init?.headers)
+            ? (init.headers.find(([key]) => key.toLowerCase() === 'user-agent')?.[1] ?? null)
+            : null;
+          return new Response(JSON.stringify(CIMD_DOCUMENTS[url]), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }) as unknown as Awaited<ReturnType<typeof publicFetchModule.publicFetch>>;
+        }
+        return await originalPublicFetch(input, init);
+      });
 
     // Enterprise routes must be mounted before starting the test server.
     Object.assign(config, {
@@ -249,6 +249,7 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
 
   afterAll(helperServer.after);
   afterAll(() => {
+    publicFetchSpy?.mockRestore();
     Object.assign(config, originalConfig);
   });
 

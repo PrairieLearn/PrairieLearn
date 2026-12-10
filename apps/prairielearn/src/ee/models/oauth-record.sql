@@ -215,8 +215,8 @@ WHERE
   expires_at < now()
   OR (
     model = 'Grant'
-    AND (payload ->> 'iat')::bigint < extract(
-      epoch
+    AND (payload ->> 'iat')::bigint < EXTRACT(
+      EPOCH
       FROM
         now() - interval '10 minutes'
     )
