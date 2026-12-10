@@ -751,6 +751,14 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
 
   test("course data is read with the user's own access", async function () {
     const { tokens } = await connect({ scope: 'course_data:read' });
+    const tools = await withMcpClient(
+      tokens.access_token,
+      async (client) => (await client.listTools()).tools,
+    );
+    assert.sameMembers(
+      tools.map((tool) => tool.name),
+      ['list_courses', 'list_course_datasets', 'get_course_data'],
+    );
     const call = (name: string, args: Record<string, unknown>) =>
       callTool(tokens.access_token, name, args);
     const questions = { course_id: '1', dataset: 'questions', select: ['qid'], limit: 2 };

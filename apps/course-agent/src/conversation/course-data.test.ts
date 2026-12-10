@@ -72,7 +72,6 @@ describe('course data tools', () => {
     const body = JSON.stringify({
       version: 1,
       description: 'Course datasets (from PrairieLearn)',
-      datasets: {},
     });
     vi.stubGlobal(
       'fetch',

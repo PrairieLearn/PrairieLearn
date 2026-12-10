@@ -67,7 +67,7 @@ async function getCourseData(
     full
       ? lines.length === 0
         ? `The first row alone is larger than a reply can hold (${ROWS_MAX_CHARS} characters). Select fewer or smaller columns.`
-        : `The first ${lines.length} rows, one JSON object per line. More rows match than fit in a reply (${ROWS_MAX_CHARS} characters). To get the rest, select fewer columns, add filters, or order by a column and filter past the last value here.`
+        : `The first ${lines.length} rows, one JSON object per line. More rows match than fit in a reply (${ROWS_MAX_CHARS} characters). To get the rest, select fewer columns, add filters, or order by a unique column such as id (included in select) and filter past the last value here.`
       : `${lines.length} rows, one JSON object per line.${request.limit === lines.length ? ` The limit was ${request.limit}, so more rows may match.` : ''}`,
     ...result.notes,
   ];
