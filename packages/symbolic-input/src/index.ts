@@ -522,7 +522,7 @@ interface KeyboardLayout {
           makeShortcutProxy(
             {
               latex: '\\times',
-              insert: '{#@}\\cdot',
+              insert: '#@\\cdot',
             },
             mf,
           ),
@@ -686,7 +686,7 @@ interface KeyboardLayout {
           // MathLive would insert these as \bullet, \textbullet, or \ast, which are
           // not submitted as multiplication. Treat them like the "×" keyboard key.
           ev.preventDefault();
-          mf.executeCommand(['insert', '{#@}\\cdot']);
+          mf.executeCommand(['insert', isSelected(mf) ? '\\left(#@\\right)\\cdot' : '#@\\cdot']);
         } else if (ev.key === 'Escape') {
           ev.preventDefault();
         }
@@ -780,7 +780,7 @@ interface KeyboardLayout {
         value: '#@^{#?}',
       },
       '*': {
-        value: '{#@}\\cdot',
+        value: '#@\\cdot',
       },
       '|': {
         value: '\\left|{#0}\\right|',
