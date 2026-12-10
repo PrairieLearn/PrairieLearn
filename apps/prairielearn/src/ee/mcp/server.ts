@@ -3,6 +3,7 @@ import type { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 
 import type { McpAuth } from './auth.js';
 import { getSkillCatalog, listSkills } from './skills.js';
+import { registerCourseDataTools } from './tools/course-data.js';
 import { registerGetSkillTool } from './tools/get-skill.js';
 import { registerListCoursesTool } from './tools/list-courses.js';
 import { registerMigrateAllowAccessTool } from './tools/migrate-allow-access.js';
@@ -16,6 +17,10 @@ async function buildInstructions(auth: McpAuth, skillCatalog: SkillCatalog | nul
     ...(auth.scopes.includes('course:sync')
       ? [
           "You work in the user's own copy of the course repository. To publish changes, commit and push them with the user's Git access, then call sync_course.",
+        ]
+      : []),
+    ...(auth.scopes.includes('course:sync') || auth.scopes.includes('course_data:read')
+      ? [
           'Course tools take a course_id. Call list_courses to look up a course\'s ID (or use the number after "/pl/course/" in its PrairieLearn URL).',
         ]
       : []),
@@ -55,9 +60,16 @@ export async function buildMcpServer(auth: McpAuth) {
     registerMigrateAllowAccessTool(server, auth);
   }
 
-  if (auth.scopes.includes('course:sync')) {
+  if (auth.scopes.includes('course:sync') || auth.scopes.includes('course_data:read')) {
     registerListCoursesTool(server, auth);
+  }
+
+  if (auth.scopes.includes('course:sync')) {
     registerSyncCourseTool(server, auth);
+  }
+
+  if (auth.scopes.includes('course_data:read')) {
+    registerCourseDataTools(server, auth);
   }
 
   return server;

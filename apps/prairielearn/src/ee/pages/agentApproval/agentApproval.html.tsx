@@ -17,6 +17,7 @@ function redirectTarget(redirectUri: string) {
 const SCOPE_ICONS: Record<OauthScope, string> = {
   'skills:read': 'bi-book',
   'course:sync': 'bi-arrow-repeat',
+  'course_data:read': 'bi-table',
 };
 
 export function ApprovalForm({
