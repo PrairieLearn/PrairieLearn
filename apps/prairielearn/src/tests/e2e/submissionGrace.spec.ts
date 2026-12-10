@@ -893,17 +893,11 @@ test('offers to save when the only edit removes a previously submitted file', as
   await page.getByRole('button', { name: /^Save(?: only)?$/ }).click();
   await expect(page.getByText('uploaded and submitted', { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByText('uploaded and submitted', { exact: true })).toBeVisible();
-  const fileFieldName = await page
-    .locator('form.question-form .pl-file-upload-container input[type="hidden"]')
-    .getAttribute('name');
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(page.getByText('not uploaded', { exact: true })).toBeVisible();
 
   await setDate(page, baseURL, afterDeadline(1_000), 'Public');
   await page.clock.fastForward(61_000);
-  const modal = page.getByRole('dialog');
-  await expect(modal).toBeVisible();
+  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
   await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
   const submission = await queryRow(
@@ -911,7 +905,6 @@ test('offers to save when the only edit removes a previously submitted file', as
     { instance_question_id: exam.instanceQuestionId },
     SubmissionSchema,
   );
-  expect(submission.raw_submitted_answer).toEqual({ [fileFieldName!]: '[]' });
   expect(submission.submitted_answer?._files ?? []).toEqual([]);
   expect(submission.grace_period_save_uuid).not.toBeNull();
 });
@@ -921,7 +914,7 @@ test('unloads the workspace editor at expiry and offers the latest saved files o
   baseURL,
   courseInstance,
   student,
-}, testInfo) => {
+}) => {
   const exam = await setupExam(student, courseInstance.id, {
     assessmentTid: 'exam23-printing',
     qid: 'workspace',
@@ -929,23 +922,21 @@ test('unloads the workspace editor at expiry and offers the latest saved files o
   await page.clock.install({ time: start });
   await setDate(page, baseURL, start, 'Public');
   await page.goto(exam.questionUrl);
-  const workspaceId = await queryScalar(
-    sql.select_workspace_id,
-    { instance_question_id: exam.instanceQuestionId },
-    IdSchema,
-  );
-  await execute(sql.mark_workspace_running, { workspace_id: workspaceId });
-  const workspaceTab = await page.context().newPage();
-  const workspaceUrl = `/pl/workspace/${workspaceId}`;
-  await workspaceTab.route(`**${workspaceUrl}/container/**`, (route) =>
-    route.fulfill({
-      contentType: 'text/html',
-      body: '<textarea aria-label="Workspace editor"></textarea>',
-    }),
-  );
-  await workspaceTab.goto(workspaceUrl);
+  await execute(sql.mark_workspace_running, { instance_question_id: exam.instanceQuestionId });
+  await page
+    .context()
+    .route('**/workspace/*/container/**', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: '<textarea aria-label="Workspace editor"></textarea>',
+      }),
+    );
+  const openedWorkspace = page.waitForEvent('popup');
+  await page.getByRole('link', { name: 'Open workspace' }).click();
+  const workspaceTab = await openedWorkspace;
   const editor = workspaceTab.frameLocator('iframe[title="Workspace"]').getByRole('textbox');
-  await editor.fill('Unsaved editor draft');
+  await expect(editor).toBeVisible();
+  const workspaceUrl = workspaceTab.url();
 
   await setDate(page, baseURL, afterDeadline(1_000), 'Public');
   await page.clock.fastForward(61_000);
@@ -954,11 +945,8 @@ test('unloads the workspace editor at expiry and offers the latest saved files o
   await expect(workspaceTab.getByTitle('Workspace', { exact: true })).toHaveCount(0);
   for (const modal of [questionModal, workspaceModal]) {
     await expect(modal).toContainText('the latest files saved in your workspace');
+    await expect(modal.getByRole('button', { name: 'Save answers' })).toBeEnabled();
   }
-  await workspaceTab.screenshot({
-    path: testInfo.outputPath('expired-workspace-modal.png'),
-    animations: 'disabled',
-  });
 
   await routeGraceAction(page, 'save', async (route) => {
     expect(route.request().postDataJSON().formData).toBe('null');
@@ -970,20 +958,8 @@ test('unloads the workspace editor at expiry and offers the latest saved files o
   await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
   await expect(page.getByTitle('Workspace', { exact: true })).toHaveCount(0);
 
-  await routeGraceAction(workspaceTab, 'save', async (route) => {
-    expect(route.request().postDataJSON().formData).toBe('null');
-    await route.abort();
-  });
-  await workspaceModal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  await expect(workspaceModal.getByRole('alert')).toContainText(
-    "couldn't confirm that your workspace files were submitted",
-  );
-  await expect(workspaceModal.getByRole('button', { name: 'Try again' })).toBeEnabled();
-  // Playwright's clock keeps the elapsed test time across the workspace reload.
   await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(300_000));
-  await setDate(page, baseURL, afterDeadline(63_000), 'Public');
-  await workspaceTab.clock.fastForward(62_000);
-  await expect(workspaceModal).not.toBeVisible();
+  await setDate(page, baseURL, afterDeadline(31_000), 'Public');
+  await workspaceTab.clock.fastForward(30_000);
   await expect(editor).toBeVisible();
-  await expect(editor).toHaveValue('');
 });

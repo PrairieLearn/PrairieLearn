@@ -69,21 +69,12 @@ FROM
 WHERE
   e.user_id = $user_id;
 
--- BLOCK select_workspace_id
-SELECT
-  workspace_id
-FROM
-  variants
-WHERE
-  instance_question_id = $instance_question_id
-ORDER BY
-  id DESC
-LIMIT
-  1;
-
 -- BLOCK mark_workspace_running
-UPDATE workspaces
+UPDATE workspaces AS w
 SET
   state = 'running'
+FROM
+  variants AS v
 WHERE
-  id = $workspace_id;
+  v.instance_question_id = $instance_question_id
+  AND v.workspace_id = w.id;
