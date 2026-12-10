@@ -241,6 +241,9 @@ export const COURSE_DATA_DATASETS = {
       ),
       open: z.boolean().describe('Whether the attempt still accepts answers.'),
       started_at: TimestampSchema.nullable().describe('When the attempt started.'),
+      date_limit: TimestampSchema.nullable().describe(
+        'When the attempt closes due to its time limit. Null when the attempt has no time limit.',
+      ),
       closed_at: TimestampSchema.nullable().describe('When the attempt closed. Null while open.'),
       duration: z
         .number()
@@ -538,27 +541,18 @@ export function isCourseDataset(name: string): name is CourseDatasetName {
 
 const COURSE_DATA_VERSION = 1;
 
-/** Columns are serialized JSON, so an ID is a string of digits. */
-function toJsonSchema(schema: z.ZodType) {
-  return z.toJSONSchema(schema, {
-    unrepresentable: 'any',
-    override: ({ zodSchema, jsonSchema }) => {
-      if (zodSchema !== IdSchema) return;
-      for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
-      Object.assign(jsonSchema, { type: 'string', pattern: '^\\d+$' });
-    },
-  });
-}
-
 /** The dataset list endpoint's response. */
 export function courseDataSchema() {
   return {
     version: COURSE_DATA_VERSION,
-    query: toJsonSchema(CourseDataQuerySchema),
+    query: z.toJSONSchema(CourseDataQuerySchema),
     datasets: Object.fromEntries(
       Object.entries(COURSE_DATA_DATASETS).map(([name, dataset]) => [
         name,
-        { description: dataset.description, schema: toJsonSchema(dataset.schema) },
+        {
+          description: dataset.description,
+          schema: z.toJSONSchema(dataset.schema),
+        },
       ]),
     ),
   };
