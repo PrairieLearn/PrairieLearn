@@ -13,7 +13,7 @@ import { logger } from '@prairielearn/logger';
 import * as Sentry from '@prairielearn/sentry';
 
 import { config } from '../../lib/config.js';
-import { ipToMode } from '../../lib/exam-mode.js';
+import { selectActiveReservationInfo } from '../../lib/exam-mode.js';
 import { features } from '../../lib/features/index.js';
 import { RedisRateLimiter } from '../../lib/redis-rate-limiter.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
@@ -95,8 +95,8 @@ const forbidMcpInExamMode = asyncHandler(async (req, res, next) => {
     next();
     return;
   }
-  const { user_id, ip } = mcpAuthFromAuthInfo(req.auth);
-  if (ip === null) {
+  const { user_id } = mcpAuthFromAuthInfo(req.auth);
+  if (!req.ip) {
     res.status(403).json({
       jsonrpc: '2.0',
       error: { code: -32000, message: 'PrairieLearn could not determine the request IP address.' },
@@ -104,8 +104,12 @@ const forbidMcpInExamMode = asyncHandler(async (req, res, next) => {
     });
     return;
   }
-  const mode = await ipToMode({ ip, date: new Date(), authn_user_id: user_id });
-  if (mode !== 'Public') {
+  const { exam_mode, requires_lockdown_browser } = await selectActiveReservationInfo({
+    ip: req.ip,
+    date: new Date(),
+    authn_user_id: user_id,
+  });
+  if (exam_mode || requires_lockdown_browser) {
     res.status(403).json({
       jsonrpc: '2.0',
       error: {
@@ -224,11 +228,6 @@ router.all(
     resourceMetadataUrl,
     expectedResource: resource,
   }),
-  (req, _res, next) => {
-    // The server is built from the token's details alone, so the caller's address rides along.
-    if (req.auth) req.auth.extra = { ...req.auth.extra, ip: req.ip ?? null };
-    next();
-  },
   rateLimitMcpEndpoint,
   forbidMcpInExamMode,
   asyncHandler(async (req, res) => {

@@ -16,8 +16,6 @@ const McpAuthSchema = z.object({
   user_id: IdSchema,
   oauth_grant_id: z.string(),
   scopes: z.array(z.string()),
-  /** The caller's address, for the exam-mode check. */
-  ip: z.string().nullable(),
 });
 export type McpAuth = z.infer<typeof McpAuthSchema>;
 

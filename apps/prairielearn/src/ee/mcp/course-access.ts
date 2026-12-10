@@ -31,26 +31,21 @@ export async function authorizeMcpCourse({
   course_id: string;
   requiredRole?: Role[];
 }) {
-  if (auth.ip === null) {
-    throw new HttpStatusError(403, 'PrairieLearn could not determine the request IP address.');
-  }
   const user = await selectUserById(auth.user_id);
   const { authzData, course } = await constructCourseOrInstanceContext({
     user,
     course_id,
     course_instance_id: null,
-    ip: auth.ip,
+    ip: null,
     req_date: new Date(),
     // Disables global administrator elevation only; institution administrators intentionally
     // retain Owner access to their institution's courses.
     is_administrator: false,
+    // `forbidMcpInExamMode` enforces Public mode and non-LockDown-Browser exam checks on `/pl/mcp`.
+    overrides: { mode: 'Public' },
   });
   if (authzData === null || course.example_course) {
     throw new HttpStatusError(403, `The user does not have access to course ${course_id}.`);
-  }
-  // A student who is staff in another course could otherwise bring course content into an exam.
-  if (authzData.mode !== 'Public') {
-    throw new HttpStatusError(403, 'PrairieLearn cannot be used through an agent during an exam.');
   }
   const enabled = await features.enabled('mcp-server', {
     institution_id: course.institution_id,
