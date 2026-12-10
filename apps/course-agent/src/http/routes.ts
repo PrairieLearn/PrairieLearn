@@ -49,10 +49,11 @@ app.post('/conversations/local', async (c) => {
   if (c.req.header('Content-Type') !== 'application/gzip' || !c.req.raw.body) {
     return c.text('Expected a gzip course archive', 400);
   }
-  const directory = decodeURIComponent(c.req.header('X-PL-Course-Directory') ?? '.');
-  if (directory.startsWith('/') || directory.split('/').includes('..')) {
+  const rawDirectory = decodeURIComponent(c.req.header('X-PL-Course-Directory') ?? '.');
+  if (rawDirectory.startsWith('/') || rawDirectory.split('/').includes('..')) {
     return c.text('Expected a relative course directory', 400);
   }
+  const directory = rawDirectory.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '') || '.';
   const pages = parsePagesHeader(c.req.header('X-PL-Pages'));
   if (!pages.success) return c.text('Invalid page catalog', 400);
   const approvalMode = ApprovalModeSchema.optional().safeParse(c.req.header('X-PL-Approval-Mode'));

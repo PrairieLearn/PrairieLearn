@@ -8,6 +8,44 @@
   --bs-btn-border-color: var(--bs-navbar-color);
 }
 
+/* Swap Scout's glyph polarity when Bootstrap's outline-light button flips to a light fill. */
+.course-agent-launcher .course-agent-scout-dark {
+  display: none;
+}
+
+.course-agent-launcher.btn-outline-light:is(:hover, :active, .active) .course-agent-scout-light {
+  display: none;
+}
+
+.course-agent-launcher.btn-outline-light:is(:hover, :active, .active) .course-agent-scout-dark {
+  display: block;
+}
+
+.course-agent-header-btn {
+  width: 1.875rem;
+  height: 1.875rem;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.course-agent-header-btn.btn-link:hover,
+.course-agent-header-btn.btn-link:focus-visible,
+.course-agent-header-btn.btn-link[aria-expanded='true'] {
+  background-color: var(--bs-tertiary-bg);
+  color: var(--bs-body-color) !important;
+}
+
+.course-agent-history-toggle::after {
+  display: none;
+}
+
+.course-agent-scout-emblem {
+  width: 3.5rem;
+  height: 3.5rem;
+}
+
 .course-agent-panel {
   position: fixed;
   top: 0;
@@ -438,8 +476,15 @@ body:has(.course-agent-panel-animate) .app-main {
     text-overflow: ellipsis;
   }
 
-  .course-agent-launcher {
-    height: 2.5rem;
+  .course-agent-launcher.navbar-toggler {
+    /* Match the sibling navbar-toggler buttons (side-nav and user menu) on narrow screens. */
+    min-height: 2.5rem;
+  }
+
+  .course-agent-launcher.navbar-toggler.active {
+    background-color: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.35);
+    color: #fff;
   }
 
   .course-agent-panel,

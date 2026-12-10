@@ -13,8 +13,7 @@ import {
 import { Alert, Button, Offcanvas, Spinner } from 'react-bootstrap';
 import { createPortal } from 'react-dom';
 
-// The package root would pull all of `@prairielearn/ui` into this eagerly loaded bundle.
-import { OverlayTrigger } from '@prairielearn/ui/overlay-trigger';
+import { ScoutIcon } from './ScoutIcon.js';
 
 const MOBILE_QUERY = '(max-width: 767.98px)';
 
@@ -37,7 +36,7 @@ const LazyCourseAgentChat = lazy(() =>
 function ChatLoadError() {
   return (
     <Alert variant="danger" className="m-3">
-      Could not load the course agent. Reload this page to try again.
+      Could not load Scout. Reload this page to try again.
     </Alert>
   );
 }
@@ -46,7 +45,7 @@ function ChatLoading() {
   return (
     <div className="d-flex flex-grow-1 justify-content-center align-items-center">
       <Spinner animation="border" size="sm" role="status">
-        <span className="visually-hidden">Loading course agent</span>
+        <span className="visually-hidden">Loading Scout</span>
       </Spinner>
     </div>
   );
@@ -73,6 +72,7 @@ function saveOpenState(open: boolean) {
 
 export function CourseAgentPanel({
   courseId,
+  courseShortName,
   authnUserId,
   trpcCsrfToken,
   chatCsrfToken,
@@ -80,6 +80,7 @@ export function CourseAgentPanel({
   showConversationStats,
 }: {
   courseId: string;
+  courseShortName: string | null;
   authnUserId: string;
   trpcCsrfToken: string;
   chatCsrfToken: string;
@@ -104,10 +105,8 @@ export function CourseAgentPanel({
   // The panel is a modal only on narrow screens; the server renders desktop markup.
   const mobile = useSyncExternalStore(subscribeMobile, mobileSnapshot, () => false);
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const [launcherTooltipShown, setLauncherTooltipShown] = useState(false);
-  // The desktop launcher unmounts on mobile without a blur or mouseleave, which would leave the tooltip stuck open when it returns.
-  if (mobile && launcherTooltipShown) setLauncherTooltipShown(false);
   const mobileModalRef = useRef<ComponentRef<typeof Offcanvas>>(null);
+  const [headerActionsContainer, setHeaderActionsContainer] = useState<HTMLDivElement | null>(null);
 
   // Keeps the desktop panel below the navbar, whose height can change as it wraps.
   useEffect(() => {
@@ -145,6 +144,8 @@ export function CourseAgentPanel({
     [mobile],
   );
 
+  const closePanel = useCallback(() => changeOpen(false), [changeOpen]);
+
   const panel = (
     <Offcanvas
       ref={mobileModalRef}
@@ -154,7 +155,7 @@ export function CourseAgentPanel({
       backdrop={false}
       role={mobile ? 'dialog' : 'complementary'}
       aria-modal={mobile && open ? true : undefined}
-      aria-label="Course agent"
+      aria-label="Scout"
       data-open={open}
       inert={!open}
       aria-hidden={!open}
@@ -163,32 +164,35 @@ export function CourseAgentPanel({
         // This react-bootstrap beta replaces the modal's dialog ref; restore it so focus stays contained.
         if (mobileModalRef.current) mobileModalRef.current.dialog = node;
       }}
-      onHide={() => changeOpen(false)}
+      onHide={closePanel}
     >
-      <div className="d-flex align-items-center justify-content-between border-bottom px-3 py-2">
-        <h2 className="h6 mb-0">
-          <i className="bi bi-stars me-2 text-primary" aria-hidden="true" />
-          Course agent
-        </h2>
-        <Button
-          variant="link"
-          className="p-0 text-muted"
-          aria-label="Close course agent"
-          onClick={() => changeOpen(false)}
-        >
-          <i className="bi bi-x-lg" aria-hidden="true" />
-        </Button>
+      <div className="d-flex align-items-center justify-content-between border-bottom px-3 py-2 flex-shrink-0">
+        <div className="d-flex align-items-center gap-2">
+          <Button
+            variant="link"
+            size="sm"
+            className="course-agent-header-btn text-body-secondary text-decoration-none"
+            aria-label="Close Scout"
+            onClick={closePanel}
+          >
+            <i className="bi bi-x-lg" aria-hidden="true" />
+          </Button>
+          <h2 className="h6 mb-0">Scout</h2>
+        </div>
+        <div ref={setHeaderActionsContainer} className="d-flex align-items-center gap-1" />
       </div>
       {/* Keep the boundary mounted so the first open avoids Suspense's fallback delay. */}
       <Suspense fallback={<ChatLoading />}>
         {hasEverOpened && hydrated ? (
           <LazyCourseAgentChat
             courseId={courseId}
+            courseShortName={courseShortName}
             authnUserId={authnUserId}
             trpcCsrfToken={trpcCsrfToken}
             chatCsrfToken={chatCsrfToken}
             active={open}
             showConversationStats={showConversationStats}
+            headerActionsContainer={headerActionsContainer}
           />
         ) : (
           <ChatLoading />
@@ -199,7 +203,6 @@ export function CourseAgentPanel({
 
   const launcherButtonProps = {
     ref: toggleRef,
-    'aria-label': 'Course agent',
     'aria-expanded': open,
     'aria-controls': 'course-agent-panel',
     onPointerEnter: preloadChat,
@@ -207,38 +210,29 @@ export function CourseAgentPanel({
     onClick: () => changeOpen(!open),
   };
   const launcher = mobile ? (
-    <button type="button" className="course-agent-launcher navbar-toggler" {...launcherButtonProps}>
-      <i className="bi bi-stars" aria-hidden="true" />
+    <button
+      type="button"
+      className={clsx(
+        'course-agent-launcher navbar-toggler d-inline-flex align-items-center justify-content-center',
+        open && 'active',
+      )}
+      aria-label="Ask Scout"
+      {...launcherButtonProps}
+    >
+      <ScoutIcon variant="light" size={20} />
     </button>
   ) : (
-    <OverlayTrigger
-      trigger={['hover', 'focus']}
-      placement="bottom"
-      show={launcherTooltipShown}
-      tooltip={{ body: 'Course agent', props: { id: 'course-agent-launcher-tooltip' } }}
-      // Skip focus that isn't `:focus-visible`, such as focus returning after a mouse user closes the panel.
-      onToggle={(nextShow) => {
-        const launcherElement = toggleRef.current;
-        setLauncherTooltipShown(
-          nextShow &&
-            launcherElement !== null &&
-            (launcherElement.matches(':hover') || launcherElement.matches(':focus-visible')),
-        );
-      }}
+    <Button
+      className="course-agent-launcher d-inline-flex align-items-center gap-2 text-nowrap"
+      variant="outline-light"
+      active={open}
+      size="sm"
+      {...launcherButtonProps}
     >
-      <Button
-        className="course-agent-launcher d-inline-flex align-items-center justify-content-center"
-        variant="outline-light"
-        active={open}
-        size="sm"
-        {...launcherButtonProps}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') setLauncherTooltipShown(false);
-        }}
-      >
-        <i className="bi bi-stars" aria-hidden="true" />
-      </Button>
-    </OverlayTrigger>
+      <ScoutIcon variant="light" size={18} className="course-agent-scout-light" />
+      <ScoutIcon variant="dark" size={18} className="course-agent-scout-dark" />
+      Ask Scout
+    </Button>
   );
 
   return (

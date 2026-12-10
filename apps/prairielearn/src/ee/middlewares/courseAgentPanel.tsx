@@ -37,6 +37,7 @@ export default typedAsyncHandler<'course'>(async (req, res, next) => {
     <Hydrate className="d-flex">
       <CourseAgentPanel
         courseId={courseId}
+        courseShortName={res.locals.course.short_name}
         authnUserId={authnUserId}
         trpcCsrfToken={csrfToken(getCourseTrpcUrl(courseId))}
         chatCsrfToken={csrfToken(`/pl/course/${courseId}/course_agent`)}

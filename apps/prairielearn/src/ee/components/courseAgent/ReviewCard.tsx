@@ -291,7 +291,7 @@ function ActionReview({
                 <span className="text-body-secondary">({code})</span>
               </>
             ) : (
-              <>The agent would like to run {code}.</>
+              <>Scout would like to run {code}.</>
             )}
           </span>
         </p>
@@ -322,7 +322,7 @@ function ActionResultStatus({
 }) {
   const outcome = result.decision === 'approved' ? result.outcome : null;
   return (
-    <div className={clsx(entering && 'course-agent-fade')} role="status">
+    <div className={clsx('w-100', entering && 'course-agent-fade')} role="status">
       <p className="d-flex align-items-baseline gap-2 mb-0">
         {result.decision === 'denied' ? (
           <i className="bi bi-x-circle text-body-secondary" aria-hidden="true" />
@@ -351,9 +351,7 @@ function ActionResultStatus({
       {outcome?.status === 'failed' && (
         <details className="mt-2">
           <summary>Error</summary>
-          <pre className="small text-wrap mt-2 mb-0" style={{ overflowWrap: 'anywhere' }}>
-            {outcome.message}
-          </pre>
+          <ErrorOutput label="Action error" message={outcome.message} wrap />
         </details>
       )}
     </div>
@@ -586,7 +584,7 @@ function ReviewResult({
         : 'Changes saved, but the course sync failed.';
   }
   return (
-    <div className={clsx(entering && 'course-agent-fade')} role="status">
+    <div className={clsx('w-100', entering && 'course-agent-fade')} role="status">
       <p className="d-flex align-items-baseline gap-2 mb-0">
         {saved && result.sync.status === 'succeeded' && (
           <i className="bi bi-check-circle-fill text-success" aria-hidden="true" />
@@ -603,14 +601,41 @@ function ReviewResult({
         </ul>
       )}
       {result.publication.status === 'failed' && (
-        <pre className="small text-wrap mt-2 mb-0">{result.publication.error}</pre>
+        <ErrorOutput label="Save error" message={result.publication.error} />
       )}
       {result.sync.status === 'failed' && (
         <details className="mt-2">
           <summary>Error</summary>
-          <pre className="small text-wrap mt-2 mb-0">{result.sync.error}</pre>
+          <ErrorOutput label="Course sync error" message={result.sync.error} />
         </details>
       )}
     </div>
+  );
+}
+
+function ErrorOutput({
+  label,
+  message,
+  wrap = false,
+}: {
+  label: string;
+  message: string;
+  wrap?: boolean;
+}) {
+  return (
+    <pre
+      className="small bg-body border rounded p-2 mt-2 mb-0 overflow-auto"
+      style={{
+        maxHeight: '16rem',
+        ...(wrap ? { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } : {}),
+      }}
+      // Scrollable regions must be reachable by keyboard.
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+      tabIndex={0}
+      role="region"
+      aria-label={label}
+    >
+      {message.trim() || '(no output)'}
+    </pre>
   );
 }
