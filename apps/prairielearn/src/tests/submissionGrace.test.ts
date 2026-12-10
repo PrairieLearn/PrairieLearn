@@ -10,12 +10,15 @@ import { IdSchema } from '@prairielearn/zod';
 import { selectAccessControlRulesForAssessment } from '../lib/assessment-access-control/data.js';
 import * as assessmentLib from '../lib/assessment.js';
 import * as authn from '../lib/authn.js';
+import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { SUBMISSION_GRACE_SERVER_DURATION_MS } from '../lib/client/submission-grace.js';
 import { config } from '../lib/config.js';
 import { SubmissionSchema, type User } from '../lib/db-types.js';
+import { createGroup, getGroupConfig, getGroupInfo, updateGroupRoles } from '../lib/groups.js';
 import { generateCsrfToken } from '../middlewares/csrfToken.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
+import { selectCourseInstanceById } from '../models/course-instances.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
 import * as questionServers from '../question-servers/index.js';
 
@@ -115,10 +118,12 @@ function graceClient(
     mode = fixture.mode,
     password,
     sessionCookies,
+    user = fixture.user,
   }: {
     mode?: Fixture['mode'];
     password?: string;
     sessionCookies?: string;
+    user?: User;
   } = {},
 ) {
   const path = `${fixture.overviewPath}/grace`;
@@ -132,7 +137,7 @@ function graceClient(
       redirect: 'manual',
       headers: {
         ...headers,
-        'X-CSRF-Token': generateCsrfToken({ url: path, authnUserId: fixture.user.id }),
+        'X-CSRF-Token': generateCsrfToken({ url: path, authnUserId: user.id }),
       },
       body,
       signal,
@@ -309,18 +314,144 @@ describe('Submission grace server', { concurrent: false }, () => {
     });
   });
 
-  test('checks submission access immediately before the native time limit', async () => {
+  test('checks submission access immediately before the native time limit while still allowing Finish', async () => {
     await withExam(async (fixture) => {
       const [rule] = await selectAccessControlRulesForAssessment(fixture.assessment);
       const dueDate = rule.rule.dateControl!.due!.date!;
       const grace = graceClient(fixture, new Date(dueDate.getTime() + 2_000));
-      const afterAccessEnds = new Date(dueDate.getTime() + 1_000);
-      await setInstanceDates(fixture.assessmentInstanceId, afterAccessEnds);
-      expect((await grace.save(saveInput(fixture, afterAccessEnds))).status).toBe(403);
 
       await setInstanceDates(fixture.assessmentInstanceId, dueDate);
       await successJson(grace.save(saveInput(fixture, dueDate)));
       expect((await latestSubmission(fixture)).credit).toBe(100);
+
+      const afterAccessEnds = new Date(dueDate.getTime() + 1_000);
+      await setInstanceDates(fixture.assessmentInstanceId, afterAccessEnds);
+      expect((await grace.save(saveInput(fixture, afterAccessEnds))).status).toBe(403);
+      expect(await successJson(grace.status())).toMatchObject({ phase: 'grace' });
+
+      const afterCutoff = graceClient(
+        fixture,
+        new Date(afterAccessEnds.getTime() + SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000),
+      );
+      expect(await successJson(afterCutoff.finish())).toEqual({ status: 'finished' });
+      expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
+      expect((await latestSubmission(fixture)).graded_at).not.toBeNull();
+    });
+  });
+
+  test('rejects grace requests from another student', async () => {
+    await withExam(async (fixture) => {
+      const [otherUser] = await generateAndEnrollUsers({
+        count: 1,
+        course_instance_id: courseInstanceId,
+      });
+      await withUser(otherUser, async () => {
+        const duringGrace = graceClient(fixture, at(1_000), { user: otherUser });
+        expect((await duringGrace.status()).status).toBe(403);
+        expect((await duringGrace.save(saveInput(fixture))).status).toBe(403);
+
+        const afterCutoff = graceClient(fixture, at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000), {
+          user: otherUser,
+        });
+        expect((await afterCutoff.finish()).status).toBe(403);
+      });
+      expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(true);
+      expect(
+        await queryScalar(sql.count_submissions, { variant_id: fixture.variantId }, z.number()),
+      ).toBe(0);
+    });
+  });
+
+  test('enforces team membership and role submit permissions', async () => {
+    const assessment = await selectAssessmentByTid({
+      course_instance_id: courseInstanceId,
+      tid: 'exam16-groupWorkRoles',
+    });
+    const courseInstance = await selectCourseInstanceById(courseInstanceId);
+    const [reflector, manager, recorder, outsider] = await generateAndEnrollUsers({
+      count: 4,
+      course_instance_id: courseInstanceId,
+    });
+    const group = await createGroup({
+      course_instance: courseInstance,
+      assessment,
+      group_name: `gracegroup${Date.now().toString().slice(-6)}`,
+      uids: [reflector.uid, manager.uid, recorder.uid],
+      authn_user_id: reflector.id,
+      authzData: dangerousFullSystemAuthz(),
+    });
+    const groupConfig = await getGroupConfig(assessment.id);
+    const groupInfo = await getGroupInfo(group.id, groupConfig);
+    const roleIdByName = new Map(
+      groupInfo.rolesInfo!.groupRoles.map((role) => [role.role_name, role.id]),
+    );
+    await updateGroupRoles(
+      {
+        [`user_role_${roleIdByName.get('Reflector')}-${reflector.id}`]: 'on',
+        [`user_role_${roleIdByName.get('Manager')}-${manager.id}`]: 'on',
+        [`user_role_${roleIdByName.get('Recorder')}-${recorder.id}`]: 'on',
+      },
+      assessment.id,
+      group.id,
+      reflector.id,
+      true,
+      reflector.id,
+    );
+
+    const assessmentInstanceId = await assessmentLib.makeAssessmentInstance({
+      assessment,
+      user_id: reflector.id,
+      authn_user_id: reflector.id,
+      mode: 'Public',
+      time_limit_min: 1,
+      date: start,
+      client_fingerprint_id: null,
+    });
+    await setInstanceDates(assessmentInstanceId, deadline);
+    const instanceQuestionId = await queryScalar(
+      sql.select_instance_question,
+      { assessment_instance_id: assessmentInstanceId, qid: 'addNumbers' },
+      IdSchema,
+    );
+    const questionUrl = `${siteUrl}/pl/course_instance/${courseInstanceId}/instance_question/${instanceQuestionId}/`;
+
+    await withConfig({ features: { 'submission-grace-period': true } }, async () => {
+      const variantId = await withUser(reflector, async () => {
+        const page = await helperClient.fetchCheerio(questionUrl, {
+          headers: { cookie: cookie(start, 'Public') },
+        });
+        expect(page.status).toBe(200);
+        return helperClient.extractAndSaveVariantId({}, page.$, '.question-form');
+      });
+      const fixture: Fixture = {
+        user: reflector,
+        assessment,
+        mode: 'Public',
+        assessmentInstanceId,
+        overviewPath: `/pl/course_instance/${courseInstanceId}/assessment_instance/${assessmentInstanceId}`,
+        questionUrl,
+        variantId,
+        questionCsrfToken: '',
+        sessionCookies: '',
+      };
+
+      await withUser(outsider, async () => {
+        const client = graceClient(fixture, at(1_000), { user: outsider });
+        expect((await client.status()).status).toBe(403);
+        expect((await client.save(saveInput(fixture))).status).toBe(403);
+        expect((await client.finish()).status).toBe(403);
+      });
+
+      await withUser(manager, async () => {
+        const client = graceClient(fixture, at(1_000), { user: manager });
+        expect((await client.save(saveInput(fixture))).status).toBe(403);
+      });
+
+      await withUser(reflector, async () => {
+        await successJson(
+          graceClient(fixture, at(1_000), { user: reflector }).save(saveInput(fixture)),
+        );
+      });
     });
   });
 
@@ -509,17 +640,32 @@ describe('Submission grace server', { concurrent: false }, () => {
     });
   });
 
-  test('saves after a PrairieTest reservation ends with legacy access rules', async () => {
+  test('saves after a PrairieTest reservation ends with legacy access rules and ignores non-matching UID rules', async () => {
     const assessment = await selectAssessmentByTid({
       course_instance_id: courseInstanceId,
       tid: 'exam1-automaticTestSuite',
     });
+    const otherExamUuid = '00000000-0000-0000-0000-000000000002';
     await execute(sql.enable_legacy_pt_rule, {
       assessment_id: assessment.id,
+      number: 10001,
       exam_uuid: exam1AutomaticTestSuite.examUuid,
+      uids: null,
+    });
+    await execute(sql.enable_legacy_pt_rule, {
+      assessment_id: assessment.id,
+      number: 10002,
+      exam_uuid: otherExamUuid,
+      uids: ['someone-else@example.com'],
     });
     try {
       await withPrairieTestExam(async (fixture) => {
+        await execute(sql.add_pt_reservation, {
+          user_id: fixture.user.id,
+          access_start: start,
+          access_end: at(120_000),
+          exam_uuid: otherExamUuid,
+        });
         await successJson(
           graceClient(fixture, at(1_000), { mode: 'Public' }).save(saveInput(fixture)),
         );
@@ -527,6 +673,38 @@ describe('Submission grace server', { concurrent: false }, () => {
       });
     } finally {
       await execute(sql.restore_modern_pt_rule, { assessment_id: assessment.id });
+    }
+  });
+
+  test('matches modern UUID precedence when overlapping PrairieTest reservations exist', async () => {
+    const assessment = await selectAssessmentByTid({
+      course_instance_id: courseInstanceId,
+      tid: 'exam1-automaticTestSuite',
+    });
+    const earlierUuid = '00000000-0000-0000-0000-000000000001';
+    await execute(sql.add_modern_pt_exam, {
+      assessment_id: assessment.id,
+      exam_uuid: earlierUuid,
+    });
+    try {
+      await withPrairieTestExam(async (fixture) => {
+        await execute(sql.set_pt_reservation_end, {
+          user_id: fixture.user.id,
+          access_end: at(120_000),
+        });
+        await execute(sql.add_pt_reservation, {
+          user_id: fixture.user.id,
+          access_start: start,
+          access_end: deadline,
+          exam_uuid: earlierUuid,
+        });
+        expect(await successJson(graceClient(fixture, at(-1_000)).status())).toMatchObject({
+          phase: 'active',
+          deadline: deadline.toISOString(),
+        });
+      });
+    } finally {
+      await execute(sql.delete_modern_pt_exam, { exam_uuid: earlierUuid });
     }
   });
 });

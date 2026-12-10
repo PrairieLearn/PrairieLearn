@@ -79,16 +79,18 @@ INSERT INTO
     mode,
     credit,
     active,
-    exam_uuid
+    exam_uuid,
+    uids
   )
 VALUES
   (
     $assessment_id,
-    10001,
+    $number,
     'Exam',
     100,
     TRUE,
-    $exam_uuid
+    $exam_uuid,
+    $uids
   );
 
 -- BLOCK restore_modern_pt_rule
@@ -97,10 +99,77 @@ WITH
     DELETE FROM assessment_access_rules
     WHERE
       assessment_id = $assessment_id
-      AND number = 10001
+      AND number >= 10001
   )
 UPDATE assessments
 SET
   modern_access_control = TRUE
 WHERE
   id = $assessment_id;
+
+-- BLOCK add_modern_pt_exam
+INSERT INTO
+  assessment_access_control_prairietest_exams (
+    assessment_access_control_rule_id,
+    uuid,
+    read_only
+  )
+SELECT
+  id,
+  $exam_uuid,
+  FALSE
+FROM
+  assessment_access_control_rules
+WHERE
+  assessment_id = $assessment_id
+  AND target_type = 'none';
+
+-- BLOCK delete_modern_pt_exam
+DELETE FROM assessment_access_control_prairietest_exams
+WHERE
+  uuid = $exam_uuid;
+
+-- BLOCK add_pt_reservation
+WITH
+  created_exam AS (
+    INSERT INTO
+      pt_exams (uuid)
+    VALUES
+      ($exam_uuid)
+    RETURNING
+      *
+  ),
+  created_session AS (
+    INSERT INTO
+      pt_sessions (date, lockdown_browser_enabled)
+    VALUES
+      ($access_start, FALSE)
+    RETURNING
+      *
+  ),
+  created_enrollment AS (
+    INSERT INTO
+      pt_enrollments (user_id)
+    VALUES
+      ($user_id)
+    RETURNING
+      *
+  )
+INSERT INTO
+  pt_reservations (
+    access_start,
+    access_end,
+    enrollment_id,
+    exam_id,
+    session_id
+  )
+SELECT
+  $access_start,
+  $access_end,
+  e.id,
+  x.id,
+  s.id
+FROM
+  created_enrollment AS e,
+  created_exam AS x,
+  created_session AS s;
