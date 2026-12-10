@@ -2405,9 +2405,9 @@
     "brotli": 367399
   },
   "scripts/esm-bundles/hydrated-components/CourseInstancePublishing.ts": {
-    "raw": 1717434,
-    "gzip": 483457,
-    "brotli": 413723
+    "raw": 1717430,
+    "gzip": 483455,
+    "brotli": 413731
   },
   "scripts/esm-bundles/hydrated-components/CreateQuestionForm.ts": {
     "raw": 435079,
