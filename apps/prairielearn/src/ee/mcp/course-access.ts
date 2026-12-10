@@ -56,7 +56,7 @@ export async function authorizeMcpCourse({
     user_id: user.id,
   });
   if (!enabled) {
-    throw new McpAccessError(`Connecting agents is not turned on for course ${course_id}.`);
+    throw new McpAccessError(`AI agent connections are not enabled for course ${course_id}.`);
   }
   if (requiredRole && !hasRole(authzData, requiredRole)) {
     throw new McpAccessError(
