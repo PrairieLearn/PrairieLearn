@@ -8,7 +8,6 @@ import { IdSchema } from '@prairielearn/zod';
 import { config } from '../../../lib/config.js';
 import { RedisRateLimiter } from '../../../lib/redis-rate-limiter.js';
 import type { McpAuth } from '../auth.js';
-import { McpAccessError } from '../course-access.js';
 
 export const CourseIdSchema = IdSchema.describe(
   'The course\'s ID: the number after "/pl/course/" in the address of any of its PrairieLearn pages.',
@@ -43,7 +42,7 @@ export async function runTool(
   try {
     return await run();
   } catch (err) {
-    if (err instanceof McpAccessError || (err instanceof HttpStatusError && err.status < 500)) {
+    if (err instanceof HttpStatusError && err.status < 500) {
       return reply(err.message, true);
     }
     Sentry.captureException(err);

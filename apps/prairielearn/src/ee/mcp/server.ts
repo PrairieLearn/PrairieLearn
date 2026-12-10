@@ -7,8 +7,8 @@ import { registerGetSkillTool } from './tools/get-skill.js';
 import { registerMigrateAllowAccessTool } from './tools/migrate-allow-access.js';
 import { registerSyncCourseTool } from './tools/sync-course.js';
 
-async function buildInstructions(auth: McpAuth, catalog: SkillCatalog | null) {
-  const skills = catalog ? await listSkills(catalog) : [];
+async function buildInstructions(auth: McpAuth, skillCatalog: SkillCatalog | null) {
+  const skills = skillCatalog ? await listSkills(skillCatalog) : [];
   return [
     'PrairieLearn is a platform for online assessments. Use these tools to help course staff with their PrairieLearn course.',
     "Use PrairieLearn's own terms, and look up anything these tools and skills do not cover in its documentation at docs.prairielearn.com.",
@@ -32,22 +32,22 @@ async function buildInstructions(auth: McpAuth, catalog: SkillCatalog | null) {
  * the tools the user allowed.
  */
 export async function buildMcpServer(auth: McpAuth) {
-  const catalog = auth.scopes.includes('skills:read') ? await getSkillCatalog() : null;
+  const skillCatalog = auth.scopes.includes('skills:read') ? await getSkillCatalog() : null;
   const server = new McpServer(
     { name: 'prairielearn', title: 'PrairieLearn', version: '0.1.0' },
     {
-      instructions: await buildInstructions(auth, catalog),
+      instructions: await buildInstructions(auth, skillCatalog),
       // Disable list-change notifications: our stateless HTTP server does not keep SSE streams
       // open to push updates, and tools/skills only change on deploy (picked up on next initialize).
       capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
     },
   );
 
-  if (catalog) {
+  if (skillCatalog) {
     // Serve skills natively via SEP-2640 ("Skills over MCP"). Keep `get_skill` as a fallback until
     // major clients support SEP-2640 (e.g. https://github.com/openai/codex/issues/48000).
-    catalog.attach(server);
-    registerGetSkillTool(server, auth, catalog);
+    skillCatalog.attach(server);
+    registerGetSkillTool(server, auth, skillCatalog);
     registerMigrateAllowAccessTool(server, auth);
   }
 

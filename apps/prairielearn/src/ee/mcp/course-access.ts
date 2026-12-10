@@ -1,3 +1,5 @@
+import { HttpStatusError } from '@prairielearn/error';
+
 import { type Role, hasRole } from '../../lib/authz-data-lib.js';
 import { constructCourseOrInstanceContext } from '../../lib/authz-data.js';
 import type { Course } from '../../lib/db-types.js';
@@ -5,9 +7,6 @@ import { features } from '../../lib/features/index.js';
 import { selectUserById } from '../../models/user.js';
 
 import type { McpAuth } from './auth.js';
-
-/** A refusal worded for the agent, which relays it to the user. */
-export class McpAccessError extends Error {}
 
 /**
  * Checks that a connected agent may act in a course with the user's own access there right now.
@@ -26,7 +25,7 @@ export async function authorizeMcpCourse({
   requiredRole: Role[];
 }): Promise<{ course: Course }> {
   if (auth.ip === null) {
-    throw new McpAccessError('PrairieLearn could not determine the request IP address.');
+    throw new HttpStatusError(403, 'PrairieLearn could not determine the request IP address.');
   }
   const user = await selectUserById(auth.user_id);
   const { authzData, course } = await constructCourseOrInstanceContext({
@@ -38,11 +37,11 @@ export async function authorizeMcpCourse({
     is_administrator: false,
   });
   if (authzData === null || course.example_course) {
-    throw new McpAccessError(`The user does not have access to course ${course_id}.`);
+    throw new HttpStatusError(403, `The user does not have access to course ${course_id}.`);
   }
   // A student who is staff in another course could otherwise bring course content into an exam.
   if (authzData.mode !== 'Public') {
-    throw new McpAccessError('PrairieLearn cannot be used through an agent during an exam.');
+    throw new HttpStatusError(403, 'PrairieLearn cannot be used through an agent during an exam.');
   }
   const enabled = await features.enabled('mcp-server', {
     institution_id: course.institution_id,
@@ -50,10 +49,11 @@ export async function authorizeMcpCourse({
     user_id: user.id,
   });
   if (!enabled) {
-    throw new McpAccessError(`AI agent connections are not enabled for course ${course_id}.`);
+    throw new HttpStatusError(403, `AI agent connections are not enabled for course ${course_id}.`);
   }
   if (!hasRole(authzData, requiredRole)) {
-    throw new McpAccessError(
+    throw new HttpStatusError(
+      403,
       `The user needs ${requiredRole.join(' or ')} access to course ${course_id} for this, which they do not have. A course Owner can grant it on the course's Staff page.`,
     );
   }
