@@ -2,7 +2,7 @@ import { UAParser } from 'ua-parser-js';
 import { z } from 'zod';
 
 import { formatDate, formatInterval } from '@prairielearn/formatter';
-import { escapeHtml, html } from '@prairielearn/html';
+import { escapeHtml, html, joinHtml } from '@prairielearn/html';
 import { hydrateHtml } from '@prairielearn/react/server';
 import { run } from '@prairielearn/run';
 import { DateFromISOString, IdSchema } from '@prairielearn/zod';
@@ -12,6 +12,7 @@ import { Modal } from '../../components/Modal.js';
 import { PageLayout } from '../../components/PageLayout.js';
 import { InstanceQuestionPoints } from '../../components/QuestionScore.js';
 import { ScorebarHtml } from '../../components/Scorebar.js';
+import { UidLink } from '../../components/UidLink.js';
 import { type InstanceLogEntry } from '../../lib/assessment.js';
 import { compiledScriptTag, nodeModulesAssetPath } from '../../lib/assets.js';
 import type { StaffUnsavedSubmissionMetadata } from '../../lib/client/safe-db-types.js';
@@ -176,13 +177,30 @@ export function InstructorAssessmentInstance({
                       </tr>
                       <tr>
                         <th>Group Members</th>
-                        <td colspan="2">${resLocals.instance_group_uid_list.join(', ')}</td>
+                        <td colspan="2">
+                          ${joinHtml(
+                            resLocals.instance_group_members.map((member) =>
+                              UidLink({
+                                uid: member.uid,
+                                enrollmentId: member.enrollment_id,
+                                courseInstanceId: resLocals.course_instance.id,
+                              }),
+                            ),
+                            ', ',
+                          )}
+                        </td>
                       </tr>
                     `
                   : html`
                       <tr>
                         <th>UID</th>
-                        <td colspan="2">${resLocals.instance_user.uid}</td>
+                        <td colspan="2">
+                          ${UidLink({
+                            uid: resLocals.instance_user.uid,
+                            enrollmentId: resLocals.instance_enrollment_id,
+                            courseInstanceId: resLocals.course_instance.id,
+                          })}
+                        </td>
                       </tr>
                       <tr>
                         <th>Name</th>

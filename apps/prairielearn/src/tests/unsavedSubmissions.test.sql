@@ -7,16 +7,15 @@ WHERE
   instance_question_id = $instance_question_id
   AND user_id = $user_id;
 
--- BLOCK delete_unsaved_submission
+-- BLOCK delete_unsaved_submissions
 DELETE FROM unsaved_submissions
 WHERE
-  instance_question_id = $instance_question_id
-  AND user_id = $user_id;
+  instance_question_id = $instance_question_id;
 
--- BLOCK close_assessment_instance
+-- BLOCK set_assessment_instance_open
 UPDATE assessment_instances
 SET
-  open = FALSE
+  open = $open
 WHERE
   id = (
     SELECT
