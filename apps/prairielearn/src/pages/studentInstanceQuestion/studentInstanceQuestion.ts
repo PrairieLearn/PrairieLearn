@@ -19,7 +19,7 @@ import { reportIssueFromForm } from '../../lib/issues.js';
 import { getAndRenderVariant, renderPanelsForSubmission } from '../../lib/question-render.js';
 import { processSubmission } from '../../lib/question-submission.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
-import { isSubmissionGraceEnabled } from '../../lib/submission-grace-context.js';
+import { isSubmissionGracePeriodEnabled } from '../../lib/submission-grace-period-context.js';
 import { getCanonicalHost } from '../../lib/url.js';
 import clientFingerprint from '../../middlewares/clientFingerprint.js';
 import { enterpriseOnly } from '../../middlewares/enterpriseOnly.js';
@@ -233,7 +233,7 @@ router.post(
       // When the submission grace period is enabled, don't immediately close the exam
       // on timer expiration; redirect to the overview so pending answers can be saved
       // during the grace period before finishing.
-      if (await isSubmissionGraceEnabled(res.locals)) return res.redirect(overviewUrl);
+      if (await isSubmissionGracePeriodEnabled(res.locals)) return res.redirect(overviewUrl);
       // Only close if the timer expired due to time limit, not for access end
       if (!res.locals.assessment_instance_time_limit_expired) {
         return res.redirect(req.originalUrl);

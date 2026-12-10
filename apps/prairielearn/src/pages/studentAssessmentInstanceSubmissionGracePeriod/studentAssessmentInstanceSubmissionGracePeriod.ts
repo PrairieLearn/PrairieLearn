@@ -10,10 +10,10 @@ import { isEnterprise } from '../../lib/license.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import {
   finishSubmissionGracePeriod,
-  getSubmissionGraceStatus,
-  requireSubmissionGraceAccess,
+  getSubmissionGracePeriodStatus,
+  requireSubmissionGracePeriodAccess,
   saveSubmissionDuringGracePeriod,
-} from '../../lib/submission-grace.js';
+} from '../../lib/submission-grace-period.js';
 import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import { getCurrentRequestDate } from '../../middlewares/date.js';
 
@@ -44,13 +44,13 @@ router.get(
   typedAsyncHandler<'course-instance'>(async (req, res) => {
     const { params } = parseRequest(req, GetRequestSchemas);
     res.set('Cache-Control', 'private, no-store');
-    const grace = await requireSubmissionGraceAccess(
+    const gracePeriod = await requireSubmissionGracePeriodAccess(
       req,
       res.locals,
       params.assessment_instance_id,
       'status',
     );
-    res.json(getSubmissionGraceStatus(grace, getCurrentRequestDate(res.locals)));
+    res.json(getSubmissionGracePeriodStatus(gracePeriod, getCurrentRequestDate(res.locals)));
   }),
 );
 
@@ -60,7 +60,7 @@ router.post(
     const { params, body } = parseRequest(req, PostRequestSchemas);
     switch (body.__action) {
       case 'save': {
-        const grace = await requireSubmissionGraceAccess(
+        const gracePeriod = await requireSubmissionGracePeriodAccess(
           req,
           res.locals,
           params.assessment_instance_id,
@@ -68,12 +68,12 @@ router.post(
         );
         // Reject saves initiated against a stale deadline (for example, if a proctor
         // extended the exam time limit or reservation since the client fetched status).
-        if (Date.parse(body.deadline) !== grace.deadline.getTime()) {
+        if (Date.parse(body.deadline) !== gracePeriod.deadline.getTime()) {
           throw new HttpStatusError(403, 'The exam deadline has changed');
         }
         const saved = await saveSubmissionDuringGracePeriod({
           context: {
-            ...grace,
+            ...gracePeriod,
             hasQuestionPlanGrants: async (question) =>
               !isEnterprise() || (await checkPlanGrantsForQuestion(res.locals, question)),
           },
@@ -88,14 +88,14 @@ router.post(
         return;
       }
       case 'finish': {
-        const grace = await requireSubmissionGraceAccess(
+        const gracePeriod = await requireSubmissionGracePeriodAccess(
           req,
           res.locals,
           params.assessment_instance_id,
           'finish',
         );
         const result = await finishSubmissionGracePeriod({
-          context: grace,
+          context: gracePeriod,
           now: () => getCurrentRequestDate(res.locals),
           getClientFingerprintId: () => getClientFingerprintId(req, res),
         });

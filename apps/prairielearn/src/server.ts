@@ -1642,9 +1642,10 @@ export async function initExpress(): Promise<Express> {
     (await import('./pages/studentAssessment/studentAssessment.js')).default,
   );
   app.use(
-    '/pl/course_instance/:course_instance_id(\\d+)/assessment_instance/:assessment_instance_id(\\d+)/grace',
-    (await import('./pages/studentAssessmentInstanceGrace/studentAssessmentInstanceGrace.js'))
-      .default,
+    '/pl/course_instance/:course_instance_id(\\d+)/assessment_instance/:assessment_instance_id(\\d+)/submission_grace_period',
+    (
+      await import('./pages/studentAssessmentInstanceSubmissionGracePeriod/studentAssessmentInstanceSubmissionGracePeriod.js')
+    ).default,
   );
   app.use(
     '/pl/course_instance/:course_instance_id(\\d+)/assessment_instance/:assessment_instance_id(\\d+)/file',

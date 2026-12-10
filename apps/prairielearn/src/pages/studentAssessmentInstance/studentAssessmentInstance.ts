@@ -24,7 +24,7 @@ import {
 import { canUserAssignGroupRoles } from '../../lib/groups.shared.js';
 import { idsEqual } from '../../lib/id.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
-import { isSubmissionGraceEnabled } from '../../lib/submission-grace-context.js';
+import { isSubmissionGracePeriodEnabled } from '../../lib/submission-grace-period-context.js';
 import clientFingerprint, { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import logPageView from '../../middlewares/logPageView.js';
 import selectAndAuthzAssessmentInstance from '../../middlewares/selectAndAuthzAssessmentInstance.js';
@@ -161,7 +161,7 @@ router.post(
         // When the submission grace period is enabled, don't immediately close the exam
         // on timer expiration; redirect to the overview so pending answers can be saved
         // during the grace period before finishing.
-        if (await isSubmissionGraceEnabled({ course, course_instance, user })) {
+        if (await isSubmissionGracePeriodEnabled({ course, course_instance, user })) {
           return res.redirect(req.baseUrl);
         }
         // The timer can also fire when access ends before the exam's own time limit.

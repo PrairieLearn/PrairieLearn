@@ -4,7 +4,7 @@ import { callRow, loadSqlEquiv, queryOptionalRow } from '@prairielearn/postgres'
 import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 
 import { resolveModernAssessmentAccess } from './assessment-access-control/authz.js';
-import type { SubmissionGraceSource } from './client/submission-grace.js';
+import type { SubmissionGracePeriodSource } from './client/submission-grace-period.js';
 import {
   type Assessment,
   type AssessmentInstance,
@@ -26,25 +26,25 @@ const ReservationSchema = z.object({
   access_end: DateFromISOString,
 });
 
-export interface SubmissionGraceContext {
+export interface SubmissionGracePeriodContext {
   assessment: Assessment;
   assessmentInstance: AssessmentInstance;
   deadline: Date;
-  source: SubmissionGraceSource;
+  source: SubmissionGracePeriodSource;
   reservationId: string | null;
   userId: string;
   authnUserId: string;
 }
 
-export interface SubmissionGraceSaveAccess {
+export interface SubmissionGracePeriodSaveAccess {
   credit: number | null;
   mode: EnumMode;
   needsLockdownBrowser: boolean;
   password: string | null;
 }
 
-// Use the effective student for grace, including when an instructor is acting as that student.
-export function isSubmissionGraceEnabled(
+// Use the effective student for the grace period, including when an instructor is acting as that student.
+export function isSubmissionGracePeriodEnabled(
   locals: Pick<ResLocalsForPage<'course-instance'>, 'course' | 'course_instance' | 'user'>,
 ) {
   return features.enabled('submission-grace-period', {
@@ -63,7 +63,7 @@ function effectiveDeadline(dateLimit: Date | null, examAccessEnd: Date | null) {
   return null;
 }
 
-async function resolveSubmissionGraceDeadline({
+async function resolveSubmissionGracePeriodDeadline({
   assessmentId,
   assessmentInstance,
   userId,
@@ -93,7 +93,7 @@ async function resolveSubmissionGraceDeadline({
   return expiry === null ? null : { ...expiry, reservationId: reservation?.id ?? null };
 }
 
-async function selectOptionalSubmissionGraceInstance({
+async function selectOptionalSubmissionGracePeriodInstance({
   assessmentInstanceId,
   courseId,
   courseInstanceId,
@@ -117,13 +117,13 @@ async function selectOptionalSubmissionGraceInstance({
 }
 
 /** Use ordinary student access at the last instant of editing, even after a reservation ends. */
-export async function selectOptionalSubmissionGraceAccess(
+export async function selectOptionalSubmissionGracePeriodAccess(
   locals: ResLocalsForPage<'course-instance'>,
   assessmentInstanceId: string,
   ip: string | undefined,
 ) {
   const userId = locals.user.id;
-  const instance = await selectOptionalSubmissionGraceInstance({
+  const instance = await selectOptionalSubmissionGracePeriodInstance({
     courseId: locals.course.id,
     courseInstanceId: locals.course_instance.id,
     assessmentInstanceId,
@@ -131,7 +131,7 @@ export async function selectOptionalSubmissionGraceAccess(
   });
   if (instance?.assessment.type !== 'Exam') return null;
   const { assessment, assessment_instance: assessmentInstance } = instance;
-  const expiry = await resolveSubmissionGraceDeadline({
+  const expiry = await resolveSubmissionGracePeriodDeadline({
     assessmentId: assessment.id,
     assessmentInstance,
     userId,
@@ -207,7 +207,9 @@ export async function selectOptionalSubmissionGraceAccess(
   };
 }
 
-export async function isSubmissionGraceDeadlineCurrent(context: SubmissionGraceContext) {
+export async function isSubmissionGracePeriodDeadlineCurrent(
+  context: SubmissionGracePeriodContext,
+) {
   let reservation: z.infer<typeof ReservationSchema> | null = null;
   if (context.reservationId !== null) {
     reservation = await queryOptionalRow(
