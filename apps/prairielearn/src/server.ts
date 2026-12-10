@@ -408,7 +408,6 @@ export async function initExpress(): Promise<Express> {
     if (req.path === '/pl/webhooks/stripe') return next();
     // Leave multipart bodies untouched for multer routes and tRPC FormData inputs.
     if (isMultipartRequest(req)) return next();
-    // The OAuth authorization server and MCP server read request bodies themselves.
     // Skip body parsing on MCP and oidc-provider POST endpoints, which read the raw request stream.
     // `/pl/oauth/approve` is a standard PrairieLearn form and needs urlencoded parsing + CSRF.
     if (/^\/pl\/(?:oauth\/(?:token|revoke|session\/end\/confirm)$|mcp(?:\/|$))/i.test(req.path)) {

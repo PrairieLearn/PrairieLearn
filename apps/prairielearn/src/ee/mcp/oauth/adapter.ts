@@ -11,7 +11,7 @@ import {
   deleteOauthRecord,
   deleteOauthRecordsByGrantId,
   selectOptionalOauthRecord,
-  selectOptionalOauthRecordByUid,
+  selectOptionalOauthRecordBySessionUid,
   upsertOauthRecord,
   upsertRefreshToken,
 } from '../../models/oauth-record.js';
@@ -65,7 +65,7 @@ export class OauthRecordAdapter implements Adapter {
       id: key.id,
       payload: this.hashed ? stored : payload,
       grant_id: payload.grantId ?? null,
-      uid: payload.uid ?? null,
+      session_uid: payload.uid ?? null,
       // Accounts are PrairieLearn users, so the account ID is the user's ID.
       user_id: payload.accountId == null ? null : IdSchema.parse(payload.accountId),
       expires_at: new Date(Date.now() + expiresIn * 1000),
@@ -94,9 +94,13 @@ export class OauthRecordAdapter implements Adapter {
     };
   }
 
+  // Method name is required by oidc-provider's Adapter interface (Session.uid, not users.uid).
   // Only sessions are looked up this way, and their payloads are stored whole.
   async findByUid(uid: string): Promise<AdapterPayload | undefined> {
-    const record = await selectOptionalOauthRecordByUid({ model: this.model, uid });
+    const record = await selectOptionalOauthRecordBySessionUid({
+      model: this.model,
+      session_uid: uid,
+    });
     return record?.payload;
   }
 

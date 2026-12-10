@@ -15,9 +15,11 @@ const featureNames = [
   // Should be applied to courses only.
   'ai-question-generation-course-toggle',
 
+  // Should be applied to institutions or users.
+  'mcp-server',
+
   // Can be applied to any context.
   'course-agent',
-  'mcp-server',
   'ai-question-generation',
   'rich-text-editor',
   'question-hosting-update',

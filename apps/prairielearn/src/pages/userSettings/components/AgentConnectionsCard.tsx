@@ -185,10 +185,10 @@ function ConnectAgentModal({
   const agentSetups = setupSteps(serverUrl);
 
   return (
-    <Modal show={show} size="lg" onHide={onClose}>
+    <Modal show={show} size="lg" aria-labelledby="connect-agent-modal-title" onHide={onClose}>
       <Modal.Header className="border-bottom-0 pb-0 align-items-start" closeButton>
         <div>
-          <Modal.Title as="h2" className="h5 mb-1">
+          <Modal.Title id="connect-agent-modal-title" as="h2" className="h5 mb-1">
             Connect an AI agent
           </Modal.Title>
           <p className="text-muted small mb-0">

@@ -6,14 +6,14 @@ columns
     id: text not null
     model: text not null
     payload: jsonb not null
-    uid: text
+    session_uid: text
     user_id: bigint
 
 indexes
     oauth_records_pkey: PRIMARY KEY (model, id) USING btree (model, id)
     oauth_records_expires_at_idx: USING btree (expires_at)
     oauth_records_grant_id_idx: USING btree (grant_id)
-    oauth_records_uid_idx: USING btree (uid)
+    oauth_records_session_uid_idx: USING btree (session_uid)
     oauth_records_user_id_idx: USING btree (user_id)
 
 foreign-key constraints
