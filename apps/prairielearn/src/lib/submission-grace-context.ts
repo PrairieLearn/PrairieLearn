@@ -50,24 +50,6 @@ export function isSubmissionGraceEnabled(
   });
 }
 
-export function canUseOrdinaryExamOverview({
-  assessment,
-  assessment_instance,
-  assessment_instance_remaining_ms,
-  authz_result,
-}: Pick<
-  ResLocalsForPage<'assessment-instance'>,
-  'assessment' | 'assessment_instance' | 'assessment_instance_remaining_ms' | 'authz_result'
->) {
-  if (assessment.type !== 'Exam' || !assessment_instance.open || !authz_result.authorized_edit) {
-    return true;
-  }
-  if (assessment_instance_remaining_ms !== null && assessment_instance_remaining_ms <= 0) {
-    return false;
-  }
-  return authz_result.active || authz_result.show_closed_assessment;
-}
-
 function effectiveDeadline(dateLimit: Date | null, examAccessEnd: Date | null) {
   if (examAccessEnd !== null && (dateLimit === null || examAccessEnd <= dateLimit)) {
     return { deadline: examAccessEnd, source: 'prairietest' as const };

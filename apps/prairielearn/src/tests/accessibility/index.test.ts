@@ -24,8 +24,8 @@ import * as helperServer from '../helperServer.js';
 import Bootstrap4ConstructPlugin from './bootstrap4-construct-plugin.js';
 
 const SITE_URL = 'http://localhost:' + config.serverPort;
-const SUBMISSION_GRACE_ROUTE =
-  '/pl/course_instance/:course_instance_id/assessment_instance/:assessment_instance_id/grace';
+const STUDENT_ASSESSMENT_INSTANCE_ROUTE =
+  '/pl/course_instance/:course_instance_id/assessment_instance/:assessment_instance_id';
 
 /**
  * Loads the given URL into a JSDOM object.
@@ -140,7 +140,7 @@ const A11Y_RULE_OVERRIDES: Record<string, RuleObject> = {
  */
 async function checkPage(url: string, routePath?: string) {
   const { text, jsdom } = await loadPageJsdom(SITE_URL + url);
-  if (routePath === SUBMISSION_GRACE_ROUTE) {
+  if (routePath === STUDENT_ASSESSMENT_INSTANCE_ROUTE) {
     assert.exists(jsdom.window.document.getElementById('submission-grace-heading'));
   }
 
@@ -406,7 +406,6 @@ const SKIP_ROUTES = [
   '/pl/administrator/query/:query',
 
   // TODO: create an assessment instance and create an instance question so we can test these pages.
-  '/pl/course_instance/:course_instance_id/assessment_instance/:assessment_instance_id',
   '/pl/course_instance/:course_instance_id/instance_question/:instance_question_id',
   '/pl/course_instance/:course_instance_id/instructor/instance_question/:instance_question_id/file/:filename',
   '/pl/course_instance/:course_instance_id/instructor/instance_question/:instance_question_id/text/:filename',
@@ -501,7 +500,6 @@ describe('accessibility', () => {
       authn_user_id: user_id,
       mode: 'Public',
       time_limit_min: 1,
-      // An active exam redirects to its ordinary overview.
       date: new Date(Date.now() - 65_000),
       client_fingerprint_id: null,
     });
@@ -567,7 +565,7 @@ describe('accessibility', () => {
         endpoint.path ===
         '/pl/course_instance/:course_instance_id/instructor/assessment/:assessment_id/print'
           ? { ...routeParams, assessment_id: printAssessmentId }
-          : endpoint.path === SUBMISSION_GRACE_ROUTE
+          : endpoint.path === STUDENT_ASSESSMENT_INSTANCE_ROUTE
             ? { ...routeParams, assessment_instance_id: graceAssessmentInstanceId }
             : routeParams;
       const missingParams = getMissingRouteParams(endpoint.path, params);

@@ -185,10 +185,9 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
         input.dispatchEvent(new Event('input', { bubbles: true }));
       });
       await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-      await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+      await expect(page).toHaveURL(exam.overviewUrl);
       const freshTab = await page.context().newPage();
       await freshTab.goto(exam.overviewUrl);
-      await expect(freshTab).toHaveURL(`${exam.overviewUrl}/grace`);
       await expect(freshTab.getByRole('timer', { name: 'Saving time remaining' })).toHaveText(
         /^[1-9]\d* seconds$/,
       );
@@ -245,7 +244,6 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
   await page.clock.fastForward(61_000);
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
   await expect(modal).toBeVisible();
-  await expect(cleanTab).toHaveURL(`${exam.overviewUrl}/grace`);
   await expect(
     cleanTab.getByRole('heading', { name: 'Save your work on other tabs' }),
   ).toBeVisible();
@@ -254,7 +252,7 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
     animations: 'disabled',
   });
   await modal.getByRole('button', { name: 'Discard answers', exact: true }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page).toHaveURL(exam.overviewUrl);
   expect(
     await queryOptionalRow(
       sql.select_latest_submission,
@@ -296,8 +294,10 @@ test('returns to the ordinary overview if the deadline is extended just before F
     await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(120_000));
     await route.continue();
   });
-  await page.goto(`${exam.overviewUrl}/grace/`);
-  await expect(page).toHaveURL(exam.overviewUrl);
+  await page.goto(exam.overviewUrl);
+  await expect(
+    page.getByRole('heading', { name: /After complete time limit visibility/ }),
+  ).toBeVisible();
   expect((await selectAssessmentInstanceById(exam.assessmentInstanceId)).open).toBe(true);
 });
 
@@ -333,9 +333,9 @@ test('offers to save when only a sketch has changed', async ({
   await page.clock.fastForward(61_000);
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
   await expect(modal).toBeVisible();
-  await expect(cleanTab).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(cleanTab).toHaveURL(exam.overviewUrl);
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page).toHaveURL(exam.overviewUrl);
   const submission = await queryRow(
     sql.select_latest_submission,
     { instance_question_id: exam.instanceQuestionId },
@@ -396,7 +396,7 @@ test('retries the same frozen answer after the decision window when its successf
   const retriedSaveRequest = page.waitForRequest((request) => isGraceAction(request, 'save'));
   await modal.getByRole('button', { name: 'Try again', exact: true }).click();
   expect((await retriedSaveRequest).postDataJSON()).toMatchObject({ saveId, formData });
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page).toHaveURL(exam.overviewUrl);
   expect(
     await queryScalar(
       sql.count_submissions,
@@ -440,7 +440,7 @@ test('does not restart the save countdown when a grace response arrives after it
   await expect(modal.getByRole('button', { name: 'Check again' })).toBeEnabled();
   await expect(modal.getByRole('button', { name: 'Save answers' })).toBeHidden();
   await modal.getByRole('button', { name: 'Check again' }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page).toHaveURL(exam.overviewUrl);
 });
 
 test('keeps the draft editable when the proctor removes the time limit', async ({
@@ -532,7 +532,7 @@ test('saves the edited draft at the new deadline after an extension restores it'
   await setDate(page, baseURL, afterDeadline(61_000), 'Public');
   await page.clock.fastForward(30_000);
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page).toHaveURL(exam.overviewUrl);
   const submission = await queryRow(
     sql.select_latest_submission,
     { instance_question_id: exam.instanceQuestionId },
@@ -608,7 +608,7 @@ test('offers to save when the only edit removes a previously submitted file', as
   await page.clock.fastForward(61_000);
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page).toHaveURL(exam.overviewUrl);
   const submission = await queryRow(
     sql.select_latest_submission,
     { instance_question_id: exam.instanceQuestionId },
@@ -660,9 +660,9 @@ test('unloads the workspace editor at expiry and offers the latest saved files o
     await route.fulfill({ json: { submissionId: '1' } });
   });
   await questionModal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page).toHaveURL(exam.overviewUrl);
   await page.goto(workspaceUrl);
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  await expect(page).toHaveURL(exam.overviewUrl);
   await expect(page.getByTitle('Workspace', { exact: true })).toHaveCount(0);
 
   await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(300_000));

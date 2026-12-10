@@ -602,25 +602,25 @@ describe('Submission grace server', { concurrent: false }, () => {
     });
   });
 
-  test('timer forms return to the overview while waiting and record the closing request after grace', async () => {
+  test('redirects timer forms to the overview and records the grace Finish that closes the exam', async () => {
     await withExam(async (fixture) => {
-      for (const path of [fixture.overviewPath, new URL(fixture.questionUrl).pathname]) {
-        const waiting = await finishViaForm(fixture, at(1_000), 'timeLimitFinish', { path });
-        expect(waiting.status).toBe(302);
-        expect(waiting.headers.get('location')).toBe(fixture.overviewPath);
+      const afterCutoff = at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000);
+      for (const [path, date] of [
+        [fixture.overviewPath, at(1_000)],
+        [new URL(fixture.questionUrl).pathname, afterCutoff],
+      ] as const) {
+        const redirect = await finishViaForm(fixture, date, 'timeLimitFinish', { path });
+        expect(redirect.status).toBe(302);
+        expect(redirect.headers.get('location')).toBe(fixture.overviewPath);
       }
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(true);
 
       const userAgent = 'submission-grace-finish-test';
-      const finished = await finishViaForm(
-        fixture,
-        at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000),
-        'timeLimitFinish',
-        { headers: { 'User-Agent': userAgent } },
-      );
-      expect(finished.status).toBe(302);
-      expect(finished.headers.get('location')).toBe(
-        `${fixture.overviewPath}?timeLimitExpired=true`,
+      await successJson(
+        finishViaForm(fixture, afterCutoff, 'finish', {
+          path: `${fixture.overviewPath}/grace`,
+          headers: { 'User-Agent': userAgent },
+        }),
       );
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
       const log = await assessmentLib.selectAssessmentInstanceLog(
@@ -723,7 +723,7 @@ describe('Submission grace server', { concurrent: false }, () => {
         'timeLimitFinish',
       );
       expect(timerFinished.status).toBe(302);
-      expect(timerFinished.headers.get('location')).toMatch(/\?timeLimitExpired=true$/);
+      expect(timerFinished.headers.get('location')).toBe(fixture.overviewPath);
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(true);
     });
   });

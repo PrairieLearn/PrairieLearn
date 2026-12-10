@@ -2,10 +2,13 @@ import { type Request, type Response, Router } from 'express';
 import asyncHandler from 'express-async-handler';
 import { z } from 'zod';
 
+import { EncodedData } from '@prairielearn/browser-utils';
 import { HttpStatusError } from '@prairielearn/error';
+import { html } from '@prairielearn/html';
 import { loadSqlEquiv, queryRows } from '@prairielearn/postgres';
 import { IdSchema, parseRequestParams } from '@prairielearn/zod';
 
+import { PageLayout } from '../../components/PageLayout.js';
 import {
   crossLockpoint,
   gradeAssessmentInstance,
@@ -13,7 +16,7 @@ import {
   updateAssessmentInstance,
 } from '../../lib/assessment.js';
 import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
-import { getSubmissionGraceOverviewUrl } from '../../lib/client/submission-grace.js';
+import { compiledScriptTag } from '../../lib/assets.js';
 import type { File } from '../../lib/db-types.js';
 import { deleteFile, uploadFile } from '../../lib/file-store.js';
 import {
@@ -28,15 +31,15 @@ import { idsEqual } from '../../lib/id.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
 import { createSubmissionGraceClientConfig } from '../../lib/submission-grace-client.js';
 import {
-  canUseOrdinaryExamOverview,
   isSubmissionGraceEnabled,
   resolveSubmissionGraceDeadline,
   selectOptionalSubmissionGraceInstance,
 } from '../../lib/submission-grace-context.js';
-import { finishSubmissionGraceIfEnabled } from '../../lib/submission-grace.js';
 import clientFingerprint, { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
+import { generateCsrfToken } from '../../middlewares/csrfToken.js';
 import logPageView from '../../middlewares/logPageView.js';
 import selectAndAuthzAssessmentInstance, {
+  type ResLocalsAssessmentInstance,
   selectOptionalAuthorizedAssessmentInstance,
 } from '../../middlewares/selectAndAuthzAssessmentInstance.js';
 import studentAssessmentAccess from '../../middlewares/studentAssessmentAccess.js';
@@ -51,46 +54,96 @@ const router = Router({ mergeParams: true });
 const sql = loadSqlEquiv(import.meta.url);
 const ParamsSchema = z.object({ assessment_instance_id: IdSchema });
 
+function canUseOrdinaryExamOverview({
+  assessment,
+  assessment_instance,
+  assessment_instance_remaining_ms,
+  authz_result,
+}: ResLocalsAssessmentInstance) {
+  if (assessment.type !== 'Exam' || !assessment_instance.open || !authz_result.authorized_edit) {
+    return true;
+  }
+  if (assessment_instance_remaining_ms !== null && assessment_instance_remaining_ms <= 0) {
+    return false;
+  }
+  return authz_result.active || authz_result.show_closed_assessment;
+}
+
 router.get(
   '/',
   typedAsyncHandler<'course-instance'>(async (req, res, next) => {
     const params = parseRequestParams(req, ParamsSchema);
     const instance = await selectOptionalAuthorizedAssessmentInstance(req, res);
-    if (instance) {
+    const showOrdinaryOverview = () => {
+      if (!instance) throw new HttpStatusError(403, 'Access denied');
       Object.assign(res.locals, instance);
-      if (canUseOrdinaryExamOverview(instance)) return next();
+      next();
+    };
+    if (
+      (instance && canUseOrdinaryExamOverview(instance)) ||
+      !(await isSubmissionGraceEnabled(res.locals))
+    ) {
+      return showOrdinaryOverview();
     }
-    if (await isSubmissionGraceEnabled(res.locals)) {
-      // After a PrairieTest reservation ends, ordinary access can no longer find it.
-      const current =
-        instance ??
-        (await selectOptionalSubmissionGraceInstance({
-          assessmentInstanceId: params.assessment_instance_id,
-          courseId: res.locals.course.id,
-          courseInstanceId: res.locals.course_instance.id,
-          userId: res.locals.user.id,
-        }));
-      if (current?.assessment.type === 'Exam' && current.assessment_instance.open) {
-        const expiry = await resolveSubmissionGraceDeadline({
-          assessmentId: current.assessment.id,
-          assessmentInstance: current.assessment_instance,
-          userId: res.locals.user.id,
-          examAccessEnd: instance?.authz_result.exam_access_end ?? null,
-          asOf: res.locals.req_date,
-        });
-        if (expiry && expiry.deadline <= res.locals.req_date) {
-          res.redirect(
-            getSubmissionGraceOverviewUrl({
-              courseInstanceId: res.locals.course_instance.id,
-              assessmentInstanceId: current.assessment_instance.id,
-            }),
-          );
-          return;
-        }
-      }
+    // After a PrairieTest reservation ends, ordinary access can no longer find it.
+    const current =
+      instance ??
+      (await selectOptionalSubmissionGraceInstance({
+        assessmentInstanceId: params.assessment_instance_id,
+        courseId: res.locals.course.id,
+        courseInstanceId: res.locals.course_instance.id,
+        userId: res.locals.user.id,
+      }));
+    if (current?.assessment.type !== 'Exam' || !current.assessment_instance.open) {
+      return showOrdinaryOverview();
     }
-    if (!instance) throw new HttpStatusError(403, 'Access denied');
-    next();
+    const expiry = await resolveSubmissionGraceDeadline({
+      assessmentId: current.assessment.id,
+      assessmentInstance: current.assessment_instance,
+      userId: res.locals.user.id,
+      examAccessEnd: instance?.authz_result.exam_access_end ?? null,
+      asOf: res.locals.req_date,
+    });
+    if (!expiry || expiry.deadline > res.locals.req_date) return showOrdinaryOverview();
+
+    res.send(
+      PageLayout({
+        resLocals: res.locals,
+        pageTitle: 'Exam saving period',
+        navContext: { type: 'plain', page: 'assessment_instance' },
+        options: { enableNavbar: false, showFooter: false },
+        headContent: html`
+          ${compiledScriptTag('submissionGraceOverviewClient.ts')}
+          ${EncodedData(
+            {
+              overviewUrl: req.baseUrl,
+              csrfToken: generateCsrfToken({
+                url: `${req.baseUrl}/grace`,
+                authnUserId: res.locals.authn_user.id,
+              }),
+            },
+            'submission-grace-overview-data',
+          )}
+        `,
+        content: html`
+          <div class="card mx-auto mt-5" style="max-width: 42rem;">
+            <div class="card-body p-4 text-center">
+              <h1 class="h3" id="submission-grace-heading">Exam time limit expired</h1>
+              <p id="submission-grace-message" role="status">Checking your saving period…</p>
+              <div
+                class="display-6 mb-3"
+                id="submission-grace-countdown"
+                role="timer"
+                aria-label="Saving time remaining"
+              ></div>
+              <button type="button" class="btn btn-primary d-none" id="submission-grace-retry">
+                Try again
+              </button>
+            </div>
+          </div>
+        `,
+      }),
+    );
   }),
 );
 
@@ -210,32 +263,28 @@ router.post(
       res.redirect(req.originalUrl);
     } else if (['grade', 'finish', 'timeLimitFinish'].includes(req.body.__action)) {
       const timeLimitFinish = req.body.__action === 'timeLimitFinish';
-      // The timer can also fire when access ends before the exam's own time limit.
-      if (timeLimitFinish && !res.locals.assessment_instance_time_limit_expired) {
-        return res.redirect(req.originalUrl);
+      if (timeLimitFinish) {
+        const { course, course_instance, user } = res.locals;
+        if (await isSubmissionGraceEnabled({ course, course_instance, user })) {
+          return res.redirect(req.baseUrl);
+        }
+        // The timer can also fire when access ends before the exam's own time limit.
+        if (!res.locals.assessment_instance_time_limit_expired) {
+          return res.redirect(req.originalUrl);
+        }
       }
 
-      const clientFingerprintId = await getClientFingerprintId(req, res);
-      const grace = timeLimitFinish
-        ? await finishSubmissionGraceIfEnabled(
-            res.locals as ResLocalsForPage<'assessment-instance'>,
-            clientFingerprintId,
-          )
-        : null;
-      if (grace?.status === 'waiting') return res.redirect(req.baseUrl);
-      if (!grace) {
-        const isFinishing = req.body.__action !== 'grade';
-        await gradeAssessmentInstance({
-          assessment_instance_id: res.locals.assessment_instance.id,
-          user_id: res.locals.user.id,
-          authn_user_id: res.locals.authn_user.id,
-          requireOpen: true,
-          close: isFinishing,
-          ignoreGradeRateLimit: isFinishing,
-          ignoreRealTimeGradingDisabled: isFinishing,
-          client_fingerprint_id: clientFingerprintId,
-        });
-      }
+      const isFinishing = req.body.__action !== 'grade';
+      await gradeAssessmentInstance({
+        assessment_instance_id: res.locals.assessment_instance.id,
+        user_id: res.locals.user.id,
+        authn_user_id: res.locals.authn_user.id,
+        requireOpen: true,
+        close: isFinishing,
+        ignoreGradeRateLimit: isFinishing,
+        ignoreRealTimeGradingDisabled: isFinishing,
+        client_fingerprint_id: await getClientFingerprintId(req, res),
+      });
 
       res.redirect(timeLimitFinish ? `${req.baseUrl}?timeLimitExpired=true` : req.originalUrl);
     } else if (req.body.__action === 'cross_lockpoint') {

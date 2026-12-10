@@ -5,7 +5,7 @@ import { HttpStatusError } from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import { getSubmissionGraceOverviewUrl } from '../lib/client/submission-grace.js';
+import { getStudentAssessmentInstanceUrl } from '../lib/client/submission-grace.js';
 import { type Course, type Question, UserSchema } from '../lib/db-types.js';
 import { getModeForRequest } from '../lib/exam-mode.js';
 import { features } from '../lib/features/index.js';
@@ -150,7 +150,7 @@ export default function authzWorkspace(
           }))
         ) {
           res.redirect(
-            getSubmissionGraceOverviewUrl({
+            getStudentAssessmentInstanceUrl({
               courseInstanceId: res.locals.course_instance.id,
               assessmentInstanceId: res.locals.assessment_instance.id,
             }),
