@@ -161,8 +161,11 @@ router.post(
     // clients that request it do not bounce back to approval in a loop.
     grant.rejectOIDCScope('openid');
     grant.addResourceScope(getMcpResource(), scopes);
-    if (isMcpResource(params.resource) && params.resource !== getMcpResource()) {
-      grant.addResourceScope(params.resource, scopes);
+    const requestedResources = Array.isArray(params.resource) ? params.resource : [params.resource];
+    for (const resource of requestedResources) {
+      if (isMcpResource(resource) && resource !== getMcpResource()) {
+        grant.addResourceScope(resource, scopes);
+      }
     }
     const grantId = await runInTransactionAsync(async () => {
       const savedGrantId = await grant.save();

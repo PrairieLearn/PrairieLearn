@@ -251,9 +251,9 @@ function DisconnectAgentModal({
   onClose: () => void;
 }) {
   return (
-    <Modal show={agent !== null} onHide={onClose}>
+    <Modal show={agent !== null} aria-labelledby="disconnect-agent-modal-title" onHide={onClose}>
       <Modal.Header closeButton>
-        <Modal.Title>Disconnect agent</Modal.Title>
+        <Modal.Title id="disconnect-agent-modal-title">Disconnect agent</Modal.Title>
       </Modal.Header>
       <Modal.Body>
         <form method="POST" id="disconnect-agent-form">

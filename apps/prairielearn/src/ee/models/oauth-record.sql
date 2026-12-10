@@ -104,7 +104,10 @@ WHERE
   AND id = $id
   AND (
     consumed_at IS NULL
-    OR consumed_at > now() - make_interval(secs => $reuse_grace_seconds)
+    OR (
+      $reuse_grace_seconds > 0
+      AND consumed_at > now() - make_interval(secs => $reuse_grace_seconds)
+    )
   );
 
 -- BLOCK consume_refresh_token
