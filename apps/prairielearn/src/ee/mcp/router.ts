@@ -218,7 +218,9 @@ const browserOauthGate = [
       institution_id: authn_user.institution_id,
       user_id: authn_user.id,
     });
-    if (!enabled) throw new HttpStatusError(403, 'Connecting agents is not turned on for you.');
+    if (!enabled) {
+      throw new HttpStatusError(403, 'AI agent connections are not enabled for your account.');
+    }
     next();
   }),
 ];
