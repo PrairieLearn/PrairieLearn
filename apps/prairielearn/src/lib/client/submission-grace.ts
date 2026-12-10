@@ -43,11 +43,11 @@ export function fetchSubmissionGraceStatus(overviewUrl: string) {
 }
 
 export function postSubmissionGraceAction<T>(
-  actionUrl: string,
+  overviewUrl: string,
   fields: Record<string, string>,
   signal?: AbortSignal,
 ) {
-  return fetchGraceJson<T>(actionUrl, {
+  return fetchGraceJson<T>(`${overviewUrl}/grace`, {
     method: 'POST',
     body: new URLSearchParams(fields),
     signal,
@@ -71,11 +71,4 @@ export function getStudentAssessmentInstanceUrl({
   assessmentInstanceId: string;
 }): string {
   return `/pl/course_instance/${courseInstanceId}/assessment_instance/${assessmentInstanceId}`;
-}
-
-export function getSubmissionGraceOverviewUrl(ids: {
-  courseInstanceId: string;
-  assessmentInstanceId: string;
-}) {
-  return `${getStudentAssessmentInstanceUrl(ids)}/grace`;
 }

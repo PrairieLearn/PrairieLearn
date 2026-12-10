@@ -23,7 +23,7 @@ export function initializeSubmissionGrace(
 
   const redirect = () => {
     skipNextFormConfirmation();
-    window.location.assign(`${config.overviewUrl}/grace`);
+    window.location.assign(config.overviewUrl);
   };
 
   const readStatus = async () => {
@@ -236,7 +236,7 @@ export function initializeSubmissionGrace(
       errorMessage.hidden = true;
       saveId ??= crypto.randomUUID();
       try {
-        const save = postSubmissionGraceAction(`${config.overviewUrl}/grace`, {
+        const save = postSubmissionGraceAction(config.overviewUrl, {
           __action: 'save',
           __csrf_token: config.csrfToken,
           deadline: saveDeadline,
