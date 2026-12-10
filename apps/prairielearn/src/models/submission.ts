@@ -57,6 +57,10 @@ export async function selectOptionalLatestSubmissionRawAnswer({
   return await queryOptionalRow(
     sql.select_latest_submission_raw_answer,
     { variant_id },
-    SubmissionSchema.pick({ raw_submitted_answer: true }),
+    SubmissionSchema.pick({ id: true, raw_submitted_answer: true }),
   );
+}
+
+export async function selectOptionalLatestSubmissionId({ variant_id }: { variant_id: string }) {
+  return await queryScalar(sql.select_latest_submission_id, { variant_id }, IdSchema.nullable());
 }

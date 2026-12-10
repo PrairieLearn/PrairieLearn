@@ -29,6 +29,7 @@ WHERE
 
 -- BLOCK select_latest_submission_raw_answer
 SELECT
+  id,
   raw_submitted_answer
 FROM
   submissions
@@ -38,3 +39,11 @@ ORDER BY
   id DESC
 LIMIT
   1;
+
+-- BLOCK select_latest_submission_id
+SELECT
+  max(id)
+FROM
+  submissions
+WHERE
+  variant_id = $variant_id;

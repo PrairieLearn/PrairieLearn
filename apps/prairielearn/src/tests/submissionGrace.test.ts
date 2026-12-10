@@ -506,6 +506,31 @@ describe('Submission grace server', { concurrent: false }, () => {
     });
   });
 
+  test('retries a workspace save with the newer answer from a concurrent question save', async () => {
+    await withWorkspaceFiles(async (fixture, answerPath) => {
+      await writeFile(answerPath, 'my workspace files');
+      const grace = graceClient(fixture, at(1_000));
+      const workspace = { ...saveInput(fixture), formData: null };
+      const question = saveInput(fixture);
+      const questionModule = questionServers.getModule('Freeform');
+      const parse = questionModule.parse;
+      using parseSpy = vi.spyOn(questionModule, 'parse');
+      parseSpy.mockImplementationOnce(async (...args) => {
+        const result = await parse(...args);
+        await successJson(grace.save(question));
+        return result;
+      });
+
+      expect((await grace.save(workspace)).status).toBe(409);
+      expect((await latestSubmission(fixture)).grace_period_save_uuid).toBe(question.saveId);
+      await successJson(grace.save(workspace));
+      expect(await latestSubmission(fixture)).toMatchObject({
+        grace_period_save_uuid: workspace.saveId,
+        raw_submitted_answer: { c: '17' },
+      });
+    });
+  });
+
   test('replaces workspace files and preserves other answers from the previous submission', async () => {
     await withWorkspaceFiles(async (fixture, answerPath, variant) => {
       const course = await selectCourseById(variant.course_id);

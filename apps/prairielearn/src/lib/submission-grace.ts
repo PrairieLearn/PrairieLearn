@@ -13,6 +13,7 @@ import {
 import { getCurrentRequestDate } from '../middlewares/date.js';
 import { hasCorrectAssessmentPassword } from '../middlewares/studentAssessmentAccess.js';
 import {
+  selectOptionalLatestSubmissionId,
   selectOptionalLatestSubmissionRawAnswer,
   selectOptionalSubmissionIdByGracePeriodSaveUuid,
 } from '../models/submission.js';
@@ -188,6 +189,7 @@ export async function saveSubmissionDuringGracePeriod({
   }
   const { variant, question } = await selectGraceVariant(context, variantId);
   let submittedAnswer: Parameters<typeof parseSubmission>[0]['submitted_answer'];
+  let sourceSubmissionId: string | null = null;
   if (formData === null) {
     if (
       question.workspace_image === null ||
@@ -197,6 +199,7 @@ export async function saveSubmissionDuringGracePeriod({
       throw new HttpStatusError(403, 'This question does not collect workspace files');
     }
     const latest = await selectOptionalLatestSubmissionRawAnswer({ variant_id: variant.id });
+    sourceSubmissionId = latest?.id ?? null;
     submittedAnswer = latest?.raw_submitted_answer ?? {};
   } else {
     const parsed = parseSubmissionBody(formData, question.type);
@@ -227,6 +230,15 @@ export async function saveSubmissionDuringGracePeriod({
     const concurrentSave = await checkSave(instance.open);
     if (concurrentSave) return concurrentSave;
     await selectGraceVariant(context, variantId);
+    if (formData === null) {
+      const latestId = await selectOptionalLatestSubmissionId({ variant_id: variant.id });
+      if (latestId !== sourceSubmissionId) {
+        throw new HttpStatusError(
+          409,
+          'Another answer was saved. Try saving your workspace again.',
+        );
+      }
+    }
     const { submission_id } = await insertParsedSubmission(parsed);
     return { submissionId: submission_id };
   });
