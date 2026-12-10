@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS oauth_records (
   payload jsonb NOT NULL,
   -- Set on codes and tokens, so that revoking a grant can delete them together.
   grant_id text,
-  -- A session's second identifier, which the library looks sessions up by.
-  uid text,
+  -- A session's second identifier, which the library looks sessions up by (`Session.uid`).
+  session_uid text,
   -- The user a grant, session, code, or token belongs to.
   user_id bigint REFERENCES users ON UPDATE CASCADE ON DELETE CASCADE,
   -- The client display name captured at approval, shown on the user's settings page.
@@ -25,6 +25,6 @@ CREATE INDEX IF NOT EXISTS oauth_records_grant_id_idx ON oauth_records (grant_id
 
 CREATE INDEX IF NOT EXISTS oauth_records_user_id_idx ON oauth_records (user_id);
 
-CREATE INDEX IF NOT EXISTS oauth_records_uid_idx ON oauth_records (uid);
+CREATE INDEX IF NOT EXISTS oauth_records_session_uid_idx ON oauth_records (session_uid);
 
 CREATE INDEX IF NOT EXISTS oauth_records_expires_at_idx ON oauth_records (expires_at);

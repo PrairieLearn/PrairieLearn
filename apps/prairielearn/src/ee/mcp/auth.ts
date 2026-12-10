@@ -21,19 +21,22 @@ const McpAuthSchema = z.object({
 });
 export type McpAuth = z.infer<typeof McpAuthSchema>;
 
+function invalidToken() {
+  return new OAuthError(OAuthErrorCode.InvalidToken, 'The access token is not valid.');
+}
+
 /** Checks an access token for the SDK's bearer middleware, which sends the 401 challenge. */
 export async function verifyAccessToken(token: string): Promise<AuthInfo> {
-  const invalid = new OAuthError(OAuthErrorCode.InvalidToken, 'The access token is not valid.');
   const active = await findActiveAccessToken(token);
-  if (!active) throw invalid;
+  if (!active) throw invalidToken();
   const user = await selectOptionalUserById(active.user_id);
-  if (!user) throw invalid;
+  if (!user) throw invalidToken();
   // Turning the feature off ends existing connections, not only new ones.
   const enabled = await features.enabled('mcp-server', {
     institution_id: user.institution_id,
     user_id: user.id,
   });
-  if (!enabled) throw invalid;
+  if (!enabled) throw invalidToken();
 
   return {
     token,
