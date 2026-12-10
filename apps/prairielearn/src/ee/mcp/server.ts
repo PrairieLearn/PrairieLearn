@@ -89,43 +89,22 @@ function reply(text: string, isError = false) {
 }
 
 /**
- * Runs a tool and logs it. A refusal becomes an error result the agent can read and relay;
- * unexpected failures are reported internally and returned as a generic error so internal details
- * are not leaked to the agent.
+ * Runs a tool. A refusal becomes an error result the agent can read and relay; unexpected
+ * failures are reported internally and returned as a generic error so internal details are not
+ * leaked to the agent.
  */
-async function runTool(
-  tool: string,
-  auth: McpAuth,
-  details: Record<string, unknown>,
-  run: () => Promise<ReturnType<typeof reply>>,
-) {
-  const started = Date.now();
-  const log = (outcome: string) =>
-    logger.info('MCP tool call', {
-      tool,
-      outcome,
-      user_id: auth.user_id,
-      oauth_grant_id: auth.oauth_grant_id,
-      elapsed_ms: Date.now() - started,
-      ...details,
-    });
+async function runTool(tool: string, auth: McpAuth, run: () => Promise<ReturnType<typeof reply>>) {
   try {
-    const result = await run();
-    log(result.isError ? 'error' : 'ok');
-    return result;
+    return await run();
   } catch (err) {
     if (err instanceof McpAccessError) {
-      log('refused');
       return reply(err.message, true);
     }
-    log('failed');
     Sentry.captureException(err);
     logger.error('MCP tool failed', {
       tool,
       user_id: auth.user_id,
       oauth_grant_id: auth.oauth_grant_id,
-      elapsed_ms: Date.now() - started,
-      ...details,
       err,
     });
     return reply('An unexpected error occurred.', true);
@@ -271,10 +250,7 @@ export async function buildMcpServer(auth: McpAuth) {
         }),
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
-      async (args) =>
-        await runTool('get_skill', auth, { skill: args.name, path: args.path }, () =>
-          getSkill(catalog, args),
-        ),
+      async (args) => await runTool('get_skill', auth, () => getSkill(catalog, args)),
     );
 
     server.registerTool(
@@ -287,7 +263,7 @@ export async function buildMcpServer(auth: McpAuth) {
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       async (args) =>
-        await runTool('migrate_assessment_allow_access', auth, {}, async () =>
+        await runTool('migrate_assessment_allow_access', auth, async () =>
           migrateAssessmentAllowAccess(args),
         ),
     );
@@ -309,7 +285,7 @@ export async function buildMcpServer(auth: McpAuth) {
         },
       },
       async ({ course_id }) =>
-        await runTool('sync_course', auth, { course_id }, () => syncCourse(auth, course_id)),
+        await runTool('sync_course', auth, () => syncCourse(auth, course_id)),
     );
   }
 
