@@ -664,10 +664,10 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       const { tokens } = await connect({ scope: 'course:sync' });
       const sync = () => callTool(tokens.access_token, 'sync_course', { course_id: courseId });
       // The development user is an administrator, which must not count for an agent.
-      assert.notInclude(
+      const beforeCourses = JSON.parse(
         (await callTool(tokens.access_token, 'list_courses', {})).text,
-        `course_id=${courseId}`,
-      );
+      ) as { courses: { course_id: string }[] };
+      assert.isUndefined(beforeCourses.courses.find((course) => course.course_id === courseId));
       assert.include((await sync()).text, 'does not have access');
 
       const user = await insertCoursePermissionsByUserUid({
@@ -678,8 +678,51 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       });
       const listed = await callTool(tokens.access_token, 'list_courses', {});
       assert.isFalse(listed.isError);
-      assert.include(listed.text, `course_id=${courseId}`);
-      assert.include(listed.text, 'role: Viewer');
+      const { courses } = JSON.parse(listed.text) as {
+        courses: {
+          course_id: string;
+          short_name: string;
+          course_role: string;
+          repository: string | null;
+        }[];
+      };
+      const listedCourse = courses.find((course) => course.course_id === courseId);
+      assert.equal(listedCourse?.course_role, 'Viewer');
+
+      const byRepo = JSON.parse(
+        (
+          await callTool(tokens.access_token, 'list_courses', {
+            query: fixture.courseOriginDir,
+          })
+        ).text,
+      ) as { courses: { course_id: string }[] };
+      assert.deepEqual(
+        byRepo.courses.map((course) => course.course_id),
+        [courseId],
+      );
+      const byName = JSON.parse(
+        (
+          await callTool(tokens.access_token, 'list_courses', {
+            query: listedCourse!.short_name,
+          })
+        ).text,
+      ) as { courses: { course_id: string }[] };
+      assert.include(
+        byName.courses.map((course) => course.course_id),
+        courseId,
+      );
+      assert.deepEqual(
+        (
+          JSON.parse(
+            (
+              await callTool(tokens.access_token, 'list_courses', {
+                query: 'https://github.com/example/no-such-course.git',
+              })
+            ).text,
+          ) as { courses: unknown[] }
+        ).courses,
+        [],
+      );
       assert.include((await sync()).text, 'needs Editor');
 
       await updateCoursePermissionsRole({

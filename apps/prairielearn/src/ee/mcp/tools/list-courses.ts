@@ -1,49 +1,64 @@
 import type { McpServer } from '@modelcontextprotocol/server';
-import async from 'async';
 import { z } from 'zod';
 
-import { HttpStatusError } from '@prairielearn/error';
-
-import { ipToMode } from '../../../lib/exam-mode.js';
-import { features } from '../../../lib/features/index.js';
 import { selectCoursesWithStaffAccess } from '../../../models/course.js';
 import type { McpAuth } from '../auth.js';
 
 import { reply, runTool } from './helpers.js';
 
-async function listCourses(auth: McpAuth) {
-  if (auth.ip === null) {
-    throw new HttpStatusError(403, 'PrairieLearn could not determine the request IP address.');
-  }
-  const mode = await ipToMode({ ip: auth.ip, date: new Date(), authn_user_id: auth.user_id });
-  if (mode !== 'Public') {
-    throw new HttpStatusError(403, 'PrairieLearn cannot be used through an agent during an exam.');
-  }
+const MAX_COURSES = 50;
 
-  const courses = (
-    await selectCoursesWithStaffAccess({ user_id: auth.user_id, is_administrator: false })
-  ).filter((course) => !course.example_course);
+function normalizeRepository(repo: string) {
+  return repo
+    .trim()
+    .replace(/^(?:https?:\/\/|ssh:\/\/)/i, '')
+    .replace(/^[^@/]+@/, '')
+    .replace(/^([^/:]+):/, '$1/')
+    .replace(/\/+$/, '')
+    .replace(/\.git$/i, '')
+    .toLowerCase();
+}
 
-  const enabledCourses = await async.filterLimit(courses, 10, async (course) =>
-    features.enabled('mcp-server', {
-      institution_id: course.institution_id,
-      course_id: course.id,
-      user_id: auth.user_id,
-    }),
+function matchesCourse(
+  course: { short_name: string | null; title: string | null; repository: string | null },
+  query: string,
+) {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  if (course.short_name?.toLowerCase().includes(q) || course.title?.toLowerCase().includes(q)) {
+    return true;
+  }
+  if (!course.repository) return false;
+  const normalizedTarget = normalizeRepository(query);
+  const normalizedRepo = normalizeRepository(course.repository);
+  return (
+    normalizedRepo === normalizedTarget ||
+    normalizedRepo.endsWith(`/${normalizedTarget}`) ||
+    course.repository.toLowerCase().includes(q)
   );
+}
 
-  if (enabledCourses.length === 0) {
-    return reply('No courses with staff access found.');
-  }
+async function listCourses(auth: McpAuth, { query }: { query?: string }) {
+  const matching = (
+    await selectCoursesWithStaffAccess({ user_id: auth.user_id, is_administrator: false })
+  ).filter((course) => !course.example_course && (!query || matchesCourse(course, query)));
+
+  const courses = matching.slice(0, MAX_COURSES).map((course) => ({
+    course_id: course.id,
+    short_name: course.short_name,
+    title: course.title,
+    course_role: course.permissions_course.course_role,
+    repository: course.repository,
+  }));
 
   return reply(
-    [
-      'Courses (use course_id with course tools):',
-      ...enabledCourses.map(
-        (course) =>
-          `- course_id=${course.id} | ${course.short_name}: ${course.title} (role: ${course.permissions_course.course_role}${course.repository ? `, repository: ${course.repository}` : ''})`,
-      ),
-    ].join('\n'),
+    JSON.stringify(
+      matching.length > MAX_COURSES
+        ? { courses, total: matching.length, truncated: true }
+        : { courses },
+      null,
+      2,
+    ),
   );
 }
 
@@ -53,10 +68,17 @@ export function registerListCoursesTool(server: McpServer, auth: McpAuth) {
     {
       title: 'List courses',
       description:
-        "List the PrairieLearn courses the user has staff access to, with each course's course_id, short name, title, role, and Git repository. Use this to look up course_id before calling course tools.",
-      inputSchema: z.strictObject({}),
+        'List or search the PrairieLearn courses the user has staff access to. Returns JSON with course_id, short_name, title, course_role, and repository (up to 50 courses). Pass query to filter by course short name, title, or Git repository.',
+      inputSchema: z.strictObject({
+        query: z
+          .string()
+          .optional()
+          .describe(
+            'Optional filter matching course short_name (infoCourse.json name), title, or Git repository URL/slug.',
+          ),
+      }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    () => runTool('list_courses', auth, () => listCourses(auth)),
+    (args) => runTool('list_courses', auth, () => listCourses(auth, args)),
   );
 }
