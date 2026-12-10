@@ -10,6 +10,7 @@ import { type LoadUserAuth } from '../lib/authn.types.js';
 import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
 import { clearCookie, setCookie } from '../lib/cookie.js';
+import { isEnterprise } from '../lib/license.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
 import { ensureUncheckedEnrollment } from '../models/enrollment.js';
 
@@ -33,6 +34,28 @@ export default asyncHandler(async (req, res, next) => {
 
   if (req.path.startsWith('/pl/api/')) {
     // API calls will be authenticated outside this normal flow using tokens
+    next();
+    return;
+  }
+
+  // The course agent service calls its tool routes with its own credentials, so these requests
+  // have no session. The path matches where server.ts mounts the tools router, ignoring case as
+  // Express does, so a session can't reach the router through a variant this skips.
+  const courseAgentTools = /^\/pl\/course\/(\d+)\/course_agent\/tools(?:\/|$)/i.exec(req.path);
+  if (courseAgentTools && isEnterprise()) {
+    const { authenticateCourseAgentToolRequest } = await import('../ee/lib/course-agent/authn.js');
+    const agent = await authenticateCourseAgentToolRequest({
+      authorization: req.header('Authorization'),
+      conversationId: req.header('X-Course-Agent-Conversation'),
+      courseId: courseAgentTools[1],
+    });
+    if ('error' in agent) {
+      res.status(agent.status).send({ message: agent.error });
+      return;
+    }
+    res.locals.authn_user = agent.user;
+    res.locals.authn_is_administrator = agent.is_administrator;
+    res.locals.is_administrator = agent.is_administrator;
     next();
     return;
   }

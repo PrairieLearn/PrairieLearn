@@ -76,6 +76,10 @@ WITH
     FROM
       team_users AS tu
       JOIN users AS tmu ON tmu.id = tu.user_id
+      JOIN teams AS t ON t.id = tu.team_id
+      JOIN team_configs AS tc ON tc.id = t.team_config_id
+    WHERE
+      tc.assessment_id = $assessment_id
     GROUP BY
       tu.team_id
   )
@@ -143,7 +147,7 @@ WHERE
   iq.assessment_question_id = $assessment_question_id
   AND iq.id = ANY ($instance_question_ids::bigint[]);
 
--- BLOCK select_rubric_settings_context_keys
+-- BLOCK select_rubric_template_keys
 SELECT DISTINCT
   ON (v.id) ARRAY(
     SELECT

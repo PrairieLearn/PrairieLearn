@@ -7,7 +7,7 @@ This page describes the procedure to install and run PrairieLearn fully natively
 - Install the prerequisites:
   - [Git](https://git-scm.com)
   - [Node.js 24](https://nodejs.org)
-  - [pnpm](https://pnpm.io)
+  - [pnpm 12.17 or newer in the 12.x series](https://pnpm.io)
   - [uv](https://docs.astral.sh/uv/) (Python version manager and package installer)
   - [PostgreSQL 17](https://www.postgresql.org)
   - [Redis 7](https://redis.io) or [Valkey](https://valkey.io)
@@ -29,6 +29,12 @@ Most of these prerequisites can be installed using the package manager of your O
     sudo apt install postgresql-17 postgresql-17-pgvector
     # Optional; needed only for some example questions that use LaTeX
     sudo apt install texlive texlive-latex-extra texlive-fonts-extra dvipng
+    ```
+
+    On Ubuntu 26.04, install the additional Graphviz plugin development packages required by PyGraphviz:
+
+    ```sh
+    sudo apt install libgvplugin-neato-layout-dev libgvplugin-gd-dev libgvplugin-pango-dev
     ```
 
     Make sure you start Postgres:
@@ -61,7 +67,7 @@ Most of these prerequisites can be installed using the package manager of your O
     Install pnpm:
 
     ```sh
-    npm install -g pnpm@11.19.0
+    npm install -g 'pnpm@^12.17.0'
     ```
 
     d2 can be installed through the install script:
@@ -103,7 +109,7 @@ Most of these prerequisites can be installed using the package manager of your O
     Install pnpm:
 
     ```sh
-    npm install -g pnpm@11.19.0
+    npm install -g 'pnpm@^12.17.0'
     ```
 
 - Clone the latest code:
@@ -118,16 +124,6 @@ Most of these prerequisites can be installed using the package manager of your O
   ```sh
   make python-deps
   ```
-
-  ??? note "Error on pygraphviz for newer versions of gcc"
-
-      For some newer versions of gcc, the `pygraphviz` package may fail to install. If you encounter this error, you can try this command:
-
-      ```sh
-      CFLAGS="-Wno-error=incompatible-pointer-types" make python-deps
-      ```
-
-      This error should only happen the first time you install pygraphviz. For following calls to `make python-deps`, you should not need to set the `CFLAGS` environment variable.
 
 - Install all dependencies and transpile local packages:
 

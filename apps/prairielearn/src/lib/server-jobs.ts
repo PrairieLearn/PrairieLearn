@@ -10,6 +10,7 @@ import { logger } from '@prairielearn/logger';
 import {
   execute,
   loadSqlEquiv,
+  queryOptionalRow,
   queryRow,
   queryRows,
   queryScalars,
@@ -390,23 +391,27 @@ class ServerJobImpl implements ServerJob, ServerJobExecutor {
     }
     this.flush(true);
 
-    delete liveJobs[this.jobId];
+    try {
+      await execute(sql.update_job_on_finish, {
+        job_sequence_id: this.jobSequenceId,
+        job_id: this.jobId,
+        output: this.output,
+        data: this.data,
+        status: run(() => {
+          if (isStop) return 'Stopped';
+          if (err) return 'Error';
+          return 'Success';
+        }),
+      });
 
-    await execute(sql.update_job_on_finish, {
-      job_sequence_id: this.jobSequenceId,
-      job_id: this.jobId,
-      output: this.output,
-      data: this.data,
-      status: run(() => {
-        if (isStop) return 'Stopped';
-        if (err) return 'Error';
-        return 'Success';
-      }),
-    });
-
-    // Notify sockets.
-    socketServer.io?.to('job-' + this.jobId).emit('update');
-    socketServer.io?.to('jobSequence-' + this.jobSequenceId).emit('update');
+      // Notify sockets.
+      socketServer.io?.to('job-' + this.jobId).emit('update');
+      socketServer.io?.to('jobSequence-' + this.jobSequenceId).emit('update');
+    } finally {
+      // Shutdown must wait for persistence and notifications, even after the
+      // job's own work has finished.
+      delete liveJobs[this.jobId];
+    }
   }
 }
 
@@ -695,16 +700,10 @@ export async function errorAbandonedJobs() {
   }
 }
 
-export async function getJobSequence(
+function withJobSequenceTokens(
   job_sequence_id: string,
-  course_id: string | null,
-): Promise<JobSequenceWithTokens> {
-  const jobSequence = await queryRow(
-    sql.select_job_sequence_with_course_id_as_json,
-    { job_sequence_id, course_id },
-    JobSequenceWithJobsSchema,
-  );
-
+  jobSequence: z.infer<typeof JobSequenceWithJobsSchema>,
+): JobSequenceWithTokens {
   // Generate a token to authorize websocket requests for this job sequence.
   const jobSequenceTokenData = { jobSequenceId: job_sequence_id.toString() };
   return {
@@ -716,4 +715,29 @@ export async function getJobSequence(
       return { ...job, token: generateSignedToken(jobTokenData, config.secretKey) };
     }),
   };
+}
+
+export async function getOptionalJobSequence(
+  job_sequence_id: string,
+  course_id: string | null,
+): Promise<JobSequenceWithTokens | null> {
+  const jobSequence = await queryOptionalRow(
+    sql.select_job_sequence_with_course_id_as_json,
+    { job_sequence_id, course_id },
+    JobSequenceWithJobsSchema,
+  );
+  if (!jobSequence) return null;
+  return withJobSequenceTokens(job_sequence_id, jobSequence);
+}
+
+export async function getJobSequence(
+  job_sequence_id: string,
+  course_id: string | null,
+): Promise<JobSequenceWithTokens> {
+  const jobSequence = await queryRow(
+    sql.select_job_sequence_with_course_id_as_json,
+    { job_sequence_id, course_id },
+    JobSequenceWithJobsSchema,
+  );
+  return withJobSequenceTokens(job_sequence_id, jobSequence);
 }

@@ -12,10 +12,7 @@ import { Modal } from '../../components/Modal.js';
 import { PageLayout } from '../../components/PageLayout.js';
 import { PersonalNotesPanel } from '../../components/PersonalNotesPanel.js';
 import { ScorebarHtml } from '../../components/Scorebar.js';
-import {
-  StudentAccessRulesPopover,
-  StudentAccessTimelinePopover,
-} from '../../components/StudentAccessPopovers.js';
+import { StudentAvailableCredit } from '../../components/StudentAvailableCredit.js';
 import { TimeLimitExpiredModal } from '../../components/TimeLimitExpiredModal.js';
 import type { AssessmentInstanceAuthzResult } from '../../lib/assessment-access-control/authz-result.js';
 import { compiledScriptTag } from '../../lib/assets.js';
@@ -457,8 +454,9 @@ export function StudentAssessmentInstance({
         assessment: resLocals.assessment,
         assessment_instance: resLocals.assessment_instance,
         instance_group: resLocals.instance_group,
-        instance_group_uid_list: resLocals.instance_group_uid_list,
+        instance_group_members: resLocals.instance_group_members,
         instance_user: resLocals.instance_user,
+        instance_enrollment_id: resLocals.instance_enrollment_id,
         authz_data: resLocals.authz_data,
         questionContext: resLocals.assessment.type === 'Exam' ? 'student_exam' : 'student_homework',
         csrfToken: resLocals.__csrf_token,
@@ -482,17 +480,12 @@ function AssessmentStatus({
     return html`
       Assessment is <strong>open</strong> and you can answer questions.
       <br />
-      Available credit: ${authz_result.credit_date_string}
-      ${
-        assessment.modern_access_control
-          ? StudentAccessTimelinePopover({
-              accessTimeline: authz_result.access_timeline,
-              displayTimezone,
-            })
-          : StudentAccessRulesPopover({
-              accessRules: authz_result.access_rules,
-            })
-      }
+      Available credit:
+      ${StudentAvailableCredit({
+        authzResult: authz_result,
+        modernAccessControl: assessment.modern_access_control,
+        displayTimezone,
+      })}
     `;
   }
 

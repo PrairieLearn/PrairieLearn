@@ -32,6 +32,16 @@ def _caret_template(template_expr: str) -> tuple[str, str]:
             raise pytest.UsageError("caret template must have exactly one unescaped !")
 
 
+@pytest.mark.parametrize(
+    ("text", "offset", "expected"),
+    [("x\r\n  y\r\n z", 9, " z\n ^ "), ("x\n  y\n\tz", 7, "\tz\n\t^ ")],
+)
+def test_point_to_error_keeps_caret_on_error_line(
+    text: str, offset: int, expected: str
+) -> None:
+    assert psu.point_to_error(text, offset) == expected
+
+
 def test_evaluate() -> None:
     """Test evaluate in the case of custom functions"""
     z = sympy.Symbol("z")
@@ -71,6 +81,69 @@ def test_evaluate_does_not_mutate_locals() -> None:
         "variables": {"z": z},
         "helpers": {},
     }
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected_offset"),
+    [("x / 2", 2), ("x / 2 + x / 3", -1)],
+)
+def test_evaluate_localizes_recognized_type_error(
+    monkeypatch: pytest.MonkeyPatch, expression: str, expected_offset: int
+) -> None:
+    def raise_type_error(*_args: Any, **_kwargs: Any) -> None:
+        raise TypeError("unsupported operand type(s) for /: 'Symbol' and 'Integer'")
+
+    monkeypatch.setattr(psu.sympy_parser, "eval_expr", raise_type_error)
+
+    with pytest.raises(psu.HasParseError) as exc_info:
+        psu.convert_string_to_sympy(expression, ["x"])
+    assert exc_info.value.offset == expected_offset
+
+
+@pytest.mark.parametrize(
+    ("expression", "error_message"),
+    [
+        ("x / 2", "unexpected internal failure"),
+        ("x + 2", "unsupported operand type(s) for /: 'Symbol' and 'Integer'"),
+    ],
+)
+def test_evaluate_preserves_unlocated_type_error_as_internal(
+    monkeypatch: pytest.MonkeyPatch, expression: str, error_message: str
+) -> None:
+    def raise_type_error(*_args: Any, **_kwargs: Any) -> None:
+        raise TypeError(error_message)
+
+    monkeypatch.setattr(psu.sympy_parser, "eval_expr", raise_type_error)
+
+    with pytest.raises(psu.BaseSympyError) as exc_info:
+        psu.convert_string_to_sympy(expression, ["x"])
+    assert type(exc_info.value) is psu.BaseSympyError
+    assert isinstance(exc_info.value.__cause__, TypeError)
+
+
+@pytest.mark.parametrize("simplify_expression", [True, False])
+def test_evaluate_with_set_variables(*, simplify_expression: bool) -> None:
+    locals_for_eval: psu.LocalsForEval = {
+        "functions": {},
+        "variables": {
+            "A": sympy.FiniteSet(1, 2),
+            "B": sympy.FiniteSet(2, 3),
+        },
+        "helpers": {},
+    }
+
+    result, _ = psu.evaluate_with_source(
+        "A - B",
+        locals_for_eval,
+        allow_sets=True,
+        simplify_expression=simplify_expression,
+    )
+
+    if simplify_expression:
+        assert result == sympy.FiniteSet(1)
+    else:
+        assert isinstance(result, sympy.Complement)
+        assert result.doit() == sympy.FiniteSet(1)
 
 
 class TestSympy:
@@ -210,7 +283,14 @@ class TestSympy:
         ("{1} ∪ {2}", sympy.FiniteSet(1, 2)),  # ruff:ignore[ambiguous-unicode-character-string]
         ("{1, 2} ∩ {2, 3}", sympy.FiniteSet(2)),
         ("{1, 2} - {2, 3}", sympy.FiniteSet(1)),
+        ("{1, 2} \\ {2, 3}", sympy.FiniteSet(1)),
+        ("{1, 2} \u2216 {2, 3}", sympy.FiniteSet(1)),
         ("{1, 2} + {2, 3}", sympy.FiniteSet(1, 2, 3)),
+        ("{m} - {n}", sympy.Complement(sympy.FiniteSet(M), sympy.FiniteSet(N))),
+        (
+            "[0, 1] - {m}",
+            sympy.Complement(sympy.Interval(0, 1), sympy.FiniteSet(M)),
+        ),
         (
             "({m, 3} U (m + 1, 4])",
             sympy.Union(sympy.FiniteSet(3, M), sympy.Interval.Lopen(M + 1, 4)),
@@ -310,6 +390,94 @@ class TestSympy:
             custom_functions=self.FUNCTION_NAMES,
         )
 
+    @pytest.mark.parametrize(
+        ("a_sub", "operation_type", "evaluated_result"),
+        [
+            ("{1} U {2}", sympy.Union, sympy.FiniteSet(1, 2)),
+            ("{1} cup {2}", sympy.Union, sympy.FiniteSet(1, 2)),
+            ("{1} ∪ {2}", sympy.Union, sympy.FiniteSet(1, 2)),  # ruff:ignore[ambiguous-unicode-character-string]
+            ("{1} | {2}", sympy.Union, sympy.FiniteSet(1, 2)),
+            ("{1, 2} cap {2}", sympy.Intersection, sympy.FiniteSet(2)),
+            ("{1, 2} ∩ {2}", sympy.Intersection, sympy.FiniteSet(2)),
+            ("{1, 2} & {2}", sympy.Intersection, sympy.FiniteSet(2)),
+            ("{1} + {2}", sympy.Union, sympy.FiniteSet(1, 2)),
+            ("{1, 2} - {2}", sympy.Complement, sympy.FiniteSet(1)),
+            ("{1, 2} \\ {2}", sympy.Complement, sympy.FiniteSet(1)),
+            ("{1, 2} \u2216 {2}", sympy.Complement, sympy.FiniteSet(1)),
+            ("Union({1}, {2})", sympy.Union, sympy.FiniteSet(1, 2)),
+            (
+                "Intersection({1, 2}, {2})",
+                sympy.Intersection,
+                sympy.FiniteSet(2),
+            ),
+            (
+                "Complement({1, 2}, {2})",
+                sympy.Complement,
+                sympy.FiniteSet(1),
+            ),
+            (
+                "({1} U {2}) - ({2} & {2, 3})",
+                sympy.Complement,
+                sympy.FiniteSet(1),
+            ),
+            (
+                "({1} U {2}) \\ ({2} & {2, 3})",
+                sympy.Complement,
+                sympy.FiniteSet(1),
+            ),
+        ],
+    )
+    def test_set_operations_are_preserved_without_simplification(
+        self,
+        a_sub: str,
+        operation_type: type[sympy.Set],
+        evaluated_result: sympy.Set,
+    ) -> None:
+        result = psu.convert_string_to_sympy(
+            a_sub,
+            simplify_expression=False,
+            allow_sets=True,
+        )
+
+        assert isinstance(result, operation_type)
+        assert result.doit() == evaluated_result
+
+    def test_set_subtraction_ignores_custom_complement(self) -> None:
+        result = psu.convert_string_to_sympy(
+            "{1, 2} - {2}",
+            simplify_expression=False,
+            allow_sets=True,
+            custom_functions=["Complement"],
+        )
+
+        assert isinstance(result, sympy.Complement)
+        assert result.doit() == sympy.FiniteSet(1)
+
+    @pytest.mark.parametrize("simplify_expression", [True, False])
+    @pytest.mark.parametrize(
+        ("a_sub", "sympy_ref"),
+        [
+            (
+                "Reals - {0}",
+                sympy.Complement(sympy.S.Reals, sympy.FiniteSet(0)),
+            ),
+            ("Integers & [0, 2]", sympy.Range(0, 3)),
+        ],
+    )
+    def test_named_set_domains(
+        self, a_sub: str, sympy_ref: sympy.Set, *, simplify_expression: bool
+    ) -> None:
+        result = psu.convert_string_to_sympy(
+            a_sub,
+            simplify_expression=simplify_expression,
+            allow_sets=True,
+        )
+        if simplify_expression:
+            assert result == sympy_ref
+        else:
+            assert isinstance(result, (sympy.Complement, sympy.Intersection))
+            assert result.doit() == sympy_ref
+
     @pytest.mark.parametrize("a_pair", EXPR_PAIRS)
     def test_valid_format(self, a_pair: tuple[str, sympy.Expr]) -> None:
         a_sub, _ = a_pair
@@ -360,6 +528,56 @@ class TestSympy:
             allow_sets=True,
             custom_functions=list(self.FUNCTION_NAMES),
         )
+
+    @pytest.mark.parametrize("simplify_expression", [True, False])
+    @pytest.mark.parametrize(
+        "operator",
+        [
+            "U",
+            "cup",
+            "∪",  # ruff:ignore[ambiguous-unicode-character-string]
+            "|",
+            "cap",
+            "∩",
+            "&",
+        ],
+    )
+    def test_set_operators_reject_scalar_variables(
+        self, operator: str, *, simplify_expression: bool
+    ) -> None:
+        text = f"x {operator} y"
+        result = psu.try_parse_string_as_sympy(
+            text,
+            ["x", "y"],
+            allow_sets=True,
+            simplify_expression=simplify_expression,
+        )
+
+        assert isinstance(result, psu.SympyParseFailure)
+        assert "expecting a set, but got a number" in result.error
+        assert (
+            f"<pre>{psu.point_to_error(text, text.index(operator))}</pre>"
+            in result.error
+        )
+
+    @pytest.mark.parametrize("simplify_expression", [True, False])
+    def test_set_operators_accept_sets_containing_scalar_variables(
+        self, *, simplify_expression: bool
+    ) -> None:
+        result = psu.try_parse_string_as_sympy(
+            "{x} U {y}",
+            ["x", "y"],
+            allow_sets=True,
+            simplify_expression=simplify_expression,
+        )
+
+        x, y = sympy.symbols("x y")
+        assert isinstance(result, psu.SympyParseSuccess)
+        if simplify_expression:
+            assert result.expr == sympy.FiniteSet(x, y)
+        else:
+            assert isinstance(result.expr, sympy.Union)
+            assert result.expr.doit() == sympy.FiniteSet(x, y)
 
     def test_try_parse_string_as_sympy_returns_failure(self) -> None:
         result = psu.try_parse_string_as_sympy("0.1", self.SYMBOL_NAMES)
@@ -476,6 +694,49 @@ class TestSympy:
             psu.sympy_to_json(sympy_expr, allow_sets=True), allow_sets=True
         )
 
+    def test_nested_tuple_json_conversion_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="SymPy Tuple values are not supported"):
+            psu.sympy_to_json(sympy.FiniteSet(sympy.Tuple(1, 2)), allow_sets=True)
+
+    def test_unsimplified_set_json_conversion_preserves_operation(self) -> None:
+        constant = sympy.Add(sympy.E, sympy.I, evaluate=False)
+        expression = sympy.Complement(
+            sympy.FiniteSet(2, constant),
+            sympy.FiniteSet(constant),
+            evaluate=False,
+        )
+
+        encoded = psu.sympy_to_json(expression, allow_sets=True)
+        restored = psu.json_to_sympy(
+            encoded,
+            allow_sets=True,
+            simplify_expression=False,
+        )
+
+        assert restored == expression
+
+    @pytest.mark.parametrize("simplify_expression", [True, False])
+    @pytest.mark.parametrize("operator", ["|", "&"])
+    def test_legacy_scalar_set_operator_json_conversion(
+        self, operator: str, *, simplify_expression: bool
+    ) -> None:
+        legacy_json: psu.SympyJson = {
+            "_type": "sympy",
+            "_value": f"x {operator} y",
+            "_variables": ["x", "y"],
+        }
+        x, y = sympy.symbols("x y")
+        expected = x | y if operator == "|" else x & y
+
+        assert (
+            psu.json_to_sympy(
+                legacy_json,
+                allow_sets=True,
+                simplify_expression=simplify_expression,
+            )
+            == expected
+        )
+
     def test_sets_json_conversion_requires_sets_enabled(self) -> None:
         with pytest.raises(psu.HasSetNotationError):
             psu.sympy_to_json(sympy.Interval(0, 1))
@@ -503,6 +764,33 @@ class TestSympy:
         assert without_sets["_custom_functions"] == [fn_name]  # type: ignore
         assert with_sets["_custom_functions"] == []  # type: ignore
 
+    @pytest.mark.parametrize("simplify_expression", [True, False])
+    def test_custom_complement_round_trips_with_sets(
+        self, *, simplify_expression: bool
+    ) -> None:
+        x = sympy.Symbol("x")
+        expected = sympy.Function("Complement")(x)
+
+        parsed = psu.convert_string_to_sympy(
+            "Complement(x)",
+            ["x"],
+            allow_sets=True,
+            custom_functions=["Complement"],
+            simplify_expression=simplify_expression,
+        )
+        encoded = psu.sympy_to_json(parsed, allow_sets=True)
+
+        assert parsed == expected
+        assert encoded.get("_custom_functions") == ["Complement"]
+        assert (
+            psu.json_to_sympy(
+                encoded,
+                allow_sets=True,
+                simplify_expression=simplify_expression,
+            )
+            == expected
+        )
+
     def test_sets_reserveds_are_custom_functions_by_default(self) -> None:
         x = sympy.Symbol("x")
         union = sympy.Function("Union")
@@ -518,6 +806,7 @@ class TestSympy:
             sympy.symbols("Interval"),
             sympy.symbols("Union"),
             sympy.symbols("Intersection"),
+            sympy.symbols("Complement"),
         ],
     )
     def test_sets_disabled_reserveds_pass_json_conversion(
@@ -530,9 +819,11 @@ class TestSympy:
 
     @pytest.mark.parametrize(
         ("a_pair", "custom_functions"),
-        chain(
-            zip(EXPR_PAIRS, repeat(None)),
-            zip(CUSTOM_FUNCTION_PAIRS, repeat(FUNCTION_NAMES)),
+        tuple(
+            chain(
+                zip(EXPR_PAIRS, repeat(None)),
+                zip(CUSTOM_FUNCTION_PAIRS, repeat(FUNCTION_NAMES)),
+            )
         ),
     )
     @pytest.mark.parametrize("remove_assumptions", [True, False])
@@ -704,6 +995,23 @@ class TestExceptions:
                 a_sub, self.VARIABLES, allow_complex=False, simplify_expression=True
             )
 
+    @pytest.mark.parametrize("simplify_expression", [True, False])
+    def test_complex_cube_root(self, *, simplify_expression: bool) -> None:
+        with pytest.raises(psu.HasComplexError):
+            psu.convert_string_to_sympy(
+                "(-8)**(1/3)",
+                self.VARIABLES,
+                allow_complex=False,
+                simplify_expression=simplify_expression,
+            )
+
+        psu.convert_string_to_sympy(
+            "(-8)**(1/3)",
+            self.VARIABLES,
+            allow_complex=True,
+            simplify_expression=simplify_expression,
+        )
+
     @pytest.mark.parametrize(
         "text",
         [
@@ -773,6 +1081,61 @@ class TestExceptions:
         with pytest.raises(psu.HasFloatError):
             psu.convert_string_to_sympy(a_sub, self.VARIABLES)
 
+    @pytest.mark.parametrize("simplify_expression", [True, False])
+    @pytest.mark.parametrize(
+        ("a_sub", "expected_error", "expected_symbol"),
+        [
+            ("m*0", 'invalid symbol "m"', "m"),
+            ("0*m", 'invalid symbol "m"', "m"),
+            ("x + m - m", 'invalid symbol "m"', "m"),
+            ("i - i", 'invalid symbol "i"', "i"),
+            ("0*1.5", "floating-point number 1.5", None),
+            ("1.5 - 1.5", "floating-point number 1.5", None),
+        ],
+    )
+    def test_structural_errors_are_independent_of_simplification(
+        self,
+        a_sub: str,
+        expected_error: str,
+        expected_symbol: str | None,
+        *,
+        simplify_expression: bool,
+    ) -> None:
+        result = psu.try_parse_string_as_sympy(
+            a_sub,
+            ["x"],
+            simplify_expression=simplify_expression,
+        )
+
+        assert isinstance(result, psu.SympyParseFailure)
+        assert expected_error in result.error
+        if expected_symbol is not None:
+            assert (
+                f"<pre>{psu.point_to_error(a_sub, psu.find_symbol_offset(a_sub, expected_symbol))}</pre>"
+                in result.error
+            )
+
+    @pytest.mark.parametrize(
+        ("a_sub", "simplify_expression", "expected"),
+        [
+            ("x*0", True, "0"),
+            ("x-x", True, "0"),
+            ("x*0", False, "x*0"),
+            ("x-x", False, "-x + x"),
+        ],
+    )
+    def test_valid_cancellations_preserve_simplification_setting(
+        self, a_sub: str, *, simplify_expression: bool, expected: str
+    ) -> None:
+        result = psu.try_parse_string_as_sympy(
+            a_sub,
+            ["x"],
+            simplify_expression=simplify_expression,
+        )
+
+        assert isinstance(result, psu.SympyParseSuccess)
+        assert str(result.expr) == expected
+
     @pytest.mark.parametrize("a_sub", INVALID_EXPRESSION_CASES)
     def test_invalid_expression(self, a_sub: str) -> None:
         with pytest.raises(psu.HasInvalidExpressionError):
@@ -840,6 +1203,14 @@ class TestExceptions:
     def test_escape_error(self, a_sub: str) -> None:
         with pytest.raises(psu.HasEscapeError):
             psu.convert_string_to_sympy(a_sub, self.VARIABLES)
+
+    def test_unicode_set_difference_rejected_when_sets_disabled(self) -> None:
+        with pytest.raises(psu.HasInvalidSymbolError):
+            psu.convert_string_to_sympy("{1} \u2216 {2}", allow_sets=False)
+
+    def test_fullwidth_backslash_rejected_when_sets_enabled(self) -> None:
+        with pytest.raises(psu.HasEscapeError):
+            psu.convert_string_to_sympy("{1} \uff3c {2}", allow_sets=True)
 
     @pytest.mark.parametrize("a_sub", INVALID_COMMENT_CASES)
     def test_comment_error(self, a_sub: str) -> None:
@@ -950,7 +1321,7 @@ class TestExceptions:
     def test_sets_syntax_errors_are_rejected(self, text: str) -> None:
         out = psu.try_parse_string_as_sympy(text, None, allow_sets=True)
         assert isinstance(out, psu.SympyParseFailure)
-        assert "syntax error" in out.error
+        assert "syntax error" in out.error or "invalid expression" in out.error
 
     @pytest.mark.parametrize(
         ("caret_spec", "with_vars"),
@@ -978,6 +1349,7 @@ class TestExceptions:
             ("xy!z * n", ()),
             # Invalid symbol after a valid symbol containing the same character
             ("ab + !a", ("ab",)),
+            ("n^2 + !sin", ()),
         ],
     )
     def test_error_caret_output(
@@ -994,6 +1366,38 @@ class TestExceptions:
         match = re.search(r"<pre>(.*?)</pre>", error_msg, re.DOTALL)
         assert match is not None
         assert match.group(1) == expected_caret
+
+    @pytest.mark.parametrize(
+        ("caret_spec", "variables", "options", "expected_error"),
+        [
+            ("{:!s i n:}", [], {"formula_editor": True}, 'mentions the function "sin"'),
+            (
+                "2\u03b1 + 3!\u03b1 + alpha_foo",
+                ["alpha_foo"],
+                {},
+                'invalid symbol "alpha"',
+            ),
+            (
+                "\u03b1+—2 !+-3",
+                ["alpha"],
+                {"formula_editor": True, "formula_editor_latex": r"\alpha+—2 \pm3"},
+                'invalid symbol "±"',
+            ),
+            ("\u03b1\n  y\n !z", ["alpha", "y", "z"], {}, "has a syntax error."),
+        ],
+    )
+    def test_symbolic_submission_caret_uses_raw_source_offset(
+        self,
+        caret_spec: str,
+        variables: list[str],
+        options: dict[str, Any],
+        expected_error: str,
+    ) -> None:
+        submission, expected_caret = _caret_template(caret_spec)
+        result = psu.try_parse_symbolic_submission(submission, variables, **options)
+        assert isinstance(result, psu.SympyParseFailure)
+        assert expected_error in result.error
+        assert f"<pre>{expected_caret}</pre>" in result.error
 
     SET_TYPE_ERROR_CARET_TEMPLATES = (
         "{1, 2} !/ {2, 3}",
@@ -1015,6 +1419,9 @@ class TestExceptions:
         "!Intersection(1, 2)",
         "!Intersection({}, 2)",
         "!Intersection( )",
+        "!Complement(1, 2)",
+        "!Complement({1})",
+        "!Complement({1}, {2}, {3})",
         "1 !U 2",
         "1 !| 2",
         "1 !cup 2",
@@ -1076,6 +1483,74 @@ class TestExceptions:
             assert match is not None, f"error message has no caret: {error_msg}"
             assert expected_caret == match.group(1)
 
+    @pytest.mark.parametrize(
+        "caret_spec",
+        [
+            "x !+ Reals",
+            "x !- Reals",
+            "x !* Reals",
+            "Reals !/ x",
+            "Reals !^ 2",
+            "!sin(Reals)",
+            "!abs(Reals)",
+            "!-Reals",
+            "x + !-Reals",
+        ],
+    )
+    def test_mixed_scalar_set_errors_are_independent_of_simplification(
+        self, caret_spec: str
+    ) -> None:
+        expr, expected_caret = _caret_template(caret_spec)
+        simplified_error = psu.validate_string_as_sympy(
+            expr,
+            ["x"],
+            allow_sets=True,
+        )
+        unsimplified_error = psu.validate_string_as_sympy(
+            expr,
+            ["x"],
+            allow_sets=True,
+            simplify_expression=False,
+        )
+
+        assert unsimplified_error == simplified_error
+        assert simplified_error is not None
+        match = re.search(r"<pre>(.*?)</pre>", simplified_error, re.DOTALL)
+        assert match is not None
+        assert match.group(1) == expected_caret
+
+    @pytest.mark.parametrize(
+        ("submission", "expected_error"),
+        [
+            ("q\x0b", 'invalid symbol "q"'),
+            ("n < 2\x0b", "invalid expression"),
+        ],
+    )
+    def test_diagnostic_tokenization_preserves_original_error(
+        self, submission: str, expected_error: str
+    ) -> None:
+        result = psu.try_parse_symbolic_submission(submission, self.VARIABLES)
+        assert isinstance(result, psu.SympyParseFailure)
+        assert expected_error in result.error
+
+    @pytest.mark.parametrize(
+        ("expr", "expected_error"),
+        [
+            ("sin(n) + sin", 'mentions the function "sin"'),
+            ("{1} U {2} | 3", "wrong types to |"),
+            ("sin() + sin(n)", "wrong number of arguments"),
+            ("12345 + (1 < 2)", "invalid expression"),
+            ("12345 + (1 +)", "syntax error"),
+        ],
+    )
+    def test_errors_without_unambiguous_source_locations_omit_caret(
+        self, expr: str, expected_error: str
+    ) -> None:
+        result = psu.try_parse_string_as_sympy(expr, self.VARIABLES, allow_sets=True)
+        assert isinstance(result, psu.SympyParseFailure)
+        assert expected_error in result.error
+        assert "<pre>" not in result.error
+
     def test_invalid_function_with_simplify_false(self) -> None:
         """Test that invalid function calls are caught with simplify_expression=False.
 
@@ -1095,6 +1570,7 @@ class TestExceptions:
         ("caret_spec", "expected"),
         [
             ("!sin(n, n)", "to 'sin', expected 1."),
+            ("!sin() + sinh(n)", "to 'sin', expected 1."),
             ("2 + 3*!cos(n, 1)", "to 'cos', expected 1."),
             ("!exp()", "to 'exp', expected 1."),
             # sympy.sqrt's second parameter is `evaluate`, so this was accepted as sqrt(n)
@@ -1141,6 +1617,15 @@ def test_get_items_list(items_string: str | None, expected_output: list[str]) ->
     assert psu.get_items_list(items_string) == expected_output
 
 
+def test_builtin_callable_functions_exclude_set_operators() -> None:
+    callable_functions = psu.get_builtin_callable_functions(allow_sets=True)
+
+    assert {"Interval", "FiniteSet", "Union", "Intersection", "Complement"} <= (
+        callable_functions
+    )
+    assert callable_functions.isdisjoint({"U", "cup", "cap", "∪", "∩"})  # ruff:ignore[ambiguous-unicode-character-string]
+
+
 class TestValidateNamesForConflicts:
     """Tests for validate_names_for_conflicts()."""
 
@@ -1160,6 +1645,14 @@ class TestValidateNamesForConflicts:
     def test_custom_function_conflicts_with_builtin(self) -> None:
         with pytest.raises(ValueError, match="cos"):
             psu.validate_names_for_conflicts("test", [], ["cos"])
+
+    def test_custom_complement_override_only_applies_to_functions(self) -> None:
+        psu.validate_names_for_conflicts("test", [], ["Complement"], allow_sets=True)
+
+        with pytest.raises(ValueError, match="Complement"):
+            psu.validate_names_for_conflicts(
+                "test", ["Complement"], [], allow_sets=True
+            )
 
     @pytest.mark.parametrize("conflicting_name", ["i", "j"])
     def test_complex_constants_only_conflict_when_enabled(

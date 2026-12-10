@@ -33,7 +33,7 @@ interface SideNavTabInfo {
   renderCondition?: (resLocals: UntypedResLocals) => boolean;
 }
 
-const sideNavPagesTabs = {
+export const sideNavPagesTabs = {
   course_admin: [
     {
       activePages: ['course_admin'],
@@ -223,6 +223,7 @@ function CourseNav({
   persistToggleState: boolean;
 }) {
   const courseSideNavPageTabs = sideNavPagesTabs.course_admin;
+  const courseName = truncateMiddle(resLocals.course.short_name, 22);
 
   return html`
     <div class="side-nav-header">
@@ -246,7 +247,7 @@ function CourseNav({
         <button
           type="button"
           class="btn dropdown-toggle border bg-white w-100 d-flex justify-content-between align-items-center mb-2"
-          aria-label="Change course"
+          aria-label="${courseName}: Change course"
           aria-haspopup="true"
           aria-expanded="false"
           data-bs-toggle="dropdown"
@@ -255,9 +256,7 @@ function CourseNav({
           hx-trigger="mouseover once, focus once, show.bs.dropdown once delay:200ms"
           hx-target="#sideNavCourseDropdownContent"
         >
-          <span title="${resLocals.course.short_name}">
-            ${truncateMiddle(resLocals.course.short_name, 22)}
-          </span>
+          <span title="${resLocals.course.short_name}"> ${courseName} </span>
         </button>
         <div class="dropdown-menu py-0 overflow-hidden">
           <div
@@ -301,6 +300,9 @@ function CourseInstanceNav({
   sideNavExpanded: boolean;
 }) {
   const courseInstanceSideNavPageTabs = sideNavPagesTabs.instance_admin;
+  const courseInstanceName = resLocals.course_instance
+    ? truncateMiddle(resLocals.course_instance.short_name, 22)
+    : 'Select...';
   return html`
     <div class="side-nav-header">
       <div class="header-text">Course instance</div>
@@ -311,7 +313,7 @@ function CourseInstanceNav({
           <button
             type="button"
             class="btn dropdown-toggle border bg-white w-100 d-flex justify-content-between align-items-center mb-2"
-            aria-label="Change course instance"
+            aria-label="${courseInstanceName}: Change course instance"
             aria-haspopup="true"
             aria-expanded="false"
             data-bs-toggle="dropdown"
@@ -323,11 +325,7 @@ function CourseInstanceNav({
             hx-target="#sideNavCourseInstancesDropdownContent"
           >
             <span title="${resLocals.course_instance?.short_name ?? ''}">
-              ${
-                resLocals.course_instance
-                  ? truncateMiddle(resLocals.course_instance.short_name, 22)
-                  : 'Select...'
-              }
+              ${courseInstanceName}
             </span>
           </button>
           <div class="dropdown-menu py-0 overflow-hidden">

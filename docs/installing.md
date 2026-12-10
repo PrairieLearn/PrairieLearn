@@ -22,7 +22,9 @@ Regardless of which operating system you are using, you will need to install the
 
 If you are running PrairieLearn with the example course only, you may skip this section.
 
-When you request your course, you will typically receive a GitHub repository URL to your course's content. You may use [Git](https://git-scm.com/) to clone (make a local copy of) this course content in your own computer. Make note of the directory you are cloning your course to. If you are working with multiple courses, you will need to store each course in a separate directory. For Windows users, it is recommended to [store your course content inside the WSL 2 instance](#storing-your-course-content-in-wsl-2) for better performance.
+You can find your course's Git repository URL under **Repository** on the **Course settings** page in PrairieLearn. If you get a **404** on GitHub or `Repository not found` when cloning, you don't have repository access yet — course Owners can grant themselves access from **Course settings**, and other staff can ask a course Owner. See [GitHub repository access](sync.md#github-repository-access) for step-by-step instructions and eligibility details.
+
+Once you have access, use [Git](https://git-scm.com/) to clone (make a local copy of) this course content on your own computer. Make note of the directory you are cloning your course to. If you are working with multiple courses, you will need to store each course in a separate directory. For Windows users, it is recommended to [store your course content inside the WSL 2 instance](#storing-your-course-content-in-wsl-2) for better performance.
 
 ## Running instructions
 

@@ -1,15 +1,12 @@
 import { ok as assert } from 'node:assert';
 import { promises as fsPromises } from 'node:fs';
-import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as path from 'path';
 
-import { ZipArchive } from 'archiver';
 import * as async from 'async';
 import debugfn from 'debug';
 import fs from 'fs-extra';
 import klaw from 'klaw';
-import mustache from 'mustache';
 import type { Socket } from 'socket.io';
 import * as tmp from 'tmp-promise';
 import { z } from 'zod';
@@ -33,6 +30,7 @@ import {
   WorkspaceSchema,
 } from './db-types.js';
 import * as issues from './issues.js';
+import { renderMustache } from './mustache.js';
 import * as socketServer from './socket-server.js';
 import * as workspaceHostUtils from './workspaceHost.js';
 
@@ -96,6 +94,12 @@ export class SubmissionFormatError extends Error {
   }
 }
 
+const pendingStartups = new Set<Promise<void>>();
+
+export async function stop() {
+  await Promise.allSettled(pendingStartups);
+}
+
 export function init(): void {
   assert(socketServer.io);
   workspaceUtils.init(socketServer.io);
@@ -145,14 +149,17 @@ function connection(socket: Socket) {
   });
 
   socket.on('startWorkspace', () => {
-    startup(workspace_id).catch(async (err) => {
-      logger.error(`Error starting workspace ${workspace_id}`, err);
-      await workspaceUtils.updateWorkspaceState(
-        workspace_id,
-        'stopped',
-        `Error! Click "Reboot" to try again. Detail: ${err}`,
-      );
-    });
+    const promise = startup(workspace_id)
+      .catch(async (err) => {
+        logger.error(`Error starting workspace ${workspace_id}`, err);
+        await workspaceUtils.updateWorkspaceState(
+          workspace_id,
+          'stopped',
+          `Error! Click "Reboot" to try again. Detail: ${err}`,
+        );
+      })
+      .finally(() => pendingStartups.delete(promise));
+    pendingStartups.add(promise);
   });
 
   socket.on('heartbeat', (callback?: (result: any) => void) => {
@@ -216,8 +223,13 @@ async function controlContainer(
 
     debug(`controlContainer: saving ${zipPath}`);
 
-    await fsPromises.writeFile(zipPath, body);
-    return zipPath;
+    try {
+      await fsPromises.writeFile(zipPath, body);
+      return zipPath;
+    } catch (error) {
+      await fs.remove(zipPath);
+      throw error;
+    }
   }
 
   if (res.ok) return;
@@ -438,13 +450,18 @@ async function initialize(workspace_id: string): Promise<InitializeResult> {
     targetPath: sourcePath,
   });
 
-  // Update permissions so that the directory and all contents are owned by the workspace user
-  for await (const file of klaw(sourcePath)) {
-    await fsPromises.chown(
-      file.path,
-      config.workspaceJobsDirectoryOwnerUid,
-      config.workspaceJobsDirectoryOwnerGid,
-    );
+  // Update permissions so that the directory and all contents are owned by the
+  // workspace user. Only root can change ownership; when running natively as a
+  // regular user, the container starts as root and the image's entrypoint
+  // handles ownership instead.
+  if (process.getuid?.() === 0) {
+    for await (const file of klaw(sourcePath)) {
+      await fsPromises.chown(
+        file.path,
+        config.workspaceJobsDirectoryOwnerUid,
+        config.workspaceJobsDirectoryOwnerGid,
+      );
+    }
   }
 
   if (fileGenerationErrors.length > 0) {
@@ -520,7 +537,7 @@ export async function generateWorkspaceFiles({
           if (!file.stats.isFile()) return null;
           return {
             name: generatedFileName,
-            buffer: mustache.render(
+            buffer: renderMustache(
               await fsPromises.readFile(file.path, { encoding: 'utf-8' }),
               mustacheParams,
             ),
@@ -701,6 +718,13 @@ export async function getGradedFiles(workspace_id: string): Promise<string | nul
     return null;
   }
 
+  if (workspace.state === 'launching') {
+    // Startup scripts may replace graded files while the container is launching.
+    throw new SubmissionFormatError(
+      'The workspace is still launching. Please try saving again once it is running.',
+    );
+  }
+
   if (workspace.state === 'running') {
     // Attempt to get the files directly from the host.
     try {
@@ -740,16 +764,16 @@ async function getGradedFilesFromFileSystem(workspace_id: string): Promise<strin
       throw new SubmissionFormatError(err.message);
     });
 
-  const archive = new ZipArchive();
-  const archiveCompleted = pipeline(archive, fs.createWriteStream(zipPath));
-
-  for (const file of gradedFiles) {
-    debug(`Zipping graded file ${path.join(remoteDir, file.path)} into ${zipPath}`);
-    archive.append(file.createReadStream(), { name: file.path });
+  try {
+    await workspaceUtils.writeWorkspaceGradedFilesArchive(
+      gradedFiles,
+      fs.createWriteStream(zipPath),
+    );
+  } catch (error) {
+    await fs.remove(zipPath);
+    throw error;
   }
-
-  await Promise.all([archive.finalize(), archiveCompleted]);
-  debug(`Zipped graded files as ${zipPath} (${archive.pointer()} total bytes)`);
+  debug(`Zipped graded files as ${zipPath}`);
   return zipPath;
 }
 
