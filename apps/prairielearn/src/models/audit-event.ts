@@ -252,7 +252,7 @@ export async function insertAuditEvents(events: InsertAuditEventParams[]): Promi
 
   const auditEvents = await queryRows(
     sql.insert_audit_events,
-    { events: JSON.stringify(resolvedEvents) },
+    { events: JSON.stringify(resolvedEvents), event_count: resolvedEvents.length },
     AuditEventSchema,
   );
 

@@ -72,6 +72,10 @@ WITH
         old_row jsonb,
         new_row jsonb
       )
+      -- Bound the planner's row estimate (jsonb_to_recordset defaults to 100 rows)
+      -- so small batches use PK index lookups instead of hash-joining unused tables.
+    LIMIT
+      $event_count
   )
 INSERT INTO
   audit_events AS ae (
