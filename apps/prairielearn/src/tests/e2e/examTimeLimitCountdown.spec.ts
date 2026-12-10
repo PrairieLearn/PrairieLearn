@@ -68,6 +68,16 @@ testWithCollection(
     await page.clock.fastForward(30_000);
     await expect.poll(draftExists).toBe(true);
 
+    let finishRequests = 0;
+    await page.route(page.url(), async (route) => {
+      const request = route.request();
+      if (request.method() === 'POST' && request.postDataJSON().__action === 'timeLimitFinish') {
+        finishRequests++;
+        // Let the pending display update run before the first finish request completes.
+        if (finishRequests === 1) await page.clock.fastForward(1_000);
+      }
+      await route.continue();
+    });
     // Reject a navigation prompt so that only an unattended finish can succeed.
     page.on('dialog', (dialog) => dialog.dismiss());
     await page.context().addCookies([
@@ -80,6 +90,7 @@ testWithCollection(
     await page.clock.fastForward(60_000);
 
     await expect(page.getByRole('dialog', { name: 'Time limit expired' })).toBeVisible();
+    expect(finishRequests).toBe(1);
     expect(await draftExists()).toBe(true);
   },
 );
