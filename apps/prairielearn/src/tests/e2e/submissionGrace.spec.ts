@@ -575,3 +575,45 @@ test('restores an unsaved answer when an offline tab confirms the time limit was
   await expect(answer).toHaveValue('17');
   await answer.fill('23');
 });
+
+test('offers to save when the only edit removes a previously submitted file', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id, {
+    assessmentTid: 'exam25-printingAutomated',
+    qid: 'manualGrade/codeUpload',
+  });
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  const chooseFile = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: /Drop files here or click to upload/ }).click();
+  await (
+    await chooseFile
+  ).setFiles({
+    name: 'fib.py',
+    mimeType: 'text/x-python',
+    buffer: Buffer.from('def fib(n): return 1\n'),
+  });
+  await expect(page.getByText(/^uploaded at /)).toBeVisible();
+  await page.getByRole('button', { name: /^Save(?: only)?$/ }).click();
+  await expect(page.getByText('uploaded and submitted', { exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  await page.clock.fastForward(61_000);
+  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
+  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(page).toHaveURL(exam.overviewUrl);
+  const submission = await queryRow(
+    sql.select_latest_submission,
+    { instance_question_id: exam.instanceQuestionId },
+    SubmissionSchema,
+  );
+  expect(submission.submitted_answer?._files ?? []).toEqual([]);
+  expect(submission.grace_period_save_uuid).not.toBeNull();
+});
