@@ -10,6 +10,8 @@ export const MCP_PATH = '/pl/mcp';
  */
 export const OAUTH_SCOPES = {
   'skills:read': "Read PrairieLearn's guides for working with and managing courses",
+  'course:sync':
+    'Sync courses you can edit, so that changes pushed to their repositories take effect',
 } as const;
 
 export type OauthScope = keyof typeof OAUTH_SCOPES;
@@ -17,11 +19,12 @@ export type OauthScope = keyof typeof OAUTH_SCOPES;
 /** Short labels for scope badges on the user settings page. */
 export const OAUTH_SCOPE_LABELS: Record<OauthScope, string> = {
   'skills:read': 'Read PrairieLearn guides',
+  'course:sync': 'Sync courses',
 };
 
 export const OAUTH_SCOPE_NAMES = Object.keys(OAUTH_SCOPES) as OauthScope[];
 
-function getOrigin() {
+export function getOrigin() {
   const host = config.serverCanonicalHost ?? `http://localhost:${config.serverPort}`;
   return host.replace(/\/+$/, '');
 }

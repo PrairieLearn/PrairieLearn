@@ -1,9 +1,4 @@
-import {
-  OAUTH_SCOPES,
-  OAUTH_SCOPE_NAMES,
-  type OauthScope,
-  isLoopbackHostname,
-} from '../../mcp/oauth/config.js';
+import { OAUTH_SCOPES, type OauthScope, isLoopbackHostname } from '../../mcp/oauth/config.js';
 
 /**
  * Classifies the redirect target as a local app or external website.
@@ -21,12 +16,14 @@ function redirectTarget(redirectUri: string) {
 
 const SCOPE_ICONS: Record<OauthScope, string> = {
   'skills:read': 'bi-book',
+  'course:sync': 'bi-arrow-repeat',
 };
 
 export function ApprovalForm({
   clientName,
   clientHost,
   redirectUri,
+  scopes,
   userName,
   userUid,
   csrfToken,
@@ -34,6 +31,7 @@ export function ApprovalForm({
   clientName: string;
   clientHost: string | null;
   redirectUri: string;
+  scopes: OauthScope[];
   userName: string;
   userUid: string;
   csrfToken: string;
@@ -96,7 +94,7 @@ export function ApprovalForm({
               Permissions requested
             </h2>
             <ul className="list-group list-group-flush border rounded-2 mb-0">
-              {OAUTH_SCOPE_NAMES.map((scope) => (
+              {scopes.map((scope) => (
                 <li
                   key={scope}
                   className="list-group-item d-flex align-items-start gap-3 py-2 px-3"

@@ -1,8 +1,29 @@
+import { Redis } from 'ioredis';
+
 import { HttpStatusError } from '@prairielearn/error';
 import { logger } from '@prairielearn/logger';
 import * as Sentry from '@prairielearn/sentry';
+import { IdSchema } from '@prairielearn/zod';
 
+import { config } from '../../../lib/config.js';
+import { RedisRateLimiter } from '../../../lib/redis-rate-limiter.js';
 import type { McpAuth } from '../auth.js';
+
+export const CourseIdSchema = IdSchema.describe(
+  'The course\'s ID: the number after "/pl/course/" in the address of any of its PrairieLearn pages.',
+);
+
+export function makeToolLimiter(name: string) {
+  return new RedisRateLimiter({
+    redis: () => {
+      const redis = new Redis<'legacy'>(config.nonVolatileRedisUrl!);
+      redis.on('error', (err) => logger.error(`MCP ${name} limiter Redis error`, err));
+      return redis;
+    },
+    keyPrefix: () => `${config.cacheKeyPrefix}mcp-${name}:`,
+    intervalSeconds: 60,
+  });
+}
 
 export function reply(text: string, isError = false) {
   return { content: [{ type: 'text' as const, text }], isError };

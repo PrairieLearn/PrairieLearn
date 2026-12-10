@@ -12,6 +12,7 @@ import { features } from '../../../lib/features/index.js';
 import { typedAsyncHandler } from '../../../lib/res-locals.js';
 import {
   OAUTH_SCOPE_NAMES,
+  type OauthScope,
   clientHostFromId,
   getMcpResource,
   isMcpResource,
@@ -23,6 +24,14 @@ import { updateOauthGrantClientName } from '../../models/oauth-record.js';
 import { ApprovalForm } from './agentApproval.html.js';
 
 const router = Router();
+
+/**
+ * The supported scopes the agent asked for, which are the ones the user is asked to allow.
+ */
+function requestedScopes(scope: unknown): OauthScope[] {
+  const requested = new Set(typeof scope === 'string' ? scope.split(' ') : []);
+  return OAUTH_SCOPE_NAMES.filter((name) => requested.has(name));
+}
 
 router.use(
   typedAsyncHandler<'plain'>(async (req, res, next) => {
@@ -82,6 +91,14 @@ router.get(
       provider,
       details: { params },
     } = await loadInteractionDetails(req, res);
+    const scopes = requestedScopes(params.scope);
+    if (scopes.length === 0) {
+      await provider.interactionFinished(req, res, {
+        error: 'invalid_scope',
+        error_description: 'No supported scope was requested.',
+      });
+      return;
+    }
     const client = await findClient(provider, z.string().parse(params.client_id));
     const { authn_user } = res.locals;
     res.send(
@@ -94,6 +111,7 @@ router.get(
             clientName={sanitizeClientName(client.clientName) ?? 'An unnamed app'}
             clientHost={clientHostFromId(client.clientId)}
             redirectUri={z.string().parse(params.redirect_uri)}
+            scopes={scopes}
             userName={authn_user.name ?? authn_user.uid}
             userUid={authn_user.uid}
             csrfToken={res.locals.__csrf_token}
@@ -120,20 +138,33 @@ router.post(
       return;
     }
 
+    const scopesList = requestedScopes(params.scope);
+    if (scopesList.length === 0) {
+      await provider.interactionFinished(req, res, {
+        error: 'invalid_scope',
+        error_description: 'No supported scope was requested.',
+      });
+      return;
+    }
+
     const clientId = z.string().parse(params.client_id);
     const client = await findClient(provider, clientId);
 
     const accountId = res.locals.authn_user.id;
     const grant = new provider.Grant({ accountId, clientId });
-    grant.addOIDCScope(OAUTH_SCOPE_NAMES.join(' '));
+    // The scopes are the MCP server's, and its tokens are the only ones issued. The library also
+    // has to know them as its own, because agents name them when they authorize, and then expects
+    // them granted as its own too.
+    const scopes = scopesList.join(' ');
+    grant.addOIDCScope(scopes);
     // oidc-provider advertises `openid` in authorization-server metadata; reject it explicitly so
     // clients that request it do not bounce back to approval in a loop.
     grant.rejectOIDCScope('openid');
-    grant.addResourceScope(getMcpResource(), OAUTH_SCOPE_NAMES.join(' '));
+    grant.addResourceScope(getMcpResource(), scopes);
     const requestedResources = Array.isArray(params.resource) ? params.resource : [params.resource];
     for (const resource of requestedResources) {
       if (isMcpResource(resource) && resource !== getMcpResource()) {
-        grant.addResourceScope(resource, OAUTH_SCOPE_NAMES.join(' '));
+        grant.addResourceScope(resource, scopes);
       }
     }
     const grantId = await runInTransactionAsync(async () => {

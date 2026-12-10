@@ -8,10 +8,14 @@ import { selectOptionalUserById } from '../../models/user.js';
 
 import { findActiveAccessToken } from './oauth/provider.js';
 
-/** Who an MCP request acts for, and through which connection, taken from its access token. */
+/**
+ * Who an MCP request acts for, through which connection, and what the user allowed, taken from its
+ * access token.
+ */
 const McpAuthSchema = z.object({
   user_id: IdSchema,
   oauth_grant_id: z.string(),
+  scopes: z.array(z.string()),
 });
 export type McpAuth = z.infer<typeof McpAuthSchema>;
 
@@ -44,5 +48,5 @@ export async function verifyAccessToken(token: string): Promise<AuthInfo> {
 }
 
 export function mcpAuthFromAuthInfo(authInfo: AuthInfo | undefined): McpAuth {
-  return McpAuthSchema.parse(authInfo?.extra);
+  return McpAuthSchema.parse({ ...authInfo?.extra, scopes: authInfo?.scopes });
 }
