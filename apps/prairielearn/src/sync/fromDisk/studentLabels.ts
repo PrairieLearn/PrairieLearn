@@ -1,7 +1,8 @@
 import { execute, runInTransactionAsync } from '@prairielearn/postgres';
 
 import { type CourseInstance } from '../../lib/db-types.js';
-import { insertAuditEvent } from '../../models/audit-event.js';
+import { lockEnrollments } from '../../lib/enrollment/lock.js';
+import { type InsertAuditEventParams, insertAuditEvents } from '../../models/audit-event.js';
 import {
   createStudentLabel,
   deleteStudentLabel,
@@ -55,6 +56,8 @@ export async function syncStudentLabels(
       await updateStudentLabel({ label: existing, name: label.name, color: label.color });
     }
 
+    const affectedEnrollmentIds = new Set<string>();
+    const auditEvents: InsertAuditEventParams[] = [];
     for (const label of labelsToDelete) {
       const enrollments = await selectEnrollmentsInStudentLabel(label);
       const labelEnrollments = await selectStudentLabelEnrollmentsForLabel(label);
@@ -62,7 +65,8 @@ export async function syncStudentLabels(
       const userIdByEnrollmentId = new Map(enrollments.map((e) => [e.id, e.user_id]));
 
       for (const sle of labelEnrollments) {
-        await insertAuditEvent({
+        affectedEnrollmentIds.add(sle.enrollment_id);
+        auditEvents.push({
           tableName: 'student_label_enrollments',
           action: 'delete',
           actionDetail: 'enrollment_removed',
@@ -76,8 +80,16 @@ export async function syncStudentLabels(
           context: { label_name: label.name },
         });
       }
+    }
 
+    // Lock affected enrollments before deleting labels so concurrent label
+    // mutations acquire locks in the same enrollment -> membership order.
+    await lockEnrollments(affectedEnrollmentIds);
+
+    for (const label of labelsToDelete) {
       await deleteStudentLabel(label);
     }
+
+    await insertAuditEvents(auditEvents);
   });
 }

@@ -258,15 +258,15 @@ describe('denial by message', () => {
       },
     ];
     expect(missedTurns(denial, undefined)).toEqual([
-      'PrairieLearn: The instructor denied the submitted changes by sending this message.',
+      'PrairieLearn: The instructor denied the pending request by sending this message.',
       'Staff: Use three midterms',
       'You: Switching to three midterms.',
     ]);
   });
 });
 
-it('describes a result that went with a message before it in catch-up', () => {
-  const carried: UIMessage[] = [
+it('places carried review results before the message and inline results after it in catch-up', () => {
+  const history: UIMessage[] = [
     { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Was that saved?' }] },
     {
       id: 'a1',
@@ -278,12 +278,20 @@ it('describes a result that went with a message before it in catch-up', () => {
           data: { reviewId: 'r1', summary: 'The changes were saved.' },
         },
         { type: 'text', text: 'Yes, they were saved.' },
+        { type: 'data-review', id: 'r2', data: { reviewId: 'r2', action: 'close_issues' } },
+        {
+          type: 'data-review-result',
+          id: 'review-result:r2',
+          data: { reviewId: 'r2', summary: 'Closed 1 issue.', inline: true },
+        },
       ],
     },
   ];
-  expect(missedTurns(carried, undefined)).toEqual([
+  expect(missedTurns(history, undefined)).toEqual([
     'PrairieLearn: The changes were saved.',
     'Staff: Was that saved?',
     'You: Yes, they were saved.',
+    'You: [Requested the action close_issues.]',
+    'PrairieLearn: Closed 1 issue.',
   ]);
 });

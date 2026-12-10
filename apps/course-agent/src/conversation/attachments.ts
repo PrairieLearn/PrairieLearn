@@ -154,7 +154,8 @@ export function formatRequest(text: string, attachments: Attachment[], images: S
   return [
     '\n# Files mentioned by the user:\n\n',
     files.join('\n'),
-    `\n## My request:\n${text}\n`,
+    // Staff can send files without a message, often to answer a request for them.
+    text.trim() ? `\n## My request:\n${text}\n` : '',
   ].join('');
 }
 
