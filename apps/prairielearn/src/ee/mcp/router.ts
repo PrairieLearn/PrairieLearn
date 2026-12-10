@@ -169,7 +169,7 @@ function reportError(err: Error) {
 const mcpHandler = toNodeHandler(
   createMcpHandler((ctx) => buildMcpServer(mcpAuthFromAuthInfo(ctx.authInfo)), {
     // Client 4xx transport rejections (missing Content-Type/Accept, bad version) should not page Sentry.
-    onerror: (err) => logger.warn('MCP request rejected', { err }),
+    onerror: (err) => logger.verbose('MCP request rejected', { err }),
     maxSubscriptions: 0,
   }),
   { onerror: reportError },
