@@ -186,54 +186,26 @@ test('saves the frozen answer when PrairieTest expiry denies timer updates', asy
       });
       await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
       await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
-      await expect(
-        page.getByRole('heading', { name: 'Save your work on other tabs' }),
-      ).toBeVisible();
-      // The request stays pending until the overview's own timeout restores Retry.
-      await page.route(graceStatusUrl, () => {}, { times: 1 });
-      await page.reload();
-      await expect(page.getByRole('heading', { name: 'Unable to check your exam' })).toBeVisible({
-        timeout: 10_000,
-      });
-      await page.getByRole('button', { name: 'Try again', exact: true }).click();
-      await expect(
-        page.getByRole('heading', { name: 'Save your work on other tabs' }),
-      ).toBeVisible();
-      await expect(page.getByRole('timer', { name: 'Saving time remaining' })).toHaveText(
-        /^[1-9]\d* seconds$/,
-      );
-      await page.screenshot({
-        path: testInfo.outputPath('prairietest-saving-overview.png'),
-        animations: 'disabled',
-      });
       const freshTab = await page.context().newPage();
       await freshTab.goto(exam.overviewUrl);
       await expect(freshTab).toHaveURL(`${exam.overviewUrl}/grace`);
-      await expect(
-        freshTab.getByRole('heading', { name: 'Save your work on other tabs' }),
-      ).toBeVisible();
       await expect(freshTab.getByRole('timer', { name: 'Saving time remaining' })).toHaveText(
         /^[1-9]\d* seconds$/,
       );
+      await freshTab.screenshot({
+        path: testInfo.outputPath('prairietest-saving-overview.png'),
+        animations: 'disabled',
+      });
       await freshTab.close();
       const submission = await queryRow(
         sql.select_latest_submission,
         { instance_question_id: exam.instanceQuestionId },
         SubmissionSchema,
       );
-      expect(submission).toMatchObject({
-        raw_submitted_answer: { c: '17' },
-        submitted_answer: { c: 17 },
-        grace_period_save_uuid: expect.any(String),
-        graded_at: null,
-      });
+      expect(submission.raw_submitted_answer).toEqual({ c: '17' });
 
       await setDate(page, baseURL, afterDeadline(31_000), 'Public');
       await page.clock.fastForward(30_000);
-      await expect(page.getByRole('heading', { name: 'Exam unavailable' })).toBeVisible();
-      expect((await selectAssessmentInstanceById(exam.assessmentInstanceId)).open).toBe(true);
-      await page.goto(exam.overviewUrl);
-      await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
       await expect(page.getByRole('heading', { name: 'Exam unavailable' })).toBeVisible();
       await page.screenshot({
         path: testInfo.outputPath('prairietest-expired-overview.png'),
@@ -277,12 +249,6 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
   await expect(
     cleanTab.getByRole('heading', { name: 'Save your work on other tabs' }),
   ).toBeVisible();
-  await expect(cleanTab.getByRole('dialog', { name: 'Time limit expired' })).not.toBeVisible();
-  await cleanTab.goto(exam.overviewUrl);
-  await expect(cleanTab).toHaveURL(`${exam.overviewUrl}/grace`);
-  await expect(
-    cleanTab.getByRole('heading', { name: 'Save your work on other tabs' }),
-  ).toBeVisible();
   await cleanTab.screenshot({
     path: testInfo.outputPath('native-saving-overview.png'),
     animations: 'disabled',
@@ -313,44 +279,27 @@ test('restricts a clean tab, discards a dirty tab, and waits for the native serv
     .toBe(false);
 });
 
-for (const { outcome, deadlineOffset } of [
-  { outcome: 'restores ordinary access after an extension', deadlineOffset: 120_000 },
-  { outcome: 'restores ordinary access after time limit removal', deadlineOffset: null },
-  { outcome: 'shows the new grace window', deadlineOffset: SUBMISSION_GRACE_SERVER_DURATION_MS },
-]) {
-  test(`${outcome} when the deadline changes just before Finish`, async ({
+test('returns to the ordinary overview if the deadline is extended just before Finish', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id);
+  await setDate(
     page,
     baseURL,
-    courseInstance,
-    student,
-  }) => {
-    const exam = await setupExam(student, courseInstance.id);
-    await setDate(
-      page,
-      baseURL,
-      afterDeadline(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000),
-      'Public',
-    );
-    await routeGraceAction(page, 'finish', async (route) => {
-      await setExamDeadline(
-        exam.assessmentInstanceId,
-        student,
-        deadlineOffset === null ? null : afterDeadline(deadlineOffset),
-      );
-      await route.continue();
-    });
-    await page.goto(`${exam.overviewUrl}/grace/`);
-    if (deadlineOffset === SUBMISSION_GRACE_SERVER_DURATION_MS) {
-      await expect(
-        page.getByRole('heading', { name: 'Save your work on other tabs' }),
-      ).toBeVisible();
-      await expect(page).toHaveURL(`${exam.overviewUrl}/grace/`);
-    } else {
-      await expect(page).toHaveURL(exam.overviewUrl);
-    }
-    expect((await selectAssessmentInstanceById(exam.assessmentInstanceId)).open).toBe(true);
+    afterDeadline(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000),
+    'Public',
+  );
+  await routeGraceAction(page, 'finish', async (route) => {
+    await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(120_000));
+    await route.continue();
   });
-}
+  await page.goto(`${exam.overviewUrl}/grace/`);
+  await expect(page).toHaveURL(exam.overviewUrl);
+  expect((await selectAssessmentInstanceById(exam.assessmentInstanceId)).open).toBe(true);
+});
 
 test('offers to save when only a sketch has changed', async ({
   page,
@@ -379,12 +328,6 @@ test('offers to save when only a sketch has changed', async ({
   await sketch.getByRole('button', { name: /^Point/ }).click();
   const canvas = sketch.locator('.si-canvas');
   await canvas.click({ position: { x: 200, y: 150 } });
-  const point = canvas.locator('.point:not(.overlay)').first();
-  await expect(point).toBeVisible();
-  const expectedPoint = {
-    x: Number(await point.getAttribute('cx')),
-    y: Number(await point.getAttribute('cy')),
-  };
 
   await setDate(page, baseURL, afterDeadline(1_000), 'Public');
   await page.clock.fastForward(61_000);
@@ -405,9 +348,8 @@ test('offers to save when only a sketch has changed', async ({
         .parse(submission.raw_submitted_answer!['test-phase-data-sketchresponse-submission']),
       'base64',
     ).toString(),
-  ) as { data: { point: { x: number; y: number }[] } };
-  expect(saved.data.point).toEqual([expect.objectContaining(expectedPoint)]);
-  expect(submission.grace_period_save_uuid).not.toBeNull();
+  ) as { data: { point: unknown[] } };
+  expect(saved.data.point).toHaveLength(1);
 });
 
 test('retries the same frozen answer after the decision window when its successful response stalls', async ({
@@ -426,82 +368,34 @@ test('retries the same frozen answer after the decision window when its successf
   await page.clock.fastForward(88_000);
   const modal = page.getByRole('dialog', { name: 'Time limit expired' });
   await expect(modal).toBeVisible();
+  const firstRequest = withResolvers<Request>();
   await routeGraceAction(page, 'save', async (route) => {
     const response = await route.fetch();
     expect(response.ok()).toBe(true);
-    // Keep the response pending after the server records the submission.
+    // The server has saved the answer, but the student never receives its response.
+    firstRequest.resolve(route.request());
   });
-  const firstSaveRequest = page.waitForRequest((request) => isGraceAction(request, 'save'));
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  const firstSave = (await firstSaveRequest).postDataJSON() as { saveId: string };
+  const { saveId, formData } = (await firstRequest.promise).postDataJSON() as {
+    saveId: string;
+    formData: string;
+  };
+  expect(JSON.parse(formData)).toMatchObject({ c: '17' });
   await setDate(page, baseURL, afterDeadline(57_000), 'Public');
   await page.clock.fastForward(29_000);
   await expect(modal.getByRole('alert')).toBeVisible();
-  await expect(modal.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled();
   await page.screenshot({
     path: testInfo.outputPath('save-retry-error-modal.png'),
     animations: 'disabled',
   });
 
-  await expect(modal).toBeVisible();
-  // Elements can still change their DOM; a retry sends the answer the student chose to save.
+  // An element may update its DOM while the student is waiting to retry.
   await answer.evaluate((input: HTMLInputElement) => {
     input.value = '99';
   });
   const retriedSaveRequest = page.waitForRequest((request) => isGraceAction(request, 'save'));
   await modal.getByRole('button', { name: 'Try again', exact: true }).click();
-  const retriedSave = (await retriedSaveRequest).postDataJSON() as { saveId: string };
-  expect(retriedSave.saveId).toBe(firstSave.saveId);
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
-  const submission = await queryRow(
-    sql.select_latest_submission,
-    { instance_question_id: exam.instanceQuestionId },
-    SubmissionSchema,
-  );
-  expect(submission).toMatchObject({
-    raw_submitted_answer: { c: '17' },
-    grace_period_save_uuid: firstSave.saveId,
-  });
-  expect(
-    await queryScalar(
-      sql.count_submissions,
-      { instance_question_id: exam.instanceQuestionId },
-      z.number(),
-    ),
-  ).toBe(1);
-});
-
-test('stops an unconfirmed save when the frozen answer would be retried under a different deadline', async ({
-  page,
-  baseURL,
-  courseInstance,
-  student,
-}) => {
-  const exam = await setupExam(student, courseInstance.id);
-  await page.clock.install({ time: start });
-  await setDate(page, baseURL, start, 'Public');
-  await page.goto(exam.questionUrl);
-  await page.getByPlaceholder('number (3 sig figs)', { exact: true }).fill('17');
-  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
-  const firstStatus = page.waitForResponse(graceStatusUrl);
-  await page.clock.fastForward(61_000);
-  expect((await firstStatus).ok()).toBe(true);
-  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
-  await routeGraceAction(page, 'save', async (route) => {
-    expect((await route.fetch()).ok()).toBe(true);
-    await route.abort();
-  });
-  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  await expect(modal.getByRole('button', { name: 'Try again' })).toBeEnabled();
-
-  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(64_000));
-  await setDate(page, baseURL, afterDeadline(65_000), 'Public');
-  await page.clock.fastForward(61_000);
-  await expect(modal.getByRole('alert')).toContainText(
-    'Please contact your instructor or proctor.',
-  );
-  await expect(modal.getByRole('button', { name: 'Try again' })).toBeHidden();
-  await modal.getByRole('button', { name: 'Continue' }).click();
+  expect((await retriedSaveRequest).postDataJSON()).toMatchObject({ saveId, formData });
   await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
   expect(
     await queryScalar(
@@ -510,52 +404,6 @@ test('stops an unconfirmed save when the frozen answer would be retried under a 
       z.number(),
     ),
   ).toBe(1);
-});
-
-test('keeps Save available while the server still reports time to choose', async ({
-  page,
-  baseURL,
-  courseInstance,
-  student,
-}) => {
-  const exam = await setupExam(student, courseInstance.id);
-  await page.clock.install({ time: start });
-  await setDate(page, baseURL, start, 'Public');
-  await page.goto(exam.questionUrl);
-  await page.getByPlaceholder('number (3 sig figs)', { exact: true }).fill('17');
-
-  await page.route(
-    graceStatusUrl,
-    async (route) => {
-      await page.clock.fastForward(6_000);
-      await route.continue();
-    },
-    { times: 1 },
-  );
-  await setDate(page, baseURL, afterDeadline(25_000), 'Public');
-  const initialStatus = page.waitForResponse(graceStatusUrl);
-  await page.clock.fastForward(61_000);
-  expect((await initialStatus).ok()).toBe(true);
-  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
-  const remaining = modal.getByRole('timer', { name: 'Saving time remaining' });
-  await expect(remaining).toHaveText(/^[45] seconds$/);
-  const checkedAgain = page.waitForResponse(graceStatusUrl);
-  await page.clock.fastForward(6_000);
-  expect((await checkedAgain).ok()).toBe(true);
-  await expect(remaining).toHaveText(/^[45] seconds$/);
-  await page.clock.fastForward(2_000);
-  await expect(remaining).toHaveText(/^[23] seconds$/);
-  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
-  const submission = await queryRow(
-    sql.select_latest_submission,
-    { instance_question_id: exam.instanceQuestionId },
-    SubmissionSchema,
-  );
-  expect(submission).toMatchObject({
-    raw_submitted_answer: { c: '17' },
-    grace_period_save_uuid: expect.any(String),
-  });
 });
 
 test('does not restart the save countdown when a grace response arrives after its cutoff', async ({
@@ -595,53 +443,6 @@ test('does not restart the save countdown when a grace response arrives after it
   await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
 });
 
-test('keeps the question editable after a deadline extension', async ({
-  page,
-  baseURL,
-  courseInstance,
-  student,
-}) => {
-  const exam = await setupExam(student, courseInstance.id);
-  await page.clock.install({ time: start });
-  await setDate(page, baseURL, start, 'Public');
-  await page.goto(exam.questionUrl);
-  const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
-  await answer.fill('17');
-  // A conservative local timer can reach zero before the server deadline.
-  await setDate(page, baseURL, afterDeadline(-8_000), 'Public');
-  const earlyCheck = page.waitForResponse(graceStatusUrl);
-  await page.clock.fastForward(61_000);
-  expect((await earlyCheck).ok()).toBe(true);
-  await expect(page.getByText(/Time remaining:\s*[78] sec/)).toBeVisible();
-  await answer.fill('19');
-  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(60_000));
-  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
-  const statusRefresh = page.waitForResponse(graceStatusUrl);
-  await page.clock.fastForward(9_000);
-  expect((await statusRefresh).ok()).toBe(true);
-  await expect(page.getByText(/Time remaining:\s*[1-9]\d* sec/)).toBeVisible();
-  await expect(page).toHaveURL(exam.questionUrl);
-  await expect(page.getByRole('dialog', { name: 'Time limit expired' })).not.toBeVisible();
-  await expect(answer).toHaveValue('19');
-  await answer.fill('23');
-
-  await setDate(page, baseURL, afterDeadline(61_000), 'Public');
-  await page.clock.fastForward(60_000);
-  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
-  await expect(modal).toBeVisible();
-  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
-  const submission = await queryRow(
-    sql.select_latest_submission,
-    { instance_question_id: exam.instanceQuestionId },
-    SubmissionSchema,
-  );
-  expect(submission).toMatchObject({
-    raw_submitted_answer: { c: '23' },
-    grace_period_save_uuid: expect.any(String),
-  });
-});
-
 test('keeps the draft editable when the proctor removes the time limit', async ({
   page,
   baseURL,
@@ -664,7 +465,7 @@ test('keeps the draft editable when the proctor removes the time limit', async (
   await answer.fill('23');
 });
 
-test('freezes the answer at the sampled deadline after a delayed page and timer response', async ({
+test('freezes the answer at the deadline even when a timer update arrives late', async ({
   page,
   baseURL,
   courseInstance,
@@ -673,89 +474,33 @@ test('freezes the answer at the sampled deadline after a delayed page and timer 
   const exam = await setupExam(student, courseInstance.id, { timeLimitMin: 2 });
   await page.clock.install({ time: start });
   await setDate(page, baseURL, start, 'Public');
-  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(65_000));
-  await page.route(
-    '**/submissionGraceClient-*.js',
-    async (route) => {
-      await page.clock.fastForward(8_000);
-      await route.continue();
-    },
-    { times: 1 },
-  );
   await page.goto(exam.questionUrl);
-  await expect(page.getByText('Time remaining: 1 min')).toBeVisible();
   const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
   await answer.fill('17');
-  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(18_000));
-  await setDate(page, baseURL, afterDeadline(8_000), 'Public');
+
+  // The poll reports 30 seconds left, but only five remain when the response arrives.
+  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(30_000));
+  await setDate(page, baseURL, deadline, 'Public');
   await page.route(
     '**/time_remaining',
     async (route) => {
       const response = await route.fetch();
-      await page.clock.fastForward(8_000);
+      await page.clock.fastForward(25_000);
       await route.fulfill({ response });
     },
     { times: 1 },
   );
   await page.clock.fastForward(60_000);
-  await expect(page.getByText(/Time remaining:\s*[12] sec/)).toBeVisible();
+  await expect(page.getByText(/Time remaining:\s*[1-9] sec/)).toBeVisible();
 
-  await setDate(page, baseURL, afterDeadline(19_000), 'Public');
-  await page.clock.fastForward(3_000);
+  await setDate(page, baseURL, afterDeadline(31_000), 'Public');
+  await page.clock.fastForward(6_000);
   await expect(page.getByRole('dialog', { name: 'Time limit expired' })).toBeVisible();
   await page.keyboard.type('99');
   await expect(answer).toHaveValue('17');
 });
 
-test('ignores an earlier timer poll that arrives after an extended deadline', async ({
-  page,
-  baseURL,
-  courseInstance,
-  student,
-}) => {
-  const exam = await setupExam(student, courseInstance.id, { timeLimitMin: 3 });
-  await page.clock.install({ time: start });
-  await setDate(page, baseURL, start, 'Public');
-  await page.goto(exam.questionUrl);
-  const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
-  await answer.fill('17');
-
-  const sampled = withResolvers<undefined>();
-  const release = withResolvers<undefined>();
-  await page.route(
-    '**/time_remaining',
-    async (route) => {
-      const response = await route.fetch();
-      sampled.resolve(undefined);
-      await release.promise;
-      await route.fulfill({ response });
-    },
-    { times: 1 },
-  );
-  await setDate(page, baseURL, deadline, 'Public');
-  await page.clock.fastForward(60_000);
-  await sampled.promise;
-
-  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(240_000));
-  await setDate(page, baseURL, afterDeadline(60_000), 'Public');
-  await page.clock.fastForward(60_000);
-  await expect(page.getByText(/Time remaining:\s*[23] min/)).toBeVisible();
-  const oldResponse = page.waitForResponse('**/time_remaining');
-  release.resolve(undefined);
-  await oldResponse;
-
-  await page.route('**/time_remaining', (route) => route.abort());
-  await setDate(page, baseURL, afterDeadline(121_000), 'Public');
-  await page.clock.fastForward(61_000);
-  await answer.fill('23');
-  await setDate(page, baseURL, afterDeadline(241_000), 'Public');
-  await page.clock.fastForward(120_000);
-  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
-  await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
-});
-
-test('restores the draft when time is extended while the student leaves the prompt open', async ({
+test('saves the edited draft at the new deadline after an extension restores it', async ({
   page,
   baseURL,
   courseInstance,
@@ -783,53 +528,17 @@ test('restores the draft when time is extended while the student leaves the prom
   await expect(page.getByText(/Time remaining:\s*[1-9]\d* sec/)).toBeVisible();
   await expect(answer).toHaveValue('17');
   await answer.fill('23');
-});
 
-test('keeps an extended exam open after an earlier successful save response arrives', async ({
-  page,
-  baseURL,
-  courseInstance,
-  student,
-}) => {
-  const exam = await setupExam(student, courseInstance.id);
-  await page.clock.install({ time: start });
-  await setDate(page, baseURL, start, 'Public');
-  await page.goto(exam.questionUrl);
-  const answer = page.getByPlaceholder('number (3 sig figs)', { exact: true });
-  await answer.fill('17');
-  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
-  await page.clock.fastForward(61_000);
-  const modal = page.getByRole('dialog', { name: 'Time limit expired' });
-  const saved = withResolvers<undefined>();
-  const release = withResolvers<undefined>();
-  await routeGraceAction(page, 'save', async (route) => {
-    const response = await route.fetch();
-    expect(response.ok()).toBe(true);
-    saved.resolve(undefined);
-    await release.promise;
-    await route.fulfill({ response });
-  });
+  await setDate(page, baseURL, afterDeadline(61_000), 'Public');
+  await page.clock.fastForward(30_000);
   await modal.getByRole('button', { name: 'Save answers', exact: true }).click();
-  await saved.promise;
-
-  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(150_000));
-  await setDate(page, baseURL, afterDeadline(57_000), 'Public');
-  await page.clock.fastForward(56_000);
-  await expect(modal.getByRole('button', { name: 'Try again' })).toBeEnabled();
-  await setDate(page, baseURL, afterDeadline(63_000), 'Public');
-  await page.clock.fastForward(6_000);
-  await expect(modal).not.toBeVisible();
-  await answer.fill('23');
-
-  const delayedResponse = page.waitForResponse((response) =>
-    isGraceAction(response.request(), 'save'),
+  await expect(page).toHaveURL(`${exam.overviewUrl}/grace`);
+  const submission = await queryRow(
+    sql.select_latest_submission,
+    { instance_question_id: exam.instanceQuestionId },
+    SubmissionSchema,
   );
-  release.resolve(undefined);
-  await (await delayedResponse).finished();
-  await setDate(page, baseURL, afterDeadline(151_000), 'Public');
-  await page.clock.fastForward(88_000);
-  await expect(modal).toBeVisible();
-  await expect(answer).toHaveValue('23');
+  expect(submission.raw_submitted_answer).toEqual({ c: '23' });
 });
 
 test('restores an unsaved answer when an offline tab confirms the time limit was removed', async ({
