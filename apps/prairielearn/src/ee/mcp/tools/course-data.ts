@@ -17,6 +17,8 @@ const courseDataLimiter = makeToolLimiter('course-data');
 
 // Claude Code refuses tool output over 25,000 tokens by default, and JSON takes about 3 characters
 // a token, so a reply of rows stays well under it.
+// TODO: Consider returning a short-lived signed download URL for large results so local agents can
+// fetch full datasets into files instead of paginating 50,000-character inline replies.
 const ROWS_MAX_CHARS = 50_000;
 
 const COURSE_DATA_SCHEMA = courseDataSchema().description;

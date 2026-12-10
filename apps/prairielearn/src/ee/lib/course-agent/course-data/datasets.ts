@@ -613,6 +613,7 @@ export function courseDataSchema() {
   return {
     version: COURSE_DATA_VERSION,
     description,
+    // TODO: Drop `query` and `datasets` once the course-agent Worker reads `description`.
     query: z.toJSONSchema(CourseDataQuerySchema),
     datasets,
   };
