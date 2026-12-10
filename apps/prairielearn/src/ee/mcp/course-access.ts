@@ -18,8 +18,9 @@ import type { McpAuth } from './auth.js';
  * ends their agent's access at once. Course-level staff access (`course_role !== 'None'`) is
  * intentionally required here, matching `/pl/course/:course_id/*` and the embedded course agent
  * (course-instance-only staff without a course role are refused). Global administrator rights
- * never apply. Without `requiredRole`, any course-level staff access will do, and the caller
- * checks what it needs.
+ * never apply, while institution administrators intentionally retain Owner access to their
+ * institution's courses (matching PrairieLearn pages and the embedded course agent). Without
+ * `requiredRole`, any course-level staff access will do, and the caller checks what it needs.
  */
 export async function authorizeMcpCourse({
   auth,
@@ -40,6 +41,8 @@ export async function authorizeMcpCourse({
     course_instance_id: null,
     ip: auth.ip,
     req_date: new Date(),
+    // Disables global administrator elevation only; institution administrators intentionally
+    // retain Owner access to their institution's courses.
     is_administrator: false,
   });
   if (authzData === null || course.example_course) {

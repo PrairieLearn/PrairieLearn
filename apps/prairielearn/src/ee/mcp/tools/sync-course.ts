@@ -61,16 +61,22 @@ async function syncCourse(auth: McpAuth, course_id: string) {
     jobSequence.jobs.map((job) => job.output ?? '').join('\n'),
   ).trim();
   const succeeded = jobSequence.status === 'Success';
+  const unconfirmed = jobSequence.status === 'Running';
+  const statusLine = succeeded
+    ? 'The sync succeeded.'
+    : unconfirmed
+      ? 'The sync finished, but its final status could not be confirmed.'
+      : `The sync did not succeed (${jobSequence.status}).`;
   return reply(
     [
-      succeeded ? 'The sync succeeded.' : `The sync did not succeed (${jobSequence.status}).`,
+      statusLine,
       `Full output: ${jobPage}`,
       '',
       output.length > SYNC_OUTPUT_MAX_CHARS
         ? `Output (truncated to the last ${SYNC_OUTPUT_MAX_CHARS} of ${output.length} characters):\n…${output.slice(-SYNC_OUTPUT_MAX_CHARS)}`
         : `Output:\n${output}`,
     ].join('\n'),
-    !succeeded,
+    !succeeded && !unconfirmed,
   );
 }
 
