@@ -12,6 +12,7 @@ import {
 import { DurableObject, WorkerEntrypoint, exports as workerExports } from 'cloudflare:workers';
 import { z } from 'zod';
 
+import { SKILLS_TAR_GZ_BASE64 } from '@prairielearn/course-agent-skills/archive';
 import {
   MAX_REVIEW_BYTES,
   MAX_REVIEW_FILE_BYTES,
@@ -406,6 +407,18 @@ export class CourseSandbox extends DurableObject<Env> {
       );
       await this.exec(['mkdir', '-p', COURSE_DATA], AGENT_USER);
     }
+    // Codex loads skills from /etc/codex/skills (its admin scope): read-only for the agent and
+    // outside the checkpointed workspace, so each sandbox gets this Worker deploy's skills.
+    await this.exec(['sh', '-c', 'rm -rf /etc/codex/skills && mkdir -p /etc/codex/skills']);
+    await new Files(this.container).writeFile(
+      '/etc/codex/skills.tar.gz',
+      Buffer.from(SKILLS_TAR_GZ_BASE64, 'base64'),
+    );
+    await this.exec([
+      'sh',
+      '-c',
+      'tar -xzf /etc/codex/skills.tar.gz -C /etc/codex/skills --no-same-owner && chmod -R a+rX,go-w /etc/codex/skills && rm -f /etc/codex/skills.tar.gz',
+    ]);
     this.freshContainer = true;
     // Returned rather than only logged: this Durable Object's logs can arrive late or not at all
     // while its container keeps it busy, so the conversation logs startup instead.
