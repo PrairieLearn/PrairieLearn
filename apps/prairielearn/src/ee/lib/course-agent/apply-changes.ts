@@ -30,7 +30,7 @@ import { selectUserById } from '../../../models/user.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
 
 import { buildCourseAgentOwnerAuthz, courseAgentEnabled } from './access.js';
-import { COURSE_AGENT_ACTIONS } from './actions/index.js';
+import { resolveCourseAction } from './actions/index.js';
 import { decideCourseAgentReview, getCourseAgentReview } from './client.js';
 import { ReviewConflictSchema, checkReviewConflicts } from './review-conflicts.js';
 import { type ReviewDiffFile, createReviewDiff } from './review-diff.js';
@@ -88,9 +88,7 @@ export async function getReview(
   if (!review) return { status: 'unavailable' as const };
   if (review.kind === 'action') {
     const { kind, action, input, autoApproved, result } = review;
-    const definition = Object.hasOwn(COURSE_AGENT_ACTIONS, action)
-      ? COURSE_AGENT_ACTIONS[action]
-      : null;
+    const definition = resolveCourseAction(action);
     const request = {
       kind,
       action,

@@ -988,7 +988,7 @@ async function actionConversation(run: () => Promise<Response>) {
   };
 }
 
-const labelRequest = { action: 'student_labels_add_students', input: { uids: ['a@example.com'] } };
+const labelRequest = { action: 'add_students_to_label', input: { uids: ['a@example.com'] } };
 const labelSummary = 'Added 1 student to the label "Extra time".';
 
 it('asks the instructor for an action, runs it once approved, and delivers what happened', async () => {
@@ -1000,7 +1000,7 @@ it('asks the instructor for an action, runs it once approved, and delivers what 
     text: expect.stringContaining('End your turn'),
   });
   const reviewId = conversation.state.reviewId!;
-  expect(reviewParts()).toEqual([{ reviewId, action: 'student_labels_add_students' }]);
+  expect(reviewParts()).toEqual([{ reviewId, action: 'add_students_to_label' }]);
   expect(await request()).toMatchObject({ success: false });
   expect(runs()).toEqual([]);
   await finish();
@@ -1010,7 +1010,7 @@ it('asks the instructor for an action, runs it once approved, and delivers what 
   });
   expect(runs()).toEqual([
     {
-      url: 'https://pl.test/pl/course/1/course_agent/tools/actions/student_labels_add_students',
+      url: 'https://pl.test/pl/course/1/course_agent/tools/actions/add_students_to_label',
       body: { input: labelRequest.input },
     },
   ]);

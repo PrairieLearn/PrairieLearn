@@ -14,6 +14,8 @@ export const OAUTH_SCOPES = {
     'Sync courses you can edit, so that changes pushed to their repositories take effect',
   'course_data:read':
     "Read data from your courses, such as assessments and students' scores, as your role allows",
+  'course_data:write':
+    'Modify course data (such as issues, student labels, publishing extensions, and assessment time limits) as your role allows',
 } as const;
 
 export type OauthScope = keyof typeof OAUTH_SCOPES;
@@ -23,6 +25,7 @@ export const OAUTH_SCOPE_LABELS: Record<OauthScope, string> = {
   'skills:read': 'Read PrairieLearn guides',
   'course:sync': 'Sync courses',
   'course_data:read': 'Read course data',
+  'course_data:write': 'Modify course data',
 };
 
 export const OAUTH_SCOPE_NAMES = Object.keys(OAUTH_SCOPES) as OauthScope[];

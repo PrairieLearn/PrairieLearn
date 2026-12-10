@@ -63,5 +63,5 @@ export async function authorizeMcpCourse({
   }
   // With no course instance, this is always course-level access.
   const pageAuthzData = makePageAuthzData({ authzData, is_administrator: false });
-  return { course, authzData: CoursePageAuthzDataSchema.parse(pageAuthzData) };
+  return { user, course, authzData: CoursePageAuthzDataSchema.parse(pageAuthzData) };
 }

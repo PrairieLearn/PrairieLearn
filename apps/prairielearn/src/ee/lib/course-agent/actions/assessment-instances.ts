@@ -149,9 +149,11 @@ function describeTimeLimit(input: TimeLimitInput) {
 }
 
 export const assessmentInstanceActions = {
-  assessment_instances_set_time_limit: assessmentAction({
+  set_assessment_instance_time_limit: assessmentAction({
+    title: 'Set assessment instance time limit',
     description:
       "Change the time limit on assessment instances students have already started, such as extra time for one student during an exam. Can also reopen closed assessment instances. To change the limit for students who have not started, edit the assessment's access rules in the course files instead.",
+    annotations: { destructiveHint: true, idempotentHint: false },
     describe: describeTimeLimit,
     courseInstanceRole: 'Student Data Editor',
     input: TimeLimitInputSchema,
