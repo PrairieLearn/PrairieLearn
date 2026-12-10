@@ -13,14 +13,14 @@ import { getOrigin } from '../oauth/config.js';
 
 import { CourseIdSchema, makeToolLimiter, reply, runTool } from './helpers.js';
 
-// Hosted agents give up on a tool call after a few minutes, so a long sync isn't waited for.
-const SYNC_WAIT_MS = 60_000;
+// Keep well under the load balancer's ~60s request timeout so long syncs return a link instead of 504.
+const SYNC_WAIT_MS = 45_000;
 const SYNC_OUTPUT_MAX_CHARS = 4000;
 const SYNC_COURSE_PER_MINUTE = 6;
 
 const syncCourseLimiter = makeToolLimiter('sync');
 
-/** Pulls and syncs a course as the Sync button does, and reports how it went. */
+/** Pulls and syncs a course and reports how it went. */
 async function syncCourse(auth: McpAuth, course_id: string) {
   const { course } = await authorizeMcpCourse({ auth, course_id, requiredRole: ['Editor'] });
   if (config.nonVolatileRedisUrl) {
@@ -65,10 +65,9 @@ async function syncCourse(auth: McpAuth, course_id: string) {
     [
       succeeded ? 'The sync succeeded.' : `The sync did not succeed (${jobSequence.status}).`,
       `Full output: ${jobPage}`,
-      `Questions with sync errors or warnings are marked on ${origin}/pl/course/${course.id}/course_admin/questions`,
       '',
       output.length > SYNC_OUTPUT_MAX_CHARS
-        ? `End of the output:\n…${output.slice(-SYNC_OUTPUT_MAX_CHARS)}`
+        ? `Output (truncated to the last ${SYNC_OUTPUT_MAX_CHARS} of ${output.length} characters):\n…${output.slice(-SYNC_OUTPUT_MAX_CHARS)}`
         : `Output:\n${output}`,
     ].join('\n'),
     !succeeded,
@@ -81,7 +80,7 @@ export function registerSyncCourseTool(server: McpServer, auth: McpAuth) {
     {
       title: 'Sync a course',
       description:
-        "Pull the course's repository into PrairieLearn and sync it, as the Sync button does, so that pushed changes take effect. It only pulls what is already pushed to the course's branch. Waits up to a minute, then returns the result and the page that shows the full output. Needs Editor access to the course.",
+        "Pull the course's remote Git branch into PrairieLearn and sync it so pushed changes take effect. Requires Editor access to the course.",
       inputSchema: z.strictObject({ course_id: CourseIdSchema }),
       annotations: {
         readOnlyHint: false,

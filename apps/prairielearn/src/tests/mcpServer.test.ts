@@ -609,6 +609,7 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     await expect(adapter.consume('code')).rejects.toThrow(errors.InvalidGrant);
     assert.equal(await mcpStatus(tokens.access_token), 401);
   });
+
   test('an agent is offered only the tools the user allowed', async function () {
     const { approvalPageText, tokens } = await connect({ scope: 'course:sync' });
     assert.include(approvalPageText, 'Sync courses you can edit');
@@ -690,7 +691,6 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       const synced = await sync();
       assert.include(synced.text, 'The sync succeeded.');
       assert.include(synced.text, `${siteUrl}/pl/course/${courseId}/jobSequence/`);
-      assert.include(synced.text, `${siteUrl}/pl/course/${courseId}/course_admin/questions`);
       assert.notInclude(synced.text, '/pl/oauth/pl/course/');
       assert.isFalse(synced.isError);
       assert.equal((await selectCourseById(courseId)).title, 'Pushed title');
