@@ -56,10 +56,10 @@ it("changes the time limit on a student's assessment instance, and refuses one o
       change: 'add_minutes',
       minutes: 10,
     }),
-  ).rejects.toThrow('no time limit to add to or subtract from');
+  ).rejects.toThrow('have a time limit to add to or subtract from');
 
   await expect(fixture.run('assessment_instances_set_time_limit', setRemaining)).resolves.toEqual({
-    summary: 'Changed the time limit on 1 assessment instance.',
+    summary: 'Updated the time limit on 1 assessment instance.',
   });
   const { date_limit } = await instance();
   expect(date_limit?.getTime()).toBeGreaterThan(Date.now() + 29 * 60_000);
@@ -72,20 +72,20 @@ it("changes the time limit on a student's assessment instance, and refuses one o
       closing_time: '2400-06-01T15:30',
     }),
   ).resolves.toEqual({
-    summary: 'Changed the time limit on 1 assessment instance.',
+    summary: 'Updated the time limit on 1 assessment instance.',
   });
   expect((await instance()).date_limit).toEqual(new Date('2400-06-01T20:30:00.000Z'));
 
   await execute(sql.close_assessment_instance, { assessment_instance_id });
   await expect(fixture.run('assessment_instances_set_time_limit', setRemaining)).rejects.toThrow(
-    'closed, so the change does nothing',
+    'because they are closed',
   );
   await expect(
     fixture.run('assessment_instances_set_time_limit', {
       ...input,
       change: 'expire_now',
     }),
-  ).rejects.toThrow('already closed, so expire_now does nothing');
+  ).rejects.toThrow('because they are already closed');
   await expect(
     fixture.run('assessment_instances_set_time_limit', {
       ...input,
@@ -100,7 +100,7 @@ it("changes the time limit on a student's assessment instance, and refuses one o
       reopen_closed: true,
     }),
   ).resolves.toEqual({
-    summary: 'Changed the time limit on 1 assessment instance, reopening 1 that had closed.',
+    summary: 'Updated the time limit on 1 assessment instance (1 reopened).',
   });
   expect(await instance()).toMatchObject({ open: true, date_limit: null });
 });
