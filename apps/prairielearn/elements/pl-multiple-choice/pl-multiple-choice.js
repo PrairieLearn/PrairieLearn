@@ -18,6 +18,12 @@ class PLMultipleChoiceTomSelect extends TomSelect {
 window.PLMultipleChoice = function (uuid) {
   const selectElement = document.getElementById('pl-multiple-choice-select-' + uuid);
 
+  const typesetSelectedItem = (item) => {
+    // Scanning the item alone would miss MathJax ignore or process classes on its ancestors.
+    const scope = item.closest('.mathjax_ignore, .tex2jax_ignore, .mathjax_process');
+    MathJax.typesetPromise([scope ?? item]);
+  };
+
   const select = new PLMultipleChoiceTomSelect(selectElement, {
     plugins: ['no_backspace_delete', 'dropdown_input'],
     allowEmptyOption: true,
@@ -56,13 +62,13 @@ window.PLMultipleChoice = function (uuid) {
     },
 
     onItemAdd: (_value, item) => {
-      MathJax.typesetPromise([item]);
+      typesetSelectedItem(item);
     },
   });
 
   // Tom Select does not emit item_add for the initial selection.
   const selectedItem = select.getItem(select.getValue());
-  if (selectedItem) MathJax.typesetPromise([selectedItem]);
+  if (selectedItem) typesetSelectedItem(selectedItem);
 
   // dropdown_input moves focus to the control, but only the search input inherits aria-label.
   select.focus_node.setAttribute('aria-label', selectElement.getAttribute('aria-label'));
