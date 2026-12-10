@@ -5,6 +5,7 @@ import type { McpAuth } from './auth.js';
 import { getSkillCatalog, listSkills } from './skills.js';
 import { registerCourseDataTools } from './tools/course-data.js';
 import { registerGetSkillTool } from './tools/get-skill.js';
+import { registerListCoursesTool } from './tools/list-courses.js';
 import { registerMigrateAllowAccessTool } from './tools/migrate-allow-access.js';
 import { registerSyncCourseTool } from './tools/sync-course.js';
 
@@ -20,7 +21,7 @@ async function buildInstructions(auth: McpAuth, skillCatalog: SkillCatalog | nul
       : []),
     ...(auth.scopes.includes('course:sync') || auth.scopes.includes('course_data:read')
       ? [
-          'Course tools take a course_id, the number after "/pl/course/" in the address of any of the course\'s PrairieLearn pages.',
+          'Course tools take a course_id. Call list_courses to look up a course\'s ID (or use the number after "/pl/course/" in its PrairieLearn URL).',
         ]
       : []),
     ...(skills.length > 0
@@ -54,6 +55,10 @@ export async function buildMcpServer(auth: McpAuth) {
     skillCatalog.attach(server);
     registerGetSkillTool(server, auth, skillCatalog);
     registerMigrateAllowAccessTool(server, auth);
+  }
+
+  if (auth.scopes.includes('course:sync') || auth.scopes.includes('course_data:read')) {
+    registerListCoursesTool(server, auth);
   }
 
   if (auth.scopes.includes('course:sync')) {
