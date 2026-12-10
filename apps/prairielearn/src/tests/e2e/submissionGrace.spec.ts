@@ -632,14 +632,12 @@ test('unloads the workspace editor at expiry and offers the latest saved files o
   await setDate(page, baseURL, start, 'Public');
   await page.goto(exam.questionUrl);
   await execute(sql.mark_workspace_running, { instance_question_id: exam.instanceQuestionId });
-  await page
-    .context()
-    .route('**/workspace/*/container/**', (route) =>
-      route.fulfill({
-        contentType: 'text/html',
-        body: '<textarea aria-label="Workspace editor"></textarea>',
-      }),
-    );
+  await page.context().route('**/workspace/*/container/**', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<textarea aria-label="Workspace editor"></textarea>',
+    }),
+  );
   const openedWorkspace = page.waitForEvent('popup');
   await page.getByRole('link', { name: 'Open workspace' }).click();
   const workspaceTab = await openedWorkspace;
