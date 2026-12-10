@@ -616,7 +616,7 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     );
     assert.sameMembers(
       tools.map((tool) => tool.name),
-      ['sync_course'],
+      ['list_courses', 'sync_course'],
     );
   });
 
@@ -663,6 +663,10 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       const { tokens } = await connect({ scope: 'course:sync' });
       const sync = () => callTool(tokens.access_token, 'sync_course', { course_id: courseId });
       // The development user is an administrator, which must not count for an agent.
+      assert.notInclude(
+        (await callTool(tokens.access_token, 'list_courses', {})).text,
+        `course_id=${courseId}`,
+      );
       assert.include((await sync()).text, 'does not have access');
 
       const user = await insertCoursePermissionsByUserUid({
@@ -671,6 +675,10 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
         course_role: 'Viewer',
         authn_user_id: '1',
       });
+      const listed = await callTool(tokens.access_token, 'list_courses', {});
+      assert.isFalse(listed.isError);
+      assert.include(listed.text, `course_id=${courseId}`);
+      assert.include(listed.text, 'role: Viewer');
       assert.include((await sync()).text, 'needs Editor');
 
       await updateCoursePermissionsRole({
