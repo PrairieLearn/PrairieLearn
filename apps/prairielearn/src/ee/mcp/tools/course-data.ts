@@ -1,11 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 
-import {
-  CourseDataQuerySchema,
-  CourseDataSchemaResponse,
-  describeCourseDatasets,
-} from '@prairielearn/course-agent-types';
+import { CourseDataQuerySchema } from '@prairielearn/course-agent-types';
 
 import { config } from '../../../lib/config.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
@@ -23,9 +19,7 @@ const courseDataLimiter = makeToolLimiter('course-data');
 // a token, so a reply of rows stays well under it.
 const ROWS_MAX_CHARS = 50_000;
 
-const COURSE_DATA_SCHEMA = describeCourseDatasets(
-  CourseDataSchemaResponse.parse(courseDataSchema()),
-);
+const COURSE_DATA_SCHEMA = courseDataSchema().description;
 
 const GetCourseDataArguments = CourseDataQuerySchema.extend({
   course_id: CourseIdSchema,

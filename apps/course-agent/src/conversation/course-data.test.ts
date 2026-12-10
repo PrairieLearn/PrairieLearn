@@ -68,6 +68,22 @@ describe('course data tools', () => {
     );
   });
 
+  it('uses PrairieLearn’s rendered description when provided', async () => {
+    const body = JSON.stringify({
+      version: 1,
+      description: 'Course datasets (from PrairieLearn)',
+      datasets: {},
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(body)),
+    );
+
+    const reply = await listCourseDatasets(context);
+
+    expect(reply).toEqual({ success: true, text: 'Course datasets (from PrairieLearn)' });
+  });
+
   it('saves downloaded rows in the sandbox and tells the model how they were filtered', async () => {
     const fetch = vi.fn(
       async () =>
