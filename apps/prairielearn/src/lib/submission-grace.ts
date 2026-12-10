@@ -10,7 +10,6 @@ import {
   runInTransactionAsync,
 } from '@prairielearn/postgres';
 
-import { getCurrentRequestDate } from '../middlewares/date.js';
 import { hasCorrectAssessmentPassword } from '../middlewares/studentAssessmentAccess.js';
 import { selectOptionalSubmissionIdByGracePeriodSaveUuid } from '../models/submission.js';
 
@@ -38,7 +37,6 @@ import {
   type SubmissionGraceContext,
   isSubmissionGraceDeadlineCurrent,
   isSubmissionGraceEnabled,
-  resolveSubmissionGraceDeadline,
   selectOptionalSubmissionGraceAccess,
 } from './submission-grace-context.js';
 
@@ -273,42 +271,4 @@ export async function finishSubmissionGracePeriod({
     });
   }
   return { status: 'finished' as const };
-}
-
-export async function finishSubmissionGraceIfEnabled(
-  locals: Pick<
-    ResLocalsForPage<'assessment-instance'>,
-    | 'course'
-    | 'course_instance'
-    | 'assessment'
-    | 'assessment_instance'
-    | 'authz_result'
-    | 'user'
-    | 'authn_user'
-    | 'req_date'
-    | 'true_req_date'
-  >,
-  clientFingerprintId: string,
-) {
-  if (!locals.assessment_instance.date_limit || !(await isSubmissionGraceEnabled(locals))) {
-    return null;
-  }
-  const expiry = await resolveSubmissionGraceDeadline({
-    assessmentId: locals.assessment.id,
-    assessmentInstance: locals.assessment_instance,
-    userId: locals.user.id,
-    examAccessEnd: locals.authz_result.exam_access_end,
-  });
-  if (!expiry) return null;
-  return await finishSubmissionGracePeriod({
-    context: {
-      assessment: locals.assessment,
-      assessmentInstance: locals.assessment_instance,
-      ...expiry,
-      userId: locals.user.id,
-      authnUserId: locals.authn_user.id,
-    },
-    now: () => getCurrentRequestDate(locals),
-    clientFingerprintId,
-  });
 }

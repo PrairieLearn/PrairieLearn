@@ -24,7 +24,7 @@ import {
 import { canUserAssignGroupRoles } from '../../lib/groups.shared.js';
 import { idsEqual } from '../../lib/id.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
-import { finishSubmissionGraceIfEnabled } from '../../lib/submission-grace.js';
+import { isSubmissionGraceEnabled } from '../../lib/submission-grace-context.js';
 import clientFingerprint, { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import logPageView from '../../middlewares/logPageView.js';
 import selectAndAuthzAssessmentInstance from '../../middlewares/selectAndAuthzAssessmentInstance.js';
@@ -156,32 +156,28 @@ router.post(
       res.redirect(req.originalUrl);
     } else if (['grade', 'finish', 'timeLimitFinish'].includes(req.body.__action)) {
       const timeLimitFinish = req.body.__action === 'timeLimitFinish';
-      // The timer can also fire when access ends before the exam's own time limit.
-      if (timeLimitFinish && !res.locals.assessment_instance_time_limit_expired) {
-        return res.redirect(req.originalUrl);
+      if (timeLimitFinish) {
+        const { course, course_instance, user } = res.locals;
+        if (await isSubmissionGraceEnabled({ course, course_instance, user })) {
+          return res.redirect(req.baseUrl);
+        }
+        // The timer can also fire when access ends before the exam's own time limit.
+        if (!res.locals.assessment_instance_time_limit_expired) {
+          return res.redirect(req.originalUrl);
+        }
       }
 
-      const clientFingerprintId = await getClientFingerprintId(req, res);
-      const grace = timeLimitFinish
-        ? await finishSubmissionGraceIfEnabled(
-            res.locals as ResLocalsForPage<'assessment-instance'>,
-            clientFingerprintId,
-          )
-        : null;
-      if (grace?.status === 'waiting') return res.redirect(req.baseUrl);
-      if (!grace) {
-        const isFinishing = req.body.__action !== 'grade';
-        await gradeAssessmentInstance({
-          assessment_instance_id: res.locals.assessment_instance.id,
-          user_id: res.locals.user.id,
-          authn_user_id: res.locals.authn_user.id,
-          requireOpen: true,
-          close: isFinishing,
-          ignoreGradeRateLimit: isFinishing,
-          ignoreRealTimeGradingDisabled: isFinishing,
-          client_fingerprint_id: clientFingerprintId,
-        });
-      }
+      const isFinishing = req.body.__action !== 'grade';
+      await gradeAssessmentInstance({
+        assessment_instance_id: res.locals.assessment_instance.id,
+        user_id: res.locals.user.id,
+        authn_user_id: res.locals.authn_user.id,
+        requireOpen: true,
+        close: isFinishing,
+        ignoreGradeRateLimit: isFinishing,
+        ignoreRealTimeGradingDisabled: isFinishing,
+        client_fingerprint_id: await getClientFingerprintId(req, res),
+      });
 
       res.redirect(timeLimitFinish ? `${req.baseUrl}?timeLimitExpired=true` : req.originalUrl);
     } else if (req.body.__action === 'cross_lockpoint') {

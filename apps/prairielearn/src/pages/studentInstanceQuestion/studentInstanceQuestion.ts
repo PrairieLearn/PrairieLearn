@@ -19,7 +19,7 @@ import { reportIssueFromForm } from '../../lib/issues.js';
 import { getAndRenderVariant, renderPanelsForSubmission } from '../../lib/question-render.js';
 import { processSubmission } from '../../lib/question-submission.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
-import { finishSubmissionGraceIfEnabled } from '../../lib/submission-grace.js';
+import { isSubmissionGraceEnabled } from '../../lib/submission-grace-context.js';
 import { getCanonicalHost } from '../../lib/url.js';
 import clientFingerprint from '../../middlewares/clientFingerprint.js';
 import { enterpriseOnly } from '../../middlewares/enterpriseOnly.js';
@@ -229,29 +229,22 @@ router.post(
       if (res.locals.assessment.type !== 'Exam') {
         throw new HttpStatusError(400, 'Only exams have a time limit');
       }
+      const overviewUrl = `${res.locals.urlPrefix}/assessment_instance/${res.locals.assessment_instance.id}`;
+      if (await isSubmissionGraceEnabled(res.locals)) return res.redirect(overviewUrl);
       // Only close if the timer expired due to time limit, not for access end
       if (!res.locals.assessment_instance_time_limit_expired) {
         return res.redirect(req.originalUrl);
       }
-
-      const overviewUrl = `${res.locals.urlPrefix}/assessment_instance/${res.locals.assessment_instance.id}`;
-      const grace = await finishSubmissionGraceIfEnabled(
-        res.locals,
-        res.locals.client_fingerprint_id,
-      );
-      if (grace?.status === 'waiting') return res.redirect(overviewUrl);
-      if (!grace) {
-        await gradeAssessmentInstance({
-          assessment_instance_id: res.locals.assessment_instance.id,
-          user_id: res.locals.user.id,
-          authn_user_id: res.locals.authn_user.id,
-          requireOpen: true,
-          close: true,
-          ignoreGradeRateLimit: false,
-          ignoreRealTimeGradingDisabled: false,
-          client_fingerprint_id: res.locals.client_fingerprint_id,
-        });
-      }
+      await gradeAssessmentInstance({
+        assessment_instance_id: res.locals.assessment_instance.id,
+        user_id: res.locals.user.id,
+        authn_user_id: res.locals.authn_user.id,
+        requireOpen: true,
+        close: true,
+        ignoreGradeRateLimit: false,
+        ignoreRealTimeGradingDisabled: false,
+        client_fingerprint_id: res.locals.client_fingerprint_id,
+      });
 
       res.redirect(`${overviewUrl}?timeLimitExpired=true`);
     } else if (req.body.__action === 'attach_file') {
