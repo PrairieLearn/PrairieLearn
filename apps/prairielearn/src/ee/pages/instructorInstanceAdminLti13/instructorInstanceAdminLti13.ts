@@ -21,7 +21,7 @@ import { typedAsyncHandler } from '../../../lib/res-locals.js';
 import { createServerJob } from '../../../lib/server-jobs.js';
 import { getCanonicalHost } from '../../../lib/url.js';
 import { createAuthzMiddleware } from '../../../middlewares/authzHelper.js';
-import { insertAuditEvent } from '../../../models/audit-event.js';
+import { insertAuditEvents } from '../../../models/audit-event.js';
 import { insertAuditLog } from '../../../models/audit-log.js';
 import { getLti13CourseDisplayName } from '../../lib/lti13-course-instance.js';
 import {
@@ -187,8 +187,8 @@ router.post(
           params,
           EnrollmentSchema,
         );
-        for (const deletedEnrollment of deletedPendingEnrollments) {
-          await insertAuditEvent({
+        await insertAuditEvents(
+          deletedPendingEnrollments.map((deletedEnrollment) => ({
             tableName: 'enrollments',
             action: 'delete',
             actionDetail: 'invitation_deleted',
@@ -199,8 +199,8 @@ router.post(
             courseInstanceId: deletedEnrollment.course_instance_id,
             agentUserId: res.locals.user.id,
             agentAuthnUserId: res.locals.authn_user.id,
-          });
-        }
+          })),
+        );
         await execute(sql.clear_lti13_enrollment_links, params);
         const deleted_lti13_course_instance = await queryRow(
           sql.delete_lti13_course_instance,
