@@ -40,7 +40,6 @@ overrides:
   'dependency-cruiser>enhanced-resolve': ^5.22.1
   'dependency-cruiser>picomatch': ^4.0.4
   'dependency-cruiser>semver': ^7.8.1
-  'jsdoc-type-pratt-parser>@types/node': ^24
   'linkinator>marked': ^18
   'markdownlint-cli2>smol-toml': ^1
   # markdownlint-cli2 pins markdown-it exactly; require the patched release.
@@ -78,7 +77,6 @@ allowBuilds:
   protobufjs: false
   sharp: false
   ssh2: false
-  unrs-resolver: false
   workerd: true
 
 supportedArchitectures:

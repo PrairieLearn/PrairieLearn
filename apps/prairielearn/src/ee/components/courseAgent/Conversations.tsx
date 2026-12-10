@@ -176,9 +176,13 @@ function ConversationPicker({
   const submitNew = (event?: SyntheticEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if (!text || create.isPending) return;
+    if ((!text && drafts.attachments.length === 0) || create.isPending) return;
     setInitialAttachments(drafts.attachments);
-    create.mutate({ text, approvalMode: newApprovalMode });
+    create.mutate({
+      text,
+      filenames: text ? [] : drafts.attachments.map(({ file }) => file.name),
+      approvalMode: newApprovalMode,
+    });
     setDraft('');
   };
 
@@ -253,7 +257,7 @@ function ConversationPicker({
           <div className="flex-grow-1 overflow-auto p-3" style={{ minHeight: 0 }}>
             {create.isPending ? (
               <div className="d-flex flex-column gap-3">
-                <UserMessage text={create.variables.text} entering />
+                {create.variables.text && <UserMessage text={create.variables.text} entering />}
                 <PendingStatus label="Starting sandbox…" />
               </div>
             ) : (
@@ -795,7 +799,8 @@ function Chat({
   const submit = (event?: SyntheticEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if (!text || !connected || sending || deny.isPending || steering) return;
+    if (!text && drafts.attachments.length === 0) return;
+    if (!connected || sending || deny.isPending || steering) return;
     if (canSteer) {
       if (tooLongToSteer) return;
       const steer = { id: crypto.randomUUID(), text, location: currentPageLocation() };
@@ -868,7 +873,7 @@ function Chat({
               }}
             />
           ))}
-          {showInitialText && <UserMessage text={initialText} />}
+          {showInitialText && initialText && <UserMessage text={initialText} />}
           {/* Stop can end the stream before history records the review, which would otherwise
               leave the conversation waiting on a review with no card to decide it. */}
           {historyReady &&
@@ -1124,7 +1129,12 @@ function Composer({
                 size="sm"
                 className="course-agent-icon-button"
                 aria-label={sendLabel}
-                disabled={!draft.trim() || disabled || pending || invalidAttachment}
+                disabled={
+                  (!draft.trim() && attachments.length === 0) ||
+                  disabled ||
+                  pending ||
+                  invalidAttachment
+                }
               >
                 {pending ? (
                   <Spinner animation="border" size="sm" aria-hidden="true" />
@@ -1199,7 +1209,7 @@ function Message({
     return (
       <div className="d-flex flex-column align-items-end gap-2">
         <SentAttachments message={message} uploadsUrl={uploadsUrl} />
-        <UserMessage text={text} entering={entering} />
+        {text.trim() && <UserMessage text={text} entering={entering} />}
       </div>
     );
   }

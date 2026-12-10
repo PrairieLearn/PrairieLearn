@@ -89,11 +89,6 @@ export function count(n: number, noun: string) {
   return `${n} ${noun}${n === 1 ? '' : 's'}`;
 }
 
-/** Deduplicates positive integer IDs in Postgres's canonical decimal form (stripping leading zeros). */
-export function canonicalIds(ids: string[]) {
-  return [...new Set(ids.map((id) => BigInt(id).toString()))];
-}
-
 function build<Schema extends z.ZodObject, Context extends CourseActionContext>(
   definition: CourseActionDefinition<Schema, Context>,
   /** Finds where the action runs, with the user's roles there, and refuses if they lack the role. */
