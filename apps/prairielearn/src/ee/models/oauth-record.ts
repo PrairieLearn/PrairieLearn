@@ -13,7 +13,7 @@ const sql = loadSqlEquiv(import.meta.url);
 export async function upsertOauthRecord(
   record: Pick<
     OauthRecord,
-    'model' | 'id' | 'payload' | 'grant_id' | 'uid' | 'user_id' | 'expires_at'
+    'model' | 'id' | 'payload' | 'grant_id' | 'session_uid' | 'user_id' | 'expires_at'
   >,
 ) {
   await execute(sql.upsert_oauth_record, { ...record, payload: JSON.stringify(record.payload) });
@@ -24,7 +24,10 @@ export async function upsertOauthRecord(
  * Serializes on the parent Grant row so overlapping grace-window refreshes cannot fork the chain.
  */
 export async function upsertRefreshToken(
-  record: Pick<OauthRecord, 'id' | 'payload' | 'grant_id' | 'uid' | 'user_id' | 'expires_at'>,
+  record: Pick<
+    OauthRecord,
+    'id' | 'payload' | 'grant_id' | 'session_uid' | 'user_id' | 'expires_at'
+  >,
 ) {
   await runInTransactionAsync(async () => {
     if (record.grant_id) {
@@ -45,14 +48,18 @@ export async function selectOptionalOauthRecord({
   return await queryOptionalRow(sql.select_oauth_record, { model, id }, OauthRecordSchema);
 }
 
-export async function selectOptionalOauthRecordByUid({
+export async function selectOptionalOauthRecordBySessionUid({
   model,
-  uid,
+  session_uid,
 }: {
   model: string;
-  uid: string;
+  session_uid: string;
 }): Promise<OauthRecord | null> {
-  return await queryOptionalRow(sql.select_oauth_record_by_uid, { model, uid }, OauthRecordSchema);
+  return await queryOptionalRow(
+    sql.select_oauth_record_by_session_uid,
+    { model, session_uid },
+    OauthRecordSchema,
+  );
 }
 
 /**

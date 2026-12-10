@@ -5,7 +5,7 @@ INSERT INTO
     id,
     payload,
     grant_id,
-    uid,
+    session_uid,
     user_id,
     expires_at
   )
@@ -15,7 +15,7 @@ VALUES
     $id,
     $payload,
     $grant_id,
-    $uid,
+    $session_uid,
     $user_id,
     $expires_at
   )
@@ -23,7 +23,7 @@ ON CONFLICT (model, id) DO UPDATE
 SET
   payload = excluded.payload,
   grant_id = excluded.grant_id,
-  uid = excluded.uid,
+  session_uid = excluded.session_uid,
   user_id = excluded.user_id,
   expires_at = excluded.expires_at;
 
@@ -53,7 +53,7 @@ INSERT INTO
     id,
     payload,
     grant_id,
-    uid,
+    session_uid,
     user_id,
     expires_at
   )
@@ -63,7 +63,7 @@ VALUES
     $id,
     $payload,
     $grant_id,
-    $uid,
+    $session_uid,
     $user_id,
     $expires_at
   )
@@ -71,7 +71,7 @@ ON CONFLICT (model, id) DO UPDATE
 SET
   payload = excluded.payload,
   grant_id = excluded.grant_id,
-  uid = excluded.uid,
+  session_uid = excluded.session_uid,
   user_id = excluded.user_id,
   expires_at = excluded.expires_at;
 
@@ -85,14 +85,14 @@ WHERE
   AND id = $id
   AND expires_at > now();
 
--- BLOCK select_oauth_record_by_uid
+-- BLOCK select_oauth_record_by_session_uid
 SELECT
   *
 FROM
   oauth_records
 WHERE
   model = $model
-  AND uid = $uid
+  AND session_uid = $session_uid
   AND expires_at > now();
 
 -- BLOCK consume_oauth_record

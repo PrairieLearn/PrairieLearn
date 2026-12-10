@@ -1432,7 +1432,7 @@ export const OauthRecordSchema = z.object({
   id: z.string(),
   model: z.string(),
   payload: z.record(z.string(), z.unknown()),
-  uid: z.string().nullable(),
+  session_uid: z.string().nullable(),
   user_id: IdSchema.nullable(),
 });
 export type OauthRecord = z.infer<typeof OauthRecordSchema>;
