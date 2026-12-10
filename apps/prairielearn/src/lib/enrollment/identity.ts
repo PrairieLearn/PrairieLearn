@@ -139,7 +139,7 @@ export function classifyEnrollmentIdentityCandidates(
           (candidate) =>
             isPendingInvitation(candidate) &&
             candidate.matches.pendingUid &&
-            candidate.enrollment.pending_lti13_course_instance_id === null,
+            candidate.enrollment.lti13_course_instance_id === null,
         ) ?? null)
       : null;
   const actionableInstitutionUinInvitation = allowsUinOrLtiInvitation(candidates, boundCandidate)
@@ -165,16 +165,13 @@ function matchesInvitationSource(
 ): boolean {
   switch (source.matchedBy) {
     case 'uid':
-      return (
-        candidate.matches.pendingUid &&
-        candidate.enrollment.pending_lti13_course_instance_id === null
-      );
+      return candidate.matches.pendingUid && candidate.enrollment.lti13_course_instance_id === null;
     case 'institution_uin':
       return candidate.matches.institutionUin;
     case 'lti13':
       return (
         candidate.matches.lti13 &&
-        candidate.enrollment.pending_lti13_course_instance_id === source.lti13CourseInstanceId &&
+        candidate.enrollment.lti13_course_instance_id === source.lti13CourseInstanceId &&
         candidate.enrollment.pending_lti13_sub === source.sub
       );
     default:
