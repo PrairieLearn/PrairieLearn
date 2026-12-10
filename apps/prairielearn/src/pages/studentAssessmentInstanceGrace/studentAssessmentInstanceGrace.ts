@@ -58,14 +58,14 @@ router.post(
   '/',
   typedAsyncHandler<'course-instance'>(async (req, res) => {
     const { params, body } = parseRequest(req, PostRequestSchemas);
-    const grace = await requireSubmissionGraceAccess(
-      req,
-      res.locals,
-      params.assessment_instance_id,
-      body.__action,
-    );
     switch (body.__action) {
       case 'save': {
+        const grace = await requireSubmissionGraceAccess(
+          req,
+          res.locals,
+          params.assessment_instance_id,
+          'save',
+        );
         // Reject saves initiated against a stale deadline (for example, if a proctor
         // extended the exam time limit or reservation since the client fetched status).
         if (Date.parse(body.deadline) !== grace.deadline.getTime()) {
@@ -88,6 +88,12 @@ router.post(
         return;
       }
       case 'finish': {
+        const grace = await requireSubmissionGraceAccess(
+          req,
+          res.locals,
+          params.assessment_instance_id,
+          'finish',
+        );
         const result = await finishSubmissionGracePeriod({
           context: grace,
           now: () => getCurrentRequestDate(res.locals),

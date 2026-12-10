@@ -20,7 +20,6 @@ import {
 import {
   AssessmentInstanceSchema,
   type Course,
-  type EnumMode,
   EnumQuestionAccessModeSchema,
   InstanceQuestionSchema,
   type Question,
@@ -34,6 +33,7 @@ import { parseSubmissionBody } from './question-submission.js';
 import type { ResLocalsForPage } from './res-locals.js';
 import {
   type SubmissionGraceContext,
+  type SubmissionGraceSaveAccess,
   isSubmissionGraceDeadlineCurrent,
   isSubmissionGraceEnabled,
   selectOptionalSubmissionGraceAccess,
@@ -52,16 +52,38 @@ export async function requireSubmissionGraceAccess(
   req: Request,
   locals: ResLocalsForPage<'course-instance'>,
   assessmentInstanceId: string,
+  action: 'save',
+): Promise<SubmissionGraceContext & SubmissionGraceSaveAccess>;
+export async function requireSubmissionGraceAccess(
+  req: Request,
+  locals: ResLocalsForPage<'course-instance'>,
+  assessmentInstanceId: string,
+  action: 'status' | 'finish',
+): Promise<SubmissionGraceContext>;
+export async function requireSubmissionGraceAccess(
+  req: Request,
+  locals: ResLocalsForPage<'course-instance'>,
+  assessmentInstanceId: string,
   action: 'status' | 'save' | 'finish',
-) {
+): Promise<SubmissionGraceContext | (SubmissionGraceContext & SubmissionGraceSaveAccess)> {
   if (!(await isSubmissionGraceEnabled(locals))) {
     throw new HttpStatusError(403, 'Submission grace periods are not available');
   }
   const grace = await selectOptionalSubmissionGraceAccess(locals, assessmentInstanceId, req.ip);
   if (!grace) throw new HttpStatusError(403, 'This exam saving period is no longer available');
+  if (action === 'save') {
+    if (!grace.saveAccess) {
+      throw new HttpStatusError(403, 'This exam saving period is no longer available');
+    }
+    if (!hasCorrectAssessmentPassword(req, grace.saveAccess.password)) {
+      throw new HttpStatusError(403, 'The current assessment password is required');
+    }
+    return { ...grace, ...grace.saveAccess };
+  }
   if (
-    (action === 'save' || locals.req_date < grace.deadline) &&
-    !hasCorrectAssessmentPassword(req, grace.password)
+    locals.req_date < grace.deadline &&
+    grace.saveAccess &&
+    !hasCorrectAssessmentPassword(req, grace.saveAccess.password)
   ) {
     throw new HttpStatusError(403, 'The current assessment password is required');
   }
@@ -84,12 +106,10 @@ async function lockAssessmentInstanceForSubmissionGrace(context: SubmissionGrace
   return instance;
 }
 
-type SubmissionGraceSaveContext = SubmissionGraceContext & {
-  credit: number | null;
-  mode: EnumMode;
-  needsLockdownBrowser: boolean;
-  hasQuestionPlanGrants: (question: Question) => Promise<boolean>;
-};
+type SubmissionGraceSaveContext = SubmissionGraceContext &
+  SubmissionGraceSaveAccess & {
+    hasQuestionPlanGrants: (question: Question) => Promise<boolean>;
+  };
 
 async function selectGraceVariant(context: SubmissionGraceSaveContext, variantId: string) {
   const row = await queryOptionalRow(

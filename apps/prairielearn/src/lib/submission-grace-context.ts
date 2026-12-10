@@ -10,6 +10,7 @@ import {
   type AssessmentInstance,
   AssessmentInstanceSchema,
   AssessmentSchema,
+  type EnumMode,
   SprocAuthzAssessmentSchema,
 } from './db-types.js';
 import { selectActiveReservationInfo } from './exam-mode.js';
@@ -33,6 +34,13 @@ export interface SubmissionGraceContext {
   reservationId: string | null;
   userId: string;
   authnUserId: string;
+}
+
+export interface SubmissionGraceSaveAccess {
+  credit: number | null;
+  mode: EnumMode;
+  needsLockdownBrowser: boolean;
+  password: string | null;
 }
 
 // Use the effective student for grace, including when an instructor is acting as that student.
@@ -59,11 +67,13 @@ async function resolveSubmissionGraceDeadline({
   assessmentId,
   assessmentInstance,
   userId,
+  uid,
   asOf,
 }: {
   assessmentId: string;
   assessmentInstance: Pick<AssessmentInstance, 'date' | 'date_limit' | 'mode'>;
   userId: string;
+  uid: string;
   asOf: Date;
 }) {
   const reservation = await queryOptionalRow(
@@ -71,8 +81,7 @@ async function resolveSubmissionGraceDeadline({
     {
       assessment_id: assessmentId,
       user_id: userId,
-      reservation_id: null,
-      date_limit: assessmentInstance.date_limit,
+      uid,
       reference_date: assessmentInstance.date,
       as_of: asOf,
     },
@@ -126,6 +135,7 @@ export async function selectOptionalSubmissionGraceAccess(
     assessmentId: assessment.id,
     assessmentInstance,
     userId,
+    uid: locals.user.uid,
     asOf: locals.req_date,
   });
   if (!expiry) return null;
@@ -164,12 +174,20 @@ export async function selectOptionalSubmissionGraceAccess(
         }),
       );
   const authorizedExpiry = effectiveDeadline(assessmentInstance.date_limit, access.exam_access_end);
-  if (
-    !access.authorized ||
-    !access.active ||
-    authorizedExpiry?.source !== expiry.source ||
-    authorizedExpiry.deadline.getTime() !== expiry.deadline.getTime()
-  ) {
+  const canSave =
+    access.authorized &&
+    access.active &&
+    authorizedExpiry?.source === expiry.source &&
+    authorizedExpiry.deadline.getTime() === expiry.deadline.getTime();
+  // An expired native timed exam can still be closed and graded even when the due date
+  // passed before `date_limit` (making historical `access.active` false), matching
+  // `isExpiredTimeLimitFinish`. Keep save eligibility gated on `canSave`.
+  const canFinishExpiredNativeExam =
+    expired &&
+    expiry.source === 'assessment' &&
+    authorizedExpiry?.source === 'assessment' &&
+    authorizedExpiry.deadline.getTime() === expiry.deadline.getTime();
+  if (!canSave && !canFinishExpiredNativeExam) {
     return null;
   }
   return {
@@ -178,10 +196,14 @@ export async function selectOptionalSubmissionGraceAccess(
     userId,
     authnUserId: locals.authn_user.id,
     ...expiry,
-    credit: access.credit,
-    mode,
-    needsLockdownBrowser,
-    password: access.password,
+    saveAccess: canSave
+      ? {
+          credit: access.credit,
+          mode,
+          needsLockdownBrowser,
+          password: access.password,
+        }
+      : null,
   };
 }
 
@@ -189,15 +211,8 @@ export async function isSubmissionGraceDeadlineCurrent(context: SubmissionGraceC
   let reservation: z.infer<typeof ReservationSchema> | null = null;
   if (context.reservationId !== null) {
     reservation = await queryOptionalRow(
-      sql.select_optional_reservation,
-      {
-        assessment_id: context.assessmentInstance.assessment_id,
-        user_id: context.userId,
-        reservation_id: context.reservationId,
-        date_limit: null,
-        reference_date: null,
-        as_of: null,
-      },
+      sql.select_optional_reservation_by_id,
+      { reservation_id: context.reservationId },
       ReservationSchema,
     );
     if (!reservation || reservation.access_start > context.deadline) return false;
