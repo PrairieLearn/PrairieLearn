@@ -52,6 +52,7 @@ onDocumentReady(() => {
     reloadOnFail: boolean;
     csrfToken: string;
   }>('time-limit-data');
+  let finishSubmitted = false;
   setupCountdown({
     displaySelector: '#countdownDisplay',
     progressSelector: '#countdownProgress',
@@ -62,7 +63,9 @@ onDocumentReady(() => {
       const countdown = document.querySelector('#countdownDisplay');
       if (countdown) countdown.innerHTML = 'expired';
       // if viewing exam as a different effective user, do not trigger time limit finish
-      if (timeLimitData.canTriggerFinish) {
+      if (timeLimitData.canTriggerFinish && !finishSubmitted) {
+        // The server poll and a pending display update can both report expiry before navigation.
+        finishSubmitted = true;
         const form = parseHTMLElement<HTMLFormElement>(
           document,
           html`<form method="POST">
