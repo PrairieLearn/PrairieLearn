@@ -230,14 +230,14 @@
     "brotli": 110156
   },
   "../src/ee/components/courseAgent/ReviewDiff.tsx": {
-    "raw": 591874,
-    "gzip": 179739,
-    "brotli": 147783
+    "raw": 597589,
+    "gzip": 181397,
+    "brotli": 149172
   },
   "../src/ee/components/courseAgent/CourseAgentChat.tsx": {
-    "raw": 2615927,
-    "gzip": 754104,
-    "brotli": 646575
+    "raw": 2621887,
+    "gzip": 755791,
+    "brotli": 647892
   },
   "../../../node_modules/.pnpm/@zip.js+zip.js@2.25.0/node_modules/@zip.js/zip.js/lib/core/zip-reader.js": {
     "raw": 67342,
@@ -2245,24 +2245,24 @@
     "brotli": 1475
   },
   "scripts/esm-bundles/hydrated-components/SampleQuestions.ts": {
-    "raw": 331782,
-    "gzip": 108401,
-    "brotli": 94304
+    "raw": 331880,
+    "gzip": 108426,
+    "brotli": 94315
   },
   "scripts/esm-bundles/hydrated-components/StaffTable.ts": {
-    "raw": 989119,
-    "gzip": 311785,
-    "brotli": 269202
+    "raw": 994834,
+    "gzip": 313439,
+    "brotli": 270586
   },
   "scripts/esm-bundles/hydrated-components/TagsTopicsTable.ts": {
-    "raw": 1618742,
-    "gzip": 452990,
-    "brotli": 366604
+    "raw": 1624702,
+    "gzip": 454684,
+    "brotli": 368020
   },
   "scripts/esm-bundles/hydrated-components/UserSettingsPage.ts": {
-    "raw": 1107571,
-    "gzip": 344292,
-    "brotli": 296571
+    "raw": 1121512,
+    "gzip": 348232,
+    "brotli": 299934
   },
   "../../../node_modules/.pnpm/streamdown@2.8.1_react-dom@19.3.1_react@19.3.1__react@19.3.1_supports-color@10.2.2/node_modules/streamdown/dist/highlighted-body-6RAV4W6J.js": {
     "raw": 382524,
@@ -2285,19 +2285,19 @@
     "brotli": 1347
   },
   "scripts/esm-bundles/hydrated-components/InstructorStudentDetail.ts": {
-    "raw": 1835065,
-    "gzip": 518466,
-    "brotli": 423446
+    "raw": 1841025,
+    "gzip": 520163,
+    "brotli": 424869
   },
   "scripts/esm-bundles/hydrated-components/InstructorStudents.ts": {
-    "raw": 1742577,
-    "gzip": 493704,
-    "brotli": 422913
+    "raw": 1748537,
+    "gzip": 495396,
+    "brotli": 424340
   },
   "scripts/esm-bundles/hydrated-components/InstructorStudentsLabels.ts": {
-    "raw": 1441130,
-    "gzip": 407969,
-    "brotli": 348594
+    "raw": 1446845,
+    "gzip": 409620,
+    "brotli": 349988
   },
   "scripts/esm-bundles/hydrated-components/JobSequenceResults.ts": {
     "raw": 520018,
@@ -2305,44 +2305,44 @@
     "brotli": 141074
   },
   "scripts/esm-bundles/hydrated-components/PublicQuestionsTable.ts": {
-    "raw": 1147322,
-    "gzip": 358374,
-    "brotli": 289419
+    "raw": 1153037,
+    "gzip": 360028,
+    "brotli": 290800
   },
   "scripts/esm-bundles/hydrated-components/QtiImportForm.ts": {
-    "raw": 1284480,
-    "gzip": 430180,
-    "brotli": 370867
+    "raw": 1290195,
+    "gzip": 431836,
+    "brotli": 372292
   },
   "scripts/esm-bundles/hydrated-components/RichTextEditor.ts": {
-    "raw": 1635859,
-    "gzip": 511093,
-    "brotli": 437440
+    "raw": 1641574,
+    "gzip": 512749,
+    "brotli": 438711
   },
   "scripts/esm-bundles/hydrated-components/RubricSettings.ts": {
-    "raw": 878311,
-    "gzip": 234728,
-    "brotli": 200940
+    "raw": 884026,
+    "gzip": 236385,
+    "brotli": 202362
   },
   "scripts/esm-bundles/hydrated-components/InstructorCourseAdminInstances.ts": {
-    "raw": 1384032,
-    "gzip": 429827,
-    "brotli": 351767
+    "raw": 1389747,
+    "gzip": 431486,
+    "brotli": 353154
   },
   "scripts/esm-bundles/hydrated-components/InstructorCourseAdminSharing.ts": {
-    "raw": 1439378,
-    "gzip": 405383,
-    "brotli": 346481
+    "raw": 1445093,
+    "gzip": 407032,
+    "brotli": 347863
   },
   "scripts/esm-bundles/hydrated-components/InstructorGradebookTable.ts": {
-    "raw": 1541874,
-    "gzip": 429657,
-    "brotli": 367148
+    "raw": 1547834,
+    "gzip": 431345,
+    "brotli": 368569
   },
   "scripts/esm-bundles/hydrated-components/InstructorInstanceAdminAiGrading.ts": {
-    "raw": 2589719,
-    "gzip": 792738,
-    "brotli": 661432
+    "raw": 2595434,
+    "gzip": 794394,
+    "brotli": 662791
   },
   "scripts/esm-bundles/hydrated-components/InstructorInstanceAdminBillingForm.ts": {
     "raw": 295235,
@@ -2350,64 +2350,64 @@
     "brotli": 82191
   },
   "scripts/esm-bundles/hydrated-components/InstructorInstanceAdminSettings.ts": {
-    "raw": 1219359,
-    "gzip": 382320,
-    "brotli": 330216
+    "raw": 1225074,
+    "gzip": 383971,
+    "brotli": 331589
   },
   "scripts/esm-bundles/hydrated-components/InstructorQuestionSettingsForm.ts": {
-    "raw": 1773262,
-    "gzip": 502808,
-    "brotli": 411130
+    "raw": 1779222,
+    "gzip": 504503,
+    "brotli": 412542
   },
   "scripts/esm-bundles/hydrated-components/InstructorQuestionsTable.ts": {
-    "raw": 1739150,
-    "gzip": 492817,
-    "brotli": 402263
+    "raw": 1745105,
+    "gzip": 494503,
+    "brotli": 403705
   },
   "scripts/esm-bundles/hydrated-components/InstanceQuestionGradingConflictModal.ts": {
-    "raw": 922115,
-    "gzip": 288967,
-    "brotli": 248487
+    "raw": 927830,
+    "gzip": 290621,
+    "brotli": 249852
   },
   "scripts/esm-bundles/hydrated-components/InstanceQuestionGradingPanel.ts": {
-    "raw": 920621,
-    "gzip": 288355,
-    "brotli": 247967
+    "raw": 926336,
+    "gzip": 290011,
+    "brotli": 249329
   },
   "scripts/esm-bundles/hydrated-components/InstructorAssessmentDownloads.ts": {
-    "raw": 399591,
-    "gzip": 126528,
-    "brotli": 110596
+    "raw": 399689,
+    "gzip": 126555,
+    "brotli": 110617
   },
   "scripts/esm-bundles/hydrated-components/InstructorAssessmentGroups.ts": {
-    "raw": 1569273,
-    "gzip": 438736,
-    "brotli": 375193
+    "raw": 1575233,
+    "gzip": 440427,
+    "brotli": 376613
   },
   "scripts/esm-bundles/hydrated-components/InstructorAssessmentInstanceActions.ts": {
-    "raw": 1115049,
-    "gzip": 346483,
-    "brotli": 298568
+    "raw": 1120764,
+    "gzip": 348144,
+    "brotli": 299975
   },
   "scripts/esm-bundles/hydrated-components/InstructorAssessmentInstances.ts": {
-    "raw": 1344740,
-    "gzip": 416933,
-    "brotli": 340137
+    "raw": 1350450,
+    "gzip": 418592,
+    "brotli": 341533
   },
   "scripts/esm-bundles/hydrated-components/InstructorAssessmentPrint.ts": {
-    "raw": 1716080,
-    "gzip": 491490,
-    "brotli": 421452
+    "raw": 1721795,
+    "gzip": 493152,
+    "brotli": 422849
   },
   "scripts/esm-bundles/hydrated-components/InstructorAssessmentSettings.ts": {
-    "raw": 1515988,
-    "gzip": 429878,
-    "brotli": 367399
+    "raw": 1521703,
+    "gzip": 431525,
+    "brotli": 368762
   },
   "scripts/esm-bundles/hydrated-components/CourseInstancePublishing.ts": {
-    "raw": 1717430,
-    "gzip": 483455,
-    "brotli": 413731
+    "raw": 1723390,
+    "gzip": 485149,
+    "brotli": 415157
   },
   "scripts/esm-bundles/hydrated-components/CreateQuestionForm.ts": {
     "raw": 435079,
@@ -2420,54 +2420,54 @@
     "brotli": 81677
   },
   "scripts/esm-bundles/hydrated-components/EnrollmentCodeRequired.ts": {
-    "raw": 902361,
-    "gzip": 284755,
-    "brotli": 244823
+    "raw": 908076,
+    "gzip": 286412,
+    "brotli": 246206
   },
   "scripts/esm-bundles/hydrated-components/FileEditor.ts": {
-    "raw": 1742969,
-    "gzip": 512697,
-    "brotli": 431988
+    "raw": 1748684,
+    "gzip": 514356,
+    "brotli": 433423
   },
   "scripts/esm-bundles/hydrated-components/GithubRepositoryAccess.ts": {
-    "raw": 965639,
-    "gzip": 305429,
-    "brotli": 263596
+    "raw": 971354,
+    "gzip": 307084,
+    "brotli": 264973
   },
   "scripts/esm-bundles/hydrated-components/HomeCards.ts": {
-    "raw": 910049,
-    "gzip": 286615,
-    "brotli": 246445
+    "raw": 915764,
+    "gzip": 288273,
+    "brotli": 247826
   },
   "scripts/esm-bundles/hydrated-components/InstanceQuestionAiGrade.ts": {
-    "raw": 1446984,
-    "gzip": 408624,
-    "brotli": 349285
+    "raw": 1452699,
+    "gzip": 410281,
+    "brotli": 350694
   },
   "scripts/esm-bundles/hydrated-components/AssessmentLogsTable.ts": {
-    "raw": 1596330,
-    "gzip": 444305,
-    "brotli": 378499
+    "raw": 1602290,
+    "gzip": 445998,
+    "brotli": 379923
   },
   "scripts/esm-bundles/hydrated-components/AssessmentModulesPage.ts": {
-    "raw": 1490477,
-    "gzip": 424883,
-    "brotli": 364151
+    "raw": 1496192,
+    "gzip": 426530,
+    "brotli": 365532
   },
   "scripts/esm-bundles/hydrated-components/AssessmentQuestionManualGrading.ts": {
-    "raw": 1829193,
-    "gzip": 517638,
-    "brotli": 424457
+    "raw": 1835153,
+    "gzip": 519334,
+    "brotli": 425926
   },
   "scripts/esm-bundles/hydrated-components/AssessmentQuestionsEditor.ts": {
-    "raw": 1928134,
-    "gzip": 546223,
-    "brotli": 448831
+    "raw": 1934094,
+    "gzip": 547921,
+    "brotli": 450245
   },
   "scripts/esm-bundles/hydrated-components/AssessmentSetsPage.ts": {
-    "raw": 1459728,
-    "gzip": 411688,
-    "brotli": 351435
+    "raw": 1465443,
+    "gzip": 413341,
+    "brotli": 352805
   },
   "scripts/esm-bundles/hydrated-components/AuthzAccessMismatch.ts": {
     "raw": 295538,
@@ -2475,34 +2475,34 @@
     "brotli": 82410
   },
   "scripts/esm-bundles/hydrated-components/CopyCourseInstanceModal.ts": {
-    "raw": 1196821,
-    "gzip": 327504,
-    "brotli": 281583
+    "raw": 1202781,
+    "gzip": 329199,
+    "brotli": 283028
   },
   "scripts/esm-bundles/hydrated-components/CourseAgentPanel.ts": {
-    "raw": 397460,
-    "gzip": 132710,
-    "brotli": 116165
+    "raw": 403175,
+    "gzip": 134367,
+    "brotli": 117552
   },
   "scripts/esm-bundles/hydrated-components/AddQuestionToAssessment.ts": {
-    "raw": 1130934,
-    "gzip": 355026,
-    "brotli": 286574
+    "raw": 1136644,
+    "gzip": 356679,
+    "brotli": 287961
   },
   "scripts/esm-bundles/hydrated-components/AdminCreditPoolSection.ts": {
-    "raw": 2518656,
-    "gzip": 768927,
-    "brotli": 639987
+    "raw": 2524371,
+    "gzip": 770584,
+    "brotli": 641331
   },
   "scripts/esm-bundles/hydrated-components/AdministratorCourseRequests.ts": {
-    "raw": 1828833,
-    "gzip": 518350,
-    "brotli": 444944
+    "raw": 1834793,
+    "gzip": 520052,
+    "brotli": 446348
   },
   "scripts/esm-bundles/hydrated-components/AdministratorCourses.ts": {
-    "raw": 1260776,
-    "gzip": 393634,
-    "brotli": 340783
+    "raw": 1266491,
+    "gzip": 395298,
+    "brotli": 342148
   },
   "scripts/esm-bundles/hydrated-components/AdministratorInstitutionSsoForm.ts": {
     "raw": 292909,
@@ -2510,18 +2510,18 @@
     "brotli": 81527
   },
   "scripts/esm-bundles/hydrated-components/AdministratorInstitutionsTable.ts": {
-    "raw": 1710727,
-    "gzip": 488020,
-    "brotli": 418831
+    "raw": 1716442,
+    "gzip": 489677,
+    "brotli": 420214
   },
   "scripts/esm-bundles/hydrated-components/AiQuestionGenerationEditor.ts": {
-    "raw": 3406514,
-    "gzip": 994415,
-    "brotli": 846461
+    "raw": 3412229,
+    "gzip": 996070,
+    "brotli": 847767
   },
   "scripts/esm-bundles/hydrated-components/AssessmentAccessControl.ts": {
-    "raw": 1789751,
-    "gzip": 509403,
-    "brotli": 437041
+    "raw": 1795466,
+    "gzip": 511057,
+    "brotli": 438432
   }
 }
