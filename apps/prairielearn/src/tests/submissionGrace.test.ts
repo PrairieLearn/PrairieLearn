@@ -1,17 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
-import { request } from 'node:http';
 
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { z } from 'zod';
 
-import {
-  execute,
-  loadSqlEquiv,
-  queryRow,
-  queryScalar,
-  runInTransactionAsync,
-} from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryRow, queryScalar } from '@prairielearn/postgres';
 import { generateSignedToken } from '@prairielearn/signed-token';
 import { IdSchema } from '@prairielearn/zod';
 
@@ -22,7 +14,6 @@ import { SUBMISSION_GRACE_SERVER_DURATION_MS } from '../lib/client/submission-gr
 import { config } from '../lib/config.js';
 import { SubmissionSchema, type User } from '../lib/db-types.js';
 import { generateCsrfToken } from '../middlewares/csrfToken.js';
-import * as requestDate from '../middlewares/date.js';
 import { selectAssessmentInstanceById } from '../models/assessment-instance.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { generateAndEnrollUsers } from '../models/enrollment.js';
@@ -231,32 +222,6 @@ function finishViaForm(
   });
 }
 
-async function delaySave(fixture: Fixture, date: Date) {
-  const path = `${fixture.overviewPath}/grace`;
-  const body = saveForm(saveInput(fixture)).toString();
-  const pending = request(`${siteUrl}${path}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'Content-Length': Buffer.byteLength(body),
-      'X-CSRF-Token': generateCsrfToken({ url: path, authnUserId: fixture.user.id }),
-      Cookie: cookie(date, fixture.mode),
-      Expect: '100-continue',
-    },
-  });
-  const status = new Promise<number | undefined>((resolve, reject) => {
-    pending.once('response', (response) => {
-      response.resume();
-      resolve(response.statusCode);
-    });
-    pending.once('error', reject);
-  });
-  pending.flushHeaders();
-  await once(pending, 'continue');
-  pending.write(body.slice(0, -1));
-  return { release: () => pending.end(body.slice(-1)), status };
-}
-
 describe('Submission grace server', { concurrent: false }, () => {
   beforeAll(helperServer.before());
   afterAll(helperServer.after);
@@ -445,38 +410,6 @@ describe('Submission grace server', { concurrent: false }, () => {
     });
   });
 
-  test('gives an on-time upload five seconds to finish arriving', async () => {
-    await withExam(async (fixture) => {
-      using receivedAt = vi.spyOn(requestDate, 'getRequestReceivedDate');
-      receivedAt.mockReturnValue(at(SUBMISSION_GRACE_SERVER_DURATION_MS - 1));
-      const uploadCutoff = SUBMISSION_GRACE_SERVER_DURATION_MS + 5_000;
-      expect(
-        await successJson(graceClient(fixture, at(uploadCutoff)).save(saveInput(fixture))),
-      ).toHaveProperty('submissionId');
-      expect(
-        (await graceClient(fixture, at(uploadCutoff + 1)).save(saveInput(fixture))).status,
-      ).toBe(403);
-    });
-  });
-
-  test('accepts a save that starts during grace and finishes uploading after the cutoff', async () => {
-    await withExam(async (fixture) => {
-      const parsedAt = at(SUBMISSION_GRACE_SERVER_DURATION_MS + 2_000);
-      vi.useFakeTimers({ toFake: ['Date'], now: at(1_000) });
-      try {
-        const upload = await delaySave(fixture, parsedAt);
-        vi.setSystemTime(parsedAt);
-        upload.release();
-        expect(await upload.status).toBe(200);
-      } finally {
-        vi.useRealTimers();
-      }
-      expect(
-        await queryScalar(sql.count_submissions, { variant_id: fixture.variantId }, z.number()),
-      ).toBe(1);
-    });
-  });
-
   test('redirects timer forms to the overview and records the grace Finish that closes the exam', async () => {
     await withExam(async (fixture) => {
       const afterCutoff = at(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000);
@@ -514,29 +447,6 @@ describe('Submission grace server', { concurrent: false }, () => {
       expect(finished.status).toBe(302);
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
       expect((await graceClient(fixture, at(1_000)).save(saveInput(fixture))).status).toBe(403);
-    });
-  });
-
-  test('keeps the exam open if a proctor changes the controlling deadline during Finish', async () => {
-    await withPrairieTestExam(async (fixture) => {
-      await setInstanceDates(fixture.assessmentInstanceId, at(-10_000));
-      const grace = graceClient(fixture, at(61_000), { mode: 'Public' });
-      const { pending } = await runInTransactionAsync(async () => {
-        // The shortened reservation now expires before the native time limit.
-        await execute(sql.set_pt_reservation_end, {
-          user_id: fixture.user.id,
-          access_end: at(-20_000),
-        });
-        const pending = grace.finish();
-        await expect
-          .poll(() => queryScalar(sql.is_blocking_other_transaction, z.boolean()), {
-            timeout: 5_000,
-          })
-          .toBe(true);
-        return { pending };
-      });
-      expect((await pending).status).toBe(403);
-      expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(true);
     });
   });
 

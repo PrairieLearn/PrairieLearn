@@ -13,7 +13,7 @@ import {
   saveSubmissionDuringGracePeriod,
 } from '../../lib/submission-grace.js';
 import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
-import { getCurrentRequestDate, getRequestReceivedDate } from '../../middlewares/date.js';
+import { getCurrentRequestDate } from '../../middlewares/date.js';
 
 const router = Router({ mergeParams: true });
 
@@ -57,8 +57,7 @@ router.post(
           variantId: body.variantId,
           gracePeriodSaveUuid: body.saveId,
           formData: body.formData,
-          requestStartedAt: getRequestReceivedDate(res.locals),
-          bodyParsedAt: res.locals.req_date,
+          requestDate: res.locals.req_date,
           clientFingerprintId: await getClientFingerprintId(req, res),
           course: res.locals.course,
         });

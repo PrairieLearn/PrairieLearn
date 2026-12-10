@@ -3,7 +3,6 @@ import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
 import {
-  execute,
   loadSqlEquiv,
   queryOptionalRow,
   queryRow,
@@ -41,7 +40,6 @@ import {
 } from './submission-grace-context.js';
 
 const sql = loadSqlEquiv(import.meta.url);
-const SUBMISSION_GRACE_UPLOAD_ALLOWANCE_MS = 5_000;
 
 const GraceVariantSchema = z.object({
   variant: VariantSchema,
@@ -80,10 +78,6 @@ async function lockAssessmentInstance(assessmentInstanceId: string) {
 
 async function lockAssessmentInstanceForSubmissionGrace(context: SubmissionGraceContext) {
   const instance = await lockAssessmentInstance(context.assessmentInstance.id);
-  if (context.reservationId !== null) {
-    // A proctor may change the reservation independently of the assessment instance.
-    await execute(sql.lock_reservation, { reservation_id: context.reservationId });
-  }
   if (!(await isSubmissionGraceDeadlineCurrent({ ...context, assessmentInstance: instance }))) {
     throw new HttpStatusError(403, 'The exam deadline has changed');
   }
@@ -139,8 +133,7 @@ export async function saveSubmissionDuringGracePeriod({
   variantId,
   gracePeriodSaveUuid,
   formData,
-  requestStartedAt,
-  bodyParsedAt,
+  requestDate,
   clientFingerprintId,
   course,
 }: {
@@ -148,12 +141,11 @@ export async function saveSubmissionDuringGracePeriod({
   variantId: string;
   gracePeriodSaveUuid: string;
   formData: Record<string, string | string[]>;
-  requestStartedAt: Date;
-  bodyParsedAt: Date;
+  requestDate: Date;
   clientFingerprintId: string;
   course: Course;
 }) {
-  if (requestStartedAt < context.deadline) {
+  if (requestDate < context.deadline) {
     throw new HttpStatusError(403, 'This exam save is no longer available');
   }
   const serverEnd = context.deadline.getTime() + SUBMISSION_GRACE_SERVER_DURATION_MS;
@@ -165,11 +157,7 @@ export async function saveSubmissionDuringGracePeriod({
       grace_period_save_uuid: gracePeriodSaveUuid,
     });
     if (submissionId !== null) return { submissionId };
-    if (
-      !open ||
-      requestStartedAt.getTime() >= serverEnd ||
-      bodyParsedAt.getTime() > serverEnd + SUBMISSION_GRACE_UPLOAD_ALLOWANCE_MS
-    ) {
+    if (!open || requestDate.getTime() >= serverEnd) {
       throw new HttpStatusError(403, 'This exam is no longer accepting submissions');
     }
     return null;
@@ -202,11 +190,10 @@ export async function saveSubmissionDuringGracePeriod({
   );
 
   return await runInTransactionAsync(async () => {
-    // Finish, another Save, or a permissions change can happen while the answer is being parsed.
+    // Finish or another Save can happen while the answer is being parsed.
     const instance = await lockAssessmentInstanceForSubmissionGrace(context);
     const concurrentSave = await checkSave(instance.open);
     if (concurrentSave) return concurrentSave;
-    await selectGraceVariant(context, variantId);
     const { submission_id } = await insertParsedSubmission(parsed);
     return { submissionId: submission_id };
   });

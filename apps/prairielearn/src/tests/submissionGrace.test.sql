@@ -104,16 +104,3 @@ SET
   modern_access_control = TRUE
 WHERE
   id = $assessment_id;
-
--- BLOCK is_blocking_other_transaction
--- The holding transaction's pg_stat_activity snapshot can predate the waiting connection.
-SELECT
-  EXISTS (
-    SELECT
-      1
-    FROM
-      pg_locks
-    WHERE
-      NOT granted
-      AND pg_backend_pid() = ANY (pg_blocking_pids(pid))
-  );

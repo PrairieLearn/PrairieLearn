@@ -148,10 +148,6 @@ function excludeRoutes(routes: (string | RegExp)[], handler: RequestHandler) {
  */
 export async function initExpress(): Promise<Express> {
   const app = express();
-  app.use((_req, res, next) => {
-    res.locals.requestReceivedAt = new Date();
-    next();
-  });
   app.set('views', path.join(import.meta.dirname, 'pages'));
   app.set('trust proxy', config.trustProxy);
 
@@ -418,6 +414,7 @@ export async function initExpress(): Promise<Express> {
       return next();
     }
 
+    // Limit to 5MB of JSON
     bodyParser.json({ limit: 5 * 1024 * 1024 })(req, res, next);
   });
   app.use((req, res, next) => {
@@ -427,9 +424,7 @@ export async function initExpress(): Promise<Express> {
     ) {
       return next();
     }
-    // A 5 MiB file upload needs additional space for base64 encoding in the submission form.
-    const maxSubmissionBodyBytes = 7.5 * 1024 * 1024;
-    bodyParser.urlencoded({ extended: false, limit: maxSubmissionBodyBytes })(req, res, next);
+    bodyParser.urlencoded({ extended: false, limit: 5 * 1536 * 1024 })(req, res, next);
   });
   app.use(cookieParser());
   app.use(passport.initialize());

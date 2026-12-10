@@ -29,7 +29,6 @@ import { getGroupId } from './groups.js';
 import * as ltiOutcomes from './ltiOutcomes.js';
 import { renderMustache } from './mustache.js';
 import { createServerJob } from './server-jobs.js';
-import { shouldDeferExamAutoFinish } from './submission-grace-context.js';
 
 const debug = debugfn('prairielearn:assessment');
 const sql = sqldb.loadSqlEquiv(import.meta.url);
@@ -276,7 +275,6 @@ export async function closeAssessmentInstance({
  * @param params.authn_user_id - The current authenticated user.
  * @param params.requireOpen - Whether to enforce that the assessment instance is open before grading.
  * @param params.close - Whether to close the assessment instance after grading.
- * @param params.respectSubmissionGracePeriod - Whether to defer automatic finishing while students can still save submissions.
  * @param params.ignoreGradeRateLimit - Whether to ignore grade rate limits.
  * @param params.ignoreRealTimeGradingDisabled - Whether to ignore real-time grading disabled checks.
  * @param params.client_fingerprint_id - The client fingerprint ID.
@@ -287,7 +285,6 @@ export async function gradeAssessmentInstance({
   authn_user_id,
   requireOpen,
   close,
-  respectSubmissionGracePeriod = false,
   ignoreGradeRateLimit,
   ignoreRealTimeGradingDisabled,
   client_fingerprint_id,
@@ -297,7 +294,6 @@ export async function gradeAssessmentInstance({
   authn_user_id: string | null;
   requireOpen: boolean;
   close: boolean;
-  respectSubmissionGracePeriod?: boolean;
   ignoreGradeRateLimit: boolean;
   ignoreRealTimeGradingDisabled: boolean;
   client_fingerprint_id: string | null;
@@ -307,7 +303,7 @@ export async function gradeAssessmentInstance({
   ignoreRealTimeGradingDisabled = close || ignoreRealTimeGradingDisabled;
 
   if (requireOpen || close) {
-    const shouldGrade = await sqldb.runInTransactionAsync(async () => {
+    await sqldb.runInTransactionAsync(async () => {
       const assessmentInstance = await sqldb.queryOptionalRow(
         sql.select_and_lock_assessment_instance,
         { assessment_instance_id },
@@ -321,12 +317,6 @@ export async function gradeAssessmentInstance({
       }
 
       if (close) {
-        if (
-          respectSubmissionGracePeriod &&
-          (await shouldDeferExamAutoFinish({ assessmentInstance, now: new Date() }))
-        ) {
-          return false;
-        }
         // If we're supposed to close the assessment, do it *before* we
         // we start grading. This avoids a race condition where the student
         // makes an additional submission while grading is already in progress.
@@ -336,9 +326,7 @@ export async function gradeAssessmentInstance({
           client_fingerprint_id,
         });
       }
-      return true;
     });
-    if (!shouldGrade) return;
   }
 
   const variants = await sqldb.queryRows(
