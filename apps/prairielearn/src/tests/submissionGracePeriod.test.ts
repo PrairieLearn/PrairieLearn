@@ -329,10 +329,13 @@ describe('Submission grace period server', { concurrent: false }, () => {
       expect((await grace.save(saveInput(fixture, afterAccessEnds))).status).toBe(403);
       expect(await successJson(grace.status())).toMatchObject({ phase: 'grace_period' });
 
-      const afterCutoff = gracePeriodClient(
-        fixture,
-        new Date(afterAccessEnds.getTime() + SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS + 1_000),
+      const afterCutoffDate = new Date(
+        afterAccessEnds.getTime() + SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS + 1_000,
       );
+      expect(
+        (await gracePeriodClient(fixture, afterCutoffDate, { mode: 'Exam' }).finish()).status,
+      ).toBe(403);
+      const afterCutoff = gracePeriodClient(fixture, afterCutoffDate);
       expect(await successJson(afterCutoff.finish())).toEqual({ status: 'finished' });
       expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(false);
       expect((await latestSubmission(fixture)).graded_at).not.toBeNull();
@@ -557,11 +560,8 @@ describe('Submission grace period server', { concurrent: false }, () => {
   test('redirects timer forms to the overview and records the grace period Finish that closes the exam', async () => {
     await withExam(async (fixture) => {
       const afterCutoff = at(SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS + 1_000);
-      for (const [path, date] of [
-        [fixture.overviewPath, at(1_000)],
-        [new URL(fixture.questionUrl).pathname, afterCutoff],
-      ] as const) {
-        const redirect = await finishViaForm(fixture, date, 'timeLimitFinish', { path });
+      for (const path of [fixture.overviewPath, new URL(fixture.questionUrl).pathname]) {
+        const redirect = await finishViaForm(fixture, at(1_000), 'timeLimitFinish', { path });
         expect(redirect.status).toBe(302);
         expect(redirect.headers.get('location')).toBe(fixture.overviewPath);
       }

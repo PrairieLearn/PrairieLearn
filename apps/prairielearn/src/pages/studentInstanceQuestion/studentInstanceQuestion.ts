@@ -9,6 +9,7 @@ import { IdSchema } from '@prairielearn/zod';
 import checkPlanGrantsForQuestion from '../../ee/middlewares/checkPlanGrantsForQuestion.js';
 import { gradeAssessmentInstance } from '../../lib/assessment.js';
 import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
+import { SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS } from '../../lib/client/submission-grace-period.js';
 import { getQuestionCopyTargets } from '../../lib/copy-content.js';
 import { type File } from '../../lib/db-types.js';
 import { features } from '../../lib/features/index.js';
@@ -230,10 +231,19 @@ router.post(
         throw new HttpStatusError(400, 'Only exams have a time limit');
       }
       const overviewUrl = `${res.locals.urlPrefix}/assessment_instance/${res.locals.assessment_instance.id}`;
+      const pastGracePeriod =
+        res.locals.assessment_instance.mode !== 'Exam' &&
+        res.locals.assessment_instance.date_limit !== null &&
+        res.locals.req_date.getTime() >=
+          res.locals.assessment_instance.date_limit.getTime() +
+            SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS;
       // When the submission grace period is enabled, don't immediately close the exam
       // on timer expiration; redirect to the overview so pending answers can be saved
-      // during the grace period before finishing.
-      if (await isSubmissionGracePeriodEnabled(res.locals)) return res.redirect(overviewUrl);
+      // during the grace period before finishing. Once the server grace period has
+      // elapsed for a native exam, fall through so stale/legacy tabs can still close it.
+      if (!pastGracePeriod && (await isSubmissionGracePeriodEnabled(res.locals))) {
+        return res.redirect(overviewUrl);
+      }
       // Only close if the timer expired due to time limit, not for access end
       if (!res.locals.assessment_instance_time_limit_expired) {
         return res.redirect(req.originalUrl);

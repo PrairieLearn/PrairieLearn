@@ -12,6 +12,7 @@ import {
   updateAssessmentInstance,
 } from '../../lib/assessment.js';
 import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
+import { SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS } from '../../lib/client/submission-grace-period.js';
 import type { File } from '../../lib/db-types.js';
 import { deleteFile, uploadFile } from '../../lib/file-store.js';
 import {
@@ -157,11 +158,20 @@ router.post(
     } else if (['grade', 'finish', 'timeLimitFinish'].includes(req.body.__action)) {
       const timeLimitFinish = req.body.__action === 'timeLimitFinish';
       if (timeLimitFinish) {
-        const { course, course_instance, user } = res.locals;
+        const { course, course_instance, user, assessment_instance, req_date } = res.locals;
+        const pastGracePeriod =
+          assessment_instance.mode !== 'Exam' &&
+          assessment_instance.date_limit !== null &&
+          req_date.getTime() >=
+            assessment_instance.date_limit.getTime() + SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS;
         // When the submission grace period is enabled, don't immediately close the exam
         // on timer expiration; redirect to the overview so pending answers can be saved
-        // during the grace period before finishing.
-        if (await isSubmissionGracePeriodEnabled({ course, course_instance, user })) {
+        // during the grace period before finishing. Once the server grace period has
+        // elapsed for a native exam, fall through so stale/legacy tabs can still close it.
+        if (
+          !pastGracePeriod &&
+          (await isSubmissionGracePeriodEnabled({ course, course_instance, user }))
+        ) {
           return res.redirect(req.baseUrl);
         }
         // The timer can also fire when access ends before the exam's own time limit.
@@ -179,7 +189,7 @@ router.post(
         close: isFinishing,
         ignoreGradeRateLimit: isFinishing,
         ignoreRealTimeGradingDisabled: isFinishing,
-        client_fingerprint_id: await getClientFingerprintId(req, res),
+        client_fingerprint_id: isFinishing ? await getClientFingerprintId(req, res) : null,
       });
 
       res.redirect(timeLimitFinish ? `${req.baseUrl}?timeLimitExpired=true` : req.originalUrl);

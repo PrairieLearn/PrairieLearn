@@ -71,7 +71,7 @@ async function resolveSubmissionGracePeriodDeadline({
   asOf,
 }: {
   assessmentId: string;
-  assessmentInstance: Pick<AssessmentInstance, 'date' | 'date_limit' | 'mode'>;
+  assessmentInstance: Pick<AssessmentInstance, 'date' | 'date_limit'>;
   userId: string;
   uid: string;
   asOf: Date;
@@ -139,14 +139,22 @@ export async function selectOptionalSubmissionGracePeriodAccess(
     asOf: locals.req_date,
   });
   if (!expiry) return null;
+  if (assessmentInstance.date && expiry.deadline < assessmentInstance.date) return null;
   const expired = expiry.deadline <= locals.req_date;
-  const date = expired ? new Date(expiry.deadline.getTime() - 1) : locals.req_date;
+  // Clamp to `assessmentInstance.date` so 0-minute timed exams (`date_limit === date`)
+  // evaluate access at the start instant instead of failing before instance creation.
+  const date = expired
+    ? new Date(
+        Math.max(expiry.deadline.getTime() - 1, assessmentInstance.date?.getTime() ?? -Infinity),
+      )
+    : locals.req_date;
   if (assessmentInstance.date && date < assessmentInstance.date) return null;
   let mode = locals.authz_data.mode;
   let needsLockdownBrowser = false;
   if (expired) {
     const reservation = await selectActiveReservationInfo({ ip, date, authn_user_id: userId });
-    mode = reservation.exam_mode ? 'Exam' : 'Public';
+    // Preserve active Exam-mode isolation if the current request is already in Exam mode.
+    mode = locals.authz_data.mode === 'Exam' || reservation.exam_mode ? 'Exam' : 'Public';
     // Staff acting as a student keep the same browser exemption they have during the exam.
     needsLockdownBrowser =
       reservation.requires_lockdown_browser &&
@@ -184,6 +192,7 @@ export async function selectOptionalSubmissionGracePeriodAccess(
   // `isExpiredTimeLimitFinish`. Keep save eligibility gated on `canSave`.
   const canFinishExpiredNativeExam =
     expired &&
+    access.authorized &&
     expiry.source === 'assessment' &&
     authorizedExpiry?.source === 'assessment' &&
     authorizedExpiry.deadline.getTime() === expiry.deadline.getTime();

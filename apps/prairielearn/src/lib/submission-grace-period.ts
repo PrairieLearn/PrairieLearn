@@ -181,7 +181,7 @@ export async function saveSubmissionDuringGracePeriod({
   course: Course;
 }) {
   if (requestDate < context.deadline) {
-    throw new HttpStatusError(403, 'This exam save is no longer available');
+    throw new HttpStatusError(403, 'The exam deadline has not passed yet');
   }
   const serverEnd = context.deadline.getTime() + SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS;
   async function checkSave(open: boolean) {
@@ -265,8 +265,8 @@ export async function finishSubmissionGracePeriod({
   now: () => Date;
   getClientFingerprintId: () => Promise<string>;
 }) {
-  if (context.source === 'prairietest') return { status: 'expired' as const };
   if (!context.assessmentInstance.open) return { status: 'finished' as const };
+  if (context.source === 'prairietest') return { status: 'expired' as const };
   if (now().getTime() < context.deadline.getTime() + SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS) {
     return { status: 'waiting' as const };
   }
