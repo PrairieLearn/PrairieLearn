@@ -9,9 +9,12 @@ import {
 } from '../ee/lib/course-agent/course-data/datasets.js';
 import { insertCourseAgentConversation } from '../ee/models/course-agent-conversation.js';
 import { ensureInstitutionAdministrator } from '../ee/models/institution-administrator.js';
+import { makeAssessmentInstance } from '../lib/assessment.js';
 import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
+import { createGroup, deleteGroup } from '../lib/groups.js';
 import { insertIssue } from '../lib/issues.js';
+import { selectAssessmentByTid } from '../models/assessment.js';
 import { createPublishingExtensionWithEnrollments } from '../models/course-instance-publishing-extensions.js';
 import {
   selectCourseInstanceById,
@@ -298,6 +301,49 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       select: ['id'],
     });
     assert.deepEqual(listed, [{ id: submission.id }]);
+  });
+
+  test('assessment_instances and child datasets exclude soft-deleted teams', async function () {
+    const courseInstance = await selectCourseInstanceById(sp15Id);
+    const assessment = await selectAssessmentByTid({
+      course_instance_id: sp15Id,
+      tid: 'exam14-groupWork',
+    });
+    const [member] = await generateAndEnrollUsers({ count: 1, course_instance_id: sp15Id });
+    const team = await createGroup({
+      course_instance: courseInstance,
+      assessment,
+      group_name: 'deletedTeamTest',
+      uids: [member.uid],
+      authn_user_id: '1',
+      authzData: dangerousFullSystemAuthz(),
+    });
+    const instanceId = await makeAssessmentInstance({
+      assessment,
+      user_id: member.id,
+      authn_user_id: '1',
+      mode: 'Public',
+      time_limit_min: null,
+      date: new Date(),
+      client_fingerprint_id: null,
+    });
+    const instanceQuery = {
+      select: ['id', 'team_id'],
+      filters: [{ column: 'id', op: 'eq', value: instanceId }],
+    };
+    const questionsQuery = {
+      select: ['assessment_instance_id'],
+      filters: [{ column: 'assessment_instance_id', op: 'eq', value: instanceId }],
+    };
+
+    assert.deepEqual(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery), [
+      { id: instanceId, team_id: team.id },
+    ]);
+    assert.isNotEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
+
+    await deleteGroup(assessment.id, team.id, '1');
+    assert.isEmpty(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery));
+    assert.isEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
   });
 
   test('invalid requests explain what is allowed', async function () {

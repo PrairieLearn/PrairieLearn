@@ -21,7 +21,6 @@ import {
   COURSE_INSTANCE_INPUT,
   type CourseInstanceActionContext,
   LocalDateTimeSchema,
-  canonicalIds,
   count,
   courseInstanceAction,
   formatLocalDateTime,
@@ -216,7 +215,7 @@ export const publishingExtensionActions = {
     description:
       "Change a publishing extension's name, end date, or students. Give only what changes.",
     describe: (input) =>
-      `Change publishing extension ${canonicalIds([input.extension_id])[0]} in ${input.course_instance_short_name} to ${describeEdit(input)}`,
+      `Change publishing extension ${input.extension_id} in ${input.course_instance_short_name} to ${describeEdit(input)}`,
     courseInstanceRole: 'Student Data Editor',
     courseRole: 'Editor',
     input: EditInputSchema,
@@ -256,7 +255,7 @@ export const publishingExtensionActions = {
   publishing_extensions_remove: courseInstanceAction({
     description: 'Remove a publishing extension.',
     describe: (input) =>
-      `Remove publishing extension ${canonicalIds([input.extension_id])[0]} from ${input.course_instance_short_name}`,
+      `Remove publishing extension ${input.extension_id} from ${input.course_instance_short_name}`,
     courseInstanceRole: 'Student Data Editor',
     courseRole: 'Editor',
     input: z.strictObject({ ...COURSE_INSTANCE_INPUT, extension_id: ExtensionIdSchema }),

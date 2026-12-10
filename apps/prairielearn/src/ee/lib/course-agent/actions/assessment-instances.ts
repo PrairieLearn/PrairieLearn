@@ -15,7 +15,6 @@ import {
   type AssessmentActionContext,
   LocalDateTimeSchema,
   assessmentAction,
-  canonicalIds,
   count,
   formatLocalDateTime,
   listSome,
@@ -23,7 +22,7 @@ import {
 
 /** The assessment's instances with these IDs; refused if one belongs to another assessment. */
 async function selectAssessmentInstances(ctx: AssessmentActionContext, instanceIds: string[]) {
-  const ids = canonicalIds(instanceIds);
+  const ids = [...new Set(instanceIds)];
   const instances = await selectAssessmentInstancesByIdsForAssessment({
     assessment_id: ctx.assessment.id,
     assessment_instance_ids: ids,
@@ -134,7 +133,7 @@ type TimeLimitInput = z.infer<typeof TimeLimitInputSchema>;
 
 /** The change as the card states it, such as `Add 10 minutes to 2 assessment instances on exam1 in Fa25`. */
 function describeTimeLimit(input: TimeLimitInput) {
-  const n = canonicalIds(input.assessment_instance_ids).length;
+  const n = new Set(input.assessment_instance_ids).size;
   const instances = `${count(n, 'assessment instance')} on ${input.assessment_tid} in ${input.course_instance_short_name}`;
   const minutes = count(input.minutes ?? 0, 'minute');
   const sentence = {
