@@ -156,6 +156,15 @@ router.post(
       await processDeleteFile(req, res);
       res.redirect(req.originalUrl);
     } else if (['grade', 'finish', 'timeLimitFinish'].includes(req.body.__action)) {
+      if (
+        req.body.__action === 'grade' &&
+        (!res.locals.authz_result.active || res.locals.assessment_instance_time_limit_expired)
+      ) {
+        throw new HttpStatusError(
+          403,
+          'This assessment is not accepting submissions at this time.',
+        );
+      }
       const timeLimitFinish = req.body.__action === 'timeLimitFinish';
       if (timeLimitFinish) {
         const { course, course_instance, user, assessment_instance, req_date } = res.locals;
@@ -197,7 +206,11 @@ router.post(
       if (!res.locals.authz_result.authorized_edit) {
         throw new HttpStatusError(403, 'Action is only permitted to the assessment owner');
       }
-      if (!res.locals.assessment_instance.open || !res.locals.authz_result.active) {
+      if (
+        !res.locals.assessment_instance.open ||
+        !res.locals.authz_result.active ||
+        res.locals.assessment_instance_time_limit_expired
+      ) {
         throw new HttpStatusError(
           403,
           'This assessment is not accepting submissions at this time.',

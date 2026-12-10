@@ -53,15 +53,21 @@ function setInstanceDates(assessmentInstanceId: string, dateLimit: Date | null) 
 
 async function createFixture(
   user: User,
-  { prairieTest = false, workspace = false }: { prairieTest?: boolean; workspace?: boolean } = {},
+  {
+    prairieTest = false,
+    workspace = false,
+    tid,
+  }: { prairieTest?: boolean; workspace?: boolean; tid?: string } = {},
 ) {
   const assessment = await selectAssessmentByTid({
     course_instance_id: courseInstanceId,
-    tid: prairieTest
-      ? 'exam1-automaticTestSuite'
-      : workspace
-        ? 'exam23-printing'
-        : 'exam21-afterCompleteTimeLimit',
+    tid:
+      tid ??
+      (prairieTest
+        ? 'exam1-automaticTestSuite'
+        : workspace
+          ? 'exam23-printing'
+          : 'exam21-afterCompleteTimeLimit'),
   });
   const mode: 'Exam' | 'Public' = prairieTest ? 'Exam' : 'Public';
   const assessmentInstanceId = await assessmentLib.makeAssessmentInstance({
@@ -161,7 +167,7 @@ async function successJson(request: Promise<Response>) {
 
 async function withExam(
   callback: (fixture: Fixture) => Promise<void>,
-  options: { workspace?: boolean } = {},
+  options: { workspace?: boolean; tid?: string } = {},
 ) {
   const [user] = await generateAndEnrollUsers({ count: 1, course_instance_id: courseInstanceId });
   await withConfig({ features: { 'submission-grace-period': true } }, () =>
@@ -210,7 +216,7 @@ function latestSubmission(fixture: Fixture) {
 function finishViaForm(
   fixture: Fixture,
   date: Date,
-  action: 'finish' | 'timeLimitFinish',
+  action: 'grade' | 'finish' | 'timeLimitFinish',
   {
     path = fixture.overviewPath,
     headers,
@@ -314,6 +320,49 @@ describe('Submission grace period server', { concurrent: false }, () => {
     });
   });
 
+  test('hides correct answers and rejects overview grading while the grace period accepts saves', async () => {
+    await withExam(
+      async (fixture) => {
+        const questionDuringGrace = await helperClient.fetchCheerio(fixture.questionUrl, {
+          headers: { cookie: cookie(at(1_000), fixture.mode) },
+        });
+        expect(questionDuringGrace.status).toBe(200);
+        expect(questionDuringGrace.$('.grading-block.d-none')).toHaveLength(1);
+        expect(questionDuringGrace.$('.answer-body').text().trim()).toBe('');
+
+        const saved = z
+          .object({ submissionId: IdSchema })
+          .parse(await successJson(gracePeriodClient(fixture, at(1_000)).save(saveInput(fixture))));
+
+        const panels = await successJson(
+          fetch(
+            `${fixture.questionUrl}variant/${fixture.variantId}/submission/${saved.submissionId}?render_score_panels=true`,
+            { headers: { Cookie: cookie(at(2_000), fixture.mode) } },
+          ),
+        );
+        expect(panels).toMatchObject({ answerPanel: null });
+
+        const gradeAttempt = await finishViaForm(fixture, at(2_000), 'grade');
+        expect(gradeAttempt.status).toBe(403);
+        expect((await latestSubmission(fixture)).graded_at).toBeNull();
+        expect((await selectAssessmentInstanceById(fixture.assessmentInstanceId)).open).toBe(true);
+
+        const afterCutoff = at(SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS + 1_000);
+        expect(await successJson(gracePeriodClient(fixture, afterCutoff).finish())).toEqual({
+          status: 'finished',
+        });
+
+        const questionAfterFinish = await helperClient.fetchCheerio(fixture.questionUrl, {
+          headers: { cookie: cookie(afterCutoff, fixture.mode) },
+        });
+        expect(questionAfterFinish.status).toBe(200);
+        expect(questionAfterFinish.$('.grading-block:not(.d-none)')).toHaveLength(1);
+        expect(questionAfterFinish.$('.answer-body').text().trim()).not.toBe('');
+      },
+      { tid: 'exam18-lockpoints' },
+    );
+  });
+
   test('checks submission access immediately before the native time limit while still allowing Finish', async () => {
     await withExam(async (fixture) => {
       const [rule] = await selectAccessControlRulesForAssessment(fixture.assessment);
@@ -321,13 +370,20 @@ describe('Submission grace period server', { concurrent: false }, () => {
       const grace = gracePeriodClient(fixture, new Date(dueDate.getTime() + 2_000));
 
       await setInstanceDates(fixture.assessmentInstanceId, dueDate);
+      expect(await successJson(grace.status())).toMatchObject({
+        phase: 'grace_period',
+        canSave: true,
+      });
       await successJson(grace.save(saveInput(fixture, dueDate)));
       expect((await latestSubmission(fixture)).credit).toBe(100);
 
       const afterAccessEnds = new Date(dueDate.getTime() + 1_000);
       await setInstanceDates(fixture.assessmentInstanceId, afterAccessEnds);
       expect((await grace.save(saveInput(fixture, afterAccessEnds))).status).toBe(403);
-      expect(await successJson(grace.status())).toMatchObject({ phase: 'grace_period' });
+      expect(await successJson(grace.status())).toMatchObject({
+        phase: 'grace_period',
+        canSave: false,
+      });
 
       const afterCutoffDate = new Date(
         afterAccessEnds.getTime() + SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS + 1_000,

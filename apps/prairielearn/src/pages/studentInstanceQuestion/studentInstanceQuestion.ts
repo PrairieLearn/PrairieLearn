@@ -21,6 +21,7 @@ import { getAndRenderVariant, renderPanelsForSubmission } from '../../lib/questi
 import { processSubmission } from '../../lib/question-submission.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { isSubmissionGracePeriodEnabled } from '../../lib/submission-grace-period-context.js';
+import { isAcceptingSubmissionGracePeriodSaves } from '../../lib/submission-grace-period.js';
 import { getCanonicalHost } from '../../lib/url.js';
 import clientFingerprint from '../../middlewares/clientFingerprint.js';
 import { enterpriseOnly } from '../../middlewares/enterpriseOnly.js';
@@ -304,6 +305,7 @@ router.get(
       is_administrator: res.locals.is_administrator,
     });
 
+    const suppressCorrectAnswer = await isAcceptingSubmissionGracePeriodSaves(req, res.locals);
     const panels = await renderPanelsForSubmission({
       unsafe_submission_id: req.params.unsafe_submission_id,
       course: res.locals.course,
@@ -318,6 +320,7 @@ router.get(
       renderScorePanels: req.query.render_score_panels === 'true',
       groupRolePermissions: res.locals.group_role_permissions ?? null,
       authz_result: res.locals.authz_result,
+      showCorrectAnswer: suppressCorrectAnswer ? false : undefined,
     });
     res.json(panels);
   }),
@@ -372,7 +375,10 @@ router.get(
       }
     }
 
-    const renderState = await getAndRenderVariant(variant_id, null, res.locals);
+    const suppressCorrectAnswer = await isAcceptingSubmissionGracePeriodSaves(req, res.locals);
+    const renderState = await getAndRenderVariant(variant_id, null, res.locals, {
+      showCorrectAnswer: suppressCorrectAnswer ? false : undefined,
+    });
 
     await logPageView('studentInstanceQuestion', req, res);
     const questionCopyTargets = await getQuestionCopyTargets({

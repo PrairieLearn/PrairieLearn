@@ -216,6 +216,8 @@ export async function selectOptionalSubmissionGracePeriodAccess(
   };
 }
 
+// Intentionally re-checks date_limit and the selected reservation without locking
+// pt_reservations (FOR SHARE), accepting narrow races with concurrent PrairieTest edits.
 export async function isSubmissionGracePeriodDeadlineCurrent(
   context: SubmissionGracePeriodContext,
 ) {

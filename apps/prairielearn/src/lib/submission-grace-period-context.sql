@@ -113,6 +113,7 @@ WHERE
     legacy_rule.number IS NOT NULL
     OR modern_exam.uuid IS NOT NULL
   )
+  -- Mirrors ordinary authz precedence (legacy credit/number, modern acpe.uuid ASC in data.sql/resolver.ts).
 ORDER BY
   ($as_of::timestamptz <= r.access_end) DESC,
   CASE
