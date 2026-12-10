@@ -158,6 +158,9 @@ router.post(
       const timeLimitFinish = req.body.__action === 'timeLimitFinish';
       if (timeLimitFinish) {
         const { course, course_instance, user } = res.locals;
+        // When the submission grace period is enabled, don't immediately close the exam
+        // on timer expiration; redirect to the overview so pending answers can be saved
+        // during the grace period before finishing.
         if (await isSubmissionGraceEnabled({ course, course_instance, user })) {
           return res.redirect(req.baseUrl);
         }
@@ -167,7 +170,7 @@ router.post(
         }
       }
 
-      const isFinishing = req.body.__action !== 'grade';
+      const isFinishing = ['finish', 'timeLimitFinish'].includes(req.body.__action);
       await gradeAssessmentInstance({
         assessment_instance_id: res.locals.assessment_instance.id,
         user_id: res.locals.user.id,

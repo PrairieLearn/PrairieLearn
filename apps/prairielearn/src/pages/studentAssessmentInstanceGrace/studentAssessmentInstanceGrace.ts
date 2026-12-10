@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
+import { assertNever } from '@prairielearn/utils';
 import { IdSchema, JsonFromStringSchema, parseRequest } from '@prairielearn/zod';
 
 import { checkPlanGrantsForQuestion } from '../../ee/lib/billing/plan-grants.js';
@@ -9,6 +10,7 @@ import { isEnterprise } from '../../lib/license.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import {
   finishSubmissionGracePeriod,
+  getSubmissionGraceStatus,
   requireSubmissionGraceAccess,
   saveSubmissionDuringGracePeriod,
 } from '../../lib/submission-grace.js';
@@ -16,6 +18,10 @@ import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import { getCurrentRequestDate } from '../../middlewares/date.js';
 
 const router = Router({ mergeParams: true });
+
+const GetRequestSchemas = {
+  params: z.object({ assessment_instance_id: IdSchema }),
+};
 
 const PostRequestSchemas = {
   params: z.object({ assessment_instance_id: IdSchema }),
@@ -33,6 +39,21 @@ const PostRequestSchemas = {
   ]),
 };
 
+router.get(
+  '/',
+  typedAsyncHandler<'course-instance'>(async (req, res) => {
+    const { params } = parseRequest(req, GetRequestSchemas);
+    res.set('Cache-Control', 'private, no-store');
+    const grace = await requireSubmissionGraceAccess(
+      req,
+      res.locals,
+      params.assessment_instance_id,
+      'status',
+    );
+    res.json(getSubmissionGraceStatus(grace, getCurrentRequestDate(res.locals)));
+  }),
+);
+
 router.post(
   '/',
   typedAsyncHandler<'course-instance'>(async (req, res) => {
@@ -45,7 +66,9 @@ router.post(
     );
     switch (body.__action) {
       case 'save': {
-        if (body.deadline !== grace.deadline.toISOString()) {
+        // Reject saves initiated against a stale deadline (for example, if a proctor
+        // extended the exam time limit or reservation since the client fetched status).
+        if (Date.parse(body.deadline) !== grace.deadline.getTime()) {
           throw new HttpStatusError(403, 'The exam deadline has changed');
         }
         const saved = await saveSubmissionDuringGracePeriod({
@@ -58,7 +81,7 @@ router.post(
           gracePeriodSaveUuid: body.saveId,
           formData: body.formData,
           requestDate: res.locals.req_date,
-          clientFingerprintId: await getClientFingerprintId(req, res),
+          getClientFingerprintId: () => getClientFingerprintId(req, res),
           course: res.locals.course,
         });
         res.json(saved);
@@ -68,11 +91,13 @@ router.post(
         const result = await finishSubmissionGracePeriod({
           context: grace,
           now: () => getCurrentRequestDate(res.locals),
-          clientFingerprintId: await getClientFingerprintId(req, res),
+          getClientFingerprintId: () => getClientFingerprintId(req, res),
         });
         res.json(result);
         return;
       }
+      default:
+        assertNever(body);
     }
   }),
 );

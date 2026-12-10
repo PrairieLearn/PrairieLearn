@@ -134,7 +134,7 @@ export async function saveSubmissionDuringGracePeriod({
   gracePeriodSaveUuid,
   formData,
   requestDate,
-  clientFingerprintId,
+  getClientFingerprintId,
   course,
 }: {
   context: SubmissionGraceSaveContext;
@@ -142,7 +142,7 @@ export async function saveSubmissionDuringGracePeriod({
   gracePeriodSaveUuid: string;
   formData: Record<string, string | string[]>;
   requestDate: Date;
-  clientFingerprintId: string;
+  getClientFingerprintId: () => Promise<string>;
   course: Course;
 }) {
   if (requestDate < context.deadline) {
@@ -173,6 +173,7 @@ export async function saveSubmissionDuringGracePeriod({
   if (!variant_id || !idsEqual(variant_id, variant.id)) {
     throw new HttpStatusError(400, 'The submitted variant does not match the requested variant');
   }
+  const clientFingerprintId = await getClientFingerprintId();
   const parsed = await parseSubmission(
     {
       variant_id: variant.id,
@@ -223,13 +224,18 @@ export function getSubmissionGraceStatus(context: SubmissionGraceContext, now: D
 export async function finishSubmissionGracePeriod({
   context,
   now,
-  clientFingerprintId,
+  getClientFingerprintId,
 }: {
   context: SubmissionGraceContext;
   now: () => Date;
-  clientFingerprintId: string;
+  getClientFingerprintId: () => Promise<string>;
 }) {
   if (context.source === 'prairietest') return { status: 'expired' as const };
+  if (!context.assessmentInstance.open) return { status: 'finished' as const };
+  if (now().getTime() < context.deadline.getTime() + SUBMISSION_GRACE_SERVER_DURATION_MS) {
+    return { status: 'waiting' as const };
+  }
+  const clientFingerprintId = await getClientFingerprintId();
   const shouldGrade = await runInTransactionAsync(async () => {
     const instance = await lockAssessmentInstanceForSubmissionGrace(context);
     // autoFinishExams retries grading if the request that closed the exam was interrupted.

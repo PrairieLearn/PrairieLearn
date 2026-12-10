@@ -139,7 +139,7 @@ function graceClient(
     });
   return {
     status: () =>
-      fetch(`${siteUrl}${fixture.overviewPath}/time_remaining?grace=1`, {
+      fetch(`${siteUrl}${path}`, {
         headers,
         redirect: 'manual',
       }),

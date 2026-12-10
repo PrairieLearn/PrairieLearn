@@ -230,6 +230,9 @@ router.post(
         throw new HttpStatusError(400, 'Only exams have a time limit');
       }
       const overviewUrl = `${res.locals.urlPrefix}/assessment_instance/${res.locals.assessment_instance.id}`;
+      // When the submission grace period is enabled, don't immediately close the exam
+      // on timer expiration; redirect to the overview so pending answers can be saved
+      // during the grace period before finishing.
       if (await isSubmissionGraceEnabled(res.locals)) return res.redirect(overviewUrl);
       // Only close if the timer expired due to time limit, not for access end
       if (!res.locals.assessment_instance_time_limit_expired) {
