@@ -12,6 +12,7 @@ import { selectOptionalUserById } from '../../../models/user.js';
 
 import { OauthRecordAdapter } from './adapter.js';
 import {
+  OAUTH_PATH,
   OAUTH_SCOPE_NAMES,
   getMcpResource,
   getOauthIssuer,
@@ -21,7 +22,7 @@ import {
 
 // Where the library sends the browser when a user must approve a connection: the page in
 // `ee/pages/agentApproval`, which `server.ts` mounts here.
-const APPROVAL_PATH = '/pl/agent_approval';
+const APPROVAL_PATH = `${OAUTH_PATH}/approve`;
 
 const HOUR = 60 * 60;
 const DAY = 24 * HOUR;

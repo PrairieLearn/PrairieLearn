@@ -620,7 +620,7 @@ export async function initExpress(): Promise<Express> {
   }
   // Where a signed-in user approves an agent that wants to connect to the MCP server.
   app.use(
-    '/pl/agent_approval',
+    '/pl/oauth/approve',
     (await import('./middlewares/forbidAccessInExamMode.js')).default,
     await enterpriseOnly(
       async () => (await import('./ee/pages/agentApproval/agentApproval.js')).default,

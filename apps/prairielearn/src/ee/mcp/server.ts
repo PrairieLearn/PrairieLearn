@@ -3,7 +3,6 @@ import type { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
-import { logger } from '@prairielearn/logger';
 
 import { parseAndMigrateAllowAccess } from '../lib/course-agent/allow-access-migration.js';
 
@@ -96,7 +95,7 @@ async function getSkill(catalog: SkillCatalog, { name, path }: { name?: string; 
 }
 
 /** A server for one request, acting for the user and within the limits of `auth`. */
-export async function buildMcpServer(auth: McpAuth) {
+export async function buildMcpServer(_auth: McpAuth) {
   const catalog = await getSkillCatalog();
   const server = new McpServer(
     { name: 'prairielearn', title: 'PrairieLearn', version: '0.1.0' },
@@ -127,18 +126,7 @@ export async function buildMcpServer(auth: McpAuth) {
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async (args) => {
-      const result = await getSkill(catalog, args);
-      logger.info('MCP tool call', {
-        tool: 'get_skill',
-        outcome: result.isError ? 'error' : 'ok',
-        user_id: auth.user_id,
-        oauth_grant_id: auth.oauth_grant_id,
-        skill: args.name,
-        path: args.path,
-      });
-      return result;
-    },
+    (args) => getSkill(catalog, args),
   );
 
   server.registerTool(
@@ -150,16 +138,7 @@ export async function buildMcpServer(auth: McpAuth) {
       inputSchema: AllowAccessMigrationArguments,
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async (args) => {
-      const result = migrateAssessmentAllowAccess(args);
-      logger.info('MCP tool call', {
-        tool: 'migrate_assessment_allow_access',
-        outcome: result.isError ? 'error' : 'ok',
-        user_id: auth.user_id,
-        oauth_grant_id: auth.oauth_grant_id,
-      });
-      return result;
-    },
+    (args) => migrateAssessmentAllowAccess(args),
   );
 
   return server;
