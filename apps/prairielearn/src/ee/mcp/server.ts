@@ -40,7 +40,10 @@ export async function buildMcpServer(auth: McpAuth) {
       instructions: await buildInstructions(auth, skillCatalog),
       // Disable list-change notifications: our stateless HTTP server does not keep SSE streams
       // open to push updates, and tools/skills only change on deploy (picked up on next initialize).
-      capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
+      capabilities: {
+        tools: { listChanged: false },
+        ...(skillCatalog ? { resources: { listChanged: false } } : {}),
+      },
     },
   );
 
