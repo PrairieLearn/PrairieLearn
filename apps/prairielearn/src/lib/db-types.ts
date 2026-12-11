@@ -3,7 +3,11 @@ import { z } from 'zod';
 
 import { DateFromISOString, IdSchema, IntervalSchema } from '@prairielearn/zod';
 
-import { EnumAssessmentToolSchema, QuestionPreferencesSchemaJsonSchema } from '../schemas/index.js';
+import {
+  EnumAssessmentToolSchema,
+  QuestionPreferencesSchemaJsonSchema,
+  SharedStateObjectPropertiesJsonSchema,
+} from '../schemas/index.js';
 
 import { AccessTimelineEntrySchema } from './assessment-access-control/timeline.js';
 import { PrintSettingsSchema } from './printing/print-settings.js';
@@ -533,6 +537,36 @@ export const AssessmentInstanceSchema = z.object({
   user_id: IdSchema.nullable(),
 });
 export type AssessmentInstance = z.infer<typeof AssessmentInstanceSchema>;
+
+export const SharedStateObjectValueSchema = z.record(
+  z.string(),
+  z.union([z.string(), z.number(), z.boolean()]),
+);
+export type SharedStateObjectValue = z.infer<typeof SharedStateObjectValueSchema>;
+
+export const AssessmentInstanceSharedStateValueSchema = z.object({
+  assessment_instance_id: IdSchema,
+  data: SharedStateObjectValueSchema,
+  id: IdSchema,
+  revision_id: IdSchema,
+  shared_state_object_id: IdSchema,
+  updated_at: DateFromISOString,
+  write_seq: z.number(),
+});
+export type AssessmentInstanceSharedStateValue = z.infer<
+  typeof AssessmentInstanceSharedStateValueSchema
+>;
+
+export const UserSharedStateValueSchema = z.object({
+  data: SharedStateObjectValueSchema,
+  id: IdSchema,
+  revision_id: IdSchema,
+  shared_state_object_id: IdSchema,
+  updated_at: DateFromISOString,
+  user_id: IdSchema,
+  write_seq: z.number(),
+});
+export type UserSharedStateValue = z.infer<typeof UserSharedStateValueSchema>;
 
 export const AssessmentModuleSchema = z.object({
   course_id: IdSchema,
@@ -1539,6 +1573,7 @@ export const QuestionSchema = z.object({
   qid: z.string().nullable(),
   share_publicly: z.boolean(),
   share_source_publicly: z.boolean(),
+  shared_state_access: z.record(z.string(), z.string()),
   show_correct_answer: z.boolean().nullable(),
   single_variant: z.boolean().nullable(),
   sync_errors: z.string().nullable(),
@@ -1690,6 +1725,26 @@ export const SharedQuestionUsageSchema = z.object({
   shared_question_id: IdSchema,
 });
 export type SharedQuestionUsage = z.infer<typeof SharedQuestionUsageSchema>;
+
+export const SharedStateObjectSchema = z.object({
+  course_id: IdSchema,
+  created_at: DateFromISOString,
+  current_revision_id: IdSchema.nullable(),
+  id: IdSchema,
+  name: z.string(),
+  uuid: z.string(),
+});
+export type SharedStateObject = z.infer<typeof SharedStateObjectSchema>;
+
+export const SharedStateObjectRevisionSchema = z.object({
+  created_at: DateFromISOString,
+  data_version: z.number(),
+  id: IdSchema,
+  properties: SharedStateObjectPropertiesJsonSchema,
+  scope: z.enum(['assessment_instance', 'course_instance']),
+  shared_state_object_id: IdSchema,
+});
+export type SharedStateObjectRevision = z.infer<typeof SharedStateObjectRevisionSchema>;
 
 export const SharingSetSchema = z.object({
   course_id: IdSchema,
@@ -1944,6 +1999,7 @@ export const TableNames = [
   'alternative_groups',
   'assessment_access_rules',
   'assessment_instance_crossed_lockpoints',
+  'assessment_instance_shared_state_values',
   'assessment_instances',
   'assessment_modules',
   'assessment_question_role_permissions',
@@ -2031,6 +2087,8 @@ export const TableNames = [
   'saml_providers',
   'server_loads',
   'shared_question_usages',
+  'shared_state_object_revisions',
+  'shared_state_objects',
   'sharing_set_courses',
   'sharing_set_questions',
   'sharing_sets',
@@ -2043,6 +2101,7 @@ export const TableNames = [
   'topics',
   'user_sessions',
   'user_settings',
+  'user_shared_state_values',
   'users',
   'variants',
   'workspace_host_logs',
