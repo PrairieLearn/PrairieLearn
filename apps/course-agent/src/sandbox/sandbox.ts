@@ -38,6 +38,8 @@ const CODEX_CONFIG = '/etc/course-agent/codex-config.toml';
 // The image's unprivileged user. Checkpoints record file ownership by ID, so the ID must not change.
 const AGENT_USER = 'agent';
 const AGENT_UID_GID = '1000:1000';
+// The runtime gives the agent's processes root's capabilities; see container/drop-capabilities.
+const DROP_CAPABILITIES = '/usr/local/bin/drop-capabilities';
 const NATIVE_PORT = 4500;
 // Local reviews diff against this ref, which tracks the contents PrairieLearn has saved.
 const LOCAL_SAVED_REF = 'refs/prairielearn/saved';
@@ -338,7 +340,8 @@ export class CourseSandbox extends DurableObject<Env> {
   }
 
   private async exec(args: string[], user = 'root') {
-    const result = await (await this.container.exec(args, { user })).output();
+    const command = user === AGENT_USER ? [DROP_CAPABILITIES, ...args] : args;
+    const result = await (await this.container.exec(command, { user })).output();
     if (result.exitCode !== 0) {
       throw new SandboxCommandError(
         `Sandbox command failed: ${new TextDecoder().decode(result.stderr)}`,
@@ -888,6 +891,7 @@ export class CourseSandbox extends DurableObject<Env> {
     const started = Date.now();
     this.process = await this.container.exec(
       [
+        DROP_CAPABILITIES,
         'codex-app-server',
         '--listen',
         `ws://0.0.0.0:${NATIVE_PORT}`,

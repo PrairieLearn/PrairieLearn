@@ -1,0 +1,21 @@
+#!/bin/sh
+# Runs a command with no Linux capabilities and no way to gain any.
+#
+# Cloudflare's container runtime starts processes for a non-root user with root's capabilities in
+# their ambient set, including CAP_SYS_ADMIN and CAP_DAC_OVERRIDE. They pass across exec, so the
+# agent could mount filesystems and read or replace root-owned files such as the workspace lock.
+# Every process started as the agent goes through this script.
+#
+# Root is left alone: setup commands, checkpoints and file operations without a user need its
+# capabilities. Dropping the bounding set needs CAP_SETPCAP, which a runtime that stops granting
+# capabilities would not give; clearing the ambient and inheritable sets and setting no_new_privs
+# then suffice, since an exec as a non-root user without them gains nothing.
+set -eu
+[ "$(id -u)" -eq 0 ] && exec "$@"
+bounding=
+while read -r field value; do
+  if [ "$field" = CapEff: ] && [ $((0x$value >> 8 & 1)) -eq 1 ]; then
+    bounding=--bounding-set=-all
+  fi
+done < /proc/self/status
+exec setpriv --inh-caps=-all --ambient-caps=-all $bounding --no-new-privs -- "$@"
