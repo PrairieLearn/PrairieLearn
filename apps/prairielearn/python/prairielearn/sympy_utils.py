@@ -78,6 +78,7 @@ __all__ = [
     "evaluate",
     "evaluate_with_source",
     "find_symbol_offset",
+    "format_sympy_parse_error",
     "get_builtin_callable_functions",
     "get_builtin_constants",
     "get_builtin_functions",
@@ -1737,7 +1738,7 @@ def _resolve_ast_error_offset(source: _MappedText, code: str, offset: int) -> in
 
 
 def sympy_to_json(
-    a: sympy.Expr | sympy.Set | sympy.Tuple,
+    a: sympy.Basic,
     *,
     allow_complex: bool = True,
     allow_trig_functions: bool = True,
@@ -1884,13 +1885,14 @@ def try_parse_string_as_sympy(
             assumptions=assumptions,
         )
     except Exception as exc:
-        return _parse_failure_from_exception(expr, exc, allow_complex=allow_complex)
+        return format_sympy_parse_error(expr, exc, allow_complex=allow_complex)
     return SympyParseSuccess(parsed)
 
 
-def _parse_failure_from_exception(
-    raw_input: str, exc: Exception, *, allow_complex: bool
+def format_sympy_parse_error(
+    raw_input: str | None, exc: Exception, *, allow_complex: bool
 ) -> SympyParseFailure:
+    """Format a parse failure as HTML; omit offsets without their original source."""
     match exc:
         case HasFloatError():
             return SympyParseFailure(
@@ -1915,7 +1917,7 @@ def _parse_failure_from_exception(
                 "Your answer contains set notation, but set notation is not allowed for this question."
             )
         case HasInvalidExpressionError():
-            if exc.offset == -1:
+            if raw_input is None or exc.offset == -1:
                 return SympyParseFailure("Your answer has an invalid expression.")
             return SympyParseFailure(
                 f"Your answer has an invalid expression. "
@@ -1923,34 +1925,38 @@ def _parse_failure_from_exception(
                 "Note that the location of the syntax error is approximate."
             )
         case HasInvalidFunctionError():
-            if exc.offset == -1:
+            if raw_input is None or exc.offset == -1:
                 return SympyParseFailure(
-                    f'Your answer calls an invalid function "{exc.text}".'
+                    f'Your answer calls an invalid function "{html.escape(exc.text)}".'
                 )
             return SympyParseFailure(
-                f'Your answer calls an invalid function "{exc.text}". '
+                f'Your answer calls an invalid function "{html.escape(exc.text)}". '
                 f"<br><br><pre>{point_to_error(raw_input, exc.offset)}</pre>"
                 "Note that the location of the syntax error is approximate."
             )
         case FunctionNameWithoutArgumentsError():
-            if exc.offset == -1:
+            if raw_input is None or exc.offset == -1:
                 return SympyParseFailure(
-                    f'Your answer mentions the function "{exc.text}" without applying it to anything.'
+                    f'Your answer mentions the function "{html.escape(exc.text)}" without applying it to anything.'
                 )
             return SympyParseFailure(
-                f'Your answer mentions the function "{exc.text}" without '
+                f'Your answer mentions the function "{html.escape(exc.text)}" without '
                 "applying it to anything. "
                 f"<br><br><pre>{point_to_error(raw_input, exc.offset)}</pre>"
                 "Note that the location of the syntax error is approximate."
             )
         case HasInvalidSymbolError():
+            if raw_input is None:
+                return SympyParseFailure(
+                    f'Your answer refers to an invalid symbol "{html.escape(exc.symbol)}".'
+                )
             offset = (
                 exc.offset
                 if exc.offset is not None
                 else find_symbol_offset(raw_input, exc.symbol)
             )
             return SympyParseFailure(
-                f'Your answer refers to an invalid symbol "{exc.symbol}". '
+                f'Your answer refers to an invalid symbol "{html.escape(exc.symbol)}". '
                 f"<br><br><pre>{point_to_error(raw_input, offset)}</pre>"
                 "Note that the location of the syntax error is approximate."
             )
@@ -1960,7 +1966,7 @@ def _parse_failure_from_exception(
                 f"It was expecting {exc.format_allowable_types()}, but got a {exc.got} "
                 f"for argument #{exc.arg_idx + 1} instead."
             )
-            if exc.offset != -1:
+            if raw_input is not None and exc.offset != -1:
                 return SympyParseFailure(
                     f"{error_text} <br><br><pre>{point_to_error(raw_input, exc.offset)}</pre>"
                     "Note that the location of the syntax error is approximate."
@@ -1968,7 +1974,7 @@ def _parse_failure_from_exception(
             return SympyParseFailure(error_text)
         case HasFunctionArityError():
             error_text = f"Your answer provides the wrong number of arguments to '{exc.fn}', expected {exc.expected}."
-            if exc.offset != -1:
+            if raw_input is not None and exc.offset != -1:
                 return SympyParseFailure(
                     f"{error_text} <br><br><pre>{point_to_error(raw_input, exc.offset)}</pre>"
                     "Note that the location of the syntax error is approximate."
@@ -1977,7 +1983,7 @@ def _parse_failure_from_exception(
         case HasParseError():
             # Special case where there is no error offset to point at. In practice, this is almost always a missing closing
             # parenthesis that SymPy only catches at the end of parsing, so try to give a slightly more helpful error message.
-            if exc.offset == -1:
+            if raw_input is None or exc.offset == -1:
                 return SympyParseFailure(SYMPY_PARSE_ERROR_WITHOUT_LOCATION)
             return SympyParseFailure(
                 f"Your answer has a syntax error. "
@@ -1985,12 +1991,20 @@ def _parse_failure_from_exception(
                 "Note that the location of the syntax error is approximate."
             )
         case HasEscapeError():
+            if raw_input is None:
+                return SympyParseFailure(
+                    'Your answer must not contain the character "\\".'
+                )
             return SympyParseFailure(
                 f'Your answer must not contain the character "\\". '
                 f"<br><br><pre>{point_to_error(raw_input, exc.offset)}</pre>"
                 "Note that the location of the syntax error is approximate."
             )
         case HasCommentError():
+            if raw_input is None:
+                return SympyParseFailure(
+                    'Your answer must not contain the character "#".'
+                )
             return SympyParseFailure(
                 f'Your answer must not contain the character "#". '
                 f"<br><br><pre>{point_to_error(raw_input, exc.offset)}</pre>"
@@ -2422,7 +2436,7 @@ def _try_normalize_symbolic_input(
     except _SymbolicInputNormalizationError as exc:
         return SympyParseFailure(exc.message)
     except Exception as exc:
-        return _parse_failure_from_exception(text, exc, allow_complex=allow_complex)
+        return format_sympy_parse_error(text, exc, allow_complex=allow_complex)
 
 
 def try_parse_symbolic_submission(
@@ -2459,9 +2473,7 @@ def try_parse_symbolic_submission(
             assumptions=assumptions,
         )
     except Exception as exc:
-        return _parse_failure_from_exception(
-            submission, exc, allow_complex=allow_complex
-        )
+        return format_sympy_parse_error(submission, exc, allow_complex=allow_complex)
 
     normalized = _try_normalize_symbolic_input(
         submission,
@@ -2496,20 +2508,38 @@ def try_parse_symbolic_submission(
             locals_for_eval=locals_for_eval,
         )
     except Exception as exc:
-        return _parse_failure_from_exception(
-            expression, exc, allow_complex=allow_complex
-        )
+        return format_sympy_parse_error(expression, exc, allow_complex=allow_complex)
 
+    return serialize_symbolic_submission(
+        parsed,
+        allow_complex=allow_complex,
+        allow_sets=allow_sets,
+        allow_trig_functions=allow_trig_functions,
+        simplify_expression=simplify_expression,
+    )
+
+
+def serialize_symbolic_submission(
+    parsed: sympy.Expr,
+    *,
+    allow_complex: bool,
+    allow_sets: bool,
+    allow_trig_functions: bool,
+    simplify_expression: bool,
+) -> SymbolicSubmissionParseResult:
+    """Serialize a parsed submission and verify it can be restored with the same settings."""
     try:
         submission_json = sympy_to_json(
             parsed,
             allow_complex=allow_complex,
             allow_sets=allow_sets,
+            allow_trig_functions=allow_trig_functions,
         )
         json_to_sympy(
             submission_json,
             allow_complex=allow_complex,
             allow_sets=allow_sets,
+            allow_trig_functions=allow_trig_functions,
             simplify_expression=simplify_expression,
         )
     except Exception:

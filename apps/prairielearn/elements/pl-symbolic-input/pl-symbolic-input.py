@@ -1,5 +1,7 @@
+import html
 import pathlib
 import random
+import re
 from enum import Enum
 from sys import get_int_max_str_digits
 from typing import Any, assert_never
@@ -145,32 +147,6 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
 
         data["correct_answers"][name] = a_true
 
-    variables = _get_variables_with_fallback(element, data, name)
-
-    formula_editor = pl.get_boolean_attrib(
-        element, "formula-editor", SHOW_FORMULA_EDITOR_DEFAULT
-    )
-    initial_value = pl.get_string_attrib(
-        element, "initial-value", INITIAL_VALUE_DEFAULT
-    )
-    # Don't parse the initial value if it's not a formula editor, so that you can prefill
-    # partial inputs.
-    if formula_editor and initial_value is not None and initial_value.strip() != "":
-        try:
-            psu.convert_string_to_sympy(
-                initial_value,
-                variables,
-                allow_complex=allow_complex,
-                allow_sets=allow_sets,
-                allow_trig_functions=allow_trig,
-                custom_functions=custom_functions,
-                simplify_expression=simplify_expression,
-            )
-        except psu.BaseSympyError as exc:
-            raise ValueError(
-                f'Parsing initial value "{initial_value}" for "{name}" failed.'
-            ) from exc
-
     imaginary_unit = pl.get_string_attrib(
         element, "imaginary-unit-for-display", IMAGINARY_UNIT_FOR_DISPLAY_DEFAULT
     )
@@ -202,9 +178,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     label = pl.get_string_attrib(element, "label", LABEL_DEFAULT)
     aria_label = pl.get_string_attrib(element, "aria-label", ARIA_LABEL_DEFAULT)
     suffix = pl.get_string_attrib(element, "suffix", SUFFIX_DEFAULT)
-    variables = psu.get_items_list(
-        pl.get_string_attrib(element, "variables", VARIABLES_DEFAULT)
-    )
+    variables = _get_variables_with_fallback(element, data, name)
     custom_functions = psu.get_items_list(
         pl.get_string_attrib(element, "custom-functions", CUSTOM_FUNCTIONS_DEFAULT)
     )
@@ -247,7 +221,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
     info_params = {
         "format": True,
-        "variables": variables,
+        "variables": variables if pl.has_attrib(element, "variables") else [],
         "operators": operators,
         "constants": constants,
         "allow_complex": allow_complex,
@@ -327,26 +301,39 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         name + "-latex", None
     )
     if (
-        raw_submitted_answer_latex is None
-        and initial_value is not None
-        and initial_value.strip() != ""
-        and formula_editor
+        formula_editor
+        and raw_submitted_answer_latex is None
+        and isinstance(submitted_raw_answer, str)
     ):
-        initial_parsed = _replace_imaginary_for_display(
-            psu.convert_string_to_sympy(
-                initial_value,
-                _get_variables_with_fallback(element, data, name),
-                allow_complex=allow_complex,
-                allow_sets=allow_sets,
-                custom_functions=custom_functions,
-                allow_trig_functions=allow_trig,
-                simplify_expression=simplify_expression,
-            ),
-            imaginary_unit,
+        if submitted_raw_answer.strip() == "":
+            raw_submitted_answer_latex = ""
+        elif a_sub_converted is not None:
+            raw_submitted_answer_latex = a_sub_converted
+    elif (
+        data["panel"] == "question"
+        and formula_editor
+        and submitted_raw_answer is None
+        and raw_submitted_answer_latex is None
+        and initial_value
+        and initial_value.strip()
+    ):
+        # Partial initial values are valid editor prefills; restore their raw text.
+        parsed_initial = psu.try_parse_string_as_sympy(
+            initial_value,
+            variables,
+            allow_complex=allow_complex,
+            allow_sets=allow_sets,
+            allow_trig_functions=allow_trig,
+            custom_functions=custom_functions,
+            simplify_expression=simplify_expression,
         )
-        if display_log_as_ln:
-            initial_parsed = initial_parsed.replace(sympy.log, sympy.Function("ln"))
-        raw_submitted_answer_latex = sympy.latex(initial_parsed)
+        if isinstance(parsed_initial, psu.SympyParseSuccess):
+            initial_expr = _replace_imaginary_for_display(
+                parsed_initial.expr, imaginary_unit
+            )
+            if display_log_as_ln:
+                initial_expr = initial_expr.replace(sympy.log, sympy.Function("ln"))
+            raw_submitted_answer_latex = sympy.latex(initial_expr)
 
     score = data["partial_scores"].get(name, {}).get("score")
 
@@ -375,9 +362,11 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "log_as_ln": display_log_as_ln,
             "raw_submitted_answer": raw_answer_or_initial_value,
             "raw_submitted_answer_latex": raw_submitted_answer_latex,
+            "has_submitted_answer_latex": raw_submitted_answer_latex is not None,
             "parse_error": parse_error,
             display.value: True,
             "formula_editor": formula_editor,
+            "variables": ",".join(variables),
             "custom_functions": ",".join(custom_functions),
         }
 
@@ -468,12 +457,39 @@ def render(element_html: str, data: pl.QuestionData) -> str:
     assert_never(data["panel"])
 
 
+def _apply_parse_constraints_to_sympy_expr(
+    expr: sympy.Basic,
+    *,
+    variables: list[str],
+    custom_functions: list[str],
+    assumptions: psu.AssumptionsDictT | None,
+    allow_complex: bool,
+    allow_sets: bool,
+    allow_trig: bool,
+    simplify_expression: bool,
+) -> sympy.Expr:
+    expr_json = psu.sympy_to_json(
+        expr,
+        allow_complex=allow_complex,
+        allow_sets=allow_sets,
+        allow_trig_functions=allow_trig,
+    )
+    expr_json["_variables"] = variables
+    expr_json["_custom_functions"] = custom_functions
+    expr_json["_assumptions"] = assumptions or {}
+
+    return psu.json_to_sympy(
+        expr_json,
+        allow_complex=allow_complex,
+        allow_sets=allow_sets,
+        allow_trig_functions=allow_trig,
+        simplify_expression=simplify_expression,
+    )
+
+
 def parse(element_html: str, data: pl.QuestionData) -> None:
     element = lxml.html.fragment_fromstring(element_html)
     name = pl.get_string_attrib(element, "answers-name")
-    formula_editor = pl.get_boolean_attrib(
-        element, "formula-editor", SHOW_FORMULA_EDITOR_DEFAULT
-    )
 
     variables = _get_variables_with_fallback(element, data, name)
 
@@ -495,28 +511,115 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
     )
     allow_blank = pl.get_boolean_attrib(element, "allow-blank", ALLOW_BLANK_DEFAULT)
     blank_value = pl.get_string_attrib(element, "blank-value", BLANK_VALUE_DEFAULT)
+    formula_editor = pl.get_boolean_attrib(
+        element, "formula-editor", SHOW_FORMULA_EDITOR_DEFAULT
+    )
 
-    # Retrieve variable assumptions encoded in correct answer
-    assumptions_dict = None
+    submitted_answer = data["submitted_answers"].get(name)
+    raw_mathjson = data["submitted_answers"].get(f"{name}-json")
+    assumptions_dict: psu.AssumptionsDictT | None = None
     a_tru = data["correct_answers"].get(name, {})
     if isinstance(a_tru, dict):
-        assumptions_dict = a_tru.get("_assumptions")
+        assumptions_dict = a_tru.get("_assumptions", {})
 
-    result = psu.try_parse_symbolic_submission(
-        data["submitted_answers"].get(name),
-        variables,
-        formula_editor=formula_editor,
-        formula_editor_latex=data["raw_submitted_answers"].get(name + "-latex"),
-        allow_blank=allow_blank,
-        blank_value=blank_value,
-        allow_complex=allow_complex,
-        allow_sets=allow_sets,
-        allow_trig_functions=allow_trig,
-        imaginary_unit=imaginary_unit,
-        custom_functions=custom_functions,
-        simplify_expression=simplify_expression,
-        assumptions=assumptions_dict,
-    )
+    if (
+        formula_editor
+        and isinstance(raw_mathjson, str)
+        and raw_mathjson.strip()
+        and submitted_answer is not None
+        and not (isinstance(submitted_answer, str) and not submitted_answer.strip())
+    ):
+        from mathjson_utils import (
+            MathJsonScope,
+            MathJsonStudentError,
+            raw_mathjson_to_sympy_expr,
+        )
+
+        try:
+            expr = raw_mathjson_to_sympy_expr(
+                raw_mathjson,
+                allow_sets=allow_sets,
+                allow_trig=allow_trig,
+                simplify_expression=simplify_expression,
+                scope=MathJsonScope(
+                    symbols={psu.greek_unicode_transform(v) for v in variables}
+                    | psu.get_builtin_constants(allow_complex=allow_complex),
+                    functions={psu.greek_unicode_transform(f) for f in custom_functions}
+                    | psu.get_builtin_callable_functions(
+                        allow_sets=allow_sets, allow_trig_functions=allow_trig
+                    ),
+                    allow_complex=allow_complex,
+                ),
+            )
+            parsed = _apply_parse_constraints_to_sympy_expr(
+                expr,
+                variables=variables,
+                custom_functions=custom_functions,
+                assumptions=assumptions_dict,
+                allow_complex=allow_complex,
+                allow_sets=allow_sets,
+                allow_trig=allow_trig,
+                simplify_expression=simplify_expression,
+            )
+        except MathJsonStudentError as exc:
+            result = psu.SympyParseFailure(f"Parse error: {html.escape(str(exc))}")
+        except psu.BaseSympyError as exc:
+            # CE calls the ± notation Measurement, not a name the student entered.
+            if (
+                isinstance(exc, psu.HasInvalidFunctionError)
+                and exc.text in {"Measurement", "PlusMinus"}
+                and isinstance(
+                    latex := data["raw_submitted_answers"].get(name + "-latex"), str
+                )
+                and re.search(r"\\pm(?![a-zA-Z])|±", latex)
+            ):
+                exc = psu.HasInvalidSymbolError("±")
+            result = psu.format_sympy_parse_error(
+                None, exc, allow_complex=allow_complex
+            )
+        except Exception:
+            result = psu.SympyParseFailure(
+                "Parse error: Could not parse submitted answer."
+            )
+        else:
+            result = psu.serialize_symbolic_submission(
+                parsed,
+                allow_complex=allow_complex,
+                allow_sets=allow_sets,
+                allow_trig_functions=allow_trig,
+                simplify_expression=simplify_expression,
+            )
+    else:
+        result = psu.try_parse_symbolic_submission(
+            submitted_answer,
+            variables,
+            formula_editor=formula_editor,
+            formula_editor_latex=data["raw_submitted_answers"].get(name + "-latex"),
+            allow_blank=allow_blank,
+            blank_value=blank_value,
+            allow_complex=allow_complex,
+            allow_sets=allow_sets,
+            allow_trig_functions=allow_trig,
+            imaginary_unit=imaginary_unit,
+            custom_functions=custom_functions,
+            simplify_expression=simplify_expression,
+            assumptions=assumptions_dict,
+        )
+
+        if (
+            formula_editor
+            and isinstance(result, psu.SymbolicSubmissionParseSuccess)
+            and result.expr != ""
+        ):
+            from mathjson_utils import sympy_expr_to_raw_mathjson
+
+            try:
+                converted_mathjson = sympy_expr_to_raw_mathjson(result.expr)
+            except TypeError:
+                # Valid legacy answers need not be representable as MathJSON.
+                pass
+            else:
+                data["submitted_answers"][f"{name}-json"] = converted_mathjson
 
     if isinstance(result, psu.SympyParseFailure):
         data["format_errors"][name] = result.error
@@ -754,8 +857,12 @@ def test(element_html: str, data: pl.ElementTestData) -> None:
     simplify_expression = pl.get_boolean_attrib(
         element, "display-simplified-expression", DISPLAY_SIMPLIFIED_EXPRESSION_DEFAULT
     )
+    formula_editor = pl.get_boolean_attrib(
+        element, "formula-editor", SHOW_FORMULA_EDITOR_DEFAULT
+    )
     result = data["test_type"]
     a_tru_str = ""
+    a_tru_sympy: sympy.Basic | None = None
 
     if result in ["correct", "incorrect"]:
         if name not in data["correct_answers"]:
@@ -786,7 +893,14 @@ def test(element_html: str, data: pl.ElementTestData) -> None:
             a_tru_str = _TestSubmissionPrinter(imaginary_unit).doprint(a_tru_sympy)
 
     if result == "correct":
-        if a_tru_str == "":
+        if formula_editor and a_tru_sympy is not None:
+            from mathjson_utils import sympy_expr_to_raw_mathjson
+
+            data["raw_submitted_answers"][name] = a_tru_str
+            data["raw_submitted_answers"][f"{name}-json"] = sympy_expr_to_raw_mathjson(
+                a_tru_sympy
+            )
+        elif a_tru_str == "":
             data["raw_submitted_answers"][name] = ""
         else:
             correct_answers = [a_tru_str]
@@ -802,12 +916,26 @@ def test(element_html: str, data: pl.ElementTestData) -> None:
         data["partial_scores"][name] = {"score": 1, "weight": weight}
 
     elif result == "incorrect":
+        incorrect_offset = random.randint(1, 100)
         if a_tru_str == "" or allow_sets:
-            data["raw_submitted_answers"][name] = f"{random.randint(1, 100):d}"
+            incorrect_answer = sympy.Integer(incorrect_offset)
         else:
-            data["raw_submitted_answers"][name] = (
-                f"{a_tru_str} + {random.randint(1, 100):d}"
+            assert a_tru_sympy is not None
+            incorrect_answer = sympy.Add(a_tru_sympy, incorrect_offset)
+
+        if formula_editor:
+            from mathjson_utils import sympy_expr_to_raw_mathjson
+
+            data["raw_submitted_answers"][name] = _TestSubmissionPrinter(
+                imaginary_unit
+            ).doprint(incorrect_answer)
+            data["raw_submitted_answers"][f"{name}-json"] = sympy_expr_to_raw_mathjson(
+                incorrect_answer
             )
+        elif a_tru_str == "" or allow_sets:
+            data["raw_submitted_answers"][name] = str(incorrect_answer)
+        else:
+            data["raw_submitted_answers"][name] = f"{a_tru_str} + {incorrect_offset:d}"
         data["partial_scores"][name] = {"score": 0, "weight": weight}
 
     elif result == "invalid":
