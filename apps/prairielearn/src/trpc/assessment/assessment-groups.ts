@@ -209,32 +209,23 @@ async function saveAssessmentGroupsBlock({
   const assessmentDir = getAssessmentDir(ctx);
   const assessmentPath = getAssessmentInfoJsonPath(ctx);
 
-  const saveResult = await saveJsonFile<AssessmentJsonInput>(
-    {
-      applyChanges,
-      jsonPath: assessmentPath,
-      conflictCheck: {
-        origHash,
-        scope: (json) => json.groups ?? {},
-      },
-      locals: {
-        authz_data: ctx.authz_data,
-        course: ctx.course,
-        user: ctx.authn_user,
-      },
-      container: {
-        rootPath: assessmentDir,
-        invalidRootPaths: [],
-      },
+  const saveResult = await saveJsonFile<AssessmentJsonInput>({
+    applyChanges,
+    jsonPath: assessmentPath,
+    conflictCheck: {
+      origHash,
+      scope: (json) => json.groups ?? {},
     },
-    {
-      assessmentEdit: {
-        assessmentId: ctx.assessment.id,
-        infoPath: assessmentPath,
-        policy: 'groups',
-      },
+    locals: {
+      authz_data: ctx.authz_data,
+      course: ctx.course,
+      user: ctx.authn_user,
     },
-  );
+    container: {
+      rootPath: assessmentDir,
+      invalidRootPaths: [],
+    },
+  });
 
   if (!saveResult.success) {
     if (saveResult.reason === 'conflict') {

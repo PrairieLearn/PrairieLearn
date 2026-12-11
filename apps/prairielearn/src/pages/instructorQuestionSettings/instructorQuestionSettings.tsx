@@ -577,7 +577,7 @@ router.post(
       );
       const serverJob = await editor.prepareServerJob();
       try {
-        await editor.executeWithServerJob(serverJob, { questionAssessmentEdit: infoPath });
+        await editor.executeWithServerJob(serverJob);
       } catch {
         return res.redirect(res.locals.urlPrefix + '/edit_error/' + serverJob.jobSequenceId);
       }

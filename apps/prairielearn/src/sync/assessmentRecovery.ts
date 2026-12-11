@@ -21,10 +21,9 @@ import { AssessmentJsonSchema } from '../schemas/infoAssessment.js';
 import { CourseJsonSchema } from '../schemas/infoCourse.js';
 import { type QuestionJson } from '../schemas/infoQuestion.js';
 
-import { prepareLocalAssessmentStructure } from './assessmentEdit.js';
+import { prepareAssessmentForSync } from './assessmentEdit.js';
 import { loadInfoFile } from './course-db.js';
-import { syncAccessControl } from './fromDisk/accessControl.js';
-import { syncAssessmentEdit, syncAssessmentOrder } from './fromDisk/assessments.js';
+import { syncScopedAssessment } from './fromDisk/assessments.js';
 import { hasErrors } from './infofile.js';
 
 export interface AvailableQuestion {
@@ -75,7 +74,7 @@ export async function planAssessmentRecovery({
     ) {
       return null;
     }
-    const prepared = await prepareLocalAssessmentStructure({
+    const prepared = await prepareAssessmentForSync({
       course,
       target,
       filePath,
@@ -103,16 +102,16 @@ export async function planAssessmentRecovery({
     return null;
   }
 
-  const plans = [];
+  const destinationIds = new Set<string>();
   for (const assessment of assessments) {
     const set = sets.find(({ name }) => name === assessment.setName);
     const module = modules.find(({ name }) => name === assessment.moduleName);
     if (!set || set.implicit || !module) return null;
-    plans.push({ ...assessment, setId: set.id, moduleId: module.id });
+    destinationIds.add(set.id);
   }
 
   let unknownSetId: string | null = null;
-  const ids = plans.map(({ assessmentId }) => assessmentId);
+  const ids = assessments.map(({ assessmentId }) => assessmentId);
   if (!(await hasOtherErroredAssessments(course.id, ids))) {
     const courseInfo = await loadInfoFile<unknown>({
       coursePath: course.path,
@@ -122,7 +121,6 @@ export async function planAssessmentRecovery({
     const authored = CourseJsonSchema.safeParse(courseInfo.data);
     if (!authored.success) return null;
     const authoredSets = new Set(authored.data.assessmentSets?.map(({ name }) => name));
-    const destinationIds = new Set(plans.map(({ setId }) => setId));
     // Full sync can finally remove unused built-in sets after the last error clears.
     const builtInSets = sets.filter(
       ({ id, implicit, name }) => !implicit && !authoredSets.has(name) && !destinationIds.has(id),
@@ -148,7 +146,7 @@ export async function planAssessmentRecovery({
     }
   }
 
-  return { assessments: plans, unknownSetId };
+  return { assessments, unknownSetId };
 }
 
 /** Resolve newly available IDs after question writes, inside the same transaction. */
@@ -168,27 +166,7 @@ export async function applyAssessmentRecovery(
   for (const assessment of recovery.assessments) {
     const questionIds = { ...assessment.questionIds };
     for (const qid of assessment.restoredQids) questionIds[qid] = restoredIds[qid];
-    await syncAssessmentEdit({
-      ...assessment,
-      questionIds,
-      courseId,
-      settingsChanged: true,
-      syncStructure: true,
-      syncTools: true,
-      syncOrder: false,
-      recover: true,
-    });
-    await syncAccessControl(assessment.courseInstanceId, assessment.displayTimezone, [
-      {
-        assessmentId: assessment.assessmentId,
-        rules: assessment.assessment.data?.accessControl ?? [],
-      },
-    ]);
-  }
-  for (const instanceId of new Set(
-    recovery.assessments.map(({ courseInstanceId }) => courseInstanceId),
-  )) {
-    await syncAssessmentOrder(instanceId);
+    await syncScopedAssessment({ ...assessment, questionIds, courseId });
   }
   if (recovery.unknownSetId) await deleteUnusedAssessmentSet(courseId, recovery.unknownSetId);
 }
