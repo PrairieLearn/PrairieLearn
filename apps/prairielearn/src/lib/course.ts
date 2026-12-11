@@ -6,6 +6,7 @@ import { HttpStatusError } from '@prairielearn/error';
 import * as namedLocks from '@prairielearn/named-locks';
 import { contains } from '@prairielearn/path-utils';
 import * as sqldb from '@prairielearn/postgres';
+import { assertNever } from '@prairielearn/utils';
 import { IdSchema } from '@prairielearn/zod';
 
 import {
@@ -14,10 +15,12 @@ import {
   publishCourseSyncState,
   selectCourseById,
 } from '../models/course.js';
+import { syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 import * as courseDB from '../sync/course-db.js';
+import * as syncQuestions from '../sync/fromDisk/questions.js';
 import * as infofile from '../sync/infofile.js';
-import { getQuestionContentPlan } from '../sync/questionContent.js';
+import { getQuestionSyncPlan } from '../sync/questionSync.js';
 import { changedSyncFingerprintKeys, getSyncFingerprint } from '../sync/syncFingerprint.js';
 import { syncDiskToSqlWithLock } from '../sync/syncFromDisk.js';
 
@@ -112,22 +115,25 @@ export async function syncCourseFromDisk({
       `Sync fingerprint changed (${changedKeys.join(', ')}); reprocessing all course metadata`,
     );
   }
-  const qids =
+  const questionChanges =
     !fromWorkingTree &&
     fingerprint &&
     !forceFull &&
     !previousState?.incomplete &&
     changedKeys.length === 0
-      ? await getQuestionContentPlan({
-          course,
-          oldHash: startGitHash,
-          newHash: endGitHash,
-          editedPaths,
-        })
+      ? await withSyncFeatures(() =>
+          getQuestionSyncPlan({
+            course,
+            oldHash: startGitHash,
+            newHash: endGitHash,
+            editedPaths,
+          }),
+        )
       : null;
 
-  if (qids !== null) {
-    job.info(`Syncing question content: ${qids.join(', ') || 'no changes'}`);
+  if (questionChanges !== null) {
+    const qids = questionChanges.map((change) => change.qid);
+    job.info(`Syncing question changes: ${qids.join(', ') || 'no changes'}`);
     const prepared =
       config.chunksGenerator && qids.length > 0
         ? await chunks.prepareQuestionContentChunks({
@@ -138,12 +144,41 @@ export async function syncCourseFromDisk({
           })
         : undefined;
     await sqldb.runInTransactionAsync(async () => {
+      for (const change of questionChanges) {
+        switch (change.kind) {
+          case 'content':
+            break;
+          case 'title':
+            await syncQuestionTitle({
+              course_id: course.id,
+              qid: change.qid,
+              title: change.title,
+            });
+            break;
+          case 'recover':
+            job.info(`Reprocessing question metadata: ${change.qid}`);
+            await syncQuestions.sync(
+              course.id,
+              { questions: { [change.qid]: change.info } },
+              'metadata',
+            );
+            for (const error of change.info.errors) job.error(error);
+            break;
+          default:
+            assertNever(change);
+        }
+      }
       if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
       await publishCourseSyncState(course.id, endGitHash, fingerprint);
     });
     if (prepared) chunks.logChunkChangesToJob(prepared.changes, job);
     if (config.devMode) flushElementCache();
-    return { status: 'complete', hadJsonErrors: false };
+    return {
+      status: 'complete',
+      hadJsonErrors: questionChanges.some(
+        (change) => change.kind === 'recover' && infofile.hasErrors(change.info),
+      ),
+    };
   }
 
   job.info('Using full course sync');

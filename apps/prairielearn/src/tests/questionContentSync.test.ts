@@ -23,15 +23,21 @@ import { config } from '../lib/config.js';
 import { pullAndUpdateCourse } from '../lib/course.js';
 import { AssessmentSchema, ChunkSchema, QuestionSchema, type User } from '../lib/db-types.js';
 import { getOriginalHash } from '../lib/editorUtil.js';
-import { FileModifyEditor, classifyEditOutcome } from '../lib/editors.js';
+import {
+  FileModifyEditor,
+  MultiEditor,
+  QuestionRenameEditor,
+  classifyEditOutcome,
+} from '../lib/editors.js';
 import { features } from '../lib/features/index.js';
 import { selectJobsByJobSequenceId } from '../lib/server-jobs.js';
 import * as courseModel from '../models/course.js';
 import { getCourseCommitHash, selectCourseById, updateCourseColumn } from '../models/course.js';
 import { selectOptionalQuestionByQid, selectQuestionByQid } from '../models/question.js';
+import { selectSharingSetsForQuestion } from '../models/sharing-set.js';
 import { selectOrInsertUserByUid } from '../models/user.js';
 import * as courseDB from '../sync/course-db.js';
-import * as questionContent from '../sync/questionContent.js';
+import * as questionSync from '../sync/questionSync.js';
 
 import {
   type CourseRepoFixture,
@@ -68,7 +74,11 @@ describe('content-only question save', () => {
     config.chunksGenerator = true;
     config.chunksConsumer = false;
     const data = util.getCourseData();
-    data.questions[qid] = { ...data.questions[util.QUESTION_ID], uuid: randomUUID() };
+    data.questions[qid] = {
+      ...data.questions[util.QUESTION_ID],
+      uuid: randomUUID(),
+      dependencies: {},
+    };
     fixture = await createCourseRepoFixture({
       populateOrigin: async (directory) => {
         await util.writeCourseToDirectory(data, directory);
@@ -87,15 +97,45 @@ describe('content-only question save', () => {
     await sync();
   });
 
-  async function save(targetPath = filePath, content = '<p>Updated</p>') {
+  async function save(
+    targetPath = filePath,
+    content = '<p>Updated</p>',
+    options: { mode: 'file' | 'settings' } | { mode: 'rename'; title: string } = { mode: 'file' },
+  ) {
     const course = await selectCourseById(courseId);
-    const editor = new FileModifyEditor({
-      locals: { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
-      container: { rootPath: courseDir, invalidRootPaths: [] },
-      filePath: targetPath,
-      editContents: b64EncodeUnicode(content),
-      origHash: (await getOriginalHash(targetPath))!,
-    });
+    const locals = {
+      course,
+      user,
+      authz_data: { has_course_permission_edit: true, authn_user: user },
+    };
+    async function createRenameEditor(title?: string) {
+      const question = await selectQuestionByQid({ course_id: courseId, qid });
+      return new QuestionRenameEditor({
+        locals: { ...locals, question },
+        qid_new: qid,
+        title_new: title,
+      });
+    }
+
+    let editor: FileModifyEditor | MultiEditor | QuestionRenameEditor;
+    if (options.mode === 'rename') {
+      editor = await createRenameEditor(options.title);
+    } else {
+      const fileEditor = new FileModifyEditor({
+        locals,
+        container: { rootPath: courseDir, invalidRootPaths: [] },
+        filePath: targetPath,
+        editContents: b64EncodeUnicode(content),
+        origHash: (await getOriginalHash(targetPath))!,
+      });
+      editor =
+        options.mode === 'settings'
+          ? new MultiEditor({ locals, description: 'Update question settings' }, [
+              fileEditor,
+              await createRenameEditor(),
+            ])
+          : fileEditor;
+    }
     const job = await editor.prepareServerJob();
     return {
       editor,
@@ -264,7 +304,7 @@ describe('content-only question save', () => {
     const before = await chunks.selectChunksForCourse(courseId);
     const question = await selectQuestionByQid({ course_id: courseId, qid });
     const load = vi.spyOn(courseDB, 'loadFullCourse');
-    const plan = vi.spyOn(questionContent, 'getQuestionContentPlan');
+    const plan = vi.spyOn(questionSync, 'getQuestionSyncPlan');
     const metadataBefore = await util.dumpTableWithSchema('questions', QuestionSchema);
     const operation = await save();
     let plansWhenPushed: number | undefined;
@@ -358,11 +398,44 @@ describe('content-only question save', () => {
     assert.equal(classifyEditOutcome((await operation.result()).data), 'success');
   });
 
+  it.each(['file', 'settings', 'rename'] as const)(
+    'syncs a title-only %s edit with nested metadata without loading the course',
+    async (mode) => {
+      config.chunksGenerator = true;
+      const sharingConfig = { checkSharingOnSync: true, features: { 'question-sharing': true } };
+      await withConfig(sharingConfig, sync);
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const before = await util.dumpTableWithSchema('questions', QuestionSchema);
+      const infoPath = path.join(path.dirname(filePath), 'info.json');
+      const info = await fs.readJson(infoPath);
+      const title = 'New title';
+      const operation = await save(
+        infoPath,
+        JSON.stringify({ ...info, title }),
+        mode === 'rename' ? { mode, title } : { mode },
+      );
+      await withConfig(sharingConfig, () => operation.run());
+      expect(load).not.toHaveBeenCalled();
+      assert.sameDeepMembers(
+        await util.dumpTableWithSchema('questions', QuestionSchema),
+        before.map((question) => (question.qid === qid ? { ...question, title } : question)),
+      );
+      assert.equal(
+        (await selectCourseById(courseId)).commit_hash,
+        await getCourseCommitHash(courseDir),
+      );
+      assert.equal(classifyEditOutcome((await operation.result()).data), 'success');
+    },
+  );
+
   it('fully syncs question metadata and preserves JSON errors during content saves', async () => {
     const jsonPath = path.join(path.dirname(filePath), 'info.json');
     const info = await fs.readJson(jsonPath);
     const load = vi.spyOn(courseDB, 'loadFullCourse');
-    const operation = await save(jsonPath, JSON.stringify({ ...info, title: 'Changed title' }));
+    const operation = await save(
+      jsonPath,
+      JSON.stringify({ ...info, title: 'Changed title', topic: 'Changed topic' }),
+    );
     await operation.run();
     expect(load).toHaveBeenCalledOnce();
     assert.equal((await selectQuestionByQid({ course_id: courseId, qid })).title, 'Changed title');
@@ -400,6 +473,182 @@ describe('content-only question save', () => {
     );
   });
 
+  it('recovers pending metadata atomically while preserving unrelated question errors', async () => {
+    config.chunksGenerator = true;
+    const otherPath = path.join(courseDir, 'questions', util.QUESTION_ID, 'info.json');
+    const other = await fs.readJson(otherPath);
+    await expect(
+      (await save(otherPath, JSON.stringify({ ...other, title: 123 }))).run(),
+    ).rejects.toThrow('One or more JSON files');
+    const infoPath = path.join(path.dirname(filePath), 'info.json');
+    const original = await fs.readJson(infoPath);
+    await expect(
+      (
+        await save(infoPath, JSON.stringify({ ...original, title: 123, singleVariant: true }))
+      ).run(),
+    ).rejects.toThrow('One or more JSON files');
+    const before = await util.dumpTableWithSchema('questions', QuestionSchema);
+    const beforeChunks = await util.dumpTableWithSchema('chunks', ChunkSchema);
+    const previousCommit = (await selectCourseById(courseId)).commit_hash;
+    assert.isFalse((await selectQuestionByQid({ course_id: courseId, qid })).single_variant);
+    const fixed = JSON.stringify({ ...original, title: 'Recovered title', singleVariant: true });
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+    const checkpoint = vi
+      .spyOn(courseModel, 'publishCourseSyncState')
+      .mockRejectedValueOnce(new Error('Checkpoint failed'));
+    await expect((await save(infoPath, fixed)).run()).rejects.toThrow('Checkpoint failed');
+    assert.deepEqual(await util.dumpTableWithSchema('questions', QuestionSchema), before);
+    assert.deepEqual(await util.dumpTableWithSchema('chunks', ChunkSchema), beforeChunks);
+    assert.equal((await selectCourseById(courseId)).commit_hash, previousCommit);
+    checkpoint.mockRestore();
+    await (await save(infoPath, fixed)).run();
+    expect(load).not.toHaveBeenCalled();
+    const recovered = await selectQuestionByQid({ course_id: courseId, qid });
+    assert.equal(recovered.title, 'Recovered title');
+    assert.isTrue(recovered.single_variant);
+    assert.isNull(recovered.sync_errors);
+    assert.sameDeepMembers(
+      await util.dumpTableWithSchema('questions', QuestionSchema),
+      before.map((question) => (question.qid === qid ? recovered : question)),
+    );
+    assert.equal(
+      (await selectCourseById(courseId)).commit_hash,
+      await getCourseCommitHash(courseDir),
+    );
+  });
+
+  it('retains validation errors and unapplied fields when question recovery is still invalid', async () => {
+    const infoPath = path.join(path.dirname(filePath), 'info.json');
+    const original = await fs.readJson(infoPath);
+    await expect(
+      (
+        await save(infoPath, JSON.stringify({ ...original, title: 123, singleVariant: true }))
+      ).run(),
+    ).rejects.toThrow('One or more JSON files');
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+    const operation = await save(
+      infoPath,
+      JSON.stringify({
+        ...original,
+        title: 'Valid title',
+        singleVariant: true,
+        gradingMethod: 'External',
+      }),
+    );
+    await expect(operation.run()).rejects.toThrow('One or more JSON files');
+    expect(load).not.toHaveBeenCalled();
+    const question = await selectQuestionByQid({ course_id: courseId, qid });
+    assert.equal(question.title, original.title);
+    assert.isFalse(question.single_variant);
+    assert.include(question.sync_errors!, 'externalGradingOptions');
+    assert.equal(classifyEditOutcome((await operation.result()).data), 'sync_json_errors');
+    assert.equal(
+      (await selectCourseById(courseId)).commit_hash,
+      await getCourseCommitHash(courseDir),
+    );
+  });
+
+  it.each([
+    {
+      source: 'the saved question',
+      preferences: { num: { type: 'number' as const, default: 1 } },
+      overrides: { num: 2 },
+      invalidFields: { title: 123 },
+      assessmentError: 'does not define a preferences schema',
+    },
+    {
+      source: 'the failed metadata only',
+      preferences: undefined,
+      overrides: undefined,
+      invalidFields: { preferences: { num: { type: 'number', default: 1, enum: [2] } } },
+      assessmentError: 'preferences/num',
+    },
+  ])(
+    'uses full sync to recover dependent assessments when preferences exist in $source',
+    async ({ preferences, overrides, invalidFields, assessmentError }) => {
+      const infoPath = path.join(path.dirname(filePath), 'info.json');
+      const valid = { ...(await fs.readJson(infoPath)), preferences };
+      if (preferences) await (await save(infoPath, JSON.stringify(valid))).run();
+      const assessmentPath = path.join(
+        courseDir,
+        'courseInstances',
+        util.COURSE_INSTANCE_ID,
+        'assessments',
+        util.ASSESSMENT_ID,
+        'infoAssessment.json',
+      );
+      const assessment = await fs.readJson(assessmentPath);
+      await (
+        await save(
+          assessmentPath,
+          JSON.stringify({
+            ...assessment,
+            zones: [{ questions: [{ id: qid, points: 10, preferences: overrides }] }],
+          }),
+        )
+      ).run();
+      const selectedAssessment = async () =>
+        (await util.dumpTableWithSchema('assessments', AssessmentSchema)).find(
+          (a) => a.tid === util.ASSESSMENT_ID,
+        )!;
+      assert.isNull((await selectedAssessment()).sync_errors);
+      await expect(
+        (await save(infoPath, JSON.stringify({ ...valid, ...invalidFields }))).run(),
+      ).rejects.toThrow('One or more JSON files');
+      assert.include((await selectedAssessment()).sync_errors!, assessmentError);
+      const failed = await selectQuestionByQid({ course_id: courseId, qid });
+      assert.deepEqual(failed.preferences_schema, preferences ?? null);
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      await (await save(infoPath, JSON.stringify({ ...valid, title: 'Recovered title' }))).run();
+      expect(load).toHaveBeenCalled();
+      const recovered = await selectQuestionByQid({ course_id: courseId, qid });
+      assert.equal(recovered.title, 'Recovered title');
+      assert.isNull(recovered.sync_errors);
+      assert.isNull((await selectedAssessment()).sync_errors);
+    },
+  );
+
+  it('uses full sync when a question in a sharing set still has errors during recovery', async () => {
+    await withConfig(
+      { features: { 'question-sharing': true }, checkSharingOnSync: true },
+      async () => {
+        const courseInfoPath = path.join(courseDir, 'infoCourse.json');
+        const courseInfo = await fs.readJson(courseInfoPath);
+        await (
+          await save(
+            courseInfoPath,
+            JSON.stringify({
+              ...courseInfo,
+              sharingSets: [{ name: 'shared', description: 'Shared questions' }],
+            }),
+          )
+        ).run();
+        const infoPath = path.join(path.dirname(filePath), 'info.json');
+        const original = await fs.readJson(infoPath);
+        const shared = { ...original, sharingSets: ['shared'] };
+        await (await save(infoPath, JSON.stringify(shared))).run();
+        const question = await selectQuestionByQid({ course_id: courseId, qid });
+        const memberships = () =>
+          selectSharingSetsForQuestion({ course_id: courseId, question_id: question.id });
+        assert.isTrue((await memberships())[0].in_set);
+        await expect(
+          (await save(infoPath, JSON.stringify({ ...shared, title: 123 }))).run(),
+        ).rejects.toThrow('One or more JSON files');
+        const load = vi.spyOn(courseDB, 'loadFullCourse');
+        await expect(
+          (
+            await save(
+              infoPath,
+              JSON.stringify({ ...original, title: 'Recovered title', gradingMethod: 'External' }),
+            )
+          ).run(),
+        ).rejects.toThrow('One or more JSON files');
+        expect(load).toHaveBeenCalled();
+        assert.isTrue((await memberships())[0].in_set);
+      },
+    );
+  });
+
   it('refreshes eligibility after acquiring the lock instead of trusting the request snapshot', async () => {
     const operation = await save();
     await execute(sql.set_commit_hash, { courseId, hash: null });
@@ -433,7 +682,7 @@ describe('content-only question save', () => {
     assert.equal(classifyEditOutcome(job.data), 'save_failed');
   });
 
-  it('uses full sync after incorporating remote changes during push recovery', async () => {
+  it('reconciles remote title changes with full sync during push recovery', async () => {
     const remoteInfoPath = path.join(
       fixture.courseDevDir,
       'questions',
@@ -450,7 +699,7 @@ describe('content-only question save', () => {
     const load = vi.spyOn(courseDB, 'loadFullCourse');
     const operation = await save();
     await operation.run();
-    expect(load).toHaveBeenCalled();
+    expect(load).toHaveBeenCalledOnce();
     assert.equal(
       (await selectQuestionByQid({ course_id: courseId, qid: util.QUESTION_ID })).title,
       'Remote title',
