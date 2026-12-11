@@ -24,13 +24,12 @@ import {
 } from '../models/course.js';
 import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
-import { planAssessmentClientFilesSync } from '../sync/assessmentClientFiles.js';
-import { type AssessmentEdit, assessmentEditPreservesSharing } from '../sync/assessmentEdit.js';
 import {
-  type AssessmentLifecycle,
-  readPrivateAssessmentLifecycleChange,
-} from '../sync/assessmentLifecycle.js';
+  assertAssessmentTypeChangesAllowed,
+  assessmentChangesPreserveSharing,
+} from '../sync/assessmentSync.js';
 import * as courseDB from '../sync/course-db.js';
+import { readCourseChanges } from '../sync/courseChanges.js';
 import { questionAssessmentEditPreservesSharing } from '../sync/questionAssessmentSync.js';
 import { type QuestionDeletion } from '../sync/questionDeleteSync.js';
 import { changesOnlyQuestionContentOrTitles } from '../sync/questionSync.js';
@@ -182,7 +181,6 @@ interface WriteResult {
   pathsToAdd: string[];
   commitMessage: string;
   deletedQuestions?: QuestionDeletion['questions'];
-  assessmentLifecycle?: AssessmentLifecycle;
 }
 
 export abstract class Editor {
@@ -234,12 +232,8 @@ export abstract class Editor {
     serverJob: ServerJobExecutor,
     {
       beforeWrite,
-      assessmentEdit,
-      questionAssessmentEdit,
     }: {
       beforeWrite?: (job: ServerJob) => Promise<void>;
-      assessmentEdit?: AssessmentEdit;
-      questionAssessmentEdit?: string;
     } = {},
   ) {
     // We deliberately use `executeUnsafe` here because we want to wait
@@ -319,7 +313,6 @@ export abstract class Editor {
         const initialRevision = await getCourseCommitHash(this.course.path);
         const editedPaths = new Set<string>();
         let questionDeletion: QuestionDeletion | undefined;
-        let assessmentLifecycle: AssessmentLifecycle | undefined;
 
         const writeAndCommitChanges = async (baseRevision: string) => {
           job.data.saveAttempted = true;
@@ -329,7 +322,6 @@ export abstract class Editor {
           // retry resets to newer remote files. No part may be written before validation.
           await beforeWrite?.(job);
           const writeResult = await this.write();
-          assessmentLifecycle = writeResult?.assessmentLifecycle;
           questionDeletion = writeResult?.deletedQuestions && {
             baseRevision,
             questions: writeResult.deletedQuestions,
@@ -366,10 +358,23 @@ export abstract class Editor {
 
         let hasIncomingRemoteChanges = false;
         const prepareCandidate = async (
+          baseRevision: string,
           revision: string,
         ): Promise<PreparedCourseData | undefined> => {
-          if (!config.checkSharingOnSync) return;
+          const touchesAssessmentInfo = [...editedPaths].some(
+            (file) => path.basename(file) === 'infoAssessment.json',
+          );
+          if (!config.checkSharingOnSync && !touchesAssessmentInfo) return;
           const fingerprint = await getSyncFingerprint(this.course);
+          if (fingerprint && touchesAssessmentInfo) {
+            await assertAssessmentTypeChangesAllowed({
+              course: this.course,
+              oldHash: baseRevision,
+              newHash: revision,
+              editedPaths,
+            });
+          }
+          if (!config.checkSharingOnSync) return;
           const sharingEnabled =
             fingerprint?.features['question-sharing'] ??
             (await features.enabled('question-sharing', {
@@ -385,39 +390,24 @@ export abstract class Editor {
             !hasIncomingRemoteChanges &&
             !this.course.sync_state?.incomplete &&
             changedSyncFingerprintKeys(this.course.sync_state?.fingerprint ?? null, fingerprint)
-              .length === 0 &&
-            ((await changesOnlyQuestionContentOrTitles(this.course.path, startGitHash, revision)) ||
-              (assessmentLifecycle &&
-                (await readPrivateAssessmentLifecycleChange({
-                  course: this.course,
-                  oldHash: startGitHash,
-                  newHash: revision,
-                  edit: assessmentLifecycle,
-                }))) ||
-              (assessmentEdit &&
-                (await assessmentEditPreservesSharing({
-                  coursePath: this.course.path,
-                  oldHash: startGitHash,
-                  newHash: revision,
-                  infoPath: assessmentEdit.infoPath,
-                }))) ||
-              (questionAssessmentEdit &&
-                (await questionAssessmentEditPreservesSharing({
-                  course: this.course,
-                  oldHash: startGitHash,
-                  newHash: revision,
-                  infoPath: questionAssessmentEdit,
-                }))) ||
-              (!assessmentEdit &&
-                !assessmentLifecycle &&
-                (await planAssessmentClientFilesSync({
-                  course: this.course,
-                  oldHash: startGitHash,
-                  newHash: revision,
-                  editedPaths,
-                }))))
+              .length === 0
           ) {
-            return;
+            const diff = await readCourseChanges(this.course.path, startGitHash, revision);
+            if (diff) {
+              const save = { course: this.course, oldHash: startGitHash, newHash: revision, diff };
+              if (
+                (await changesOnlyQuestionContentOrTitles(
+                  this.course.path,
+                  startGitHash,
+                  revision,
+                  diff,
+                )) ||
+                (await questionAssessmentEditPreservesSharing(save)) ||
+                (await assessmentChangesPreserveSharing({ ...save, editedPaths }))
+              ) {
+                return;
+              }
+            }
           }
 
           const prepare = async () => {
@@ -487,11 +477,8 @@ export abstract class Editor {
               job,
               preparedCourseData,
               editedPaths: job.data.saveSucceeded ? [...editedPaths] : [],
-              forceFull: hasIncomingRemoteChanges,
+              forceFull: hasIncomingRemoteChanges || !job.data.saveSucceeded,
               questionDeletion: job.data.saveSucceeded ? questionDeletion : undefined,
-              assessmentEdit: job.data.saveSucceeded ? assessmentEdit : undefined,
-              assessmentLifecycle: job.data.saveSucceeded ? assessmentLifecycle : undefined,
-              questionAssessmentEdit: job.data.saveSucceeded ? questionAssessmentEdit : undefined,
             }),
             job,
           );
@@ -501,7 +488,7 @@ export abstract class Editor {
           await writeAndCommitChanges(initialRevision);
           await cleanAndResetRepository(this.course, 'HEAD', gitEnv, job);
           const candidateRevision = await getCourseCommitHash(this.course.path);
-          preparedCourseData = await prepareCandidate(candidateRevision);
+          preparedCourseData = await prepareCandidate(initialRevision, candidateRevision);
 
           // Push optimistically. Fetch only when Git cannot confirm a push.
           try {
@@ -515,7 +502,7 @@ export abstract class Editor {
               await writeAndCommitChanges(confirmedRevision);
               await cleanAndResetRepository(this.course, 'HEAD', gitEnv, job);
               const retryRevision = await getCourseCommitHash(this.course.path);
-              preparedCourseData = await prepareCandidate(retryRevision);
+              preparedCourseData = await prepareCandidate(retryBase, retryRevision);
               try {
                 await push();
                 confirmedRevision = retryRevision;
@@ -756,12 +743,6 @@ export class AssessmentCopyEditor extends Editor {
     return {
       pathsToAdd: [assessmentPath],
       commitMessage: `${this.course_instance.short_name}: copy assessment ${this.assessment.tid} to ${tid}`,
-      assessmentLifecycle: {
-        kind: 'copy',
-        courseInstanceId: this.course_instance.id,
-        tid,
-        uuid: this.uuid,
-      },
     };
   }
 }
@@ -867,15 +848,6 @@ export class AssessmentRenameEditor extends Editor {
     return {
       pathsToAdd: [oldPath, newPath],
       commitMessage: `${this.course_instance.short_name}: rename assessment ${this.assessment.tid} to ${this.tid_new}`,
-      assessmentLifecycle: this.assessment.uuid
-        ? {
-            kind: 'rename',
-            courseInstanceId: this.course_instance.id,
-            tid: this.tid_new,
-            uuid: this.assessment.uuid,
-            previous: { id: this.assessment.id, tid: this.assessment.tid },
-          }
-        : undefined,
     };
   }
 }
@@ -997,12 +969,6 @@ export class AssessmentAddEditor extends Editor {
     return {
       pathsToAdd: [assessmentPath],
       commitMessage: `${this.course_instance.short_name}: add assessment ${tid}`,
-      assessmentLifecycle: {
-        kind: 'create',
-        courseInstanceId: this.course_instance.id,
-        tid,
-        uuid: this.uuid,
-      },
     };
   }
 }
@@ -2838,7 +2804,6 @@ export class MultiEditor extends Editor {
   async write() {
     const pathsToAdd = new Set<string>();
     const commitMessages: string[] = [];
-    const assessmentEdits: AssessmentLifecycle[] = [];
 
     let didChange = false;
 
@@ -2848,7 +2813,6 @@ export class MultiEditor extends Editor {
         didChange = true;
         result.pathsToAdd.forEach((path) => pathsToAdd.add(path));
         commitMessages.push(result.commitMessage);
-        if (result.assessmentLifecycle) assessmentEdits.push(result.assessmentLifecycle);
       }
     }
 
@@ -2857,7 +2821,6 @@ export class MultiEditor extends Editor {
     return {
       pathsToAdd: Array.from(pathsToAdd),
       commitMessage: commitMessages.join('; '),
-      assessmentLifecycle: assessmentEdits.length === 1 ? assessmentEdits[0] : undefined,
     };
   }
 }

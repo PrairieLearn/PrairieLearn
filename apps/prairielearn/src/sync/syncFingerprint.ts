@@ -9,7 +9,7 @@ import { loadInfoFile } from './course-db.js';
 
 // Bump when a schema default, a synced field, or a validation changes the
 // metadata or diagnostics that unchanged course files would produce. See AGENTS.md.
-const SYNC_VERSION = 2;
+const SYNC_VERSION = 3;
 
 /** Includes external inputs that can change persisted metadata or sync diagnostics. */
 export async function getSyncFingerprint(

@@ -9,7 +9,6 @@ import * as sqldb from '@prairielearn/postgres';
 import { assertNever } from '@prairielearn/utils';
 import { IdSchema } from '@prairielearn/zod';
 
-import { syncAssessmentTitle } from '../models/assessment.js';
 import {
   getCourseCommitHash,
   getLockNameForCoursePath,
@@ -18,17 +17,15 @@ import {
 } from '../models/course.js';
 import { softDeleteQuestions, syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
-import { planAssessmentClientFilesSync } from '../sync/assessmentClientFiles.js';
-import { type AssessmentEdit, planAssessmentEditSync } from '../sync/assessmentEdit.js';
-import { type AssessmentLifecycle, planAssessmentLifecycle } from '../sync/assessmentLifecycle.js';
 import {
   type AvailableQuestion,
   applyAssessmentRecovery,
   planAssessmentRecovery,
 } from '../sync/assessmentRecovery.js';
+import { getAssessmentSyncPlan } from '../sync/assessmentSync.js';
 import * as courseDB from '../sync/course-db.js';
-import { syncAccessControl } from '../sync/fromDisk/accessControl.js';
-import { syncAssessmentDefinitions, syncAssessmentEdit } from '../sync/fromDisk/assessments.js';
+import { readCourseChanges } from '../sync/courseChanges.js';
+import { syncScopedAssessment } from '../sync/fromDisk/assessments.js';
 import * as infofile from '../sync/infofile.js';
 import { planQuestionAssessmentSync } from '../sync/questionAssessmentSync.js';
 import { type QuestionDeletion, planQuestionDeletion } from '../sync/questionDeleteSync.js';
@@ -95,9 +92,6 @@ export async function syncCourseFromDisk({
   preparedCourseData,
   editedPaths = [],
   questionDeletion,
-  assessmentEdit,
-  assessmentLifecycle,
-  questionAssessmentEdit,
   forceFull = false,
   fromWorkingTree = false,
 }: {
@@ -108,9 +102,6 @@ export async function syncCourseFromDisk({
   preparedCourseData?: PreparedCourseData;
   editedPaths?: string[];
   questionDeletion?: QuestionDeletion;
-  assessmentEdit?: AssessmentEdit;
-  assessmentLifecycle?: AssessmentLifecycle;
-  questionAssessmentEdit?: string;
   forceFull?: boolean;
   fromWorkingTree?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
@@ -152,20 +143,23 @@ export async function syncCourseFromDisk({
         !!startGitHash &&
         !previousState?.incomplete &&
         changedKeys.length === 0;
-      const assessmentClientFiles =
-        canPlanPartialSync &&
-        startGitHash &&
-        expectedRevision &&
-        !assessmentEdit &&
-        !assessmentLifecycle
-          ? await planAssessmentClientFilesSync({
+      const diff =
+        canPlanPartialSync && startGitHash && !questionDeletion
+          ? await readCourseChanges(course.path, startGitHash, endGitHash)
+          : null;
+      const assessmentPlan =
+        diff && startGitHash && expectedRevision && fingerprint
+          ? await getAssessmentSyncPlan({
               course,
+              diff,
               oldHash: startGitHash,
               newHash: endGitHash,
               editedPaths,
+              sharingEnabled: fingerprint.features['question-sharing'],
             })
           : null;
-      if (assessmentClientFiles) {
+      if (assessmentPlan?.kind === 'clientFiles') {
+        const assessmentClientFiles = assessmentPlan.change;
         job.info(`Syncing assessment client files: ${assessmentClientFiles.assessmentName}`);
         const preparedChunks = config.chunksGenerator
           ? await chunks.prepareAssessmentClientFilesChunk({
@@ -182,79 +176,28 @@ export async function syncCourseFromDisk({
         if (preparedChunks) chunks.logChunkChangesToJob(preparedChunks.changes, job);
         return { status: 'complete', hadJsonErrors: false };
       }
-      if (canPlanPartialSync && startGitHash && expectedRevision && assessmentEdit) {
-        const change = await planAssessmentEditSync({
-          course,
-          oldHash: startGitHash,
-          newHash: endGitHash,
-          edit: assessmentEdit,
-          editedPaths,
-          sharingEnabled: fingerprint.features['question-sharing'],
+      if (assessmentPlan?.kind === 'edit' || assessmentPlan?.kind === 'lifecycle') {
+        const { change } = assessmentPlan;
+        job.info(`Syncing assessment ${change.tid}`);
+        const clientFiles =
+          assessmentPlan.kind === 'lifecycle' && assessmentPlan.change.clientFiles;
+        const preparedChunks =
+          config.chunksGenerator && clientFiles
+            ? await chunks.prepareAssessmentClientFilesChunk({
+                coursePath: course.path,
+                courseId: course.id,
+                commitHash: endGitHash,
+                ...clientFiles,
+              })
+            : null;
+        await sqldb.runInTransactionAsync(async () => {
+          await syncScopedAssessment({ ...change, courseId: course.id });
+          if (preparedChunks) await chunks.applyPreparedChunks(course.id, preparedChunks);
+          await publishCourseSyncState(course.id, endGitHash, fingerprint);
         });
-        if (change) {
-          job.info(
-            change.kind === 'title'
-              ? 'Syncing assessment title'
-              : 'Syncing assessment settings and structure',
-          );
-          await sqldb.runInTransactionAsync(async () => {
-            if (change.kind === 'title') {
-              await syncAssessmentTitle({
-                course_id: course.id,
-                assessment_id: change.assessmentId,
-                title: change.title,
-              });
-            } else {
-              await syncAssessmentEdit({ ...change, courseId: course.id });
-            }
-            await publishCourseSyncState(course.id, endGitHash, fingerprint);
-          });
-          if (change.kind === 'assessment') {
-            for (const warning of change.assessment.warnings) job.warn(warning);
-          }
-          return { status: 'complete', hadJsonErrors: false };
-        }
-      }
-      if (canPlanPartialSync && startGitHash && expectedRevision && assessmentLifecycle) {
-        const change = await planAssessmentLifecycle({
-          course,
-          oldHash: startGitHash,
-          newHash: endGitHash,
-          edit: assessmentLifecycle,
-          sharingEnabled: fingerprint.features['question-sharing'],
-        });
-        if (change) {
-          job.info(`Syncing assessment ${assessmentLifecycle.tid}`);
-          const preparedChunks =
-            config.chunksGenerator && change.clientFiles
-              ? await chunks.prepareAssessmentClientFilesChunk({
-                  coursePath: course.path,
-                  courseId: course.id,
-                  commitHash: expectedRevision,
-                  ...change.clientFiles,
-                })
-              : null;
-          await sqldb.runInTransactionAsync(async () => {
-            const { name_to_id_map } = await syncAssessmentDefinitions({
-              assessments: change.assessments,
-              courseId: course.id,
-              courseInstanceId: change.instance.id,
-              displayTimezone: change.instance.display_timezone,
-              questionIds: change.questionIds,
-              onlyPresent: true,
-            });
-            const assessmentId = name_to_id_map?.[assessmentLifecycle.tid];
-            if (!assessmentId) throw new Error('Synced assessment ID is missing.');
-            await syncAccessControl(change.instance.id, change.instance.display_timezone, [
-              { assessmentId, rules: change.accessRules },
-            ]);
-            if (preparedChunks) await chunks.applyPreparedChunks(course.id, preparedChunks);
-            await publishCourseSyncState(course.id, endGitHash, fingerprint);
-          });
-          if (preparedChunks) chunks.logChunkChangesToJob(preparedChunks.changes, job);
-          for (const warning of change.warnings) job.warn(warning);
-          return { status: 'complete', hadJsonErrors: false };
-        }
+        if (preparedChunks) chunks.logChunkChangesToJob(preparedChunks.changes, job);
+        for (const warning of change.assessment.warnings) job.warn(warning);
+        return { status: 'complete', hadJsonErrors: false };
       }
       if (canPlanPartialSync && startGitHash && expectedRevision && questionDeletion) {
         const deletion = await planQuestionDeletion({
@@ -278,16 +221,7 @@ export async function syncCourseFromDisk({
           await sqldb.runInTransactionAsync(async () => {
             await softDeleteQuestions(course.id, deletion.questionIds);
             for (const assessment of deletion.assessments) {
-              await syncAssessmentEdit({
-                ...assessment,
-                courseId: course.id,
-                settingsChanged: false,
-                syncStructure: true,
-                syncTools: true,
-                syncOrder: false,
-                setId: null,
-                moduleId: null,
-              });
+              await syncScopedAssessment({ ...assessment, courseId: course.id });
             }
             if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
             await publishCourseSyncState(course.id, endGitHash, fingerprint);
@@ -300,17 +234,16 @@ export async function syncCourseFromDisk({
           return { status: 'complete', hadJsonErrors: false };
         }
       }
-      const questionChanges =
-        canPlanPartialSync && !questionDeletion
-          ? await getQuestionSyncPlan({
-              course,
-              oldHash: startGitHash,
-              newHash: endGitHash,
-              editedPaths,
-              questionAssessmentEdit,
-              allowAssessmentRecovery: expectedRevision !== undefined,
-            })
-          : null;
+      const questionChanges = diff
+        ? await getQuestionSyncPlan({
+            course,
+            diff,
+            oldHash: startGitHash,
+            newHash: endGitHash,
+            editedPaths,
+            includeDependentAssessments: expectedRevision !== undefined,
+          })
+        : null;
 
       const dependentAssessments =
         questionChanges &&
@@ -402,7 +335,7 @@ export async function syncCourseFromDisk({
             }
           }
           for (const assessment of dependentAssessments) {
-            await syncAssessmentEdit({ ...assessment, courseId: course.id });
+            await syncScopedAssessment({ ...assessment, courseId: course.id });
             for (const warning of assessment.assessment.warnings) job.warn(warning);
           }
           await applyAssessmentRecovery(course.id, recovery);

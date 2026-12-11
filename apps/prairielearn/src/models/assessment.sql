@@ -76,6 +76,31 @@ WHERE
   AND course_instance_id = $course_instance_id
   AND deleted_at IS NULL;
 
+-- BLOCK assessment_identity_conflicts_for_sync
+SELECT
+  EXISTS (
+    SELECT
+      1
+    FROM
+      assessments
+    WHERE
+      course_instance_id = $course_instance_id
+      AND (
+        (
+          tid = $tid
+          AND deleted_at IS NULL
+        )
+        OR (
+          uuid = $uuid
+          AND id IS DISTINCT FROM $previous_assessment_id::bigint
+        )
+        OR (
+          uuid IS NULL
+          AND deleted_at IS NULL
+        )
+      )
+  );
+
 -- BLOCK select_assessment_info_for_job
 SELECT
   aset.abbreviation || a.number AS assessment_label,
@@ -228,21 +253,6 @@ WHERE
   AND ci.course_id = $course_id
   AND a.deleted_at IS NULL
   AND ci.deleted_at IS NULL;
-
--- BLOCK sync_assessment_title
-UPDATE assessments AS a
-SET
-  title = $title
-FROM
-  course_instances AS ci
-WHERE
-  a.id = $assessment_id
-  AND a.course_instance_id = ci.id
-  AND ci.course_id = $course_id
-  AND a.deleted_at IS NULL
-  AND ci.deleted_at IS NULL
-RETURNING
-  a.id;
 
 -- BLOCK select_assessments_referencing_questions
 SELECT DISTINCT

@@ -549,17 +549,7 @@ const updateAssessment = t.procedure
 
     const serverJob = await editor.prepareServerJob();
     try {
-      await editor.executeWithServerJob(serverJob, {
-        assessmentEdit: {
-          assessmentId: assessment.id,
-          infoPath: infoAssessmentPath,
-          policy:
-            input.share_source_publicly != null &&
-            input.share_source_publicly !== assessment.share_source_publicly
-              ? 'sharing'
-              : undefined,
-        },
-      });
+      await editor.executeWithServerJob(serverJob);
     } catch {
       throwAppError<AssessmentSettingsError['UpdateAssessment']>({
         code: 'SYNC_JOB_FAILED',
@@ -749,11 +739,6 @@ const changeAssessmentType = t.procedure
         container: { rootPath: assessmentDir, invalidRootPaths: [] },
       },
       {
-        assessmentEdit: {
-          assessmentId: assessment.id,
-          infoPath: infoAssessmentPath,
-          typeChange: true,
-        },
         beforeWrite: async () => {
           if (await selectAssessmentHasInstances(assessment.id)) {
             throw new Error(

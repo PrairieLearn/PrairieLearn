@@ -15,9 +15,9 @@ import { selectSharingSetsForQuestion } from '../models/sharing-set.js';
 import { AssessmentJsonSchema } from '../schemas/infoAssessment.js';
 import { type QuestionJson, QuestionJsonSchema } from '../schemas/infoQuestion.js';
 
-import { prepareLocalAssessmentStructure } from './assessmentEdit.js';
+import { prepareAssessmentForSync } from './assessmentEdit.js';
 import { loadInfoFile } from './course-db.js';
-import { readSingleJsonChange } from './gitJsonChange.js';
+import { type CourseChanges, readJsonAtRevision } from './courseChanges.js';
 import { hasErrors } from './infofile.js';
 import { hasErroredAssessmentsReferencingQids } from './questionSyncEligibility.js';
 
@@ -38,30 +38,40 @@ export async function questionAssessmentEditPreservesSharing({
   course,
   oldHash,
   newHash,
-  infoPath,
+  diff,
 }: {
   course: Course;
   oldHash: string;
   newHash: string;
-  infoPath: string;
+  diff: CourseChanges;
 }) {
-  const change = await readSingleJsonChange({
-    coursePath: course.path,
-    oldHash,
-    newHash,
-    infoPath,
-  });
-  if (!change) return false;
+  if (diff.changes.size !== 1) return false;
+  const [[file, status]] = diff.changes;
   if (
+    status !== 'M' ||
+    diff.changedModes.has(file) ||
+    !file.startsWith('questions/') ||
+    !file.endsWith('/info.json') ||
+    !(await diff.getTrackedPaths())
+  ) {
+    return false;
+  }
+  const [oldInfo, newInfo] = await Promise.all([
+    readJsonAtRevision(course.path, oldHash, file),
+    readJsonAtRevision(course.path, newHash, file),
+  ]);
+  if (
+    !oldInfo ||
+    !newInfo ||
     !isDeepStrictEqual(
-      omit(change.before, questionAssessmentFields),
-      omit(change.after, questionAssessmentFields),
+      omit(oldInfo, questionAssessmentFields),
+      omit(newInfo, questionAssessmentFields),
     )
   ) {
     return false;
   }
-  const before = QuestionJsonSchema.safeParse(change.before);
-  const after = QuestionJsonSchema.safeParse(change.after);
+  const before = QuestionJsonSchema.safeParse(oldInfo);
+  const after = QuestionJsonSchema.safeParse(newInfo);
   if (
     !before.success ||
     !after.success ||
@@ -71,8 +81,6 @@ export async function questionAssessmentEditPreservesSharing({
   ) {
     return false;
   }
-  const file = path.relative(course.path, infoPath);
-  if (!file.startsWith('questions/') || !file.endsWith('/info.json')) return false;
   const qid = file.slice('questions/'.length, -'/info.json'.length);
   const row = await selectOptionalQuestionByQid({ course_id: course.id, qid });
   return row?.uuid === before.data.uuid.toLowerCase() && (await isPrivateQuestion(row));
@@ -133,7 +141,7 @@ export async function planQuestionAssessmentSync({
     const referencedQids = [...collectAssessmentQids(parsed.data)];
     if (!referencedQids.some((qid) => qids.has(qid))) return null;
 
-    const prepared = await prepareLocalAssessmentStructure({
+    const prepared = await prepareAssessmentForSync({
       course,
       target,
       filePath,
@@ -142,17 +150,9 @@ export async function planQuestionAssessmentSync({
       proposedPreferences: preferences,
     });
     if (!prepared) return null;
-    return {
-      ...prepared,
-      settingsChanged: false,
-      // Compatible overrides are already stored on the links. Defaults come from the question.
-      syncStructure: referencedQids.some((qid) => gradingQids.has(qid)),
-      syncTools: false,
-      syncOrder: false,
-      setId: null,
-      moduleId: null,
-    };
+    // Compatible preference overrides are already on the links. Defaults come from the question.
+    return referencedQids.some((qid) => gradingQids.has(qid)) ? [prepared] : [];
   });
   if (plans.some((plan) => plan === null)) return null;
-  return plans.flatMap((plan) => (plan?.syncStructure ? [plan] : []));
+  return plans.flatMap((plan) => plan ?? []);
 }

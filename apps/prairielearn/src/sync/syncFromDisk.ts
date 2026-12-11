@@ -20,11 +20,7 @@ import {
 import { flushElementCache } from '../question-servers/freeform.js';
 
 import * as courseDB from './course-db.js';
-import {
-  type AccessControlSyncInput,
-  syncAccessControl,
-  validateAccessControl,
-} from './fromDisk/accessControl.js';
+import { validateAccessControl } from './fromDisk/accessControl.js';
 import * as syncAssessmentModules from './fromDisk/assessmentModules.js';
 import * as syncAssessmentSets from './fromDisk/assessmentSets.js';
 import * as syncAssessments from './fromDisk/assessments.js';
@@ -225,7 +221,7 @@ export async function syncDiskToSqlWithLock(
       forEachCourseInstance(courseData.courseInstances, async ([ciid, courseInstanceData]) => {
         const courseInstanceId = courseInstanceIds[ciid];
         const courseInstance = await selectCourseInstanceById(courseInstanceId);
-        const assessmentIds = await timed(`Synced assessments for ${ciid}`, () =>
+        await timed(`Synced assessments for ${ciid}`, () =>
           syncAssessments.sync(
             course.id,
             courseInstanceId,
@@ -234,24 +230,6 @@ export async function syncDiskToSqlWithLock(
             questionIds,
           ),
         );
-
-        if (assessmentIds.name_to_id_map) {
-          const idMap = assessmentIds.name_to_id_map;
-          await timed(`Synced access control for ${ciid}`, async () => {
-            const inputs: AccessControlSyncInput[] = [];
-            for (const [tid, assessment] of Object.entries(courseInstanceData.assessments)) {
-              const assessmentId = idMap[tid];
-              if (!assessmentId) continue;
-
-              if (infofile.hasErrors(assessment)) {
-                continue;
-              }
-              inputs.push({ assessmentId, rules: assessment.data?.accessControl ?? [] });
-            }
-
-            await syncAccessControl(courseInstanceId, courseInstance.display_timezone, inputs);
-          });
-        }
       }),
     );
   });
