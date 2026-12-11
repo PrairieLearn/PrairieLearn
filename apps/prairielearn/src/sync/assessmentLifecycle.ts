@@ -20,6 +20,7 @@ import { AssessmentJsonSchema } from '../schemas/infoAssessment.js';
 
 import { loadAssessmentForStructureSync, loadInfoFile } from './course-db.js';
 import { validateAccessControl } from './fromDisk/accessControl.js';
+import { planDefaultModuleChange } from './fromDisk/assessmentModules.js';
 import { preValidateAssessmentPreferences } from './fromDisk/assessments.js';
 import { hasErrors } from './infofile.js';
 
@@ -206,8 +207,15 @@ export async function planAssessmentLifecycle({
   );
   await validateAccessControl(instance.id, assessments);
   if (hasErrors(assessment)) return null;
+
+  const moduleChanges =
+    !previousAssessmentId && module.implicit && data.module === DEFAULT_ASSESSMENT_MODULE_NAME
+      ? await planDefaultModuleChange({ course, moduleName: data.module, existingModules: modules })
+      : undefined;
+  if (moduleChanges === null) return null;
   return {
     assessment,
+    moduleChanges,
     tid,
     assessmentId: previousAssessmentId,
     courseInstanceId: instance.id,

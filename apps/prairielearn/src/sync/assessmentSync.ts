@@ -1,5 +1,8 @@
 import path from 'node:path';
 
+import { execa } from 'execa';
+
+import { resolveCourseInstanceFile } from '../lib/course-instance-file.js';
 import { type Course } from '../lib/db-types.js';
 import { selectAssessmentHasInstances } from '../models/assessment-instance.js';
 import {
@@ -26,17 +29,13 @@ interface SaveRevisions {
   editedPaths: Iterable<string>;
 }
 
-function assessmentPath(file: string) {
-  // An asset may itself be named infoAssessment.json.
-  const assets = /^courseInstances\/(.+?)\/assessments\/(.+?)\/clientFilesAssessment\/.+$/.exec(
-    file,
-  );
-  if (assets) {
-    return { kind: 'clientFiles' as const, courseInstanceName: assets[1], tid: assets[2], file };
-  }
-  const metadata = /^courseInstances\/(.+?)\/assessments\/(.+)\/infoAssessment\.json$/.exec(file);
-  if (!metadata) return null;
-  return { kind: 'metadata' as const, courseInstanceName: metadata[1], tid: metadata[2], file };
+function assessmentPath(file: string, hasFile: (path: string) => boolean) {
+  const target = resolveCourseInstanceFile(file, {
+    hasCourseInstance: (name) => hasFile(`courseInstances/${name}/infoCourseInstance.json`),
+    hasAssessment: (name, tid) =>
+      hasFile(`courseInstances/${name}/assessments/${tid}/infoAssessment.json`),
+  });
+  return target?.kind === 'clientFilesCourseInstance' ? null : target;
 }
 
 async function readAssessmentSave({
@@ -46,26 +45,30 @@ async function readAssessmentSave({
   editedPaths,
   diff,
 }: SaveRevisions & { diff: CourseChanges }) {
+  const paths = diff.changes.size
+    ? diff.changes
+    : new Map([...editedPaths].map((file) => [path.relative(course.path, file), 'M' as const]));
+  if (!paths.size || [...paths.keys()].some((file) => !file.startsWith('courseInstances/'))) {
+    return null;
+  }
+  const trackedPaths = await diff.getTrackedPaths();
+  if (!trackedPaths) return null;
+  const tracked = new Set(trackedPaths);
+  const hasCurrentFile = (file: string) => tracked.has(file);
+  // Renames are reported as additions and deletions. Resolve each side against its own roots.
+  const hadFile = (file: string) => {
+    const status = diff.changes.get(file);
+    return status === 'D' || (status !== 'A' && tracked.has(file));
+  };
   const changes = [];
-  for (const [file, status] of diff.changes) {
-    const target = assessmentPath(file);
+  for (const [file, status] of paths) {
+    const target = assessmentPath(file, status === 'D' ? hadFile : hasCurrentFile);
     if (!target) return null;
+    // An empty diff can recover a client file that was restored after an upload failure.
+    if (!diff.changes.size && target.kind !== 'clientFiles') return null;
     if (target.kind === 'metadata' && status === 'M' && diff.changedModes.has(file)) return null;
     changes.push({ ...target, status });
   }
-
-  if (changes.length === 0) {
-    // A save may restore an asset to the processed revision after a failed publication.
-    for (const file of editedPaths) {
-      const target = assessmentPath(path.relative(course.path, file));
-      if (target?.kind !== 'clientFiles') return null;
-      changes.push({ ...target, status: 'M' as const });
-    }
-  }
-  if (changes.length === 0) return null;
-
-  const trackedPaths = await diff.getTrackedPaths();
-  if (!trackedPaths) return null;
 
   const metadata = changes.filter((change) => change.kind === 'metadata');
   const assets = changes.filter((change) => change.kind === 'clientFiles');
@@ -175,11 +178,13 @@ export async function assertAssessmentTypeChangesAllowed({
   editedPaths,
 }: SaveRevisions) {
   for (const absoluteFile of editedPaths) {
-    const target = assessmentPath(path.relative(course.path, absoluteFile));
-    if (target?.kind !== 'metadata') continue;
+    const file = path.relative(course.path, absoluteFile);
+    if (!file.startsWith('courseInstances/') || path.basename(file) !== 'infoAssessment.json') {
+      continue;
+    }
     const [before, after] = await Promise.all([
-      readJsonAtRevision(course.path, oldHash, target.file),
-      readJsonAtRevision(course.path, newHash, target.file),
+      readJsonAtRevision(course.path, oldHash, file),
+      readJsonAtRevision(course.path, newHash, file),
     ]);
     if (
       !(before?.type === 'Exam' || before?.type === 'Homework') ||
@@ -188,6 +193,21 @@ export async function assertAssessmentTypeChangesAllowed({
     ) {
       continue;
     }
+    // Only inspect this file's ancestors, even when an unrelated symlink rules out partial sync.
+    const markers = [];
+    for (let dir = path.dirname(file); dir !== '.'; dir = path.dirname(dir)) {
+      markers.push(`${dir}/infoCourseInstance.json`, `${dir}/infoAssessment.json`);
+    }
+    const { stdout } = await execa(
+      'git',
+      ['--literal-pathspecs', 'ls-files', '-z', '--', ...markers],
+      {
+        cwd: course.path,
+      },
+    );
+    const tracked = new Set(stdout.split('\0'));
+    const target = assessmentPath(file, (marker) => tracked.has(marker));
+    if (target?.kind !== 'metadata') continue;
     const assessment = await selectOptionalAssessmentByPath(
       course.id,
       target.courseInstanceName,
