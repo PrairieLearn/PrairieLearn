@@ -537,6 +537,7 @@ describe('Homepage student courses', () => {
         );
         assert.isTrue(detailPage.ok);
         assert.include(detailPage.$('main').text(), name);
+        assert.notInclude(detailPage.$('main').text(), 'View gradebook as student');
 
         await withUser(user, async () => {
           const page = await fetchCheerio(homeUrl);
