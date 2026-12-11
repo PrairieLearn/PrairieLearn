@@ -9,6 +9,7 @@ import { IdSchema } from '@prairielearn/zod';
 import checkPlanGrantsForQuestion from '../../ee/middlewares/checkPlanGrantsForQuestion.js';
 import { gradeAssessmentInstance } from '../../lib/assessment.js';
 import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
+import { SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS } from '../../lib/client/submission-grace-period.js';
 import { getQuestionCopyTargets } from '../../lib/copy-content.js';
 import { type File } from '../../lib/db-types.js';
 import { features } from '../../lib/features/index.js';
@@ -19,8 +20,9 @@ import { reportIssueFromForm } from '../../lib/issues.js';
 import { getAndRenderVariant, renderPanelsForSubmission } from '../../lib/question-render.js';
 import { processSubmission } from '../../lib/question-submission.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
-import { createSubmissionGraceClientConfig } from '../../lib/submission-grace-client.js';
-import { isSubmissionGraceEnabled } from '../../lib/submission-grace-context.js';
+import { createSubmissionGracePeriodClientConfig } from '../../lib/submission-grace-period-client.js';
+import { isSubmissionGracePeriodEnabled } from '../../lib/submission-grace-period-context.js';
+import { isAcceptingSubmissionGracePeriodSaves } from '../../lib/submission-grace-period.js';
 import { getCanonicalHost } from '../../lib/url.js';
 import clientFingerprint from '../../middlewares/clientFingerprint.js';
 import { enterpriseOnly } from '../../middlewares/enterpriseOnly.js';
@@ -231,7 +233,19 @@ router.post(
         throw new HttpStatusError(400, 'Only exams have a time limit');
       }
       const overviewUrl = `${res.locals.urlPrefix}/assessment_instance/${res.locals.assessment_instance.id}`;
-      if (await isSubmissionGraceEnabled(res.locals)) return res.redirect(overviewUrl);
+      const pastGracePeriod =
+        res.locals.assessment_instance.mode !== 'Exam' &&
+        res.locals.assessment_instance.date_limit !== null &&
+        res.locals.req_date.getTime() >=
+          res.locals.assessment_instance.date_limit.getTime() +
+            SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS;
+      // When the submission grace period is enabled, don't immediately close the exam
+      // on timer expiration; redirect to the overview so pending answers can be saved
+      // during the grace period before finishing. Once the server grace period has
+      // elapsed for a native exam, fall through so stale/legacy tabs can still close it.
+      if (!pastGracePeriod && (await isSubmissionGracePeriodEnabled(res.locals))) {
+        return res.redirect(overviewUrl);
+      }
       // Only close if the timer expired due to time limit, not for access end
       if (!res.locals.assessment_instance_time_limit_expired) {
         return res.redirect(req.originalUrl);
@@ -292,6 +306,7 @@ router.get(
       is_administrator: res.locals.is_administrator,
     });
 
+    const suppressCorrectAnswer = await isAcceptingSubmissionGracePeriodSaves(req, res.locals);
     const panels = await renderPanelsForSubmission({
       unsafe_submission_id: req.params.unsafe_submission_id,
       course: res.locals.course,
@@ -306,6 +321,7 @@ router.get(
       renderScorePanels: req.query.render_score_panels === 'true',
       groupRolePermissions: res.locals.group_role_permissions ?? null,
       authz_result: res.locals.authz_result,
+      showCorrectAnswer: suppressCorrectAnswer ? false : undefined,
     });
     res.json(panels);
   }),
@@ -360,7 +376,10 @@ router.get(
       }
     }
 
-    const renderState = await getAndRenderVariant(variant_id, null, res.locals);
+    const suppressCorrectAnswer = await isAcceptingSubmissionGracePeriodSaves(req, res.locals);
+    const renderState = await getAndRenderVariant(variant_id, null, res.locals, {
+      showCorrectAnswer: suppressCorrectAnswer ? false : undefined,
+    });
 
     await logPageView('studentInstanceQuestion', req, res);
     const questionCopyTargets = await getQuestionCopyTargets({
@@ -405,7 +424,7 @@ router.get(
     const lastGrader = res.locals.instance_question.last_grader
       ? await selectUserById(res.locals.instance_question.last_grader)
       : null;
-    const submissionGrace = await createSubmissionGraceClientConfig(res.locals);
+    const submissionGrace = await createSubmissionGracePeriodClientConfig(res.locals);
     res.send(
       StudentInstanceQuestion({
         independentScrolling,

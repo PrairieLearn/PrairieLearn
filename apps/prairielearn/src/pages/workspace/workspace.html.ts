@@ -4,7 +4,7 @@ import { escapeHtml, html } from '@prairielearn/html';
 import { Modal } from '../../components/Modal.js';
 import { PageLayout } from '../../components/PageLayout.js';
 import { assetPath, compiledScriptTag } from '../../lib/assets.js';
-import type { SubmissionGraceClientConfig } from '../../lib/client/submission-grace.js';
+import type { SubmissionGracePeriodClientConfig } from '../../lib/client/submission-grace-period.js';
 import type { UntypedResLocals } from '../../lib/res-locals.types.js';
 
 export function Workspace({
@@ -23,7 +23,7 @@ export function Workspace({
   pageNote?: string;
   navTitle: string;
   navTitleHref: string;
-  submissionGrace: SubmissionGraceClientConfig | null;
+  submissionGrace: SubmissionGracePeriodClientConfig | null;
   showLogs: boolean;
   heartbeatIntervalSec: number;
   visibilityTimeoutSec: number;

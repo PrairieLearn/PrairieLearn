@@ -2,14 +2,14 @@ import { decodeData, onDocumentReady } from '@prairielearn/browser-utils';
 import { HttpStatusError } from '@prairielearn/error';
 
 import {
-  type SubmissionGraceClientConfig,
-  fetchSubmissionGraceStatus,
-  postSubmissionGraceAction,
-} from '../../src/lib/client/submission-grace.js';
+  type SubmissionGracePeriodClientConfig,
+  fetchSubmissionGracePeriodStatus,
+  postSubmissionGracePeriodAction,
+} from '../../src/lib/client/submission-grace-period.js';
 
 onDocumentReady(() => {
   const { overviewUrl, csrfToken } = decodeData<
-    Pick<SubmissionGraceClientConfig, 'overviewUrl' | 'csrfToken'>
+    Pick<SubmissionGracePeriodClientConfig, 'overviewUrl' | 'csrfToken'>
   >('submission-grace-overview-data');
   const heading = document.getElementById('submission-grace-heading')!;
   const message = document.getElementById('submission-grace-message')!;
@@ -36,10 +36,10 @@ onDocumentReady(() => {
     retry.classList.add('d-none');
     try {
       const startedAt = performance.now();
-      const status = await fetchSubmissionGraceStatus(overviewUrl);
+      const status = await fetchSubmissionGracePeriodStatus(overviewUrl);
       if (status.phase === 'untimed' || status.phase === 'active') {
         window.location.replace(overviewUrl);
-      } else if (status.phase === 'grace') {
+      } else if (status.phase === 'grace_period' && status.canSave) {
         heading.textContent = 'Save your work on other tabs';
         message.textContent =
           'Visit each open question tab to save any unsaved answers before the saving period ends.';
@@ -62,7 +62,7 @@ onDocumentReady(() => {
         if (remaining > 0) {
           timeout = window.setTimeout(() => void refresh(), remaining);
         } else {
-          const finished = await postSubmissionGraceAction<{ status: string }>(
+          const finished = await postSubmissionGracePeriodAction<{ status: string }>(
             overviewUrl,
             { __action: 'finish', __csrf_token: csrfToken },
             AbortSignal.timeout(5_000),

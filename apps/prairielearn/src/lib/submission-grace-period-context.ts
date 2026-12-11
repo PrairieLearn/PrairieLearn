@@ -1,18 +1,16 @@
 import { z } from 'zod';
 
-import { callRow, loadSqlEquiv, queryOptionalRow, queryRows } from '@prairielearn/postgres';
+import { callRow, loadSqlEquiv, queryOptionalRow } from '@prairielearn/postgres';
 import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 
 import { resolveModernAssessmentAccess } from './assessment-access-control/authz.js';
-import {
-  SUBMISSION_GRACE_SERVER_DURATION_MS,
-  type SubmissionGraceSource,
-} from './client/submission-grace.js';
+import type { SubmissionGracePeriodSource } from './client/submission-grace-period.js';
 import {
   type Assessment,
   type AssessmentInstance,
   AssessmentInstanceSchema,
   AssessmentSchema,
+  type EnumMode,
   SprocAuthzAssessmentSchema,
 } from './db-types.js';
 import { selectActiveReservationInfo } from './exam-mode.js';
@@ -28,20 +26,27 @@ const ReservationSchema = z.object({
   access_end: DateFromISOString,
 });
 
-export interface SubmissionGraceContext {
+export interface SubmissionGracePeriodContext {
   assessment: Assessment;
   assessmentInstance: AssessmentInstance;
   deadline: Date;
-  source: SubmissionGraceSource;
+  source: SubmissionGracePeriodSource;
   reservationId: string | null;
   userId: string;
   authnUserId: string;
 }
 
-// Use the effective student for grace, including when an instructor is acting as that student.
-export function isSubmissionGraceEnabled(
+export interface SubmissionGracePeriodSaveAccess {
+  credit: number | null;
+  mode: EnumMode;
+  needsLockdownBrowser: boolean;
+  password: string | null;
+}
+
+export function isSubmissionGracePeriodEnabled(
   locals: Pick<ResLocalsForPage<'course-instance'>, 'course' | 'course_instance' | 'user'>,
 ) {
+  // Use the effective student for the grace period, including when an instructor is acting as that student.
   return features.enabled('submission-grace-period', {
     institution_id: locals.course.institution_id,
     course_id: locals.course.id,
@@ -58,91 +63,37 @@ function effectiveDeadline(dateLimit: Date | null, examAccessEnd: Date | null) {
   return null;
 }
 
-export async function resolveSubmissionGraceDeadline({
+export async function resolveSubmissionGracePeriodDeadline({
   assessmentId,
   assessmentInstance,
   userId,
-  examAccessEnd,
+  uid,
   asOf,
 }: {
   assessmentId: string;
-  assessmentInstance: Pick<AssessmentInstance, 'date' | 'date_limit' | 'mode'>;
+  assessmentInstance: Pick<AssessmentInstance, 'date' | 'date_limit'>;
   userId: string;
-  examAccessEnd: Date | null;
-  asOf?: Date;
+  uid: string;
+  asOf: Date;
 }) {
-  const reservation =
-    asOf || examAccessEnd !== null || assessmentInstance.mode === 'Exam'
-      ? await queryOptionalRow(
-          sql.select_optional_reservation,
-          {
-            assessment_id: assessmentId,
-            user_id: userId,
-            reservation_id: null,
-            exam_access_end: examAccessEnd,
-            date_limit: assessmentInstance.date_limit,
-            reference_date: examAccessEnd === null ? assessmentInstance.date : null,
-            as_of: asOf ?? null,
-          },
-          ReservationSchema,
-        )
-      : null;
+  const reservation = await queryOptionalRow(
+    sql.select_optional_reservation,
+    {
+      assessment_id: assessmentId,
+      user_id: userId,
+      uid,
+      reference_date: assessmentInstance.date,
+      as_of: asOf,
+    },
+    ReservationSchema,
+  );
   // Ordinary access drops expired reservations. Keep the reservation even when the native limit
   // comes first, so a proctor shortening it can change which deadline controls the exam.
-  const expiry = effectiveDeadline(
-    assessmentInstance.date_limit,
-    examAccessEnd ?? reservation?.access_end ?? null,
-  );
+  const expiry = effectiveDeadline(assessmentInstance.date_limit, reservation?.access_end ?? null);
   return expiry === null ? null : { ...expiry, reservationId: reservation?.id ?? null };
 }
 
-/** The caller must hold the assessment lock through the decision to close the assessment. */
-export async function shouldDeferExamAutoFinish({
-  assessmentInstance,
-  now,
-}: {
-  assessmentInstance: AssessmentInstance;
-  now: Date;
-}): Promise<boolean> {
-  const isWithinWindow = (deadline: Date) =>
-    deadline <= now && now.getTime() < deadline.getTime() + SUBMISSION_GRACE_SERVER_DURATION_MS;
-  // For untimed attempts started in Public mode, we skip the PrairieTest lookup.
-  // If the student later uses a reservation, idle cleanup could close the attempt
-  // during its final saving minute. We accept that unlikely overlap.
-  if (
-    assessmentInstance.mode !== 'Exam' &&
-    (!assessmentInstance.date_limit || !isWithinWindow(assessmentInstance.date_limit))
-  ) {
-    return false;
-  }
-  const contexts = await queryRows(
-    sql.select_auto_close_contexts,
-    {
-      assessment_id: assessmentInstance.assessment_id,
-      user_id: assessmentInstance.user_id,
-      group_id: assessmentInstance.team_id,
-    },
-    z.object({
-      institution_id: IdSchema,
-      course_id: IdSchema,
-      course_instance_id: IdSchema,
-      user_id: IdSchema,
-    }),
-  );
-  for (const context of contexts) {
-    if (!(await features.enabled('submission-grace-period', context))) continue;
-    const expiry = await resolveSubmissionGraceDeadline({
-      assessmentId: assessmentInstance.assessment_id,
-      assessmentInstance,
-      userId: context.user_id,
-      examAccessEnd: null,
-    });
-    if (expiry && isWithinWindow(expiry.deadline)) return true;
-  }
-  return false;
-}
-
-export async function selectOptionalSubmissionGraceInstance({
+export async function selectOptionalSubmissionGracePeriodInstance({
   assessmentInstanceId,
   courseId,
   courseInstanceId,
@@ -166,13 +117,13 @@ export async function selectOptionalSubmissionGraceInstance({
 }
 
 /** Use ordinary student access at the last instant of editing, even after a reservation ends. */
-export async function selectOptionalSubmissionGraceAccess(
+export async function selectOptionalSubmissionGracePeriodAccess(
   locals: ResLocalsForPage<'course-instance'>,
   assessmentInstanceId: string,
   ip: string | undefined,
 ) {
   const userId = locals.user.id;
-  const instance = await selectOptionalSubmissionGraceInstance({
+  const instance = await selectOptionalSubmissionGracePeriodInstance({
     courseId: locals.course.id,
     courseInstanceId: locals.course_instance.id,
     assessmentInstanceId,
@@ -180,21 +131,29 @@ export async function selectOptionalSubmissionGraceAccess(
   });
   if (instance?.assessment.type !== 'Exam') return null;
   const { assessment, assessment_instance: assessmentInstance } = instance;
-  const expiry = await resolveSubmissionGraceDeadline({
+  const expiry = await resolveSubmissionGracePeriodDeadline({
     assessmentId: assessment.id,
     assessmentInstance,
     userId,
-    examAccessEnd: null,
+    uid: locals.user.uid,
     asOf: locals.req_date,
   });
+  if (expiry && assessmentInstance.date && expiry.deadline < assessmentInstance.date) return null;
   const expired = expiry !== null && expiry.deadline <= locals.req_date;
-  const date = expired ? new Date(expiry.deadline.getTime() - 1) : locals.req_date;
+  // Clamp to `assessmentInstance.date` so 0-minute timed exams (`date_limit === date`)
+  // evaluate access at the start instant instead of failing before instance creation.
+  const date = expired
+    ? new Date(
+        Math.max(expiry.deadline.getTime() - 1, assessmentInstance.date?.getTime() ?? -Infinity),
+      )
+    : locals.req_date;
   if (assessmentInstance.date && date < assessmentInstance.date) return null;
   let mode = locals.authz_data.mode;
   let needsLockdownBrowser = false;
   if (expired) {
     const reservation = await selectActiveReservationInfo({ ip, date, authn_user_id: userId });
-    mode = reservation.exam_mode ? 'Exam' : 'Public';
+    // Preserve active Exam-mode isolation if the current request is already in Exam mode.
+    mode = locals.authz_data.mode === 'Exam' || reservation.exam_mode ? 'Exam' : 'Public';
     // Staff acting as a student keep the same browser exemption they have during the exam.
     needsLockdownBrowser =
       reservation.requires_lockdown_browser &&
@@ -222,16 +181,26 @@ export async function selectOptionalSubmissionGraceAccess(
         }),
       );
   const authorizedExpiry = effectiveDeadline(assessmentInstance.date_limit, access.exam_access_end);
-  if (!access.authorized || !access.active) return null;
   if (!expiry) {
-    return assessmentInstance.open && !authorizedExpiry
+    return assessmentInstance.open && access.authorized && access.active && !authorizedExpiry
       ? { deadline: null, password: access.password }
       : null;
   }
-  if (
-    authorizedExpiry?.source !== expiry.source ||
-    authorizedExpiry.deadline.getTime() !== expiry.deadline.getTime()
-  ) {
+  const canSave =
+    access.authorized &&
+    access.active &&
+    authorizedExpiry?.source === expiry.source &&
+    authorizedExpiry.deadline.getTime() === expiry.deadline.getTime();
+  // An expired native timed exam can still be closed and graded even when the due date
+  // passed before `date_limit` (making historical `access.active` false), matching
+  // `isExpiredTimeLimitFinish`. Keep save eligibility gated on `canSave`.
+  const canFinishExpiredNativeExam =
+    expired &&
+    access.authorized &&
+    expiry.source === 'assessment' &&
+    authorizedExpiry?.source === 'assessment' &&
+    authorizedExpiry.deadline.getTime() === expiry.deadline.getTime();
+  if (!canSave && !canFinishExpiredNativeExam) {
     return null;
   }
   return {
@@ -240,27 +209,27 @@ export async function selectOptionalSubmissionGraceAccess(
     userId,
     authnUserId: locals.authn_user.id,
     ...expiry,
-    credit: access.credit,
-    mode,
-    needsLockdownBrowser,
-    password: access.password,
+    saveAccess: canSave
+      ? {
+          credit: access.credit,
+          mode,
+          needsLockdownBrowser,
+          password: access.password,
+        }
+      : null,
   };
 }
 
-export async function isSubmissionGraceDeadlineCurrent(context: SubmissionGraceContext) {
+export async function isSubmissionGracePeriodDeadlineCurrent(
+  context: SubmissionGracePeriodContext,
+) {
   let reservation: z.infer<typeof ReservationSchema> | null = null;
   if (context.reservationId !== null) {
+    // Intentionally re-reads the selected reservation without locking pt_reservations
+    // (FOR SHARE), accepting narrow races with concurrent PrairieTest edits.
     reservation = await queryOptionalRow(
-      sql.select_optional_reservation,
-      {
-        assessment_id: context.assessmentInstance.assessment_id,
-        user_id: context.userId,
-        reservation_id: context.reservationId,
-        exam_access_end: null,
-        date_limit: null,
-        reference_date: null,
-        as_of: null,
-      },
+      sql.select_optional_reservation_by_id,
+      { reservation_id: context.reservationId },
       ReservationSchema,
     );
     if (!reservation || reservation.access_start > context.deadline) return false;

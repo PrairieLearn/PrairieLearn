@@ -17,6 +17,7 @@ import {
 } from '../../lib/assessment.js';
 import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
 import { compiledScriptTag } from '../../lib/assets.js';
+import { SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS } from '../../lib/client/submission-grace-period.js';
 import type { File } from '../../lib/db-types.js';
 import { deleteFile, uploadFile } from '../../lib/file-store.js';
 import {
@@ -29,12 +30,12 @@ import {
 import { canUserAssignGroupRoles } from '../../lib/groups.shared.js';
 import { idsEqual } from '../../lib/id.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
-import { createSubmissionGraceClientConfig } from '../../lib/submission-grace-client.js';
+import { createSubmissionGracePeriodClientConfig } from '../../lib/submission-grace-period-client.js';
 import {
-  isSubmissionGraceEnabled,
-  resolveSubmissionGraceDeadline,
-  selectOptionalSubmissionGraceInstance,
-} from '../../lib/submission-grace-context.js';
+  isSubmissionGracePeriodEnabled,
+  resolveSubmissionGracePeriodDeadline,
+  selectOptionalSubmissionGracePeriodInstance,
+} from '../../lib/submission-grace-period-context.js';
 import clientFingerprint, { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import { generateCsrfToken } from '../../middlewares/csrfToken.js';
 import logPageView from '../../middlewares/logPageView.js';
@@ -81,14 +82,14 @@ router.get(
     };
     if (
       (instance && canUseOrdinaryExamOverview(instance)) ||
-      !(await isSubmissionGraceEnabled(res.locals))
+      !(await isSubmissionGracePeriodEnabled(res.locals))
     ) {
       return showOrdinaryOverview();
     }
     // After a PrairieTest reservation ends, ordinary access can no longer find it.
     const current =
       instance ??
-      (await selectOptionalSubmissionGraceInstance({
+      (await selectOptionalSubmissionGracePeriodInstance({
         assessmentInstanceId: params.assessment_instance_id,
         courseId: res.locals.course.id,
         courseInstanceId: res.locals.course_instance.id,
@@ -97,11 +98,11 @@ router.get(
     if (current?.assessment.type !== 'Exam' || !current.assessment_instance.open) {
       return showOrdinaryOverview();
     }
-    const expiry = await resolveSubmissionGraceDeadline({
+    const expiry = await resolveSubmissionGracePeriodDeadline({
       assessmentId: current.assessment.id,
       assessmentInstance: current.assessment_instance,
       userId: res.locals.user.id,
-      examAccessEnd: instance?.authz_result.exam_access_end ?? null,
+      uid: res.locals.user.uid,
       asOf: res.locals.req_date,
     });
     if (!expiry || expiry.deadline > res.locals.req_date) return showOrdinaryOverview();
@@ -118,7 +119,7 @@ router.get(
             {
               overviewUrl: req.baseUrl,
               csrfToken: generateCsrfToken({
-                url: `${req.baseUrl}/grace`,
+                url: `${req.baseUrl}/submission_grace_period`,
                 authnUserId: res.locals.authn_user.id,
               }),
             },
@@ -262,10 +263,31 @@ router.post(
       await processDeleteFile(req, res);
       res.redirect(req.originalUrl);
     } else if (['grade', 'finish', 'timeLimitFinish'].includes(req.body.__action)) {
+      if (
+        req.body.__action === 'grade' &&
+        (!res.locals.authz_result.active || res.locals.assessment_instance_time_limit_expired)
+      ) {
+        throw new HttpStatusError(
+          403,
+          'This assessment is not accepting submissions at this time.',
+        );
+      }
       const timeLimitFinish = req.body.__action === 'timeLimitFinish';
       if (timeLimitFinish) {
-        const { course, course_instance, user } = res.locals;
-        if (await isSubmissionGraceEnabled({ course, course_instance, user })) {
+        const { course, course_instance, user, assessment_instance, req_date } = res.locals;
+        const pastGracePeriod =
+          assessment_instance.mode !== 'Exam' &&
+          assessment_instance.date_limit !== null &&
+          req_date.getTime() >=
+            assessment_instance.date_limit.getTime() + SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS;
+        // When the submission grace period is enabled, don't immediately close the exam
+        // on timer expiration; redirect to the overview so pending answers can be saved
+        // during the grace period before finishing. Once the server grace period has
+        // elapsed for a native exam, fall through so stale/legacy tabs can still close it.
+        if (
+          !pastGracePeriod &&
+          (await isSubmissionGracePeriodEnabled({ course, course_instance, user }))
+        ) {
           return res.redirect(req.baseUrl);
         }
         // The timer can also fire when access ends before the exam's own time limit.
@@ -274,7 +296,7 @@ router.post(
         }
       }
 
-      const isFinishing = req.body.__action !== 'grade';
+      const isFinishing = ['finish', 'timeLimitFinish'].includes(req.body.__action);
       await gradeAssessmentInstance({
         assessment_instance_id: res.locals.assessment_instance.id,
         user_id: res.locals.user.id,
@@ -283,7 +305,7 @@ router.post(
         close: isFinishing,
         ignoreGradeRateLimit: isFinishing,
         ignoreRealTimeGradingDisabled: isFinishing,
-        client_fingerprint_id: await getClientFingerprintId(req, res),
+        client_fingerprint_id: isFinishing ? await getClientFingerprintId(req, res) : null,
       });
 
       res.redirect(timeLimitFinish ? `${req.baseUrl}?timeLimitExpired=true` : req.originalUrl);
@@ -291,7 +313,11 @@ router.post(
       if (!res.locals.authz_result.authorized_edit) {
         throw new HttpStatusError(403, 'Action is only permitted to the assessment owner');
       }
-      if (!res.locals.assessment_instance.open || !res.locals.authz_result.active) {
+      if (
+        !res.locals.assessment_instance.open ||
+        !res.locals.authz_result.active ||
+        res.locals.assessment_instance_time_limit_expired
+      ) {
         throw new HttpStatusError(
           403,
           'This assessment is not accepting submissions at this time.',
@@ -379,7 +405,7 @@ router.get(
     res.locals.assessment_text_templated = assessment_text_templated;
 
     const showTimeLimitExpiredModal = req.query.timeLimitExpired === 'true';
-    const submissionGrace = await createSubmissionGraceClientConfig(res.locals);
+    const submissionGrace = await createSubmissionGracePeriodClientConfig(res.locals);
 
     if (!res.locals.assessment.team_work) {
       res.send(

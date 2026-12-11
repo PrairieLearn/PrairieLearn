@@ -7,7 +7,7 @@ import { generateSignedToken } from '@prairielearn/signed-token';
 import * as workspaceUtils from '@prairielearn/workspace-utils';
 
 import { config } from '../../lib/config.js';
-import { createSubmissionGraceClientConfig } from '../../lib/submission-grace-client.js';
+import { createSubmissionGracePeriodClientConfig } from '../../lib/submission-grace-period-client.js';
 
 import { Workspace } from './workspace.html.js';
 
@@ -56,7 +56,7 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
       const navTitleHref = getNavTitleHref(res, publicQuestionEndpoint);
       const submissionGrace =
         res.locals.assessment?.type === 'Exam'
-          ? await createSubmissionGraceClientConfig({
+          ? await createSubmissionGracePeriodClientConfig({
               course: res.locals.course,
               course_instance: res.locals.course_instance,
               assessment: res.locals.assessment,

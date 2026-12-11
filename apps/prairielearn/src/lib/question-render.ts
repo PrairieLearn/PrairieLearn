@@ -777,6 +777,7 @@ export async function renderPanelsForSubmission({
   renderScorePanels,
   groupRolePermissions,
   authz_result,
+  showCorrectAnswer: showCorrectAnswerOverride,
 }: {
   unsafe_submission_id: string;
   course: Course;
@@ -792,6 +793,8 @@ export async function renderPanelsForSubmission({
   renderScorePanels: boolean;
   groupRolePermissions: { can_view: boolean; can_submit: boolean } | null;
   authz_result?: { active: boolean };
+  /** Overrides correct-answer visibility. If omitted, the existing visibility rules apply. */
+  showCorrectAnswer?: boolean;
 }): Promise<SubmissionPanels> {
   const submissionInfo = await sqldb.queryOptionalRow(
     sql.select_submission_info,
@@ -859,6 +862,9 @@ export async function renderPanelsForSubmission({
       question_access_mode,
     }),
   };
+  if (showCorrectAnswerOverride !== undefined) {
+    locals.showCorrectAnswer = showCorrectAnswerOverride;
+  }
 
   await async.parallel([
     async () => {

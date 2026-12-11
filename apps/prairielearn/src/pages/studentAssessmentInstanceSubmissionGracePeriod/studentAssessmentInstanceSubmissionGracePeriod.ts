@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
+import { assertNever } from '@prairielearn/utils';
 import { IdSchema, JsonFromStringSchema, parseRequest } from '@prairielearn/zod';
 
 import { checkPlanGrantsForQuestion } from '../../ee/lib/billing/plan-grants.js';
@@ -9,13 +10,18 @@ import { isEnterprise } from '../../lib/license.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import {
   finishSubmissionGracePeriod,
-  requireSubmissionGraceAccess,
+  getSubmissionGracePeriodStatus,
+  requireSubmissionGracePeriodAccess,
   saveSubmissionDuringGracePeriod,
-} from '../../lib/submission-grace.js';
+} from '../../lib/submission-grace-period.js';
 import { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
-import { getCurrentRequestDate, getRequestReceivedDate } from '../../middlewares/date.js';
+import { getCurrentRequestDate } from '../../middlewares/date.js';
 
 const router = Router({ mergeParams: true });
+
+const GetRequestSchemas = {
+  params: z.object({ assessment_instance_id: IdSchema }),
+};
 
 const PostRequestSchemas = {
   params: z.object({ assessment_instance_id: IdSchema }),
@@ -34,51 +40,79 @@ const PostRequestSchemas = {
   ]),
 };
 
+router.get(
+  '/',
+  typedAsyncHandler<'course-instance'>(async (req, res) => {
+    const { params } = parseRequest(req, GetRequestSchemas);
+    res.set('Cache-Control', 'private, no-store');
+    const gracePeriod = await requireSubmissionGracePeriodAccess(
+      req,
+      res.locals,
+      params.assessment_instance_id,
+      'status',
+    );
+    res.json(
+      gracePeriod.deadline === null
+        ? { phase: 'untimed' }
+        : getSubmissionGracePeriodStatus(gracePeriod, getCurrentRequestDate(res.locals)),
+    );
+  }),
+);
+
 router.post(
   '/',
   typedAsyncHandler<'course-instance'>(async (req, res) => {
     const { params, body } = parseRequest(req, PostRequestSchemas);
-    const grace = await requireSubmissionGraceAccess(
-      req,
-      res.locals,
-      params.assessment_instance_id,
-      body.__action,
-    );
     switch (body.__action) {
       case 'save': {
-        if (grace.deadline === null || body.deadline !== grace.deadline.toISOString()) {
+        const gracePeriod = await requireSubmissionGracePeriodAccess(
+          req,
+          res.locals,
+          params.assessment_instance_id,
+          'save',
+        );
+        // Reject saves initiated against a stale deadline (for example, if a proctor
+        // extended the exam time limit or reservation since the client fetched status).
+        if (Date.parse(body.deadline) !== gracePeriod.deadline.getTime()) {
           throw new HttpStatusError(403, 'The exam deadline has changed');
         }
         const saved = await saveSubmissionDuringGracePeriod({
           context: {
-            ...grace,
+            ...gracePeriod,
             hasQuestionPlanGrants: async (question) =>
               !isEnterprise() || (await checkPlanGrantsForQuestion(res.locals, question)),
           },
           variantId: body.variantId,
           gracePeriodSaveUuid: body.saveId,
           formData: body.formData,
-          requestStartedAt: getRequestReceivedDate(res.locals),
-          bodyParsedAt: res.locals.req_date,
-          clientFingerprintId: await getClientFingerprintId(req, res),
+          requestDate: res.locals.req_date,
+          getClientFingerprintId: () => getClientFingerprintId(req, res),
           course: res.locals.course,
         });
         res.json(saved);
         return;
       }
       case 'finish': {
-        if (grace.deadline === null) {
+        const gracePeriod = await requireSubmissionGracePeriodAccess(
+          req,
+          res.locals,
+          params.assessment_instance_id,
+          'finish',
+        );
+        if (gracePeriod.deadline === null) {
           res.json({ status: 'untimed' });
           return;
         }
         const result = await finishSubmissionGracePeriod({
-          context: grace,
+          context: gracePeriod,
           now: () => getCurrentRequestDate(res.locals),
-          clientFingerprintId: await getClientFingerprintId(req, res),
+          getClientFingerprintId: () => getClientFingerprintId(req, res),
         });
         res.json(result);
         return;
       }
+      default:
+        assertNever(body);
     }
   }),
 );
