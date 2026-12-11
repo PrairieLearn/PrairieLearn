@@ -12,6 +12,7 @@ import {
   updateAssessmentInstance,
 } from '../../lib/assessment.js';
 import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
+import { SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS } from '../../lib/client/submission-grace-period.js';
 import type { File } from '../../lib/db-types.js';
 import { deleteFile, uploadFile } from '../../lib/file-store.js';
 import {
@@ -24,7 +25,8 @@ import {
 import { canUserAssignGroupRoles } from '../../lib/groups.shared.js';
 import { idsEqual } from '../../lib/id.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
-import clientFingerprint from '../../middlewares/clientFingerprint.js';
+import { isSubmissionGracePeriodEnabled } from '../../lib/submission-grace-period-context.js';
+import clientFingerprint, { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
 import logPageView from '../../middlewares/logPageView.js';
 import selectAndAuthzAssessmentInstance from '../../middlewares/selectAndAuthzAssessmentInstance.js';
 import studentAssessmentAccess from '../../middlewares/studentAssessmentAccess.js';
@@ -154,8 +156,34 @@ router.post(
       await processDeleteFile(req, res);
       res.redirect(req.originalUrl);
     } else if (['grade', 'finish', 'timeLimitFinish'].includes(req.body.__action)) {
-      if (req.body.__action === 'timeLimitFinish') {
-        // Only close if the timer expired due to time limit, not for access end
+      if (
+        req.body.__action === 'grade' &&
+        (!res.locals.authz_result.active || res.locals.assessment_instance_time_limit_expired)
+      ) {
+        throw new HttpStatusError(
+          403,
+          'This assessment is not accepting submissions at this time.',
+        );
+      }
+      const timeLimitFinish = req.body.__action === 'timeLimitFinish';
+      if (timeLimitFinish) {
+        const { course, course_instance, user, assessment_instance, req_date } = res.locals;
+        const pastGracePeriod =
+          assessment_instance.mode !== 'Exam' &&
+          assessment_instance.date_limit !== null &&
+          req_date.getTime() >=
+            assessment_instance.date_limit.getTime() + SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS;
+        // When the submission grace period is enabled, don't immediately close the exam
+        // on timer expiration; redirect to the overview so pending answers can be saved
+        // during the grace period before finishing. Once the server grace period has
+        // elapsed for a native exam, fall through so stale/legacy tabs can still close it.
+        if (
+          !pastGracePeriod &&
+          (await isSubmissionGracePeriodEnabled({ course, course_instance, user }))
+        ) {
+          return res.redirect(req.baseUrl);
+        }
+        // The timer can also fire when access ends before the exam's own time limit.
         if (!res.locals.assessment_instance_time_limit_expired) {
           return res.redirect(req.originalUrl);
         }
@@ -170,19 +198,19 @@ router.post(
         close: isFinishing,
         ignoreGradeRateLimit: isFinishing,
         ignoreRealTimeGradingDisabled: isFinishing,
-        client_fingerprint_id: res.locals.client_fingerprint_id,
+        client_fingerprint_id: isFinishing ? await getClientFingerprintId(req, res) : null,
       });
 
-      if (req.body.__action === 'timeLimitFinish') {
-        res.redirect(req.originalUrl + '?timeLimitExpired=true');
-      } else {
-        res.redirect(req.originalUrl);
-      }
+      res.redirect(timeLimitFinish ? `${req.baseUrl}?timeLimitExpired=true` : req.originalUrl);
     } else if (req.body.__action === 'cross_lockpoint') {
       if (!res.locals.authz_result.authorized_edit) {
         throw new HttpStatusError(403, 'Action is only permitted to the assessment owner');
       }
-      if (!res.locals.assessment_instance.open || !res.locals.authz_result.active) {
+      if (
+        !res.locals.assessment_instance.open ||
+        !res.locals.authz_result.active ||
+        res.locals.assessment_instance_time_limit_expired
+      ) {
         throw new HttpStatusError(
           403,
           'This assessment is not accepting submissions at this time.',
@@ -224,9 +252,7 @@ router.post(
 
 router.get(
   '/',
-  // We only handle fingerprints on the GET handler. The POST handler won't log
-  // page views, and we only want to track fingerprint changes when we'll also
-  // have a corresponding page view event to show in the logs.
+  // Only track fingerprint changes alongside page views.
   clientFingerprint,
   logPageView('studentAssessmentInstance'),
   typedAsyncHandler<
