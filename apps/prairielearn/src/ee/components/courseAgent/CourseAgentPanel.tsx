@@ -15,7 +15,6 @@ import { Alert, Button, Offcanvas, Spinner } from 'react-bootstrap';
 import { createPortal } from 'react-dom';
 
 import { CourseAgentHeader } from './CourseAgentHeader.js';
-import { ScoutIcon } from './ScoutIcon.js';
 
 const MOBILE_QUERY = '(max-width: 767.98px)';
 
@@ -103,11 +102,6 @@ export function CourseAgentPanel({
   showConversationStats: boolean;
 }) {
   const [hydrated, setHydrated] = useState(false);
-  const [mobileLauncher] = useState(() =>
-    typeof document === 'undefined'
-      ? null
-      : document.getElementById('course-agent-mobile-launcher'),
-  );
   // Keep server markup during hydration, then reveal the lazy chat without delaying its ready state.
   useEffect(() => {
     startTransition(() => setHydrated(true));
@@ -162,6 +156,22 @@ export function CourseAgentPanel({
 
   const closePanel = useCallback(() => changeOpen(false), [changeOpen]);
 
+  // Wire up the SSR mobile launcher button so mobile renders without waiting for hydration.
+  useEffect(() => {
+    const mobileLauncher = document.getElementById('course-agent-mobile-launcher');
+    if (!mobileLauncher) return;
+    mobileLauncher.setAttribute('aria-expanded', String(open));
+    const onClick = () => changeOpen(!open);
+    mobileLauncher.addEventListener('click', onClick);
+    mobileLauncher.addEventListener('pointerenter', preloadChat);
+    mobileLauncher.addEventListener('focus', preloadChat);
+    return () => {
+      mobileLauncher.removeEventListener('click', onClick);
+      mobileLauncher.removeEventListener('pointerenter', preloadChat);
+      mobileLauncher.removeEventListener('focus', preloadChat);
+    };
+  }, [open, changeOpen]);
+
   const panel = (
     <Offcanvas
       ref={mobileModalRef}
@@ -202,38 +212,22 @@ export function CourseAgentPanel({
     </Offcanvas>
   );
 
-  const launcherButtonProps = {
-    ref: toggleRef,
-    'aria-expanded': open,
-    'aria-controls': 'course-agent-panel',
-    onPointerEnter: preloadChat,
-    onFocus: preloadChat,
-    onClick: () => changeOpen(!open),
-  };
-  const launcher = mobile ? (
-    <button
-      type="button"
-      className="course-agent-launcher navbar-toggler d-inline-flex align-items-center justify-content-center"
-      aria-label="Ask Scout"
-      {...launcherButtonProps}
-    >
-      <ScoutIcon size={20} />
-    </button>
-  ) : (
-    <Button
-      className="course-agent-launcher text-nowrap"
-      variant="outline-light"
-      active={open}
-      size="sm"
-      {...launcherButtonProps}
-    >
-      Ask Scout
-    </Button>
-  );
-
   return (
     <>
-      {hydrated && mobile && mobileLauncher ? createPortal(launcher, mobileLauncher) : launcher}
+      <Button
+        ref={toggleRef}
+        className="course-agent-launcher text-nowrap"
+        variant="outline-light"
+        active={open}
+        size="sm"
+        aria-expanded={open}
+        aria-controls="course-agent-panel"
+        onPointerEnter={preloadChat}
+        onFocus={preloadChat}
+        onClick={() => changeOpen(!open)}
+      >
+        Ask Scout
+      </Button>
       {/* Keep the panel outside the navbar's navigation landmark and stacking context. */}
       {hydrated ? createPortal(panel, document.body) : panel}
     </>
