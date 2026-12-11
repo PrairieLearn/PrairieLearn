@@ -4,6 +4,93 @@ import { describe, expect, it } from 'vitest';
 import { stripHtmlForAiGrading } from './ai-grading-render.js';
 
 describe('stripHtmlForAiGrading', () => {
+  it('shows canvas placeholders only when requested for the preview', async () => {
+    const html = '<div><div><div><canvas></canvas></div></div></div><script>drawCanvas()</script>';
+    const preview = cheerio.load(
+      await stripHtmlForAiGrading(html, { showCanvasPlaceholders: true }),
+    );
+
+    expect(preview('div')).toHaveLength(1);
+    expect(preview('div').text().replace(/\s+/g, ' ').trim()).toBe(
+      '[Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.]',
+    );
+    expect(preview('canvas, script').length).toBe(0);
+    expect(await stripHtmlForAiGrading(html)).toBe('');
+  });
+
+  it('shows a placeholder for a marked drawing before its canvas exists', async () => {
+    const html =
+      '<div data-ai-grading-render><div class="widget-root"></div></div><script>initialize()</script>';
+    const preview = await stripHtmlForAiGrading(html, { showCanvasPlaceholders: true });
+
+    expect(preview).toBe(
+      '[Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.]',
+    );
+    expect(await stripHtmlForAiGrading(html)).toBe('');
+  });
+
+  it.each(['', 'module', 'text/javascript'])(
+    'omits unsupported script-only content without promising a drawing for type %j',
+    async (type) => {
+      const html = `<p>Question text</p><script type="${type}">initialize()</script>`;
+      const preview = cheerio.load(
+        await stripHtmlForAiGrading(html, { showCanvasPlaceholders: true }),
+      );
+
+      expect(preview('p')).toHaveLength(1);
+      expect(preview('p').text()).toBe('Question text');
+      expect(preview('script')).toHaveLength(0);
+      expect(await stripHtmlForAiGrading(html)).toBe('<p>Question text</p>');
+    },
+  );
+
+  it('uses one placeholder for a marked drawing containing multiple canvases', async () => {
+    const html =
+      '<div data-ai-grading-render><canvas></canvas><div data-ai-grading-render><canvas></canvas></div></div>';
+    expect(await stripHtmlForAiGrading(html, { showCanvasPlaceholders: true })).toBe(
+      '[Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.]',
+    );
+  });
+
+  it('removes the rendering marker from captured drawings', async () => {
+    const result = await stripHtmlForAiGrading(
+      '<div data-ai-grading-render><img src="diagram.png"></div>',
+    );
+    expect(cheerio.load(result)('[data-ai-grading-render]')).toHaveLength(0);
+    expect(cheerio.load(result)('img')).toHaveLength(1);
+  });
+
+  it('does not add preview notices for script data or hidden drawings', async () => {
+    const preview = await stripHtmlForAiGrading(
+      `<p>Question text</p>
+       <script type="application/json">{"markup":"<canvas></canvas>"}</script>
+       <script type="importmap">{"imports":{}}</script>
+       <div aria-hidden="true"><div><canvas></canvas></div></div>`,
+      { showCanvasPlaceholders: true },
+    );
+
+    expect(preview).toBe('<p>Question text</p>');
+  });
+
+  it('preserves block boundaries and meaningful attributes when collapsing wrappers', async () => {
+    const result = await stripHtmlForAiGrading(
+      `<div><div><img src="diagram.png" alt="Diagram"></div></div>
+       <div style="color: red"><div>Highlighted</div></div>
+       <div role="note"><div>Note</div></div>
+       <div>First paragraph</div><div>Second paragraph</div>`,
+    );
+    const $ = cheerio.load(result);
+
+    expect(
+      $('body > div')
+        .map((_, el) => $(el).text().trim())
+        .get(),
+    ).toEqual(['', 'Highlighted', 'Note', 'First paragraph', 'Second paragraph']);
+    expect($('body > div').first().children('img').attr('src')).toBe('diagram.png');
+    expect($('div[style]').attr('style')).toBe('color: red');
+    expect($('div[role="note"]').text().trim()).toBe('Note');
+  });
+
   it('preserves cleaned HTML when a large inline image exceeds the formatting limit', async () => {
     const src = `data:image/png;base64,${'A'.repeat(10000)}`;
     const result = await stripHtmlForAiGrading(
