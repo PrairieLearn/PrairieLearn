@@ -160,7 +160,23 @@ describe('TanstackTableCard search', () => {
     expect(onSearchChange.mock.calls).toEqual([['d'], ['da']]);
   });
 
-  it('shows a saved search that matches a submission discarded by Clear all', async () => {
+  it('keeps a new draft when the caller applies the search and Clear all in sequence', async () => {
+    await renderCard();
+    await typeSearch('a');
+    await finishDebounce();
+    await clearAll();
+    await typeSearch('b');
+
+    await renderCard('a');
+    expect(search().value).toBe('b');
+    await renderCard('');
+    expect(search().value).toBe('b');
+
+    await finishDebounce();
+    expect(onSearchChange.mock.calls).toEqual([['a'], [''], ['b']]);
+  });
+
+  it('shows a saved search that matches a submission made before Clear all', async () => {
     await renderCard();
     await typeSearch('data');
     await finishDebounce();

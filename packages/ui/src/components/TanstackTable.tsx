@@ -616,23 +616,23 @@ export function TanstackTableCard<RowDataModel extends RowData>({
   const appliedSearch = (table.state.globalFilter as string) ?? '';
   const [searchDraft, setSearchDraft] = useState({
     value: appliedSearch,
+    hasTypedValue: false,
     appliedSearch,
     submitted: [] as string[],
   });
   const inputValue = searchDraft.value;
 
   if (searchDraft.appliedSearch !== appliedSearch) {
-    // A controlled table can acknowledge an older submission after the user has typed again.
     const acknowledged = searchDraft.submitted.indexOf(appliedSearch);
-    setSearchDraft(
-      acknowledged === -1
-        ? { value: appliedSearch, appliedSearch, submitted: [] }
-        : {
-            ...searchDraft,
-            appliedSearch,
-            submitted: searchDraft.submitted.slice(acknowledged + 1),
-          },
-    );
+    // After Clear all, accept a restored search until the user types again.
+    // Keep the submission history so delayed updates can't overwrite that new draft.
+    const keepTypedValue = searchDraft.hasTypedValue && acknowledged !== -1;
+    setSearchDraft({
+      value: keepTypedValue ? searchDraft.value : appliedSearch,
+      hasTypedValue: keepTypedValue,
+      appliedSearch,
+      submitted: acknowledged === -1 ? [] : searchDraft.submitted.slice(acknowledged + 1),
+    });
   }
 
   function applySearch(value: string) {
@@ -649,8 +649,7 @@ export function TanstackTableCard<RowDataModel extends RowData>({
 
   function clearSearch() {
     debouncedSetFilter.cancel();
-    // Discard earlier submissions so restoring a saved search can apply the same text again.
-    setSearchDraft((draft) => ({ ...draft, value: '', submitted: [] }));
+    setSearchDraft((draft) => ({ ...draft, value: '', hasTypedValue: false }));
     applySearch('');
   }
 
@@ -720,7 +719,7 @@ export function TanstackTableCard<RowDataModel extends RowData>({
                 autoComplete="off"
                 onInput={(e) => {
                   const value = e.currentTarget.value;
-                  setSearchDraft((draft) => ({ ...draft, value }));
+                  setSearchDraft((draft) => ({ ...draft, value, hasTypedValue: true }));
                   if (debounceMs > 0) {
                     debouncedSetFilter(value);
                   } else {
