@@ -1027,7 +1027,7 @@ function Chat({
           )}
           {(lifecycle?.status === 'stopping' || lifecycle?.status === 'suspending') && (
             <p className="small text-body-secondary mb-0" role="status">
-              {lifecycle.status === 'stopping' ? 'Stopping Scout…' : 'Pausing Scout…'}
+              {lifecycle.status === 'stopping' ? 'Stopping…' : 'Pausing…'}
             </p>
           )}
           {resume.isError && (
@@ -1048,9 +1048,7 @@ function Chat({
             />
           )}
           {(connectionError || connectionFailed) && (
-            <Alert variant="danger">
-              Could not connect to Scout.{!connectionError && ' Reconnecting…'}
-            </Alert>
+            <Alert variant="danger">Could not connect.{!connectionError && ' Reconnecting…'}</Alert>
           )}
           {error && (
             <Alert variant="danger" className="mb-0">
@@ -1068,7 +1066,7 @@ function Chat({
           replyDenies
             ? 'Explain what to do instead…'
             : inputRequestOpen
-              ? 'Reply to Scout, or ask something else…'
+              ? 'Reply, or ask something else…'
               : undefined
         }
         sendLabel={replyDenies ? 'Deny and send' : undefined}

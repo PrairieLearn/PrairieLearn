@@ -6,12 +6,12 @@ import { UsageLimits, formatResetInterval, useUsageLimits } from './UsageLimits.
 
 const blockedMessage = {
   startup_failed:
-    'Scout could not start. Resume to clear the incomplete setup, then send a new message.',
+    'This conversation could not start. Resume to clear the incomplete setup, then send a new message.',
   runtime_failed:
     "Scout was interrupted. Some changes may have been made and the reply may be incomplete. Resume to continue; your previous message won't be run again.",
   checkpoint_failed:
-    "Scout couldn't pause. Resume to try again; any unsaved changes are still there.",
-  cleanup_failed: 'Scout paused, but cleanup did not finish. Resume to finish cleanup.',
+    'Could not pause the session. Resume to try again; any unsaved changes are still there.',
+  cleanup_failed: 'The session paused, but cleanup did not finish. Resume to finish cleanup.',
 } satisfies Record<
   Exclude<Extract<ConversationState, { status: 'blocked' }>['reason'], 'usage_limit'>,
   string

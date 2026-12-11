@@ -119,7 +119,7 @@ async function createConversation(
     signal: AbortSignal.timeout(60_000),
   });
   if (!response.ok) {
-    throw new error.HttpStatusError(502, 'Could not start a Scout conversation');
+    throw new error.HttpStatusError(502, 'Could not start a conversation.');
   }
   return CreatedConversationSchema.parse(await response.json()).id;
 }
@@ -138,7 +138,7 @@ export async function resumeCourseAgentConversation(agentConversationId: string)
       response.status === 409 ? 409 : 503,
       response.status === 409
         ? 'Conversation is not blocked or is already recovering.'
-        : 'Could not recover Scout.',
+        : 'Could not resume the conversation.',
     );
   }
   return z.object({ recovered: z.literal(true) }).parse(await response.json());
