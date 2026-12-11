@@ -31,7 +31,6 @@ import { getCourseOwners } from '../../lib/course.js';
 import { FileEditSchema } from '../../lib/db-types.js';
 import {
   computeEncodedFileContentHash,
-  getAssessmentInfoJsonPath,
   getFileMetadataForPath,
   isV3QuestionHtmlFile,
 } from '../../lib/editorUtil.js';
@@ -325,14 +324,7 @@ router.post(
       await updateJobSequenceId(editID, serverJob.jobSequenceId);
 
       try {
-        const { assessment, course_instance, course } = res.locals;
-        const assessmentEdit =
-          assessment &&
-          course_instance &&
-          paths.workingPath === getAssessmentInfoJsonPath({ assessment, course_instance, course })
-            ? { assessmentId: assessment.id, infoPath: paths.workingPath }
-            : undefined;
-        await editor.executeWithServerJob(serverJob, { assessmentEdit });
+        await editor.executeWithServerJob(serverJob);
       } catch {
         // We're deliberately choosing to ignore errors here. If there was an
         // error, we'll still redirect the user back to the same page, which will

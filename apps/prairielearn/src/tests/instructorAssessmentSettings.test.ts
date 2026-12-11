@@ -10,7 +10,7 @@ import { execute, loadSqlEquiv, queryRow } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { getAppError } from '@prairielearn/trpc/client';
 
-import { makeAssessmentInstance } from '../lib/assessment.js';
+import { deleteAssessmentInstance, makeAssessmentInstance } from '../lib/assessment.js';
 import { b64EncodeUnicode } from '../lib/base64-util.js';
 import * as chunks from '../lib/chunks.js';
 import { getAssessmentTrpcUrl } from '../lib/client/url.js';
@@ -45,8 +45,9 @@ import {
   selectGroupRoleNamesForAssessment,
 } from '../models/group.js';
 import { selectQuestionByQid } from '../models/question.js';
+import { selectOrInsertUserByUid } from '../models/user.js';
 import { type AssessmentJsonInput } from '../schemas/infoAssessment.js';
-import * as assessmentEdit from '../sync/assessmentEdit.js';
+import * as assessmentSync from '../sync/assessmentSync.js';
 import * as courseDB from '../sync/course-db.js';
 import * as syncFromDisk from '../sync/syncFromDisk.js';
 import {
@@ -763,6 +764,7 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       }),
     });
     assert.isTrue(response.ok);
+    return response;
   }
 
   async function getTarget() {
@@ -870,6 +872,8 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
   test('saves descriptive settings and omits the type default from the course file', async () => {
     await withSettingsSync(async () => {
       const target = await getTarget();
+      const sibling = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
+      const before = await getLink(target.id, 'test/question');
       const load = vi.spyOn(courseDB, 'loadFullCourse');
       const prepareChunks = vi.spyOn(chunks, 'prepareChunksForCourse');
       await saveSettings(target.id, {
@@ -885,6 +889,8 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
         path.join(courseRepo.courseOriginDir, infoFile),
       );
       assert.isUndefined(remote.showQuestionTitles);
+      assert.deepEqual(await selectAssessmentById(sibling.id), sibling);
+      assert.deepEqual(await getLink(target.id, 'test/question'), before);
       await expectFullSyncNoop(target.id);
     });
   });
@@ -937,8 +943,30 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
         assert.deepEqual(link.points_list, newType === 'Exam' ? [10] : null);
 
         await expectFullSyncNoop(target.id);
-        await pull();
         load.mockClear();
+      }
+      const student = await selectOrInsertUserByUid('type-change-student@example.com');
+      const instanceId = await makeAssessmentInstance({
+        assessment: await getTarget(),
+        user_id: student.id,
+        authn_user_id: student.id,
+        mode: 'Public',
+        time_limit_min: null,
+        date: new Date(),
+        client_fingerprint_id: null,
+      });
+      try {
+        const revision = await getCourseCommitHash(courseRepo.courseOriginDir);
+        const response = await saveAssessmentFile(target.id, (info) => ({
+          ...info,
+          type: 'Exam',
+          title: 'Change type and title',
+        }));
+        assert.include(await response.text(), 'student instances already exist');
+        assert.equal(await getCourseCommitHash(courseRepo.courseOriginDir), revision);
+        assert.equal((await getTarget()).type, 'Homework');
+      } finally {
+        await deleteAssessmentInstance(target.id, instanceId, student.id);
       }
       assert.deepEqual(await selectAssessmentById(other.id), other);
     });
@@ -955,9 +983,9 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
         uin: null,
       });
       const load = vi.spyOn(courseDB, 'loadFullCourse');
-      const plan = assessmentEdit.planAssessmentEditSync;
+      const plan = assessmentSync.getAssessmentSyncPlan;
       let instanceId!: string;
-      vi.spyOn(assessmentEdit, 'planAssessmentEditSync').mockImplementationOnce(async (options) => {
+      vi.spyOn(assessmentSync, 'getAssessmentSyncPlan').mockImplementationOnce(async (options) => {
         assert.equal(await getCourseCommitHash(courseRepo.courseOriginDir), options.newHash);
         instanceId = await makeAssessmentInstance({
           assessment: target,
@@ -1085,7 +1113,7 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
     });
   });
 
-  test('syncs group configuration and role permissions without replacing assessment questions', async () => {
+  test('syncs group size changes from both editors and preserves roles and question links', async () => {
     await withSettingsSync(async () => {
       const target = await getTarget();
       const before = await getLink(target.id, 'test/question');
@@ -1093,30 +1121,49 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       const load = vi.spyOn(courseDB, 'loadFullCourse');
       const enabled = await client.assessmentGroups.enableGroupWork.mutate({ origHash: null });
       assert.isTrue((await selectAssessmentById(target.id)).team_work);
-      const updated = await client.assessmentGroups.updateGroupConfig.mutate({
-        origHash: enabled.origHash,
-        canCreateGroup: true,
-        canJoinGroup: false,
-        canLeaveGroup: false,
-        canNameGroup: false,
-        minMembers: 1,
-        maxMembers: 2,
-        roles: [
-          {
-            name: 'Editor',
-            origName: null,
-            minAssignees: 1,
-            maxAssignees: 1,
-            canAssignRoles: true,
-            canView: true,
-            canSubmit: true,
-          },
-        ],
-      });
-      const config = await selectGroupConfigForAssessment(target.id);
-      assert.equal(config?.maximum, 2);
+      const updateGroups = (maxMembers: number, origHash: string | null, origName: string | null) =>
+        client.assessmentGroups.updateGroupConfig.mutate({
+          origHash,
+          canCreateGroup: true,
+          canJoinGroup: false,
+          canLeaveGroup: false,
+          canNameGroup: false,
+          minMembers: 1,
+          maxMembers,
+          roles: [
+            {
+              name: 'Editor',
+              origName,
+              minAssignees: 1,
+              maxAssignees: 1,
+              canAssignRoles: true,
+              canView: true,
+              canSubmit: true,
+            },
+          ],
+        });
+      const initial = await updateGroups(3, enabled.origHash, null);
+      const updated = await updateGroups(4, initial.origHash, 'Editor');
+      const fromGroups = await selectGroupConfigForAssessment(target.id);
+      assert.equal(fromGroups?.maximum, 4);
+
+      const saveMaximumInFile = (maxMembers: number) =>
+        saveAssessmentFile(target.id, (info) => ({
+          ...info,
+          groups: { ...info.groups, maxMembers },
+        }));
+      await saveMaximumInFile(3);
+      assert.equal((await selectGroupConfigForAssessment(target.id))?.maximum, 3);
+      await saveMaximumInFile(4);
+      assert.deepEqual(await selectGroupConfigForAssessment(target.id), fromGroups);
       assert.deepEqual(await selectGroupRoleNamesForAssessment(target.id), ['Editor']);
       assert.equal((await getLink(target.id, 'test/question')).id, before.id);
+      expect(load).not.toHaveBeenCalled();
+
+      await pull();
+      expect(load).toHaveBeenCalledOnce();
+      assert.deepEqual(await selectGroupConfigForAssessment(target.id), fromGroups);
+      load.mockClear();
       await client.assessmentGroups.disableGroupWork.mutate({ origHash: updated.origHash });
       assert.isNull(await selectGroupConfigForAssessment(target.id));
       assert.deepEqual(await getLink(target.id, 'test/question'), before);

@@ -33,11 +33,11 @@ import {
   loadQuestionInfo,
   validateQuestion,
 } from './course-db.js';
+import { type CourseChanges, readCourseChanges, readJsonAtRevision } from './courseChanges.js';
 import { deduplicateByName } from './deduplicate.js';
 import * as questions from './fromDisk/questions.js';
 import { syncQuestionTags } from './fromDisk/tags.js';
 import { syncTopics } from './fromDisk/topics.js';
-import { readCourseFileChanges, readJsonObjectAtRevision } from './gitChanges.js';
 import { type InfoFile } from './infofile.js';
 import {
   type QuestionAssessmentChange,
@@ -104,18 +104,19 @@ export async function questionEditsPreserveSharing(
   course: Course,
   previousRevision: string,
   revision: string,
+  diff: CourseChanges,
 ): Promise<boolean> {
-  const diff = await readCourseFileChanges(course.path, previousRevision, revision, {
-    unchangedModeBasename: 'info.json',
-  });
-  if (!diff) return false;
+  const { changes, changedModes } = diff;
+  if (changes.size === 0) return true;
+  if ([...changes.keys()].some((file) => !file.startsWith('questions/'))) return false;
+  if ([...changedModes].some((file) => path.posix.basename(file) === 'info.json')) return false;
+  if (!(await diff.getTrackedPaths())) return false;
   const metadataUuids = new Map<string, string>();
-  for (const file of diff.changes.keys()) {
-    if (!file.startsWith('questions/')) return false;
+  for (const file of changes.keys()) {
     if (path.posix.basename(file) !== 'info.json') continue;
     const [before, after] = await Promise.all([
-      readJsonObjectAtRevision(course.path, previousRevision, file),
-      readJsonObjectAtRevision(course.path, revision, file),
+      readJsonAtRevision(course.path, previousRevision, file),
+      readJsonAtRevision(course.path, revision, file),
     ]);
     const oldInfo = QuestionJsonSchema.safeParse(before);
     const newInfo = QuestionJsonSchema.safeParse(after);
@@ -320,25 +321,26 @@ export async function getQuestionSyncPlan({
   oldHash,
   newHash,
   editedPaths = [],
-  questionAssessmentEdit,
-  allowAssessmentRecovery = false,
+  includeDependentAssessments = false,
+  diff,
 }: {
   course: Course;
   oldHash: string | null;
   newHash: string;
   editedPaths?: string[];
-  questionAssessmentEdit?: string;
-  allowAssessmentRecovery?: boolean;
+  includeDependentAssessments?: boolean;
+  diff?: CourseChanges;
 }): Promise<QuestionSyncChange[] | null> {
   if (!oldHash) return null;
   // A reverted edit can have an empty net diff but still need reconciliation.
   if (editedPaths.some((file) => !contains(course.path, file))) return null;
   const editedFiles = editedPaths.map((file) => path.relative(course.path, file));
-  const diff = await readCourseFileChanges(course.path, oldHash, newHash, { editedFiles });
-  if (!diff) return null;
-  const { changes } = diff;
+  const revision = diff ?? (await readCourseChanges(course.path, oldHash, newHash));
+  if (!revision) return null;
+  const { changes } = revision;
   const files = new Set([...changes.keys(), ...editedFiles]);
   if (files.size === 0) return [];
+  if (!(await revision.getTrackedPaths())) return null;
 
   const plan = new Map<string, QuestionSyncChange>();
   const deletedInfoFiles: string[] = [];
@@ -358,7 +360,7 @@ export async function getQuestionSyncPlan({
       oldQid,
       newQid,
       changes,
-      allowAssessmentRecovery,
+      allowAssessmentRecovery: includeDependentAssessments,
     });
     if (!rename) return null;
     plan.set(newQid, {
@@ -414,7 +416,7 @@ export async function getQuestionSyncPlan({
     }
     // A new QID can repair a missing reference even when no link exists in the database.
     if (
-      !allowAssessmentRecovery &&
+      !includeDependentAssessments &&
       (await hasErroredAssessmentsReferencingQids(course, createdQids))
     ) {
       return null;
@@ -441,7 +443,7 @@ export async function getQuestionSyncPlan({
       continue;
     }
 
-    const previous = await readJsonObjectAtRevision(course.path, oldHash, file);
+    const previous = await readJsonAtRevision(course.path, oldHash, file);
     if (!previous) return null;
     const change = question.sync_errors
       ? await getQuestionRecoveryChange(course, question, question.qid, previous)
@@ -451,7 +453,7 @@ export async function getQuestionSyncPlan({
           file,
           question.qid,
           previous,
-          questionAssessmentEdit === path.join(course.path, file),
+          includeDependentAssessments,
         );
     if (!change) return null;
     plan.set(question.qid, change);
