@@ -22,6 +22,8 @@ import * as questions from './fromDisk/questions.js';
 import { syncQuestionTags } from './fromDisk/tags.js';
 import { syncTopics } from './fromDisk/topics.js';
 import { type InfoFile } from './infofile.js';
+import { readQuestionContentChanges } from './questionContentChanges.js';
+import { planQuestionRename } from './questionRenameSync.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -32,6 +34,7 @@ interface QuestionCatalogSync {
 }
 
 export type QuestionSyncChange =
+  | { kind: 'rename'; oldQid: string; qid: string; title: string }
   | { kind: 'content'; qid: string }
   | { kind: 'title'; qid: string; title: string }
   | {
@@ -46,65 +49,6 @@ export type QuestionSyncChange =
       metadata: { title: string; tags: string[]; topic: string };
       catalogs: QuestionCatalogSync;
     };
-
-/** Shared Git checks for sharing validation and partial sync. */
-export async function readQuestionContentChanges(
-  coursePath: string,
-  oldHash: string,
-  newHash: string,
-  {
-    editedFiles = [],
-    requireUnchangedMetadataMode = false,
-  }: { editedFiles?: string[]; requireUnchangedMetadataMode?: boolean } = {},
-): Promise<string[] | null> {
-  const gitOptions = { cwd: coursePath, reject: false } as const;
-  const diff = await execa(
-    'git',
-    [
-      'diff',
-      '--relative',
-      '--no-renames',
-      '--ignore-submodules=none',
-      '--raw',
-      '-z',
-      oldHash,
-      newHash,
-      '--',
-      '.',
-    ],
-    gitOptions,
-  );
-  if (diff.exitCode !== 0) return null;
-
-  const files = new Set(editedFiles);
-  const entries = diff.stdout.split('\0');
-  const regularOrAbsent = /^(100644|100755|000000)$/;
-  for (let index = 0; index < entries.length - 1; index += 2) {
-    const [modeBefore, modeAfter] = entries[index].slice(1).split(' ');
-    if (!regularOrAbsent.test(modeBefore) || !regularOrAbsent.test(modeAfter)) return null;
-    const file = entries[index + 1];
-    if (
-      requireUnchangedMetadataMode &&
-      path.posix.basename(file) === 'info.json' &&
-      (modeBefore !== modeAfter || modeBefore === '000000')
-    ) {
-      return null;
-    }
-    files.add(file);
-  }
-  if (files.size === 0) return [];
-  if ([...files].some((file) => !file.startsWith('questions/'))) return null;
-
-  // Symlinks (120000) and gitlinks (160000) can reach files outside the verified diff.
-  const tracked = await execa('git', ['ls-files', '--stage', '-z', '--', '.'], gitOptions);
-  if (
-    tracked.exitCode !== 0 ||
-    tracked.stdout.split('\0').some((entry) => /^(120000|160000) /.test(entry))
-  ) {
-    return null;
-  }
-  return [...files];
-}
 
 async function readQuestionMetadataAtRevision(coursePath: string, revision: string, file: string) {
   const blob = await execa('git', ['show', `${revision}:./${file}`], {
@@ -140,7 +84,8 @@ export async function changesOnlyQuestionContentOrTitles(
     requireUnchangedMetadataMode: true,
   });
   if (!files) return false;
-  for (const file of files) {
+  for (const file of files.keys()) {
+    if (!file.startsWith('questions/')) return false;
     if (path.posix.basename(file) !== 'info.json') continue;
     const [before, after] = await Promise.all([
       readQuestionMetadataAtRevision(coursePath, previousRevision, file),
@@ -261,18 +206,44 @@ export async function getQuestionSyncPlan({
   if (!oldHash) return null;
   // A reverted edit can have an empty net diff but still need reconciliation.
   if (editedPaths.some((file) => !contains(course.path, file))) return null;
-  const files = await readQuestionContentChanges(course.path, oldHash, newHash, {
-    editedFiles: editedPaths.map((file) => path.relative(course.path, file)),
-  });
-  if (!files) return null;
-  if (files.length === 0) return [];
+  const editedFiles = editedPaths.map((file) => path.relative(course.path, file));
+  const changes = await readQuestionContentChanges(course.path, oldHash, newHash, { editedFiles });
+  if (!changes) return null;
+  const files = new Set([...changes.keys(), ...editedFiles]);
+  if (files.size === 0) return [];
+  const plan = new Map<string, QuestionSyncChange>();
+  const deletedInfoFiles: string[] = [];
+  const addedInfoFiles: string[] = [];
+  for (const [file, status] of changes) {
+    if (!file.startsWith('questions/') || !file.endsWith('/info.json')) continue;
+    if (status === 'D') deletedInfoFiles.push(file);
+    if (status === 'A') addedInfoFiles.push(file);
+  }
+  if (deletedInfoFiles.length === 1 && addedInfoFiles.length === 1) {
+    const oldQid = deletedInfoFiles[0].slice('questions/'.length, -'/info.json'.length);
+    const newQid = addedInfoFiles[0].slice('questions/'.length, -'/info.json'.length);
+    const rename = await planQuestionRename({ course, oldHash, newHash, oldQid, newQid, changes });
+    if (!rename) return null;
+    plan.set(newQid, { kind: 'rename', oldQid, qid: newQid, title: rename.title });
+    for (const file of files) {
+      if (
+        file === `questions/${oldQid}` ||
+        file.startsWith(`questions/${oldQid}/`) ||
+        file === `questions/${newQid}` ||
+        file.startsWith(`questions/${newQid}/`) ||
+        rename.assessmentPaths.includes(file)
+      ) {
+        files.delete(file);
+      }
+    }
+  }
+  if ([...files].some((file) => !file.startsWith('questions/'))) return null;
 
   const rows = await queryRows(
     sql.select_questions_for_files,
-    { course_id: course.id, file_paths: files },
+    { course_id: course.id, file_paths: [...files] },
     z.object({ file_path: z.string(), question: QuestionSchema.nullable() }),
   );
-  const plan = new Map<string, QuestionSyncChange>();
   const realCoursePath = await fs.realpath(course.path);
   for (const { file_path: file, question } of rows) {
     if (!question?.qid) return null;
