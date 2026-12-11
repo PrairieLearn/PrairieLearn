@@ -68,7 +68,13 @@ export type QuestionSyncChange =
       question: QuestionJson;
       courseMetadata: Pick<CourseJson, 'tags' | 'topics'>;
     }
-  | { kind: 'rename'; oldQid: string; qid: string; title: string }
+  | {
+      kind: 'rename';
+      oldQid: string;
+      qid: string;
+      title: string;
+      preferences: QuestionJson['preferences'];
+    }
   | { kind: 'content'; qid: string }
   | { kind: 'title'; qid: string; title: string }
   | {
@@ -304,12 +310,14 @@ export async function getQuestionSyncPlan({
   newHash,
   editedPaths = [],
   questionAssessmentEdit,
+  allowAssessmentRecovery = false,
 }: {
   course: Course;
   oldHash: string | null;
   newHash: string;
   editedPaths?: string[];
   questionAssessmentEdit?: string;
+  allowAssessmentRecovery?: boolean;
 }): Promise<QuestionSyncChange[] | null> {
   if (!oldHash) return null;
   // A reverted edit can have an empty net diff but still need reconciliation.
@@ -331,9 +339,23 @@ export async function getQuestionSyncPlan({
   if (deletedInfoFiles.length === 1 && addedInfoFiles.length === 1) {
     const oldQid = deletedInfoFiles[0].slice('questions/'.length, -'/info.json'.length);
     const newQid = addedInfoFiles[0].slice('questions/'.length, -'/info.json'.length);
-    const rename = await planQuestionRename({ course, oldHash, newHash, oldQid, newQid, changes });
+    const rename = await planQuestionRename({
+      course,
+      oldHash,
+      newHash,
+      oldQid,
+      newQid,
+      changes,
+      allowAssessmentRecovery,
+    });
     if (!rename) return null;
-    plan.set(newQid, { kind: 'rename', oldQid, qid: newQid, title: rename.title });
+    plan.set(newQid, {
+      kind: 'rename',
+      oldQid,
+      qid: newQid,
+      title: rename.title,
+      preferences: rename.preferences,
+    });
     for (const file of files) {
       if (
         file === `questions/${oldQid}` ||
@@ -378,8 +400,13 @@ export async function getQuestionSyncPlan({
       });
       if (info?.uuid && createdUuids.has(info.uuid.toLowerCase())) return null;
     }
-    // A newly available QID can repair an assessment, which still requires full sync.
-    if (await hasErroredAssessmentsReferencingQids(course, createdQids)) return null;
+    // A new QID can repair a missing reference even when no link exists in the database.
+    if (
+      !allowAssessmentRecovery &&
+      (await hasErroredAssessmentsReferencingQids(course, createdQids))
+    ) {
+      return null;
+    }
   }
   if ([...files].some((file) => !file.startsWith('questions/'))) return null;
 
