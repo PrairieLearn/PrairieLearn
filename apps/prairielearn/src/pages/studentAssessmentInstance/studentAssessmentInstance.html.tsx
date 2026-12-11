@@ -16,7 +16,7 @@ import { StudentAvailableCredit } from '../../components/StudentAvailableCredit.
 import { TimeLimitExpiredModal } from '../../components/TimeLimitExpiredModal.js';
 import type { AssessmentInstanceAuthzResult } from '../../lib/assessment-access-control/authz-result.js';
 import { compiledScriptTag } from '../../lib/assets.js';
-import type { SubmissionGraceClientConfig } from '../../lib/client/submission-grace.js';
+import type { SubmissionGracePeriodClientConfig } from '../../lib/client/submission-grace-period.js';
 import { type Assessment, type AssessmentInstance, type GroupConfig } from '../../lib/db-types.js';
 import { formatPoints } from '../../lib/format.js';
 import { type GroupInfo, getRoleNamesForUser } from '../../lib/groups.shared.js';
@@ -38,7 +38,7 @@ export function StudentAssessmentInstance({
 }: {
   instance_question_rows: InstanceQuestionRow[];
   showTimeLimitExpiredModal: boolean;
-  submissionGrace?: SubmissionGraceClientConfig | null;
+  submissionGrace?: SubmissionGracePeriodClientConfig | null;
   userCanDeleteAssessmentInstance: boolean;
   resLocals: ResLocalsForPage<'assessment-instance'> & {
     has_manual_grading_question: boolean;

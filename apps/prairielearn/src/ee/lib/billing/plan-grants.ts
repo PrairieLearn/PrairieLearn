@@ -91,13 +91,13 @@ export async function checkPlanGrants({
 export async function checkPlanGrantsForQuestion(
   locals: {
     authz_data: AuthenticatedCourseRoles;
-    institution: Pick<Institution, 'id'>;
-    course: Pick<Course, 'id'>;
-    course_instance: Pick<CourseInstance, 'id'>;
-    authn_user: Pick<User, 'id'>;
-    user: Pick<User, 'id'>;
+    institution: Institution;
+    course: Course;
+    course_instance: CourseInstance;
+    authn_user: User;
+    user: User;
   },
-  question: Pick<Question, 'external_grading_image' | 'workspace_image'>,
+  question: Question,
 ) {
   if (userHasRole(locals.authz_data)) {
     return true;

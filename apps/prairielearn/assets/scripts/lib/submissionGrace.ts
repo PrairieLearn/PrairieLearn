@@ -4,19 +4,19 @@ import { html } from '@prairielearn/html';
 import { Modal } from '../../../src/components/Modal.js';
 import { skipNextFormConfirmation } from '../../../src/lib/client/confirm-on-unload.js';
 import {
-  SUBMISSION_GRACE_CLIENT_DURATION_MS,
-  SUBMISSION_GRACE_SERVER_DURATION_MS,
-  type SubmissionGraceClientConfig,
-  fetchSubmissionGraceStatus,
-  postSubmissionGraceAction,
-  waitForSubmissionGraceSave,
-} from '../../../src/lib/client/submission-grace.js';
+  SUBMISSION_GRACE_PERIOD_CLIENT_DURATION_MS,
+  SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS,
+  type SubmissionGracePeriodClientConfig,
+  fetchSubmissionGracePeriodStatus,
+  postSubmissionGracePeriodAction,
+  waitForSubmissionGracePeriodSave,
+} from '../../../src/lib/client/submission-grace-period.js';
 
 import { getQuestionFormData, isQuestionFormDirty } from './questionForm.js';
 import { createServerClock } from './serverClock.js';
 
 export function initializeSubmissionGrace(
-  config: SubmissionGraceClientConfig,
+  config: SubmissionGracePeriodClientConfig,
   { onResume }: { onResume: (remainingMS: number | null) => void },
 ) {
   const serverClock = createServerClock(config.serverNow);
@@ -28,7 +28,7 @@ export function initializeSubmissionGrace(
 
   const readStatus = async () => {
     const startedAt = performance.now();
-    const status = await fetchSubmissionGraceStatus(config.overviewUrl);
+    const status = await fetchSubmissionGracePeriodStatus(config.overviewUrl);
     if (status.phase !== 'untimed') serverClock.observeSample(status.serverNow, startedAt);
     return status;
   };
@@ -58,7 +58,8 @@ export function initializeSubmissionGrace(
     }
     let saveDeadline =
       initialStatus && initialStatus.phase !== 'untimed' ? initialStatus.deadline : config.deadline;
-    let clientEnd = serverClock.toClientTime(saveDeadline) + SUBMISSION_GRACE_CLIENT_DURATION_MS;
+    let clientEnd =
+      serverClock.toClientTime(saveDeadline) + SUBMISSION_GRACE_PERIOD_CLIENT_DURATION_MS;
     if (!dirty) {
       redirect();
       return;
@@ -118,33 +119,45 @@ export function initializeSubmissionGrace(
     // Only a save already attempted during the decision window can retry until the server cutoff.
     const saveEnd = () =>
       saveId
-        ? serverClock.toClientTime(saveDeadline) + SUBMISSION_GRACE_SERVER_DURATION_MS
+        ? serverClock.toClientTime(saveDeadline) + SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS
         : clientEnd;
     let checkingExpiry = false;
     let finished = false;
     let timer: number;
+    const stopSaving = (message: string) => {
+      finished = true;
+      countdown.parentElement!.hidden = true;
+      saveButton.hidden = true;
+      checkButton.hidden = true;
+      discardButton.disabled = false;
+      discardButton.textContent = 'Continue';
+      errorMessage.textContent = message;
+      errorMessage.hidden = false;
+    };
     const updateSavingTime = (
       status: Exclude<Awaited<ReturnType<typeof readStatus>>, { phase: 'untimed' }>,
     ) => {
+      if (!status.canSave) {
+        stopSaving(
+          'This exam is no longer accepting answers. Please contact your instructor or proctor.',
+        );
+        return false;
+      }
       if (saveDeadline !== status.deadline) {
         if (saveId) {
           // The submitted answer may already be saved. A new save ID could submit it twice.
-          finished = true;
-          countdown.parentElement!.hidden = true;
-          saveButton.hidden = true;
-          checkButton.hidden = true;
-          discardButton.disabled = false;
-          discardButton.textContent = 'Continue';
-          errorMessage.textContent =
-            "The deadline changed and we couldn't confirm your earlier save. Please contact your instructor or proctor.";
-          errorMessage.hidden = false;
+          stopSaving(
+            "The deadline changed and we couldn't confirm your earlier save. Please contact your instructor or proctor.",
+          );
           return false;
         }
         saveDeadline = status.deadline;
       }
       const confirmedEnd = serverClock.toClientTime(status.clientEnd);
-      clientEnd = status.phase === 'grace' ? confirmedEnd : Math.min(clientEnd, confirmedEnd);
-      const canSave = saveEnd() > performance.now() && (status.phase === 'grace' || !!saveId);
+      clientEnd =
+        status.phase === 'grace_period' ? confirmedEnd : Math.min(clientEnd, confirmedEnd);
+      const canSave =
+        saveEnd() > performance.now() && (status.phase === 'grace_period' || !!saveId);
       saveButton.disabled = saving || !variantId || !canSave;
       return canSave;
     };
@@ -176,7 +189,7 @@ export function initializeSubmissionGrace(
           resumeEditing(editingTime);
           return;
         }
-        if (status.phase === 'grace' && updateSavingTime(status)) {
+        if (status.phase === 'grace_period' && updateSavingTime(status)) {
           checkingExpiry = false;
           checkButton.hidden = true;
           saveButton.hidden = false;
@@ -184,7 +197,11 @@ export function initializeSubmissionGrace(
           tick();
           return;
         }
-        if (status.phase !== 'grace' && status.phase !== 'active' && status.phase !== 'untimed') {
+        if (
+          status.phase !== 'grace_period' &&
+          status.phase !== 'active' &&
+          status.phase !== 'untimed'
+        ) {
           if (!saveId) {
             redirect();
           } else {
@@ -236,7 +253,7 @@ export function initializeSubmissionGrace(
       errorMessage.hidden = true;
       saveId ??= crypto.randomUUID();
       try {
-        const save = postSubmissionGraceAction(config.overviewUrl, {
+        const save = postSubmissionGracePeriodAction(config.overviewUrl, {
           __action: 'save',
           __csrf_token: config.csrfToken,
           deadline: saveDeadline,
@@ -244,7 +261,7 @@ export function initializeSubmissionGrace(
           saveId,
           formData: JSON.stringify(formData),
         });
-        await waitForSubmissionGraceSave(
+        await waitForSubmissionGracePeriodSave(
           save.then(() => {
             if (finished) return;
             finished = true;

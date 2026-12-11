@@ -13,7 +13,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { makeAssessmentInstance } from '../../lib/assessment.js';
 import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
-import { SUBMISSION_GRACE_SERVER_DURATION_MS } from '../../lib/client/submission-grace.js';
+import { SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS } from '../../lib/client/submission-grace-period.js';
 import { SubmissionSchema, type User } from '../../lib/db-types.js';
 import {
   selectAssessmentInstanceById,
@@ -31,12 +31,12 @@ const start = new Date('2026-04-05T00:00:00Z');
 const deadline = new Date(start.getTime() + 60_000);
 const afterDeadline = (offset: number) => new Date(deadline.getTime() + offset);
 
-const graceStatusUrl = '**/time_remaining?grace=1';
+const graceStatusUrl = '**/submission_grace_period';
 
 function isGraceAction(request: Request, action: 'save' | 'finish') {
   return (
     request.method() === 'POST' &&
-    /\/grace\/?$/.test(new URL(request.url()).pathname) &&
+    /\/submission_grace_period\/?$/.test(new URL(request.url()).pathname) &&
     request.postDataJSON().__action === action
   );
 }
@@ -47,7 +47,7 @@ async function routeGraceAction(
   handle: (route: Route) => Promise<void>,
 ) {
   let intercepted = false;
-  await page.route(/\/grace\/?$/, async (route) => {
+  await page.route(/\/submission_grace_period\/?$/, async (route) => {
     if (intercepted || !isGraceAction(route.request(), action)) return route.fallback();
     intercepted = true;
     await handle(route);
@@ -287,7 +287,7 @@ test('returns to the ordinary overview if the deadline is extended just before F
   await setDate(
     page,
     baseURL,
-    afterDeadline(SUBMISSION_GRACE_SERVER_DURATION_MS + 1_000),
+    afterDeadline(SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS + 1_000),
     'Public',
   );
   await routeGraceAction(page, 'finish', async (route) => {

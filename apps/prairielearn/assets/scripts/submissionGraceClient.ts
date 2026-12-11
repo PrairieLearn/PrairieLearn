@@ -1,14 +1,14 @@
 import { decodeData, onDocumentReady } from '@prairielearn/browser-utils';
 
-import type { SubmissionGraceClientConfig } from '../../src/lib/client/submission-grace.js';
+import type { SubmissionGracePeriodClientConfig } from '../../src/lib/client/submission-grace-period.js';
 
 import { type ExamTimeLimitData, initializeExamTimeLimitCountdown } from './lib/examTimeLimit.js';
 import { initializeSubmissionGrace } from './lib/submissionGrace.js';
 
 onDocumentReady(() => {
-  const data = decodeData<ExamTimeLimitData & { submissionGrace: SubmissionGraceClientConfig }>(
-    'time-limit-data',
-  );
+  const data = decodeData<
+    ExamTimeLimitData & { submissionGrace: SubmissionGracePeriodClientConfig }
+  >('time-limit-data');
   const controller = initializeSubmissionGrace(data.submissionGrace, { onResume: startCountdown });
   const examStart = Date.parse(data.submissionGrace.deadline) - data.serverTimeLimitMS;
 

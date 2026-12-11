@@ -1,10 +1,10 @@
 import { HttpStatusError } from '@prairielearn/error';
 
-export const SUBMISSION_GRACE_CLIENT_DURATION_MS = 30_000;
-export const SUBMISSION_GRACE_SERVER_DURATION_MS = 60_000;
+export const SUBMISSION_GRACE_PERIOD_CLIENT_DURATION_MS = 30_000;
+export const SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS = 60_000;
 
 /** Allow time to retry a lost response without interrupting an upload that is still making progress. */
-export async function waitForSubmissionGraceSave(save: Promise<void>, serverEnd: number) {
+export async function waitForSubmissionGracePeriodSave(save: Promise<void>, serverEnd: number) {
   const remaining = Math.max(0, serverEnd - performance.now());
   const wait = remaining > 5_000 ? remaining - 5_000 : remaining;
   let timer: number | undefined;
@@ -26,37 +26,38 @@ async function fetchGraceJson<T>(url: string, init: RequestInit): Promise<T> {
   return await response.json();
 }
 
-export interface TimedSubmissionGraceStatus {
-  phase: 'active' | 'grace' | 'finishing' | 'expired' | 'finished';
-  source: SubmissionGraceSource;
+export interface TimedSubmissionGracePeriodStatus {
+  phase: 'active' | 'grace_period' | 'finishing' | 'expired' | 'finished';
+  source: SubmissionGracePeriodSource;
+  canSave: boolean;
   deadline: string;
   clientEnd: string;
   serverEnd: string;
   serverNow: string;
 }
 
-export function fetchSubmissionGraceStatus(overviewUrl: string) {
-  return fetchGraceJson<TimedSubmissionGraceStatus | { phase: 'untimed' }>(
-    `${overviewUrl}/time_remaining?grace=1`,
+export function fetchSubmissionGracePeriodStatus(overviewUrl: string) {
+  return fetchGraceJson<TimedSubmissionGracePeriodStatus | { phase: 'untimed' }>(
+    `${overviewUrl}/submission_grace_period`,
     { signal: AbortSignal.timeout(5_000) },
   );
 }
 
-export function postSubmissionGraceAction<T>(
+export function postSubmissionGracePeriodAction<T>(
   overviewUrl: string,
   fields: Record<string, string>,
   signal?: AbortSignal,
 ) {
-  return fetchGraceJson<T>(`${overviewUrl}/grace`, {
+  return fetchGraceJson<T>(`${overviewUrl}/submission_grace_period`, {
     method: 'POST',
     body: new URLSearchParams(fields),
     signal,
   });
 }
 
-export type SubmissionGraceSource = 'assessment' | 'prairietest';
+export type SubmissionGracePeriodSource = 'assessment' | 'prairietest';
 
-export interface SubmissionGraceClientConfig {
+export interface SubmissionGracePeriodClientConfig {
   deadline: string;
   overviewUrl: string;
   csrfToken: string;

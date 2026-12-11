@@ -1,13 +1,13 @@
 import { generateCsrfToken } from '../middlewares/csrfToken.js';
 
 import {
-  type SubmissionGraceClientConfig,
+  type SubmissionGracePeriodClientConfig,
   getStudentAssessmentInstanceUrl,
-} from './client/submission-grace.js';
+} from './client/submission-grace-period.js';
 import type { ResLocalsForPage } from './res-locals.js';
-import { isSubmissionGraceEnabled } from './submission-grace-context.js';
+import { isSubmissionGracePeriodEnabled } from './submission-grace-period-context.js';
 
-export async function createSubmissionGraceClientConfig(
+export async function createSubmissionGracePeriodClientConfig(
   locals: Pick<
     ResLocalsForPage<'assessment-instance'>,
     | 'course'
@@ -20,7 +20,7 @@ export async function createSubmissionGraceClientConfig(
     | 'authz_result'
     | 'req_date'
   >,
-): Promise<SubmissionGraceClientConfig | null> {
+): Promise<SubmissionGracePeriodClientConfig | null> {
   const remaining = locals.assessment_instance_remaining_ms;
   if (
     locals.assessment.type !== 'Exam' ||
@@ -29,7 +29,7 @@ export async function createSubmissionGraceClientConfig(
     !locals.authz_result.active ||
     remaining === null ||
     remaining <= 0 ||
-    !(await isSubmissionGraceEnabled(locals))
+    !(await isSubmissionGracePeriodEnabled(locals))
   ) {
     return null;
   }
@@ -42,7 +42,7 @@ export async function createSubmissionGraceClientConfig(
     deadline: new Date(locals.req_date.getTime() + remaining).toISOString(),
     serverNow: locals.req_date.toISOString(),
     csrfToken: generateCsrfToken({
-      url: `${overviewUrl}/grace`,
+      url: `${overviewUrl}/submission_grace_period`,
       authnUserId: locals.authn_user.id,
     }),
   };
