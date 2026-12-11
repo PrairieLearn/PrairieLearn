@@ -617,3 +617,56 @@ test('offers to save when the only edit removes a previously submitted file', as
   expect(submission.submitted_answer?._files ?? []).toEqual([]);
   expect(submission.grace_period_save_uuid).not.toBeNull();
 });
+
+test('unloads the workspace editor at expiry and offers the latest saved files on both tabs', async ({
+  page,
+  baseURL,
+  courseInstance,
+  student,
+}) => {
+  const exam = await setupExam(student, courseInstance.id, {
+    assessmentTid: 'exam23-printing',
+    qid: 'workspace',
+  });
+  await page.clock.install({ time: start });
+  await setDate(page, baseURL, start, 'Public');
+  await page.goto(exam.questionUrl);
+  await execute(sql.mark_workspace_running, { instance_question_id: exam.instanceQuestionId });
+  await page.context().route('**/workspace/*/container/**', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<textarea aria-label="Workspace editor"></textarea>',
+    }),
+  );
+  const openedWorkspace = page.waitForEvent('popup');
+  await page.getByRole('link', { name: 'Open workspace' }).click();
+  const workspaceTab = await openedWorkspace;
+  const editor = workspaceTab.frameLocator('iframe[title="Workspace"]').getByRole('textbox');
+  await expect(editor).toBeVisible();
+  const workspaceUrl = workspaceTab.url();
+
+  await setDate(page, baseURL, afterDeadline(1_000), 'Public');
+  await page.clock.fastForward(61_000);
+  const workspaceModal = workspaceTab.getByRole('dialog', { name: 'Time limit expired' });
+  const questionModal = page.getByRole('dialog', { name: 'Time limit expired' });
+  await expect(workspaceTab.getByTitle('Workspace', { exact: true })).toHaveCount(0);
+  for (const modal of [questionModal, workspaceModal]) {
+    await expect(modal).toContainText('the latest files saved in your workspace');
+    await expect(modal.getByRole('button', { name: 'Save answers' })).toBeEnabled();
+  }
+
+  await routeGraceAction(page, 'save', async (route) => {
+    expect(route.request().postDataJSON().formData).toBe('null');
+    await route.fulfill({ json: { submissionId: '1' } });
+  });
+  await questionModal.getByRole('button', { name: 'Save answers', exact: true }).click();
+  await expect(page).toHaveURL(exam.overviewUrl);
+  await page.goto(workspaceUrl);
+  await expect(page).toHaveURL(exam.overviewUrl);
+  await expect(page.getByTitle('Workspace', { exact: true })).toHaveCount(0);
+
+  await setExamDeadline(exam.assessmentInstanceId, student, afterDeadline(300_000));
+  await setDate(page, baseURL, afterDeadline(31_000), 'Public');
+  await workspaceTab.clock.fastForward(30_000);
+  await expect(editor).toBeVisible();
+});

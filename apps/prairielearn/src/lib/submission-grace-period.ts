@@ -10,7 +10,11 @@ import {
 } from '@prairielearn/postgres';
 
 import { hasCorrectAssessmentPassword } from '../middlewares/studentAssessmentAccess.js';
-import { selectOptionalSubmissionIdByGracePeriodSaveUuid } from '../models/submission.js';
+import {
+  selectOptionalLatestSubmissionId,
+  selectOptionalLatestSubmissionRawAnswer,
+  selectOptionalSubmissionIdByGracePeriodSaveUuid,
+} from '../models/submission.js';
 
 import { closeAssessmentInstance, gradeAssessmentInstance } from './assessment.js';
 import {
@@ -226,7 +230,7 @@ export async function saveSubmissionDuringGracePeriod({
   context: SubmissionGracePeriodSaveContext;
   variantId: string;
   gracePeriodSaveUuid: string;
-  formData: Record<string, string | string[]>;
+  formData: Record<string, string | string[]> | null;
   requestDate: Date;
   getClientFingerprintId: () => Promise<string>;
   course: Course;
@@ -258,9 +262,25 @@ export async function saveSubmissionDuringGracePeriod({
     throw new HttpStatusError(403, 'Open this exam in LockDown Browser to save your answer.');
   }
   const { variant, question } = await selectSubmissionGracePeriodVariant(context, variantId);
-  const { variant_id, submitted_answer } = parseSubmissionBody(formData, question.type);
-  if (!variant_id || !idsEqual(variant_id, variant.id)) {
-    throw new HttpStatusError(400, 'The submitted variant does not match the requested variant');
+  let submittedAnswer: Parameters<typeof parseSubmission>[0]['submitted_answer'];
+  let sourceSubmissionId: string | null = null;
+  if (formData === null) {
+    if (
+      question.workspace_image === null ||
+      !question.workspace_graded_files?.length ||
+      variant.workspace_id === null
+    ) {
+      throw new HttpStatusError(403, 'This question does not collect workspace files');
+    }
+    const latest = await selectOptionalLatestSubmissionRawAnswer({ variant_id: variant.id });
+    sourceSubmissionId = latest?.id ?? null;
+    submittedAnswer = latest?.raw_submitted_answer ?? {};
+  } else {
+    const parsed = parseSubmissionBody(formData, question.type);
+    if (!parsed.variant_id || !idsEqual(parsed.variant_id, variant.id)) {
+      throw new HttpStatusError(400, 'The submitted variant does not match the requested variant');
+    }
+    submittedAnswer = parsed.submitted_answer;
   }
   const clientFingerprintId = await getClientFingerprintId();
   // Parse outside the assessment_instances lock to avoid holding a DB lock during question
@@ -270,7 +290,7 @@ export async function saveSubmissionDuringGracePeriod({
       variant_id: variant.id,
       user_id: context.userId,
       auth_user_id: context.authnUserId,
-      submitted_answer,
+      submitted_answer: submittedAnswer,
       credit: context.credit,
       mode: context.mode,
       client_fingerprint_id: clientFingerprintId,
@@ -286,6 +306,15 @@ export async function saveSubmissionDuringGracePeriod({
     const instance = await lockAssessmentInstanceForSubmissionGracePeriod(context);
     const concurrentSave = await checkSave(instance.open);
     if (concurrentSave) return concurrentSave;
+    if (formData === null) {
+      const latestId = await selectOptionalLatestSubmissionId({ variant_id: variant.id });
+      if (latestId !== sourceSubmissionId) {
+        throw new HttpStatusError(
+          409,
+          'Another answer was saved. Try saving your workspace again.',
+        );
+      }
+    }
     const { submission_id } = await insertParsedSubmission(parsed);
     return { submissionId: submission_id };
   });

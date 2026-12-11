@@ -9,6 +9,19 @@ WHERE
   iq.assessment_instance_id = $assessment_instance_id
   AND q.qid = $qid;
 
+-- BLOCK stop_workspace_for_variant
+UPDATE workspaces AS w
+SET
+  state = 'stopped'
+FROM
+  variants AS v
+WHERE
+  v.id = $variant_id
+  AND w.id = v.workspace_id
+RETURNING
+  to_jsonb(v.*) AS variant,
+  w.version;
+
 -- BLOCK select_latest_submission
 SELECT
   *

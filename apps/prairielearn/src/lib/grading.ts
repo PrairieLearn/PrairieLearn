@@ -202,6 +202,14 @@ export async function parseSubmission(
     // if we have a workspace and any files to be graded, get the files
     if (workspace_id != null && question.workspace_graded_files?.length) {
       try {
+        if (
+          submission.grace_period_save_uuid &&
+          Array.isArray(submission.submitted_answer._files)
+        ) {
+          submission.submitted_answer._files = submission.submitted_answer._files.filter(
+            (file) => file.source !== 'workspace',
+          );
+        }
         const zipPath = await workspaceHelper.getGradedFiles(workspace_id);
 
         // if we have workspace files, encode them into _files
@@ -228,11 +236,11 @@ export async function parseSubmission(
           await fs.promises.unlink(zipPath);
         }
       } catch (err) {
-        if (err instanceof workspaceHelper.SubmissionFormatError) {
-          ((submission.format_errors ??= {})._files ??= []).push(err.message);
-        } else {
-          throw err;
+        if (!(err instanceof workspaceHelper.SubmissionFormatError)) throw err;
+        if (submission.grace_period_save_uuid) {
+          throw new error.HttpStatusError(400, err.message, { cause: err });
         }
+        ((submission.format_errors ??= {})._files ??= []).push(err.message);
       }
     }
   }

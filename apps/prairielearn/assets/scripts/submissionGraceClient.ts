@@ -7,9 +7,15 @@ import { initializeSubmissionGrace } from './lib/submissionGrace.js';
 
 onDocumentReady(() => {
   const data = decodeData<
-    ExamTimeLimitData & { submissionGrace: SubmissionGracePeriodClientConfig }
+    ExamTimeLimitData & {
+      submissionGrace: SubmissionGracePeriodClientConfig;
+      workspaceVariantId?: string;
+      hasWorkspaceFiles?: boolean;
+    }
   >('time-limit-data');
-  const controller = initializeSubmissionGrace(data.submissionGrace, { onResume: startCountdown });
+  const controller = initializeSubmissionGrace(data.submissionGrace, {
+    onResume: data.workspaceVariantId ? () => window.location.reload() : startCountdown,
+  });
   const examStart = Date.parse(data.submissionGrace.deadline) - data.serverTimeLimitMS;
 
   function removeCountdown() {
@@ -33,7 +39,13 @@ onDocumentReady(() => {
         onExpire: () => {
           if (abortController.signal.aborted) return;
           abortController.abort();
-          void controller.expire();
+          if (data.workspaceVariantId) {
+            document.dispatchEvent(new Event('pl:workspace-exam-expired'));
+          }
+          void controller.expire({
+            workspaceVariantId: data.workspaceVariantId,
+            hasWorkspaceFiles: data.hasWorkspaceFiles,
+          });
         },
         onServerUpdate: (deadline) => {
           if (abortController.signal.aborted) return;

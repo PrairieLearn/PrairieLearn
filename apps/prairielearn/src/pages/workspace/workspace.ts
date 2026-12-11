@@ -7,14 +7,14 @@ import { generateSignedToken } from '@prairielearn/signed-token';
 import * as workspaceUtils from '@prairielearn/workspace-utils';
 
 import { config } from '../../lib/config.js';
-import { selectVariantIdForWorkspace } from '../../models/workspace.js';
+import { createSubmissionGracePeriodClientConfig } from '../../lib/submission-grace-period-client.js';
 
 import { Workspace } from './workspace.html.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
-async function getNavTitleHref(res: Response, publicQuestionEndpoint: boolean): Promise<string> {
-  const variant_id = await selectVariantIdForWorkspace(res.locals.workspace_id);
+function getNavTitleHref(res: Response, publicQuestionEndpoint: boolean): string {
+  const { variant_id } = res.locals;
 
   if (publicQuestionEndpoint) {
     return `/pl/public/course/${res.locals.course_id}/question/${res.locals.question_id}/preview?variant_id=${variant_id}`;
@@ -53,7 +53,21 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
         navTitle = `${res.locals.instance_question_info.question_number} - ${res.locals.course.short_name}`;
       }
 
-      const navTitleHref = await getNavTitleHref(res, publicQuestionEndpoint);
+      const navTitleHref = getNavTitleHref(res, publicQuestionEndpoint);
+      const submissionGrace =
+        res.locals.assessment?.type === 'Exam'
+          ? await createSubmissionGracePeriodClientConfig({
+              course: res.locals.course,
+              course_instance: res.locals.course_instance,
+              assessment: res.locals.assessment,
+              assessment_instance: res.locals.assessment_instance,
+              user: res.locals.user,
+              authn_user: res.locals.authn_user,
+              assessment_instance_remaining_ms: res.locals.assessment_instance_remaining_ms,
+              authz_result: res.locals.authz_result,
+              req_date: res.locals.req_date,
+            })
+          : null;
 
       res.send(
         Workspace({
@@ -61,6 +75,7 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
           pageNote,
           navTitle,
           navTitleHref,
+          submissionGrace,
           showLogs:
             res.locals.authz_data?.has_course_instance_permission_view ||
             res.locals.authz_data?.has_course_permission_preview,

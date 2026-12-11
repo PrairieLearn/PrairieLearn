@@ -68,3 +68,13 @@ FROM
   CROSS JOIN makeup_session s
 WHERE
   e.user_id = $user_id;
+
+-- BLOCK mark_workspace_running
+UPDATE workspaces AS w
+SET
+  state = 'running'
+FROM
+  variants AS v
+WHERE
+  v.instance_question_id = $instance_question_id
+  AND v.workspace_id = w.id;

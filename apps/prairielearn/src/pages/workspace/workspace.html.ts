@@ -4,6 +4,7 @@ import { escapeHtml, html } from '@prairielearn/html';
 import { Modal } from '../../components/Modal.js';
 import { PageLayout } from '../../components/PageLayout.js';
 import { assetPath, compiledScriptTag } from '../../lib/assets.js';
+import type { SubmissionGracePeriodClientConfig } from '../../lib/client/submission-grace-period.js';
 import type { UntypedResLocals } from '../../lib/res-locals.types.js';
 
 export function Workspace({
@@ -11,6 +12,7 @@ export function Workspace({
   pageNote,
   navTitle,
   navTitleHref,
+  submissionGrace,
   showLogs,
   heartbeatIntervalSec,
   visibilityTimeoutSec,
@@ -21,6 +23,7 @@ export function Workspace({
   pageNote?: string;
   navTitle: string;
   navTitleHref: string;
+  submissionGrace: SubmissionGracePeriodClientConfig | null;
   showLogs: boolean;
   heartbeatIntervalSec: number;
   visibilityTimeoutSec: number;
@@ -28,6 +31,8 @@ export function Workspace({
   resLocals: UntypedResLocals;
 }) {
   const { workspace_id, urlPrefix, __csrf_token } = resLocals;
+  const hasWorkspaceFiles =
+    !!submissionGrace && (resLocals.question.workspace_graded_files?.length ?? 0) > 0;
 
   return PageLayout({
     resLocals,
@@ -54,7 +59,7 @@ export function Workspace({
       ${compiledScriptTag('workspaceClient.ts')}
       ${
         resLocals.assessment?.type === 'Exam' && resLocals.assessment_instance_remaining_ms
-          ? html`${compiledScriptTag('examTimeLimitCountdown.ts')}
+          ? html`${compiledScriptTag(submissionGrace ? 'submissionGraceClient.ts' : 'examTimeLimitCountdown.ts')}
             ${EncodedData(
               {
                 serverRemainingMS: resLocals.assessment_instance_remaining_ms,
@@ -64,6 +69,13 @@ export function Workspace({
                 showsTimeoutWarning: true,
                 reloadOnFail: false,
                 csrfToken: resLocals.__csrf_token,
+                ...(submissionGrace
+                  ? {
+                      submissionGrace,
+                      workspaceVariantId: resLocals.variant_id,
+                      hasWorkspaceFiles,
+                    }
+                  : {}),
               },
               'time-limit-data',
             )}`
@@ -107,7 +119,7 @@ export function Workspace({
             <ul class="navbar-nav ms-auto">
               ${
                 resLocals.assessment?.type === 'Exam' && resLocals.assessment_instance_remaining_ms
-                  ? html` <li class="nav-item ms-2 my-1">
+                  ? html` <li id="examCountdown" class="nav-item ms-2 my-1">
                       <div id="countdownProgress"></div>
                       <div class="text-white small">
                         Time remaining: <span id="countdownDisplay"></span>
@@ -170,6 +182,13 @@ export function Workspace({
           </div>
         </div>
       </nav>
+      ${
+        hasWorkspaceFiles
+          ? html`<p class="small px-3 py-1 mb-0 bg-body-tertiary">
+              Save your changes in the workspace as you work. The editor closes when time runs out.
+            </p>`
+          : ''
+      }
     `,
     content: html`
       <div id="loading" class="d-flex h-100 flex-grow justify-content-center align-items-center">
