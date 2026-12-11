@@ -18,6 +18,8 @@ import type {
 } from '../lib/manualGrading.types.js';
 
 type RubricItemData = Omit<RenderedRubricItem, 'rubric_item' | 'num_submissions'> & {
+  // This editor can't build groups yet (#6861), but it keeps the hierarchy
+  // fields of existing rows so that saving doesn't flatten the rubric.
   rubric_item: Omit<RubricItem, 'rubric_id' | 'id' | 'number' | 'points' | 'show_to_students'> & {
     id?: string;
     points: number | null;
@@ -49,6 +51,30 @@ const ExportedRubricDataSchema = z.object({
 });
 
 type ExportedRubricData = z.infer<typeof ExportedRubricDataSchema>;
+
+/**
+ * Each row's depth, from the group it's stored in. This editor can't build
+ * groups yet (#6861), so this returns null when moving or deleting rows has
+ * put a row outside the group it belongs to, since saving would then silently
+ * move it into another group or to the top level.
+ */
+function rubricItemDepths(items: RubricItemData[]): number[] | null {
+  const depthById = new Map<string, number>();
+  const openGroups: string[] = [];
+  const depths: number[] = [];
+  for (const { rubric_item } of items) {
+    const { id, parent_id, is_group } = rubric_item;
+    const depth = parent_id == null ? 0 : (depthById.get(parent_id) ?? -1) + 1;
+    openGroups.length = Math.min(openGroups.length, depth);
+    if ((openGroups.at(-1) ?? null) !== parent_id) return null;
+    if (id != null) {
+      depthById.set(id, depth);
+      if (is_group) openGroups.push(id);
+    }
+    depths.push(depth);
+  }
+  return depths;
+}
 
 function rubricItemEquals(a: RubricItemData['rubric_item'], b: RubricItemData['rubric_item']) {
   return (
@@ -208,6 +234,9 @@ export function RubricSettings({
           grader_note: null,
           key_binding: null,
           points: 1,
+          is_group: false,
+          parent_id: null,
+          selection_rule: null,
         },
         // Use a stable ID for the new row so that it can be used as a key in
         // the list. This is important for React to correctly identify and
@@ -285,6 +314,11 @@ export function RubricSettings({
   const exportRubric = () => {
     // Need to check for validity since we don't want to export a rubric when it's not completed
     if (!reportInputValidity()) {
+      return;
+    }
+    // Exported files don't record groups yet, so importing one would flatten the rubric.
+    if (rubricItems.some((it) => it.rubric_item.is_group || it.rubric_item.parent_id != null)) {
+      setSettingsError("Rubrics with groups can't be exported yet.");
       return;
     }
     const rubricData: ExportedRubricData = {
@@ -385,6 +419,9 @@ export function RubricSettings({
           grader_note: rubricItem.grader_note,
           key_binding: null,
           points: roundPoints(rubricItem.points * scaleFactor),
+          is_group: false,
+          parent_id: null,
+          selection_rule: null,
         },
         unique_key: `imported-row-${crypto.randomUUID()}`,
         num_submissions: null,
@@ -429,6 +466,13 @@ export function RubricSettings({
   const submitSettings = async (use_rubric: boolean) => {
     if (use_rubric && !reportInputValidity()) return;
     if (isSubmitting) return;
+    const depths = rubricItemDepths(rubricItems);
+    if (use_rubric && depths == null) {
+      setSettingsError(
+        "Moving or deleting rows changed which group some items are in, which this editor can't do yet. Discard your changes and try again.",
+      );
+      return;
+    }
     setIsSubmitting(true);
     try {
       const payload = {
@@ -449,6 +493,9 @@ export function RubricSettings({
           explanation: it.rubric_item.explanation,
           grader_note: it.rubric_item.grader_note,
           always_show_to_students: it.rubric_item.always_show_to_students,
+          depth: depths?.[idx] ?? 0,
+          is_group: it.rubric_item.is_group,
+          selection_rule: it.rubric_item.selection_rule,
         })),
         tag_for_manual_grading: tagForGrading,
       };
