@@ -8,6 +8,7 @@
   --bs-btn-border-color: var(--bs-navbar-color);
 }
 
+/* TODO: Remove once https://github.com/PrairieLearn/PrairieLearn/pull/16728 lands. */
 .course-agent-panel .btn-ghost {
   --bs-btn-hover-bg: var(--bs-tertiary-bg);
   --bs-btn-hover-border-color: transparent;
