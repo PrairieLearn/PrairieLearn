@@ -490,13 +490,13 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       user_id: IdSchema.nullable().describe(
-        'The user, as user_id in other datasets. Null when status is invited or rejected.',
+        'The user, as user_id in other datasets. Null only for an invitation (invited or rejected) to someone who never joined; a former student who is invited again keeps their user_id. Use status, not user_id, to find invitations.',
       ),
       status: EnumEnrollmentStatusSchema.describe(
         'invited: invited but not yet joined. joined: enrolled. rejected: declined the invitation. left: left on their own. removed: removed by staff. blocked: blocked by staff.',
       ),
       first_joined_at: TimestampSchema.nullable().describe(
-        'When the student first joined. Null for invitations and some older enrollments.',
+        'When the student first joined. Null if they never joined, and for some older enrollments.',
       ),
     }),
   }),
@@ -511,7 +511,7 @@ export const COURSE_DATA_DATASETS = {
       label_name: z.string().describe('Name of the label.'),
       enrollment_id: IdSchema.describe('The student, as enrollment_id in students.'),
       user_id: IdSchema.nullable().describe(
-        'The student, as user_id in other datasets. Null for an invitation that was not accepted.',
+        'The student, as user_id in other datasets. Null only for an invitation to someone who never joined.',
       ),
     }),
   }),
@@ -531,7 +531,7 @@ export const COURSE_DATA_DATASETS = {
       end_date: TimestampSchema.describe("When the extension's access ends."),
       enrollment_id: IdSchema.describe('The student, as enrollment_id in students.'),
       user_id: IdSchema.nullable().describe(
-        'The student, as user_id in other datasets. Null for an invitation that was not accepted.',
+        'The student, as user_id in other datasets. Null only for an invitation to someone who never joined.',
       ),
     }),
   }),

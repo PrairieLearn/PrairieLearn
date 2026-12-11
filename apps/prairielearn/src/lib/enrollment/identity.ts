@@ -45,14 +45,17 @@ export interface EnrollmentIdentityCandidate {
 export interface EnrollmentIdentityClassification {
   /**
    * An unbound, non-guest invitation whose pending UIN matches the user's UIN
-   * in the course's institution. This is `null` when another matching
-   * enrollment is bound to the user or marked as a guest.
+   * in the course's institution. This is `null` when any matching enrollment
+   * is a guest, or when the user's bound enrollment cannot be paired with it
+   * (see `allowsUinOrLtiInvitation`).
    */
   readonly actionableInstitutionUinInvitation: EnrollmentIdentityCandidate | null;
   /**
-   * An unbound invitation whose pending UID matches the user's UID. This is
-   * `null` when the user already has a bound enrollment or the invitation also
-   * records an LTI link and `sub`.
+   * An invitation addressed to this user by UID. This is either the user's own
+   * bound enrollment re-invited after they joined before, or an unbound
+   * invitation whose pending UID matches the user's UID. An unbound invitation
+   * is `null` when the user already has a bound enrollment or the invitation
+   * also records an LTI link and `sub`.
    */
   readonly actionableUidInvitation: EnrollmentIdentityCandidate | null;
   /** The candidate already bound to the user, if one exists. */
@@ -106,10 +109,12 @@ function isPendingInvitation(candidate: EnrollmentIdentityCandidate): boolean {
 /**
  * A pending UIN invitation or an LTI invitation with the requested link and
  * `sub` can be admitted when no enrollment is bound to the user. It can also be
- * paired with a non-guest `left` enrollment: reconciliation keeps the bound
- * row, deletes the pending invitation, and changes the bound row to `joined`.
- * Other bound statuses and guest enrollments cannot use this path because guest
- * status is preserved when rows are merged.
+ * paired with a non-guest `left`, `invited`, or `rejected` enrollment:
+ * reconciliation keeps the bound row, deletes the pending invitation, and
+ * changes the bound row to `joined`. Removed and blocked enrollments are
+ * instructor decisions that a pending invitation must not override, and guest
+ * enrollments cannot use this path because guest status is preserved when rows
+ * are merged.
  */
 function allowsUinOrLtiInvitation(
   candidates: readonly EnrollmentIdentityCandidate[],
@@ -117,7 +122,7 @@ function allowsUinOrLtiInvitation(
 ): boolean {
   if (candidates.some((candidate) => candidate.enrollment.is_guest)) return false;
   if (boundCandidate === null) return true;
-  return boundCandidate.enrollment.status === 'left';
+  return ['left', 'invited', 'rejected'].includes(boundCandidate.enrollment.status);
 }
 
 export function classifyEnrollmentIdentityCandidates(
@@ -130,18 +135,22 @@ export function classifyEnrollmentIdentityCandidates(
   );
   const boundCandidate = boundCandidates.at(0) ?? null;
 
-  // A UID invitation cannot be paired with an existing bound enrollment. If
-  // the invitation records an LTI link, the caller must match that link and
-  // `sub` instead of relying on the UID alone.
-  const actionableUidInvitation =
-    boundCandidate === null
-      ? (candidates.find(
-          (candidate) =>
-            isPendingInvitation(candidate) &&
-            candidate.matches.pendingUid &&
-            candidate.enrollment.pending_lti13_course_instance_id === null,
-        ) ?? null)
-      : null;
+  // A re-invited enrollment keeps the user it was bound to, so it is accepted
+  // or rejected like a UID invitation. An unbound UID invitation cannot be
+  // paired with an existing bound enrollment. If it records an LTI link, the
+  // caller must match that link and `sub` instead of relying on the UID alone.
+  const actionableUidInvitation = run(() => {
+    if (boundCandidate?.enrollment.status === 'invited') return boundCandidate;
+    if (boundCandidate !== null) return null;
+    return (
+      candidates.find(
+        (candidate) =>
+          isPendingInvitation(candidate) &&
+          candidate.matches.pendingUid &&
+          candidate.enrollment.pending_lti13_course_instance_id === null,
+      ) ?? null
+    );
+  });
   const actionableInstitutionUinInvitation = allowsUinOrLtiInvitation(candidates, boundCandidate)
     ? (candidates.find(
         (candidate) =>
@@ -187,8 +196,8 @@ export function getEnrollmentAdmissionDecision(
   source: EnrollmentAdmissionSource,
 ): EnrollmentAdmissionDecision {
   // Bound joined/blocked state wins over every pending identity. Other bound
-  // states remain relevant below: only a non-guest `left` enrollment can be
-  // paired with a UIN- or LTI-matched invitation.
+  // states remain relevant below: only a non-guest `left`, `invited`, or
+  // `rejected` enrollment can be paired with a UIN- or LTI-matched invitation.
   const boundStatus = classification.boundCandidate?.enrollment.status;
   if (boundStatus === 'blocked') return { allowed: false, reason: 'blocked', source };
   if (boundStatus === 'joined') return { allowed: false, reason: 'already_joined', source };

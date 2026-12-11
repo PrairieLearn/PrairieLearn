@@ -341,6 +341,12 @@ describe('DB validation of enrollment', () => {
       uin: 'valid5',
       email: 'valid_user_5@example.com',
     });
+    const user6 = await getOrCreateUser({
+      uid: 'valid_user_6@example.com',
+      name: 'Valid User 6',
+      uin: 'valid6',
+      email: 'valid_user_6@example.com',
+    });
     const lti13CourseInstance = await queryRow(
       `INSERT INTO lti13_course_instances (course_instance_id, deployment_id, context_id)
        VALUES ($course_instance_id, 'expected-identity-deployment', 'expected-identity-context')
@@ -472,6 +478,14 @@ describe('DB validation of enrollment', () => {
         first_joined_at: '2025-01-01',
         pending_uid: null,
       },
+      // Legacy pre-invitation rows (created_at IS NULL) can stay bound when re-invited
+      {
+        user_id: user6.id,
+        status: 'invited',
+        created_at: null,
+        first_joined_at: null,
+        pending_uid: null,
+      },
     ];
 
     for (const state of validStates) {
@@ -539,6 +553,15 @@ describe('DB validation of enrollment', () => {
         constraint: 'first_joined_at_not_null_if_joined_and_created_at_not_null',
         user_id: invalidUser3.id,
         status: 'removed',
+        created_at: '2025-01-01',
+        first_joined_at: null,
+        pending_uid: null,
+      },
+      // Never-joined invitations cannot carry a user_id
+      {
+        constraint: 'enrollments_user_id_null_only_if_invited_rejected',
+        user_id: invalidUser1.id,
+        status: 'invited',
         created_at: '2025-01-01',
         first_joined_at: null,
         pending_uid: null,
