@@ -142,7 +142,7 @@ export async function isAcceptingSubmissionGracePeriodSaves(
     locals.assessment_instance.id,
     req.ip,
   );
-  if (!gracePeriod?.saveAccess) return false;
+  if (!gracePeriod || gracePeriod.deadline === null || !gracePeriod.saveAccess) return false;
   return (
     locals.req_date.getTime() <
     gracePeriod.deadline.getTime() + SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS
