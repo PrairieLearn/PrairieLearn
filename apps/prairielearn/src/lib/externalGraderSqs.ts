@@ -2,9 +2,7 @@ import { EventEmitter } from 'events';
 import { PassThrough } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { S3 } from '@aws-sdk/client-s3';
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
-import { Upload } from '@aws-sdk/lib-storage';
 import fs from 'fs-extra';
 import * as tar from 'tar';
 
@@ -12,7 +10,7 @@ import { logger } from '@prairielearn/logger';
 import * as sqldb from '@prairielearn/postgres';
 import * as Sentry from '@prairielearn/sentry';
 
-import { makeAwsClientConfig, makeS3ClientConfig } from './aws.js';
+import { makeAwsClientConfig, uploadBodyToS3 } from './aws.js';
 import { type Config, config as globalConfig } from './config.js';
 import {
   type Course,
@@ -53,16 +51,11 @@ export class ExternalGraderSqs implements Grader {
         // it off to S3
         const tarball = tar.create({ gzip: true, cwd: dir }, ['.']);
 
-        const body = new PassThrough();
-        const params = {
-          Bucket: config.externalGradingS3Bucket,
-          Key: `${s3RootKey}/job.tar.gz`,
-          Body: body,
-        };
-
-        const s3 = new S3(makeS3ClientConfig());
-        const upload = new Upload({ client: s3, params });
-        await Promise.all([pipeline(tarball, body), upload.done()]);
+        const passthrough = new PassThrough();
+        await Promise.all([
+          pipeline(tarball, passthrough),
+          uploadBodyToS3(config.externalGradingS3Bucket, `${s3RootKey}/job.tar.gz`, passthrough),
+        ]);
 
         // Store S3 info for this job
         await sqldb.execute(sql.update_s3_info, {

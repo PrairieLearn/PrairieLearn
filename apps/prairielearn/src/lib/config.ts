@@ -791,6 +791,10 @@ export async function loadConfig(paths: string[]) {
     makeKmsConfigSource(),
   ]);
 
+  if (config.externalGradingUseAws && !config.runningInEc2) {
+    throw new Error('externalGradingUseAws requires runningInEc2 to be true');
+  }
+
   const { printingCloudflareAccountId: accountId, printingCloudflareApiToken: apiToken } = config;
   if ((accountId !== null || apiToken !== null) && (!accountId || !apiToken)) {
     throw new Error(

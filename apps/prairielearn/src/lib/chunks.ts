@@ -5,8 +5,6 @@ import { pipeline } from 'node:stream/promises';
 import * as path from 'path';
 import * as util from 'util';
 
-import { S3, S3ServiceException } from '@aws-sdk/client-s3';
-import { Upload } from '@aws-sdk/lib-storage';
 import * as async from 'async';
 import fs from 'fs-extra';
 import * as tar from 'tar';
@@ -22,7 +20,7 @@ import { getCourseCommitHash, getLockNameForCoursePath } from '../models/course.
 import * as courseDB from '../sync/course-db.js';
 import { type CourseData } from '../sync/course-db.js';
 
-import { downloadFromS3, makeS3ClientConfig } from './aws.js';
+import { downloadFromS3, isStorageObjectNotFound, uploadBodyToS3 } from './aws.js';
 import { chalk } from './chalk.js';
 import { config } from './config.js';
 import {
@@ -783,7 +781,6 @@ async function createAndUploadChunks(
   // upload, we'd face a denial of service if someone changed a sufficient number
   // of chunks in a single commit because we'd be rapidly hammering the EC2 IMDS
   // with requests for credentials and would likely get rate limited.
-  const s3 = new S3(makeS3ClientConfig());
 
   await async.eachLimit(chunksToGenerate, config.chunksMaxParallelUpload, async (chunk) => {
     const chunkDirectory = coursePathForChunk(coursePath, chunk);
@@ -814,15 +811,8 @@ async function createAndUploadChunks(
         callback(null, data);
       },
     });
-    const upload = new Upload({
-      client: s3,
-      params: {
-        Bucket: config.chunksS3Bucket,
-        Key: s3KeyForChunk(courseId, chunkUuid),
-        Body: body,
-      },
-    });
-    await Promise.all([pipeline(tarball, body), upload.done()]);
+    const upload = uploadBodyToS3(config.chunksS3Bucket, s3KeyForChunk(courseId, chunkUuid), body);
+    await Promise.all([pipeline(tarball, body), upload]);
 
     generatedChunks.push({ ...chunk, uuid: chunkUuid, sizeCompressed, sizeUncompressed });
   });
@@ -1091,10 +1081,7 @@ const ensureChunk = async (courseId: string, chunk: DatabaseChunk) => {
     await downloadFromS3(config.chunksS3Bucket, s3KeyForChunk(courseId, chunk.uuid), downloadPath);
   } catch (error) {
     // Missing keys can return 403 when bucket listing isn't permitted.
-    if (
-      !(error instanceof S3ServiceException) ||
-      (error.$metadata.httpStatusCode !== 404 && error.name !== 'AccessDenied')
-    ) {
+    if (!isStorageObjectNotFound(error, { allowAmbiguousS3Errors: true })) {
       throw error;
     }
     await downloadFromS3(config.chunksS3Bucket, `${chunk.uuid}.tar.gz`, downloadPath);
