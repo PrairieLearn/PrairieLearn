@@ -294,8 +294,8 @@ export function OverviewCard({
                 </p>
               ) : (
                 <p>
-                  The student will no longer appear in your course and any progress they have made
-                  on assessments will be lost.
+                  The invitation will be deleted, along with any labels, extensions, or access rules
+                  assigned to it.
                 </p>
               )}
             </div>
