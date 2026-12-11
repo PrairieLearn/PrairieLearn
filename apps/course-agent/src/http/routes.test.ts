@@ -32,6 +32,51 @@ describe('private course agent service', () => {
     );
     expect(response.status).toBe(400);
   });
+
+  it('normalizes and validates X-PL-Course-Directory for local conversations', async () => {
+    const initialize = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(getAgentByName).mockResolvedValue({ initialize } as unknown as Awaited<
+      ReturnType<typeof getAgentByName>
+    >);
+    const env = {
+      PL_SERVICE_TOKEN: 'test-token',
+      CHECKPOINTS: { put: vi.fn().mockResolvedValue(undefined), delete: vi.fn() },
+    } as unknown as Env;
+    const postLocal = (directory: string) =>
+      app.request(
+        '/conversations/local',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer test-token',
+            'Content-Type': 'application/gzip',
+            'X-PL-Course-Directory': directory,
+          },
+          body: new Uint8Array([1, 2, 3]),
+        },
+        env,
+      );
+
+    for (const [header, expected] of [
+      ['.', '.'],
+      ['./', '.'],
+      ['.///', '.'],
+      ['.////course/./sub/', 'course/sub'],
+    ] as const) {
+      initialize.mockClear();
+      const response = await postLocal(header);
+      expect(response.status).toBe(201);
+      expect(initialize).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'local', directory: expected }),
+        undefined,
+        undefined,
+      );
+    }
+
+    for (const bad of ['/abs', '../escape', './/../escape', '%ZZ', 'a%00b']) {
+      expect((await postLocal(bad)).status).toBe(400);
+    }
+  });
 });
 
 describe('uploads', () => {

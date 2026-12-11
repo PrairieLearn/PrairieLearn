@@ -16,7 +16,6 @@ import {
   useState,
 } from 'react';
 import { Alert, Button, Dropdown, Form, Spinner } from 'react-bootstrap';
-import { createPortal } from 'react-dom';
 import type { UrlTransform } from 'react-markdown';
 
 import {
@@ -56,6 +55,7 @@ import {
 import { BlockedNotice } from './BlockedNotice.js';
 import { ChatCodeBlock } from './ChatDiff.js';
 import { ConversationStats } from './ConversationStats.js';
+import { CourseAgentHeader } from './CourseAgentHeader.js';
 import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
 import { PlanChecklist, planOf } from './Plan.js';
@@ -76,8 +76,7 @@ export function Conversations({
   chatCsrfToken,
   active,
   showConversationStats,
-  headerTitleContainer,
-  headerActionsContainer,
+  onClose,
 }: {
   courseId: string;
   courseShortName: string | null;
@@ -85,59 +84,62 @@ export function Conversations({
   chatCsrfToken: string;
   active: boolean;
   showConversationStats: boolean;
-  headerTitleContainer: HTMLDivElement | null;
-  headerActionsContainer: HTMLDivElement | null;
+  onClose: () => void;
 }) {
   const trpc = useTRPC();
   const conversations = useQuery(trpc.courseAgent.list.queryOptions());
   const listError = getAppError<CourseAgentError['List']>(conversations.error);
-  if (conversations.isPending) return <Loading />;
+  if (!conversations.data) {
+    return (
+      <div className="d-flex flex-column flex-grow-1 overflow-hidden">
+        <CourseAgentHeader onClose={onClose} />
+        {conversations.isPending ? (
+          <Loading />
+        ) : (
+          <AppErrorAlert
+            className="m-3"
+            error={listError}
+            render={{ UNKNOWN: ({ message }) => message }}
+          />
+        )}
+      </div>
+    );
+  }
   return (
-    <>
-      {conversations.isError && (
-        <AppErrorAlert
-          className="m-3"
-          error={listError}
-          render={{ UNKNOWN: ({ message }) => message }}
-        />
-      )}
-      {conversations.data && (
-        <ConversationPicker
-          conversations={conversations.data}
-          courseId={courseId}
-          courseShortName={courseShortName}
-          authnUserId={authnUserId}
-          chatCsrfToken={chatCsrfToken}
-          active={active}
-          showConversationStats={showConversationStats}
-          headerTitleContainer={headerTitleContainer}
-          headerActionsContainer={headerActionsContainer}
-        />
-      )}
-    </>
+    <ConversationPicker
+      conversations={conversations.data}
+      listError={conversations.isError ? listError : null}
+      courseId={courseId}
+      courseShortName={courseShortName}
+      authnUserId={authnUserId}
+      chatCsrfToken={chatCsrfToken}
+      active={active}
+      showConversationStats={showConversationStats}
+      onClose={onClose}
+    />
   );
 }
 
 function ConversationPicker({
   conversations,
+  listError,
   showConversationStats,
   courseId,
   courseShortName,
   authnUserId,
   chatCsrfToken,
   active,
-  headerTitleContainer,
-  headerActionsContainer,
+  onClose,
 }: {
   conversations: StaffCourseAgentConversation[];
+  listError: ReturnType<typeof getAppError<CourseAgentError['List']>>;
   courseId: string;
   courseShortName: string | null;
   authnUserId: string;
   chatCsrfToken: string;
   active: boolean;
   showConversationStats: boolean;
-  headerTitleContainer: HTMLDivElement | null;
-  headerActionsContainer: HTMLDivElement | null;
+  onClose: () => void;
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -219,7 +221,7 @@ function ConversationPicker({
       >
         <OverlayTrigger
           placement="bottom"
-          show={historyTooltipShown && !historyOpen}
+          show={historyTooltipShown}
           tooltip={{ body: 'Chat history', props: { id: 'scout-chat-history-tooltip' } }}
           // Skip programmatic focus returning to the toggle after selecting a conversation with a mouse.
           onToggle={(nextShow) => {
@@ -234,16 +236,22 @@ function ConversationPicker({
         >
           <Dropdown.Toggle
             ref={historyToggleRef}
-            variant="link"
+            variant="ghost"
             size="sm"
-            className="course-agent-header-btn course-agent-history-toggle text-body-secondary text-decoration-none"
+            className="course-agent-icon-button course-agent-history-toggle text-body-secondary"
             aria-label="Chat history"
             disabled={create.isPending}
           >
             <i className="bi bi-clock-history" aria-hidden="true" />
           </Dropdown.Toggle>
         </OverlayTrigger>
-        <Dropdown.Menu className="overflow-y-auto" style={{ width: '18rem', maxHeight: '50vh' }}>
+        <Dropdown.Menu
+          className="overflow-y-auto"
+          style={{
+            width: 'min(18rem, calc(var(--course-agent-width, 100vw) - 2rem))',
+            maxHeight: '50vh',
+          }}
+        >
           <Dropdown.Header>Chat history</Dropdown.Header>
           {conversations.length === 0 ? (
             <Dropdown.ItemText className="small text-body-secondary">
@@ -276,7 +284,7 @@ function ConversationPicker({
         <Button
           variant="outline-secondary"
           size="sm"
-          className="course-agent-header-btn"
+          className="course-agent-icon-button"
           aria-label="New conversation"
           disabled={create.isPending}
           onClick={() => {
@@ -295,23 +303,18 @@ function ConversationPicker({
   const createError = getAppError<CourseAgentError['Create']>(create.error);
   return (
     <div className="d-flex flex-column flex-grow-1 overflow-hidden">
-      {headerTitleContainer &&
-        selectedConversation &&
-        createPortal(
-          <>
-            <span className="text-body-tertiary flex-shrink-0" aria-hidden="true">
-              /
-            </span>
-            <span
-              className="small text-body-secondary text-truncate"
-              title={selectedConversation.title}
-            >
-              {selectedConversation.title}
-            </span>
-          </>,
-          headerTitleContainer,
-        )}
-      {headerActionsContainer && createPortal(headerActions, headerActionsContainer)}
+      <CourseAgentHeader
+        title={selectedConversation?.title}
+        actions={headerActions}
+        onClose={onClose}
+      />
+      {listError && (
+        <AppErrorAlert
+          className="m-3"
+          error={listError}
+          render={{ UNKNOWN: ({ message }) => message }}
+        />
+      )}
       {selectedId && active ? (
         <Chat
           key={selectedId}
@@ -410,7 +413,8 @@ function EmptyConversation({
     <div className="my-auto py-3">
       <div className="text-center mb-4">
         <div
-          className="course-agent-scout-emblem rounded-4 border bg-body-tertiary d-inline-flex align-items-center justify-content-center mb-3"
+          className="rounded-4 border bg-body-tertiary d-inline-flex align-items-center justify-content-center mb-3"
+          style={{ width: '3.5rem', height: '3.5rem' }}
           aria-hidden="true"
         >
           <ScoutIcon size={34} />

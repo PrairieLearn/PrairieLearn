@@ -1,22 +1,23 @@
-import clsx from 'clsx';
-
 /**
  * Scout head mark combining a white outer silhouette (`#fff`) and dark
  * markings (`#0e0e0e`) so one SVG stays crisp across dark, light, and
  * transitioning surfaces without inverting Scout's two-tone markings.
  */
-export function ScoutIcon({ size = 18, className }: { size?: number; className?: string }) {
+export function ScoutIcon({ size = 18 }: { size?: number }) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 268.397 268.397"
+      viewBox="-10 -10 288.397 288.397"
       width={size}
       height={size}
-      className={clsx('flex-shrink-0', className)}
+      className="flex-shrink-0"
       aria-hidden="true"
     >
       <path
         fill="#fff"
+        stroke="#fff"
+        strokeWidth={12}
+        strokeLinejoin="round"
         d="M134.203 16.295 C186.517 16.268 212.235 31.778 227.213 55.12 C229.713 55.015 233.515 54.761 237.215 55.15 C245.465 56.018 253.324 60.007 257.696 69.659 C260.081 74.863 260.937 79.74 260.644 84.228 C260.156 91.689 256.55 97.646 252.104 102.476 C250.448 104.274 248.326 106.216 246.831 107.647 C248.12 114.335 248.263 119.848 248.077 124.36 C247.978 126.762 247.698 129.881 247.649 131.306 C249.815 134.471 252.074 135.686 255.042 138.9 C258.954 143.134 262.644 149.29 266.331 162.718 C270.323 177.061 270 199.752 251.86 218.731 C234.096 237.318 199.545 252.102 134.199 252.102 C68.852 252.102 34.302 237.318 16.537 218.731 C-1.603 199.752 -1.926 177.061 2.066 162.718 C5.753 149.29 9.443 143.134 13.355 138.9 C16.324 135.686 18.582 134.471 20.748 131.306 C20.699 129.881 20.419 126.762 20.32 124.36 C20.14 119.987 20.268 114.673 21.45 108.261 C20.061 107.159 18.338 105.787 16.917 104.438 C6.099 94.165 5.741 81.434 11.646 68.373 C16.034 58.662 23.834 54.833 31.984 54.345 C35.464 54.137 38.934 54.55 41.382 54.813 C56.389 31.642 82.11 16.268 134.203 16.295 Z"
       />
       <g fill="#0e0e0e">

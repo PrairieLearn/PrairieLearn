@@ -73,7 +73,8 @@ export function summarizeReview(outcome: ReviewOutcome) {
   if ('action' in outcome) return summarizeAction(outcome);
   const result = outcome;
   if (result.decision === 'denied') return 'The instructor denied the submitted changes.';
-  const approved = 'The instructor approved the submitted changes';
+  // Under Always approve no one decided, so this does not say who approved it.
+  const approved = 'The submitted changes were approved';
   // The agent offers the page that shows the changes only once they are synced, so say so.
   const sync =
     result.sync.status === 'failed'

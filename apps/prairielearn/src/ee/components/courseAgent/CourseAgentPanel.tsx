@@ -1,6 +1,7 @@
 import clsx from 'clsx';
 import {
   type ComponentRef,
+  type ReactNode,
   Suspense,
   lazy,
   startTransition,
@@ -13,6 +14,7 @@ import {
 import { Alert, Button, Offcanvas, Spinner } from 'react-bootstrap';
 import { createPortal } from 'react-dom';
 
+import { CourseAgentHeader } from './CourseAgentHeader.js';
 import { ScoutIcon } from './ScoutIcon.js';
 
 const MOBILE_QUERY = '(max-width: 767.98px)';
@@ -33,21 +35,34 @@ const LazyCourseAgentChat = lazy(() =>
   ),
 );
 
-function ChatLoadError() {
+function PanelPlaceholder({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   return (
-    <Alert variant="danger" className="m-3">
-      Could not load Scout. Reload this page to try again.
-    </Alert>
+    <>
+      <CourseAgentHeader onClose={onClose} />
+      {children}
+    </>
   );
 }
 
-function ChatLoading() {
+function ChatLoadError({ onClose }: { onClose: () => void }) {
   return (
-    <div className="d-flex flex-grow-1 justify-content-center align-items-center">
-      <Spinner animation="border" size="sm" role="status">
-        <span className="visually-hidden">Loading Scout</span>
-      </Spinner>
-    </div>
+    <PanelPlaceholder onClose={onClose}>
+      <Alert variant="danger" className="m-3">
+        Could not load Scout. Reload this page to try again.
+      </Alert>
+    </PanelPlaceholder>
+  );
+}
+
+function ChatLoading({ onClose }: { onClose: () => void }) {
+  return (
+    <PanelPlaceholder onClose={onClose}>
+      <div className="d-flex flex-grow-1 justify-content-center align-items-center">
+        <Spinner animation="border" size="sm" role="status">
+          <span className="visually-hidden">Loading Scout</span>
+        </Spinner>
+      </div>
+    </PanelPlaceholder>
   );
 }
 
@@ -106,8 +121,6 @@ export function CourseAgentPanel({
   const mobile = useSyncExternalStore(subscribeMobile, mobileSnapshot, () => false);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const mobileModalRef = useRef<ComponentRef<typeof Offcanvas>>(null);
-  const [headerTitleContainer, setHeaderTitleContainer] = useState<HTMLDivElement | null>(null);
-  const [headerActionsContainer, setHeaderActionsContainer] = useState<HTMLDivElement | null>(null);
 
   // Keeps the desktop panel below the navbar, whose height can change as it wraps.
   useEffect(() => {
@@ -136,11 +149,13 @@ export function CourseAgentPanel({
         startTransition(() => setHasEverOpened(true));
       }
       saveOpenState(nextOpen);
-      requestAnimationFrame(() => {
-        // The panel is rendered at the end of the page, far from the navbar launcher in tab order.
-        if (nextOpen) document.getElementById('course-agent-panel')?.focus();
-        else if (!mobile) toggleRef.current?.focus();
-      });
+      if (!mobile) {
+        requestAnimationFrame(() => {
+          // The panel is rendered at the end of the page, far from the navbar launcher in tab order.
+          if (nextOpen) document.getElementById('course-agent-panel')?.focus();
+          else toggleRef.current?.focus();
+        });
+      }
     },
     [mobile],
   );
@@ -167,31 +182,8 @@ export function CourseAgentPanel({
       }}
       onHide={closePanel}
     >
-      <div className="d-flex align-items-center justify-content-between gap-2 border-bottom px-3 py-2 flex-shrink-0">
-        <div className="d-flex align-items-center gap-2 flex-grow-1" style={{ minWidth: 0 }}>
-          <Button
-            variant="link"
-            size="sm"
-            className="course-agent-header-btn text-body-secondary text-decoration-none flex-shrink-0"
-            aria-label="Close Scout"
-            onClick={closePanel}
-          >
-            <i className="bi bi-x-lg" aria-hidden="true" />
-          </Button>
-          <h2 className="h6 mb-0 flex-shrink-0">Scout</h2>
-          <div
-            ref={setHeaderTitleContainer}
-            className="d-flex align-items-center gap-2 flex-grow-1"
-            style={{ minWidth: 0 }}
-          />
-        </div>
-        <div
-          ref={setHeaderActionsContainer}
-          className="d-flex align-items-center gap-1 flex-shrink-0"
-        />
-      </div>
       {/* Keep the boundary mounted so the first open avoids Suspense's fallback delay. */}
-      <Suspense fallback={<ChatLoading />}>
+      <Suspense fallback={<ChatLoading onClose={closePanel} />}>
         {hasEverOpened && hydrated ? (
           <LazyCourseAgentChat
             courseId={courseId}
@@ -201,11 +193,10 @@ export function CourseAgentPanel({
             chatCsrfToken={chatCsrfToken}
             active={open}
             showConversationStats={showConversationStats}
-            headerTitleContainer={headerTitleContainer}
-            headerActionsContainer={headerActionsContainer}
+            onClose={closePanel}
           />
         ) : (
-          <ChatLoading />
+          <ChatLoading onClose={closePanel} />
         )}
       </Suspense>
     </Offcanvas>
@@ -222,10 +213,7 @@ export function CourseAgentPanel({
   const launcher = mobile ? (
     <button
       type="button"
-      className={clsx(
-        'course-agent-launcher navbar-toggler d-inline-flex align-items-center justify-content-center',
-        open && 'active',
-      )}
+      className="course-agent-launcher navbar-toggler d-inline-flex align-items-center justify-content-center"
       aria-label="Ask Scout"
       {...launcherButtonProps}
     >

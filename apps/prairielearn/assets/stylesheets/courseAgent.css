@@ -8,29 +8,17 @@
   --bs-btn-border-color: var(--bs-navbar-color);
 }
 
-.course-agent-header-btn {
-  width: 1.875rem;
-  height: 1.875rem;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.course-agent-header-btn.btn-link:hover,
-.course-agent-header-btn.btn-link:focus-visible,
-.course-agent-header-btn.btn-link[aria-expanded='true'] {
-  background-color: var(--bs-tertiary-bg);
-  color: var(--bs-body-color) !important;
+.course-agent-panel .btn-ghost {
+  --bs-btn-hover-bg: var(--bs-tertiary-bg);
+  --bs-btn-hover-border-color: transparent;
+  --bs-btn-active-bg: var(--bs-secondary-bg);
+  --bs-btn-active-border-color: transparent;
+  --bs-btn-disabled-bg: transparent;
+  --bs-btn-disabled-border-color: transparent;
 }
 
 .course-agent-history-toggle::after {
   display: none;
-}
-
-.course-agent-scout-emblem {
-  width: 3.5rem;
-  height: 3.5rem;
 }
 
 .course-agent-panel {
@@ -463,15 +451,8 @@ body:has(.course-agent-panel-animate) .app-main {
     text-overflow: ellipsis;
   }
 
-  .course-agent-launcher.navbar-toggler {
-    /* Match the sibling navbar-toggler buttons (side-nav and user menu) on narrow screens. */
-    min-height: 2.5rem;
-  }
-
-  .course-agent-launcher.navbar-toggler.active {
-    background-color: rgba(255, 255, 255, 0.14);
-    border-color: rgba(255, 255, 255, 0.35);
-    color: #fff;
+  .course-agent-launcher {
+    height: 2.5rem;
   }
 
   .course-agent-panel,
