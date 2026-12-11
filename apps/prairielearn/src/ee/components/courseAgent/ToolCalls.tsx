@@ -678,7 +678,7 @@ function toolCallDetails(call: ToolCall) {
       return (
         <div className="small text-body-secondary">
           The conversation got long, so Scout replaced earlier messages with a summary to make room.
-          It may not remember every detail from before this point.
+          Some details from before this point may be forgotten.
         </div>
       );
   }

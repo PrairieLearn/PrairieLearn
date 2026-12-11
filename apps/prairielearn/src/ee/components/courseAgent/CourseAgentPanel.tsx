@@ -106,6 +106,7 @@ export function CourseAgentPanel({
   const mobile = useSyncExternalStore(subscribeMobile, mobileSnapshot, () => false);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const mobileModalRef = useRef<ComponentRef<typeof Offcanvas>>(null);
+  const [headerTitleContainer, setHeaderTitleContainer] = useState<HTMLDivElement | null>(null);
   const [headerActionsContainer, setHeaderActionsContainer] = useState<HTMLDivElement | null>(null);
 
   // Keeps the desktop panel below the navbar, whose height can change as it wraps.
@@ -166,20 +167,28 @@ export function CourseAgentPanel({
       }}
       onHide={closePanel}
     >
-      <div className="d-flex align-items-center justify-content-between border-bottom px-3 py-2 flex-shrink-0">
-        <div className="d-flex align-items-center gap-2">
+      <div className="d-flex align-items-center justify-content-between gap-2 border-bottom px-3 py-2 flex-shrink-0">
+        <div className="d-flex align-items-center gap-2 flex-grow-1" style={{ minWidth: 0 }}>
           <Button
             variant="link"
             size="sm"
-            className="course-agent-header-btn text-body-secondary text-decoration-none"
+            className="course-agent-header-btn text-body-secondary text-decoration-none flex-shrink-0"
             aria-label="Close Scout"
             onClick={closePanel}
           >
             <i className="bi bi-x-lg" aria-hidden="true" />
           </Button>
-          <h2 className="h6 mb-0">Scout</h2>
+          <h2 className="h6 mb-0 flex-shrink-0">Scout</h2>
+          <div
+            ref={setHeaderTitleContainer}
+            className="d-flex align-items-center gap-2 flex-grow-1"
+            style={{ minWidth: 0 }}
+          />
         </div>
-        <div ref={setHeaderActionsContainer} className="d-flex align-items-center gap-1" />
+        <div
+          ref={setHeaderActionsContainer}
+          className="d-flex align-items-center gap-1 flex-shrink-0"
+        />
       </div>
       {/* Keep the boundary mounted so the first open avoids Suspense's fallback delay. */}
       <Suspense fallback={<ChatLoading />}>
@@ -192,6 +201,7 @@ export function CourseAgentPanel({
             chatCsrfToken={chatCsrfToken}
             active={open}
             showConversationStats={showConversationStats}
+            headerTitleContainer={headerTitleContainer}
             headerActionsContainer={headerActionsContainer}
           />
         ) : (
@@ -219,18 +229,16 @@ export function CourseAgentPanel({
       aria-label="Ask Scout"
       {...launcherButtonProps}
     >
-      <ScoutIcon variant="light" size={20} />
+      <ScoutIcon size={20} />
     </button>
   ) : (
     <Button
-      className="course-agent-launcher d-inline-flex align-items-center gap-2 text-nowrap"
+      className="course-agent-launcher text-nowrap"
       variant="outline-light"
       active={open}
       size="sm"
       {...launcherButtonProps}
     >
-      <ScoutIcon variant="light" size={18} className="course-agent-scout-light" />
-      <ScoutIcon variant="dark" size={18} className="course-agent-scout-dark" />
       Ask Scout
     </Button>
   );

@@ -8,19 +8,6 @@
   --bs-btn-border-color: var(--bs-navbar-color);
 }
 
-/* Swap Scout's glyph polarity when Bootstrap's outline-light button flips to a light fill. */
-.course-agent-launcher .course-agent-scout-dark {
-  display: none;
-}
-
-.course-agent-launcher.btn-outline-light:is(:hover, :active, .active) .course-agent-scout-light {
-  display: none;
-}
-
-.course-agent-launcher.btn-outline-light:is(:hover, :active, .active) .course-agent-scout-dark {
-  display: block;
-}
-
 .course-agent-header-btn {
   width: 1.875rem;
   height: 1.875rem;

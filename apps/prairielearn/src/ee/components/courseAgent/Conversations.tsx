@@ -76,6 +76,7 @@ export function Conversations({
   chatCsrfToken,
   active,
   showConversationStats,
+  headerTitleContainer,
   headerActionsContainer,
 }: {
   courseId: string;
@@ -84,6 +85,7 @@ export function Conversations({
   chatCsrfToken: string;
   active: boolean;
   showConversationStats: boolean;
+  headerTitleContainer: HTMLDivElement | null;
   headerActionsContainer: HTMLDivElement | null;
 }) {
   const trpc = useTRPC();
@@ -108,6 +110,7 @@ export function Conversations({
           chatCsrfToken={chatCsrfToken}
           active={active}
           showConversationStats={showConversationStats}
+          headerTitleContainer={headerTitleContainer}
           headerActionsContainer={headerActionsContainer}
         />
       )}
@@ -123,6 +126,7 @@ function ConversationPicker({
   authnUserId,
   chatCsrfToken,
   active,
+  headerTitleContainer,
   headerActionsContainer,
 }: {
   conversations: StaffCourseAgentConversation[];
@@ -132,6 +136,7 @@ function ConversationPicker({
   chatCsrfToken: string;
   active: boolean;
   showConversationStats: boolean;
+  headerTitleContainer: HTMLDivElement | null;
   headerActionsContainer: HTMLDivElement | null;
 }) {
   const trpc = useTRPC();
@@ -153,6 +158,7 @@ function ConversationPicker({
   }, [pickedId, storageKey]);
 
   const selectedId = pickedId === NEW_CONVERSATION ? null : pickedId;
+  const selectedConversation = conversations.find((conversation) => conversation.id === selectedId);
 
   const [draft, setDraft] = useState('');
   const starter = useStarterPrompt(setDraft);
@@ -289,6 +295,22 @@ function ConversationPicker({
   const createError = getAppError<CourseAgentError['Create']>(create.error);
   return (
     <div className="d-flex flex-column flex-grow-1 overflow-hidden">
+      {headerTitleContainer &&
+        selectedConversation &&
+        createPortal(
+          <>
+            <span className="text-body-tertiary flex-shrink-0" aria-hidden="true">
+              /
+            </span>
+            <span
+              className="small text-body-secondary text-truncate"
+              title={selectedConversation.title}
+            >
+              {selectedConversation.title}
+            </span>
+          </>,
+          headerTitleContainer,
+        )}
       {headerActionsContainer && createPortal(headerActions, headerActionsContainer)}
       {selectedId && active ? (
         <Chat
@@ -391,7 +413,7 @@ function EmptyConversation({
           className="course-agent-scout-emblem rounded-4 border bg-body-tertiary d-inline-flex align-items-center justify-content-center mb-3"
           aria-hidden="true"
         >
-          <ScoutIcon variant="dark" size={34} />
+          <ScoutIcon size={34} />
         </div>
         <h3 className="h5 mb-1">What can I help with?</h3>
         <p className="small text-body-secondary mb-0">
@@ -982,7 +1004,7 @@ function Chat({
             <div key={id} className="d-flex flex-column gap-1 opacity-75">
               <UserMessage text={text} entering />
               <small className="align-self-end text-body-secondary">
-                Scout will read this when it finishes its current step.
+                Scout will read this after finishing the current step.
               </small>
             </div>
           ))}
@@ -995,8 +1017,8 @@ function Chat({
           )}
           {lifecycle?.sandboxLost && (
             <Alert variant="warning">
-              Scout stopped unexpectedly and lost the changes it made since it last paused. Reviews
-              you already decided are not affected; each shows what was saved.
+              Scout stopped unexpectedly and lost any changes made since the last pause. Reviews you
+              already decided are not affected; each shows what was saved.
             </Alert>
           )}
           {(lifecycle?.status === 'stopping' || lifecycle?.status === 'suspending') && (

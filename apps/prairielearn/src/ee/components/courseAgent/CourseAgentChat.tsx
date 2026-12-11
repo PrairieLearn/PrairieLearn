@@ -16,6 +16,7 @@ export function CourseAgentChat({
   chatCsrfToken,
   active,
   showConversationStats,
+  headerTitleContainer,
   headerActionsContainer,
 }: {
   courseId: string;
@@ -25,6 +26,7 @@ export function CourseAgentChat({
   chatCsrfToken: string;
   active: boolean;
   showConversationStats: boolean;
+  headerTitleContainer: HTMLDivElement | null;
   headerActionsContainer: HTMLDivElement | null;
 }) {
   const [queryClient] = useState(() => new QueryClient());
@@ -41,6 +43,7 @@ export function CourseAgentChat({
           chatCsrfToken={chatCsrfToken}
           active={active}
           showConversationStats={showConversationStats}
+          headerTitleContainer={headerTitleContainer}
           headerActionsContainer={headerActionsContainer}
         />
       </TRPCProvider>
