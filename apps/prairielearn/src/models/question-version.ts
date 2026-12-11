@@ -22,6 +22,15 @@ import * as infofile from '../sync/infofile.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
+// This order is part of the dependency hash stored on existing question versions.
+const courseDependencyDirectories = [
+  'elements',
+  'elementExtensions',
+  'clientFilesCourse',
+  'serverFilesCourse',
+] as const;
+export type CourseDependencyDirectory = (typeof courseDependencyDirectories)[number];
+
 interface PendingQuestionVersion {
   question_id: string;
   source_hash: string;
@@ -105,12 +114,14 @@ export async function prepareQuestionVersions({
   const versionsToClose = new Map(current.map((version) => [version.question_id, version]));
 
   // A dependency-only publication must advance the pin date even if the question archive is unchanged.
-  const dependencyHashes = await Promise.all(
-    ['elements', 'elementExtensions', 'clientFilesCourse', 'serverFilesCourse'].map((name) =>
-      hashDirectory(path.join(coursePath, name)),
+  const dependencyHashes = new Map(
+    await Promise.all(
+      courseDependencyDirectories.map(
+        async (name) => [name, await hashDirectory(path.join(coursePath, name))] as const,
+      ),
     ),
   );
-  const dependencyHash = computeStableHash(dependencyHashes);
+  const dependencyHash = computeStableHash([...dependencyHashes.values()]);
   const fileHashes = new Map(
     await async.mapLimit(
       Object.keys(courseData.questions),
@@ -150,20 +161,12 @@ export async function prepareQuestionVersions({
     });
   }
   const supersededIds = Array.from(versionsToClose.values(), ({ id }) => id);
-  const archived = current.filter((version) => version.uses_chunks);
-  // Refresh dependencies for a new archived baseline. Without a version to publish,
-  // chunk generation can use its usual Git and missing-archive checks.
-  const dependenciesChanged =
-    usesChunks &&
-    versions.length > 0 &&
-    (archived.length === 0 ||
-      archived.some((version) => version.dependency_hash !== dependencyHash));
   return {
     versions,
     supersededIds,
     usesChunks,
     dependencyHash,
-    dependenciesChanged,
+    dependencyHashes,
     questionsToArchive,
   };
 }

@@ -1,6 +1,7 @@
 columns
     assessment_id: bigint
     commit_hash: text
+    content_hash: text
     course_id: bigint not null
     course_instance_id: bigint
     created_at: timestamp with time zone

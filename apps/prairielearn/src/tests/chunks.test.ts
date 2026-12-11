@@ -58,30 +58,6 @@ const COURSE: courseDB.CourseData = {
 
 describe('chunks', () => {
   describe('identifyChunksFromChangedFiles', () => {
-    it('should identify change in element', () => {
-      const chunks = chunksLib.identifyChunksFromChangedFiles(
-        ['elements/my-special-element/impl.py'],
-        COURSE,
-      );
-      assert.isOk(chunks.elements);
-    });
-
-    it('should identify change in clientFilesCourse', () => {
-      const chunks = chunksLib.identifyChunksFromChangedFiles(
-        ['clientFilesCourse/path/to/file.js'],
-        COURSE,
-      );
-      assert.isOk(chunks.clientFilesCourse);
-    });
-
-    it('should identify change in serverFilesCourse', () => {
-      const chunks = chunksLib.identifyChunksFromChangedFiles(
-        ['serverFilesCourse/path/to/file.js'],
-        COURSE,
-      );
-      assert.isOk(chunks.serverFilesCourse);
-    });
-
     it('should identify simple question', () => {
       const chunks = chunksLib.identifyChunksFromChangedFiles(
         ['questions/simple-question/tests/test.py'],
@@ -420,8 +396,13 @@ describe('chunks', () => {
         const chunks = await chunksLib.selectChunksForCourse(course.id);
         const dependency = chunks.find((chunk) => chunk.type === 'serverFilesCourse')!;
         expect(chunks).toContainEqual(questionChunk);
+        expect(chunks).toContainEqual(
+          retriedChunks.find((chunk) => chunk.type === 'clientFilesCourse')!,
+        );
         expect(dependency.id).not.toBe(initialDependency.id);
-        expect(await publicationDate()).toBe(await chunkDate(dependency.id));
+        const dependencyDate = await publicationDate();
+        expect(dependencyDate).not.toBe(retriedDate);
+        expect(dependencyDate).toBe(await chunkDate(dependency.id));
       });
     });
 
@@ -479,7 +460,7 @@ describe('chunks', () => {
       });
     });
 
-    it('refreshes course assets once when establishing a Git baseline without local questions', async () => {
+    it('tracks course assets across Git and uncommitted edits without local questions', async () => {
       const courseDir = path.join(tempTestCourseDir.path, 'courseWithoutQuestions');
       const { logger } = makeMockLogger();
       const asset = path.join('clientFilesCourse', 'data.txt');
@@ -490,13 +471,14 @@ describe('chunks', () => {
         topics: [],
       });
       await fs.outputFile(assetPath, 'Original asset');
+      await fs.outputFile(path.join(courseDir, 'serverFilesCourse/helper.py'), '# Unchanged');
 
       await withConfig({ chunksGenerator: true }, async () => {
         const { courseId } = await syncOrCreateDiskToSql(courseDir, logger);
         const legacyCourse = await selectCourseById(courseId);
         expect(legacyCourse.commit_hash).toBeNull();
         const baseline = await chunksLib.selectChunksForCourse(courseId);
-        expect(baseline).toMatchObject([{ type: 'clientFilesCourse' }]);
+        const serverChunk = baseline.find((chunk) => chunk.type === 'serverFilesCourse')!;
 
         await syncOrCreateDiskToSql(courseDir, logger);
         expect(await chunksLib.selectChunksForCourse(courseId)).toEqual(baseline);
@@ -509,13 +491,23 @@ describe('chunks', () => {
         await execa('git', ['commit', '-m', 'Update asset'], { cwd: courseDir });
 
         await syncOrCreateDiskToSql(courseDir, logger);
-        const refreshed = await chunksLib.selectChunksForCourse(courseId);
+        expect(await chunksLib.selectChunksForCourse(courseId)).toContainEqual(serverChunk);
         await chunksLib.ensureChunksForCourseAsync(courseId, { type: 'clientFilesCourse' });
         const runtimeDir = chunksLib.getRuntimeDirectoryForCourse(legacyCourse);
         expect(await fs.readFile(path.join(runtimeDir, asset), 'utf8')).toBe('Updated asset');
 
+        await fs.writeFile(assetPath, 'Uncommitted asset');
         await syncOrCreateDiskToSql(courseDir, logger);
-        expect(await chunksLib.selectChunksForCourse(courseId)).toEqual(refreshed);
+        await chunksLib.ensureChunksForCourseAsync(courseId, { type: 'clientFilesCourse' });
+        expect(await fs.readFile(path.join(runtimeDir, asset), 'utf8')).toBe('Uncommitted asset');
+        const refreshed = await chunksLib.selectChunksForCourse(courseId);
+
+        await execa('git', ['add', '--', asset], { cwd: courseDir });
+        await execa('git', ['commit', '-m', 'Commit already archived asset'], { cwd: courseDir });
+        await syncOrCreateDiskToSql(courseDir, logger);
+        expect(new Set(await chunksLib.selectChunksForCourse(courseId))).toEqual(
+          new Set(refreshed),
+        );
       });
     });
 
@@ -1233,7 +1225,7 @@ describe('chunks', () => {
       assert.equal(resolvedContent, '# Shared library code\n');
     });
 
-    it('no-op update does not create duplicate chunks when IDs unchanged', async () => {
+    it('refreshes a dependency chunk without a stored hash only once', async () => {
       const courseDir = tempTestCourseDir.path;
 
       const options = {
@@ -1243,11 +1235,21 @@ describe('chunks', () => {
       };
       await chunksLib.updateChunksForCourse(options);
       const initialChunks = await chunksLib.selectChunksForCourse(course.id);
+      const legacyChunk = initialChunks.find((chunk) => chunk.type === 'clientFilesCourse')!;
+      await sqldb.execute(sql.clear_chunk_content_hash, { chunk_id: legacyChunk.id });
 
       await chunksLib.updateChunksForCourse(options);
-      expect(new Set(await chunksLib.selectChunksForCourse(course.id))).toEqual(
-        new Set(initialChunks),
+      const refreshed = await chunksLib.selectChunksForCourse(course.id);
+      const replacement = refreshed.find((chunk) => chunk.type === legacyChunk.type)!;
+      expect(replacement.id).not.toBe(legacyChunk.id);
+      expect(replacement.content_hash).toBe(legacyChunk.content_hash);
+      expect(replacement.content_hash).toBeTypeOf('string');
+      expect(new Set(refreshed.filter((chunk) => chunk.id !== replacement.id))).toEqual(
+        new Set(initialChunks.filter((chunk) => chunk.id !== legacyChunk.id)),
       );
+
+      await chunksLib.updateChunksForCourse(options);
+      expect(new Set(await chunksLib.selectChunksForCourse(course.id))).toEqual(new Set(refreshed));
     });
   });
 });

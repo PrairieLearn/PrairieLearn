@@ -17,6 +17,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { getLockNameForCoursePath, getOptionalCourseCommitHash } from '../models/course.js';
 import {
+  type CourseDependencyDirectory,
   beginQuestionVersionPublication,
   prepareQuestionVersions,
   writeQuestionVersions,
@@ -200,10 +201,6 @@ interface CourseInstanceChunks {
 }
 
 interface CourseChunks {
-  elements: boolean;
-  elementExtensions: boolean;
-  clientFilesCourse: boolean;
-  serverFilesCourse: boolean;
   questions: Set<string>;
   courseInstances: DefaultMap<string, CourseInstanceChunks>;
 }
@@ -312,10 +309,6 @@ export function identifyChunksFromChangedFiles(
   courseData: CourseData,
 ): CourseChunks {
   const courseChunks: CourseChunks = {
-    elements: false,
-    elementExtensions: false,
-    clientFilesCourse: false,
-    serverFilesCourse: false,
     courseInstances: new DefaultMap(() => ({
       assessments: new Set(),
       clientFilesCourseInstance: false,
@@ -324,18 +317,6 @@ export function identifyChunksFromChangedFiles(
   };
 
   changedFiles.forEach((changedFile) => {
-    if (changedFile.startsWith('elements/')) {
-      courseChunks.elements = true;
-    }
-    if (changedFile.startsWith('elementExtensions/')) {
-      courseChunks.elementExtensions = true;
-    }
-    if (changedFile.startsWith('serverFilesCourse/')) {
-      courseChunks.serverFilesCourse = true;
-    }
-    if (changedFile.startsWith('clientFilesCourse/')) {
-      courseChunks.clientFilesCourse = true;
-    }
     if (changedFile.startsWith('questions/')) {
       // Here's where things get interesting. Questions can be nested in
       // directories, so we need to figure out which of the potentially
@@ -446,8 +427,8 @@ interface DiffChunksOptions {
   courseData: CourseData;
   changedFiles: string[];
   questionsToArchive: Set<string>;
-  dependenciesChanged: boolean;
-  refreshNonQuestionChunks: boolean;
+  dependencyHashes: ReadonlyMap<CourseDependencyDirectory, string>;
+  refreshInstanceAndAssessmentChunks: boolean;
 }
 
 interface ChunksDiff {
@@ -467,22 +448,19 @@ async function diffChunks({
   courseData,
   changedFiles,
   questionsToArchive,
-  dependenciesChanged,
-  refreshNonQuestionChunks,
+  dependencyHashes,
+  refreshInstanceAndAssessmentChunks,
 }: DiffChunksOptions): Promise<ChunksDiff> {
   const rawCourseChunks = await getAllChunksForCourse(courseId);
   // Build a data structure from the result of getAllChunksForCourse so that
   // we can efficiently query to see if a given chunk exists
-  const existingCourseChunks: CourseChunks = {
-    elements: false,
-    elementExtensions: false,
-    serverFilesCourse: false,
-    clientFilesCourse: false,
-    courseInstances: new DefaultMap(() => ({
+  const existingCourseChunks = {
+    dependencyHashes: new Map<CourseDependencyDirectory, string | null>(),
+    courseInstances: new DefaultMap<string, CourseInstanceChunks>(() => ({
       assessments: new Set(),
       clientFilesCourseInstance: false,
     })),
-    questions: new Set(),
+    questions: new Set<string>(),
   };
 
   // Track the entity IDs currently referenced by existing chunks, keyed by their
@@ -517,7 +495,10 @@ async function diffChunks({
       case 'elementExtensions':
       case 'serverFilesCourse':
       case 'clientFilesCourse':
-        existingCourseChunks[courseChunk.type] = true;
+        existingCourseChunks.dependencyHashes.set(
+          courseChunk.type,
+          courseChunk.deleted ? null : courseChunk.content_hash,
+        );
         break;
       case 'question':
         assert(courseChunk.question_name != null);
@@ -551,23 +532,12 @@ async function diffChunks({
   const updatedChunks: ChunkMetadata[] = [];
   const deletedChunks: ChunkMetadata[] = [];
 
-  // First: elements, clientFilesCourse, and serverFilesCourse
-  for (const chunkType of [
-    'elements',
-    'elementExtensions',
-    'clientFilesCourse',
-    'serverFilesCourse',
-  ] as const) {
+  // A legacy or deleted archive has no usable hash and is regenerated once.
+  for (const [chunkType, contentHash] of dependencyHashes) {
     const hasChunkDirectory = await fs.pathExists(path.join(coursePath, chunkType));
-    if (
-      hasChunkDirectory &&
-      (refreshNonQuestionChunks ||
-        !existingCourseChunks[chunkType] ||
-        changedCourseChunks[chunkType] ||
-        dependenciesChanged)
-    ) {
+    if (hasChunkDirectory && existingCourseChunks.dependencyHashes.get(chunkType) !== contentHash) {
       updatedChunks.push({ type: chunkType });
-    } else if (!hasChunkDirectory && existingCourseChunks[chunkType]) {
+    } else if (!hasChunkDirectory && existingCourseChunks.dependencyHashes.has(chunkType)) {
       deletedChunks.push({ type: chunkType });
     }
   }
@@ -645,7 +615,7 @@ async function diffChunks({
         changedCourseChunks.courseInstances.get(ciid)?.clientFilesCourseInstance;
       if (
         hasClientFilesCourseInstanceDirectory &&
-        (refreshNonQuestionChunks ||
+        (refreshInstanceAndAssessmentChunks ||
           !existingCourseInstanceChunk ||
           changedCourseInstanceChunk ||
           courseInstanceIdMismatch)
@@ -678,7 +648,7 @@ async function diffChunks({
           changedCourseChunks.courseInstances.get(ciid)?.assessments.has(tid) ?? false;
         if (
           hasClientFilesAssessmentDirectory &&
-          (refreshNonQuestionChunks ||
+          (refreshInstanceAndAssessmentChunks ||
             !hasExistingAssessment ||
             hasChangedAssessment ||
             assessmentIdMismatch)
@@ -887,8 +857,9 @@ export async function updateChunksForCourse({
   if (changedFiles && oldHash) throw new Error('cannot specify both changedFiles and oldHash');
   const commitHash =
     knownCommitHash === undefined ? await getOptionalCourseCommitHash(coursePath) : knownCommitHash;
-  // Existing non-question archives may be stale when a course starts tracking its Git baseline.
-  const refreshNonQuestionChunks = !changedFiles && oldHash === null && commitHash !== null;
+  // These archives have no content hashes to compare when establishing a Git baseline.
+  const refreshInstanceAndAssessmentChunks =
+    !changedFiles && oldHash === null && commitHash !== null;
   if (!changedFiles && oldHash && commitHash) {
     changedFiles = await identifyChangedFiles(coursePath, oldHash, commitHash);
   }
@@ -906,8 +877,8 @@ export async function updateChunksForCourse({
     courseData,
     changedFiles: changedFiles ?? [],
     questionsToArchive: publication.questionsToArchive,
-    dependenciesChanged: publication.dependenciesChanged,
-    refreshNonQuestionChunks,
+    dependencyHashes: publication.dependencyHashes,
+    refreshInstanceAndAssessmentChunks,
   });
 
   if (
@@ -932,6 +903,7 @@ export async function updateChunksForCourse({
     await sqldb.execute(sql.insert_chunks, {
       course_id: courseId,
       chunks: JSON.stringify(generatedChunks),
+      dependency_hashes: JSON.stringify(Object.fromEntries(publication.dependencyHashes)),
       created_at: publishedAt,
       commit_hash: commitHash,
     });
