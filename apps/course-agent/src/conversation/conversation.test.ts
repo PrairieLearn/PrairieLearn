@@ -688,14 +688,18 @@ it('under Always approve, shows each review in history before asking PrairieLear
     { idempotent: true },
   );
 
-  // A refusal or 4xx rejection leaves the review waiting for the instructor, with the same reply.
+  expect(approved.reply).toMatchObject({
+    success: true,
+    text: expect.stringContaining('Saving and syncing the changes automatically'),
+  });
+
+  // A refusal or 4xx rejection leaves the review waiting for the instructor.
   // A 5xx request may have started the save, so it may or may not have happened.
   const refused = await submit(async () =>
     Response.json({ status: 'refused', message: 'You can no longer edit this course.' }),
   );
   expect(refused.conversation.state.reviewAutoApproving).toBe(false);
   expect(refused.review).toMatchObject({ autoApproved: false, running: false, result: null });
-  expect(refused.reply).toEqual(approved.reply);
   const rejected = await submit(async () => new Response(null, { status: 409 }));
   expect(rejected.conversation.state.reviewAutoApproving).toBe(false);
   expect(rejected.review).toMatchObject({ autoApproved: false, running: false, result: null });
@@ -703,6 +707,10 @@ it('under Always approve, shows each review in history before asking PrairieLear
   expect(failed.review).toMatchObject({
     running: false,
     result: { decision: 'approved', publication: { status: 'unknown' } },
+  });
+  expect(failed.reply).toMatchObject({
+    success: true,
+    text: expect.stringContaining('Automatic saving could not be confirmed'),
   });
 
   // Under Ask first the review waits for the instructor without asking PrairieLearn.
@@ -712,7 +720,11 @@ it('under Always approve, shows each review in history before asking PrairieLear
   );
   expect(manual.requests).toEqual([]);
   expect(manual.part).toHaveProperty('data', { reviewId: manual.conversation.state.reviewId });
-  expect(manual.reply).toEqual(approved.reply);
+  expect(manual.reply).toMatchObject({
+    success: true,
+    text: expect.stringContaining('Submitted the changes for instructor review'),
+  });
+  expect(refused.reply).toEqual(manual.reply);
 });
 
 it('polls a save until PrairieLearn finishes it, then delivers the result', async () => {
@@ -744,7 +756,7 @@ it('polls a save until PrairieLearn finishes it, then delivers the result', asyn
     await conversation.decideReview(reviewId, { decision: 'denied', viaMessage: true }),
   ).toEqual({
     conflict:
-      'This review was already approved, so your message was not sent. Send it again once the course agent continues.',
+      'This review was already approved, so your message was not sent. Send it again once Scout continues.',
   });
   vi.mocked(conversation.schedule).mockClear();
   await conversation.pollAppliedChanges({ reviewId, step: 0 });
@@ -988,7 +1000,7 @@ async function actionConversation(run: () => Promise<Response>) {
   };
 }
 
-const labelRequest = { action: 'student_labels_add_students', input: { uids: ['a@example.com'] } };
+const labelRequest = { action: 'add_students_to_label', input: { uids: ['a@example.com'] } };
 const labelSummary = 'Added 1 student to the label "Extra time".';
 
 it('asks the instructor for an action, runs it once approved, and delivers what happened', async () => {
@@ -1000,7 +1012,7 @@ it('asks the instructor for an action, runs it once approved, and delivers what 
     text: expect.stringContaining('End your turn'),
   });
   const reviewId = conversation.state.reviewId!;
-  expect(reviewParts()).toEqual([{ reviewId, action: 'student_labels_add_students' }]);
+  expect(reviewParts()).toEqual([{ reviewId, action: 'add_students_to_label' }]);
   expect(await request()).toMatchObject({ success: false });
   expect(runs()).toEqual([]);
   await finish();
@@ -1010,7 +1022,7 @@ it('asks the instructor for an action, runs it once approved, and delivers what 
   });
   expect(runs()).toEqual([
     {
-      url: 'https://pl.test/pl/course/1/course_agent/tools/actions/student_labels_add_students',
+      url: 'https://pl.test/pl/course/1/course_agent/tools/actions/add_students_to_label',
       body: { input: labelRequest.input },
     },
   ]);

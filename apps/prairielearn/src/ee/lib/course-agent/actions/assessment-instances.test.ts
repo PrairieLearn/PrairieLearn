@@ -41,66 +41,66 @@ it("changes the time limit on a student's assessment instance, and refuses one o
   const input = { ...assessment, assessment_instance_ids: [assessment_instance_id] };
   const setRemaining = { ...input, change: 'set_remaining_minutes', minutes: 30 };
 
-  expect(COURSE_AGENT_ACTIONS.assessment_instances_set_time_limit.describe(setRemaining)).toBe(
+  expect(COURSE_AGENT_ACTIONS.set_assessment_instance_time_limit.describe(setRemaining)).toBe(
     'Give 1 assessment instance on hw1-automaticTestSuite in Sp15 30 minutes from now',
   );
   await expect(
-    fixture.run('assessment_instances_set_time_limit', {
+    fixture.run('set_assessment_instance_time_limit', {
       ...setRemaining,
       assessment_tid: 'exam1-automaticTestSuite',
     }),
   ).rejects.toThrow(`has no assessment instance with ID ${assessment_instance_id}`);
   await expect(
-    fixture.run('assessment_instances_set_time_limit', {
+    fixture.run('set_assessment_instance_time_limit', {
       ...input,
       change: 'add_minutes',
       minutes: 10,
     }),
-  ).rejects.toThrow('no time limit to add to or subtract from');
+  ).rejects.toThrow('have a time limit to add to or subtract from');
 
-  await expect(fixture.run('assessment_instances_set_time_limit', setRemaining)).resolves.toEqual({
-    summary: 'Changed the time limit on 1 assessment instance.',
+  await expect(fixture.run('set_assessment_instance_time_limit', setRemaining)).resolves.toEqual({
+    summary: 'Updated the time limit on 1 assessment instance.',
   });
   const { date_limit } = await instance();
   expect(date_limit?.getTime()).toBeGreaterThan(Date.now() + 29 * 60_000);
   expect(date_limit?.getTime()).toBeLessThan(Date.now() + 31 * 60_000);
 
   await expect(
-    fixture.run('assessment_instances_set_time_limit', {
+    fixture.run('set_assessment_instance_time_limit', {
       ...input,
       change: 'set_closing_time',
       closing_time: '2400-06-01T15:30',
     }),
   ).resolves.toEqual({
-    summary: 'Changed the time limit on 1 assessment instance.',
+    summary: 'Updated the time limit on 1 assessment instance.',
   });
   expect((await instance()).date_limit).toEqual(new Date('2400-06-01T20:30:00.000Z'));
 
   await execute(sql.close_assessment_instance, { assessment_instance_id });
-  await expect(fixture.run('assessment_instances_set_time_limit', setRemaining)).rejects.toThrow(
-    'closed, so the change does nothing',
+  await expect(fixture.run('set_assessment_instance_time_limit', setRemaining)).rejects.toThrow(
+    'because they are closed',
   );
   await expect(
-    fixture.run('assessment_instances_set_time_limit', {
+    fixture.run('set_assessment_instance_time_limit', {
       ...input,
       change: 'expire_now',
     }),
-  ).rejects.toThrow('already closed, so expire_now does nothing');
+  ).rejects.toThrow('because they are already closed');
   await expect(
-    fixture.run('assessment_instances_set_time_limit', {
+    fixture.run('set_assessment_instance_time_limit', {
       ...input,
       change: 'expire_now',
       reopen_closed: true,
     }),
   ).rejects.toThrow('Cannot use reopen_closed with expire_now');
   await expect(
-    fixture.run('assessment_instances_set_time_limit', {
+    fixture.run('set_assessment_instance_time_limit', {
       ...input,
       change: 'remove_limit',
       reopen_closed: true,
     }),
   ).resolves.toEqual({
-    summary: 'Changed the time limit on 1 assessment instance, reopening 1 that had closed.',
+    summary: 'Updated the time limit on 1 assessment instance (1 reopened).',
   });
   expect(await instance()).toMatchObject({ open: true, date_limit: null });
 });

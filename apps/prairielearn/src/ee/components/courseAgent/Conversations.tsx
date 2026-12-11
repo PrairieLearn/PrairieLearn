@@ -55,10 +55,12 @@ import {
 import { BlockedNotice } from './BlockedNotice.js';
 import { ChatCodeBlock } from './ChatDiff.js';
 import { ConversationStats } from './ConversationStats.js';
+import { CourseAgentHeader } from './CourseAgentHeader.js';
 import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
 import { PlanChecklist, planOf } from './Plan.js';
 import { ReviewCard } from './ReviewCard.js';
+import { ScoutIcon } from './ScoutIcon.js';
 import { ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
@@ -69,58 +71,75 @@ const NEW_CONVERSATION = 'new';
 /** The conversation picker plus the selected conversation's chat. */
 export function Conversations({
   courseId,
+  courseShortName,
   authnUserId,
   chatCsrfToken,
   active,
   showConversationStats,
+  onClose,
 }: {
   courseId: string;
+  courseShortName: string | null;
   authnUserId: string;
   chatCsrfToken: string;
   active: boolean;
   showConversationStats: boolean;
+  onClose: () => void;
 }) {
   const trpc = useTRPC();
   const conversations = useQuery(trpc.courseAgent.list.queryOptions());
   const listError = getAppError<CourseAgentError['List']>(conversations.error);
-  if (conversations.isPending) return <Loading />;
+  if (!conversations.data) {
+    return (
+      <div className="d-flex flex-column flex-grow-1 overflow-hidden">
+        <CourseAgentHeader onClose={onClose} />
+        {conversations.isPending ? (
+          <Loading />
+        ) : (
+          <AppErrorAlert
+            className="m-3"
+            error={listError}
+            render={{ UNKNOWN: ({ message }) => message }}
+          />
+        )}
+      </div>
+    );
+  }
   return (
-    <>
-      {conversations.isError && (
-        <AppErrorAlert
-          className="m-3"
-          error={listError}
-          render={{ UNKNOWN: ({ message }) => message }}
-        />
-      )}
-      {conversations.data && (
-        <ConversationPicker
-          conversations={conversations.data}
-          courseId={courseId}
-          authnUserId={authnUserId}
-          chatCsrfToken={chatCsrfToken}
-          active={active}
-          showConversationStats={showConversationStats}
-        />
-      )}
-    </>
+    <ConversationPicker
+      conversations={conversations.data}
+      listError={conversations.isError ? listError : null}
+      courseId={courseId}
+      courseShortName={courseShortName}
+      authnUserId={authnUserId}
+      chatCsrfToken={chatCsrfToken}
+      active={active}
+      showConversationStats={showConversationStats}
+      onClose={onClose}
+    />
   );
 }
 
 function ConversationPicker({
   conversations,
+  listError,
   showConversationStats,
   courseId,
+  courseShortName,
   authnUserId,
   chatCsrfToken,
   active,
+  onClose,
 }: {
   conversations: StaffCourseAgentConversation[];
+  listError: ReturnType<typeof getAppError<CourseAgentError['List']>>;
   courseId: string;
+  courseShortName: string | null;
   authnUserId: string;
   chatCsrfToken: string;
   active: boolean;
   showConversationStats: boolean;
+  onClose: () => void;
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -176,64 +195,131 @@ function ConversationPicker({
   const submitNew = (event?: SyntheticEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if (!text || create.isPending) return;
+    if ((!text && drafts.attachments.length === 0) || create.isPending) return;
     setInitialAttachments(drafts.attachments);
-    create.mutate({ text, approvalMode: newApprovalMode });
+    create.mutate({
+      text,
+      filenames: text ? [] : drafts.attachments.map(({ file }) => file.name),
+      approvalMode: newApprovalMode,
+    });
     setDraft('');
   };
+
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyTooltipShown, setHistoryTooltipShown] = useState(false);
+  const historyToggleRef = useRef<HTMLButtonElement>(null);
+
+  const headerActions = (
+    <>
+      <Dropdown
+        align="end"
+        show={historyOpen}
+        onToggle={(nextShow) => {
+          setHistoryOpen(nextShow);
+          if (nextShow) setHistoryTooltipShown(false);
+        }}
+      >
+        <OverlayTrigger
+          placement="bottom"
+          show={historyTooltipShown}
+          tooltip={{ body: 'Chat history', props: { id: 'scout-chat-history-tooltip' } }}
+          // Skip programmatic focus returning to the toggle after selecting a conversation with a mouse.
+          onToggle={(nextShow) => {
+            const toggleElement = historyToggleRef.current;
+            setHistoryTooltipShown(
+              nextShow &&
+                !historyOpen &&
+                toggleElement !== null &&
+                (toggleElement.matches(':hover') || toggleElement.matches(':focus-visible')),
+            );
+          }}
+        >
+          <Dropdown.Toggle
+            ref={historyToggleRef}
+            variant="ghost"
+            size="sm"
+            className="course-agent-icon-button course-agent-history-toggle text-body-secondary"
+            aria-label="Chat history"
+            disabled={create.isPending}
+          >
+            <i className="bi bi-clock-history" aria-hidden="true" />
+          </Dropdown.Toggle>
+        </OverlayTrigger>
+        <Dropdown.Menu
+          className="overflow-y-auto"
+          style={{
+            width: 'min(18rem, calc(var(--course-agent-width, 100vw) - 2rem))',
+            maxHeight: '50vh',
+          }}
+        >
+          <Dropdown.Header>Chat history</Dropdown.Header>
+          {conversations.length === 0 ? (
+            <Dropdown.ItemText className="small text-body-secondary">
+              No conversations yet
+            </Dropdown.ItemText>
+          ) : (
+            conversations.map((conversation) => {
+              const isSelected = conversation.id === selectedId;
+              return (
+                <Dropdown.Item
+                  key={conversation.id}
+                  as="button"
+                  type="button"
+                  active={isSelected}
+                  className="d-flex align-items-center justify-content-between gap-2"
+                  onClick={() => setPickedId(conversation.id)}
+                >
+                  <span className="text-truncate">{conversation.title}</span>
+                  {isSelected && <i className="bi bi-check2 flex-shrink-0" aria-hidden="true" />}
+                </Dropdown.Item>
+              );
+            })
+          )}
+        </Dropdown.Menu>
+      </Dropdown>
+      <OverlayTrigger
+        placement="bottom"
+        tooltip={{ body: 'New conversation', props: { id: 'new-course-agent-conversation' } }}
+      >
+        <Button
+          variant="outline-secondary"
+          size="sm"
+          className="course-agent-icon-button"
+          aria-label="New conversation"
+          disabled={create.isPending}
+          onClick={() => {
+            setPickedId(NEW_CONVERSATION);
+            setDraft('');
+            drafts.clear();
+            create.reset();
+          }}
+        >
+          <i className="bi bi-plus-lg" aria-hidden="true" />
+        </Button>
+      </OverlayTrigger>
+    </>
+  );
 
   const createError = getAppError<CourseAgentError['Create']>(create.error);
   return (
     <div className="d-flex flex-column flex-grow-1 overflow-hidden">
-      <div className="d-flex gap-2 align-items-center border-bottom p-3">
-        <Dropdown className="flex-grow-1" style={{ minWidth: 0 }}>
-          <Dropdown.Toggle
-            variant="light"
-            className="border bg-white w-100 d-flex justify-content-between align-items-center gap-2"
-            aria-label="Conversation"
-            disabled={conversations.length === 0 || create.isPending}
-          >
-            <span className="text-truncate">
-              {selectedConversation?.title ?? 'New conversation'}
-            </span>
-          </Dropdown.Toggle>
-          <Dropdown.Menu className="w-100 overflow-y-auto" style={{ maxHeight: '50vh' }}>
-            {conversations.map((conversation) => (
-              <Dropdown.Item
-                key={conversation.id}
-                as="button"
-                active={conversation.id === selectedId}
-                onClick={() => setPickedId(conversation.id)}
-              >
-                <span className="d-block text-truncate">{conversation.title}</span>
-              </Dropdown.Item>
-            ))}
-          </Dropdown.Menu>
-        </Dropdown>
-        <OverlayTrigger
-          placement="bottom"
-          tooltip={{ body: 'New conversation', props: { id: 'new-course-agent-conversation' } }}
-        >
-          <Button
-            variant="outline-primary"
-            className="flex-shrink-0"
-            aria-label="New conversation"
-            disabled={create.isPending}
-            onClick={() => {
-              setPickedId(NEW_CONVERSATION);
-              setDraft('');
-              drafts.clear();
-              create.reset();
-            }}
-          >
-            <i className="bi bi-plus-lg" aria-hidden="true" />
-          </Button>
-        </OverlayTrigger>
-      </div>
+      <CourseAgentHeader
+        title={selectedConversation?.title}
+        actions={headerActions}
+        onClose={onClose}
+      />
+      {listError && (
+        <AppErrorAlert
+          className="m-3"
+          error={listError}
+          render={{ UNKNOWN: ({ message }) => message }}
+        />
+      )}
       {selectedId && active ? (
         <Chat
           key={selectedId}
           courseId={courseId}
+          courseShortName={courseShortName}
           conversationId={selectedId}
           showConversationStats={showConversationStats}
           chatCsrfToken={chatCsrfToken}
@@ -250,14 +336,17 @@ function ConversationPicker({
         />
       ) : active ? (
         <FileDropArea enabled={!create.isPending} onDrop={drafts.add}>
-          <div className="flex-grow-1 overflow-auto p-3" style={{ minHeight: 0 }}>
+          <div
+            className="flex-grow-1 overflow-auto p-3 d-flex flex-column"
+            style={{ minHeight: 0 }}
+          >
             {create.isPending ? (
               <div className="d-flex flex-column gap-3">
-                <UserMessage text={create.variables.text} entering />
+                {create.variables.text && <UserMessage text={create.variables.text} entering />}
                 <PendingStatus label="Starting sandbox…" />
               </div>
             ) : (
-              <EmptyConversation onStart={starter.start} />
+              <EmptyConversation courseShortName={courseShortName} onStart={starter.start} />
             )}
             {create.isError && (
               <AppErrorAlert error={createError} render={{ UNKNOWN: ({ message }) => message }} />
@@ -313,10 +402,28 @@ function useStarterPrompt(setDraft: (draft: string) => void) {
   return { composerRef, start };
 }
 
-function EmptyConversation({ onStart }: { onStart: (text: string) => void }) {
+function EmptyConversation({
+  courseShortName,
+  onStart,
+}: {
+  courseShortName: string | null;
+  onStart: (text: string) => void;
+}) {
   return (
-    <div className="my-3">
-      <h3 className="h5 mb-3">What can I help with?</h3>
+    <div className="my-auto py-3">
+      <div className="text-center mb-4">
+        <div
+          className="rounded-4 border bg-body-tertiary d-inline-flex align-items-center justify-content-center mb-3"
+          style={{ width: '3.5rem', height: '3.5rem' }}
+          aria-hidden="true"
+        >
+          <ScoutIcon size={34} />
+        </div>
+        <h3 className="h5 mb-1">What can I help with?</h3>
+        <p className="small text-body-secondary mb-0">
+          Ask Scout anything about {courseShortName?.trim() || 'your course'}.
+        </p>
+      </div>
       <div className="course-agent-starters">
         {STARTER_PROMPTS.map(({ icon, text }) => (
           <StarterPromptButton key={text} icon={icon} text={text} onStart={onStart} />
@@ -423,7 +530,7 @@ function ActivityStatus({
     <div className={clsx('small text-body-secondary', !shown && 'visually-hidden')} role="status">
       {/* The time changes every second, too often to announce. */}
       <span className="visually-hidden">
-        {startingSandbox ? 'Starting sandbox…' : 'The course agent is working…'}
+        {startingSandbox ? 'Starting sandbox…' : 'Scout is working…'}
       </span>
       <span className="d-flex gap-2" aria-hidden="true">
         <span className="course-agent-shimmer">
@@ -442,6 +549,7 @@ function ActivityStatus({
 
 function Chat({
   courseId,
+  courseShortName,
   conversationId,
   chatCsrfToken,
   initialMessage,
@@ -451,6 +559,7 @@ function Chat({
   onApprovalModeChosen,
 }: {
   courseId: string;
+  courseShortName: string | null;
   conversationId: string;
   showConversationStats: boolean;
   chatCsrfToken: string;
@@ -795,7 +904,8 @@ function Chat({
   const submit = (event?: SyntheticEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if (!text || !connected || sending || deny.isPending || steering) return;
+    if (!text && drafts.attachments.length === 0) return;
+    if (!connected || sending || deny.isPending || steering) return;
     if (canSteer) {
       if (tooLongToSteer) return;
       const steer = { id: crypto.randomUUID(), text, location: currentPageLocation() };
@@ -839,12 +949,16 @@ function Chat({
         aria-label="Conversation"
       >
         {/* Extra room under the last message keeps it from sitting against the message box. */}
-        <div ref={stickToBottom.contentRef} className="d-flex flex-column gap-3 p-3 pb-5">
+        <div
+          ref={stickToBottom.contentRef}
+          className="d-flex flex-column gap-3 p-3 pb-5"
+          style={{ minHeight: '100%' }}
+        >
           {!showInitialText && !historyReady && !connectionError && !connectionFailed && (
             <Loading />
           )}
           {historyReady && !showInitialText && !sending && messages.length === 0 && (
-            <EmptyConversation onStart={starter.start} />
+            <EmptyConversation courseShortName={courseShortName} onStart={starter.start} />
           )}
           {messages.map((message, index) => (
             <Message
@@ -868,7 +982,7 @@ function Chat({
               }}
             />
           ))}
-          {showInitialText && <UserMessage text={initialText} />}
+          {showInitialText && initialText && <UserMessage text={initialText} />}
           {/* Stop can end the stream before history records the review, which would otherwise
               leave the conversation waiting on a review with no card to decide it. */}
           {historyReady &&
@@ -894,7 +1008,7 @@ function Chat({
             <div key={id} className="d-flex flex-column gap-1 opacity-75">
               <UserMessage text={text} entering />
               <small className="align-self-end text-body-secondary">
-                The agent will read this when it finishes its current step.
+                Scout will read this after finishing the current step.
               </small>
             </div>
           ))}
@@ -907,15 +1021,13 @@ function Chat({
           )}
           {lifecycle?.sandboxLost && (
             <Alert variant="warning">
-              The course agent stopped unexpectedly and lost the changes it made since it last
-              paused. Reviews you already decided are not affected; each shows what was saved.
+              Scout stopped unexpectedly and lost any changes made since the last pause. Reviews you
+              already decided are not affected; each shows what was saved.
             </Alert>
           )}
           {(lifecycle?.status === 'stopping' || lifecycle?.status === 'suspending') && (
             <p className="small text-body-secondary mb-0" role="status">
-              {lifecycle.status === 'stopping'
-                ? 'Stopping the course agent…'
-                : 'Pausing the course agent…'}
+              {lifecycle.status === 'stopping' ? 'Stopping…' : 'Pausing…'}
             </p>
           )}
           {resume.isError && (
@@ -936,9 +1048,7 @@ function Chat({
             />
           )}
           {(connectionError || connectionFailed) && (
-            <Alert variant="danger">
-              Could not connect to the course agent.{!connectionError && ' Reconnecting…'}
-            </Alert>
+            <Alert variant="danger">Could not connect.{!connectionError && ' Reconnecting…'}</Alert>
           )}
           {error && (
             <Alert variant="danger" className="mb-0">
@@ -956,16 +1066,16 @@ function Chat({
           replyDenies
             ? 'Explain what to do instead…'
             : inputRequestOpen
-              ? 'Reply to the agent, or ask something else…'
+              ? 'Reply, or ask something else…'
               : undefined
         }
         sendLabel={replyDenies ? 'Deny and send' : undefined}
         pending={sending || deny.isPending || steering}
         notice={
           waitingToSendFiles
-            ? 'You can send files once the agent finishes.'
+            ? 'You can send files once Scout finishes.'
             : tooLongToSteer
-              ? 'This message is too long to send while the agent works. Shorten it, or send it once the agent finishes.'
+              ? 'This message is too long to send while Scout works. Shorten it, or send it once Scout finishes.'
               : undefined
         }
         sendWhileRunning={canSteer && !tooLongToSteer}
@@ -993,7 +1103,7 @@ function Composer({
   onDraftChange,
   onSubmit,
   disabled,
-  placeholder = 'Ask the course agent…',
+  placeholder = 'Ask Scout…',
   sendLabel = 'Send',
   pending = false,
   notice,
@@ -1124,7 +1234,12 @@ function Composer({
                 size="sm"
                 className="course-agent-icon-button"
                 aria-label={sendLabel}
-                disabled={!draft.trim() || disabled || pending || invalidAttachment}
+                disabled={
+                  (!draft.trim() && attachments.length === 0) ||
+                  disabled ||
+                  pending ||
+                  invalidAttachment
+                }
               >
                 {pending ? (
                   <Spinner animation="border" size="sm" aria-hidden="true" />
@@ -1199,7 +1314,7 @@ function Message({
     return (
       <div className="d-flex flex-column align-items-end gap-2">
         <SentAttachments message={message} uploadsUrl={uploadsUrl} />
-        <UserMessage text={text} entering={entering} />
+        {text.trim() && <UserMessage text={text} entering={entering} />}
       </div>
     );
   }

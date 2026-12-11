@@ -1,5 +1,7 @@
 import type { UIMessageChunk } from 'ai';
 
+import type { CourseActionCatalog } from '@prairielearn/course-agent-types';
+
 import type { DynamicToolCallParams } from '../../generated/types/v2/DynamicToolCallParams.js';
 
 import type { CodexAppServerClient, ToolReply, TurnInput } from './codex.js';
@@ -30,6 +32,8 @@ export class SandboxTurn {
       prepare: () => Promise<void>;
       /** Runs alongside the runner start; the thread starts only after both finish. */
       addCourseFiles?: () => Promise<void>;
+      /** Loads PrairieLearn's action catalog in parallel with startup when starting a new thread. */
+      loadActions?: (signal: AbortSignal) => Promise<CourseActionCatalog['actions'] | null>;
       thread: Parameters<CodexAppServerClient['thread']>[0];
       /** The course's timezone, for the sandbox's clock. */
       timezone?: string;
@@ -96,16 +100,22 @@ export class SandboxTurn {
     try {
       await options.prepare();
       this.abort.signal.throwIfAborted();
-      // Wait for both even if one fails, so failed startup cleanup never races a step still running.
-      const [files, runner] = await Promise.allSettled([
+      // Wait for all even if one fails, so failed startup cleanup never races a step still running.
+      const [files, runner, actions] = await Promise.allSettled([
         options.addCourseFiles?.(),
         this.native.connect(options.timezone).then(() => options.log('turn_runner_connected')),
+        options.thread.threadId === null ? options.loadActions?.(this.abort.signal) : undefined,
       ]);
       if (files.status === 'rejected') throw files.reason;
       if (runner.status === 'rejected') throw runner.reason;
+      if (actions.status === 'rejected') throw actions.reason;
       if (options.addCourseFiles) options.log('turn_workspace_ready');
       this.abort.signal.throwIfAborted();
-      options.onThread(await this.native.thread(options.thread));
+      options.onThread(
+        await this.native.thread(
+          actions.value ? { ...options.thread, actions: actions.value } : options.thread,
+        ),
+      );
       this.abort.signal.throwIfAborted();
       options.onReady();
       this.abort.signal.throwIfAborted();

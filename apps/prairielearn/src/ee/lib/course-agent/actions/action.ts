@@ -40,14 +40,24 @@ interface CourseActionResponse {
   summary: string;
 }
 
+/** Hints for MCP clients deciding whether to prompt before running a write action. */
+interface CourseActionAnnotations {
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+}
+
 /**
  * Typed authoring definition passed to `courseAction`, `courseInstanceAction`, or
  * `assessmentAction`. `describe` and `run` receive validated `z.infer<Schema>` input and the
  * builder's scoped context.
  */
 interface CourseActionDefinition<Schema extends z.ZodObject, Context extends CourseActionContext> {
+  /** Short human-readable title shown by MCP clients. */
+  title: string;
   /** What the action does, in a sentence or two, for the caller. */
   description: string;
+  /** Safety/idempotency hints exposed as MCP tool annotations. */
+  annotations: CourseActionAnnotations;
   /** What this request does, in one plain sentence for the instructor's card, from the input alone. */
   describe: (input: z.infer<Schema>) => string;
   /** Every rule on the input that needs no lookup. */
@@ -65,7 +75,9 @@ interface CourseActionDefinition<Schema extends z.ZodObject, Context extends Cou
  * parses it against `input`, checks authorization, and dispatches to the underlying definition.
  */
 export interface CourseAction {
+  title: string;
   description: string;
+  annotations: CourseActionAnnotations;
   input: z.ZodObject;
   /** The card's sentence for this input, or null if the input does not parse. */
   describe: (input: unknown) => string | null;
@@ -89,18 +101,15 @@ export function count(n: number, noun: string) {
   return `${n} ${noun}${n === 1 ? '' : 's'}`;
 }
 
-/** Deduplicates positive integer IDs in Postgres's canonical decimal form (stripping leading zeros). */
-export function canonicalIds(ids: string[]) {
-  return [...new Set(ids.map((id) => BigInt(id).toString()))];
-}
-
 function build<Schema extends z.ZodObject, Context extends CourseActionContext>(
   definition: CourseActionDefinition<Schema, Context>,
   /** Finds where the action runs, with the user's roles there, and refuses if they lack the role. */
   locate: (user: User, course_id: string, input: z.infer<Schema>) => Promise<Context>,
 ): CourseAction {
   return {
+    title: definition.title,
     description: definition.description,
+    annotations: definition.annotations,
     input: definition.input,
     describe: (raw) => {
       const parsed = definition.input.safeParse(raw);

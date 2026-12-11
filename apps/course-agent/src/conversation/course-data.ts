@@ -20,7 +20,7 @@ const JsonSchemaProperty = z.looseObject({
 const ColumnSchema = JsonSchemaProperty.extend({
   anyOf: z.array(JsonSchemaProperty).optional(),
 });
-const SchemaResponse = z.object({
+const LegacySchemaResponse = z.object({
   version: z.number(),
   datasets: z.record(
     z.string(),
@@ -30,6 +30,8 @@ const SchemaResponse = z.object({
     }),
   ),
 });
+// TODO: Drop `LegacySchemaResponse` and `describeSchema` once PrairieLearn deploys `description`.
+const SchemaResponse = z.union([z.object({ description: z.string() }), LegacySchemaResponse]);
 
 /** One line per column, such as `graded_at (date-time, nullable): Null if not graded.` */
 function describeColumn(name: string, property: z.infer<typeof ColumnSchema>) {
@@ -49,7 +51,7 @@ function describeColumn(name: string, property: z.infer<typeof ColumnSchema>) {
   return `  ${name} (${type}${nullable ? ', nullable' : ''})${description ? `: ${description}` : ''}`;
 }
 
-function describeSchema(schema: z.infer<typeof SchemaResponse>) {
+function describeSchema(schema: z.infer<typeof LegacySchemaResponse>) {
   return [
     `Course datasets (API version ${schema.version}). IDs are strings; timestamps are ISO 8601 in UTC, so convert them to the course instance's display_timezone before grouping by day. Results carry course_instance_short_name, assessment_tid, and qid, the directory names in the course files, so filter by those rather than looking up IDs. Select the columns you need; any column can be filtered (eq, lt, lte, gt, gte, or in with a list of up to ${COURSE_DATA_MAX_IN_VALUES} values) or sorted on.`,
     ...Object.entries(schema.datasets).flatMap(([name, dataset]) => [
@@ -138,7 +140,12 @@ export async function listCourseDatasets(context: PrairieLearnContext): Promise<
   if (!response.ok) {
     return { success: false, text: `${response.status}: ${await errorMessage(response)}` };
   }
-  return { success: true, text: describeSchema(SchemaResponse.parse(await response.json())) };
+  const parsed = SchemaResponse.parse(await response.json());
+  // Prefer PrairieLearn's rendered description; fall back locally only until PrairieLearn deploys it.
+  return {
+    success: true,
+    text: 'description' in parsed ? parsed.description : describeSchema(parsed),
+  };
 }
 
 /**
