@@ -53,7 +53,12 @@ export function registerGetSkillTool(server: McpServer, auth: McpAuth, catalog: 
           .optional()
           .describe("One of the skill's other files, as listed with its instructions."),
       }),
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     (args) => runTool('get_skill', auth, () => getSkill(catalog, args)),
   );

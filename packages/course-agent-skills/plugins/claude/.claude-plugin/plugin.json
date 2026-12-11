@@ -1,0 +1,16 @@
+{
+  "name": "prairielearn",
+  "version": "0.1.0",
+  "description": "Manage PrairieLearn courses, analyze student performance, author questions, and sync course repositories.",
+  "author": {
+    "name": "PrairieLearn",
+    "email": "support@prairielearn.com",
+    "url": "https://www.prairielearn.com"
+  },
+  "homepage": "https://www.prairielearn.com",
+  "repository": "https://github.com/PrairieLearn/PrairieLearn",
+  "license": "AGPL-3.0-only",
+  "keywords": ["prairielearn", "education", "assessments", "course-management", "questions"],
+  "icon": "./.claude-plugin/icon.png",
+  "privacyPolicyUrl": "https://www.prairielearn.com/legal/privacy"
+}

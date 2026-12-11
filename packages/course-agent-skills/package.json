@@ -15,6 +15,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:plugins": "node scripts/build-plugins.mjs",
     "clean": "rimraf dist"
   }
 }
