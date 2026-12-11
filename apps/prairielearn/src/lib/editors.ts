@@ -24,7 +24,12 @@ import {
 } from '../models/course.js';
 import { selectQuestionsForCourseInstanceCopy } from '../models/question.js';
 import { type AssessmentJsonInput, type CalculatorType } from '../schemas/infoAssessment.js';
+import { planAssessmentClientFilesSync } from '../sync/assessmentClientFiles.js';
 import { type AssessmentEdit, assessmentEditPreservesSharing } from '../sync/assessmentEdit.js';
+import {
+  type AssessmentLifecycle,
+  readPrivateAssessmentLifecycleChange,
+} from '../sync/assessmentLifecycle.js';
 import * as courseDB from '../sync/course-db.js';
 import { questionAssessmentEditPreservesSharing } from '../sync/questionAssessmentSync.js';
 import { type QuestionDeletion } from '../sync/questionDeleteSync.js';
@@ -177,6 +182,7 @@ interface WriteResult {
   pathsToAdd: string[];
   commitMessage: string;
   deletedQuestions?: QuestionDeletion['questions'];
+  assessmentLifecycle?: AssessmentLifecycle;
 }
 
 export abstract class Editor {
@@ -313,6 +319,7 @@ export abstract class Editor {
         const initialRevision = await getCourseCommitHash(this.course.path);
         const editedPaths = new Set<string>();
         let questionDeletion: QuestionDeletion | undefined;
+        let assessmentLifecycle: AssessmentLifecycle | undefined;
 
         const writeAndCommitChanges = async (baseRevision: string) => {
           job.data.saveAttempted = true;
@@ -322,6 +329,7 @@ export abstract class Editor {
           // retry resets to newer remote files. No part may be written before validation.
           await beforeWrite?.(job);
           const writeResult = await this.write();
+          assessmentLifecycle = writeResult?.assessmentLifecycle;
           questionDeletion = writeResult?.deletedQuestions && {
             baseRevision,
             questions: writeResult.deletedQuestions,
@@ -379,6 +387,13 @@ export abstract class Editor {
             changedSyncFingerprintKeys(this.course.sync_state?.fingerprint ?? null, fingerprint)
               .length === 0 &&
             ((await changesOnlyQuestionContentOrTitles(this.course.path, startGitHash, revision)) ||
+              (assessmentLifecycle &&
+                (await readPrivateAssessmentLifecycleChange({
+                  course: this.course,
+                  oldHash: startGitHash,
+                  newHash: revision,
+                  edit: assessmentLifecycle,
+                }))) ||
               (assessmentEdit &&
                 (await assessmentEditPreservesSharing({
                   coursePath: this.course.path,
@@ -392,6 +407,14 @@ export abstract class Editor {
                   oldHash: startGitHash,
                   newHash: revision,
                   infoPath: questionAssessmentEdit,
+                }))) ||
+              (!assessmentEdit &&
+                !assessmentLifecycle &&
+                (await planAssessmentClientFilesSync({
+                  course: this.course,
+                  oldHash: startGitHash,
+                  newHash: revision,
+                  editedPaths,
                 }))))
           ) {
             return;
@@ -467,6 +490,7 @@ export abstract class Editor {
               forceFull: hasIncomingRemoteChanges,
               questionDeletion: job.data.saveSucceeded ? questionDeletion : undefined,
               assessmentEdit: job.data.saveSucceeded ? assessmentEdit : undefined,
+              assessmentLifecycle: job.data.saveSucceeded ? assessmentLifecycle : undefined,
               questionAssessmentEdit: job.data.saveSucceeded ? questionAssessmentEdit : undefined,
             }),
             job,
@@ -653,7 +677,7 @@ export class AssessmentCopyEditor extends Editor {
     this.uuid = crypto.randomUUID();
   }
 
-  async write() {
+  async write(): Promise<WriteResult> {
     assert(this.course_instance.short_name, 'course_instance.short_name is required');
     assert(this.assessment.tid, 'assessment.tid is required');
 
@@ -732,6 +756,12 @@ export class AssessmentCopyEditor extends Editor {
     return {
       pathsToAdd: [assessmentPath],
       commitMessage: `${this.course_instance.short_name}: copy assessment ${this.assessment.tid} to ${tid}`,
+      assessmentLifecycle: {
+        kind: 'copy',
+        courseInstanceId: this.course_instance.id,
+        tid,
+        uuid: this.uuid,
+      },
     };
   }
 }
@@ -797,7 +827,7 @@ export class AssessmentRenameEditor extends Editor {
     this.assessment = assessment;
   }
 
-  async write() {
+  async write(): Promise<WriteResult | null> {
     assert(this.course_instance.short_name, 'course_instance.short_name is required');
     assert(this.assessment.tid, 'assessment.tid is required');
 
@@ -837,6 +867,15 @@ export class AssessmentRenameEditor extends Editor {
     return {
       pathsToAdd: [oldPath, newPath],
       commitMessage: `${this.course_instance.short_name}: rename assessment ${this.assessment.tid} to ${this.tid_new}`,
+      assessmentLifecycle: this.assessment.uuid
+        ? {
+            kind: 'rename',
+            courseInstanceId: this.course_instance.id,
+            tid: this.tid_new,
+            uuid: this.assessment.uuid,
+            previous: { id: this.assessment.id, tid: this.assessment.tid },
+          }
+        : undefined,
     };
   }
 }
@@ -878,7 +917,7 @@ export class AssessmentAddEditor extends Editor {
     this.module = params.module;
   }
 
-  async write() {
+  async write(): Promise<WriteResult> {
     assert(this.course_instance.short_name, 'course_instance.short_name is required');
 
     debug('AssessmentAddEditor: write()');
@@ -958,6 +997,12 @@ export class AssessmentAddEditor extends Editor {
     return {
       pathsToAdd: [assessmentPath],
       commitMessage: `${this.course_instance.short_name}: add assessment ${tid}`,
+      assessmentLifecycle: {
+        kind: 'create',
+        courseInstanceId: this.course_instance.id,
+        tid,
+        uuid: this.uuid,
+      },
     };
   }
 }
@@ -2793,6 +2838,7 @@ export class MultiEditor extends Editor {
   async write() {
     const pathsToAdd = new Set<string>();
     const commitMessages: string[] = [];
+    const assessmentEdits: AssessmentLifecycle[] = [];
 
     let didChange = false;
 
@@ -2802,6 +2848,7 @@ export class MultiEditor extends Editor {
         didChange = true;
         result.pathsToAdd.forEach((path) => pathsToAdd.add(path));
         commitMessages.push(result.commitMessage);
+        if (result.assessmentLifecycle) assessmentEdits.push(result.assessmentLifecycle);
       }
     }
 
@@ -2810,6 +2857,7 @@ export class MultiEditor extends Editor {
     return {
       pathsToAdd: Array.from(pathsToAdd),
       commitMessage: commitMessages.join('; '),
+      assessmentLifecycle: assessmentEdits.length === 1 ? assessmentEdits[0] : undefined,
     };
   }
 }

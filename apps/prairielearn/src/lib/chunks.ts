@@ -973,6 +973,44 @@ export async function prepareQuestionContentChunks({
   };
 }
 
+/** Prepare the new archive and resolve the chunk to supersede before updating the assessment. */
+export async function prepareAssessmentClientFilesChunk({
+  coursePath,
+  courseId,
+  commitHash,
+  courseInstanceName,
+  assessmentName,
+  previousAssessmentId,
+  remove = false,
+}: {
+  coursePath: string;
+  courseId: string;
+  commitHash: string;
+  courseInstanceName: string;
+  assessmentName: string;
+  previousAssessmentId?: string;
+  remove?: boolean;
+}): Promise<PreparedChunks> {
+  const chunk: ChunkMetadata = {
+    type: 'clientFilesAssessment',
+    courseInstanceName,
+    assessmentName,
+  };
+  const updatedChunks = remove ? [] : [chunk];
+  const replacedChunkIds = previousAssessmentId
+    ? await sqldb.queryScalars(
+        sql.select_current_assessment_client_chunk_ids,
+        { course_id: courseId, assessment_ids: [previousAssessmentId] },
+        IdSchema,
+      )
+    : [];
+  return {
+    changes: { updatedChunks, deletedChunks: remove ? [chunk] : [], replacedChunkIds },
+    generatedChunks: remove ? [] : await createAndUploadChunks(coursePath, courseId, updatedChunks),
+    commitHash,
+  };
+}
+
 export async function prepareChunksForCourse({
   coursePath,
   courseId,
