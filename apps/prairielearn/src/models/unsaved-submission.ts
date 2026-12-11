@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
-import { execute, loadSqlEquiv, queryScalar } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryOptionalRow } from '@prairielearn/postgres';
 
-import type { UnsavedSubmission } from '../lib/db-types.js';
+import { type UnsavedSubmission, UnsavedSubmissionSchema } from '../lib/db-types.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -44,7 +44,7 @@ export async function deleteUnsavedSubmission({
   await execute(sql.delete_unsaved_submission, { instance_question_id, user_id, uuid });
 }
 
-export async function hasUnsavedSubmission({
+export async function selectOptionalUnsavedSubmission({
   instance_question_id,
   user_id,
   variant_id,
@@ -52,10 +52,47 @@ export async function hasUnsavedSubmission({
   instance_question_id: string;
   user_id: string;
   variant_id: string;
-}): Promise<boolean> {
-  return await queryScalar(
-    sql.has_unsaved_submission,
+}): Promise<(UnsavedSubmission & { revision: string }) | null> {
+  return await queryOptionalRow(
+    sql.select_optional_unsaved_submission,
     { instance_question_id, user_id, variant_id },
-    z.boolean(),
+    UnsavedSubmissionSchema.extend({ revision: z.string() }),
+  );
+}
+
+export async function selectOptionalUnsavedSubmissionMetadata({
+  instance_question_id,
+  user_id,
+  variant_id,
+}: {
+  instance_question_id: string;
+  user_id: string;
+  variant_id: string;
+}): Promise<{ updated_at: Date; revision: string } | null> {
+  return await queryOptionalRow(
+    sql.select_optional_unsaved_submission_metadata,
+    { instance_question_id, user_id, variant_id },
+    UnsavedSubmissionSchema.pick({ updated_at: true }).extend({ revision: z.string() }),
+  );
+}
+
+export async function deleteUnsavedSubmissionRevision({
+  instance_question_id,
+  user_id,
+  variant_id,
+  revision,
+}: {
+  instance_question_id: string;
+  user_id: string;
+  variant_id: string;
+  revision: string;
+}): Promise<boolean> {
+  return (
+    (await execute(sql.delete_unsaved_submission_revision, {
+      instance_question_id,
+      user_id,
+      variant_id,
+      revision,
+    })) > 0
   );
 }

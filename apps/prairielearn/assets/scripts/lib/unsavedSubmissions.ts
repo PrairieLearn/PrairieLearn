@@ -12,15 +12,46 @@ export function initializeUnsavedSubmissions(
   config: InstanceQuestionTrpcClientOptions & { uuid: string; discardUrl: string },
 ): () => void {
   const client = createInstanceQuestionTrpcClient(config);
+  const banner = document.getElementById('unsaved-submission-recovery');
+  const actions = banner?.querySelector<HTMLFieldSetElement>('[data-recovery-actions]');
+  const container = form.closest('.question-container')!;
+  let replacementTimer: number | undefined;
+  let replacementReady = false;
   let capturing = false;
   let lastAnswer: string | undefined;
   let attemptedCapture = false;
   let navigation: BeforeUnloadEvent | undefined;
 
+  const updateReplacementTimer = (dirty: boolean) => {
+    if (!dirty || banner?.dataset.keepDraft) {
+      window.clearTimeout(replacementTimer);
+      replacementTimer = undefined;
+      replacementReady = false;
+    } else if (replacementTimer === undefined) {
+      replacementTimer = window.setTimeout(() => {
+        replacementReady = true;
+        void capture();
+      }, 120_000);
+    }
+  };
+
+  const handleEdit = () => {
+    if (banner?.isConnected) {
+      // Let custom elements serialize their edits before checking the form.
+      queueMicrotask(() => updateReplacementTimer(isQuestionFormDirty(form)));
+    }
+  };
+
   const capture = async () => {
     if (capturing) return;
     const fields = getQuestionFormData(form);
-    if (!attemptedCapture && !isQuestionFormDirty(form, fields)) return;
+    const dirty = isQuestionFormDirty(form, fields);
+    if (banner?.isConnected && actions) {
+      updateReplacementTimer(dirty);
+      if (!replacementReady || actions.disabled) return;
+    } else if (!attemptedCapture && !dirty) {
+      return;
+    }
     const formData = Object.fromEntries(
       Array.from(new Set(fields.keys()), (key) => {
         const values = fields.getAll(key).map(String);
@@ -32,8 +63,13 @@ export function initializeUnsavedSubmissions(
 
     capturing = true;
     attemptedCapture = true;
+    if (actions) actions.disabled = true;
     try {
-      await client.unsavedSubmissions.upsert.mutate({ uuid: config.uuid, formData });
+      const { saved } = await client.unsavedSubmissions.upsert.mutate({
+        uuid: config.uuid,
+        formData,
+      });
+      if (saved) banner?.remove();
       lastAnswer = answer;
     } catch (err) {
       if (err instanceof TRPCClientError) {
@@ -47,6 +83,7 @@ export function initializeUnsavedSubmissions(
       }
       // A network or server failure can be retried at the next interval.
     } finally {
+      if (actions?.isConnected && !banner?.dataset.keepDraft) actions.disabled = false;
       capturing = false;
     }
   };
@@ -70,12 +107,19 @@ export function initializeUnsavedSubmissions(
     attemptedCapture = false;
   };
 
+  if (banner) {
+    container.addEventListener('input', handleEdit);
+    container.addEventListener('change', handleEdit);
+  }
   window.addEventListener('beforeunload', handleBeforeUnload);
   window.addEventListener('pagehide', handlePageHide);
   window.addEventListener('pageshow', handlePageShow);
 
   return () => {
     window.clearInterval(intervalId);
+    window.clearTimeout(replacementTimer);
+    container.removeEventListener('input', handleEdit);
+    container.removeEventListener('change', handleEdit);
     window.removeEventListener('beforeunload', handleBeforeUnload);
     window.removeEventListener('pagehide', handlePageHide);
     window.removeEventListener('pageshow', handlePageShow);

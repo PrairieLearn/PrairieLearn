@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test';
 import { makeAssessmentInstance } from '../../lib/assessment.js';
 import type { CourseInstance } from '../../lib/db-types.js';
 import { selectAssessmentByTid } from '../../models/assessment.js';
-import { hasUnsavedSubmission } from '../../models/unsaved-submission.js';
+import { selectOptionalUnsavedSubmission } from '../../models/unsaved-submission.js';
 import { parseInstanceQuestionId } from '../helperClient.js';
 import { getConfiguredUser } from '../utils/auth.js';
 
@@ -56,8 +56,8 @@ testWithCollection(
     const userId = await openTimedQuestion(page, courseInstance, 'exam13-disableHonorCode');
     const instanceQuestionId = String(parseInstanceQuestionId(page.url()));
     const variantId = await page.locator('.question-form input[name="__variant_id"]').inputValue();
-    const draftExists = () =>
-      hasUnsavedSubmission({
+    const selectDraft = () =>
+      selectOptionalUnsavedSubmission({
         instance_question_id: instanceQuestionId,
         variant_id: variantId,
         user_id: userId,
@@ -68,7 +68,7 @@ testWithCollection(
     );
     await page.locator('input[name="c"]').fill('42');
     await page.clock.fastForward(30_000);
-    await expect.poll(draftExists).toBe(true);
+    await expect.poll(selectDraft).toMatchObject({ raw_submitted_answer: { c: '42' } });
 
     let finishRequests = 0;
     await page.route(page.url(), async (route) => {
@@ -93,6 +93,6 @@ testWithCollection(
 
     await expect(page.getByRole('dialog', { name: 'Time limit expired' })).toBeVisible();
     expect(finishRequests).toBe(1);
-    expect(await draftExists()).toBe(true);
+    expect(await selectDraft()).toMatchObject({ raw_submitted_answer: { c: '42' } });
   },
 );
