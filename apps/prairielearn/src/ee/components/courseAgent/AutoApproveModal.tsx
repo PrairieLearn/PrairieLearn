@@ -32,7 +32,7 @@ export function AutoApproveModal({
       </Modal.Header>
       <Modal.Body>
         <p className="mb-2">
-          The agent will edit course files and run course actions as you without asking first. This
+          Scout will edit course files and run course actions as you without asking first. This
           applies to this conversation and becomes your default for new conversations in this
           course. For example:
         </p>

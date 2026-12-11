@@ -192,7 +192,7 @@ export async function applyReviewedChanges(
       authz_data: owner.authz_data,
     }))
   ) {
-    return refused('You can no longer use the course agent in this course.');
+    return refused('You can no longer use Scout in this course.');
   }
   const { course, authz_data } = owner;
   try {
