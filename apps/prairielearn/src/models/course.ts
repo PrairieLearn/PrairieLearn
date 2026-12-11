@@ -190,11 +190,15 @@ export async function publishCourseSyncState(
   courseId: string,
   revision: string,
   fingerprint: SyncFingerprint | null,
+  { chunksNeedRebuild = false }: { chunksNeedRebuild?: boolean } = {},
 ): Promise<void> {
+  const state = chunksNeedRebuild
+    ? { fingerprint: null, incomplete: false, chunksNeedRebuild: true }
+    : fingerprint && { fingerprint, incomplete: false };
   await execute(sql.publish_course_sync_state, {
     course_id: courseId,
     commit_hash: revision,
-    sync_state: fingerprint && JSON.stringify({ fingerprint, incomplete: false }),
+    sync_state: state && JSON.stringify(state),
   });
 }
 

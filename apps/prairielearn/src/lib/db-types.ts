@@ -772,7 +772,8 @@ const SyncFingerprintSchema = z.strictObject({
 export type SyncFingerprint = z.infer<typeof SyncFingerprintSchema>;
 
 const CourseSyncStateSchema = z.strictObject({
-  fingerprint: SyncFingerprintSchema,
+  chunksNeedRebuild: z.literal(true).optional(),
+  fingerprint: SyncFingerprintSchema.nullable(),
   incomplete: z.boolean(),
 });
 
