@@ -25,6 +25,7 @@ import { type CourseData } from '../sync/course-db.js';
 import { downloadFromS3, makeS3ClientConfig } from './aws.js';
 import { chalk } from './chalk.js';
 import { config } from './config.js';
+import { resolveCourseInstanceFile } from './course-instance-file.js';
 import {
   AssessmentSchema,
   ChunkSchema,
@@ -403,50 +404,19 @@ export function identifyChunksFromChangedFiles(
       }
     }
     if (changedFile.startsWith('courseInstances/')) {
-      // This could be one of two things: `clientFilesCourseInstance` or
-      // `clientFileAssessment`.
-
-      const pathComponents = changedFile.split(path.sep).slice(1);
-
-      const clientFilesCourseInstanceIndex = pathComponents.indexOf('clientFilesCourseInstance');
-      const assessmentsIndex = pathComponents.indexOf('assessments');
-      const clientFilesAssessmentIndex = pathComponents.indexOf('clientFilesAssessment');
-
-      if (clientFilesCourseInstanceIndex !== -1) {
-        // Let's validate that the preceding path components correspond
-        // to an actual course instance
-        const courseInstanceId = path.join(
-          ...pathComponents.slice(0, clientFilesCourseInstanceIndex),
-        );
-        if (courseInstanceId in courseData.courseInstances) {
-          courseChunks.courseInstances.getOrCreate(courseInstanceId).clientFilesCourseInstance =
-            true;
-          return;
-        }
-      }
-
-      // Important: fall through to account for weird things like people putting
-      // `clientFilesCourseInstance` directories inside of `clientFileAssessment`
-      // for some strange reason.
-      if (
-        assessmentsIndex !== -1 &&
-        clientFilesAssessmentIndex !== -1 &&
-        clientFilesAssessmentIndex > assessmentsIndex
-      ) {
-        // We probably care about this file - let's validate that by
-        // splitting up the path into chunks that hopefully correspond
-        // to course instance IDs and assessment IDs.
-        const courseInstanceId = path.join(...pathComponents.slice(0, assessmentsIndex));
-        const assessmentId = path.join(
-          ...pathComponents.slice(assessmentsIndex + 1, clientFilesAssessmentIndex),
-        );
-
-        if (
-          courseInstanceId in courseData.courseInstances &&
-          assessmentId in courseData.courseInstances[courseInstanceId].assessments
-        ) {
-          courseChunks.courseInstances.getOrCreate(courseInstanceId).assessments.add(assessmentId);
-        }
+      const target = resolveCourseInstanceFile(changedFile, {
+        hasCourseInstance: (name) => Object.hasOwn(courseData.courseInstances, name),
+        hasAssessment: (name, tid) =>
+          Object.hasOwn(courseData.courseInstances[name].assessments, tid),
+      });
+      if (target?.kind === 'clientFilesCourseInstance') {
+        courseChunks.courseInstances.getOrCreate(
+          target.courseInstanceName,
+        ).clientFilesCourseInstance = true;
+      } else if (target?.kind === 'clientFiles') {
+        courseChunks.courseInstances
+          .getOrCreate(target.courseInstanceName)
+          .assessments.add(target.tid);
       }
     }
   });

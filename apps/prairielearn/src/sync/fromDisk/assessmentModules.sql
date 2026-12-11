@@ -1,12 +1,28 @@
--- BLOCK select_assessment_modules
-SELECT
-  *
+-- BLOCK select_other_module_uses
+SELECT DISTINCT
+  am.name,
+  CASE
+    WHEN $need_default_paths::boolean
+    AND am.name = $default_module THEN ci.short_name
+  END AS instance,
+  CASE
+    WHEN $need_default_paths::boolean
+    AND am.name = $default_module THEN a.tid
+  END AS tid
 FROM
-  assessment_modules
+  assessments AS a
+  JOIN course_instances AS ci ON ci.id = a.course_instance_id
+  JOIN assessment_modules AS am ON am.id = a.assessment_module_id
 WHERE
-  course_id = $course_id
-ORDER BY
-  number ASC NULLS LAST;
+  ci.course_id = $course_id
+  AND ci.deleted_at IS NULL
+  AND a.deleted_at IS NULL
+  AND a.id IS DISTINCT FROM $assessment_id::bigint
+  AND NULLIF(a.sync_errors, '') IS NULL
+  AND (
+    am.name <> $default_module
+    OR $need_default_paths::boolean
+  );
 
 -- BLOCK insert_assessment_modules
 INSERT INTO

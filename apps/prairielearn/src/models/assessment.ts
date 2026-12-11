@@ -3,7 +3,6 @@ import { z } from 'zod';
 import {
   type CursorIterator,
   execute,
-  executeRow,
   loadSqlEquiv,
   queryCursor,
   queryOptionalRow,
@@ -36,18 +35,6 @@ export async function selectOptionalAssessmentById(
   assessment_id: string,
 ): Promise<Assessment | null> {
   return await queryOptionalRow(sql.select_assessment_by_id, { assessment_id }, AssessmentSchema);
-}
-
-export async function syncAssessmentTitle({
-  assessment_id,
-  course_id,
-  title,
-}: {
-  assessment_id: string;
-  course_id: string;
-  title: string;
-}) {
-  await executeRow(sql.sync_assessment_title, { assessment_id, course_id, title });
 }
 
 /**
@@ -124,6 +111,30 @@ export async function selectAssessmentByUuid({
     sql.select_assessment_by_uuid,
     { course_instance_id, uuid },
     AssessmentSchema,
+  );
+}
+
+/** Full sync reconciles reused UUIDs and unresolved assessment identities. */
+export async function assessmentIdentityConflictsForSync({
+  courseInstanceId,
+  tid,
+  uuid,
+  previousAssessmentId,
+}: {
+  courseInstanceId: string;
+  tid: string;
+  uuid: string;
+  previousAssessmentId?: string;
+}) {
+  return await queryScalar(
+    sql.assessment_identity_conflicts_for_sync,
+    {
+      course_instance_id: courseInstanceId,
+      tid,
+      uuid,
+      previous_assessment_id: previousAssessmentId ?? null,
+    },
+    z.boolean(),
   );
 }
 

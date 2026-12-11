@@ -35,6 +35,7 @@ BEGIN
     ) AS assessments_with_ordinality
     WHERE
         a.tid = assessments_with_ordinality.tid
-        AND a.course_instance_id = syncing_course_instance_id;
+        AND a.course_instance_id = syncing_course_instance_id
+        AND a.order_by IS DISTINCT FROM assessments_with_ordinality.order_by;
 END;
 $$ LANGUAGE plpgsql VOLATILE;

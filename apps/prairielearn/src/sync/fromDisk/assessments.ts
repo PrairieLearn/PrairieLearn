@@ -27,6 +27,8 @@ import { type CourseInstanceData } from '../course-db.js';
 import { isDateInFuture } from '../dates.js';
 import * as infofile from '../infofile.js';
 
+import { syncAccessControl } from './accessControl.js';
+
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
 type AssessmentInfoFile = infofile.InfoFile<AssessmentJson>;
@@ -107,6 +109,7 @@ function mergeAndValidatePreferences(
  *   k) Delete unused assessment access rules (from deleted assessments)
  *   l) Delete unused zones (from deletes assessments)
  * 5. Sync assessment tools (assessment-level and zone-level)
+ * 6. Sync access control for assessments that passed validation
  */
 
 function getParamsForAssessment(
@@ -409,35 +412,6 @@ function getParamsForAssessment(
   if (infofile.hasErrors(assessmentInfoFile)) return null;
 
   return {
-    ...getAssessmentSettingsParams(assessment),
-    type: assessment.type,
-    set_name: assessment.set,
-    assessment_module_name: assessment.module,
-    team_work: groups != null,
-    group_max_size: groups?.maxMembers ?? null,
-    group_min_size: groups?.minMembers ?? null,
-    student_group_create: groups?.studentPermissions.canCreateGroup ?? false,
-    student_group_choose_name: groups?.studentPermissions.canNameGroup ?? true,
-    student_group_join: groups?.studentPermissions.canJoinGroup ?? false,
-    student_group_leave: groups?.studentPermissions.canLeaveGroup ?? false,
-
-    comment: assessment.comment,
-    has_roles: groupRoles.length > 0,
-    json_can_view: groups?.rolePermissions.canView ?? [],
-    json_can_submit: groups?.rolePermissions.canSubmit ?? [],
-    modern_access_control: assessment.allowAccess == null,
-    allowAccess,
-    zones,
-    alternativePools,
-    groupRoles,
-    // Needed when deleting unused alternative pools
-    lastAlternativePoolNumber: alternativePoolNumber,
-    share_source_publicly: assessment.shareSourcePublicly,
-  };
-}
-
-function getAssessmentSettingsParams(assessment: AssessmentJson) {
-  return {
     type: assessment.type,
     number: assessment.number,
     title: assessment.title,
@@ -460,10 +434,32 @@ function getAssessmentSettingsParams(assessment: AssessmentJson) {
     auto_close: assessment.autoClose,
     max_points: assessment.maxPoints,
     max_bonus_points: assessment.maxBonusPoints,
+    set_name: assessment.set,
+    assessment_module_name: assessment.module,
     text: assessment.text,
     constant_question_value: assessment.constantQuestionValue,
+    team_work: groups != null,
+    group_max_size: groups?.maxMembers ?? null,
+    group_min_size: groups?.minMembers ?? null,
+    student_group_create: groups?.studentPermissions.canCreateGroup ?? false,
+    student_group_choose_name: groups?.studentPermissions.canNameGroup ?? true,
+    student_group_join: groups?.studentPermissions.canJoinGroup ?? false,
+    student_group_leave: groups?.studentPermissions.canLeaveGroup ?? false,
+
     advance_score_perc: assessment.advanceScorePerc,
+    comment: assessment.comment,
+    has_roles: groupRoles.length > 0,
+    json_can_view: groups?.rolePermissions.canView ?? [],
+    json_can_submit: groups?.rolePermissions.canSubmit ?? [],
+    modern_access_control: assessment.allowAccess == null,
+    allowAccess,
+    zones,
+    alternativePools,
+    groupRoles,
     grade_rate_minutes: assessment.gradeRateMinutes,
+    // Needed when deleting unused alternative pools
+    lastAlternativePoolNumber: alternativePoolNumber,
+    share_source_publicly: assessment.shareSourcePublicly,
     show_question_titles: assessment.showQuestionTitles ?? assessment.type === 'Homework',
   };
 }
@@ -575,7 +571,7 @@ export async function sync(
   });
 }
 
-export async function syncAssessmentDefinitions({
+async function syncAssessmentDefinitions({
   assessments,
   courseId,
   courseInstanceId,
@@ -592,6 +588,9 @@ export async function syncAssessmentDefinitions({
 }) {
   const assessmentParams = Object.entries(assessments).map(([tid, assessment]) => {
     const params = getParamsForAssessment(assessment, questionIds, displayTimezone);
+    if (onlyPresent && params === null) {
+      throw new Error(`Cannot sync assessment "${tid}": ${infofile.stringifyErrors(assessment)}`);
+    }
     return JSON.stringify([
       tid,
       assessment.uuid,
@@ -601,86 +600,59 @@ export async function syncAssessmentDefinitions({
     ]);
   });
 
-  return await sqldb.runInTransactionAsync(async () => {
-    const { name_to_id_map } = await sqldb.callRow(
+  const result = await sqldb.runInTransactionAsync(async () => {
+    const result = await sqldb.callRow(
       'sync_assessments',
       [assessmentParams, courseId, courseInstanceId, config.checkSharingOnSync, onlyPresent],
       SprocSyncAssessmentsSchema,
     );
 
-    await syncAssessmentTools(assessments, name_to_id_map);
-    return { name_to_id_map };
+    await syncAssessmentTools(assessments, result.name_to_id_map);
+    return result;
   });
+
+  const rules = Object.entries(assessments).flatMap(([tid, assessment]) => {
+    const assessmentId = result.name_to_id_map?.[tid];
+    return assessmentId && !infofile.hasErrors(assessment)
+      ? [{ assessmentId, rules: assessment.data?.accessControl ?? [] }]
+      : [];
+  });
+  await syncAccessControl(courseInstanceId, displayTimezone, rules);
+  return result;
 }
 
-export async function syncAssessmentEdit({
+/** Apply a validated assessment without treating its siblings as deleted. */
+export async function syncScopedAssessment({
   courseId,
-  assessmentId,
   courseInstanceId,
+  displayTimezone,
+  questionIds,
   tid,
   assessment,
-  questionIds,
-  displayTimezone,
-  settingsChanged,
-  syncStructure,
-  syncTools,
-  syncOrder,
-  setId,
-  moduleId,
-  recover = false,
+  assessmentId,
 }: {
   courseId: string;
-  assessmentId: string;
   courseInstanceId: string;
+  displayTimezone: string;
+  questionIds: Record<string, string>;
   tid: string;
   assessment: AssessmentInfoFile;
-  questionIds: Record<string, string>;
-  displayTimezone: string;
-  settingsChanged: boolean;
-  syncStructure: boolean;
-  syncTools: boolean;
-  syncOrder: boolean;
-  setId: string | null;
-  moduleId: string | null;
-  recover?: boolean;
-}) {
-  if (!assessment.data || infofile.hasErrors(assessment)) {
-    throw new Error('Cannot sync an invalid assessment');
-  }
-  const warnings = infofile.stringifyWarnings(assessment);
-  if (settingsChanged) {
-    await sqldb.executeRow(sql.update_assessment_settings, {
-      assessment_id: assessmentId,
-      settings: JSON.stringify(getAssessmentSettingsParams(assessment.data)),
-      set_id: setId,
-      module_id: moduleId,
-      warnings,
-      recovery_metadata: recover ? JSON.stringify({ comment: assessment.data.comment }) : null,
+  assessmentId?: string;
+}): Promise<void> {
+  await sqldb.runInTransactionAsync(async () => {
+    const { name_to_id_map } = await syncAssessmentDefinitions({
+      assessments: { [tid]: assessment },
+      courseId,
+      courseInstanceId,
+      displayTimezone,
+      questionIds,
+      onlyPresent: true,
     });
-  } else {
-    await sqldb.executeRow(sql.update_assessment_structure_metadata, {
-      assessment_id: assessmentId,
-      title: assessment.data.title,
-      warnings,
-    });
-  }
-  if (syncStructure) {
-    const params = getParamsForAssessment(assessment, questionIds, displayTimezone);
-    if (!params) throw new Error('Cannot sync the structure of an invalid assessment');
-    await sqldb.execute(sql.sync_assessment_structure, {
-      assessment_id: assessmentId,
-      course_id: courseId,
-      params: JSON.stringify(params),
-    });
-  }
-  if (syncTools) await syncAssessmentTools({ [tid]: assessment }, { [tid]: assessmentId });
-  if (syncOrder) {
-    await syncAssessmentOrder(courseInstanceId);
-  }
-}
-
-export async function syncAssessmentOrder(courseInstanceId: string) {
-  await sqldb.execute(sql.sync_assessment_order, { course_instance_id: courseInstanceId });
+    const id = name_to_id_map?.[tid];
+    if (!id || (assessmentId !== undefined && id !== assessmentId)) {
+      throw new Error(`Could not reconcile the identity of assessment "${tid}".`);
+    }
+  });
 }
 
 async function syncAssessmentTools(

@@ -2,7 +2,6 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { omit, pick } from 'es-toolkit';
-import { execa } from 'execa';
 import fs from 'fs-extra';
 import { z } from 'zod';
 
@@ -25,6 +24,7 @@ import { type CourseJson, CourseJsonSchema } from '../schemas/infoCourse.js';
 import { type QuestionJson, QuestionJsonSchema } from '../schemas/infoQuestion.js';
 
 import { getDefaultTagsInUse, loadInfoFile, loadQuestionInfo } from './course-db.js';
+import { type CourseChanges, readCourseChanges, readJsonAtRevision } from './courseChanges.js';
 import { deduplicateByName } from './deduplicate.js';
 import * as questions from './fromDisk/questions.js';
 import { syncQuestionTags } from './fromDisk/tags.js';
@@ -35,7 +35,6 @@ import {
   isPrivateQuestion,
   questionAssessmentFields,
 } from './questionAssessmentSync.js';
-import { readQuestionContentChanges } from './questionContentChanges.js';
 import { planQuestionRename } from './questionRenameSync.js';
 import {
   hasErroredAssessmentsReferencingQids,
@@ -91,23 +90,6 @@ export type QuestionSyncChange =
       catalogs: QuestionCatalogSync;
     };
 
-async function readQuestionMetadataAtRevision(coursePath: string, revision: string, file: string) {
-  const blob = await execa('git', ['show', `${revision}:./${file}`], {
-    cwd: coursePath,
-    reject: false,
-  });
-  if (blob.exitCode !== 0) return null;
-  let json: unknown;
-  try {
-    json = JSON.parse(blob.stdout);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    return null;
-  }
-  const parsed = z.record(z.string(), z.unknown()).safeParse(json);
-  return parsed.success ? parsed.data : null;
-}
-
 function equalExceptTitle(
   { title: _oldTitle, ...before }: Record<string, unknown>,
   { title: _newTitle, ...after }: Record<string, unknown>,
@@ -120,17 +102,18 @@ export async function changesOnlyQuestionContentOrTitles(
   coursePath: string,
   previousRevision: string,
   revision: string,
+  diff: CourseChanges,
 ): Promise<boolean> {
-  const files = await readQuestionContentChanges(coursePath, previousRevision, revision, {
-    requireUnchangedMetadataMode: true,
-  });
-  if (!files) return false;
-  for (const file of files.keys()) {
-    if (!file.startsWith('questions/')) return false;
+  const { changes, changedModes } = diff;
+  if (changes.size === 0) return true;
+  if ([...changes.keys()].some((file) => !file.startsWith('questions/'))) return false;
+  if ([...changedModes].some((file) => path.posix.basename(file) === 'info.json')) return false;
+  if (!(await diff.getTrackedPaths())) return false;
+  for (const file of changes.keys()) {
     if (path.posix.basename(file) !== 'info.json') continue;
     const [before, after] = await Promise.all([
-      readQuestionMetadataAtRevision(coursePath, previousRevision, file),
-      readQuestionMetadataAtRevision(coursePath, revision, file),
+      readJsonAtRevision(coursePath, previousRevision, file),
+      readJsonAtRevision(coursePath, revision, file),
     ]);
     if (
       !before ||
@@ -309,24 +292,26 @@ export async function getQuestionSyncPlan({
   oldHash,
   newHash,
   editedPaths = [],
-  questionAssessmentEdit,
-  allowAssessmentRecovery = false,
+  includeDependentAssessments = false,
+  diff,
 }: {
   course: Course;
   oldHash: string | null;
   newHash: string;
   editedPaths?: string[];
-  questionAssessmentEdit?: string;
-  allowAssessmentRecovery?: boolean;
+  includeDependentAssessments?: boolean;
+  diff?: CourseChanges;
 }): Promise<QuestionSyncChange[] | null> {
   if (!oldHash) return null;
   // A reverted edit can have an empty net diff but still need reconciliation.
   if (editedPaths.some((file) => !contains(course.path, file))) return null;
   const editedFiles = editedPaths.map((file) => path.relative(course.path, file));
-  const changes = await readQuestionContentChanges(course.path, oldHash, newHash, { editedFiles });
-  if (!changes) return null;
+  const revision = diff ?? (await readCourseChanges(course.path, oldHash, newHash));
+  if (!revision) return null;
+  const { changes } = revision;
   const files = new Set([...changes.keys(), ...editedFiles]);
   if (files.size === 0) return [];
+  if (!(await revision.getTrackedPaths())) return null;
 
   const plan = new Map<string, QuestionSyncChange>();
   const deletedInfoFiles: string[] = [];
@@ -346,7 +331,7 @@ export async function getQuestionSyncPlan({
       oldQid,
       newQid,
       changes,
-      allowAssessmentRecovery,
+      allowAssessmentRecovery: includeDependentAssessments,
     });
     if (!rename) return null;
     plan.set(newQid, {
@@ -402,7 +387,7 @@ export async function getQuestionSyncPlan({
     }
     // A new QID can repair a missing reference even when no link exists in the database.
     if (
-      !allowAssessmentRecovery &&
+      !includeDependentAssessments &&
       (await hasErroredAssessmentsReferencingQids(course, createdQids))
     ) {
       return null;
@@ -429,7 +414,7 @@ export async function getQuestionSyncPlan({
       continue;
     }
 
-    const previous = await readQuestionMetadataAtRevision(course.path, oldHash, file);
+    const previous = await readJsonAtRevision(course.path, oldHash, file);
     if (!previous) return null;
     const change = question.sync_errors
       ? await getQuestionRecoveryChange(course, question, question.qid, previous)
@@ -439,7 +424,7 @@ export async function getQuestionSyncPlan({
           file,
           question.qid,
           previous,
-          questionAssessmentEdit === path.join(course.path, file),
+          includeDependentAssessments,
         );
     if (!change) return null;
     plan.set(question.qid, change);

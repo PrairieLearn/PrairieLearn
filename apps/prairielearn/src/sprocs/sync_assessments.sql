@@ -14,13 +14,13 @@ DECLARE
     mismatched_uuid_tids TEXT;
     valid_assessment record;
     group_role JSONB;
-    valid_group_role record;
+    new_group_role_names text[];
+    new_group_role_name text;
     access_rule JSONB;
     new_assessment_id bigint;
     new_assessment_ids bigint[];
     bad_assessments text;
-    new_group_role_names text[];
-    new_group_role_name text;
+    order_changed boolean;
 BEGIN
     -- The sync algorithm used here is described in the preprint
     -- "Preserving identity during opportunistic unidirectional
@@ -50,6 +50,19 @@ BEGIN
         entries->>3,
         (entries->4)::JSONB
     FROM UNNEST(disk_assessments_data) AS entries;
+
+    -- A scoped edit affects instance ordering when it adds/restores an
+    -- assessment or changes its number. Check before reconciling identities.
+    order_changed := NOT sync_only_present OR EXISTS (
+        SELECT 1 FROM disk_assessments AS src
+        WHERE NOT EXISTS (
+            SELECT 1 FROM assessments AS dest
+            WHERE dest.course_instance_id = syncing_course_instance_id
+                AND dest.uuid = src.uuid
+                AND dest.deleted_at IS NULL
+                AND dest.number IS NOT DISTINCT FROM src.data->>'number'
+        )
+    );
 
     -- Synchronize the dest (assessments) with the src
     -- (disk_assessments). This soft-deletes, un-soft-deletes, and
@@ -328,7 +341,9 @@ BEGIN
     END LOOP;
 
     -- Ordering depends on the final set of numbers in the instance.
-    PERFORM sync_assessment_order(syncing_course_instance_id);
+    IF order_changed THEN
+        PERFORM sync_assessment_order(syncing_course_instance_id);
+    END IF;
 
     -- Second pass: add errors and warnings where needed
     -- Also add an assessment_set_id if we don't have one yet, to

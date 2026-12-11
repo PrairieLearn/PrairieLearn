@@ -10,16 +10,22 @@ import { execute, loadSqlEquiv, queryRow } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { getAppError } from '@prairielearn/trpc/client';
 
+import { deleteAssessmentInstance, makeAssessmentInstance } from '../lib/assessment.js';
 import { b64EncodeUnicode } from '../lib/base64-util.js';
 import * as chunks from '../lib/chunks.js';
 import { getAssessmentTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import { pullAndUpdateCourse } from '../lib/course.js';
 import { AssessmentSchema } from '../lib/db-types.js';
-import { computeFileContentHash, computeScopedJsonHash } from '../lib/editorUtil.js';
+import {
+  computeFileContentHash,
+  computeScopedJsonHash,
+  getOriginalHash,
+} from '../lib/editorUtil.js';
 import { features } from '../lib/features/index.js';
 import { TEST_COURSE_PATH } from '../lib/paths.js';
 import { encodePath } from '../lib/uri-util.js';
+import { selectAccessControlRules } from '../models/assessment-access-control-rules.js';
 import { selectAssessmentModulesForCourse } from '../models/assessment-module.js';
 import { selectAssessmentQuestionByQuestionId } from '../models/assessment-question.js';
 import { selectAssessmentSetsForCourse } from '../models/assessment-set.js';
@@ -33,9 +39,15 @@ import {
 import { selectCourseInstanceByShortName } from '../models/course-instances.js';
 import { insertCoursePermissionsByUserUid } from '../models/course-permissions.js';
 import { getCourseCommitHash, selectCourseById } from '../models/course.js';
+import {
+  selectGroupConfigForAssessment,
+  selectGroupRoleNamesForAssessment,
+} from '../models/group.js';
 import { selectQuestionByQid } from '../models/question.js';
+import { selectOrInsertUserByUid } from '../models/user.js';
 import { type AssessmentJsonInput } from '../schemas/infoAssessment.js';
 import * as courseDB from '../sync/course-db.js';
+import * as syncFromDisk from '../sync/syncFromDisk.js';
 import {
   type AssessmentSettingsError,
   settingsScope,
@@ -714,6 +726,31 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
     );
   }
 
+  async function saveAssessmentFile(
+    assessmentId: string,
+    update: (info: AssessmentJsonInput) => AssessmentJsonInput,
+    file = infoFile,
+    courseInstanceId = '1',
+  ) {
+    const user = await getConfiguredUser();
+    const original = await fs.readFile(path.join(courseRepo.courseLiveDir, file), 'utf8');
+    const editPath = `/pl/course_instance/${courseInstanceId}/instructor/assessment/${assessmentId}/file_edit/${encodePath(file)}`;
+    const response = await fetch(siteUrl + editPath, {
+      method: 'POST',
+      body: new URLSearchParams({
+        __action: 'save_and_sync',
+        __csrf_token: generatePrefixCsrfToken(
+          { url: editPath, authn_user_id: user.id },
+          config.secretKey,
+        ),
+        file_edit_orig_hash: computeFileContentHash(original),
+        file_edit_contents: b64EncodeUnicode(JSON.stringify(update(JSON.parse(original)))),
+      }),
+    });
+    assert.isTrue(response.ok);
+    return response;
+  }
+
   async function getTarget() {
     return await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW1' });
   }
@@ -724,6 +761,29 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       assessment_id: assessmentId,
       question_id: question.id,
     });
+  }
+
+  async function addAssessment(aid: string, module?: string) {
+    const user = await getConfiguredUser();
+    const addPath = '/pl/course_instance/1/instructor/instance_admin/assessments';
+    const response = await fetch(siteUrl + addPath, {
+      method: 'POST',
+      redirect: 'manual',
+      body: new URLSearchParams({
+        __action: 'add_assessment',
+        __csrf_token: generatePrefixCsrfToken(
+          { url: addPath, authn_user_id: user.id },
+          config.secretKey,
+        ),
+        aid,
+        title: aid,
+        ...(module && { module }),
+        type: 'Homework',
+        set: 'Homework',
+      }),
+    });
+    assert.equal(response.status, 302);
+    return await selectAssessmentByTid({ course_instance_id: '1', tid: aid });
   }
 
   async function copyAssessment(sourceId: string, aid: string) {
@@ -774,27 +834,9 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
 
   test('loads the course before pushing a title edit when partial sync is disabled', async () => {
     await withSettingsSync(async () => {
-      const user = await getConfiguredUser();
       const target = await getTarget();
-      const infoPath = path.join(courseRepo.courseLiveDir, infoFile);
-      const editPath = `/pl/course_instance/1/instructor/assessment/${target.id}/file_edit/${encodePath(infoFile)}`;
       const saveTitle = async (title: string) => {
-        const original = await fs.readFile(infoPath, 'utf8');
-        const response = await fetch(siteUrl + editPath, {
-          method: 'POST',
-          body: new URLSearchParams({
-            __action: 'save_and_sync',
-            __csrf_token: generatePrefixCsrfToken(
-              { url: editPath, authn_user_id: user.id },
-              config.secretKey,
-            ),
-            file_edit_orig_hash: computeFileContentHash(original),
-            file_edit_contents: b64EncodeUnicode(
-              JSON.stringify({ ...JSON.parse(original), title }),
-            ),
-          }),
-        });
-        assert.isTrue(response.ok);
+        await saveAssessmentFile(target.id, (info) => ({ ...info, title }));
         assert.equal((await selectAssessmentById(target.id)).title, title);
       };
 
@@ -821,9 +863,10 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
     });
   });
 
-  test('updates descriptive settings and restores the type default without syncing structure', async () => {
+  test('updates descriptive settings and preserves question links when restoring a default', async () => {
     await withSettingsSync(async () => {
       const target = await getTarget();
+      const sibling = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
       const before = await getLink(target.id, 'test/question');
       const load = vi.spyOn(courseDB, 'loadFullCourse');
       const prepareChunks = vi.spyOn(chunks, 'prepareChunksForCourse');
@@ -845,6 +888,11 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
         path.join(courseRepo.courseOriginDir, infoFile),
       );
       assert.isUndefined(remote.showQuestionTitles);
+      assert.deepEqual(await selectAssessmentById(sibling.id), sibling);
+
+      await pull();
+      assert.deepEqual(await selectAssessmentById(target.id), updated);
+      assert.deepEqual(await getLink(target.id, 'test/question'), before);
     });
   });
 
@@ -867,7 +915,7 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       assert.isTrue(tools[0].enabled);
       assert.deepEqual(await selectZoneToolOverrides({ assessment_id: target.id }), zoneTools);
 
-      await withConfig({ features: { ...config.features, 'partial-course-sync': false } }, pull);
+      await pull();
       assert.deepEqual(await getLink(target.id, 'test/question'), afterInherited);
       assert.deepEqual(await getLink(target.id, 'overridden'), afterOverridden);
     });
@@ -897,11 +945,35 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
         assert.equal(info.type, newType);
         assert.deepEqual(link.points_list, newType === 'Exam' ? [10] : null);
 
-        await withConfig({ features: { ...config.features, 'partial-course-sync': false } }, pull);
+        await pull();
         assert.deepEqual(await getLink(target.id, 'test/question'), link);
         assert.deepEqual(await selectAssessmentById(target.id), assessment);
-        await pull();
         load.mockClear();
+      }
+      const tid = 'unit/clientFilesAssessment/HW1';
+      const { assessmentId: nestedId } = await copyAssessment(target.id, tid);
+      const student = await selectOrInsertUserByUid('type-change-student@example.com');
+      const instanceId = await makeAssessmentInstance({
+        assessment: await selectAssessmentById(nestedId),
+        user_id: student.id,
+        authn_user_id: student.id,
+        mode: 'Public',
+        time_limit_min: null,
+        date: new Date(),
+        client_fingerprint_id: null,
+      });
+      try {
+        const revision = await getCourseCommitHash(courseRepo.courseOriginDir);
+        const response = await saveAssessmentFile(
+          nestedId,
+          (info) => ({ ...info, type: 'Exam', title: 'Change type and title' }),
+          `courseInstances/Fa18/assessments/${tid}/infoAssessment.json`,
+        );
+        assert.include(await response.text(), 'student instances already exist');
+        assert.equal(await getCourseCommitHash(courseRepo.courseOriginDir), revision);
+        assert.equal((await selectAssessmentById(nestedId)).type, 'Homework');
+      } finally {
+        await deleteAssessmentInstance(nestedId, instanceId, student.id);
       }
       assert.deepEqual(await selectAssessmentById(other.id), other);
     });
@@ -958,6 +1030,141 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
     });
   });
 
+  test('syncs modern access rules for only the edited assessment', async () => {
+    await withSettingsSync(async () => {
+      const target = await getTarget();
+      const other = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
+      const otherRules = await selectAccessControlRules(other, ['none']);
+      const infoPath = path.join(courseRepo.courseLiveDir, infoFile);
+      const client = await createTrpcClient(target.id);
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      await client.accessControl.saveAllRules.mutate({
+        origHash: await computeScopedJsonHash<AssessmentJsonInput>(
+          infoPath,
+          (json) => json.accessControl ?? [],
+        ),
+        rules: [{ beforeRelease: { listed: true } }],
+      });
+      expect(load).not.toHaveBeenCalled();
+      const rules = await selectAccessControlRules(target, ['none']);
+      assert.isTrue(rules[0].beforeRelease?.listed);
+      assert.deepEqual(await selectAccessControlRules(other, ['none']), otherRules);
+    });
+  });
+
+  test('migrates one assessment from legacy access rules to modern access control', async () => {
+    await withSettingsSync(async () => {
+      const target = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
+      const relPath = 'courseInstances/Fa18/assessments/HW2/infoAssessment.json';
+      const remotePath = path.join(courseRepo.courseOriginDir, relPath);
+      const current: AssessmentJsonInput = await fs.readJson(remotePath);
+      delete current.accessControl;
+      current.allowAccess = [{ credit: 100, startDate: '2000-01-01T00:00:00' }];
+      await fs.writeJson(remotePath, current);
+      await commitOriginAndSync(courseRepo, 'Set legacy assessment access rules', [relPath]);
+      await pull();
+      assert.isFalse((await selectAssessmentById(target.id)).modern_access_control);
+      const user = await getConfiguredUser();
+      const accessPath = `/pl/course_instance/1/instructor/assessment/${target.id}/access`;
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const response = await fetch(siteUrl + accessPath, {
+        method: 'POST',
+        redirect: 'manual',
+        body: new URLSearchParams({
+          __action: 'migrate_access_control',
+          __csrf_token: generatePrefixCsrfToken(
+            { url: accessPath, authn_user_id: user.id },
+            config.secretKey,
+          ),
+          orig_hash: (await getOriginalHash(path.join(courseRepo.courseLiveDir, relPath))) ?? '',
+          migrate_strategy: 'clear',
+        }),
+      });
+      assert.equal(response.status, 302);
+      const updated = await selectAssessmentById(target.id);
+      assert.isTrue(updated.modern_access_control);
+      assert.lengthOf(await selectAccessControlRules(updated, ['none']), 1);
+      expect(load).not.toHaveBeenCalled();
+    });
+  });
+
+  test('syncs group size changes from both editors and preserves roles and question links', async () => {
+    await withSettingsSync(async () => {
+      const target = await getTarget();
+      const before = await getLink(target.id, 'test/question');
+      const client = await createTrpcClient(target.id);
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const enabled = await client.assessmentGroups.enableGroupWork.mutate({ origHash: null });
+      assert.isTrue((await selectAssessmentById(target.id)).team_work);
+      const updateGroups = (maxMembers: number, origHash: string | null, origName: string | null) =>
+        client.assessmentGroups.updateGroupConfig.mutate({
+          origHash,
+          canCreateGroup: true,
+          canJoinGroup: false,
+          canLeaveGroup: false,
+          canNameGroup: false,
+          minMembers: 1,
+          maxMembers,
+          roles: [
+            {
+              name: 'Editor',
+              origName,
+              minAssignees: 1,
+              maxAssignees: 1,
+              canAssignRoles: true,
+              canView: true,
+              canSubmit: true,
+            },
+          ],
+        });
+      const initial = await updateGroups(3, enabled.origHash, null);
+      const updated = await updateGroups(4, initial.origHash, 'Editor');
+      const fromGroups = await selectGroupConfigForAssessment(target.id);
+      assert.equal(fromGroups?.maximum, 4);
+
+      const saveMaximumInFile = (maxMembers: number) =>
+        saveAssessmentFile(target.id, (info) => ({
+          ...info,
+          groups: { ...info.groups, maxMembers },
+        }));
+      await saveMaximumInFile(3);
+      assert.equal((await selectGroupConfigForAssessment(target.id))?.maximum, 3);
+      await saveMaximumInFile(4);
+      assert.deepEqual(await selectGroupConfigForAssessment(target.id), fromGroups);
+      assert.deepEqual(await selectGroupRoleNamesForAssessment(target.id), ['Editor']);
+      assert.equal((await getLink(target.id, 'test/question')).id, before.id);
+      expect(load).not.toHaveBeenCalled();
+
+      await pull();
+      expect(load).toHaveBeenCalledOnce();
+      assert.deepEqual(await selectGroupConfigForAssessment(target.id), fromGroups);
+      load.mockClear();
+      await client.assessmentGroups.disableGroupWork.mutate({ origHash: updated.origHash });
+      assert.isNull(await selectGroupConfigForAssessment(target.id));
+      assert.deepEqual(await getLink(target.id, 'test/question'), before);
+      expect(load).not.toHaveBeenCalled();
+    });
+  });
+
+  test('publishes and unpublishes assessment source with the existing sharing checks', async () => {
+    await withSettingsSync(async () => {
+      const files = ['questions/test/question/info.json', 'questions/overridden/info.json'];
+      for (const file of files) {
+        const absPath = path.join(courseRepo.courseOriginDir, file);
+        await fs.writeJson(absPath, { ...(await fs.readJson(absPath)), shareSourcePublicly: true });
+      }
+      await commitOriginAndSync(courseRepo, 'Share questions for assessment sharing test', files);
+      await pull();
+      const target = await getTarget();
+      const full = vi.spyOn(syncFromDisk, 'syncDiskToSqlWithLock');
+      await saveSettings(target.id, { share_source_publicly: true });
+      assert.isTrue((await selectAssessmentById(target.id)).share_source_publicly);
+      await saveSettings(target.id, { share_source_publicly: false });
+      assert.isFalse((await selectAssessmentById(target.id)).share_source_publicly);
+      assert.equal(full.mock.calls.length, 0);
+    });
+  });
+
   test('uses full sync when a settings save also renames the assessment', async () => {
     await withSettingsSync(async () => {
       const target = await getTarget();
@@ -973,31 +1180,14 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
     await withSettingsSync(async () => {
       const source = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
       const sourceLink = await getLink(source.id, 'test/question');
-      const user = await getConfiguredUser();
-      const addPath = '/pl/course_instance/1/instructor/instance_admin/assessments';
       const load = vi.spyOn(courseDB, 'loadFullCourse');
-      const response = await fetch(siteUrl + addPath, {
-        method: 'POST',
-        redirect: 'manual',
-        body: new URLSearchParams({
-          __action: 'add_assessment',
-          __csrf_token: generatePrefixCsrfToken(
-            { url: addPath, authn_user_id: user.id },
-            config.secretKey,
-          ),
-          aid: 'NewHW',
-          title: 'New homework',
-          type: 'Homework',
-          set: 'Homework',
-        }),
-      });
-      assert.equal(response.status, 302);
-      const added = await selectAssessmentByTid({ course_instance_id: '1', tid: 'NewHW' });
+      const added = await addAssessment('NewHW');
       assert.isNotNull(added.assessment_module_id);
       const beforeChunks = await chunks.selectChunksForCourse('1');
       const sourceChunk = beforeChunks.find(({ assessment_id }) => assessment_id === source.id);
       assert.isDefined(sourceChunk);
-      const { assessmentId } = await copyAssessment(source.id, 'CopiedHW');
+      const copiedTid = 'library/clientFilesAssessment/CopiedHW';
+      const { assessmentId } = await copyAssessment(source.id, copiedTid);
       const copy = await selectAssessmentById(assessmentId);
       assert.notEqual(copy.uuid, source.uuid);
       const copiedLink = await getLink(copy.id, 'test/question');
@@ -1030,7 +1220,7 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
         },
       );
 
-      const copyPath = path.join(assessmentLiveDir(), 'CopiedHW', 'infoAssessment.json');
+      const copyPath = path.join(assessmentLiveDir(), copiedTid, 'infoAssessment.json');
       const info: AssessmentJsonInput = await fs.readJson(copyPath);
       const copyClient = await createTrpcClient(copy.id);
       await copyClient.assessmentSettings.updateAssessment.mutate({
@@ -1241,6 +1431,62 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       const recovered = await fetchClientFile(target.id);
       assert.equal(recovered.status, 200);
       assert.deepEqual(Buffer.from(await recovered.arrayBuffer()), contents);
+    });
+  });
+
+  test('keeps the Default module heading and order consistent across saves and full sync', async () => {
+    await withSettingsSync(async () => {
+      const other = await selectCourseInstanceByShortName({
+        course: await selectCourseById('1'),
+        shortName: 'Z-other',
+      });
+      const outside = await selectAssessmentByTid({ course_instance_id: other.id, tid: 'HW1' });
+      const editOutsideModule = (module?: string) =>
+        saveAssessmentFile(
+          outside.id,
+          (info) => ({ ...info, module }),
+          'courseInstances/Z-other/assessments/HW1/infoAssessment.json',
+          other.id,
+        );
+      const hw2 = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
+      await saveAssessmentFile(
+        hw2.id,
+        (info) => ({ ...info, module: 'Zeta' }),
+        'courseInstances/Fa18/assessments/HW2/infoAssessment.json',
+      );
+
+      const explicitHeadings = ['Second module', 'Default', 'Zeta'];
+      const fallbackHeadings = ['Second module', 'Zeta', 'Default module'];
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const checkCatalogAfterSave = async (headings: string[]) => {
+        expect(load).not.toHaveBeenCalled();
+        const afterSave = await selectAssessmentModulesForCourse('1');
+        assert.deepEqual(
+          afterSave.map(({ heading }) => heading),
+          headings,
+        );
+        await pull();
+        expect(load).toHaveBeenCalled();
+        assert.deepEqual(await selectAssessmentModulesForCourse('1'), afterSave);
+        load.mockClear();
+      };
+
+      const created = await addAssessment('ExplicitDefault', 'Default');
+      await checkCatalogAfterSave(explicitHeadings);
+
+      await editOutsideModule('Default');
+      await saveAssessmentFile(
+        created.id,
+        (info) => ({ ...info, module: undefined }),
+        'courseInstances/Fa18/assessments/ExplicitDefault/infoAssessment.json',
+      );
+      await checkCatalogAfterSave(explicitHeadings);
+
+      await editOutsideModule();
+      await checkCatalogAfterSave(fallbackHeadings);
+
+      await editOutsideModule('Default');
+      await checkCatalogAfterSave(explicitHeadings);
     });
   });
 });
