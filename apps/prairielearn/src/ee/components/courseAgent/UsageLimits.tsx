@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { useEffect, useState } from 'react';
-import { Dropdown, ProgressBar } from 'react-bootstrap';
+import { Button, ProgressBar } from 'react-bootstrap';
 
 import { formatInterval } from '@prairielearn/formatter';
+import { OverlayTrigger } from '@prairielearn/ui';
 
 import { useTRPC } from '../../../trpc/course/context.js';
 
@@ -26,22 +27,19 @@ interface UsageLimitSummary {
   status: UsageLimitStatus;
 }
 
-const WARNING_THRESHOLD = 0.8;
+const WARNING_THRESHOLD = 0.75;
+const RING_RADIUS = 7.5;
+const RING_STROKE_WIDTH = 2.5;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+const RING_OUTER_RADIUS = RING_RADIUS + RING_STROKE_WIDTH / 2;
 
 const windowLabel: Record<UsageLimitWindow, string> = {
   session: '5-hour limit',
   week: 'Weekly limit',
 };
 
-const compactWindowLabel: Record<UsageLimitWindow, string> = {
-  session: '5-hour usage',
-  week: 'Weekly usage',
-};
-
-export function formatResetInterval(milliseconds: number, { compact = false } = {}) {
-  return formatInterval(Math.ceil(milliseconds / 60_000) * 60_000, {
-    fullPartNames: !compact,
-  });
+export function formatResetInterval(milliseconds: number) {
+  return formatInterval(Math.ceil(milliseconds / 60_000) * 60_000, { fullPartNames: true });
 }
 
 export function summarizeUsageLimit(limit: UsageLimitEntry, now: number): UsageLimitSummary {
@@ -73,17 +71,14 @@ export function summarizeUsageLimits(limits: readonly UsageLimitEntry[], now: nu
   return { windows, primary };
 }
 
-function formatCompactSummary(summary: UsageLimitSummary) {
+function formatUsageAriaLabel(summary: UsageLimitSummary) {
   if (summary.status === 'reached') {
-    return `${windowLabel[summary.window]} reached · resets in ${formatResetInterval(summary.remainingMs, { compact: true })}`;
-  }
-  if (summary.status === 'warning') {
-    return `${compactWindowLabel[summary.window]}: ${summary.percentText} · resets in ${formatResetInterval(summary.remainingMs, { compact: true })}`;
+    return `Scout usage: ${windowLabel[summary.window]} reached, resets in ${formatResetInterval(summary.remainingMs)}`;
   }
   if (summary.effectiveUsed === 0) {
-    return 'Scout usage: 0%';
+    return 'Scout usage: 0% used';
   }
-  return `${compactWindowLabel[summary.window]}: ${summary.percentText}`;
+  return `Scout usage: ${windowLabel[summary.window]} ${summary.percentText} used`;
 }
 
 /**
@@ -120,111 +115,133 @@ export function useUsageLimits({
   return { query, now, reachedUntil };
 }
 
-/** Compact usage meter shown below the composer, opening a breakdown of all usage windows. */
+function UsageRing({ summary }: { summary: UsageLimitSummary }) {
+  if (summary.status === 'reached') {
+    return (
+      <svg width={18} height={18} viewBox="0 0 20 20" aria-hidden="true">
+        <circle cx={10} cy={10} r={RING_OUTER_RADIUS} className="course-agent-usage-ring-reached" />
+      </svg>
+    );
+  }
+  // Keep tiny non-zero usage visible while leaving 99% visibly short of a full ring.
+  const fillFraction =
+    summary.effectiveUsed > 0 ? Math.min(0.99, Math.max(0.04, summary.effectiveUsed)) : 0;
+  return (
+    <svg width={18} height={18} viewBox="0 0 20 20" aria-hidden="true">
+      <circle
+        cx={10}
+        cy={10}
+        r={RING_RADIUS}
+        fill="none"
+        strokeWidth={RING_STROKE_WIDTH}
+        className="course-agent-usage-ring-track"
+      />
+      {fillFraction > 0 && (
+        <circle
+          cx={10}
+          cy={10}
+          r={RING_RADIUS}
+          fill="none"
+          strokeWidth={RING_STROKE_WIDTH}
+          strokeLinecap="round"
+          strokeDasharray={RING_CIRCUMFERENCE}
+          strokeDashoffset={RING_CIRCUMFERENCE * (1 - fillFraction)}
+          transform="rotate(-90 10 10)"
+          className={
+            summary.status === 'warning'
+              ? 'course-agent-usage-ring-warning'
+              : 'course-agent-usage-ring-normal'
+          }
+        />
+      )}
+    </svg>
+  );
+}
+
+/** Circular usage meter beside Send that reveals a full breakdown on hover or focus. */
 export function UsageLimitIndicator({
   usage: { query, now },
 }: {
   usage: ReturnType<typeof useUsageLimits>;
 }) {
-  const [show, setShow] = useState(false);
   if (!query.data || query.data.length === 0) return null;
 
   const { windows, primary } = summarizeUsageLimits(query.data, now);
   if (!primary) return null;
 
+  const popoverBody = (
+    <>
+      <div className="d-flex flex-column gap-3">
+        {windows.map((entry) => (
+          <div key={entry.window}>
+            <div className="d-flex align-items-baseline justify-content-between gap-2 mb-1 small">
+              <span className="fw-medium">{windowLabel[entry.window]}</span>
+              <span
+                className={clsx(
+                  'course-agent-status-time',
+                  entry.status === 'reached'
+                    ? 'text-danger-emphasis fw-semibold'
+                    : entry.status === 'warning'
+                      ? 'text-warning-emphasis fw-semibold'
+                      : 'text-body-secondary',
+                )}
+              >
+                {entry.percentText} used
+              </span>
+            </div>
+            <ProgressBar
+              now={entry.percent}
+              variant={
+                entry.status === 'reached'
+                  ? 'danger'
+                  : entry.status === 'warning'
+                    ? 'warning'
+                    : 'primary'
+              }
+              className="course-agent-usage-bar"
+              aria-label={`${windowLabel[entry.window]}: ${entry.percentText} used`}
+            />
+            <div className="course-agent-usage-note text-body-secondary mt-1">
+              {entry.remainingMs > 0 && entry.effectiveUsed > 0
+                ? `Resets in ${formatResetInterval(entry.remainingMs)}`
+                : 'No usage in this window'}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="course-agent-usage-note text-body-secondary border-top pt-2 mt-3">
+        Usage is shared across all your courses.
+      </div>
+    </>
+  );
+
   return (
-    <Dropdown
-      drop="up"
-      align="end"
-      show={show}
-      autoClose="outside"
-      className="mt-2"
+    <OverlayTrigger
+      placement="top"
+      trigger={['hover', 'focus']}
+      delay={{ show: 100, hide: 150 }}
+      popperConfig={{
+        modifiers: [{ name: 'preventOverflow', options: { padding: 12 } }],
+      }}
+      popover={{
+        header: 'Scout usage',
+        body: popoverBody,
+        props: { className: 'course-agent-usage-popover' },
+      }}
       onToggle={(nextShow) => {
-        setShow(nextShow);
         if (nextShow) void query.refetch();
       }}
     >
-      <Dropdown.Toggle
+      <Button
+        type="button"
         variant="ghost"
         size="sm"
-        className={clsx(
-          'course-agent-usage-toggle w-100 d-flex align-items-center justify-content-between gap-2 px-2 py-1 border-0 rounded-2',
-          primary.status === 'reached'
-            ? 'course-agent-usage-reached'
-            : primary.status === 'warning'
-              ? 'course-agent-usage-warning'
-              : 'text-body-secondary',
-        )}
+        className="course-agent-usage-button d-inline-flex align-items-center justify-content-center"
+        aria-label={formatUsageAriaLabel(primary)}
       >
-        <span className="d-flex align-items-center gap-2" style={{ minWidth: 0 }}>
-          <span
-            className="course-agent-usage-track flex-shrink-0 rounded-pill overflow-hidden"
-            aria-hidden="true"
-          >
-            <span
-              className={clsx(
-                'd-block h-100 rounded-pill',
-                primary.status === 'reached'
-                  ? 'bg-danger'
-                  : primary.status === 'warning'
-                    ? 'bg-warning'
-                    : 'bg-secondary',
-              )}
-              style={{ width: `${primary.percent}%` }}
-            />
-          </span>
-          <span className="text-truncate">{formatCompactSummary(primary)}</span>
-        </span>
-        <i
-          className={clsx('bi flex-shrink-0', show ? 'bi-chevron-down' : 'bi-chevron-up')}
-          aria-hidden="true"
-        />
-      </Dropdown.Toggle>
-      <Dropdown.Menu className="w-100 p-3 shadow-sm">
-        <div className="fw-semibold small mb-2">Scout usage</div>
-        <div className="d-flex flex-column gap-3">
-          {windows.map((entry) => (
-            <div key={entry.window}>
-              <div className="d-flex align-items-baseline justify-content-between gap-2 mb-1 small">
-                <span className="fw-medium">{windowLabel[entry.window]}</span>
-                <span
-                  className={clsx(
-                    'course-agent-status-time',
-                    entry.status === 'reached'
-                      ? 'text-danger-emphasis fw-semibold'
-                      : entry.status === 'warning'
-                        ? 'text-warning-emphasis fw-semibold'
-                        : 'text-body-secondary',
-                  )}
-                >
-                  {entry.percentText} used
-                </span>
-              </div>
-              <ProgressBar
-                now={entry.percent}
-                variant={
-                  entry.status === 'reached'
-                    ? 'danger'
-                    : entry.status === 'warning'
-                      ? 'warning'
-                      : 'primary'
-                }
-                className="course-agent-usage-bar"
-                aria-label={`${windowLabel[entry.window]}: ${entry.percentText} used`}
-              />
-              <div className="course-agent-usage-note text-body-secondary mt-1">
-                {entry.remainingMs > 0 && entry.effectiveUsed > 0
-                  ? `Resets in ${formatResetInterval(entry.remainingMs)}`
-                  : 'No usage in this window'}
-              </div>
-            </div>
-          ))}
-        </div>
-        <div className="course-agent-usage-note text-body-secondary border-top pt-2 mt-3">
-          Usage is shared across all your courses.
-        </div>
-      </Dropdown.Menu>
-    </Dropdown>
+        <UsageRing summary={primary} />
+      </Button>
+    </OverlayTrigger>
   );
 }
 

@@ -18,39 +18,35 @@
   --bs-btn-disabled-border-color: transparent;
 }
 
-.course-agent-history-toggle::after,
-.course-agent-usage-toggle::after,
-.dropup .course-agent-usage-toggle::after {
+.course-agent-history-toggle::after {
   display: none;
 }
 
-.course-agent-usage-toggle {
-  font-size: 0.75rem;
-  line-height: 1.4;
+.course-agent-usage-button {
+  width: 1.75rem;
+  height: calc(1.5em + 2 * var(--bs-btn-padding-y) + 2 * var(--bs-btn-border-width));
+  padding: 0;
 }
 
-.course-agent-panel .course-agent-usage-toggle.course-agent-usage-warning {
-  --bs-btn-bg: var(--bs-warning-bg-subtle);
-  --bs-btn-color: var(--bs-warning-text-emphasis);
-  --bs-btn-hover-bg: color-mix(in srgb, var(--bs-warning) 22%, var(--bs-body-bg));
-  --bs-btn-hover-color: var(--bs-warning-text-emphasis);
-  --bs-btn-active-bg: color-mix(in srgb, var(--bs-warning) 30%, var(--bs-body-bg));
-  --bs-btn-active-color: var(--bs-warning-text-emphasis);
+.course-agent-usage-ring-track {
+  stroke: color-mix(in srgb, var(--bs-secondary-color) 28%, transparent);
 }
 
-.course-agent-panel .course-agent-usage-toggle.course-agent-usage-reached {
-  --bs-btn-bg: var(--bs-danger-bg-subtle);
-  --bs-btn-color: var(--bs-danger-text-emphasis);
-  --bs-btn-hover-bg: color-mix(in srgb, var(--bs-danger) 20%, var(--bs-body-bg));
-  --bs-btn-hover-color: var(--bs-danger-text-emphasis);
-  --bs-btn-active-bg: color-mix(in srgb, var(--bs-danger) 28%, var(--bs-body-bg));
-  --bs-btn-active-color: var(--bs-danger-text-emphasis);
+.course-agent-usage-ring-normal {
+  stroke: var(--bs-primary);
 }
 
-.course-agent-usage-track {
-  width: 2.25rem;
-  height: 0.3125rem;
-  background-color: color-mix(in srgb, currentColor 18%, transparent);
+.course-agent-usage-ring-warning {
+  stroke: color-mix(in srgb, var(--bs-warning) 55%, var(--bs-orange));
+}
+
+.course-agent-usage-ring-reached {
+  fill: var(--bs-danger);
+}
+
+.course-agent-usage-popover {
+  width: min(16rem, calc(var(--course-agent-width, 100vw) - 1.5rem));
+  max-width: calc(100vw - 1.5rem);
 }
 
 .course-agent-usage-bar {

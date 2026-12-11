@@ -19,6 +19,16 @@ describe('summarizeUsageLimit', () => {
       percentText: '<1%',
       status: 'normal',
     });
+    expect(summarizeUsageLimit({ window: 'session', used: 0.74, resetsAt }, NOW)).toMatchObject({
+      percent: 74,
+      percentText: '74%',
+      status: 'normal',
+    });
+    expect(summarizeUsageLimit({ window: 'session', used: 0.75, resetsAt }, NOW)).toMatchObject({
+      percent: 75,
+      percentText: '75%',
+      status: 'warning',
+    });
     expect(summarizeUsageLimit({ window: 'session', used: 0.996, resetsAt }, NOW)).toMatchObject({
       percent: 99,
       percentText: '99%',

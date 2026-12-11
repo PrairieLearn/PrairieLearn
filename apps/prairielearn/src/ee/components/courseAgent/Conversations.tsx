@@ -362,7 +362,6 @@ function ConversationPicker({
             pending={create.isPending}
             attachments={drafts.attachments}
             approvalMode={newApprovalMode}
-            footer={<UsageLimitIndicator usage={usageLimits} />}
             onApprovalModeChange={(mode) => {
               rememberApprovalMode(mode);
               saveDefaultApprovalMode.mutate({ approvalMode: mode });
@@ -371,7 +370,9 @@ function ConversationPicker({
             onRemoveAttachment={drafts.remove}
             onDraftChange={setDraft}
             onSubmit={submitNew}
-          />
+          >
+            <UsageLimitIndicator usage={usageLimits} />
+          </Composer>
         </FileDropArea>
       ) : null}
     </div>
@@ -1101,7 +1102,6 @@ function Chat({
         attachments={drafts.attachments}
         approvalMode={approvalMode}
         stopDisabled={!connected || !canStop}
-        footer={<UsageLimitIndicator usage={usageLimits} />}
         onApprovalModeChange={changeApprovalMode}
         onAttach={drafts.add}
         onRemoveAttachment={drafts.remove}
@@ -1112,6 +1112,7 @@ function Chat({
         {showConversationStats && (
           <ConversationStats state={lifecycle} conversationId={conversationId} />
         )}
+        <UsageLimitIndicator usage={usageLimits} />
       </Composer>
     </FileDropArea>
   );
@@ -1135,7 +1136,6 @@ function Composer({
   onRemoveAttachment,
   stopDisabled = false,
   children,
-  footer,
   onStop,
 }: {
   ref?: Ref<HTMLDivElement>;
@@ -1158,7 +1158,6 @@ function Composer({
   onRemoveAttachment: (key: string) => void;
   stopDisabled?: boolean;
   children?: ReactNode;
-  footer?: ReactNode;
   onStop?: () => void;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1174,7 +1173,7 @@ function Composer({
   };
 
   return (
-    <Form className={clsx('border-top px-3 pt-3', footer ? 'pb-2' : 'pb-3')} onSubmit={submit}>
+    <Form className="border-top p-3" onSubmit={submit}>
       <div
         ref={ref}
         className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}
@@ -1237,7 +1236,7 @@ function Composer({
           {approvalMode && (
             <ApprovalModePicker mode={approvalMode} onChange={onApprovalModeChange} />
           )}
-          <div className="d-flex align-items-center gap-2 ms-auto flex-shrink-0">
+          <div className="d-flex align-items-center gap-1 ms-auto flex-shrink-0">
             {children}
             {onStop && (
               <Button
@@ -1273,7 +1272,6 @@ function Composer({
           </div>
         </div>
       </div>
-      {footer}
     </Form>
   );
 }
