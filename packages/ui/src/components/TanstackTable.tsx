@@ -619,7 +619,7 @@ export function TanstackTableCard<RowDataModel extends RowData>({
     appliedSearch,
     submitted: [] as string[],
   });
-  const inputValue = debounceMs > 0 ? searchDraft.value : appliedSearch;
+  const inputValue = searchDraft.value;
 
   if (searchDraft.appliedSearch !== appliedSearch) {
     // A controlled table can acknowledge an older submission after the user has typed again.
@@ -636,14 +636,10 @@ export function TanstackTableCard<RowDataModel extends RowData>({
   }
 
   function applySearch(value: string) {
-    if (debounceMs > 0) {
-      setSearchDraft((draft) => {
-        const lastSubmitted = draft.submitted.at(-1) ?? draft.appliedSearch;
-        return value === lastSubmitted
-          ? draft
-          : { ...draft, submitted: [...draft.submitted, value] };
-      });
-    }
+    setSearchDraft((draft) => {
+      const lastSubmitted = draft.submitted.at(-1) ?? draft.appliedSearch;
+      return value === lastSubmitted ? draft : { ...draft, submitted: [...draft.submitted, value] };
+    });
     table.setGlobalFilter(value);
   }
 
@@ -652,8 +648,9 @@ export function TanstackTableCard<RowDataModel extends RowData>({
   }, debounceMs);
 
   function clearSearch() {
-    setSearchDraft((draft) => ({ ...draft, value: '' }));
     debouncedSetFilter.cancel();
+    // Discard earlier submissions so restoring a saved search can apply the same text again.
+    setSearchDraft((draft) => ({ ...draft, value: '', submitted: [] }));
     applySearch('');
   }
 
@@ -723,12 +720,12 @@ export function TanstackTableCard<RowDataModel extends RowData>({
                 autoComplete="off"
                 onInput={(e) => {
                   const value = e.currentTarget.value;
+                  setSearchDraft((draft) => ({ ...draft, value }));
                   if (debounceMs > 0) {
-                    setSearchDraft((draft) => ({ ...draft, value }));
                     debouncedSetFilter(value);
                   } else {
                     debouncedSetFilter.cancel();
-                    table.setGlobalFilter(value);
+                    applySearch(value);
                   }
                 }}
               />

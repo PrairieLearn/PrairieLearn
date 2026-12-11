@@ -19,10 +19,12 @@ const columns: TanstackTableColumnDef<{ name: string }>[] = [
 
 function ControlledCard({
   appliedSearch,
+  debounceMs,
   onSearchChange,
   onResetAllFilters,
 }: {
   appliedSearch: string;
+  debounceMs?: number;
   onSearchChange: (value: string) => void;
   onResetAllFilters: () => void;
 }) {
@@ -38,7 +40,7 @@ function ControlledCard({
       title="Rows"
       singularLabel="row"
       pluralLabel="rows"
-      globalFilter={{ placeholder: 'Search rows' }}
+      globalFilter={{ placeholder: 'Search rows', debounceMs }}
       activeColumnFilters={{}}
       tableOptions={{ virtualized: false }}
       onResetAllFilters={onResetAllFilters}
@@ -77,11 +79,12 @@ describe('TanstackTableCard search', () => {
     vi.unstubAllGlobals();
   });
 
-  async function renderCard(appliedSearch = '') {
+  async function renderCard(appliedSearch = '', debounceMs?: number) {
     await act(async () => {
       root.render(
         <ControlledCard
           appliedSearch={appliedSearch}
+          debounceMs={debounceMs}
           onSearchChange={onSearchChange}
           onResetAllFilters={onResetAllFilters}
         />,
@@ -106,6 +109,16 @@ describe('TanstackTableCard search', () => {
     });
   }
 
+  async function clearAll() {
+    await act(async () => {
+      const activeFilters = container.querySelector('[aria-label="Active filters"]')!;
+      const clearAll = Array.from(activeFilters.querySelectorAll('button')).find(
+        (button) => button.textContent === 'Clear all',
+      )!;
+      clearAll.click();
+    });
+  }
+
   it('keeps a newer search when the caller applies an earlier submission', async () => {
     await renderCard();
     await typeSearch('a');
@@ -121,27 +134,44 @@ describe('TanstackTableCard search', () => {
   });
 
   it('cancels the pending search when clearing all filters', async () => {
-    await renderCard();
-    await typeSearch('a');
-    await finishDebounce();
+    await renderCard('a');
     await typeSearch('ab');
 
-    await act(async () => {
-      const activeFilters = container.querySelector('[aria-label="Active filters"]')!;
-      const clearAll = Array.from(activeFilters.querySelectorAll('button')).find(
-        (button) => button.textContent === 'Clear all',
-      )!;
-      clearAll.click();
-    });
-    await renderCard('a');
+    await clearAll();
     expect(search().value).toBe('');
 
     await renderCard();
     await finishDebounce();
 
     expect(search().value).toBe('');
-    expect(onSearchChange.mock.calls).toEqual([['a'], ['']]);
+    expect(onSearchChange).toHaveBeenCalledExactlyOnceWith('');
     expect(onResetAllFilters).toHaveBeenCalledTimes(1);
+  });
+
+  it('submits each keystroke immediately while the caller is still applying an earlier search', async () => {
+    await renderCard('', 0);
+    await typeSearch('d');
+    expect(search().value).toBe('d');
+    expect(onSearchChange).toHaveBeenCalledExactlyOnceWith('d');
+
+    await typeSearch('da');
+    await renderCard('d', 0);
+    expect(search().value).toBe('da');
+    expect(onSearchChange.mock.calls).toEqual([['d'], ['da']]);
+  });
+
+  it('shows a saved search that matches a submission discarded by Clear all', async () => {
+    await renderCard();
+    await typeSearch('data');
+    await finishDebounce();
+    await clearAll();
+    expect(search().value).toBe('');
+
+    await renderCard('data');
+    expect(search().value).toBe('data');
+    expect(container.querySelector('[aria-label="Remove search filter"]')?.textContent).toContain(
+      'data',
+    );
   });
 
   it('uses a search that was changed outside of the card instead of a pending draft', async () => {
