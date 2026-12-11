@@ -22,6 +22,7 @@ const featureNames = [
   'course-agent',
   'ai-question-generation',
   'rich-text-editor',
+  'workspace-specific-hosts',
   'question-hosting-update',
 
   // LTI 1.1. Deprecated so keep scope to course instance, where possible.
