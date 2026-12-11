@@ -196,8 +196,8 @@ export async function syncCourseFromDisk({
           })
         : null;
     await sqldb.runInTransactionAsync(async () => {
-      if (assessmentPlan.kind === 'edit' && assessmentPlan.change.moduleChanges) {
-        await applyAssessmentModuleChanges(course.id, assessmentPlan.change.moduleChanges);
+      if (change.moduleChanges) {
+        await applyAssessmentModuleChanges(course.id, change.moduleChanges);
       }
       await syncScopedAssessment({ ...change, courseId: course.id });
       if (preparedChunks) await chunks.applyPreparedChunks(course.id, preparedChunks);
