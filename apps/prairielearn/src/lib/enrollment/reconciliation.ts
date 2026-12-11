@@ -67,19 +67,6 @@ function selectSurvivor(
   return candidates.find((candidate) => candidate.enrollment.id === lowestId) ?? null;
 }
 
-function selectEarliestFirstJoinedAt(
-  candidates: readonly EnrollmentIdentityCandidate[],
-): Date | null {
-  // Re-inviting an existing enrollment retains its join history, so multiple
-  // pending and bound candidates may legitimately have first_joined_at values.
-  const joinedAt = candidates.flatMap((candidate) =>
-    candidate.enrollment.first_joined_at === null ? [] : [candidate.enrollment.first_joined_at],
-  );
-  return joinedAt.length === 0
-    ? null
-    : new Date(Math.min(...joinedAt.map((date) => date.getTime())));
-}
-
 async function moveEnrollmentDependents(
   enrollmentIds: string[],
   survivorEnrollmentId: string,
@@ -323,8 +310,6 @@ export async function admitUserToCourseInstance(
       sql.admit_reconciled_enrollment,
       {
         enrollment_id: survivorCandidate.enrollment.id,
-        // The admitting SQL supplies now() only when no candidate has joined before.
-        first_joined_at: selectEarliestFirstJoinedAt(classification.candidates),
         // Guest status remains sticky across all merged candidates.
         is_guest: classification.candidates.some((candidate) => candidate.enrollment.is_guest),
         user_id: userId,
