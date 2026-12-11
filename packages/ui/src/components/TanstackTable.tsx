@@ -4,7 +4,10 @@ import clsx from 'clsx';
 import {
   type ComponentProps,
   type ReactNode,
+  type Ref,
+  useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -536,6 +539,10 @@ export function TanstackTable<RowDataModel extends RowData>({
   );
 }
 
+export interface TanstackTableSearchHandle {
+  setSearch: (value: string) => void;
+}
+
 /**
  * A generic component that wraps the TanstackTable component in a card.
  * @param params
@@ -555,6 +562,7 @@ export function TanstackTable<RowDataModel extends RowData>({
  * @param params.globalFilter.id - Optional ID for the search input
  * @param params.globalFilter.placeholder - Placeholder text for the search input
  * @param params.globalFilter.debounceMs - Delay before applying the search (defaults to 150 ms). Use zero to apply immediately.
+ * @param params.globalFilter.searchRef - Optional handle for page actions that set the search text and apply it immediately.
  * @param params.tableOptions - Specific options for the table. See {@link TanstackTableProps} for more details.
  * @param params.downloadButtonOptions - Specific options for the download button. See {@link TanstackTableDownloadButtonOptions} for more details.
  * @param params.statusContent - Optional content to replace the default "Showing X of Y" status text.
@@ -598,6 +606,7 @@ export function TanstackTableCard<RowDataModel extends RowData>({
     id?: string;
     placeholder: string;
     debounceMs?: number;
+    searchRef?: Ref<TanstackTableSearchHandle>;
   };
   tableOptions: Partial<Omit<TanstackTableProps<RowDataModel>, 'table'>>;
   downloadButtonOptions?: TanstackTableDownloadButtonOptions<RowDataModel> & {
@@ -613,45 +622,20 @@ export function TanstackTableCard<RowDataModel extends RowData>({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const debounceMs = globalFilter.debounceMs ?? 150;
-  const appliedSearch = (table.state.globalFilter as string) ?? '';
-  const [searchDraft, setSearchDraft] = useState({
-    value: appliedSearch,
-    hasTypedValue: false,
-    appliedSearch,
-    submitted: [] as string[],
-  });
-  const inputValue = searchDraft.value;
-
-  if (searchDraft.appliedSearch !== appliedSearch) {
-    const acknowledged = searchDraft.submitted.indexOf(appliedSearch);
-    // After Clear all, accept a restored search until the user types again.
-    // Keep the submission history so delayed updates can't overwrite that new draft.
-    const keepTypedValue = searchDraft.hasTypedValue && acknowledged !== -1;
-    setSearchDraft({
-      value: keepTypedValue ? searchDraft.value : appliedSearch,
-      hasTypedValue: keepTypedValue,
-      appliedSearch,
-      submitted: acknowledged === -1 ? [] : searchDraft.submitted.slice(acknowledged + 1),
-    });
-  }
-
-  function applySearch(value: string) {
-    setSearchDraft((draft) => {
-      const lastSubmitted = draft.submitted.at(-1) ?? draft.appliedSearch;
-      return value === lastSubmitted ? draft : { ...draft, submitted: [...draft.submitted, value] };
-    });
-    table.setGlobalFilter(value);
-  }
-
+  const [inputValue, setInputValue] = useState(() => (table.state.globalFilter as string) ?? '');
   const debouncedSetFilter = useDebouncedCallback((value: string) => {
-    if (searchDraft.value === value) applySearch(value);
+    table.setGlobalFilter(value);
   }, debounceMs);
 
-  function clearSearch() {
-    debouncedSetFilter.cancel();
-    setSearchDraft((draft) => ({ ...draft, value: '', hasTypedValue: false }));
-    applySearch('');
-  }
+  const setSearch = useCallback(
+    (value: string) => {
+      debouncedSetFilter.cancel();
+      setInputValue(value);
+      table.setGlobalFilter(value);
+    },
+    [debouncedSetFilter, table],
+  );
+  useImperativeHandle(globalFilter.searchRef, () => ({ setSearch }), [setSearch]);
 
   // Keep Cmd/Ctrl+F consistent across table modes by focusing table search first.
   // When search is already focused, let the browser handle it so a second press opens native find.
@@ -719,12 +703,11 @@ export function TanstackTableCard<RowDataModel extends RowData>({
                 autoComplete="off"
                 onInput={(e) => {
                   const value = e.currentTarget.value;
-                  setSearchDraft((draft) => ({ ...draft, value, hasTypedValue: true }));
                   if (debounceMs > 0) {
+                    setInputValue(value);
                     debouncedSetFilter(value);
                   } else {
-                    debouncedSetFilter.cancel();
-                    applySearch(value);
+                    setSearch(value);
                   }
                 }}
               />
@@ -734,7 +717,7 @@ export function TanstackTableCard<RowDataModel extends RowData>({
                     type="button"
                     className="btn btn-floating-icon"
                     aria-label="Clear search"
-                    onClick={clearSearch}
+                    onClick={() => setSearch('')}
                   >
                     <i className="bi bi-x-circle-fill" aria-hidden="true" />
                   </button>
@@ -756,7 +739,7 @@ export function TanstackTableCard<RowDataModel extends RowData>({
                     type="button"
                     className="badge rounded-pill border-0 bg-body-secondary text-body p-2"
                     aria-label="Remove search filter"
-                    onClick={clearSearch}
+                    onClick={() => setSearch('')}
                   >
                     Search: "{inputValue}" <i className="bi bi-x ms-1" aria-hidden="true" />
                   </button>
@@ -777,7 +760,7 @@ export function TanstackTableCard<RowDataModel extends RowData>({
                     type="button"
                     className="btn btn-link p-0"
                     onClick={() => {
-                      clearSearch();
+                      setSearch('');
                       onResetAllFilters();
                     }}
                   >

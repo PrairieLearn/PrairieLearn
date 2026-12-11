@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, useRef } from 'react';
 import { type Root, createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,7 +10,7 @@ import {
   useTanstackTable,
 } from '../tanstack-table.js';
 
-import { TanstackTableCard } from './TanstackTable.js';
+import { TanstackTableCard, type TanstackTableSearchHandle } from './TanstackTable.js';
 
 const rows = [{ name: 'Row' }];
 const columns: TanstackTableColumnDef<{ name: string }>[] = [
@@ -28,6 +28,7 @@ function ControlledCard({
   onSearchChange: (value: string) => void;
   onResetAllFilters: () => void;
 }) {
+  const searchRef = useRef<TanstackTableSearchHandle>(null);
   const table = useTanstackTable({
     data: rows,
     columns,
@@ -40,7 +41,12 @@ function ControlledCard({
       title="Rows"
       singularLabel="row"
       pluralLabel="rows"
-      globalFilter={{ placeholder: 'Search rows', debounceMs }}
+      globalFilter={{ placeholder: 'Search rows', debounceMs, searchRef }}
+      headerButtons={
+        <button type="button" onClick={() => searchRef.current!.setSearch('data')}>
+          Restore saved search
+        </button>
+      }
       activeColumnFilters={{}}
       tableOptions={{ virtualized: false }}
       onResetAllFilters={onResetAllFilters}
@@ -160,23 +166,23 @@ describe('TanstackTableCard search', () => {
     expect(onSearchChange.mock.calls).toEqual([['d'], ['da']]);
   });
 
-  it('keeps a new draft when the caller applies the search and Clear all in sequence', async () => {
+  it('keeps typing after Clear all when earlier table updates arrive', async () => {
     await renderCard();
-    await typeSearch('a');
+    await typeSearch('bio');
     await finishDebounce();
     await clearAll();
-    await typeSearch('b');
+    await typeSearch('chem');
 
-    await renderCard('a');
-    expect(search().value).toBe('b');
+    await renderCard('bio');
+    expect(search().value).toBe('chem');
     await renderCard('');
-    expect(search().value).toBe('b');
+    expect(search().value).toBe('chem');
 
     await finishDebounce();
-    expect(onSearchChange.mock.calls).toEqual([['a'], [''], ['b']]);
+    expect(onSearchChange.mock.calls).toEqual([['bio'], [''], ['chem']]);
   });
 
-  it('shows a saved search that matches a submission made before Clear all', async () => {
+  it('restores a cleared search only when the page explicitly requests it', async () => {
     await renderCard();
     await typeSearch('data');
     await finishDebounce();
@@ -184,19 +190,21 @@ describe('TanstackTableCard search', () => {
     expect(search().value).toBe('');
 
     await renderCard('data');
+    expect(search().value).toBe('');
+    expect(container.querySelector('[aria-label="Remove search filter"]')).toBeNull();
+
+    await typeSearch('other');
+    await act(async () => {
+      const restore = Array.from(container.querySelectorAll('button')).find(
+        (button) => button.textContent === 'Restore saved search',
+      )!;
+      restore.click();
+    });
     expect(search().value).toBe('data');
     expect(container.querySelector('[aria-label="Remove search filter"]')?.textContent).toContain(
       'data',
     );
-  });
-
-  it('uses a search that was changed outside of the card instead of a pending draft', async () => {
-    await renderCard();
-    await typeSearch('ab');
-    await renderCard('external');
     await finishDebounce();
-
-    expect(search().value).toBe('external');
-    expect(onSearchChange).not.toHaveBeenCalled();
+    expect(onSearchChange.mock.calls).toEqual([['data'], [''], ['data']]);
   });
 });

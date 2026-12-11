@@ -4,4 +4,4 @@
 
 Allow TanstackTableCard to display individually removable filters and customize the card heading and toolbar.
 
-Keep newly typed search text visible when earlier updates arrive after clearing filters, and show a saved search restored immediately after clearing.
+Page actions can use `globalFilter.searchRef` to restore or clear the search. Typing updates the search field immediately, and `globalFilter.debounceMs` configures when the table applies the filter.
