@@ -695,50 +695,66 @@ const changeAssessmentType = t.procedure
     const assessmentDir = getAssessmentDir({ course, course_instance, assessment });
     const infoAssessmentPath = getAssessmentInfoJsonPath({ course, course_instance, assessment });
 
-    const saveResult = await saveJsonFile<AssessmentJsonInput>({
-      jsonPath: infoAssessmentPath,
-      conflictCheck: { origHash: input.origHash, scope: settingsScope },
-      applyChanges: (info) => {
-        info.type = input.newType;
-        info.showQuestionTitles = propertyValueWithDefault(
-          info.showQuestionTitles,
-          info.showQuestionTitles,
-          defaultShowQuestionTitles(input.newType),
-        );
+    const saveResult = await saveJsonFile<AssessmentJsonInput>(
+      {
+        jsonPath: infoAssessmentPath,
+        conflictCheck: { origHash: input.origHash, scope: settingsScope },
+        applyChanges: (info) => {
+          info.type = input.newType;
+          info.showQuestionTitles = propertyValueWithDefault(
+            info.showQuestionTitles,
+            info.showQuestionTitles,
+            defaultShowQuestionTitles(input.newType),
+          );
 
-        if (input.newType === 'Homework') {
-          delete info.multipleInstance;
-          delete info.autoClose;
-          delete info.requireHonorCode;
-          delete info.honorCode;
-          delete info.advanceScorePerc;
-          delete info.allowRealTimeGrading;
+          if (input.newType === 'Homework') {
+            delete info.multipleInstance;
+            delete info.autoClose;
+            delete info.requireHonorCode;
+            delete info.honorCode;
+            delete info.advanceScorePerc;
+            delete info.allowRealTimeGrading;
 
-          for (const { block, location } of iterateAssessmentBlocks(info)) {
-            delete block.allowRealTimeGrading;
-            if (location.kind === 'zone') continue;
-            if (Array.isArray(block.points)) block.points = block.points[0];
-            if (Array.isArray(block.autoPoints)) block.autoPoints = block.autoPoints[0];
+            for (const { block, location } of iterateAssessmentBlocks(info)) {
+              delete block.allowRealTimeGrading;
+              if (location.kind === 'zone') continue;
+              if (Array.isArray(block.points)) block.points = block.points[0];
+              if (Array.isArray(block.autoPoints)) block.autoPoints = block.autoPoints[0];
+            }
+          } else {
+            delete info.constantQuestionValue;
+
+            for (const { block, location } of iterateAssessmentBlocks(info)) {
+              if (location.kind === 'zone') continue;
+              delete block.maxPoints;
+              delete block.maxAutoPoints;
+            }
           }
-        } else {
-          delete info.constantQuestionValue;
 
-          for (const { block, location } of iterateAssessmentBlocks(info)) {
-            if (location.kind === 'zone') continue;
-            delete block.maxPoints;
-            delete block.maxAutoPoints;
+          return info;
+        },
+        locals: {
+          authz_data: ctx.authz_data,
+          course: ctx.course,
+          user: ctx.authn_user,
+        },
+        container: { rootPath: assessmentDir, invalidRootPaths: [] },
+      },
+      {
+        assessmentEdit: {
+          assessmentId: assessment.id,
+          infoPath: infoAssessmentPath,
+          typeChange: true,
+        },
+        beforeWrite: async () => {
+          if (await selectAssessmentHasInstances(assessment.id)) {
+            throw new Error(
+              'The assessment type cannot be changed because student instances already exist for this assessment.',
+            );
           }
-        }
-
-        return info;
+        },
       },
-      locals: {
-        authz_data: ctx.authz_data,
-        course: ctx.course,
-        user: ctx.authn_user,
-      },
-      container: { rootPath: assessmentDir, invalidRootPaths: [] },
-    });
+    );
 
     if (!saveResult.success) {
       if (saveResult.reason === 'conflict') {
