@@ -108,15 +108,15 @@ const DENIED_BY_MESSAGE = 'The instructor denied the submitted changes by sendin
 export function describeDenialMessage(text: string, action?: string) {
   if (action) {
     return [
-      `The instructor denied the action ${action} by sending this message. It did not run.`,
-      'Respond to their message. If it asks for a different change, ask for that instead. If it only asks a question, answer it, then ask for the same action again. If it says to drop the action, do not ask for it again.',
+      `The instructor sent a message instead of approving the action ${action}, so it was denied and did not run.`,
+      'Respond to their message. Only request the action again (or a revised one) if their message asks for it.',
       theirMessage(text),
     ].join('\n\n');
   }
   return [
     DENIED_BY_MESSAGE,
     DENIAL_NOT_SAVED,
-    'Respond to their message. If it asks for changes, make them and submit the revised changes for review. If it only asks a question, answer it, then submit the same changes for review again. If it says to drop the changes, do not resubmit.',
+    'Respond to their message. Only call request_changes again if they ask for edits or want the pending changes resubmitted.',
     theirMessage(text),
   ].join('\n\n');
 }
@@ -162,7 +162,7 @@ export function describeReviewResult(outcome: ReviewOutcome, source: 'github' | 
     );
   } else if (result.publication.status === 'conflict') {
     parts.push(
-      'Fetch the configured origin branch, reconcile its updates with your edits while preserving both, and request a new review.',
+      'Fetch the configured origin branch, reconcile its updates with your edits while preserving both, and request a new review. Previous approval does not authorize a revised proposal.',
     );
   } else if (result.publication.status === 'failed') {
     parts.push(
