@@ -20,6 +20,7 @@ import { QuestionContainer, QuestionTitle } from '../../components/QuestionConta
 import { QuestionNavSideGroup } from '../../components/QuestionNavigation.js';
 import { QuestionScorePanel } from '../../components/QuestionScore.js';
 import { assetPath, compiledScriptTag, nodeModulesAssetPath } from '../../lib/assets.js';
+import type { SubmissionGracePeriodClientConfig } from '../../lib/client/submission-grace-period.js';
 import { type CopyTarget } from '../../lib/copy-content.js';
 import type { AssessmentTool, User } from '../../lib/db-types.js';
 import { getRoleNamesForUser } from '../../lib/groups.shared.js';
@@ -36,6 +37,7 @@ export function StudentInstanceQuestion({
   lastGrader,
   questionCopyTargets,
   enabledTools = [],
+  submissionGrace,
 }: {
   independentScrolling: boolean;
   resLocals: ResLocalsForPage<'instance-question'>;
@@ -45,6 +47,7 @@ export function StudentInstanceQuestion({
   lastGrader?: User | null;
   questionCopyTargets?: CopyTarget[] | null;
   enabledTools?: AssessmentTool[];
+  submissionGrace?: SubmissionGracePeriodClientConfig | null;
 }) {
   const questionContext =
     resLocals.assessment.type === 'Exam' ? 'student_exam' : 'student_homework';
@@ -73,7 +76,7 @@ export function StudentInstanceQuestion({
       ${
         resLocals.assessment.type === 'Exam'
           ? html`
-              ${compiledScriptTag('examTimeLimitCountdown.ts')}
+              ${compiledScriptTag(submissionGrace ? 'submissionGraceClient.ts' : 'examTimeLimitCountdown.ts')}
               ${EncodedData(
                 {
                   serverRemainingMS: resLocals.assessment_instance_remaining_ms,
@@ -83,6 +86,7 @@ export function StudentInstanceQuestion({
                   showsTimeoutWarning: true,
                   reloadOnFail: true,
                   csrfToken: resLocals.__csrf_token,
+                  ...(submissionGrace ? { submissionGrace } : {}),
                 },
                 'time-limit-data',
               )}
@@ -211,7 +215,7 @@ export function StudentInstanceQuestion({
                         resLocals.assessment_instance.open &&
                         resLocals.assessment_instance_remaining_ms != null
                           ? html`
-                              <div class="mt-3">
+                              <div id="examCountdown" class="mt-3">
                                 <div id="countdownProgress"></div>
                                 <p class="mb-0">
                                   Time remaining: <span id="countdownDisplay"></span>

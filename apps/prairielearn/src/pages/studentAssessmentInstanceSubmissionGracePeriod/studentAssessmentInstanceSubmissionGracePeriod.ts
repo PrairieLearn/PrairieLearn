@@ -50,7 +50,11 @@ router.get(
       params.assessment_instance_id,
       'status',
     );
-    res.json(getSubmissionGracePeriodStatus(gracePeriod, getCurrentRequestDate(res.locals)));
+    res.json(
+      gracePeriod.deadline === null
+        ? { phase: 'untimed' }
+        : getSubmissionGracePeriodStatus(gracePeriod, getCurrentRequestDate(res.locals)),
+    );
   }),
 );
 
@@ -94,6 +98,10 @@ router.post(
           params.assessment_instance_id,
           'finish',
         );
+        if (gracePeriod.deadline === null) {
+          res.json({ status: 'untimed' });
+          return;
+        }
         const result = await finishSubmissionGracePeriod({
           context: gracePeriod,
           now: () => getCurrentRequestDate(res.locals),

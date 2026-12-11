@@ -63,7 +63,7 @@ function effectiveDeadline(dateLimit: Date | null, examAccessEnd: Date | null) {
   return null;
 }
 
-async function resolveSubmissionGracePeriodDeadline({
+export async function resolveSubmissionGracePeriodDeadline({
   assessmentId,
   assessmentInstance,
   userId,
@@ -93,7 +93,7 @@ async function resolveSubmissionGracePeriodDeadline({
   return expiry === null ? null : { ...expiry, reservationId: reservation?.id ?? null };
 }
 
-async function selectOptionalSubmissionGracePeriodInstance({
+export async function selectOptionalSubmissionGracePeriodInstance({
   assessmentInstanceId,
   courseId,
   courseInstanceId,
@@ -138,9 +138,8 @@ export async function selectOptionalSubmissionGracePeriodAccess(
     uid: locals.user.uid,
     asOf: locals.req_date,
   });
-  if (!expiry) return null;
-  if (assessmentInstance.date && expiry.deadline < assessmentInstance.date) return null;
-  const expired = expiry.deadline <= locals.req_date;
+  if (expiry && assessmentInstance.date && expiry.deadline < assessmentInstance.date) return null;
+  const expired = expiry !== null && expiry.deadline <= locals.req_date;
   // Clamp to `assessmentInstance.date` so 0-minute timed exams (`date_limit === date`)
   // evaluate access at the start instant instead of failing before instance creation.
   const date = expired
@@ -182,6 +181,11 @@ export async function selectOptionalSubmissionGracePeriodAccess(
         }),
       );
   const authorizedExpiry = effectiveDeadline(assessmentInstance.date_limit, access.exam_access_end);
+  if (!expiry) {
+    return assessmentInstance.open && access.authorized && access.active && !authorizedExpiry
+      ? { deadline: null, password: access.password }
+      : null;
+  }
   const canSave =
     access.authorized &&
     access.active &&

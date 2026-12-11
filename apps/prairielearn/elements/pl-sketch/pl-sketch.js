@@ -57,10 +57,16 @@ window.SketchInput = function (id, overlay_solution = false) {
         btoa(unescape(encodeURIComponent(JSON.stringify(siState)))),
       );
     };
-    // si.getGradeable exits drawing mode, so only call it upon form submission instead of live updates
+    si.messageBus.on('ready', function () {
+      updateState();
+      const input = document.getElementById(id + '-sketchresponse-submission');
+      input.setAttribute('value', input.value);
+    });
+    // si.getGradeable exits drawing mode, so capture only at initialization, submission, or expiry.
     const questionForm = document.getElementById(id + '-si-container').closest('form');
     if (questionForm) {
       questionForm.addEventListener('submit', updateState);
+      questionForm.addEventListener('pl-question-prepare-submission', updateState);
     }
   }
   const configData = decodeURIComponent(escape(atob($('#' + id + '-sketchresponse-data').text())));

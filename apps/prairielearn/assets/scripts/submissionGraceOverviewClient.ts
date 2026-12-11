@@ -1,0 +1,90 @@
+import { decodeData, onDocumentReady } from '@prairielearn/browser-utils';
+import { HttpStatusError } from '@prairielearn/error';
+
+import {
+  type SubmissionGracePeriodClientConfig,
+  fetchSubmissionGracePeriodStatus,
+  postSubmissionGracePeriodAction,
+} from '../../src/lib/client/submission-grace-period.js';
+
+onDocumentReady(() => {
+  const { overviewUrl, csrfToken } = decodeData<
+    Pick<SubmissionGracePeriodClientConfig, 'overviewUrl' | 'csrfToken'>
+  >('submission-grace-overview-data');
+  const heading = document.getElementById('submission-grace-heading')!;
+  const message = document.getElementById('submission-grace-message')!;
+  const countdown = document.getElementById('submission-grace-countdown')!;
+  const retry = document.getElementById('submission-grace-retry')!;
+  let interval: number | undefined;
+  let timeout: number | undefined;
+
+  const clearTimers = () => {
+    window.clearInterval(interval);
+    window.clearTimeout(timeout);
+  };
+  const unavailable = () => {
+    clearTimers();
+    heading.textContent = 'Exam unavailable';
+    message.textContent = 'This tab no longer has access to the exam. You can close it.';
+    countdown.textContent = '';
+  };
+  const remainingAt = (end: string, serverNow: string, startedAt: number) =>
+    Math.max(0, Date.parse(end) - Date.parse(serverNow) - (performance.now() - startedAt));
+
+  const refresh = async () => {
+    clearTimers();
+    retry.classList.add('d-none');
+    try {
+      const startedAt = performance.now();
+      const status = await fetchSubmissionGracePeriodStatus(overviewUrl);
+      if (status.phase === 'untimed' || status.phase === 'active') {
+        window.location.replace(overviewUrl);
+      } else if (status.phase === 'grace_period' && status.canSave) {
+        heading.textContent = 'Save your work on other tabs';
+        message.textContent =
+          'Visit each open question tab to save any unsaved answers before the saving period ends.';
+        const end = performance.now() + remainingAt(status.clientEnd, status.serverNow, startedAt);
+        const tick = () => {
+          countdown.textContent = `${Math.ceil(Math.max(0, end - performance.now()) / 1000)} seconds`;
+        };
+        tick();
+        interval = window.setInterval(tick, 250);
+        timeout = window.setTimeout(() => void refresh(), Math.max(0, end - performance.now()));
+      } else if (status.source === 'prairietest') {
+        unavailable();
+      } else if (status.phase === 'finished') {
+        window.location.replace(`${overviewUrl}?timeLimitExpired=true`);
+      } else {
+        heading.textContent = 'Finishing your exam';
+        message.textContent = 'Please wait while your saved answers are finalized.';
+        countdown.textContent = '';
+        const remaining = remainingAt(status.serverEnd, status.serverNow, startedAt);
+        if (remaining > 0) {
+          timeout = window.setTimeout(() => void refresh(), remaining);
+        } else {
+          const finished = await postSubmissionGracePeriodAction<{ status: string }>(
+            overviewUrl,
+            { __action: 'finish', __csrf_token: csrfToken },
+            AbortSignal.timeout(5_000),
+          );
+          if (finished.status === 'finished') {
+            window.location.replace(`${overviewUrl}?timeLimitExpired=true`);
+          } else {
+            timeout = window.setTimeout(() => void refresh(), 2000);
+          }
+        }
+      }
+    } catch (error) {
+      if (error instanceof HttpStatusError && error.status === 403) {
+        unavailable();
+        return;
+      }
+      heading.textContent = 'Unable to check your exam';
+      message.textContent = 'The connection was interrupted. Please try again.';
+      countdown.textContent = '';
+      retry.classList.remove('d-none');
+    }
+  };
+  retry.addEventListener('click', () => void refresh());
+  void refresh();
+});

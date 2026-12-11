@@ -16,6 +16,7 @@ import { StudentAvailableCredit } from '../../components/StudentAvailableCredit.
 import { TimeLimitExpiredModal } from '../../components/TimeLimitExpiredModal.js';
 import type { AssessmentInstanceAuthzResult } from '../../lib/assessment-access-control/authz-result.js';
 import { compiledScriptTag } from '../../lib/assets.js';
+import type { SubmissionGracePeriodClientConfig } from '../../lib/client/submission-grace-period.js';
 import { type Assessment, type AssessmentInstance, type GroupConfig } from '../../lib/db-types.js';
 import { formatPoints } from '../../lib/format.js';
 import { type GroupInfo, getRoleNamesForUser } from '../../lib/groups.shared.js';
@@ -33,9 +34,11 @@ export function StudentAssessmentInstance({
   userCanAssignRoles,
   userCanDeleteAssessmentInstance,
   resLocals,
+  submissionGrace,
 }: {
   instance_question_rows: InstanceQuestionRow[];
   showTimeLimitExpiredModal: boolean;
+  submissionGrace?: SubmissionGracePeriodClientConfig | null;
   userCanDeleteAssessmentInstance: boolean;
   resLocals: ResLocalsForPage<'assessment-instance'> & {
     has_manual_grading_question: boolean;
@@ -166,7 +169,7 @@ export function StudentAssessmentInstance({
     headContent: html`
       ${
         resLocals.assessment.type === 'Exam'
-          ? html`${compiledScriptTag('examTimeLimitCountdown.ts')}
+          ? html`${compiledScriptTag(submissionGrace ? 'submissionGraceClient.ts' : 'examTimeLimitCountdown.ts')}
             ${EncodedData(
               {
                 serverRemainingMS: resLocals.assessment_instance_remaining_ms,
@@ -176,6 +179,7 @@ export function StudentAssessmentInstance({
                 showsTimeoutWarning: true,
                 reloadOnFail: true,
                 csrfToken: resLocals.__csrf_token,
+                ...(submissionGrace ? { submissionGrace } : {}),
               },
               'time-limit-data',
             )}`
@@ -344,7 +348,7 @@ export function StudentAssessmentInstance({
           ${
             resLocals.assessment_instance.open && resLocals.assessment_instance_remaining_ms
               ? html`
-                  <div class="alert alert-secondary mt-4" role="alert">
+                  <div id="examCountdown" class="alert alert-secondary mt-4" role="alert">
                     <div class="row">
                       <div class="col-md-2 col-sm-12 col-xs-12">
                         <div id="countdownProgress"></div>
