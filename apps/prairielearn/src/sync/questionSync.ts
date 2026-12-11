@@ -30,6 +30,11 @@ import * as questions from './fromDisk/questions.js';
 import { syncQuestionTags } from './fromDisk/tags.js';
 import { syncTopics } from './fromDisk/topics.js';
 import { type InfoFile } from './infofile.js';
+import {
+  type QuestionAssessmentChange,
+  isPrivateQuestion,
+  questionAssessmentFields,
+} from './questionAssessmentSync.js';
 import { readQuestionContentChanges } from './questionContentChanges.js';
 import { planQuestionRename } from './questionRenameSync.js';
 import {
@@ -71,6 +76,7 @@ export type QuestionSyncChange =
       qid: string;
       info: InfoFile<QuestionJson>;
       catalogs: QuestionCatalogSync | null;
+      assessmentChange?: QuestionAssessmentChange;
     }
   | {
       kind: 'metadata';
@@ -147,6 +153,7 @@ async function getQuestionMetadataChange(
   file: string,
   qid: string,
   previous: Record<string, unknown>,
+  includeAssessmentFields: boolean,
 ): Promise<QuestionSyncChange | null> {
   const loaded = await loadInfoFile<Record<string, unknown>>({
     coursePath: course.path,
@@ -157,17 +164,55 @@ async function getQuestionMetadataChange(
   if (!validated.success) return null;
   const { title: _oldTitle, tags: oldTags, topic: oldTopic, ...oldRemainingFields } = previous;
   const { title: _newTitle, tags: _newTags, topic: newTopic, ...newRemainingFields } = loaded.data;
+  const supportedFields = includeAssessmentFields
+    ? [...questionSettingsFields, ...questionAssessmentFields]
+    : questionSettingsFields;
   if (
     !isDeepStrictEqual(
-      omit(oldRemainingFields, questionSettingsFields),
-      omit(newRemainingFields, questionSettingsFields),
+      omit(oldRemainingFields, supportedFields),
+      omit(newRemainingFields, supportedFields),
     )
   ) {
     return null;
   }
+  const gradingEdited =
+    includeAssessmentFields &&
+    !isDeepStrictEqual(oldRemainingFields.gradingMethod, newRemainingFields.gradingMethod);
+  const preferencesEdited =
+    includeAssessmentFields &&
+    !isDeepStrictEqual(oldRemainingFields.preferences, newRemainingFields.preferences);
+  let assessmentChange: QuestionAssessmentChange | undefined;
+  if (gradingEdited || preferencesEdited) {
+    const oldQuestion = QuestionJsonSchema.safeParse(previous);
+    if (
+      !oldQuestion.success ||
+      oldQuestion.data.gradingMethod !== question.grading_method ||
+      !isDeepStrictEqual(oldQuestion.data.preferences ?? null, question.preferences_schema) ||
+      (gradingEdited &&
+        (oldQuestion.data.gradingMethod === 'External' ||
+          validated.data.gradingMethod === 'External')) ||
+      !(await isPrivateQuestion(question))
+    ) {
+      return null;
+    }
+    const gradingMethodChanged = validated.data.gradingMethod !== question.grading_method;
+    const preferencesChanged = !isDeepStrictEqual(
+      validated.data.preferences ?? null,
+      question.preferences_schema,
+    );
+    if (gradingMethodChanged || preferencesChanged) {
+      assessmentChange = {
+        questionId: question.id,
+        qid,
+        gradingMethodChanged,
+        preferencesChanged,
+        preferences: validated.data.preferences,
+      };
+    }
+  }
   const settingsChanged = !isDeepStrictEqual(
-    pick(oldRemainingFields, questionSettingsFields),
-    pick(newRemainingFields, questionSettingsFields),
+    pick(oldRemainingFields, supportedFields),
+    pick(newRemainingFields, supportedFields),
   );
   const previousTags = QuestionJsonSchema.shape.tags.safeParse(oldTags);
   if (!previousTags.success) return null;
@@ -189,7 +234,7 @@ async function getQuestionMetadataChange(
     ) {
       return null;
     }
-    return { kind: 'settings', qid, info, catalogs };
+    return { kind: 'settings', qid, info, catalogs, assessmentChange };
   } else if (catalogs) {
     return {
       kind: 'metadata',
@@ -217,11 +262,12 @@ async function getQuestionRecoveryChange(
     return null;
   }
   // Even unapplied preferences in the failed file can leave errors on assessments.
-  // Use full sync until those assessments can be revalidated selectively.
+  // Recovery can require new assessment diagnostics or updated point splits.
   if (
     question.preferences_schema != null ||
     info.data?.preferences != null ||
-    previous.preferences != null
+    previous.preferences != null ||
+    (info.data && info.errors.length === 0 && info.data.gradingMethod !== question.grading_method)
   ) {
     return null;
   }
@@ -257,11 +303,13 @@ export async function getQuestionSyncPlan({
   oldHash,
   newHash,
   editedPaths = [],
+  questionAssessmentEdit,
 }: {
   course: Course;
   oldHash: string | null;
   newHash: string;
   editedPaths?: string[];
+  questionAssessmentEdit?: string;
 }): Promise<QuestionSyncChange[] | null> {
   if (!oldHash) return null;
   // A reverted edit can have an empty net diff but still need reconciliation.
@@ -358,7 +406,14 @@ export async function getQuestionSyncPlan({
     if (!previous) return null;
     const change = question.sync_errors
       ? await getQuestionRecoveryChange(course, question, question.qid, previous)
-      : await getQuestionMetadataChange(course, question, file, question.qid, previous);
+      : await getQuestionMetadataChange(
+          course,
+          question,
+          file,
+          question.qid,
+          previous,
+          questionAssessmentEdit === path.join(course.path, file),
+        );
     if (!change) return null;
     plan.set(question.qid, change);
   }
