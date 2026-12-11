@@ -1,5 +1,4 @@
 import * as cheerio from 'cheerio';
-import { keyBy } from 'es-toolkit';
 import { afterAll, assert, beforeAll, describe, it } from 'vitest';
 
 import * as sqldb from '@prairielearn/postgres';
@@ -23,9 +22,6 @@ locals.courseInstanceBaseUrl = locals.baseUrl + '/course_instance/1';
 
 let page: string;
 let elemList;
-
-const question = [{ qid: 'addNumbers', type: 'Freeform', maxPoints: 5 }];
-const questions = keyBy(question, (question) => question.qid);
 
 describe('assessment instance group synchronization test', function () {
   const storedConfig: Record<string, any> = {};
@@ -187,32 +183,14 @@ describe('assessment instance group synchronization test', function () {
       locals.__csrf_token = elemList[0].attribs.value;
       assert.isString(locals.__csrf_token);
     });
-    describe('setting up the submission data', function () {
-      locals.postAction = 'grade';
-      locals.question = questions.addNumbers;
-      locals.expectedResult = {
-        submission_score: 1,
-        submission_correct: true,
-        instance_question_points: 1,
-        instance_question_score_perc: (1 / 5) * 100,
-        assessment_instance_points: 1,
-        assessment_instance_score_perc: (1 / 10) * 100,
-      };
-      locals.getSubmittedAnswer = function (variant: any) {
-        return {
-          F: variant.true_answer.F,
-        };
-      };
-    });
-    it('should generate the submittedAnswer', async () => {
-      locals.submittedAnswer = locals.getSubmittedAnswer(locals.variant);
+    it('should submit the correct answer for grading', async () => {
       const res = await fetch(locals.questionUrl, {
         method: 'POST',
         body: new URLSearchParams({
-          __action: locals.postAction,
+          __action: 'grade',
           __csrf_token: locals.__csrf_token,
           __variant_id: locals.variant.id,
-          ...locals.submittedAnswer,
+          F: locals.variant.true_answer.F,
         }),
       });
       assert.equal(res.status, 200);
@@ -231,10 +209,10 @@ describe('assessment instance group synchronization test', function () {
       );
     });
     it('should be graded with expected score', function () {
-      assert.equal(locals.submission.score, locals.expectedResult.submission_score);
+      assert.equal(locals.submission.score, 1);
     });
     it('should be graded with expected correctness', function () {
-      assert.equal(locals.submission.correct, locals.expectedResult.submission_correct);
+      assert.isTrue(locals.submission.correct);
     });
     it('should still have the assessment_instance', async () => {
       locals.assessment_instance = await sqldb.queryRow(

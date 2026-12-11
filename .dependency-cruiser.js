@@ -59,9 +59,12 @@ module.exports = {
       severity: 'error',
       from: {
         // explicitly allow cypressResetDb and prepare-db to import from tests
-        pathNot: ['(src/tests)', '[.]test[.][tj]s'],
+        pathNot: ['(src/tests)', '[.]test[.][tj]s', 'test-utils[.]ts$'],
       },
-      to: { path: ['(src/tests)', '[.]test[.][tj]s'] },
+      to: {
+        // Packages may barrel-export test-utils.ts from src/index.ts, so only forbid app code from importing it.
+        path: ['(src/tests)', '[.]test[.][tj]s', '^apps/.*test-utils[.]ts$'],
+      },
     },
     {
       name: 'not-to-dev-dep',
