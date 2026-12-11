@@ -710,17 +710,16 @@ let currentPage$: cheerio.CheerioAPI;
 function testEdit(params: EditData) {
   let __csrf_token: string;
   if (params.trpcCall) {
-    const trpcCall = params.trpcCall;
-    describe(`GET to ${params.url}`, () => {
-      if (params.url) {
-        const url = params.url;
+    const { trpcCall, url } = params;
+    if (url) {
+      describe(`GET to ${url}`, () => {
         it('should load successfully', async () => {
           const res = await fetch(url);
           assert.isOk(res.ok);
           currentPage$ = cheerio.load(await res.text());
         });
-      }
-    });
+      });
+    }
 
     describe(`tRPC call for ${params.url}`, function () {
       it('should load successfully', async () => {

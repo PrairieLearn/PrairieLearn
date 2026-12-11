@@ -4,12 +4,14 @@ import { z } from 'zod';
 
 import {
   COURSE_DIR,
+  type CourseActionCatalog,
   CourseDataQuerySchema,
   type InputRequestPart,
   type NavigationPart,
   type NavigationTarget,
   NavigationTargetSchema,
   type PageCatalog,
+  type PlanPart,
   type ToolCall,
 } from '@prairielearn/course-agent-types';
 
@@ -23,20 +25,40 @@ import type { ThreadResumeParams } from '../../generated/types/v2/ThreadResumePa
 import type { ThreadStartParams } from '../../generated/types/v2/ThreadStartParams.js';
 import type { TurnInterruptParams } from '../../generated/types/v2/TurnInterruptParams.js';
 import type { TurnStartParams } from '../../generated/types/v2/TurnStartParams.js';
+import type { TurnSteerParams } from '../../generated/types/v2/TurnSteerParams.js';
 
 import { createCodexConnection } from './codex-connection.js';
 import type { CourseSandbox } from './sandbox.js';
 import { MESSAGE_TOOL_CHARS, toolCallFromItem } from './tool-calls.js';
 
+/** Bounds on the plan part, which history keeps for every turn. */
+const MAX_PLAN_STEPS = 30;
+const PLAN_STEP_CHARS = 200;
+
 // Validate only fields consumed by this adapter; Codex may return additional data.
 const EmptyResult = z.object({});
 const ThreadResult = z.object({ thread: z.object({ id: z.string() }) });
 const TurnResult = z.object({ turn: z.object({ id: z.string() }) });
+const SteerResult = z.object({ turnId: z.string() });
 const TextDelta = z.object({
   threadId: z.string(),
   turnId: z.string(),
   itemId: z.string(),
   delta: z.string(),
+});
+/**
+ * Codex's `update_plan` tool, enabled in its config, reports the whole plan on every change. The
+ * plan is only shown, so a status this adapter does not know must not fail the turn.
+ */
+const PlanUpdated = z.object({
+  threadId: z.string(),
+  turnId: z.string(),
+  plan: z.array(
+    z.object({
+      step: z.string(),
+      status: z.enum(['pending', 'inProgress', 'completed']).catch('pending'),
+    }),
+  ),
 });
 const TurnCompleted = z.object({
   threadId: z.string(),
@@ -52,21 +74,31 @@ const ItemEvent = z.object({
   turnId: z.string(),
   item: z.looseObject({ id: z.string(), type: z.string() }),
 });
+export const COURSE_ACTIONS_NAMESPACE = 'course_actions';
+
 /**
- * `request_changes` shows as a review card, and an offered page or reload as its own part; only a
- * failed call needs a tool entry.
+ * `request_changes`, course actions, and an offered page or reload show as their own cards/parts;
+ * only a failed call needs a tool entry.
  */
-const CardToolItem = z.object({
-  type: z.literal('dynamicToolCall'),
-  tool: z.enum(['request_changes', 'offer_page', 'offer_reload']),
-  success: z.boolean().nullable(),
-});
+const CardToolItem = z.union([
+  z.object({
+    type: z.literal('dynamicToolCall'),
+    namespace: z.null().optional(),
+    tool: z.enum(['request_changes', 'offer_page', 'offer_reload']),
+    success: z.boolean().nullable(),
+  }),
+  z.object({
+    type: z.literal('dynamicToolCall'),
+    namespace: z.literal(COURSE_ACTIONS_NAMESPACE),
+    success: z.boolean().nullable(),
+  }),
+]);
 /** A dynamic tool call from Codex; each tool validates its own arguments. */
 const DynamicToolCall = z.object({
   threadId: z.string(),
   turnId: z.string(),
   callId: z.string(),
-  namespace: z.null(),
+  namespace: z.string().nullable(),
   tool: z.string(),
   arguments: z.unknown(),
 });
@@ -76,11 +108,84 @@ const CourseDataArguments = CourseDataQuerySchema.extend({
   dataset: z.string().describe('Dataset to download, from list_course_datasets.'),
 });
 export type CourseDataRequest = z.infer<typeof CourseDataArguments>;
+const AllowAccessMigrationArguments = z.strictObject({
+  allowAccess: z
+    .array(z.record(z.string(), z.unknown()))
+    .describe("The assessment's allowAccess rules, as in its infoAssessment.json."),
+  fallbackReleaseDate: z
+    .string()
+    .describe(
+      'Release date for rules with no start date, as YYYY-MM-DDTHH:MM:SS in the course timezone: the start of the term the rules were written for.',
+    ),
+});
+export type AllowAccessMigrationRequest = z.infer<typeof AllowAccessMigrationArguments>;
 
-/** Serves the course data tools; replies go to the model. */
-export interface CourseDataTools {
+/**
+ * Filler that agents send instead of a real report, from Sentry's `submit_feedback_to_sentry_team`
+ * tool: https://github.com/getsentry/toolkit/blob/main/packages/mcp-core/src/tools/catalog/submit-feedback-to-sentry-team.ts
+ */
+const PLACEHOLDERS = new Set([
+  '',
+  'na',
+  'none',
+  'noop',
+  'null',
+  'placeholder',
+  'tbd',
+  'test',
+  'todo',
+  'undefined',
+]);
+
+/** Compares letters and digits alone, so "N/A", "n.a." and "NA" are all "na". */
+function isPlaceholder(text: string) {
+  return PLACEHOLDERS.has(text.toLowerCase().replaceAll(/[^\p{L}\p{N}]/gu, ''));
+}
+
+const ReportFeedbackArguments = z.strictObject({
+  task: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .describe('A short phrase naming what staff asked you to do.'),
+  kind: z
+    .enum(['missing', 'broken', 'confusing', 'idea'])
+    .describe(
+      'missing: nothing available to you could do it; broken: a tool or PrairieLearn feature failed or behaved wrongly; confusing: a tool, a feature, or its documentation was unclear or misleading; idea: a suggestion.',
+    ),
+  impact: z
+    .enum(['blocked', 'worked_around', 'friction'])
+    .describe(
+      'blocked: you could not finish; worked_around: you finished another way; friction: you finished, but it was harder than it should be.',
+    ),
+  description: z
+    .string()
+    .trim()
+    .max(4000)
+    .refine(
+      (text) => !isPlaceholder(text),
+      'Describe what you tried and what went wrong, or skip this tool if there is nothing to report.',
+    )
+    .describe(
+      'What you tried, including commands or tool calls and any error, and what went wrong.',
+    ),
+});
+export type AgentFeedback = z.infer<typeof ReportFeedbackArguments>;
+
+const ACTION_NAME_PATTERN = /^[a-z][a-z0-9_]{0,99}$/;
+const CourseActionInputArguments = z.record(z.string(), z.unknown());
+export interface CourseActionRequest {
+  action: string;
+  input: Record<string, unknown>;
+}
+
+/** Serves the course data and action tools; replies go to the model. */
+export interface CourseTools {
   listCourseDatasets(): Promise<ToolReply>;
   getCourseData(request: CourseDataRequest): Promise<ToolReply>;
+  migrateAssessmentAllowAccess(request: AllowAccessMigrationRequest): Promise<ToolReply>;
+  requestCourseAction(request: CourseActionRequest): Promise<ToolReply>;
 }
 /**
  * `request_user_input_async` completes an agent message whose text Codex never streams, so its
@@ -93,6 +198,10 @@ const InputRequestItem = z.object({
   questions: z
     .array(z.object({ title: z.string(), options: z.array(z.string()).nullable() }))
     .min(1),
+});
+const DeliveredUserMessage = z.object({
+  type: z.literal('userMessage'),
+  clientId: z.string(),
 });
 const UnstreamedAsyncMessage = z.object({
   type: z.literal('agentMessage'),
@@ -142,6 +251,10 @@ export class CodexAppServerClient {
   private parts = new Map<string, 'text' | 'reasoning'>();
   /** Calls Codex has started but not finished, by history part ID. */
   private runningTools = new Map<string, ToolCall>();
+  /** Chat parts for steered messages Codex has acknowledged but the agent has not read, by tag. */
+  private undeliveredSteers = new Map<string, UIMessageChunk>();
+  /** The part of the plan this turn is showing, which the turn's end clears. */
+  private planId: string | null = null;
   /** Tool call characters in the open message, which continuation turns append to. */
   private toolChars = { messageId: '', used: 0 };
   private failure: Error | null = null;
@@ -149,9 +262,11 @@ export class CodexAppServerClient {
 
   constructor(
     private sandbox: DurableObjectStub<CourseSandbox>,
-    private courseData: CourseDataTools,
+    private courseTools: CourseTools,
     /** Resolves a navigation target to the part the chat shows, failing with a message for the agent. */
     private resolveNavigation: (target: NavigationTarget) => Promise<NavigationPart>,
+    /** Sends the agent's feedback to the PrairieLearn developers, returning its ID, or null if capped. */
+    private sendFeedback: (feedback: AgentFeedback) => string | null,
   ) {}
 
   beginTurn(messageId: string, onReview?: (call: DynamicToolCallParams) => Promise<ToolReply>) {
@@ -160,6 +275,11 @@ export class CodexAppServerClient {
     this.turnId = null;
     this.parts.clear();
     this.runningTools.clear();
+    this.undeliveredSteers.clear();
+    // A cancelled stream could not clear its plan, so the next turn does. Its message ID cannot say
+    // whether it continues that message, since the SDK ignores the ID of a continuation.
+    const stalePlanId = this.planId;
+    this.planId = null;
     if (this.toolChars.messageId !== messageId) this.toolChars = { messageId, used: 0 };
     this.onReview = onReview;
     void this.terminal.promise.catch(() => {});
@@ -167,6 +287,9 @@ export class CodexAppServerClient {
       start: (controller) => {
         this.controller = controller;
         controller.enqueue({ type: 'start', messageId });
+        if (stalePlanId) {
+          controller.enqueue({ type: 'data-plan', id: stalePlanId, data: { v: 1, steps: [] } });
+        }
       },
       cancel: () => {
         this.controller = null;
@@ -218,6 +341,15 @@ export class CodexAppServerClient {
       this.toolCall('completed', params);
       const { threadId, turnId, item } = params;
       if (threadId !== this.threadId || (this.turnId && turnId !== this.turnId)) return;
+      const delivered = DeliveredUserMessage.safeParse(item);
+      if (delivered.success) {
+        const marker = this.undeliveredSteers.get(delivered.data.clientId);
+        if (marker) {
+          this.undeliveredSteers.delete(delivered.data.clientId);
+          this.emit(marker);
+        }
+        return;
+      }
       const request = InputRequestItem.safeParse(item);
       if (request.success) {
         this.emit({
@@ -250,6 +382,7 @@ export class CodexAppServerClient {
         this.emit({ type: type === 'text' ? 'text-end' : 'reasoning-end', id });
       }
     });
+    onNotification('turn/plan/updated', PlanUpdated, (params) => this.updatePlan(params));
     onNotification('turn/completed', TurnCompleted, (params) => {
       if (params.threadId !== this.threadId || (this.turnId && params.turn.id !== this.turnId)) {
         return;
@@ -282,16 +415,36 @@ export class CodexAppServerClient {
     if (!call.success || call.data.threadId !== this.threadId) {
       throw new Error('Invalid dynamic tool call');
     }
+    if (call.data.namespace === COURSE_ACTIONS_NAMESPACE) {
+      if (!ACTION_NAME_PATTERN.test(call.data.tool)) {
+        throw new Error(`Unknown tool: ${call.data.namespace}.${call.data.tool}`);
+      }
+      const input = CourseActionInputArguments.safeParse(call.data.arguments);
+      if (!input.success) return invalidArguments(input.error);
+      return await replyWithError(() =>
+        this.courseTools.requestCourseAction({ action: call.data.tool, input: input.data }),
+      );
+    }
+    if (call.data.namespace !== null) {
+      throw new Error(`Unknown tool: ${call.data.namespace}.${call.data.tool}`);
+    }
     switch (call.data.tool) {
       case listCourseDatasetsTool.name: {
         const request = ListCourseDatasetsArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
-        return await replyWithError(() => this.courseData.listCourseDatasets());
+        return await replyWithError(() => this.courseTools.listCourseDatasets());
       }
       case courseDataTool.name: {
         const request = CourseDataArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
-        return await replyWithError(() => this.courseData.getCourseData(request.data));
+        return await replyWithError(() => this.courseTools.getCourseData(request.data));
+      }
+      case migrateAssessmentAllowAccessTool.name: {
+        const request = AllowAccessMigrationArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() =>
+          this.courseTools.migrateAssessmentAllowAccess(request.data),
+        );
       }
       case requestChangesTool.name: {
         // The tool is offered only when reviews are handled, so this call is a protocol error.
@@ -309,6 +462,21 @@ export class CodexAppServerClient {
           success: true,
           text: 'The instructor sees a "Reload this page" button; do not describe it.',
         };
+      case reportFeedbackTool.name: {
+        const feedback = ReportFeedbackArguments.safeParse(call.data.arguments);
+        if (!feedback.success) return invalidArguments(feedback.error);
+        const feedbackId = this.sendFeedback(feedback.data);
+        if (!feedbackId) {
+          return {
+            success: false,
+            text: 'Not sent: you have already reported as much as allowed. Do not call report_feedback again.',
+          };
+        }
+        return {
+          success: true,
+          text: `Reported to the PrairieLearn developers as feedback ${feedbackId}. They do not reply.`,
+        };
+      }
       default:
         throw new Error(`Unknown tool: ${call.data.tool}`);
     }
@@ -369,9 +537,12 @@ export class CodexAppServerClient {
     instructions: string;
     threadId: string | null;
     pages: PageCatalog;
+    actions?: CourseActionCatalog['actions'] | null;
   }) {
     const settings = {
       model: config.model,
+      // Terra charges higher rates above 272,000 input tokens.
+      config: config.model === 'gpt-6.1-terra' ? { model_context_window: 272_000 } : undefined,
       cwd: COURSE_DIR,
       approvalPolicy: 'never' as const,
       sandbox: 'danger-full-access' as const,
@@ -395,8 +566,11 @@ export class CodexAppServerClient {
               ...(this.onReview ? [requestChangesTool] : []),
               listCourseDatasetsTool,
               courseDataTool,
+              migrateAssessmentAllowAccessTool,
+              ...courseActionTools(config.actions),
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
+              reportFeedbackTool,
             ],
           } satisfies ThreadStartParams,
           ThreadResult,
@@ -435,6 +609,35 @@ export class CodexAppServerClient {
     );
     this.turnId = result.turn.id;
     accepted(this.turnId);
+  }
+
+  /**
+   * Add a message to the running turn. The agent reads it once the model reply or tool call in
+   * progress finishes, and `marker` is emitted then, so chat shows it where the agent read it. If
+   * the turn ends first, Codex discards it. Rejects if Codex refuses it, as it does once the turn
+   * has ended.
+   */
+  async steer(input: Pick<TurnInput, 'text' | 'tag' | 'page'>, marker: UIMessageChunk) {
+    if (!this.turnId) throw new Error('No native turn to add the message to');
+    this.undeliveredSteers.set(input.tag, marker);
+    try {
+      await this.request(
+        'turn/steer',
+        {
+          threadId: this.threadId!,
+          expectedTurnId: this.turnId,
+          clientUserMessageId: input.tag,
+          input: [{ type: 'text', text: input.text, text_elements: [] }],
+          ...(input.page
+            ? { additionalContext: { prairielearn_page: { kind: 'untrusted', value: input.page } } }
+            : {}),
+        } satisfies TurnSteerParams,
+        SteerResult,
+      );
+    } catch (error) {
+      this.undeliveredSteers.delete(input.tag);
+      throw error;
+    }
   }
 
   /** The client ID of the thread's most recent user message, read newest first. */
@@ -503,6 +706,20 @@ export class CodexAppServerClient {
     });
   }
 
+  private updatePlan({ threadId, turnId, plan }: z.infer<typeof PlanUpdated>) {
+    if (threadId !== this.threadId || (this.turnId && turnId !== this.turnId)) return;
+    // A cancelled stream shows nothing more, and keeps its plan for the next turn to clear.
+    if (!this.controller || (plan.length === 0 && !this.planId)) return;
+    // One part per turn, replaced each time the agent sends its plan again.
+    const id = `plan:${turnId}`;
+    const steps = plan.slice(0, MAX_PLAN_STEPS).map(({ step, status }) => ({
+      text: step.length > PLAN_STEP_CHARS ? `${step.slice(0, PLAN_STEP_CHARS - 1)}…` : step,
+      status,
+    }));
+    this.planId = steps.length > 0 ? id : null;
+    this.emit({ type: 'data-plan', id, data: { v: 1, steps } satisfies PlanPart });
+  }
+
   /** A tool call's history part, replaced in place when the call completes. */
   private toolCall(phase: 'started' | 'completed', params: z.infer<typeof ItemEvent>) {
     if (params.threadId !== this.threadId || (this.turnId && params.turnId !== this.turnId)) {
@@ -529,9 +746,9 @@ export class CodexAppServerClient {
     this.emit({ type: 'data-tool', id, data: call });
   }
 
-  /** Whether chunks still reach the turn's SDK response. */
+  /** Whether chunks still reach the turn's SDK response and tool replies still reach Codex. */
   get streaming() {
-    return this.controller !== null;
+    return this.controller !== null && this.rpc !== null && !this.failure;
   }
 
   emit(chunk: UIMessageChunk) {
@@ -549,10 +766,20 @@ export class CodexAppServerClient {
       this.emitFinal(id, { ...call, status: 'interrupted' });
     }
     this.runningTools.clear();
+    // The plan was this turn's. A later turn continues the same message, and the chat would
+    // otherwise take the plan for that turn's.
+    if (this.planId) {
+      this.controller.enqueue({
+        type: 'data-plan',
+        id: this.planId,
+        data: { v: 1, steps: [] } satisfies PlanPart,
+      });
+    }
+    this.planId = null;
     if (error) {
       this.controller.enqueue({
         type: 'error',
-        errorText: 'The course agent stopped unexpectedly. Resume the conversation to continue.',
+        errorText: 'Scout stopped unexpectedly. Resume the conversation to continue.',
       });
     }
     this.controller.enqueue({ type: 'finish' });
@@ -606,11 +833,49 @@ const courseDataTool = {
   inputSchema: toolInputSchema(CourseDataArguments),
 } satisfies DynamicToolSpec;
 
+const migrateAssessmentAllowAccessTool = {
+  type: 'function',
+  name: 'migrate_assessment_allow_access',
+  description:
+    "Convert an assessment's legacy allowAccess rules to accessControl with PrairieLearn's converter, as its \"Migrate to modern format\" button does, rather than by hand. Returns the accessControl list to put in place of allowAccess, with the converter's notes, or the reasons it can't convert. To move an assessment to another term, convert first, then move all of its dates.",
+  inputSchema: toolInputSchema(AllowAccessMigrationArguments),
+} satisfies DynamicToolSpec;
+
+/**
+ * Registers each PrairieLearn course action as a deferred function tool in the `course_actions`
+ * namespace so full input schemas are loaded on demand only when an action is needed.
+ */
+function courseActionTools(actions?: CourseActionCatalog['actions'] | null): DynamicToolSpec[] {
+  if (!actions) return [];
+  const entries = Object.entries(actions).filter(
+    ([name, action]) => ACTION_NAME_PATTERN.test(name) && action.input.type === 'object',
+  );
+  if (entries.length === 0) return [];
+  return [
+    {
+      type: 'namespace',
+      name: COURSE_ACTIONS_NAMESPACE,
+      description:
+        'Actions that change PrairieLearn state outside course files, such as closing or reopening issues, managing student labels, managing publishing extensions, or changing assessment instance time limits. First say in your message what you are about to change, then call the matching action tool. It runs as the instructor once approved: the reply says what happened if it ran, or that they were asked, in which case end your turn and the outcome arrives in a later message. Never say a change happened unless a reply says so. IDs are strings and come from course data (get_course_data).',
+      tools: entries.map(([name, action]) => {
+        const { $schema: _schema, ...inputSchema } = action.input;
+        return {
+          type: 'function',
+          name,
+          description: action.description,
+          inputSchema: inputSchema as JsonValue,
+          deferLoading: true,
+        };
+      }),
+    },
+  ];
+}
+
 const requestChangesTool = {
   type: 'function',
   name: 'request_changes',
   description:
-    'Submit the current course edits for instructor review. Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. If approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The decision arrives in a later message; do not push yourself.',
+    'Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
 } satisfies DynamicToolSpec;
 
@@ -653,6 +918,14 @@ const offerReloadTool = {
   description:
     'Show the instructor a button that reloads the PrairieLearn page they are viewing, for example so it shows changes that were saved and synced. Nothing changes until they click it.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+} satisfies DynamicToolSpec;
+
+const reportFeedbackTool = {
+  type: 'function',
+  name: 'report_feedback',
+  description:
+    "Report a problem with PrairieLearn or your own tools to the PrairieLearn developers (not course staff): something you or staff needed that was missing, a tool that failed or returned something wrong, confusing or misleading documentation, or an idea. Call it yourself when one gets in your way, even if you then work around it, and when staff ask you to pass feedback on. Report each problem once. Skip it for your own mistakes, problems in the course's own files, or work that went fine; never use it to log progress or to test it. Never include student information, names of people, or secrets. The developers do not reply, so still tell staff what you could not do.",
+  inputSchema: toolInputSchema(ReportFeedbackArguments),
 } satisfies DynamicToolSpec;
 
 /** Models often send empty or null values for the params a page does not take. */

@@ -5,15 +5,19 @@ import { z } from 'zod';
  * agent can call the model endpoint directly: `web_search` can open arbitrary pages, and `mcp`
  * connects OpenAI to any server URL in the request.
  */
-const CLIENT_TOOL_TYPES = new Set(['function', 'custom', 'namespace']);
-/** A namespace groups client-run tools; it cannot hold another namespace. */
+const CLIENT_TOOL_TYPES = new Set(['function', 'custom', 'namespace', 'tool_search']);
+/** A namespace groups client-run tools; it cannot hold another namespace or tool_search. */
 const NAMESPACE_TOOL_TYPES = new Set(['function', 'custom']);
 
 function toolsRefusal(tools: unknown, allowed: Set<string>): string | null {
   if (!Array.isArray(tools)) return 'tools must be an array';
-  for (const tool of tools as { type?: unknown; tools?: unknown }[]) {
+  for (const tool of tools as { type?: unknown; tools?: unknown; execution?: unknown }[]) {
     if (typeof tool?.type !== 'string' || !allowed.has(tool.type)) {
       return `Tool type ${JSON.stringify(tool?.type)} is not available`;
+    }
+    // OpenAI's only other `tool_search` execution mode is `"server"` (hosted search); Codex only uses `"client"`.
+    if (tool.type === 'tool_search' && tool.execution !== 'client') {
+      return `Tool type "tool_search" with execution ${JSON.stringify(tool.execution)} is not available`;
     }
     if (tool.type === 'namespace') {
       const refusal = toolsRefusal(tool.tools, NAMESPACE_TOOL_TYPES);
@@ -30,12 +34,15 @@ function toolsRefusal(tools: unknown, allowed: Set<string>): string | null {
 export function modelRequestRefusal(body: {
   tools?: unknown;
   input?: unknown;
+  stream?: unknown;
   background?: unknown;
   service_tier?: unknown;
   prompt?: unknown;
 }): string | null {
   // A stored prompt can declare tools that the checks below never see.
   if (body.prompt !== undefined) return 'Stored prompts are not available';
+  // Non-streaming requests cannot be cancelled on Stop and hide generation time until completion.
+  if (body.stream !== true) return 'Only streaming requests are available';
   // Usage is priced at standard rates when the response finishes. A background request finishes
   // after its response returns, and other service tiers bill at other rates.
   if (body.background !== undefined && body.background !== false) {

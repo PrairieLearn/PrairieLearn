@@ -31,7 +31,7 @@ export function Navbar({
   hideSessionControls?: boolean;
   /** Enables instructor support on pages without a course authorization context. */
   showInstructorSupport?: boolean;
-  courseAgentPanel?: HtmlValue;
+  courseAgentPanel?: { desktop: HtmlValue; mobile: HtmlValue } | null;
 }) {
   const navbarResLocals = hideSessionControls ? {} : resLocals;
   const { __csrf_token, course } = navbarResLocals;
@@ -108,14 +108,14 @@ export function Navbar({
               `
             : ''
         }
-        <a class="navbar-brand" href="/" aria-label="Homepage">
+        <a class="navbar-brand" href="/" aria-label="PrairieLearn: Go home">
           <span class="navbar-brand-label">PrairieLearn</span>
           <span class="navbar-brand-hover-label">
             Go home <i class="fa fa-angle-right" aria-hidden="true"></i>
           </span>
         </a>
         <div class="d-flex d-md-none align-items-center gap-2">
-          ${courseAgentPanel ? html`<div id="course-agent-mobile-launcher" class="d-flex"></div>` : ''}
+          ${courseAgentPanel ? courseAgentPanel.mobile : ''}
           <button
             id="course-nav-toggler"
             class="navbar-toggler"
@@ -173,7 +173,7 @@ export function Navbar({
             ${
               courseAgentPanel
                 ? html`<div class="d-none d-md-flex flex-shrink-0 me-md-2">
-                    ${courseAgentPanel}
+                    ${courseAgentPanel.desktop}
                   </div>`
                 : ''
             }

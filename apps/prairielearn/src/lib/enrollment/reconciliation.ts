@@ -2,7 +2,7 @@ import assert from 'node:assert';
 
 import { execute, loadSqlEquiv, queryRow, queryRows } from '@prairielearn/postgres';
 
-import { insertAuditEvent } from '../../models/audit-event.js';
+import { insertAuditEvent, insertAuditEvents } from '../../models/audit-event.js';
 import { type Enrollment, EnrollmentSchema } from '../db-types.js';
 
 import { runWithSharedEnrollmentBarrier } from './barrier.js';
@@ -134,24 +134,23 @@ async function auditAdmission({
   newSurvivor: Enrollment;
   deletedEnrollments: Enrollment[];
 }): Promise<void> {
-  await insertAuditEvent({
-    tableName: 'enrollments',
-    action: 'update',
-    actionDetail: admissionActionDetail(source),
-    rowId: newSurvivor.id,
-    oldRow: oldSurvivor,
-    newRow: newSurvivor,
-    context: admissionAuditContext('identity_reconciliation', source),
-    subjectUserId: newSurvivor.user_id,
-    agentUserId: actor.agentUserId,
-    agentAuthnUserId: actor.agentAuthnUserId,
-  });
-
-  for (const deletedEnrollment of deletedEnrollments) {
-    await insertAuditEvent({
+  await insertAuditEvents([
+    {
       tableName: 'enrollments',
-      action: 'delete',
-      actionDetail: 'identity_merged',
+      action: 'update',
+      actionDetail: admissionActionDetail(source),
+      rowId: newSurvivor.id,
+      oldRow: oldSurvivor,
+      newRow: newSurvivor,
+      context: admissionAuditContext('identity_reconciliation', source),
+      subjectUserId: newSurvivor.user_id,
+      agentUserId: actor.agentUserId,
+      agentAuthnUserId: actor.agentAuthnUserId,
+    },
+    ...deletedEnrollments.map((deletedEnrollment) => ({
+      tableName: 'enrollments' as const,
+      action: 'delete' as const,
+      actionDetail: 'identity_merged' as const,
       rowId: deletedEnrollment.id,
       oldRow: deletedEnrollment,
       context: {
@@ -163,8 +162,8 @@ async function auditAdmission({
       enrollmentId: newSurvivor.id,
       agentUserId: actor.agentUserId,
       agentAuthnUserId: actor.agentAuthnUserId,
-    });
-  }
+    })),
+  ]);
 }
 
 /**
