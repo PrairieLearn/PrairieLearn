@@ -22,7 +22,7 @@ router.get(
     if (!found) {
       flash(
         'warning',
-        'That file is not in the course. It may be part of course agent changes that have not been approved.',
+        'That file is not in the course. It may be part of changes that have not been approved.',
       );
     }
     res.redirect(url);

@@ -1,24 +1,48 @@
 import type { UIMessageChunk } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 
-import { CodexAppServerClient, type CourseDataRequest, type ToolReply } from './codex.js';
+import {
+  type AgentFeedback,
+  COURSE_ACTIONS_NAMESPACE,
+  CodexAppServerClient,
+  type CourseActionRequest,
+  type CourseDataRequest,
+  type CourseTools,
+  type ToolReply,
+} from './codex.js';
 import type { CourseSandbox } from './sandbox.js';
 import { SandboxTurn } from './turn.js';
 
 /** `history` lists thread items newest first, as thread/items/list returns them. */
+const unusedCourseTools: CourseTools = {
+  listCourseDatasets: async (): Promise<ToolReply> => ({
+    success: false,
+    text: 'Not used in this test',
+  }),
+  getCourseData: async (_request: CourseDataRequest): Promise<ToolReply> => ({
+    success: false,
+    text: 'Not used in this test',
+  }),
+  migrateAssessmentAllowAccess: async (): Promise<ToolReply> => ({
+    success: false,
+    text: 'Not used in this test',
+  }),
+  requestCourseAction: async (_request: CourseActionRequest): Promise<ToolReply> => ({
+    success: false,
+    text: 'Not used in this test',
+  }),
+};
+
 function runner({
   loseAcceptance = false,
   history = [] as unknown[],
-  courseData = {
-    listCourseDatasets: async (): Promise<ToolReply> => ({
-      success: false,
-      text: 'Not used in this test',
-    }),
-    getCourseData: async (_request: CourseDataRequest): Promise<ToolReply> => ({
-      success: false,
-      text: 'Not used in this test',
-    }),
-  },
+  courseTools,
+  refuseSteer = false,
+}: {
+  loseAcceptance?: boolean;
+  history?: unknown[];
+  courseTools?: Partial<CourseTools>;
+  refuseSteer?: boolean;
 } = {}) {
   const commands: { id: number; method: string; params: unknown; result?: unknown }[] = [];
   const emit = (frame: unknown) =>
@@ -50,6 +74,13 @@ function runner({
       if (frame.method === 'turn/start' && !loseAcceptance) {
         emit({ id: frame.id, result: { turn: { id: 'turn' } } });
       }
+      if (frame.method === 'turn/steer') {
+        emit(
+          refuseSteer
+            ? { id: frame.id, error: { code: -32600, message: 'no active turn to steer' } }
+            : { id: frame.id, result: { turnId: 'turn' } },
+        );
+      }
       if (frame.method === 'turn/interrupt') {
         emit({ id: frame.id, result: {} });
         emit({
@@ -63,17 +94,23 @@ function runner({
     fetch: vi.fn(async () => ({ status: 101, webSocket: socket })),
     stopProcesses: vi.fn(async () => {}),
   } as unknown as DurableObjectStub<CourseSandbox>;
-  const native = new CodexAppServerClient(sandbox, courseData, async (target) => {
-    if (target.page !== 'assessment.settings') throw new Error(`No page named "${target.page}".`);
-    const { assessment } = target.params;
-    if (assessment !== 'hw1') throw new Error(`No assessment named "${assessment}".`);
-    return {
-      url: '/pl/course_instance/1/instructor/assessment/2/settings',
-      label: 'Settings',
-      subtitle: 'Assessment · Fa25 / hw1',
-    };
-  });
-  return { sandbox, native, commands, emit, disconnect: () => socket.close() };
+  const feedback: AgentFeedback[] = [];
+  const native = new CodexAppServerClient(
+    sandbox,
+    { ...unusedCourseTools, ...courseTools },
+    async (target) => {
+      if (target.page !== 'assessment.settings') throw new Error(`No page named "${target.page}".`);
+      const { assessment } = target.params;
+      if (assessment !== 'hw1') throw new Error(`No assessment named "${assessment}".`);
+      return {
+        url: '/pl/course_instance/1/instructor/assessment/2/settings',
+        label: 'Settings',
+        subtitle: 'Assessment · Fa25 / hw1',
+      };
+    },
+    (report) => `feedback-${feedback.push(report)}`,
+  );
+  return { sandbox, native, commands, emit, feedback, disconnect: () => socket.close() };
 }
 
 const thread = {
@@ -195,6 +232,65 @@ describe('course agent turns', () => {
     disconnect();
   });
 
+  it('shows a steered message once the agent reads it, not when Codex acknowledges it', async () => {
+    const start = async (refuseSteer: boolean) => {
+      const state = runner({ refuseSteer });
+      const stream = state.native.beginTurn('assistant');
+      await state.native.connect();
+      await state.native.thread({ ...thread, threadId: 'thread' });
+      await state.native.run({ tag: 'message:1', text: 'Edit my question' }, () => {});
+      const delivered = (clientId: string) =>
+        state.emit({
+          method: 'item/completed',
+          params: {
+            threadId: 'thread',
+            turnId: 'turn',
+            item: { id: clientId, type: 'userMessage', clientId },
+          },
+        });
+      const steerParts = async () => {
+        // The connection dispatches notifications on a later task.
+        await new Promise((resolve) => setTimeout(resolve));
+        state.native.closeStream();
+        const chunks: UIMessageChunk[] = [];
+        for await (const chunk of stream) chunks.push(chunk);
+        state.disconnect();
+        return chunks.filter((chunk) => chunk.type === 'data-steer');
+      };
+      return { ...state, delivered, steerParts };
+    };
+    const message = { tag: 'steer:1', text: 'Use SI units', page: 'On "algebra/add".' };
+    const marker: UIMessageChunk = {
+      type: 'data-steer',
+      id: 'steer:1',
+      data: { id: '1', text: 'Use SI units' },
+    };
+
+    const running = await start(false);
+    await running.native.steer(message, marker);
+    expect(running.commands.find((command) => command.method === 'turn/steer')?.params).toEqual({
+      threadId: 'thread',
+      expectedTurnId: 'turn',
+      clientUserMessageId: 'steer:1',
+      input: [{ type: 'text', text: 'Use SI units', text_elements: [] }],
+      additionalContext: { prairielearn_page: { kind: 'untrusted', value: 'On "algebra/add".' } },
+    });
+    // Acknowledged but never read, as when the turn stops first.
+    await running.native.steer(
+      { tag: 'steer:2', text: 'And add a figure' },
+      { ...marker, id: 'steer:2' },
+    );
+    running.delivered('message:1');
+    running.delivered('steer:1');
+    expect(await running.steerParts()).toEqual([marker]);
+
+    // Codex refuses a message once the turn has ended, and chat never shows it.
+    const ended = await start(true);
+    await expect(ended.native.steer(message, marker)).rejects.toThrow('no active turn to steer');
+    ended.delivered('steer:1');
+    expect(await ended.steerParts()).toEqual([]);
+  });
+
   it('reuses the native session for follow-ups and stops processes only on explicit Stop', async () => {
     const { sandbox, native, commands, emit } = runner();
     for (const threadId of [null, 'thread']) {
@@ -312,23 +408,116 @@ describe('course agent turns', () => {
     ]);
   });
 
+  it("shows Codex's plan as a part replaced in place and clears it when the turn ends", async () => {
+    const { sandbox, native, emit } = runner();
+    const accepted = Promise.withResolvers<undefined>();
+    const turn = new SandboxTurn(
+      sandbox,
+      native,
+      options(() => accepted.resolve(undefined)),
+    );
+    await accepted.promise;
+    const ids = { threadId: 'thread', turnId: 'turn' };
+    const update = (plan: { step: string; status: string }[]) =>
+      emit({ method: 'turn/plan/updated', params: { ...ids, explanation: null, plan } });
+    update([
+      { step: 'Read the question', status: 'inProgress' },
+      { step: 'Run the tests', status: 'pending' },
+    ]);
+    update([
+      { step: 'Read the question', status: 'completed' },
+      { step: 'Run the tests', status: 'inProgress' },
+      { step: 'Report back', status: 'blocked' },
+    ]);
+    emit({
+      method: 'turn/completed',
+      params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
+    });
+    await turn.finished;
+    const chunks: UIMessageChunk[] = [];
+    for await (const chunk of turn.stream) chunks.push(chunk);
+    const plan = {
+      v: 1,
+      steps: [
+        { text: 'Read the question', status: 'completed' },
+        { text: 'Run the tests', status: 'inProgress' },
+        { text: 'Report back', status: 'pending' },
+      ],
+    };
+    expect(chunks.filter((chunk) => chunk.type === 'data-plan')).toEqual([
+      {
+        type: 'data-plan',
+        id: 'plan:turn',
+        data: {
+          v: 1,
+          steps: [
+            { text: 'Read the question', status: 'inProgress' },
+            { text: 'Run the tests', status: 'pending' },
+          ],
+        },
+      },
+      { type: 'data-plan', id: 'plan:turn', data: plan },
+      { type: 'data-plan', id: 'plan:turn', data: { v: 1, steps: [] } },
+    ]);
+  });
+
+  it('clears a cancelled turn’s plan when the next turn starts', async () => {
+    const { sandbox, native, emit } = runner();
+    const accepted = Promise.withResolvers<undefined>();
+    const turn = new SandboxTurn(
+      sandbox,
+      native,
+      options(() => accepted.resolve(undefined)),
+    );
+    await accepted.promise;
+    emit({
+      method: 'turn/plan/updated',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn',
+        explanation: null,
+        plan: [{ step: 'Read the question', status: 'inProgress' }],
+      },
+    });
+    await turn.stream.cancel();
+    emit({
+      method: 'turn/plan/updated',
+      params: { threadId: 'thread', turnId: 'turn', explanation: null, plan: [] },
+    });
+    emit({
+      method: 'turn/completed',
+      params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
+    });
+    await turn.finished;
+    const reader = native.beginTurn(crypto.randomUUID()).getReader();
+    await reader.read();
+    expect((await reader.read()).value).toEqual({
+      type: 'data-plan',
+      id: 'plan:turn',
+      data: { v: 1, steps: [] },
+    });
+  });
+
   it('offers the course data tools to new threads and returns their replies to the model', async () => {
-    const courseData = {
+    const courseTools = {
       listCourseDatasets: vi.fn(async () => ({ success: true, text: 'Course datasets' })),
       getCourseData: vi.fn(async ({ dataset }: CourseDataRequest) => {
         if (dataset === 'missing') throw new Error('404: Unknown dataset "missing"');
         return { success: true, text: `Wrote rows for ${dataset}` };
       }),
+      migrateAssessmentAllowAccess: vi.fn(async () => ({ success: true, text: 'Migrated' })),
     };
-    const { native, commands, emit } = runner({ courseData });
+    const { native, commands, emit } = runner({ courseTools });
     await native.connect();
     await native.thread(thread);
     expect(commands.find((command) => command.method === 'thread/start')?.params).toMatchObject({
       dynamicTools: [
         { name: 'list_course_datasets' },
         { name: 'get_course_data' },
+        { name: 'migrate_assessment_allow_access' },
         { name: 'offer_page' },
         { name: 'offer_reload' },
+        { name: 'report_feedback' },
       ],
     });
     const call = (id: number, tool: string, args: unknown) =>
@@ -354,8 +543,8 @@ describe('course agent turns', () => {
     call(13, 'get_course_data', { filters: [] });
     const replies = () => commands.filter((command) => 'result' in command);
     await vi.waitFor(() => expect(replies()).toHaveLength(4));
-    expect(courseData.listCourseDatasets).toHaveBeenCalledOnce();
-    expect(courseData.getCourseData).toHaveBeenCalledWith({
+    expect(courseTools.listCourseDatasets).toHaveBeenCalledOnce();
+    expect(courseTools.getCourseData).toHaveBeenCalledWith({
       dataset: 'submissions',
       filters: [{ column: 'score', op: 'lt', value: 0.5 }],
       select: ['id'],
@@ -374,7 +563,160 @@ describe('course agent turns', () => {
       contentItems: [{ type: 'inputText', text: '404: Unknown dataset "missing"' }],
     });
     expect(byId[13]).toMatchObject({ success: false });
-    expect(courseData.getCourseData).toHaveBeenCalledTimes(2);
+    expect(courseTools.getCourseData).toHaveBeenCalledTimes(2);
+  });
+
+  it('registers course actions as deferred tools in course_actions and hides successful calls', async () => {
+    const requestCourseAction = vi.fn(async ({ action }: CourseActionRequest) => ({
+      success: action !== 'reopen_issues',
+      text: action === 'reopen_issues' ? 'Refused' : 'Asked instructor',
+    }));
+    const { sandbox, native, commands, emit } = runner({ courseTools: { requestCourseAction } });
+    const accepted = Promise.withResolvers<undefined>();
+    const turn = new SandboxTurn(sandbox, native, {
+      ...options(() => accepted.resolve(undefined)),
+      loadActions: async () => ({
+        close_issues: {
+          description: 'Close open issues.',
+          input: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            type: 'object',
+            properties: { issue_ids: { type: 'array', items: { type: 'string' } } },
+          },
+        },
+      }),
+    });
+    await accepted.promise;
+
+    expect(commands.find((command) => command.method === 'thread/start')?.params).toMatchObject({
+      dynamicTools: expect.arrayContaining([
+        {
+          type: 'namespace',
+          name: COURSE_ACTIONS_NAMESPACE,
+          description: expect.any(String),
+          tools: [
+            {
+              type: 'function',
+              name: 'close_issues',
+              description: 'Close open issues.',
+              inputSchema: {
+                type: 'object',
+                properties: { issue_ids: { type: 'array', items: { type: 'string' } } },
+              },
+              deferLoading: true,
+            },
+          ],
+        },
+      ]),
+    });
+
+    const call = (id: number, namespace: string | null, tool: string, args: unknown) =>
+      emit({
+        id,
+        method: 'item/tool/call',
+        params: {
+          threadId: 'thread',
+          turnId: 'turn',
+          callId: `call-${id}`,
+          namespace,
+          tool,
+          arguments: args,
+        },
+      });
+    call(20, COURSE_ACTIONS_NAMESPACE, 'close_issues', { issue_ids: ['12'] });
+    const replies = () => commands.filter((command) => 'result' in command);
+    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    expect(requestCourseAction).toHaveBeenCalledWith({
+      action: 'close_issues',
+      input: { issue_ids: ['12'] },
+    });
+
+    for (const [id, success, tool] of [
+      ['ok', true, 'close_issues'],
+      ['fail', false, 'reopen_issues'],
+    ] as const) {
+      emit({
+        method: 'item/completed',
+        params: {
+          threadId: 'thread',
+          turnId: 'turn',
+          item: {
+            type: 'dynamicToolCall',
+            id,
+            namespace: COURSE_ACTIONS_NAMESPACE,
+            tool,
+            status: 'completed',
+            arguments: { issue_ids: ['12'] },
+            contentItems: [{ type: 'inputText', text: success ? 'Asked instructor' : 'Refused' }],
+            success,
+          },
+        },
+      });
+    }
+    emit({
+      method: 'turn/completed',
+      params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
+    });
+    await turn.finished;
+    const toolParts: UIMessageChunk[] = [];
+    for await (const chunk of turn.stream) {
+      if (chunk.type === 'data-tool') toolParts.push(chunk);
+    }
+    expect(toolParts).toMatchObject([
+      {
+        id: 'tool:fail',
+        data: { server: COURSE_ACTIONS_NAMESPACE, tool: 'reopen_issues', status: 'failed' },
+      },
+    ]);
+  });
+
+  it('passes on feedback the agent reports, turning away placeholders', async () => {
+    const { native, commands, emit, feedback } = runner();
+    await native.connect();
+    await native.thread(thread);
+    expect(commands.find((command) => command.method === 'thread/start')?.params).toMatchObject({
+      dynamicTools: expect.arrayContaining([
+        expect.objectContaining({
+          name: 'report_feedback',
+          inputSchema: expect.objectContaining({
+            required: ['task', 'kind', 'impact', 'description'],
+          }),
+        }),
+      ]),
+    });
+    const call = (id: number, args: unknown) =>
+      emit({
+        id,
+        method: 'item/tool/call',
+        params: {
+          threadId: 'thread',
+          turnId: 'turn',
+          callId: `call-${id}`,
+          namespace: null,
+          tool: 'report_feedback',
+          arguments: args,
+        },
+      });
+    const report = {
+      task: 'Add a figure to a question',
+      kind: 'missing',
+      impact: 'worked_around',
+      description: 'No image tool was available, so the figure was drawn with pl-drawing instead.',
+    };
+    call(10, { ...report, description: 'N/A' });
+    call(11, report);
+    const replies = () => commands.filter((command) => 'result' in command);
+    await vi.waitFor(() => expect(replies()).toHaveLength(2));
+    const byId = Object.fromEntries(replies().map((reply) => [reply.id, reply.result]));
+    expect(byId[10]).toMatchObject({
+      success: false,
+      contentItems: [{ text: expect.stringContaining('skip this tool') }],
+    });
+    expect(byId[11]).toMatchObject({
+      success: true,
+      contentItems: [{ text: expect.stringContaining('feedback-1') }],
+    });
+    expect(feedback).toEqual([report]);
   });
 
   it('shows input the agent requests as an input request part', async () => {
@@ -467,6 +809,7 @@ describe('course agent turns', () => {
         dynamicTools: [
           { name: 'list_course_datasets' },
           { name: 'get_course_data' },
+          { name: 'migrate_assessment_allow_access' },
           {
             name: 'offer_page',
             inputSchema: {
@@ -477,6 +820,7 @@ describe('course agent turns', () => {
             },
           },
           { name: 'offer_reload' },
+          { name: 'report_feedback' },
         ],
       },
     });

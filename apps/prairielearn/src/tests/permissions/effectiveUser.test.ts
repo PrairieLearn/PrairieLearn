@@ -123,11 +123,19 @@ describe('effective user', { timeout: 60_000, concurrent: false }, function () {
   });
 
   test('student cannot override date (ignore when on student page)', async () => {
-    const headers = {
-      cookie: 'pl_test_user=test_student; pl2_requested_date=1700-01-19T00:00:01',
-    };
-    const res = await helperClient.fetchCheerio(context.pageUrlStudent, { headers });
-    assert.equal(res.status, 200);
+    const studentPage = await helperClient.fetchCheerio(context.pageUrlStudent, {
+      headers: { cookie: 'pl_test_user=test_student' },
+    });
+    const studentPageWithPreviewDate = await helperClient.fetchCheerio(context.pageUrlStudent, {
+      headers: { cookie: 'pl_test_user=test_student; pl2_requested_date=1700-01-19T00:00:01' },
+    });
+    assert.equal(studentPage.status, 200);
+    assert.equal(studentPageWithPreviewDate.status, 200);
+
+    const assessmentLinks = 'table[aria-label="Assessments"] a';
+    const availableAssessments = studentPage.$(assessmentLinks).text();
+    assert.isNotEmpty(availableAssessments);
+    assert.strictEqual(studentPageWithPreviewDate.$(assessmentLinks).text(), availableAssessments);
   });
 
   test('student cannot override date (error when on instructor page)', async () => {

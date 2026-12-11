@@ -2,15 +2,16 @@ import { QueryClient, useMutation } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { useState } from 'react';
 
-import { formatDate } from '@prairielearn/formatter';
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert, QueryClientProviderDebug } from '@prairielearn/trpc/react';
 
+import { FriendlyDate } from '../../../components/FriendlyDate.js';
 import type { UserAccessToken } from '../../../lib/client/safe-db-types.js';
 import { createUserTrpcClient } from '../../../trpc/user/client.js';
 import { TRPCProvider, useTRPC } from '../../../trpc/user/context.js';
 import type { UserSettingsError } from '../../../trpc/user/user-settings.js';
 
+import { type AgentConnections, AgentConnectionsCard } from './AgentConnectionsCard.js';
 import { DeleteTokenModal } from './DeleteTokenModal.js';
 import { GenerateTokenModal } from './GenerateTokenModal.js';
 
@@ -29,6 +30,9 @@ interface UserSettingsPageProps {
   ipAddress: string | undefined;
   accessTokens: UserAccessToken[];
   newAccessTokens: string[];
+  /** Null when the user can't connect agents. */
+  agentConnections: AgentConnections | null;
+  timezone: string;
   isExamMode: boolean;
   csrfToken: string;
   trpcCsrfToken: string;
@@ -42,6 +46,8 @@ export function UserSettingsPage({
   ipAddress,
   accessTokens,
   newAccessTokens,
+  agentConnections,
+  timezone,
   isExamMode,
   csrfToken,
   trpcCsrfToken,
@@ -67,9 +73,14 @@ export function UserSettingsPage({
         <PersonalAccessTokensCard
           accessTokens={accessTokens}
           newAccessTokens={newAccessTokens}
+          timezone={timezone}
           isExamMode={isExamMode}
           csrfToken={csrfToken}
         />
+
+        {agentConnections && (
+          <AgentConnectionsCard agentConnections={agentConnections} csrfToken={csrfToken} />
+        )}
 
         <BrowserConfigurationCard />
       </TRPCProvider>
@@ -141,11 +152,13 @@ function UserProfileCard({
 function PersonalAccessTokensCard({
   accessTokens,
   newAccessTokens,
+  timezone,
   isExamMode,
   csrfToken,
 }: {
   accessTokens: UserAccessToken[];
   newAccessTokens: string[];
+  timezone: string;
   isExamMode: boolean;
   csrfToken: string;
 }) {
@@ -165,7 +178,7 @@ function PersonalAccessTokensCard({
               aria-label="Generate access token"
               onClick={() => setShowGenerateModal(true)}
             >
-              <i className="fa fa-plus" aria-hidden="true" />
+              <i className="bi bi-plus-lg me-1" aria-hidden="true" />
               <span className="d-none d-sm-inline">Generate access token</span>
             </button>
           )}
@@ -194,6 +207,7 @@ function PersonalAccessTokensCard({
         <ul className="list-group list-group-flush">
           <TokenList
             accessTokens={accessTokens}
+            timezone={timezone}
             isExamMode={isExamMode}
             onDeleteToken={setTokenToDelete}
           />
@@ -220,10 +234,12 @@ function PersonalAccessTokensCard({
 
 function TokenList({
   accessTokens,
+  timezone,
   isExamMode,
   onDeleteToken,
 }: {
   accessTokens: UserAccessToken[];
+  timezone: string;
   isExamMode: boolean;
   onDeleteToken: (token: UserAccessToken) => void;
 }) {
@@ -246,19 +262,34 @@ function TokenList({
   return (
     <>
       {accessTokens.map((token) => (
-        <li key={token.id} className="list-group-item d-flex align-items-center">
-          <div className="d-flex flex-column me-3">
+        <li key={token.id} className="list-group-item d-flex align-items-center gap-3">
+          <div className="d-flex flex-column min-w-0">
             <strong>{token.name}</strong>
-            <span className="text-muted">Created at {formatDate(token.created_at, 'UTC')}</span>
-            <span className="text-muted">
-              {token.last_used_at !== null
-                ? `Last used at ${formatDate(token.last_used_at, 'UTC')}`
-                : 'Never used'}
+            <span className="text-muted small mt-1">
+              Created{' '}
+              <FriendlyDate
+                date={token.created_at}
+                timezone={timezone}
+                options={{ dateOnly: true, includeTz: false }}
+              />{' '}
+              &middot;{' '}
+              {token.last_used_at !== null ? (
+                <>
+                  Last used{' '}
+                  <FriendlyDate
+                    date={token.last_used_at}
+                    timezone={timezone}
+                    options={{ dateOnly: true, includeTz: false }}
+                  />
+                </>
+              ) : (
+                'Never used'
+              )}
             </span>
           </div>
           <button
             type="button"
-            className="btn btn-outline-danger btn-sm ms-auto"
+            className="btn btn-outline-danger btn-sm ms-auto flex-shrink-0"
             onClick={() => onDeleteToken(token)}
           >
             Delete
