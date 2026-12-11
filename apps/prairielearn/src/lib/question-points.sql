@@ -80,3 +80,41 @@ SET
   incremental_submission_points_array = $incremental_submission_points_array::double precision[]
 WHERE
   iq.id = $instance_question_id;
+
+-- BLOCK can_grade_recovered_variant
+SELECT
+  EXISTS (
+    SELECT
+      1
+    FROM
+      variants AS v
+      JOIN instance_questions AS iq ON (iq.id = v.instance_question_id)
+      JOIN assessment_questions AS aq ON (aq.id = iq.assessment_question_id)
+      JOIN assessments AS a ON (a.id = aq.assessment_id)
+    WHERE
+      v.id = $variant_id
+      AND v.broken_at IS NULL
+      AND NOT EXISTS (
+        SELECT
+          1
+        FROM
+          variants AS newer
+        WHERE
+          newer.instance_question_id = iq.id
+          AND newer.id > v.id
+      )
+      AND (
+        (
+          a.type = 'Homework'
+          AND v.open
+        )
+        OR (
+          a.type = 'Exam'
+          AND iq.points_list_original[iq.number_attempts + 1] >= coalesce(aq.max_manual_points, 0)
+          AND (
+            coalesce(aq.max_manual_points, 0) > 0
+            OR coalesce(iq.highest_submission_score, 0) < 1
+          )
+        )
+      )
+  );

@@ -998,7 +998,10 @@ WITH
     (
       SELECT
         3 AS event_order,
-        'Submission'::text AS event_name,
+        CASE
+          WHEN s.recovered_from_user_id IS NULL THEN 'Submission'
+          ELSE 'Recovered submission'
+        END AS event_name,
         'blue3'::text AS event_color,
         s.date,
         u.id AS auth_user_id,
@@ -1033,7 +1036,10 @@ WITH
           END,
           'correct',
           s.correct
-        ) AS data
+        ) || CASE
+          WHEN author.id IS NULL THEN '{}'::jsonb
+          ELSE jsonb_build_object('draft_author', author.uid)
+        END AS data
       FROM
         submissions AS s
         JOIN variants AS v ON (v.id = s.variant_id)
@@ -1041,6 +1047,7 @@ WITH
         JOIN assessment_questions AS aq ON (aq.id = iq.assessment_question_id)
         JOIN questions AS q ON (q.id = aq.question_id)
         LEFT JOIN users AS u ON (u.id = s.auth_user_id)
+        LEFT JOIN users AS author ON (author.id = s.recovered_from_user_id)
       WHERE
         iq.assessment_instance_id = $assessment_instance_id
     )

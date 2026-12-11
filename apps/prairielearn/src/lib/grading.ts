@@ -82,7 +82,11 @@ export async function insertParsedSubmission({
   auth_user_id,
   client_fingerprint_id,
   question,
-}: ParsedSubmission): Promise<{ submission_id: string; variant: Variant }> {
+  instructorRecovery = false,
+}: ParsedSubmission & { instructorRecovery?: boolean }): Promise<{
+  submission_id: string;
+  variant: Variant;
+}> {
   return await sqldb.runInTransactionAsync(async () => {
     await lockVariant({ variant_id });
 
@@ -104,33 +108,42 @@ export async function insertParsedSubmission({
       throw new error.AugmentedError('Variant is broken', { status: 400, data: { variant_id } });
     }
 
-    if (!variant.open) {
-      throw new error.AugmentedError('Variant is not open', { status: 403, data: { variant_id } });
-    }
-    if (variant.instance_question_id != null && !variant.instance_question_open) {
-      throw new error.AugmentedError('Instance question is not open', {
-        status: 403,
-        data: { variant_id },
-      });
-    }
-    if (variant.assessment_instance_id != null && !variant.assessment_instance_open) {
-      throw new error.AugmentedError('Assessment instance is not open', {
-        status: 403,
-        data: { variant_id },
-      });
+    if (!instructorRecovery) {
+      if (!variant.open) {
+        throw new error.AugmentedError('Variant is not open', {
+          status: 403,
+          data: { variant_id },
+        });
+      }
+      if (variant.instance_question_id != null && !variant.instance_question_open) {
+        throw new error.AugmentedError('Instance question is not open', {
+          status: 403,
+          data: { variant_id },
+        });
+      }
+      if (variant.assessment_instance_id != null && !variant.assessment_instance_open) {
+        throw new error.AugmentedError('Assessment instance is not open', {
+          status: 403,
+          data: { variant_id },
+        });
+      }
     }
 
-    const delta = await sqldb.queryOptionalScalar(
-      sql.select_and_update_last_access,
-      { user_id: variant.user_id, group_id: variant.team_id },
-      IntervalSchema.nullable(),
-    );
+    // Promoting a draft does not represent more time spent by the student.
+    const delta = instructorRecovery
+      ? 0
+      : await sqldb.queryOptionalScalar(
+          sql.select_and_update_last_access,
+          { user_id: variant.user_id, group_id: variant.team_id },
+          IntervalSchema.nullable(),
+        );
 
     const submission_id = await sqldb.queryScalar(
       sql.insert_submission,
       {
         variant_id,
         auth_user_id,
+        recovered_from_user_id: instructorRecovery ? user_id : null,
         raw_submitted_answer,
         submitted_answer,
         format_errors,

@@ -155,6 +155,7 @@ INSERT INTO
   submissions (
     variant_id,
     auth_user_id,
+    recovered_from_user_id,
     raw_submitted_answer,
     submitted_answer,
     format_errors,
@@ -172,6 +173,7 @@ VALUES
   (
     $variant_id,
     $auth_user_id,
+    $recovered_from_user_id,
     $raw_submitted_answer,
     $submitted_answer,
     $format_errors,
