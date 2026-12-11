@@ -261,7 +261,12 @@ export abstract class Editor {
           job.info('Sync changes from disk');
           job.data.syncAttempted = true;
           checkSyncResult(
-            await syncCourseFromDisk({ course: this.course, startGitHash, job }),
+            await syncCourseFromDisk({
+              course: this.course,
+              startGitHash,
+              job,
+              fromWorkingTree: true,
+            }),
             job,
           );
           job.data.syncSucceeded = true;

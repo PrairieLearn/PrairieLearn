@@ -164,6 +164,7 @@ describe('content-only question save', () => {
   it('seeds a missing fingerprint and reprocesses older versions without rebuilding existing chunks', async () => {
     const before = await selectCourseById(courseId);
     const state = before.sync_state!;
+    assert.isNotNull(state.fingerprint);
     const beforeChunks = await chunks.selectChunksForCourse(courseId);
     const saveUnchangedFile = async () => await (await save(filePath, originContents)).run();
 
@@ -212,7 +213,7 @@ describe('content-only question save', () => {
           const question = await selectQuestionByQid({ course_id: courseId, qid });
           assert.include(question.sync_errors!, 'sharing is not enabled');
           const processed = await selectCourseById(courseId);
-          assert.deepEqual(processed.sync_state?.fingerprint.features, {
+          assert.deepEqual(processed.sync_state?.fingerprint?.features, {
             'question-sharing': false,
             'consume-public-questions': false,
           });
@@ -230,6 +231,8 @@ describe('content-only question save', () => {
   it('rebuilds chunks on activation but preserves chunk revisions when only processing settings change', async () => {
     const before = await chunks.selectChunksForCourse(courseId);
     await withConfig({ chunksGenerator: false }, async () => {
+      await (await save()).run();
+      await features.disable('partial-course-sync');
       await sync();
       await withConfig({ chunksGenerator: true }, async () => {
         await sync();
@@ -241,6 +244,8 @@ describe('content-only question save', () => {
           active.map(({ uuid }) => uuid),
           before.map(({ uuid }) => uuid),
         );
+        await features.enable('partial-course-sync');
+        await sync();
         await withConfig(
           { externalGradingMaximumTimeout: config.externalGradingMaximumTimeout + 1 },
           async () => {
@@ -647,6 +652,38 @@ describe('content-only question save', () => {
     return { sourceData, sourceDir, sourceId };
   }
 
+  it('uses incoming development sharing settings on the first pull and respects database grants', async () => {
+    await withConfig({ devMode: true, checkSharingOnSync: true }, async () => {
+      await prepareSharedAssessment();
+      await features.delete('question-sharing');
+      const assessmentErrors = async () =>
+        (await util.dumpTableWithSchema('assessments', AssessmentSchema))[0].sync_errors;
+      await sync();
+      assert.include((await assessmentErrors())!, 'question sharing is not enabled');
+
+      const infoPath = path.join(fixture.courseOriginDir, 'infoCourse.json');
+      const info = await fs.readJson(infoPath);
+      await fs.writeJson(infoPath, {
+        ...info,
+        options: { ...info.options, devModeFeatures: { 'consume-public-questions': true } },
+      });
+      await execa('git', ['commit', '-am', 'Enable public question imports in development'], {
+        cwd: fixture.courseOriginDir,
+      });
+      await sync();
+      assert.isNull(await assessmentErrors());
+      const course = await selectCourseById(courseId);
+      assert.isTrue(course.sync_state?.fingerprint?.features['consume-public-questions']);
+
+      await features.disable('consume-public-questions', {
+        institution_id: course.institution_id,
+        course_id: courseId,
+      });
+      await sync();
+      assert.include((await assessmentErrors())!, 'question sharing is not enabled');
+    });
+  });
+
   it('revalidates incompatible shared preferences on pull with an empty diff and keeps partial saves scoped', async () => {
     await withConfig({ checkSharingOnSync: true }, async () => {
       const { sourceData, sourceDir } = await prepareSharedAssessment();
@@ -680,6 +717,7 @@ describe('content-only question save', () => {
   });
 
   it('uses full sync on pull and only rebuilds the changed question chunk', async () => {
+    config.fileEditorUseGit = false;
     const beforeChunks = await chunks.selectChunksForCourse(courseId);
     await fs.writeFile(
       path.join(fixture.courseOriginDir, 'questions', qid, 'question.html'),
@@ -721,6 +759,29 @@ describe('content-only question save', () => {
       await fs.readFile(path.join(runtime, 'questions', qid, 'question.html'), 'utf8'),
       '<p>Remote only</p>',
     );
+  });
+
+  it('restores chunks from a local edit on pull and preserves them on the next clean pull', async () => {
+    config.fileEditorUseGit = false;
+    await features.disable('partial-course-sync');
+    await (await save()).run();
+    const question = await selectQuestionByQid({ course_id: courseId, qid });
+    config.chunksConsumer = true;
+    config.chunksConsumerDirectory = path.join(fixture.baseDir, 'runtime');
+    const readPublished = async () => {
+      await chunks.ensureChunksForCourseAsync(courseId, {
+        type: 'question',
+        questionId: question.id,
+      });
+      const runtime = chunks.getRuntimeDirectoryForCourse({ id: courseId, path: courseDir });
+      return await fs.readFile(path.join(runtime, 'questions', qid, 'question.html'), 'utf8');
+    };
+    assert.equal(await readPublished(), '<p>Updated</p>');
+    await sync();
+    assert.equal(await readPublished(), originContents);
+    const restored = await chunks.selectChunksForCourse(courseId);
+    await sync();
+    assert.deepEqual(await chunks.selectChunksForCourse(courseId), restored);
   });
 
   it.each(['upload', 'database'])(
