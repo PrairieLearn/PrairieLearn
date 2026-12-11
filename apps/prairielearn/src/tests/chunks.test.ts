@@ -23,6 +23,8 @@ import { makeMockLogger } from './mockLogger.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
+const nestedInstance = 'year/assessments/fall';
+const nestedAssessment = 'unit/clientFilesAssessment/HW1';
 const COURSE: courseDB.CourseData = {
   course: makeInfoFile(),
   questions: {
@@ -37,11 +39,11 @@ const COURSE: courseDB.CourseData = {
         'complex/assessment': makeInfoFile(),
       },
     },
-    'complex/course/instance': {
+    [nestedInstance]: {
       courseInstance: makeInfoFile(),
       assessments: {
         'simple-assessment': makeInfoFile(),
-        'complex/assessment': makeInfoFile(),
+        [nestedAssessment]: makeInfoFile(),
       },
     },
   },
@@ -116,26 +118,30 @@ describe('chunks', () => {
     it('should identify simple assessment in complex course instance', () => {
       const chunks = chunksLib.identifyChunksFromChangedFiles(
         [
-          'courseInstances/complex/course/instance/assessments/simple-assessment/clientFilesAssessment/file.txt',
+          `courseInstances/${nestedInstance}/assessments/simple-assessment/clientFilesAssessment/file.txt`,
         ],
         COURSE,
       );
       assert.isTrue(
-        chunks.courseInstances.get('complex/course/instance')?.assessments.has('simple-assessment'),
+        chunks.courseInstances.get(nestedInstance)?.assessments.has('simple-assessment'),
       );
     });
 
-    it('should identify complex assessment in complex course instance', () => {
-      const chunks = chunksLib.identifyChunksFromChangedFiles(
-        [
-          'courseInstances/complex/course/instance/assessments/complex/assessment/clientFilesAssessment/file.txt',
-        ],
+    it('should identify assessment assets after resolving nested instance and assessment IDs', () => {
+      const root = `courseInstances/${nestedInstance}/assessments/${nestedAssessment}`;
+      const metadata = chunksLib.identifyChunksFromChangedFiles(
+        [`${root}/infoAssessment.json`],
         COURSE,
       );
-      assert.isTrue(
-        chunks.courseInstances
-          .get('complex/course/instance')
-          ?.assessments.has('complex/assessment'),
+      assert.equal(metadata.courseInstances.size, 0);
+
+      const assets = chunksLib.identifyChunksFromChangedFiles(
+        [`${root}/clientFilesAssessment/examples/infoAssessment.json`],
+        COURSE,
+      );
+      assert.deepEqual(
+        assets.courseInstances.get(nestedInstance)?.assessments,
+        new Set([nestedAssessment]),
       );
     });
 
@@ -151,12 +157,10 @@ describe('chunks', () => {
 
     it('should identify clientFilesCourseInstance in complex course instance', () => {
       const chunks = chunksLib.identifyChunksFromChangedFiles(
-        ['courseInstances/complex/course/instance/clientFilesCourseInstance/file.txt'],
+        [`courseInstances/${nestedInstance}/clientFilesCourseInstance/file.txt`],
         COURSE,
       );
-      assert.isTrue(
-        chunks.courseInstances.get('complex/course/instance')?.clientFilesCourseInstance,
-      );
+      assert.isTrue(chunks.courseInstances.get(nestedInstance)?.clientFilesCourseInstance);
     });
   });
 

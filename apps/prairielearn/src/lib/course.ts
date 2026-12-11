@@ -25,6 +25,7 @@ import {
 import { getAssessmentSyncPlan } from '../sync/assessmentSync.js';
 import * as courseDB from '../sync/course-db.js';
 import { readCourseChanges } from '../sync/courseChanges.js';
+import { applyAssessmentModuleChanges } from '../sync/fromDisk/assessmentModules.js';
 import { syncScopedAssessment } from '../sync/fromDisk/assessments.js';
 import * as infofile from '../sync/infofile.js';
 import { planQuestionAssessmentSync } from '../sync/questionAssessmentSync.js';
@@ -191,6 +192,9 @@ export async function syncCourseFromDisk({
               })
             : null;
         await sqldb.runInTransactionAsync(async () => {
+          if (change.moduleChanges) {
+            await applyAssessmentModuleChanges(course.id, change.moduleChanges);
+          }
           await syncScopedAssessment({ ...change, courseId: course.id });
           if (preparedChunks) await chunks.applyPreparedChunks(course.id, preparedChunks);
           await publishCourseSyncState(course.id, endGitHash, fingerprint);

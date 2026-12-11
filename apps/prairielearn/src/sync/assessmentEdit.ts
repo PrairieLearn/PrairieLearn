@@ -16,6 +16,7 @@ import { type QuestionJson } from '../schemas/infoQuestion.js';
 
 import { loadAssessmentForStructureSync, loadAuthoredAssessmentSetNames } from './course-db.js';
 import { validateAccessControl } from './fromDisk/accessControl.js';
+import { planDefaultModuleChange } from './fromDisk/assessmentModules.js';
 import { preValidateAssessmentPreferences } from './fromDisk/assessments.js';
 import * as infofile from './infofile.js';
 
@@ -174,25 +175,7 @@ export async function planAssessmentEditSync({
     }
   }
 
-  if (change.fields.includes('module')) {
-    const modules = await selectAssessmentModulesForCourse(course.id);
-    const source = modules.find((module) => module.id === target.assessment.assessment_module_id);
-    const destination = modules.find(
-      (module) => module.name === (parsed.data.module ?? DEFAULT_ASSESSMENT_MODULE_NAME),
-    );
-    if (!source || !destination) return null;
-    if (
-      [source, destination].some(
-        (module) => module.implicit && module.name !== DEFAULT_ASSESSMENT_MODULE_NAME,
-      ) ||
-      ((source.implicit || destination.implicit) &&
-        modules.some((module) => module.implicit && module.name !== DEFAULT_ASSESSMENT_MODULE_NAME))
-    ) {
-      return null;
-    }
-  }
-
-  return await prepareAssessmentForSync({
+  const prepared = await prepareAssessmentForSync({
     course,
     target,
     filePath: path.relative(course.path, infoPath),
@@ -202,6 +185,41 @@ export async function planAssessmentEditSync({
     allowGroups,
     allowPublicSource: sharingChanged,
   });
+  if (!prepared) return null;
+
+  let moduleChanges;
+  if (change.fields.includes('module')) {
+    const modules = await selectAssessmentModulesForCourse(course.id);
+    const source = modules.find((module) => module.id === target.assessment.assessment_module_id);
+    const destination = modules.find(
+      (module) => module.name === (parsed.data.module ?? DEFAULT_ASSESSMENT_MODULE_NAME),
+    );
+    if (!source || !destination) return null;
+    const usesImplicitModule = source.implicit || destination.implicit;
+    if (
+      usesImplicitModule &&
+      (previous.data.module === DEFAULT_ASSESSMENT_MODULE_NAME ||
+        parsed.data.module === DEFAULT_ASSESSMENT_MODULE_NAME)
+    ) {
+      moduleChanges = await planDefaultModuleChange({
+        course,
+        assessmentId: target.assessment.id,
+        moduleName: parsed.data.module,
+        existingModules: modules,
+      });
+      if (moduleChanges === null) return null;
+    } else if (
+      [source, destination].some(
+        (module) => module.implicit && module.name !== DEFAULT_ASSESSMENT_MODULE_NAME,
+      ) ||
+      (usesImplicitModule &&
+        modules.some((module) => module.implicit && module.name !== DEFAULT_ASSESSMENT_MODULE_NAME))
+    ) {
+      return null;
+    }
+  }
+
+  return { ...prepared, moduleChanges };
 }
 
 export async function prepareAssessmentForSync({
