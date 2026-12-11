@@ -34,6 +34,10 @@ Frequently used packages:
 
 - `@prairielearn/ui`: UI components for the PrairieLearn web application.
 
+## Dependency management
+
+Whenever `pnpm-lock.yaml` needs to be updated, run `pnpm dedupe` from the repository root after updating dependencies and include any resulting lockfile changes. CI checks the lockfile with `pnpm dedupe --check`.
+
 ## Git
 
 - NEVER amend commits or force push unless specifically requested.
