@@ -21,6 +21,7 @@ import {
   CourseSchema,
   type EnumCourseRole,
   EnumCourseRoleSchema,
+  type SyncFingerprint,
 } from '../lib/db-types.js';
 import { parseGithubRepository } from '../lib/github-utils.js';
 
@@ -184,37 +185,41 @@ export async function getGitRemoteUrl(coursePath: string): Promise<string | null
   }
 }
 
-/**
- * Loads the current commit hash from disk and stores it in the database. This
- * will also add the `commit_hash` property to the given course object.
- */
-export async function updateCourseCommitHash(course: {
-  id: string;
-  path: string;
-}): Promise<string> {
-  const hash = await getCourseCommitHash(course.path);
-  await execute(sql.update_course_commit_hash, {
-    course_id: course.id,
-    commit_hash: hash,
+/** Publish the verified revision and its fingerprint with the active chunk references. */
+export async function publishCourseSyncState(
+  courseId: string,
+  revision: string,
+  fingerprint: SyncFingerprint | null,
+  { chunksNeedRebuild = false }: { chunksNeedRebuild?: boolean } = {},
+): Promise<void> {
+  const state = chunksNeedRebuild
+    ? { fingerprint: null, incomplete: false, chunksNeedRebuild: true }
+    : fingerprint && { fingerprint, incomplete: false };
+  await execute(sql.publish_course_sync_state, {
+    course_id: courseId,
+    commit_hash: revision,
+    sync_state: state && JSON.stringify(state),
   });
-  return hash;
 }
 
-/**
- * If the provided course object contains a commit hash, that will be used;
- * otherwise, the commit hash will be loaded from disk and stored in the
- * database.
- *
- * This should only ever really need to happen at max once per course - in the
- * future, the commit hash will already be in the course object and will be
- * updated during course sync.
- */
+/** Leave the previous fingerprint available for chunk recovery if metadata sync fails. */
+export async function markCourseSyncIncomplete(courseId: string): Promise<void> {
+  await execute(sql.mark_course_sync_incomplete, { course_id: courseId });
+}
+
+/** Rendering may need a Git revision even for a course whose checkpoint is missing. */
 export async function getOrUpdateCourseCommitHash(course: {
   id: string;
   path: string;
   commit_hash?: string | null;
 }): Promise<string> {
-  return course.commit_hash ?? (await updateCourseCommitHash(course));
+  if (course.commit_hash != null) return course.commit_hash;
+  const revision = await getCourseCommitHash(course.path);
+  return await queryScalar(
+    sql.initialize_course_commit_hash_for_rendering,
+    { course_id: course.id, commit_hash: revision },
+    z.string(),
+  );
 }
 
 /**

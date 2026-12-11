@@ -1,0 +1,847 @@
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+
+import { execa } from 'execa';
+import fs from 'fs-extra';
+import {
+  afterAll,
+  afterEach,
+  assert,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+
+import { execute, loadSqlEquiv } from '@prairielearn/postgres';
+
+import { b64EncodeUnicode } from '../lib/base64-util.js';
+import * as chunks from '../lib/chunks.js';
+import { config } from '../lib/config.js';
+import { pullAndUpdateCourse } from '../lib/course.js';
+import { AssessmentSchema, ChunkSchema, QuestionSchema, type User } from '../lib/db-types.js';
+import { getOriginalHash } from '../lib/editorUtil.js';
+import { FileModifyEditor, classifyEditOutcome } from '../lib/editors.js';
+import { features } from '../lib/features/index.js';
+import { selectJobsByJobSequenceId } from '../lib/server-jobs.js';
+import * as courseModel from '../models/course.js';
+import { getCourseCommitHash, selectCourseById, updateCourseColumn } from '../models/course.js';
+import { selectOptionalQuestionByQid, selectQuestionByQid } from '../models/question.js';
+import { selectOrInsertUserByUid } from '../models/user.js';
+import * as courseDB from '../sync/course-db.js';
+import * as questionContent from '../sync/questionContent.js';
+
+import {
+  type CourseRepoFixture,
+  commitOriginAndSync,
+  createCourseRepoFixture,
+} from './helperCourse.js';
+import * as helperDb from './helperDb.js';
+import * as util from './sync/util.js';
+import { withConfig } from './utils/config.js';
+
+const sql = loadSqlEquiv(import.meta.url);
+
+describe('content-only question save', () => {
+  const qid = 'nested/question';
+  const originContents = '<p>Original</p>';
+  const chunksConsumerDirectory = config.chunksConsumerDirectory;
+  let fixture: CourseRepoFixture;
+  let courseId: string;
+  let courseDir: string;
+  let filePath: string;
+  let user: User;
+
+  beforeAll(helperDb.before);
+  afterAll(helperDb.after);
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    config.chunksConsumerDirectory = chunksConsumerDirectory;
+    await fs.remove(fixture.baseDir);
+  });
+  beforeEach(async () => {
+    await helperDb.resetDatabase();
+    await features.enable('partial-course-sync');
+    config.fileEditorUseGit = true;
+    config.chunksGenerator = true;
+    config.chunksConsumer = false;
+    const data = util.getCourseData();
+    data.questions[qid] = { ...data.questions[util.QUESTION_ID], uuid: randomUUID() };
+    fixture = await createCourseRepoFixture({
+      populateOrigin: async (directory) => {
+        await util.writeCourseToDirectory(data, directory);
+        await fs.writeFile(path.join(directory, 'questions', qid, 'question.html'), originContents);
+        await fs.writeFile(
+          path.join(directory, 'questions', util.QUESTION_ID, 'question.html'),
+          originContents,
+        );
+      },
+    });
+    courseDir = fixture.courseLiveDir;
+    const result = await util.syncCourseData(courseDir);
+    courseId = result.courseId;
+    filePath = path.join(courseDir, 'questions', qid, 'question.html');
+    user = await selectOrInsertUserByUid('editor@example.com');
+    await sync();
+  });
+
+  async function save(targetPath = filePath, content = '<p>Updated</p>') {
+    const course = await selectCourseById(courseId);
+    const editor = new FileModifyEditor({
+      locals: { course, user, authz_data: { has_course_permission_edit: true, authn_user: user } },
+      container: { rootPath: courseDir, invalidRootPaths: [] },
+      filePath: targetPath,
+      editContents: b64EncodeUnicode(content),
+      origHash: (await getOriginalHash(targetPath))!,
+    });
+    const job = await editor.prepareServerJob();
+    return {
+      editor,
+      run: (options?: Parameters<FileModifyEditor['executeWithServerJob']>[1]) =>
+        editor.executeWithServerJob(job, options),
+      result: async () => (await selectJobsByJobSequenceId(job.jobSequenceId))[0],
+    };
+  }
+
+  async function sync() {
+    const { jobPromise } = await pullAndUpdateCourse({
+      course: await selectCourseById(courseId),
+      userId: user.id,
+      authnUserId: user.id,
+    });
+    return await jobPromise;
+  }
+
+  it('uses full sync by default for saves and pulls and allows partial sync only while enabled', async () => {
+    await withConfig(
+      { checkSharingOnSync: true, features: { 'question-sharing': true } },
+      async () => {
+        await features.delete('partial-course-sync');
+        await sync();
+        const previousRemote = await getCourseCommitHash(fixture.courseOriginDir);
+        const loadFullCourse = courseDB.loadFullCourse;
+        const load = vi
+          .spyOn(courseDB, 'loadFullCourse')
+          .mockImplementationOnce(async (...args) => {
+            assert.equal(await getCourseCommitHash(fixture.courseOriginDir), previousRemote);
+            return await loadFullCourse(...args);
+          });
+        const partial = vi.spyOn(chunks, 'prepareQuestionContentChunks');
+        await (await save()).run();
+        expect(load).toHaveBeenCalledOnce();
+        expect(partial).not.toHaveBeenCalled();
+        load.mockClear();
+        await sync();
+        expect(load).toHaveBeenCalledOnce();
+
+        const course = await selectCourseById(courseId);
+        const context = { course_id: courseId, institution_id: course.institution_id };
+        assert.isNull(course.sync_state);
+        await features.enable('partial-course-sync', context);
+        await sync();
+        load.mockClear();
+        await (await save(filePath, '<p>Enabled</p>')).run();
+        expect(load).not.toHaveBeenCalled();
+        expect(partial).toHaveBeenCalledOnce();
+
+        await features.disable('partial-course-sync', context);
+        partial.mockClear();
+        await (await save(filePath, '<p>Disabled again</p>')).run();
+        expect(load).toHaveBeenCalledOnce();
+        expect(partial).not.toHaveBeenCalled();
+        assert.isNull((await selectCourseById(courseId)).sync_state);
+        assert.equal(await fs.readFile(filePath, 'utf8'), '<p>Disabled again</p>');
+        assert.equal(
+          (await selectCourseById(courseId)).commit_hash,
+          await getCourseCommitHash(courseDir),
+        );
+      },
+    );
+  });
+
+  it('seeds a missing fingerprint and reprocesses older versions without rebuilding existing chunks', async () => {
+    const before = await selectCourseById(courseId);
+    const state = before.sync_state!;
+    assert.isNotNull(state.fingerprint);
+    const beforeChunks = await chunks.selectChunksForCourse(courseId);
+    const saveUnchangedFile = async () => await (await save(filePath, originContents)).run();
+
+    await courseModel.publishCourseSyncState(courseId, before.commit_hash!, null);
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+    await saveUnchangedFile();
+    expect(load).toHaveBeenCalledOnce();
+    assert.deepEqual((await selectCourseById(courseId)).sync_state, state);
+    assert.deepEqual(await chunks.selectChunksForCourse(courseId), beforeChunks);
+
+    await courseModel.publishCourseSyncState(courseId, before.commit_hash!, {
+      ...state.fingerprint,
+      version: 0,
+    });
+    load.mockClear();
+    await saveUnchangedFile();
+    expect(load).toHaveBeenCalledOnce();
+    const refreshed = await selectCourseById(courseId);
+    assert.equal(refreshed.commit_hash, before.commit_hash);
+    assert.deepEqual(refreshed.sync_state, state);
+
+    await util.syncCourseData(courseDir);
+    assert.deepEqual((await selectCourseById(courseId)).sync_state, {
+      ...state,
+      incomplete: true,
+    });
+  });
+
+  it('revalidates sharing on feature changes and keeps recorded JSON errors without repeatedly doing full sync', async () => {
+    const infoPath = path.join(fixture.courseOriginDir, 'questions', qid, 'info.json');
+    const info = await fs.readJson(infoPath);
+    await fs.writeJson(infoPath, { ...info, sharePublicly: true });
+    await commitOriginAndSync(fixture, 'Make question public');
+    await withConfig(
+      {
+        checkSharingOnSync: true,
+        features: { 'question-sharing': true, 'consume-public-questions': false },
+      },
+      async () => {
+        await sync();
+        assert.isNull((await selectQuestionByQid({ course_id: courseId, qid })).sync_errors);
+        const load = vi.spyOn(courseDB, 'loadFullCourse');
+        await withConfig({ features: { 'question-sharing': false } }, async () => {
+          await sync();
+          expect(load).toHaveBeenCalledOnce();
+          const question = await selectQuestionByQid({ course_id: courseId, qid });
+          assert.include(question.sync_errors!, 'sharing is not enabled');
+          const processed = await selectCourseById(courseId);
+          assert.deepEqual(processed.sync_state?.fingerprint?.features, {
+            'question-sharing': false,
+            'consume-public-questions': false,
+          });
+          load.mockClear();
+          await (await save()).run();
+          expect(load).not.toHaveBeenCalled();
+          assert.deepEqual(await selectQuestionByQid({ course_id: courseId, qid }), question);
+        });
+        await sync();
+        assert.isNull((await selectQuestionByQid({ course_id: courseId, qid })).sync_errors);
+      },
+    );
+  });
+
+  it('rebuilds chunks on activation but preserves chunk revisions when only processing settings change', async () => {
+    const before = await chunks.selectChunksForCourse(courseId);
+    await withConfig({ chunksGenerator: false }, async () => {
+      await (await save()).run();
+      await features.disable('partial-course-sync');
+      await sync();
+      await withConfig({ chunksGenerator: true }, async () => {
+        await sync();
+        const after = await util.dumpTableWithSchema('chunks', ChunkSchema);
+        const active = after.filter(({ superseded_at }) => superseded_at === null);
+        assert.isNotEmpty(active);
+        assert.lengthOf(active, before.length);
+        assert.notIncludeMembers(
+          active.map(({ uuid }) => uuid),
+          before.map(({ uuid }) => uuid),
+        );
+        await features.enable('partial-course-sync');
+        await sync();
+        await withConfig(
+          { externalGradingMaximumTimeout: config.externalGradingMaximumTimeout + 1 },
+          async () => {
+            await sync();
+            assert.deepEqual(await util.dumpTableWithSchema('chunks', ChunkSchema), after);
+          },
+        );
+      });
+    });
+  });
+
+  it('saves nested-question content and publishes only its chunk without loading course metadata', async () => {
+    config.chunksGenerator = true;
+    config.chunksConsumer = true;
+    config.chunksConsumerDirectory = path.join(fixture.baseDir, 'runtime');
+    const before = await chunks.selectChunksForCourse(courseId);
+    const question = await selectQuestionByQid({ course_id: courseId, qid });
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+    const plan = vi.spyOn(questionContent, 'getQuestionContentPlan');
+    const metadataBefore = await util.dumpTableWithSchema('questions', QuestionSchema);
+    const operation = await save();
+    let plansWhenPushed: number | undefined;
+    await operation.run({
+      beforeWrite: async (job) => {
+        const exec = job.exec.bind(job);
+        vi.spyOn(job, 'exec').mockImplementation(async (file, args, options) => {
+          const result = await exec(file, args, options);
+          if (file === 'git' && args[0] === 'push') plansWhenPushed = plan.mock.calls.length;
+          return result;
+        });
+      },
+    });
+    assert.equal(plansWhenPushed, 0);
+    expect(plan).toHaveBeenCalledTimes(1);
+    assert.equal(await fs.readFile(filePath, 'utf8'), '<p>Updated</p>');
+    expect(load).not.toHaveBeenCalled();
+    assert.deepEqual(await util.dumpTableWithSchema('questions', QuestionSchema), metadataBefore);
+    assert.equal(classifyEditOutcome((await operation.result()).data), 'success');
+    assert.equal(
+      (await selectCourseById(courseId)).commit_hash,
+      await getCourseCommitHash(courseDir),
+    );
+
+    const after = await chunks.selectChunksForCourse(courseId);
+    assert.lengthOf(after, before.length);
+    const updated = after.find((chunk) => chunk.question_id === question.id)!;
+    assert.equal(updated.commit_hash, await getCourseCommitHash(courseDir));
+    assert.isAbove(updated.size_compressed!, 0);
+    assert.isAbove(updated.size_uncompressed!, 0);
+    assert.notEqual(
+      after.find((chunk) => chunk.question_id === question.id)!.uuid,
+      before.find((chunk) => chunk.question_id === question.id)!.uuid,
+    );
+    assert.deepEqual(
+      after.filter((chunk) => chunk.question_id !== question.id),
+      before.filter((chunk) => chunk.question_id !== question.id),
+    );
+    await chunks.ensureChunksForCourseAsync(courseId, {
+      type: 'question',
+      questionId: question.id,
+    });
+    const runtimePath = chunks.getRuntimeDirectoryForCourse({ id: courseId, path: courseDir });
+    assert.equal(
+      await fs.readFile(path.join(runtimePath, 'questions', qid, 'question.html'), 'utf8'),
+      '<p>Updated</p>',
+    );
+  });
+
+  it.each(['unknown revision', 'unexpected change', 'symlink'])(
+    'uses full sync for %s',
+    async (reason) => {
+      if (reason === 'unknown revision') {
+        await execute(sql.set_commit_hash, { courseId, hash: '0'.repeat(40) });
+      }
+      if (reason === 'symlink') {
+        await fs.symlink(
+          'infoCourse.json',
+          path.join(fixture.courseOriginDir, 'metadata-alias.json'),
+        );
+        await commitOriginAndSync(fixture, 'Add metadata symlink');
+        await sync();
+      }
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const operation = await save();
+      if (reason === 'unexpected change') {
+        const write = operation.editor.write.bind(operation.editor);
+        vi.spyOn(operation.editor, 'write').mockImplementation(async () => {
+          const result = await write();
+          assert.isNotNull(result);
+          const courseInfoPath = path.join(courseDir, 'infoCourse.json');
+          const info = await fs.readJson(courseInfoPath);
+          await fs.writeJson(courseInfoPath, { ...info, title: 'Unexpected course edit' });
+          result.pathsToAdd.push(courseInfoPath);
+          return result;
+        });
+      }
+      await operation.run();
+      expect(load).toHaveBeenCalled();
+      assert.equal(classifyEditOutcome((await operation.result()).data), 'success');
+    },
+  );
+
+  it('restores missing content before checking eligibility and still uses content-only sync', async () => {
+    const operation = await save();
+    await fs.remove(filePath);
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+    await operation.run();
+    assert.equal(await fs.readFile(filePath, 'utf8'), '<p>Updated</p>');
+    expect(load).not.toHaveBeenCalled();
+    assert.equal(classifyEditOutcome((await operation.result()).data), 'success');
+  });
+
+  it('fully syncs question metadata and preserves JSON errors during content saves', async () => {
+    const jsonPath = path.join(path.dirname(filePath), 'info.json');
+    const info = await fs.readJson(jsonPath);
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+    const operation = await save(jsonPath, JSON.stringify({ ...info, title: 'Changed title' }));
+    await operation.run();
+    expect(load).toHaveBeenCalledOnce();
+    assert.equal((await selectQuestionByQid({ course_id: courseId, qid })).title, 'Changed title');
+
+    load.mockClear();
+    const invalid = await save(jsonPath, 'invalid JSON');
+    await expect(invalid.run()).rejects.toThrow('One or more JSON files contained errors');
+    expect(load).toHaveBeenCalledOnce();
+    assert.isNotNull((await selectQuestionByQid({ course_id: courseId, qid })).sync_errors);
+    assert.equal(classifyEditOutcome((await invalid.result()).data), 'sync_json_errors');
+    const withErrors = await selectQuestionByQid({ course_id: courseId, qid });
+    load.mockClear();
+    const content = await save();
+    await content.run();
+    expect(load).not.toHaveBeenCalled();
+    assert.deepEqual(await selectQuestionByQid({ course_id: courseId, qid }), withErrors);
+  });
+
+  it('uses full sync to remove a diagnostic question row after its directory is deleted', async () => {
+    const originQuestion = path.join(fixture.courseOriginDir, 'questions', qid);
+    const gitOptions = { cwd: fixture.courseOriginDir };
+    await fs.remove(path.join(originQuestion, 'info.json'));
+    await execa('git', ['commit', '-am', 'Remove question metadata'], gitOptions);
+    await sync();
+    const question = await selectQuestionByQid({ course_id: courseId, qid });
+    assert.include(question.sync_errors!, 'Missing JSON file');
+
+    await fs.remove(originQuestion);
+    await execa('git', ['commit', '-am', 'Remove the remaining question files'], gitOptions);
+    await sync();
+    assert.isNull(await selectOptionalQuestionByQid({ course_id: courseId, qid }));
+    assert.equal(
+      (await selectCourseById(courseId)).commit_hash,
+      await getCourseCommitHash(fixture.courseOriginDir),
+    );
+  });
+
+  it('refreshes eligibility after acquiring the lock instead of trusting the request snapshot', async () => {
+    const operation = await save();
+    await execute(sql.set_commit_hash, { courseId, hash: null });
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+    await operation.run();
+    expect(load).toHaveBeenCalled();
+  });
+
+  it('rejects a changed course directory before mutation', async () => {
+    const operation = await save();
+    const newCoursePath = path.join(fixture.baseDir, 'moved');
+    const newFilePath = path.join(newCoursePath, 'questions', qid, 'question.html');
+    await fs.outputFile(newFilePath, '<p>New directory content</p>');
+    await updateCourseColumn({
+      courseId,
+      columnName: 'path',
+      value: newCoursePath,
+      authnUserId: user.id,
+    });
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+
+    await expect(operation.run()).rejects.toThrow(
+      'The course directory changed. Reload the page before saving.',
+    );
+
+    assert.equal(await fs.readFile(filePath, 'utf8'), originContents);
+    assert.equal(await fs.readFile(newFilePath, 'utf8'), '<p>New directory content</p>');
+    const job = await operation.result();
+    assert.notInclude(job.output, 'Command:');
+    expect(load).not.toHaveBeenCalled();
+    assert.equal(classifyEditOutcome(job.data), 'save_failed');
+  });
+
+  it('uses full sync after incorporating remote changes during push recovery', async () => {
+    const remoteInfoPath = path.join(
+      fixture.courseDevDir,
+      'questions',
+      util.QUESTION_ID,
+      'info.json',
+    );
+    const info = await fs.readJson(remoteInfoPath);
+    await fs.writeJson(remoteInfoPath, { ...info, title: 'Remote title' });
+    await execa('git', ['add', remoteInfoPath], { cwd: fixture.courseDevDir });
+    await execa('git', ['commit', '-m', 'Edit another question remotely'], {
+      cwd: fixture.courseDevDir,
+    });
+    await execa('git', ['push'], { cwd: fixture.courseDevDir });
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+    const operation = await save();
+    await operation.run();
+    expect(load).toHaveBeenCalled();
+    assert.equal(
+      (await selectQuestionByQid({ course_id: courseId, qid: util.QUESTION_ID })).title,
+      'Remote title',
+    );
+    assert.equal(await fs.readFile(filePath, 'utf8'), '<p>Updated</p>');
+    assert.equal(classifyEditOutcome((await operation.result()).data), 'success');
+  });
+
+  it('syncs the restored remote metadata when the second push fails', async () => {
+    const remotePath = path.join(fixture.courseDevDir, 'questions', util.QUESTION_ID, 'info.json');
+    const remoteInfo = await fs.readJson(remotePath);
+    await fs.writeJson(remotePath, { ...remoteInfo, title: 'Remote title' });
+    await execa('git', ['add', remotePath], { cwd: fixture.courseDevDir });
+    await execa('git', ['commit', '-m', 'Remote metadata edit'], { cwd: fixture.courseDevDir });
+    await execa('git', ['push'], { cwd: fixture.courseDevDir });
+    const infoPath = path.join(path.dirname(filePath), 'info.json');
+    const original = await fs.readJson(infoPath);
+    const operation = await save(
+      infoPath,
+      JSON.stringify({ ...original, title: 'Unpublished title' }),
+    );
+    let installed = false;
+    await expect(
+      operation.run({
+        beforeWrite: async (job) => {
+          if (installed) return;
+          installed = true;
+          const exec = job.exec.bind(job);
+          let pushes = 0;
+          vi.spyOn(job, 'exec').mockImplementation(async (file, args, options) => {
+            if (file === 'git' && args[0] === 'push' && ++pushes === 2) {
+              throw new Error('Retry push failed');
+            }
+            return await exec(file, args, options);
+          });
+        },
+      }),
+    ).rejects.toThrow('Retry push failed');
+    assert.equal((await fs.readJson(infoPath)).title, original.title);
+    assert.equal((await selectQuestionByQid({ course_id: courseId, qid })).title, original.title);
+    assert.equal(
+      (await selectQuestionByQid({ course_id: courseId, qid: util.QUESTION_ID })).title,
+      'Remote title',
+    );
+    assert.equal(
+      (await selectCourseById(courseId)).commit_hash,
+      await getCourseCommitHash(courseDir),
+    );
+  });
+
+  it('checks pending sharing changes before pushing a reapplied content edit', async () => {
+    await withConfig(
+      { checkSharingOnSync: true, features: { 'question-sharing': true } },
+      async () => {
+        const courseInfoPath = path.join(courseDir, 'infoCourse.json');
+        const courseInfo = await fs.readJson(courseInfoPath);
+        await (
+          await save(
+            courseInfoPath,
+            JSON.stringify({
+              ...courseInfo,
+              sharingSets: [{ name: 'shared', description: 'Shared questions' }],
+            }),
+          )
+        ).run();
+        const infoPath = path.join(path.dirname(filePath), 'info.json');
+        const info = await fs.readJson(infoPath);
+        await (await save(infoPath, JSON.stringify({ ...info, sharingSets: ['shared'] }))).run();
+        const before = await selectCourseById(courseId);
+
+        await execa('git', ['pull', '--ff-only'], { cwd: fixture.courseDevDir });
+        const remoteInfo = path.join(fixture.courseDevDir, 'infoCourse.json');
+        await fs.writeJson(remoteInfo, { ...courseInfo, sharingSets: [] });
+        await execa('git', ['add', remoteInfo], { cwd: fixture.courseDevDir });
+        await execa('git', ['commit', '-m', 'Remove a sharing set still in use'], {
+          cwd: fixture.courseDevDir,
+        });
+        await execa('git', ['push'], { cwd: fixture.courseDevDir });
+        const remoteRevision = await getCourseCommitHash(fixture.courseDevDir);
+
+        const operation = await save();
+        await expect(operation.run()).rejects.toThrow('Invalid sharing operation');
+        assert.equal(classifyEditOutcome((await operation.result()).data), 'save_failed');
+        assert.equal(await getCourseCommitHash(fixture.courseOriginDir), remoteRevision);
+        assert.equal((await selectCourseById(courseId)).commit_hash, before.commit_hash);
+        assert.equal(await fs.readFile(filePath, 'utf8'), originContents);
+      },
+    );
+  });
+
+  it('recovers both question chunks when another question is edited after an upload failure', async () => {
+    config.chunksGenerator = true;
+    const previousCommit = (await selectCourseById(courseId)).commit_hash;
+    const upload = vi
+      .spyOn(chunks, 'prepareQuestionContentChunks')
+      .mockRejectedValueOnce(new Error('Upload failed'));
+    const operation = await save();
+    await expect(operation.run()).rejects.toThrow('Upload failed');
+    assert.equal(classifyEditOutcome((await operation.result()).data), 'sync_failed');
+    assert.equal((await selectCourseById(courseId)).commit_hash, previousCommit);
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+    const next = await save(
+      path.join(courseDir, 'questions', util.QUESTION_ID, 'question.html'),
+      '<p>Another question</p>',
+    );
+    await next.run();
+    expect(load).not.toHaveBeenCalled();
+    expect(upload).toHaveBeenCalledTimes(2);
+    config.chunksConsumer = true;
+    config.chunksConsumerDirectory = path.join(fixture.baseDir, 'runtime');
+    for (const [questionQid, content] of [
+      [qid, '<p>Updated</p>'],
+      [util.QUESTION_ID, '<p>Another question</p>'],
+    ]) {
+      const question = await selectQuestionByQid({ course_id: courseId, qid: questionQid });
+      await chunks.ensureChunksForCourseAsync(courseId, {
+        type: 'question',
+        questionId: question.id,
+      });
+      const runtime = chunks.getRuntimeDirectoryForCourse({ id: courseId, path: courseDir });
+      assert.equal(
+        await fs.readFile(path.join(runtime, 'questions', questionQid, 'question.html'), 'utf8'),
+        content,
+      );
+    }
+    assert.equal(
+      (await selectCourseById(courseId)).commit_hash,
+      await getCourseCommitHash(courseDir),
+    );
+  });
+
+  it('uses full sync for incoming content changes during push recovery', async () => {
+    const beforeChunks = await chunks.selectChunksForCourse(courseId);
+    const remote = path.join(fixture.courseDevDir, 'questions', util.QUESTION_ID, 'question.html');
+    await fs.writeFile(remote, '<p>Remote content</p>');
+    await execa('git', ['add', remote], { cwd: fixture.courseDevDir });
+    await execa('git', ['commit', '-m', 'Remote content edit'], { cwd: fixture.courseDevDir });
+    await execa('git', ['push'], { cwd: fixture.courseDevDir });
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+    const upload = vi.spyOn(chunks, 'prepareQuestionContentChunks');
+    const operation = await save();
+    await operation.run();
+    expect(load).toHaveBeenCalledOnce();
+    expect(upload).not.toHaveBeenCalled();
+    const afterChunks = await chunks.selectChunksForCourse(courseId);
+    assert.lengthOf(afterChunks, beforeChunks.length);
+    assert.lengthOf(
+      afterChunks.filter(({ uuid }) => !beforeChunks.some((before) => before.uuid === uuid)),
+      2,
+    );
+  });
+
+  async function prepareSharedAssessment() {
+    await features.enable('question-sharing');
+    const sourceData = util.getCourseData();
+    sourceData.courseInstances = {};
+    sourceData.questions = {
+      shared: {
+        ...sourceData.questions[util.QUESTION_ID],
+        uuid: randomUUID(),
+        sharePublicly: true,
+        preferences: { mode: { type: 'string', enum: ['a', 'b'], default: 'a' } },
+      },
+    };
+    const sourceDir = path.join(fixture.baseDir, 'source');
+    await util.writeCourseToDirectory(sourceData, sourceDir);
+    const { courseId: sourceId } = await util.syncCourseData(sourceDir);
+    await courseModel.updateCourseSharingName({ course_id: sourceId, sharing_name: 'source' });
+    const assessmentPath = path.join(
+      fixture.courseOriginDir,
+      'courseInstances',
+      util.COURSE_INSTANCE_ID,
+      'assessments',
+      util.ASSESSMENT_ID,
+      'infoAssessment.json',
+    );
+    const assessment = await fs.readJson(assessmentPath);
+    await fs.writeJson(assessmentPath, {
+      ...assessment,
+      zones: [
+        {
+          questions: [
+            {
+              points: 10,
+              alternatives: [
+                { id: util.QUESTION_ID },
+                { id: '@source/shared', preferences: { mode: 'a' } },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    await execa('git', ['add', '.'], { cwd: fixture.courseOriginDir });
+    await execa('git', ['commit', '-m', 'Import shared question'], {
+      cwd: fixture.courseOriginDir,
+    });
+    await sync();
+    return { sourceData, sourceDir, sourceId };
+  }
+
+  it('uses incoming development sharing settings on the first pull and respects database grants', async () => {
+    await withConfig({ devMode: true, checkSharingOnSync: true }, async () => {
+      await prepareSharedAssessment();
+      await features.delete('question-sharing');
+      const assessmentErrors = async () =>
+        (await util.dumpTableWithSchema('assessments', AssessmentSchema))[0].sync_errors;
+      await sync();
+      assert.include((await assessmentErrors())!, 'question sharing is not enabled');
+
+      const infoPath = path.join(fixture.courseOriginDir, 'infoCourse.json');
+      const info = await fs.readJson(infoPath);
+      await fs.writeJson(infoPath, {
+        ...info,
+        options: { ...info.options, devModeFeatures: { 'consume-public-questions': true } },
+      });
+      await execa('git', ['commit', '-am', 'Enable public question imports in development'], {
+        cwd: fixture.courseOriginDir,
+      });
+      await sync();
+      assert.isNull(await assessmentErrors());
+      const course = await selectCourseById(courseId);
+      assert.isTrue(course.sync_state?.fingerprint?.features['consume-public-questions']);
+
+      await features.disable('consume-public-questions', {
+        institution_id: course.institution_id,
+        course_id: courseId,
+      });
+      await sync();
+      assert.include((await assessmentErrors())!, 'question sharing is not enabled');
+    });
+  });
+
+  it('revalidates incompatible shared preferences on pull with an empty diff and keeps partial saves scoped', async () => {
+    await withConfig({ checkSharingOnSync: true }, async () => {
+      const { sourceData, sourceDir } = await prepareSharedAssessment();
+      const beforeCourse = await selectCourseById(courseId);
+      const beforeAssessments = await util.dumpTableWithSchema('assessments', AssessmentSchema);
+      sourceData.questions.shared.preferences = {
+        mode: { type: 'string', enum: ['b'], default: 'b' },
+      };
+      await util.overwriteAndSyncCourseData(sourceData, sourceDir);
+      assert.deepEqual(
+        await util.dumpTableWithSchema('assessments', AssessmentSchema),
+        beforeAssessments,
+      );
+      assert.deepEqual(await selectCourseById(courseId), beforeCourse);
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      await (await save()).run();
+      expect(load).not.toHaveBeenCalled();
+      assert.deepEqual(
+        await util.dumpTableWithSchema('assessments', AssessmentSchema),
+        beforeAssessments,
+      );
+      const savedCommit = await getCourseCommitHash(fixture.courseOriginDir);
+      assert.notEqual(savedCommit, beforeCourse.commit_hash);
+      assert.equal((await selectCourseById(courseId)).commit_hash, savedCommit);
+      await sync();
+      expect(load).toHaveBeenCalledOnce();
+      const errored = await util.dumpTableWithSchema('assessments', AssessmentSchema);
+      assert.include(errored[0].sync_errors!, 'mode');
+      assert.equal(await getCourseCommitHash(courseDir), savedCommit);
+    });
+  });
+
+  it('uses full sync on pull and only rebuilds the changed question chunk', async () => {
+    config.fileEditorUseGit = false;
+    const beforeChunks = await chunks.selectChunksForCourse(courseId);
+    await fs.writeFile(
+      path.join(fixture.courseOriginDir, 'questions', qid, 'question.html'),
+      '<p>Remote only</p>',
+    );
+    await execa('git', ['add', '.'], { cwd: fixture.courseOriginDir });
+    await execa('git', ['commit', '-m', 'Remote edit'], { cwd: fixture.courseOriginDir });
+    assert.equal(await fs.readFile(filePath, 'utf8'), originContents);
+    const load = vi.spyOn(courseDB, 'loadFullCourse');
+    const { jobPromise } = await pullAndUpdateCourse({
+      course: await selectCourseById(courseId),
+      userId: user.id,
+      authnUserId: user.id,
+    });
+    await jobPromise;
+    expect(load).toHaveBeenCalledOnce();
+    assert.equal(
+      (await selectCourseById(courseId)).commit_hash,
+      await getCourseCommitHash(courseDir),
+    );
+    const afterChunks = await chunks.selectChunksForCourse(courseId);
+    const question = await selectQuestionByQid({ course_id: courseId, qid });
+    assert.deepEqual(
+      afterChunks.filter((chunk) => chunk.question_id !== question.id),
+      beforeChunks.filter((chunk) => chunk.question_id !== question.id),
+    );
+    assert.notEqual(
+      afterChunks.find((chunk) => chunk.question_id === question.id)!.uuid,
+      beforeChunks.find((chunk) => chunk.question_id === question.id)!.uuid,
+    );
+    config.chunksConsumer = true;
+    config.chunksConsumerDirectory = path.join(fixture.baseDir, 'runtime');
+    await chunks.ensureChunksForCourseAsync(courseId, {
+      type: 'question',
+      questionId: question.id,
+    });
+    const runtime = chunks.getRuntimeDirectoryForCourse({ id: courseId, path: courseDir });
+    assert.equal(
+      await fs.readFile(path.join(runtime, 'questions', qid, 'question.html'), 'utf8'),
+      '<p>Remote only</p>',
+    );
+  });
+
+  it('restores chunks from a local edit on pull and preserves them on the next clean pull', async () => {
+    config.fileEditorUseGit = false;
+    await features.disable('partial-course-sync');
+    await (await save()).run();
+    const question = await selectQuestionByQid({ course_id: courseId, qid });
+    config.chunksConsumer = true;
+    config.chunksConsumerDirectory = path.join(fixture.baseDir, 'runtime');
+    const readPublished = async () => {
+      await chunks.ensureChunksForCourseAsync(courseId, {
+        type: 'question',
+        questionId: question.id,
+      });
+      const runtime = chunks.getRuntimeDirectoryForCourse({ id: courseId, path: courseDir });
+      return await fs.readFile(path.join(runtime, 'questions', qid, 'question.html'), 'utf8');
+    };
+    assert.equal(await readPublished(), '<p>Updated</p>');
+    await sync();
+    assert.equal(await readPublished(), originContents);
+    const restored = await chunks.selectChunksForCourse(courseId);
+    await sync();
+    assert.deepEqual(await chunks.selectChunksForCourse(courseId), restored);
+  });
+
+  it.each(['upload', 'database'])(
+    'preserves active chunk references and the processed commit on %s failure and recovers a reverted edit',
+    async (failure) => {
+      const beforeQuestion = await selectQuestionByQid({ course_id: courseId, qid });
+      const beforeCourse = await selectCourseById(courseId);
+      const beforeChunks = await util.dumpTableWithSchema('chunks', ChunkSchema);
+      const infoPath = path.join(path.dirname(filePath), 'info.json');
+      const original = await fs.readFile(infoPath, 'utf8');
+      const changed = JSON.stringify({ ...JSON.parse(original), title: 'Changed title' });
+      await withConfig(
+        { externalGradingMaximumTimeout: config.externalGradingMaximumTimeout + 1 },
+        async () => {
+          const upload = vi.spyOn(chunks, 'prepareChunksForCourse');
+          const publishState = courseModel.publishCourseSyncState;
+          const publish = vi.spyOn(courseModel, 'publishCourseSyncState');
+          if (failure === 'upload') upload.mockRejectedValueOnce(new Error('Upload failed'));
+          if (failure === 'database') {
+            publish.mockImplementation(async (...args) => {
+              await publishState(...args);
+              throw new Error('Database failed');
+            });
+          }
+          const operation = await save(infoPath, changed);
+          await expect(operation.run()).rejects.toThrow(
+            failure === 'upload' ? 'Upload failed' : 'Database failed',
+          );
+          const afterQuestion = await selectQuestionByQid({ course_id: courseId, qid });
+          assert.deepEqual(await util.dumpTableWithSchema('chunks', ChunkSchema), beforeChunks);
+          const afterCourse = await selectCourseById(courseId);
+          assert.equal(afterCourse.commit_hash, beforeCourse.commit_hash);
+          assert.notEqual(await getCourseCommitHash(courseDir), beforeCourse.commit_hash);
+          assert.equal(afterQuestion.title, 'Changed title');
+          assert.deepEqual(afterCourse.sync_state, {
+            ...beforeCourse.sync_state!,
+            incomplete: true,
+          });
+          publish.mockRestore();
+        },
+      );
+      // A full pull must restore metadata even when the net Git diff is empty.
+      const remoteGitOptions = { cwd: fixture.courseOriginDir };
+      await execa('git', ['revert', '--no-edit', 'HEAD'], remoteGitOptions);
+      const currentHash = await getCourseCommitHash(fixture.courseOriginDir);
+      assert.notEqual(currentHash, beforeCourse.commit_hash);
+      const { stdout: diff } = await execa(
+        'git',
+        ['diff', '--name-only', beforeCourse.commit_hash!, currentHash],
+        remoteGitOptions,
+      );
+      assert.equal(diff, '');
+
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      await sync();
+      expect(load).toHaveBeenCalledOnce();
+      assert.deepEqual(await selectQuestionByQid({ course_id: courseId, qid }), beforeQuestion);
+      const afterCourse = await selectCourseById(courseId);
+      assert.equal(afterCourse.commit_hash, currentHash);
+      assert.deepEqual(afterCourse.sync_state, beforeCourse.sync_state);
+    },
+  );
+});

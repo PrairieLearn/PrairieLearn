@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { execute, loadSqlEquiv, queryOptionalScalar } from '@prairielearn/postgres';
 
 import { selectCourseById } from '../../models/course.js';
+import type { CourseJson } from '../../schemas/infoCourse.js';
 import { config } from '../config.js';
 
 const sql = loadSqlEquiv(import.meta.url);
@@ -86,9 +87,14 @@ export class FeatureManager<FeatureName extends string> {
    *
    * @param name The name of the feature.
    * @param context A context to use when evaluating the feature.
+   * @param incomingDevModeFeatures Course options being synced, before the database is updated.
    * @returns Whether or not the feature is enabled
    */
-  async enabled(name: FeatureName, context: UnvalidatedFeatureContext = {}): Promise<boolean> {
+  async enabled(
+    name: FeatureName,
+    context: UnvalidatedFeatureContext = {},
+    incomingDevModeFeatures?: CourseJson['options']['devModeFeatures'],
+  ): Promise<boolean> {
     this.validateFeature(name, context);
 
     // Allow features to be overridden by `runWithOverrides`.
@@ -118,8 +124,9 @@ export class FeatureManager<FeatureName extends string> {
     // Allow features to be enabled in dev mode via `options.devModeFeatures`
     // in `infoCourse.json`.
     if (config.devMode && context.course_id != null) {
-      const course = await selectCourseById(context.course_id);
-      const devModeFeatures = course.options?.devModeFeatures;
+      const devModeFeatures =
+        incomingDevModeFeatures ??
+        (await selectCourseById(context.course_id)).options?.devModeFeatures;
 
       if (Array.isArray(devModeFeatures)) {
         // Legacy support: `devModeFeatures` used to be an array, not an object.

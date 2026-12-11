@@ -110,6 +110,10 @@ Course content repositories use JSON files like `infoCourse.json`, `infoCourseIn
 
 When working with assessment "groups" / "teams", see the [`groups-and-teams` skill](./.agents/skills/groups-and-teams/SKILL.md).
 
+### Course sync version
+
+Bump `SYNC_VERSION` in `apps/prairielearn/src/sync/syncFingerprint.ts` whenever unchanged course files could produce different stored metadata or sync diagnostics after a deploy. Examples include changing schema defaults, adding or changing a synced column, and adding validation. Pure refactors and changes limited to sync timing or log wording do not require a bump.
+
 ### Models and libraries
 
 `apps/prairielearn/src/models/` and `apps/prairielearn/src/lib/` are organizational conventions for reusable application code, not strict dependency layers. Choose a location based on the helper's primary responsibility:

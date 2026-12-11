@@ -758,6 +758,25 @@ export const CourseAgentUsageReportSchema = z.object({
 });
 export type CourseAgentUsageReport = z.infer<typeof CourseAgentUsageReportSchema>;
 
+const SyncFingerprintSchema = z.strictObject({
+  checkAccessRulesExamUuid: z.boolean(),
+  checkInstitutionsOnSync: z.boolean(),
+  checkSharingOnSync: z.boolean(),
+  chunksGenerator: z.boolean(),
+  devMode: z.boolean(),
+  externalGradingMaximumTimeout: z.number(),
+  features: z.record(z.string(), z.boolean()),
+  unknownFeatures: z.array(z.string()),
+  version: z.number().int(),
+});
+export type SyncFingerprint = z.infer<typeof SyncFingerprintSchema>;
+
+const CourseSyncStateSchema = z.strictObject({
+  chunksNeedRebuild: z.literal(true).optional(),
+  fingerprint: SyncFingerprintSchema.nullable(),
+  incomplete: z.boolean(),
+});
+
 export const CourseSchema = z.object({
   ai_grading_free_credit_redemptions_used: z.number(),
   announcement_color: z.string().nullable(),
@@ -783,6 +802,7 @@ export const CourseSchema = z.object({
   show_getting_started: z.boolean(),
   sync_errors: z.string().nullable(),
   sync_job_sequence_id: IdSchema.nullable(),
+  sync_state: CourseSyncStateSchema.nullable().catch(null),
   sync_warnings: z.string().nullable(),
   template_course: z.boolean(),
   title: z.string().nullable(),
