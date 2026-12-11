@@ -21,6 +21,7 @@ import * as courseDB from '../sync/course-db.js';
 import * as infofile from '../sync/infofile.js';
 import {
   getQuestionSyncPlan,
+  syncNewQuestions,
   syncQuestionMetadata,
   syncRecoveredQuestion,
 } from '../sync/questionSync.js';
@@ -150,9 +151,14 @@ export async function syncCourseFromDisk({
           })
         : undefined;
     await sqldb.runInTransactionAsync(async () => {
+      await syncNewQuestions(
+        course,
+        questionChanges.filter((change) => change.kind === 'create'),
+      );
       for (const change of questionChanges) {
         switch (change.kind) {
           case 'content':
+          case 'create':
             break;
           case 'title':
             await syncQuestionTitle({
