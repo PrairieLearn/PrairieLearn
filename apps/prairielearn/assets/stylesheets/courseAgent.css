@@ -18,8 +18,47 @@
   --bs-btn-disabled-border-color: transparent;
 }
 
-.course-agent-history-toggle::after {
+.course-agent-history-toggle::after,
+.course-agent-usage-toggle::after,
+.dropup .course-agent-usage-toggle::after {
   display: none;
+}
+
+.course-agent-usage-toggle {
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.course-agent-panel .course-agent-usage-toggle.course-agent-usage-warning {
+  --bs-btn-bg: var(--bs-warning-bg-subtle);
+  --bs-btn-color: var(--bs-warning-text-emphasis);
+  --bs-btn-hover-bg: color-mix(in srgb, var(--bs-warning) 22%, var(--bs-body-bg));
+  --bs-btn-hover-color: var(--bs-warning-text-emphasis);
+  --bs-btn-active-bg: color-mix(in srgb, var(--bs-warning) 30%, var(--bs-body-bg));
+  --bs-btn-active-color: var(--bs-warning-text-emphasis);
+}
+
+.course-agent-panel .course-agent-usage-toggle.course-agent-usage-reached {
+  --bs-btn-bg: var(--bs-danger-bg-subtle);
+  --bs-btn-color: var(--bs-danger-text-emphasis);
+  --bs-btn-hover-bg: color-mix(in srgb, var(--bs-danger) 20%, var(--bs-body-bg));
+  --bs-btn-hover-color: var(--bs-danger-text-emphasis);
+  --bs-btn-active-bg: color-mix(in srgb, var(--bs-danger) 28%, var(--bs-body-bg));
+  --bs-btn-active-color: var(--bs-danger-text-emphasis);
+}
+
+.course-agent-usage-track {
+  width: 2.25rem;
+  height: 0.3125rem;
+  background-color: color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.course-agent-usage-bar {
+  height: 0.375rem;
+}
+
+.course-agent-usage-note {
+  font-size: 0.75rem;
 }
 
 .course-agent-panel {
