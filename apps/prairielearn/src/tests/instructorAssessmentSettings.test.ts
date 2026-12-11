@@ -945,9 +945,11 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
         await expectFullSyncNoop(target.id);
         load.mockClear();
       }
+      const tid = 'unit/clientFilesAssessment/HW1';
+      const { assessmentId: nestedId } = await copyAssessment(target.id, tid);
       const student = await selectOrInsertUserByUid('type-change-student@example.com');
       const instanceId = await makeAssessmentInstance({
-        assessment: await getTarget(),
+        assessment: await selectAssessmentById(nestedId),
         user_id: student.id,
         authn_user_id: student.id,
         mode: 'Public',
@@ -957,16 +959,16 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       });
       try {
         const revision = await getCourseCommitHash(courseRepo.courseOriginDir);
-        const response = await saveAssessmentFile(target.id, (info) => ({
-          ...info,
-          type: 'Exam',
-          title: 'Change type and title',
-        }));
+        const response = await saveAssessmentFile(
+          nestedId,
+          (info) => ({ ...info, type: 'Exam', title: 'Change type and title' }),
+          `courseInstances/Fa18/assessments/${tid}/infoAssessment.json`,
+        );
         assert.include(await response.text(), 'student instances already exist');
         assert.equal(await getCourseCommitHash(courseRepo.courseOriginDir), revision);
-        assert.equal((await getTarget()).type, 'Homework');
+        assert.equal((await selectAssessmentById(nestedId)).type, 'Homework');
       } finally {
-        await deleteAssessmentInstance(target.id, instanceId, student.id);
+        await deleteAssessmentInstance(nestedId, instanceId, student.id);
       }
       assert.deepEqual(await selectAssessmentById(other.id), other);
     });
@@ -1219,7 +1221,8 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
         other.id,
       );
       const sourceChunk = chunkForAssessment(beforeChunks, source.id);
-      const { assessmentId } = await copyAssessment(source.id, 'CopiedHW');
+      const copiedTid = 'library/clientFilesAssessment/CopiedHW';
+      const { assessmentId } = await copyAssessment(source.id, copiedTid);
       const copy = await selectAssessmentById(assessmentId);
       assert.notEqual(copy.uuid, source.uuid);
       const copiedLink = await getLink(copy.id, 'test/question');
@@ -1248,7 +1251,7 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       await expectFullSyncNoop(copy.id);
       load.mockClear();
 
-      const copyPath = path.join(assessmentLiveDir(), 'CopiedHW', 'infoAssessment.json');
+      const copyPath = path.join(assessmentLiveDir(), copiedTid, 'infoAssessment.json');
       const info: AssessmentJsonInput = await fs.readJson(copyPath);
       const copyClient = await createTrpcClient(copy.id);
       await copyClient.assessmentSettings.updateAssessment.mutate({
@@ -1560,6 +1563,62 @@ describe('Partial sync of Assessment Settings', { concurrent: false }, () => {
       load.mockClear();
       await copyAssessment(assessment.id, group + '/Second');
       expect(load).not.toHaveBeenCalled();
+    });
+  });
+
+  test('keeps the Default module heading and order consistent across saves and full sync', async () => {
+    await withSettingsSync(async () => {
+      const other = await selectCourseInstanceByShortName({
+        course: await selectCourseById('1'),
+        shortName: 'Z-other',
+      });
+      const outside = await selectAssessmentByTid({ course_instance_id: other.id, tid: 'HW1' });
+      const editOutsideModule = (module?: string) =>
+        saveAssessmentFile(
+          outside.id,
+          (info) => ({ ...info, module }),
+          'courseInstances/Z-other/assessments/HW1/infoAssessment.json',
+          other.id,
+        );
+      const hw2 = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW2' });
+      await saveAssessmentFile(
+        hw2.id,
+        (info) => ({ ...info, module: 'Zeta' }),
+        'courseInstances/Fa18/assessments/HW2/infoAssessment.json',
+      );
+
+      const explicitHeadings = ['Second module', 'Default', 'Zeta'];
+      const fallbackHeadings = ['Second module', 'Zeta', 'Default module'];
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const checkCatalogAfterSave = async (headings: string[]) => {
+        expect(load).not.toHaveBeenCalled();
+        const afterSave = await selectAssessmentModulesForCourse('1');
+        assert.deepEqual(
+          afterSave.map(({ heading }) => heading),
+          headings,
+        );
+        await pull();
+        expect(load).toHaveBeenCalled();
+        assert.deepEqual(await selectAssessmentModulesForCourse('1'), afterSave);
+        load.mockClear();
+      };
+
+      const created = await addAssessment('ExplicitDefault', 'Default');
+      await checkCatalogAfterSave(explicitHeadings);
+
+      await editOutsideModule('Default');
+      await saveAssessmentFile(
+        created.id,
+        (info) => ({ ...info, module: undefined }),
+        'courseInstances/Fa18/assessments/ExplicitDefault/infoAssessment.json',
+      );
+      await checkCatalogAfterSave(explicitHeadings);
+
+      await editOutsideModule();
+      await checkCatalogAfterSave(fallbackHeadings);
+
+      await editOutsideModule('Default');
+      await checkCatalogAfterSave(explicitHeadings);
     });
   });
 });
