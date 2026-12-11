@@ -166,9 +166,9 @@ INSERT INTO
 SELECT
   $access_start,
   $access_end,
-  e.id,
-  x.id,
-  s.id
+  e.id AS enrollment_id,
+  x.id AS exam_id,
+  s.id AS session_id
 FROM
   created_enrollment AS e,
   created_exam AS x,
