@@ -22,6 +22,41 @@
   display: none;
 }
 
+.course-agent-usage-button {
+  width: 1.75rem;
+  height: calc(1.5em + 2 * var(--bs-btn-padding-y) + 2 * var(--bs-btn-border-width));
+  padding: 0;
+}
+
+.course-agent-usage-ring-track {
+  stroke: color-mix(in srgb, var(--bs-secondary-color) 28%, transparent);
+}
+
+.course-agent-usage-ring-normal {
+  stroke: var(--bs-primary);
+}
+
+.course-agent-usage-ring-warning {
+  stroke: color-mix(in srgb, var(--bs-warning) 55%, var(--bs-orange));
+}
+
+.course-agent-usage-ring-reached {
+  fill: var(--bs-danger);
+}
+
+.course-agent-usage-popover {
+  width: min(16rem, calc(var(--course-agent-width, 100vw) - 1.5rem));
+  max-width: calc(100vw - 1.5rem);
+}
+
+.course-agent-usage-bar {
+  height: 0.375rem;
+}
+
+.course-agent-usage-note {
+  font-size: 0.75rem;
+}
+
 .course-agent-panel {
   position: fixed;
   top: 0;
