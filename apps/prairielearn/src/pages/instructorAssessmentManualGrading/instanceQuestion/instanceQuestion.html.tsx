@@ -157,16 +157,17 @@ export function buildInstanceQuestionGradingPanelProps({
           minPoints: rawRubricData.rubric.min_points,
           replaceAutoPoints: rawRubricData.rubric.replace_auto_points,
           startingPoints: rawRubricData.rubric.starting_points,
-          items: rawRubricData.rubric_items
-            .filter((item) => !item.rubric_item.is_group)
-            .map((item) => ({
-              descriptionRendered: item.description_rendered ?? '',
-              explanationRendered: item.explanation_rendered ?? '',
-              graderNoteRendered: item.grader_note_rendered ?? '',
-              id: item.rubric_item.id,
-              keyBinding: item.rubric_item.key_binding,
-              points: item.rubric_item.points,
-            })),
+          items: rawRubricData.rubric_items.map((item) => ({
+            descriptionRendered: item.description_rendered ?? '',
+            explanationRendered: item.explanation_rendered ?? '',
+            graderNoteRendered: item.grader_note_rendered ?? '',
+            id: item.rubric_item.id,
+            isGroup: item.rubric_item.is_group,
+            keyBinding: item.rubric_item.key_binding,
+            parentId: item.rubric_item.parent_id,
+            points: item.rubric_item.points,
+            selectionRule: item.rubric_item.selection_rule,
+          })),
         }
       : null,
     showInstanceQuestionGroup,
