@@ -541,6 +541,8 @@ export class CodexAppServerClient {
   }) {
     const settings = {
       model: config.model,
+      // Terra charges higher rates above 272,000 input tokens.
+      config: config.model === 'gpt-6.1-terra' ? { model_context_window: 272_000 } : undefined,
       cwd: COURSE_DIR,
       approvalPolicy: 'never' as const,
       sandbox: 'danger-full-access' as const,
