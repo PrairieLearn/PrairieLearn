@@ -1016,7 +1016,7 @@ describe('Partial sync of assessment zones', { concurrent: false }, () => {
         await courseModel.getCourseCommitHash(fixture.courseOriginDir),
       );
 
-      await withConfig({ features: { ...config.features, 'partial-course-sync': false } }, pull);
+      await pull();
       assert.deepEqual(await selectStructure(target.id), after);
     });
   });

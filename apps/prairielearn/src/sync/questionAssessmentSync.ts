@@ -4,7 +4,7 @@ import type { Course } from '../lib/db-types.js';
 import { selectDependentAssessmentsForSync } from '../models/assessment.js';
 import type { QuestionJson } from '../schemas/infoQuestion.js';
 
-import { prepareLocalAssessmentStructure } from './assessmentEdit.js';
+import { prepareAssessmentForSync } from './assessmentEdit.js';
 import { stringifyWarnings } from './infofile.js';
 import { hasErroredAssessmentsReferencingQids } from './questionSyncEligibility.js';
 
@@ -63,34 +63,20 @@ export async function planQuestionAssessmentSync({
     changes.map(({ questionId, preferences }) => [questionId, preferences]),
   );
   const plans = await mapLimit(candidates, 3, async (target: (typeof candidates)[number]) => {
-    const prepared = await prepareLocalAssessmentStructure({
+    const prepared = await prepareAssessmentForSync({
       course,
       target,
       sharingEnabled,
       proposedQuestionPreferences,
     });
-    if (!prepared) return null;
+    if (!prepared || prepared.assessment.data?.title !== target.assessment.title) return null;
     const referencedQids = Object.keys(prepared.questionIds);
     if (!referencedQids.some((qid) => qids.has(qid))) return null;
-    const syncStructure = referencedQids.some((qid) => gradingQids.has(qid));
+    const pointsChanged = referencedQids.some((qid) => gradingQids.has(qid));
     // A preference edit can change validation warnings without changing question links.
-    if (
-      !syncStructure &&
-      stringifyWarnings(prepared.assessment) === (target.assessment.sync_warnings ?? '')
-    ) {
-      return [];
-    }
-    return [
-      {
-        ...prepared,
-        settingsChanged: false,
-        syncStructure,
-        syncTools: false,
-        syncOrder: false,
-        setId: null,
-        moduleId: null,
-      },
-    ];
+    const warningsChanged =
+      stringifyWarnings(prepared.assessment) !== (target.assessment.sync_warnings ?? '');
+    return pointsChanged || warningsChanged ? [prepared] : [];
   });
   if (plans.some((plan) => plan === null)) return null;
   return plans.flatMap((plan) => plan ?? []);
