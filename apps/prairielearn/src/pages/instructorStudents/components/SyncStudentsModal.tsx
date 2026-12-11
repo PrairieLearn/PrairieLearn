@@ -554,7 +554,7 @@ export function SyncStudentsModal({
                     iconColor="text-danger"
                     iconBg="bg-danger-subtle"
                     label="Students to remove"
-                    description="Joined students will be removed. Pending invitations will be cancelled, and re-invited former students will be marked as removed."
+                    description="Joined students will be removed. Pending invitations will be cancelled."
                     checkboxIdPrefix="sync-remove"
                     renderItemExtra={renderSyncItemBadge}
                     onToggle={toggleRemoval}
