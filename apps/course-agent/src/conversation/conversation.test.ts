@@ -54,6 +54,13 @@ vi.mock('@cloudflare/ai-chat', () => ({
     }
 
     schedule = vi.fn(async () => ({}));
+    scheduleEvery = vi.fn(async () => ({ id: 'keepalive' }));
+    cancelSchedule = vi.fn(async () => {});
+    sessions = {
+      session: () => ({
+        getHistory: async () => this.messages,
+      }),
+    };
     stash = vi.fn();
     persistMessages = vi.fn(async (messages: UIMessage[]) => {
       this.messages = structuredClone(messages);
@@ -86,6 +93,7 @@ vi.mock('@cloudflare/ai-chat', () => ({
 }));
 vi.mock('../monitoring.js', () => ({
   logEvent: vi.fn(),
+  redactSecrets: (text: string) => text,
   reportError: vi.fn(),
   feedbackReporter: vi.fn(() => ({ report: vi.fn(() => 'feedback') })),
 }));
@@ -132,8 +140,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function fixture(saved = new Map<string, unknown>()) {
+function fixture(
+  saved = new Map<string, unknown>(),
+  telemetrySend?: (records: Record<string, unknown>[]) => Promise<void>,
+) {
+  const pending: Promise<unknown>[] = [];
   const ctx = {
+    waitUntil: vi.fn((promise: Promise<unknown>) => {
+      pending.push(promise);
+    }),
     storage: {
       kv: {
         get: (key: string) => structuredClone(saved.get(key)),
@@ -162,6 +177,8 @@ function fixture(saved = new Map<string, unknown>()) {
   };
   const env = {
     OPENAI_MODEL: 'test',
+    SENTRY_ENVIRONMENT: 'staging',
+    VERSION_METADATA: { id: 'rev-1', tag: '' },
     PL_SERVICE_URL: 'https://pl.test',
     PL_SERVICE_TOKEN: 'test-token',
     AGENT_TURN_SECONDS: '600',
@@ -169,6 +186,7 @@ function fixture(saved = new Map<string, unknown>()) {
     CourseSandbox: {
       getByName: () => sandbox,
     },
+    ...(telemetrySend ? { TELEMETRY: { send: telemetrySend } } : {}),
   } as unknown as Env;
   const conversation = new Conversation(ctx as unknown as DurableObjectState, env);
   if (!saved.has('conversation')) {
@@ -178,7 +196,14 @@ function fixture(saved = new Map<string, unknown>()) {
       branch: 'master',
     });
   }
-  return { conversation, saved, ctx, env, sandbox };
+  return {
+    conversation,
+    saved,
+    ctx,
+    env,
+    sandbox,
+    flushTelemetry: () => Promise.all(pending),
+  };
 }
 
 const expiresAt = '2026-10-27T04:00:00Z';
@@ -1445,4 +1470,153 @@ it('keeps the course context when its timezone is not a zone name', () => {
     timezone: 'America/Chicago',
   });
   expect(CourseContextSchema.parse({ ...course, timezone: '../../etc/passwd' })).toEqual(course);
+});
+
+it('streams turn, message, model, tool, and review telemetry to Basin without blocking', async () => {
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
+  const emitted: Record<string, unknown>[] = [];
+  const slowSend = vi.fn(async (records: Record<string, unknown>[]) => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    emitted.push(...records);
+  });
+  stubFetch({ usage: async () => decision() });
+  const state = fixture(new Map(), slowSend);
+  const { conversation, sandbox, flushTelemetry } = state;
+  await conversation.onStart();
+  const connection = { send: vi.fn() };
+  await conversation.onConnect(connection as never, {
+    request: new Request('https://agent.test', {
+      headers: {
+        'X-PL-User-Id': '4242',
+        'X-PL-Course-Context': encodeURIComponent(
+          JSON.stringify({ courseId: '101', courseTitle: 'CS 101', courseShortName: 'CS 101' }),
+        ),
+      },
+    }),
+  });
+  await conversation.persistMessages([
+    { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Create a new question' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'req-1' });
+  const options = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
+  await options.prepare();
+  options.onThread('native-thread');
+  options.onReady();
+  options.onAccepted('native-turn');
+  const { executionId } = sandbox.authorizeModel.mock.calls.at(-1)![0];
+
+  const response = await conversation.proxyModelRequest(
+    JSON.stringify({
+      client_metadata: { 'x-codex-turn-metadata': JSON.stringify({ request_kind: 'turn' }) },
+    }),
+    executionId,
+  );
+  await response.text();
+  await vi.waitFor(() => expect(metering(state.saved).unreported.inputTokens).toBe(10_000));
+
+  await submitReview();
+  const reviewId = conversation.state.reviewId!;
+  await conversation.decideReview(reviewId, { decision: 'denied' });
+
+  await conversation.persistMessages([
+    ...conversation.messages,
+    {
+      id: 'a1',
+      role: 'assistant',
+      parts: [
+        {
+          type: 'data-tool',
+          id: 'tool:1',
+          data: {
+            v: 1,
+            kind: 'command',
+            status: 'completed',
+            command: 'python3 validate.py',
+            actions: [],
+            exitCode: 0,
+            output: { text: 'ok', omitted: 0 },
+          },
+        },
+        { type: 'text', text: 'I drafted the question and submitted changes for review.' },
+      ],
+    },
+  ]);
+
+  sdk.finishTurn();
+  await sdk.completeResponse('req-1');
+  await vi.waitFor(() => expect(conversation.state.status).toBe('waiting_for_user'));
+  await flushTelemetry();
+
+  expect(emitted.every((e) => e.user_id === '4242' && e.course_id === '101')).toBe(true);
+  expect(emitted.map((e) => e.event_type)).toEqual([
+    'turn_started',
+    'message',
+    'model_request',
+    'review_decided',
+    'turn_finished',
+    'message',
+    'tool_call',
+  ]);
+  const turnFinished = emitted.find((e) => e.event_type === 'turn_finished');
+  expect(turnFinished).toMatchObject({
+    ok: true,
+    input_tokens: 10_000,
+    output_tokens: 2_000,
+  });
+  const reviewDecided = emitted.find((e) => e.event_type === 'review_decided');
+  expect(reviewDecided).toMatchObject({ name: 'changes', ok: true });
+  expect(JSON.parse(String(reviewDecided?.payload_json))).toMatchObject({
+    decision: 'denied',
+    fileCount: 1,
+  });
+});
+
+it('emits error, recovery, and feedback telemetry with Sentry event IDs and survives sink failures', async () => {
+  const emitted: Record<string, unknown>[] = [];
+  let failOnce = true;
+  const flakySend = vi.fn(async (records: Record<string, unknown>[]) => {
+    if (failOnce) {
+      failOnce = false;
+      throw new Error('Basin unavailable');
+    }
+    emitted.push(...records);
+  });
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.mocked(reportError).mockReturnValue('sentry-err-77');
+  stubFetch({ usage: async () => decision() });
+  const saved = new Map<string, unknown>();
+  const state = fixture(saved, flakySend);
+  const { conversation, flushTelemetry } = state;
+  await conversation.onStart();
+  await conversation.persistMessages([
+    { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Run failing turn' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'req-fail' });
+
+  const finishCompletion = vi.mocked(SandboxTurn).mock.results.at(-1)!.value;
+  finishCompletion.completion.resolve({
+    phase: 'startup',
+    stopped: false,
+    error: new Error('Container crashed'),
+  });
+  await sdk.completeResponse('req-fail');
+  await vi.waitFor(() => expect(conversation.state.status).toBe('blocked'));
+  await flushTelemetry();
+
+  const blocked = emitted.find((e) => e.event_type === 'conversation_blocked');
+  expect(blocked).toMatchObject({ name: 'startup_failed', ok: false });
+  expect(JSON.parse(String(blocked?.payload_json))).toMatchObject({
+    sentryEventId: 'sentry-err-77',
+  });
+
+  // Simulate DO restart while waiting_for_agent.
+  const current = saved.get('conversation') as Record<string, unknown>;
+  saved.set('conversation', { ...current, lifecycle: { status: 'waiting_for_agent' } });
+  const restarted = fixture(saved, flakySend);
+  await restarted.conversation.onStart();
+  await restarted.flushTelemetry();
+
+  expect(emitted.some((e) => e.event_type === 'conversation_recovered')).toBe(true);
+  errorSpy.mockRestore();
 });
