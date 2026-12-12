@@ -1,7 +1,7 @@
 import * as crypto from 'node:crypto';
 import * as path from 'node:path';
 
-import { Client, StreamableHTTPClientTransport, type Tool } from '@modelcontextprotocol/client';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import * as cheerio from 'cheerio';
 import { execa } from 'execa';
@@ -16,6 +16,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { COURSE_AGENT_ACTIONS } from '../ee/lib/course-agent/actions/index.js';
 import { OauthRecordAdapter } from '../ee/mcp/oauth/adapter.js';
+import { OAUTH_SCOPE_NAMES } from '../ee/mcp/oauth/config.js';
 import { selectOptionalOauthRecord } from '../ee/models/oauth-record.js';
 import { config } from '../lib/config.js';
 import {
@@ -94,17 +95,6 @@ const CIMD_DOCUMENTS: Record<string, Record<string, unknown>> = {
 };
 
 const siteUrl = `http://localhost:${config.serverPort}`;
-
-function assertExplicitToolAnnotations(tools: Tool[]) {
-  for (const tool of tools) {
-    assert.isString(tool.title);
-    assert.isNotEmpty(tool.title);
-    assert.isBoolean(tool.annotations?.readOnlyHint);
-    assert.isBoolean(tool.annotations?.destructiveHint);
-    assert.isBoolean(tool.annotations?.idempotentHint);
-    assert.isBoolean(tool.annotations?.openWorldHint);
-  }
-}
 
 function newBrowser(jar?: InstanceType<typeof fetchCookie.toughCookie.CookieJar>) {
   return fetchCookie(fetch, jar);
@@ -358,7 +348,6 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
         tools.map((tool) => tool.name),
         ['get_skill', 'migrate_assessment_allow_access'],
       );
-      assertExplicitToolAnnotations(tools);
 
       const result = await client.callTool({
         name: 'get_skill',
@@ -638,7 +627,6 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       tools.map((tool) => tool.name),
       ['list_courses', 'sync_course'],
     );
-    assertExplicitToolAnnotations(tools);
   });
 
   test('an authorization request with no supported scopes is rejected', async function () {
@@ -775,7 +763,6 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       tools.map((tool) => tool.name),
       ['list_courses', 'list_course_datasets', 'get_course_data'],
     );
-    assertExplicitToolAnnotations(tools);
     const call = (name: string, args: Record<string, unknown>) =>
       callTool(tokens.access_token, name, args);
     const questions = { course_id: '1', dataset: 'questions', select: ['qid'], limit: 2 };
@@ -820,7 +807,6 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       tools.map((tool) => tool.name),
       ['list_courses', ...Object.keys(COURSE_AGENT_ACTIONS)],
     );
-    assertExplicitToolAnnotations(tools);
     const closeTool = tools.find((tool) => tool.name === 'close_issues');
     assert.deepInclude(closeTool?.annotations, {
       readOnlyHint: false,
@@ -874,5 +860,24 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
     });
     assert.isTrue(invalidCombination.isError);
     assert.include(invalidCombination.text, 'Cannot use reopen_closed with expire_now');
+  });
+
+  // OpenAI (ChatGPT/Codex) and Anthropic (Claude) plugin directory reviews reject MCP tools that
+  // rely on default annotation values instead of explicitly declaring their title and safety hints.
+  test('every tool across all scopes declares an explicit title and MCP annotations', async function () {
+    const { tokens } = await connect({ scope: OAUTH_SCOPE_NAMES.join(' ') });
+    const tools = await withMcpClient(
+      tokens.access_token,
+      async (client) => (await client.listTools()).tools,
+    );
+    assert.isNotEmpty(tools);
+    for (const tool of tools) {
+      assert.isString(tool.title);
+      assert.isNotEmpty(tool.title);
+      assert.isBoolean(tool.annotations?.readOnlyHint);
+      assert.isBoolean(tool.annotations?.destructiveHint);
+      assert.isBoolean(tool.annotations?.idempotentHint);
+      assert.isBoolean(tool.annotations?.openWorldHint);
+    }
   });
 });
