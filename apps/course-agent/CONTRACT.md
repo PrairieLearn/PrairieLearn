@@ -225,3 +225,7 @@ With `fileEditorUseGit: false` in development, PrairieLearn builds the diff agai
 The result uses `publication.status = saved_locally` for a local save and `published` for a Git commit/push. Sync success or failure is reported separately. Before continuing the agent after a local save, even if sync fails, the Worker commits the approved paths onto `refs/prairielearn/saved` using a temporary index, leaving the agent's working tree, index, and `HEAD` untouched. Denial or failed saving leaves the ref unchanged. Checkpoints preserve the ref, so removing the source archive does not lose the baseline.
 
 Resume restores the checkpoint. To import newer local course files, start a new conversation; the old conversation retains its private edits.
+
+## Telemetry streaming
+
+When the optional `TELEMETRY` Basin pipeline binding is present, `Conversation` emits non-blocking event batches via `ctx.waitUntil` at turn boundaries (`turn_started`, `turn_finished`, `message`), model and search requests (`model_request`), extracted `data-tool` parts (`tool_call`), review settlements (`review_decided`), blocked/recovery transitions (`conversation_blocked`, `conversation_recovered`), and `agent_feedback`. Inline attachment `data:` URLs are stripped to metadata, service secrets are redacted, and `payload_json` is capped at 64 KiB; delivery is best-effort and never blocks or fails a turn.

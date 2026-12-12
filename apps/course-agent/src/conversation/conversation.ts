@@ -48,8 +48,19 @@ import {
   type ToolReply,
   type TurnInput,
 } from '../sandbox/codex.js';
+import { codexRequestKind } from '../sandbox/model-requests.js';
 import type { CourseSource } from '../sandbox/sandbox.js';
 import { SandboxTurn } from '../sandbox/turn.js';
+import {
+  type TelemetryBase,
+  type TelemetryDraft,
+  type TelemetryEvent,
+  buildTelemetryEvents,
+  extractToolCallEvents,
+  sanitizeMessageForTelemetry,
+  sendTelemetry,
+  telemetrySink,
+} from '../telemetry.js';
 
 import { migrateAssessmentAllowAccess } from './assessment-allow-access-migration.js';
 import {
@@ -307,9 +318,26 @@ function reviewOutcome(review: ReviewRecord): ReviewOutcome | null {
   return review.result;
 }
 
+function lastAssistantMessage(messages: UIMessage[]): UIMessage | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'assistant') return messages[i];
+  }
+  return null;
+}
+
+function safeCodexRequestKind(rawBody: string): string | null {
+  try {
+    return codexRequestKind(JSON.parse(rawBody));
+  } catch {
+    return null;
+  }
+}
+
 interface RecordData {
   config: CourseSource & { model: string };
   courseContext: z.infer<typeof CourseContextSchema> | null;
+  /** PrairieLearn user ID from X-PL-User-Id; absent in records saved before telemetry tracking. */
+  userId?: string;
   nativeThreadId: string | null;
   checkpoint: DirectoryBackupRecord | null;
   deadline: Deadline | null;
@@ -370,6 +398,10 @@ interface ActiveTurn {
   /** Set once the turn's provider requests are aborted, so no new one starts. */
   finishing: boolean;
   feedbackSent: number;
+  turnUsage: Usage;
+  previousAssistantId: string | null;
+  previousAssistantPartCount: number;
+  previousToolPartIds: Set<string>;
 }
 
 const FEEDBACK_PER_TURN = 3;
@@ -454,10 +486,38 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     return { count: objects.length, bytes: objects.reduce((sum, object) => sum + object.size, 0) };
   });
 
-  private reportError(error: unknown) {
-    reportError(error, {
+  private reportError(error: unknown): string {
+    return reportError(error, {
       'course_agent.lifecycle': this._record?.lifecycle.status ?? 'uninitialized',
     });
+  }
+
+  private telemetryBase(turnId = this.active?.executionId): TelemetryBase {
+    return {
+      timestamp: new Date().toISOString(),
+      environment: this.env.SENTRY_ENVIRONMENT ?? 'development',
+      release: this.env.VERSION_METADATA?.id ?? 'unknown',
+      conversation_id: this.name,
+      ...(this._record?.courseContext?.courseId
+        ? { course_id: this._record.courseContext.courseId }
+        : {}),
+      ...(this._record?.userId ? { user_id: this._record.userId } : {}),
+      ...(this._record?.config.model ? { model: this._record.config.model } : {}),
+      ...(turnId ? { turn_id: turnId } : {}),
+    };
+  }
+
+  private emitTelemetry(
+    drafts: TelemetryDraft[],
+    extraEvents: TelemetryEvent[] = [],
+    turnId = this.active?.executionId,
+  ) {
+    const sink = telemetrySink(this.env);
+    if (!sink) return;
+    sendTelemetry(sink, this.ctx, [
+      ...buildTelemetryEvents(this.telemetryBase(turnId), drafts),
+      ...extraEvents,
+    ]);
   }
 
   private prairieLearnContext() {
@@ -524,7 +584,16 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     active.feedbackSent++;
     this.ctx.storage.kv.put('feedback-sent', sent + 1);
-    return reporter.report(feedback);
+    const eventId = reporter.report(feedback);
+    this.emitTelemetry([
+      {
+        event_type: 'agent_feedback',
+        name: feedback.kind,
+        ok: true,
+        payload: { ...feedback, sentryEventId: eventId },
+      },
+    ]);
+    return eventId;
   }
 
   /**
@@ -603,21 +672,30 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         await this.scheduleDeadline('idle', this.record.deadline?.at);
         return;
       case 'starting':
-        // Setup lost its execution handle. Resume must discard the incomplete container.
-        this.block('startup_failed');
-        return;
       case 'waiting_for_agent':
       case 'stopping':
-        // Native work may still be running. Resume must stop writers and checkpoint their edits.
-        this.block('runtime_failed');
-        return;
       case 'destroying':
-        // The checkpoint is committed. Resume retries destruction without making another backup.
-        this.block('cleanup_failed');
+      case 'suspending': {
+        const previousStatus = this.record.lifecycle.status;
+        this.emitTelemetry([
+          {
+            event_type: 'conversation_recovered',
+            name: previousStatus,
+            ok: false,
+            payload: { reason: 'do_restarted_mid_operation', sandboxId: this.record.sandboxId },
+          },
+        ]);
+        this.block(
+          previousStatus === 'starting'
+            ? 'startup_failed'
+            : previousStatus === 'destroying'
+              ? 'cleanup_failed'
+              : previousStatus === 'suspending'
+                ? 'checkpoint_failed'
+                : 'runtime_failed',
+        );
         return;
-      case 'suspending':
-        // Backup was interrupted. Retain the sandbox and previous checkpoint for Resume to retry.
-        this.block('checkpoint_failed');
+      }
     }
   }
 
@@ -660,7 +738,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const courseContext = CourseContextSchema.parse(
       JSON.parse(decodeURIComponent(context.request.headers.get('X-PL-Course-Context') ?? 'null')),
     );
-    this.setRecord({ ...this.record, courseContext });
+    const rawUserId = context.request.headers.get('X-PL-User-Id');
+    const userId = rawUserId && /^\d+$/.test(rawUserId) ? rawUserId : undefined;
+    this.setRecord({ ...this.record, courseContext, ...(userId ? { userId } : {}) });
     connection.send(
       JSON.stringify({
         type: MessageType.CF_AGENT_CHAT_MESSAGES,
@@ -690,15 +770,26 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
 
   /** SDK restart recovery preserves buffered output but must never repeat file edits. */
   protected override async onChatRecovery() {
-    if (this._record && this.record.lifecycle.status !== 'blocked') this.block('runtime_failed');
+    if (this._record && this.record.lifecycle.status !== 'blocked') {
+      this.emitTelemetry([
+        {
+          event_type: 'conversation_recovered',
+          name: this.record.lifecycle.status,
+          ok: false,
+          payload: { reason: 'chat_recovery', sandboxId: this.record.sandboxId },
+        },
+      ]);
+      this.block('runtime_failed');
+    }
     return { continue: false };
   }
 
-  private block(reason: Exclude<BlockedReason, 'usage_limit'>) {
+  private block(reason: Exclude<BlockedReason, 'usage_limit'>, sentryEventId?: string) {
+    const from = this.record.lifecycle.status;
     // Callers report the underlying error separately.
     logEvent('conversation_blocked', {
       conversationId: this.name,
-      from: this.record.lifecycle.status,
+      from,
       reason,
     });
     this.setRecord({
@@ -706,6 +797,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       lifecycle: { status: 'blocked', reason },
       deadline: null,
     });
+    this.emitTelemetry([
+      {
+        event_type: 'conversation_blocked',
+        name: reason,
+        ok: false,
+        payload: { from, ...(sentryEventId ? { sentryEventId } : {}) },
+      },
+    ]);
     if (this.record.sandboxId) this.scheduleRecovery();
   }
 
@@ -769,19 +868,48 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /** Start tracking a provider request, or return null if too many are running. */
-  private startProviderRequest(estimate: () => Usage) {
+  private startProviderRequest(estimate: () => Usage, kind: string) {
     if (this.providerRequests.size >= MAX_PROVIDER_REQUESTS) return null;
     const abort = new AbortController();
     this.providerRequests.add(abort);
+    const startedAt = Date.now();
+    const turnId = this.active?.executionId;
+    let status: number | undefined;
+    let responseOk: boolean | undefined;
+    const setStatus = (nextStatus: number, ok: boolean) => {
+      status = nextStatus;
+      responseOk = ok;
+    };
     /** Records the request's usage once; unknown usage is charged the estimate. */
     const finish = (usage: Usage | null) => {
       if (!this.providerRequests.delete(abort)) return;
       if (!usage) logEvent('provider_usage_estimated', { conversationId: this.name });
-      this.recordUsage(usage ?? estimate());
+      const actual = usage ?? estimate();
+      if (this.active && this.active.executionId === turnId) {
+        this.active.turnUsage = addUsage(this.active.turnUsage, actual);
+      }
+      this.emitTelemetry(
+        [
+          {
+            event_type: 'model_request',
+            name: kind,
+            ok: usage !== null && (responseOk ?? true),
+            elapsed_ms: Date.now() - startedAt,
+            input_tokens: actual.inputTokens,
+            input_tokens_cache_read: actual.cachedInputTokens,
+            output_tokens: actual.outputTokens,
+            output_tokens_reasoning: actual.reasoningTokens,
+            payload: { estimated: usage === null, ...(status !== undefined ? { status } : {}) },
+          },
+        ],
+        [],
+        turnId,
+      );
+      this.recordUsage(actual);
     };
     // Nothing reads an aborted request, so its usage will never arrive.
     abort.signal.addEventListener('abort', () => finish(null));
-    return { finish, signal: abort.signal };
+    return { finish, setStatus, signal: abort.signal };
   }
 
   private recordUsage(usage: Usage) {
@@ -940,9 +1068,18 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
 
   private forwardModelResponse(
     response: Response,
-    { finish, signal }: { finish: (usage: Usage | null) => void; signal: AbortSignal },
+    {
+      finish,
+      setStatus,
+      signal,
+    }: {
+      finish: (usage: Usage | null) => void;
+      setStatus: (status: number, ok: boolean) => void;
+      signal: AbortSignal;
+    },
     tally: ModelRequestTally,
   ): Response {
+    setStatus(response.status, response.ok);
     if (!response.ok) {
       // The provider does not bill a request it rejected or failed to serve.
       finish(emptyUsage());
@@ -1021,8 +1158,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       characters: 0,
       generatingSince: null,
     };
+    const requestKind = telemetrySink(this.env) ? (safeCodexRequestKind(body) ?? 'turn') : 'turn';
     const request =
-      admission === 'allowed' ? this.startProviderRequest(() => estimateUsage(tally)) : null;
+      admission === 'allowed'
+        ? this.startProviderRequest(() => estimateUsage(tally), requestKind)
+        : null;
     if (!request) {
       if (admission === 'limited') {
         return Response.json(
@@ -1047,6 +1187,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return this.forwardModelResponse(response, request, tally);
     } catch (error) {
       // An aborted request was charged its estimate; one that failed to connect was not billed.
+      request.setStatus(0, false);
       request.finish(emptyUsage());
       if (request.signal.aborted) return new Response('Execution stopped', { status: 409 });
       throw error;
@@ -1067,7 +1208,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     const admission = await this.admit(executionId);
     const usage = { ...emptyUsage(), webSearchCalls: operations };
-    const request = admission === 'allowed' ? this.startProviderRequest(() => usage) : null;
+    const request =
+      admission === 'allowed' ? this.startProviderRequest(() => usage, 'web_search') : null;
     if (!request) {
       return Response.json({
         output: admission === 'allowed' ? SEARCH_BUSY : SEARCH_NOT_ADMITTED[admission],
@@ -1075,9 +1217,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     try {
       const response = await this.openai('/v1/alpha/search', body, request.signal);
+      request.setStatus(response.status, response.ok);
       request.finish(response.ok ? usage : emptyUsage());
       return response;
     } catch (error) {
+      request.setStatus(0, false);
       request.finish(emptyUsage());
       if (request.signal.aborted) return Response.json({ output: SEARCH_NOT_ADMITTED.stopped });
       throw error;
@@ -1332,6 +1476,16 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       },
       log,
     });
+    const previousAssistant = lastAssistantMessage(this.messages);
+    const previousToolPartIds = new Set(
+      continuation && previousAssistant
+        ? previousAssistant.parts.flatMap((part) =>
+            part.type === 'data-tool' && 'id' in part && typeof part.id === 'string'
+              ? [part.id]
+              : [],
+          )
+        : [],
+    );
     const active: ActiveTurn = {
       executionId,
       requestId: options.requestId,
@@ -1344,8 +1498,36 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       deliveringReviewId: reviewResultDelivery?.review.id ?? null,
       finishing: false,
       feedbackSent: 0,
+      turnUsage: emptyUsage(),
+      previousAssistantId: previousAssistant?.id ?? null,
+      previousAssistantPartCount:
+        continuation && previousAssistant ? previousAssistant.parts.length : 0,
+      previousToolPartIds,
     };
     this.active = active;
+    this.emitTelemetry(
+      [
+        {
+          event_type: 'turn_started',
+          name: continuation ? 'continuation' : 'user',
+          ok: true,
+          payload: {
+            startup,
+            continuation,
+            approvalMode: this.approvalMode,
+            abandoned,
+          },
+        },
+        ...sent.map((entry) => ({
+          event_type: 'message' as const,
+          name: 'user',
+          ok: true,
+          payload: sanitizeMessageForTelemetry(entry),
+        })),
+      ],
+      [],
+      executionId,
+    );
     const abort = () => {
       void this.stopLive().catch((error: unknown) => {
         this.reportError(error);
@@ -1460,11 +1642,72 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (review && (review.id === active.deliveringReviewId || stoppedByUser)) {
       this.setRecord({ ...this.record, review: { ...review, waitsForResume: true } });
     }
+    let sentryEventId: string | undefined;
     if (result.error) {
-      this.reportError(result.error);
-      this.block(result.phase === 'startup' ? 'startup_failed' : 'runtime_failed');
+      sentryEventId = this.reportError(result.error);
+      this.block(result.phase === 'startup' ? 'startup_failed' : 'runtime_failed', sentryEventId);
     }
     await active.sdkFinished.promise;
+    const lastAssistant = lastAssistantMessage(this.messages);
+    const turnAssistant =
+      lastAssistant &&
+      (active.deliveringReviewId !== null || lastAssistant.id !== active.previousAssistantId)
+        ? lastAssistant
+        : null;
+    const assistantMessageForTelemetry = turnAssistant
+      ? turnAssistant.id === active.previousAssistantId
+        ? {
+            ...turnAssistant,
+            parts: turnAssistant.parts.slice(active.previousAssistantPartCount),
+          }
+        : turnAssistant
+      : null;
+    const toolEvents = turnAssistant
+      ? extractToolCallEvents(
+          turnAssistant.parts,
+          this.telemetryBase(active.executionId),
+          active.previousToolPartIds,
+        )
+      : [];
+    this.emitTelemetry(
+      [
+        {
+          event_type: 'turn_finished',
+          name: result.phase,
+          ok: !result.error && !result.stopped,
+          elapsed_ms: Date.now() - active.startedAt,
+          input_tokens: active.turnUsage.inputTokens,
+          input_tokens_cache_read: active.turnUsage.cachedInputTokens,
+          output_tokens: active.turnUsage.outputTokens,
+          output_tokens_reasoning: active.turnUsage.reasoningTokens,
+          payload: {
+            stopped: result.stopped,
+            stoppedByUser,
+            failed: result.error !== undefined,
+            approvalMode: this.approvalMode,
+            ...(result.error
+              ? {
+                  error:
+                    result.error instanceof Error ? result.error.message : String(result.error),
+                }
+              : {}),
+            ...(sentryEventId ? { sentryEventId } : {}),
+          },
+        },
+        ...(assistantMessageForTelemetry && assistantMessageForTelemetry.parts.length > 0
+          ? [
+              {
+                event_type: 'message' as const,
+                name: 'assistant',
+                ok: !result.error && !result.stopped,
+                payload: sanitizeMessageForTelemetry(assistantMessageForTelemetry),
+              },
+            ]
+          : []),
+      ],
+      toolEvents,
+      active.executionId,
+    );
     // Nothing reads a provider request that is still running after Stop, so abort it rather than
     // pay for the rest of its output; it is charged its estimate.
     active.finishing = true;
@@ -1996,6 +2239,61 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     await scheduleNext(APPLIED_CHANGES_POLL_SECONDS);
   }
 
+  private emitReviewDecided(
+    reviewId: string,
+    stored: StoredReview,
+    result: RequestChangesResult | CourseActionResult,
+  ) {
+    if (stored.kind === 'action' && !('publication' in result)) {
+      const ok = result.decision === 'denied' || result.outcome.status === 'succeeded';
+      this.emitTelemetry([
+        {
+          event_type: 'review_decided',
+          name: 'action',
+          ok,
+          payload: {
+            reviewId,
+            action: stored.action,
+            decision: result.decision,
+            autoApproved: stored.autoApproved,
+            ...(result.decision === 'denied'
+              ? { viaMessage: Boolean(result.viaMessage) }
+              : { outcome: result.outcome }),
+          },
+        },
+      ]);
+      return;
+    }
+    if (stored.kind === 'changes' && 'publication' in result) {
+      const review = this._record?.review;
+      const fileCount =
+        review?.id === reviewId && review.kind === 'changes'
+          ? review.snapshot.additions.length + review.snapshot.deletions.length
+          : undefined;
+      const ok =
+        result.decision === 'denied' ||
+        ((result.publication.status === 'published' ||
+          result.publication.status === 'saved_locally') &&
+          result.sync.status === 'succeeded');
+      this.emitTelemetry([
+        {
+          event_type: 'review_decided',
+          name: 'changes',
+          ok,
+          payload: {
+            reviewId,
+            decision: result.decision,
+            autoApproved: stored.autoApproved,
+            ...(fileCount !== undefined ? { fileCount } : {}),
+            ...(result.decision === 'denied'
+              ? { viaMessage: Boolean(result.viaMessage) }
+              : { publication: result.publication, sync: result.sync }),
+          },
+        },
+      ]);
+    }
+  }
+
   /**
    * Saves a review's result, and gives it to the review slot for delivery if it is waiting there.
    * The slot keeps whether it waits for the instructor's next message.
@@ -2008,6 +2306,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         running: false,
         result,
       } as StoredReview);
+      if (!stored.result) this.emitReviewDecided(reviewId, stored, result);
     }
     const review = this.record.review;
     if (review?.id !== reviewId) return;
@@ -2105,6 +2404,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       const stored = this.storedCourseAction(id);
       if (stored) {
         this.ctx.storage.kv.put(reviewKey(id), { ...stored, running: false, result });
+        if (!stored.result) this.emitReviewDecided(id, stored, result);
       }
       // Record the outcome in chat history so a restored thread knows it ran even if the sandbox
       // is lost before the agent narrates it.
