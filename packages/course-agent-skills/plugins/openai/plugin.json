@@ -1,0 +1,37 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "prairielearn",
+  "version": "0.1.0",
+  "description": "Manage PrairieLearn courses, analyze student performance, author questions, and sync course repositories.",
+  "author": {
+    "name": "PrairieLearn",
+    "email": "support@prairielearn.com",
+    "url": "https://www.prairielearn.com"
+  },
+  "homepage": "https://www.prairielearn.com",
+  "repository": "https://github.com/PrairieLearn/PrairieLearn",
+  "license": "AGPL-3.0-only",
+  "keywords": ["prairielearn", "education", "assessments", "course-management", "questions"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "PrairieLearn",
+        "shortDescription": "Manage PrairieLearn courses",
+        "longDescription": "Connect ChatGPT and Codex to PrairieLearn to list courses, analyze assessment and student performance data, diagnose assessment issues, author and edit questions, migrate legacy allowAccess rules, manage issues, extensions, and time limits, and sync course repositories.",
+        "developerName": "PrairieLearn",
+        "category": "Education",
+        "capabilities": ["Interactive", "Read", "Write"],
+        "defaultPrompt": [
+          "List my PrairieLearn courses and check for open student issues",
+          "Diagnose issues on an assessment from recent student results",
+          "Help me write a new PrairieLearn question"
+        ],
+        "websiteURL": "https://www.prairielearn.com",
+        "privacyPolicyURL": "https://www.prairielearn.com/legal/privacy",
+        "termsOfServiceURL": "https://www.prairielearn.com/legal/terms",
+        "logo": "./assets/icon.png",
+        "composerIcon": "./assets/icon.png"
+      }
+    }
+  }
+}

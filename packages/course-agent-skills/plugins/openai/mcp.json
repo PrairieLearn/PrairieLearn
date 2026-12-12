@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "prairielearn": {
+      "type": "streamable-http",
+      "url": "https://us.prairielearn.com/pl/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://us.prairielearn.com/pl/oauth/authorize",
+            "tokenUrl": "https://us.prairielearn.com/pl/oauth/token",
+            "client": {
+              "mode": "cimd"
+            }
+          }
+        }
+      }
+    }
+  }
+}
