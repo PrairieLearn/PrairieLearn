@@ -73,7 +73,7 @@ import {
   useScoutBilling,
   useScoutPortalMutation,
 } from './UpgradePlanModal.js';
-import { UsageLimitIndicator, useUsageLimits } from './UsageLimits.js';
+import { UsageLimitIndicator, formatResetInterval, useUsageLimits } from './UsageLimits.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
 import { currentPageLocation } from './pageLocation.js';
@@ -232,10 +232,14 @@ function ConversationPicker({
     onError: (_error, { text }) => setDraft(text),
   });
 
+  const limitRemainingMs =
+    usageLimits.reachedUntil != null ? Math.max(0, usageLimits.reachedUntil - usageLimits.now) : 0;
+  const limitReached = limitRemainingMs > 0;
+
   const submitNew = (event?: SyntheticEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if ((!text && drafts.attachments.length === 0) || create.isPending) return;
+    if ((!text && drafts.attachments.length === 0) || create.isPending || limitReached) return;
     setInitialAttachments(drafts.attachments);
     create.mutate({
       text,
@@ -254,19 +258,15 @@ function ConversationPicker({
     portalMutation.reset();
     portalMutation.mutate({ returnPath: getCurrentReturnPath() });
   };
+  const canOpenPlanModal = Boolean(
+    billing &&
+    (billing.canUpgrade ||
+      (billing.subscription !== null &&
+        billing.plans.some((plan) => plan.id !== billing.subscription?.planId))),
+  );
 
   const headerActions = (
     <>
-      {billing?.canUpgrade && billing.subscription === null && (
-        <Button
-          variant="outline-primary"
-          size="sm"
-          className="text-nowrap"
-          onClick={openUpgradeModal}
-        >
-          Upgrade
-        </Button>
-      )}
       <Dropdown
         align="end"
         show={historyOpen}
@@ -410,7 +410,7 @@ function ConversationPicker({
           initialApprovalMode={
             create.data?.id === selectedId ? create.variables?.approvalMode : undefined
           }
-          onOpenUpgrade={billing?.canUpgrade ? openUpgradeModal : undefined}
+          onOpenUpgrade={canOpenPlanModal ? openUpgradeModal : undefined}
           onManagePlan={billing?.canManageSubscription ? openManagePlan : undefined}
           onApprovalModeChosen={rememberApprovalMode}
           onInitialMessageSent={create.reset}
@@ -436,10 +436,24 @@ function ConversationPicker({
           <Composer
             ref={starter.composerRef}
             draft={draft}
-            disabled={create.isPending}
+            disabled={create.isPending || limitReached}
             pending={create.isPending}
             attachments={drafts.attachments}
             approvalMode={newApprovalMode}
+            banner={
+              limitReached ? (
+                <UsageLimitComposerBanner
+                  remainingMs={limitRemainingMs}
+                  canUpgrade={Boolean(billing?.canUpgrade)}
+                  onOpenUpgrade={openUpgradeModal}
+                />
+              ) : undefined
+            }
+            footer={
+              !limitReached && billing?.canUpgrade && billing.subscription === null ? (
+                <FreePlanComposerFooter onOpenUpgrade={openUpgradeModal} />
+              ) : undefined
+            }
             onApprovalModeChange={(mode) => {
               rememberApprovalMode(mode);
               saveDefaultApprovalMode.mutate({ approvalMode: mode });
@@ -454,7 +468,7 @@ function ConversationPicker({
               billing={billing}
               timezone={timezone}
               managingPlan={portalMutation.isPending}
-              onOpenUpgrade={billing?.canUpgrade ? openUpgradeModal : undefined}
+              onOpenUpgrade={canOpenPlanModal ? openUpgradeModal : undefined}
               onManagePlan={billing?.canManageSubscription ? openManagePlan : undefined}
             />
           </Composer>
@@ -1060,6 +1074,12 @@ function Chat({
     );
   };
 
+  const chatLimitRemainingMs =
+    usageLimits.reachedUntil != null ? Math.max(0, usageLimits.reachedUntil - usageLimits.now) : 0;
+  const chatLimitReached = chatLimitRemainingMs > 0;
+  const showsBlockedUsageNotice =
+    lifecycle?.status === 'blocked' && lifecycle.reason === 'usage_limit';
+
   return (
     <FileDropArea enabled={!sending} onDrop={drafts.add}>
       <div
@@ -1187,7 +1207,12 @@ function Chat({
       <Composer
         ref={starter.composerRef}
         draft={draft}
-        disabled={!connected || !(readyToSend || replyDenies || canSteer) || deny.isPending}
+        disabled={
+          !connected ||
+          !(readyToSend || replyDenies || canSteer) ||
+          deny.isPending ||
+          chatLimitReached
+        }
         placeholder={
           replyDenies
             ? 'Explain what to do instead…'
@@ -1203,6 +1228,24 @@ function Chat({
             : tooLongToSteer
               ? 'This message is too long to send while Scout works. Shorten it, or send it once Scout finishes.'
               : undefined
+        }
+        banner={
+          chatLimitReached && !showsBlockedUsageNotice ? (
+            <UsageLimitComposerBanner
+              remainingMs={chatLimitRemainingMs}
+              canUpgrade={Boolean(billing?.canUpgrade)}
+              onOpenUpgrade={onOpenUpgrade}
+            />
+          ) : undefined
+        }
+        footer={
+          !chatLimitReached &&
+          !showsBlockedUsageNotice &&
+          billing?.canUpgrade &&
+          billing.subscription === null &&
+          onOpenUpgrade ? (
+            <FreePlanComposerFooter onOpenUpgrade={onOpenUpgrade} />
+          ) : undefined
         }
         sendWhileRunning={canSteer && !tooLongToSteer}
         attachments={drafts.attachments}
@@ -1231,6 +1274,49 @@ function Chat({
   );
 }
 
+function UsageLimitComposerBanner({
+  remainingMs,
+  canUpgrade,
+  onOpenUpgrade,
+}: {
+  remainingMs: number;
+  canUpgrade: boolean;
+  onOpenUpgrade: (() => void) | undefined;
+}) {
+  return (
+    <div
+      className="d-flex flex-wrap align-items-center justify-content-between gap-2 rounded-3 border border-warning-subtle bg-warning-subtle text-warning-emphasis px-3 py-2 mb-2 small"
+      role="status"
+    >
+      <span>
+        You&apos;ve reached your Scout usage limit. Resets in {formatResetInterval(remainingMs)}.
+      </span>
+      {canUpgrade && onOpenUpgrade && (
+        <Button type="button" variant="primary" size="sm" onClick={onOpenUpgrade}>
+          Upgrade plan
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function FreePlanComposerFooter({ onOpenUpgrade }: { onOpenUpgrade: () => void }) {
+  return (
+    <div className="d-flex align-items-center justify-content-between mt-2 px-1 course-agent-usage-note text-body-secondary">
+      <span>Free plan</span>
+      <Button
+        type="button"
+        variant="link"
+        size="sm"
+        className="p-0 course-agent-usage-note text-decoration-none fw-medium"
+        onClick={onOpenUpgrade}
+      >
+        Upgrade for higher limits
+      </Button>
+    </div>
+  );
+}
+
 function Composer({
   ref,
   draft,
@@ -1241,6 +1327,8 @@ function Composer({
   sendLabel = 'Send',
   pending = false,
   notice,
+  banner,
+  footer,
   sendWhileRunning = false,
   attachments,
   approvalMode,
@@ -1262,6 +1350,8 @@ function Composer({
   pending?: boolean;
   /** Why the message can't be sent yet. */
   notice?: string;
+  banner?: ReactNode;
+  footer?: ReactNode;
   /** Show Send beside Stop: the agent takes messages while it works. */
   sendWhileRunning?: boolean;
   attachments: DraftAttachment[];
@@ -1277,7 +1367,7 @@ function Composer({
   const invalidAttachment = hasInvalidAttachment(attachments);
   const submit = (event: SyntheticEvent) => {
     event.preventDefault();
-    if (!invalidAttachment) onSubmit(event);
+    if (!disabled && !pending && !invalidAttachment) onSubmit(event);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -1286,7 +1376,8 @@ function Composer({
   };
 
   return (
-    <Form className="border-top p-3" onSubmit={submit}>
+    <Form className={clsx('border-top px-3 pt-3', footer ? 'pb-2' : 'pb-3')} onSubmit={submit}>
+      {banner}
       <div
         ref={ref}
         className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}
@@ -1385,6 +1476,7 @@ function Composer({
           </div>
         </div>
       </div>
+      {footer}
     </Form>
   );
 }

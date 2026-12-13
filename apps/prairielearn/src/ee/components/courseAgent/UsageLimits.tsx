@@ -34,7 +34,6 @@ const WARNING_THRESHOLD = 0.75;
 const RING_RADIUS = 7.5;
 const RING_STROKE_WIDTH = 2.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-const RING_OUTER_RADIUS = RING_RADIUS + RING_STROKE_WIDTH / 2;
 
 const windowLabel: Record<UsageLimitWindow, string> = {
   session: '5-hour limit',
@@ -122,7 +121,14 @@ function UsageRing({ summary }: { summary: UsageLimitSummary }) {
   if (summary.status === 'reached') {
     return (
       <svg width={18} height={18} viewBox="0 0 20 20" aria-hidden="true">
-        <circle cx={10} cy={10} r={RING_OUTER_RADIUS} className="course-agent-usage-ring-reached" />
+        <circle
+          cx={10}
+          cy={10}
+          r={RING_RADIUS}
+          fill="none"
+          strokeWidth={RING_STROKE_WIDTH}
+          className="course-agent-usage-ring-reached"
+        />
       </svg>
     );
   }
@@ -185,9 +191,14 @@ export function UsageLimitIndicator({
   if (!primary) return null;
 
   const subscription = billing?.subscription ?? null;
-  const hasInteractiveActions = Boolean(
+  const canOpenPlanModal = Boolean(
     billing &&
-    ((billing.canUpgrade && onOpenUpgrade) || (billing.canManageSubscription && onManagePlan)),
+    onOpenUpgrade &&
+    (billing.canUpgrade ||
+      (subscription !== null && billing.plans.some((plan) => plan.id !== subscription.planId))),
+  );
+  const hasInteractiveActions = Boolean(
+    billing && (canOpenPlanModal || (billing.canManageSubscription && onManagePlan)),
   );
   const planBadgeText = billing
     ? billing.currentMultiplier > 1
@@ -270,7 +281,7 @@ export function UsageLimitIndicator({
       </div>
       {hasInteractiveActions && billing && (
         <div className="d-flex align-items-center gap-2 mt-2">
-          {billing.canUpgrade && onOpenUpgrade && (
+          {canOpenPlanModal && onOpenUpgrade && (
             <Button
               type="button"
               variant={subscription ? 'outline-primary' : 'primary'}

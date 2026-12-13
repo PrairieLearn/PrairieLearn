@@ -276,7 +276,9 @@ export function UpgradePlanModal({
                         </li>
                         <li>
                           <i className="bi bi-check2 text-success me-2" aria-hidden="true" />
-                          Usage resets immediately on upgrade
+                          {isUpgrade || isCurrent
+                            ? 'Usage resets immediately on upgrade'
+                            : 'Current window usage carries over'}
                         </li>
                         <li>
                           <i className="bi bi-check2 text-success me-2" aria-hidden="true" />

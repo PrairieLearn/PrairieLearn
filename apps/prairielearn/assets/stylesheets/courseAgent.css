@@ -41,7 +41,7 @@
 }
 
 .course-agent-usage-ring-reached {
-  fill: var(--bs-danger);
+  stroke: var(--bs-danger);
 }
 
 .course-agent-usage-popover {

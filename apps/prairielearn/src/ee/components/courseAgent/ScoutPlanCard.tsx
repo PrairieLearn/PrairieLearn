@@ -144,7 +144,9 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
                   </div>
                 </div>
                 <div className="d-flex flex-wrap gap-2">
-                  {billing.canUpgrade && (
+                  {(billing.canUpgrade ||
+                    (subscription !== null &&
+                      billing.plans.some((plan) => plan.id !== subscription.planId))) && (
                     <Button variant="primary" size="sm" onClick={() => setShowUpgradeModal(true)}>
                       {subscription ? 'Change plan' : 'Upgrade plan'}
                     </Button>
@@ -166,32 +168,34 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
               </div>
 
               {windows.length > 0 && (
-                <div className="row g-3 border-top pt-3">
-                  {windows.map((entry) => (
-                    <div key={entry.window} className="col-12 col-md-6">
-                      <div className="d-flex align-items-baseline justify-content-between gap-2 mb-1 small">
-                        <span className="fw-medium">{windowLabel[entry.window]}</span>
-                        <span className="text-body-secondary">{entry.percentText} used</span>
+                <div className="border-top pt-3 mt-3">
+                  <div className="row g-3">
+                    {windows.map((entry) => (
+                      <div key={entry.window} className="col-12 col-md-6">
+                        <div className="d-flex align-items-baseline justify-content-between gap-2 mb-1 small">
+                          <span className="fw-medium">{windowLabel[entry.window]}</span>
+                          <span className="text-body-secondary">{entry.percentText} used</span>
+                        </div>
+                        <ProgressBar
+                          now={entry.percent}
+                          variant={
+                            entry.status === 'reached'
+                              ? 'danger'
+                              : entry.status === 'warning'
+                                ? 'warning'
+                                : 'primary'
+                          }
+                          style={{ height: '0.4rem' }}
+                          aria-label={`${windowLabel[entry.window]}: ${entry.percentText} used`}
+                        />
+                        <div className="small text-body-secondary mt-1">
+                          {entry.remainingMs > 0 && entry.effectiveUsed > 0
+                            ? `Resets in ${formatResetInterval(entry.remainingMs)}`
+                            : 'No usage in this window'}
+                        </div>
                       </div>
-                      <ProgressBar
-                        now={entry.percent}
-                        variant={
-                          entry.status === 'reached'
-                            ? 'danger'
-                            : entry.status === 'warning'
-                              ? 'warning'
-                              : 'primary'
-                        }
-                        style={{ height: '0.4rem' }}
-                        aria-label={`${windowLabel[entry.window]}: ${entry.percentText} used`}
-                      />
-                      <div className="small text-body-secondary mt-1">
-                        {entry.remainingMs > 0 && entry.effectiveUsed > 0
-                          ? `Resets in ${formatResetInterval(entry.remainingMs)}`
-                          : 'No usage in this window'}
-                      </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               )}
             </>
