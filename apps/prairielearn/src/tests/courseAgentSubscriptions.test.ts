@@ -86,6 +86,7 @@ function makeStripeSubscription({
   priceId,
   status = 'active',
   cancelAtPeriodEnd = false,
+  cancelAtUnix = null,
   currentPeriodEndUnix = Math.floor(Date.UTC(2027, 0, 12) / 1000),
   metadataType = COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE,
 }: {
@@ -96,6 +97,7 @@ function makeStripeSubscription({
   priceId: string;
   status?: Stripe.Subscription.Status;
   cancelAtPeriodEnd?: boolean;
+  cancelAtUnix?: number | null;
   currentPeriodEndUnix?: number;
   metadataType?: string | null;
 }): Stripe.Subscription {
@@ -107,6 +109,7 @@ function makeStripeSubscription({
     object: 'subscription',
     customer: customerId,
     status,
+    cancel_at: cancelAtUnix,
     cancel_at_period_end: cancelAtPeriodEnd,
     metadata,
     items: {
@@ -436,6 +439,31 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         );
         expect(auditEvents).toHaveLength(1);
         expect(auditEvents[0].action).toBe('insert');
+
+        // Billing Portal sets cancel_at without setting cancel_at_period_end.
+        const cancelAtUnix = Math.floor(Date.UTC(2027, 0, 12) / 1000);
+        const scheduledCancelRes = await sendWebhook({
+          id: 'evt_scheduled_cancel',
+          object: 'event',
+          type: 'customer.subscription.updated',
+          data: {
+            object: makeStripeSubscription({
+              id: 'sub_webhook_1',
+              customerId: 'cus_webhook_1',
+              userId: user.id,
+              productId: PRO_PRODUCT_ID,
+              priceId: PRO_PRICE_ID,
+              status: 'active',
+              cancelAtPeriodEnd: false,
+              cancelAtUnix,
+            }),
+          },
+        });
+        expect(scheduledCancelRes.status).toBe(204);
+        const canceling = await selectOptionalActiveCourseAgentSubscriptionForUser(user.id);
+        assert.isNotNull(canceling);
+        expect(canceling.cancel_at_period_end).toBe(true);
+        expect(canceling.current_period_end).toEqual(new Date(cancelAtUnix * 1000));
 
         // Deletion webhook marks subscription canceled.
         const deletedRes = await sendWebhook({

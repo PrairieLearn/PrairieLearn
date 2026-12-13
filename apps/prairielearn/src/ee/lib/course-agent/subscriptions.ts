@@ -269,6 +269,13 @@ export async function syncStripeCourseAgentSubscription({
     // Reset current window usage only on a strict tier increase.
     const usageResetAt = isActive && nextMultiplier > previousMultiplier ? new Date() : null;
 
+    // Stripe Billing Portal cancels at period end by setting cancel_at while leaving cancel_at_period_end false.
+    const cancelAtPeriodEnd = subscription.cancel_at_period_end || subscription.cancel_at !== null;
+    const effectivePeriodEnd =
+      subscription.cancel_at !== null
+        ? new Date(subscription.cancel_at * 1000)
+        : itemDetails.currentPeriodEnd;
+
     return await upsertCourseAgentSubscription({
       user_id: resolvedUserId,
       stripe_subscription_id: subscription.id,
@@ -276,8 +283,8 @@ export async function syncStripeCourseAgentSubscription({
       stripe_price_id: itemDetails.stripePriceId,
       plan_id: planId,
       status: subscription.status,
-      current_period_end: itemDetails.currentPeriodEnd,
-      cancel_at_period_end: subscription.cancel_at_period_end,
+      current_period_end: effectivePeriodEnd,
+      cancel_at_period_end: cancelAtPeriodEnd,
       usage_reset_at: usageResetAt,
       agent_user_id: agentUserId,
     });
