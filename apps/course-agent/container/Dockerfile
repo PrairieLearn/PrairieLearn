@@ -24,7 +24,7 @@ ARG CACHEBUST=2026-09-15-14-09-16
 # offline sandbox, stalling every command that writes a commit or reflog (about 28 s per clone).
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates ripgrep jq procps zstd tini poppler-utils e2fsprogs \
-    chromium fontconfig fonts-liberation python3 python-is-python3 python3-pandas python3-numpy tzdata \
+    chromium fontconfig fonts-dejavu-core fonts-liberation python3 python-is-python3 python3-pandas python3-numpy tzdata \
   && rm -rf /var/lib/apt/lists/* \
   && git config --system user.name "PrairieLearn" \
   && git config --system user.email "course-agent@prairielearn.com" \
@@ -34,15 +34,7 @@ RUN apt-get update \
 COPY --from=codex /opt/codex /opt/codex
 RUN ln -s /opt/codex/bin/codex-app-server /usr/local/bin/codex-app-server
 COPY --from=agent-browser /opt/agent-browser/agent-browser /opt/agent-browser/agent-browser
-RUN printf '%s\n' \
-  '#!/bin/sh' \
-  'export AGENT_BROWSER_EXECUTABLE_PATH="${AGENT_BROWSER_EXECUTABLE_PATH:-/usr/bin/chromium}"' \
-  'export AGENT_BROWSER_ARGS="${AGENT_BROWSER_ARGS:---no-sandbox,--disable-gpu,--disable-dev-shm-usage,--disable-background-networking}"' \
-  'export AGENT_BROWSER_SCREENSHOT_DIR="${AGENT_BROWSER_SCREENSHOT_DIR:-/workspace/session/home/.cache/screenshots}"' \
-  'mkdir -p "$AGENT_BROWSER_SCREENSHOT_DIR"' \
-  'exec /opt/agent-browser/agent-browser "$@"' \
-  > /usr/local/bin/agent-browser \
-  && chmod 0755 /usr/local/bin/agent-browser
+COPY --chmod=0755 agent-browser.sh /usr/local/bin/agent-browser
 COPY --from=sandbox /usr/local/bin/sandbox-shim /usr/local/bin/sandbox-shim
 COPY codex-config.toml /etc/course-agent/codex-config.toml
 CMD ["/usr/bin/tini", "--", "sleep", "infinity"]
