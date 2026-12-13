@@ -191,12 +191,7 @@ export function UsageLimitIndicator({
   if (!primary) return null;
 
   const subscription = billing?.subscription ?? null;
-  const canOpenPlanModal = Boolean(
-    billing &&
-    onOpenUpgrade &&
-    (billing.canUpgrade ||
-      (subscription !== null && billing.plans.some((plan) => plan.id !== subscription.planId))),
-  );
+  const canOpenPlanModal = Boolean(billing?.canUpgrade && onOpenUpgrade);
   const hasInteractiveActions = Boolean(
     billing && (canOpenPlanModal || (billing.canManageSubscription && onManagePlan)),
   );
@@ -292,15 +287,15 @@ export function UsageLimitIndicator({
                 onOpenUpgrade();
               }}
             >
-              {subscription ? 'Change plan' : 'Upgrade plan'}
+              Upgrade plan
             </Button>
           )}
           {billing.canManageSubscription && onManagePlan && (
             <Button
               type="button"
-              variant="link"
+              variant={canOpenPlanModal ? 'link' : 'outline-secondary'}
               size="sm"
-              className="p-0 text-decoration-none ms-auto"
+              className={clsx(canOpenPlanModal ? 'p-0 text-decoration-none ms-auto' : 'w-100')}
               disabled={managingPlan}
               onClick={() => {
                 setPopoverOpen(false);

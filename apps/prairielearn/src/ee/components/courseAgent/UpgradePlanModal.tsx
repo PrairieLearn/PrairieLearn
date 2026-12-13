@@ -276,9 +276,7 @@ export function UpgradePlanModal({
                         </li>
                         <li>
                           <i className="bi bi-check2 text-success me-2" aria-hidden="true" />
-                          {isUpgrade || isCurrent
-                            ? 'Usage resets immediately on upgrade'
-                            : 'Current window usage carries over'}
+                          Usage resets immediately on upgrade
                         </li>
                         <li>
                           <i className="bi bi-check2 text-success me-2" aria-hidden="true" />
@@ -289,9 +287,9 @@ export function UpgradePlanModal({
                         <Button variant="outline-secondary" size="sm" className="w-100" disabled>
                           Current plan
                         </Button>
-                      ) : (
+                      ) : isUpgrade ? (
                         <Button
-                          variant={plan.highlight && isUpgrade ? 'primary' : 'outline-primary'}
+                          variant={plan.highlight ? 'primary' : 'outline-primary'}
                           size="sm"
                           disabled={isRedirecting}
                           className="w-100"
@@ -305,7 +303,11 @@ export function UpgradePlanModal({
                               aria-hidden="true"
                             />
                           )}
-                          {isUpgrade ? `Upgrade to ${plan.name}` : `Switch to ${plan.name}`}
+                          Upgrade to {plan.name}
+                        </Button>
+                      ) : (
+                        <Button variant="outline-secondary" size="sm" className="w-100" disabled>
+                          Available after current plan ends
                         </Button>
                       )}
                     </div>
@@ -318,7 +320,7 @@ export function UpgradePlanModal({
       </Modal.Body>
       <Modal.Footer className="d-flex flex-wrap align-items-center justify-content-between gap-2">
         <span className="small text-body-secondary">
-          Billed through Stripe. Unused time is prorated if you switch plans.
+          Billed through Stripe. Unused time is prorated when you upgrade.
         </span>
         {billing?.canManageSubscription && (
           <Button

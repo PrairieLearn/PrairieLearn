@@ -133,7 +133,7 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
                         )}
                         {subscription.currentPeriodEnd &&
                           (subscription.cancelAtPeriodEnd
-                            ? `Ends ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })}`
+                            ? `Ends ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })} · You can choose a different plan after it ends`
                             : `Renews ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })}`)}
                       </>
                     ) : billing.hasOverride ? (
@@ -142,13 +142,19 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
                       'Standard usage limits across all your courses'
                     )}
                   </div>
+                  {subscription &&
+                    !subscription.cancelAtPeriodEnd &&
+                    billing.plans.some((plan) => plan.multiplier < subscription.multiplier) && (
+                      <div className="small text-body-secondary mt-1">
+                        To switch to a lower plan, cancel your subscription and re-subscribe after
+                        your current period ends.
+                      </div>
+                    )}
                 </div>
                 <div className="d-flex flex-wrap gap-2">
-                  {(billing.canUpgrade ||
-                    (subscription !== null &&
-                      billing.plans.some((plan) => plan.id !== subscription.planId))) && (
+                  {billing.canUpgrade && (
                     <Button variant="primary" size="sm" onClick={() => setShowUpgradeModal(true)}>
-                      {subscription ? 'Change plan' : 'Upgrade plan'}
+                      Upgrade plan
                     </Button>
                   )}
                   {billing.canManageSubscription && (

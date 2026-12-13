@@ -258,12 +258,7 @@ function ConversationPicker({
     portalMutation.reset();
     portalMutation.mutate({ returnPath: getCurrentReturnPath() });
   };
-  const canOpenPlanModal = Boolean(
-    billing &&
-    (billing.canUpgrade ||
-      (billing.subscription !== null &&
-        billing.plans.some((plan) => plan.id !== billing.subscription?.planId))),
-  );
+  const canOpenPlanModal = Boolean(billing?.canUpgrade);
 
   const headerActions = (
     <>
