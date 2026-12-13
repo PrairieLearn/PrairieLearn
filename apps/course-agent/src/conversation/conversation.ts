@@ -48,6 +48,12 @@ import {
   type ToolReply,
   type TurnInput,
 } from '../sandbox/codex.js';
+import {
+  buildPlTargetUrl,
+  isAllowedCoursePreviewPath,
+  parsePreviewPath,
+  sanitizePreviewResponse,
+} from '../sandbox/preview-requests.js';
 import type { CourseSource } from '../sandbox/sandbox.js';
 import { SandboxTurn } from '../sandbox/turn.js';
 
@@ -86,13 +92,7 @@ import { getCourseData, listCourseDatasets } from './course-data.js';
 import { buildInstructions, describePageLocation } from './instructions.js';
 import { resolveNavigation } from './navigation.js';
 import { authHeaders } from './prairielearn.js';
-import {
-  buildPlTargetUrl,
-  isAllowedCoursePreviewPath,
-  parsePreviewPath,
-  previewQuestion,
-  sanitizePreviewResponse,
-} from './question-preview.js';
+import { previewQuestion } from './question-preview.js';
 import { generateTitle } from './title.js';
 
 // PrairieLearn proxies chat sockets through a load balancer that closes connections after 60 s

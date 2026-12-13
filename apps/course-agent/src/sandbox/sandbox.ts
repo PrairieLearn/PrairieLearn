@@ -26,15 +26,15 @@ import {
   attachmentPath,
   uploadKey,
 } from '../conversation/attachments.js';
+import { logEvent, reportError } from '../monitoring.js';
+
+import { codexRequestKind, modelRequestRefusal, prepareSearchRequest } from './model-requests.js';
 import {
   buildPlTargetUrl,
   isPublicPreviewAssetPath,
   parsePreviewPath,
   sanitizePreviewResponse,
-} from '../conversation/question-preview.js';
-import { logEvent, reportError } from '../monitoring.js';
-
-import { codexRequestKind, modelRequestRefusal, prepareSearchRequest } from './model-requests.js';
+} from './preview-requests.js';
 
 const SESSION = '/workspace/session';
 // Downloaded course data and the agent's analysis scripts.

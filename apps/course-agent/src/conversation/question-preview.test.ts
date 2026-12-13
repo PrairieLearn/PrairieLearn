@@ -1,16 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import type { CourseSandbox } from '../sandbox/sandbox.js';
+import { normalizeQuestionQid } from '@prairielearn/course-agent-types';
 
 import {
   buildPlTargetUrl,
   isAllowedCoursePreviewPath,
   isPublicPreviewAssetPath,
-  normalizeQuestionQid,
   parsePreviewPath,
-  previewQuestion,
   sanitizePreviewResponse,
-} from './question-preview.js';
+} from '../sandbox/preview-requests.js';
+import type { CourseSandbox } from '../sandbox/sandbox.js';
+
+import { previewQuestion } from './question-preview.js';
 
 describe('question preview helpers', () => {
   it('normalizes question directory paths including bare questions/', () => {

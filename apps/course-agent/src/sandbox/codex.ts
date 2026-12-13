@@ -129,7 +129,7 @@ const PreviewQuestionArguments = z.strictObject({
       'Directory path of the question under questions/, such as "addVectors" or "kinematics/freeFall".',
     ),
 });
-export type PreviewQuestionRequest = z.infer<typeof PreviewQuestionArguments>;
+type PreviewQuestionRequest = z.infer<typeof PreviewQuestionArguments>;
 
 /**
  * Filler that agents send instead of a real report, from Sentry's `submit_feedback_to_sentry_team`
