@@ -119,6 +119,17 @@ const AllowAccessMigrationArguments = z.strictObject({
     ),
 });
 export type AllowAccessMigrationRequest = z.infer<typeof AllowAccessMigrationArguments>;
+const PreviewQuestionArguments = z.strictObject({
+  question: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .describe(
+      'Directory path of the question under questions/, such as "addVectors" or "kinematics/freeFall".',
+    ),
+});
+export type PreviewQuestionRequest = z.infer<typeof PreviewQuestionArguments>;
 
 /**
  * Filler that agents send instead of a real report, from Sentry's `submit_feedback_to_sentry_team`
@@ -185,6 +196,7 @@ export interface CourseTools {
   listCourseDatasets(): Promise<ToolReply>;
   getCourseData(request: CourseDataRequest): Promise<ToolReply>;
   migrateAssessmentAllowAccess(request: AllowAccessMigrationRequest): Promise<ToolReply>;
+  previewQuestion(request: PreviewQuestionRequest): Promise<ToolReply>;
   requestCourseAction(request: CourseActionRequest): Promise<ToolReply>;
 }
 /**
@@ -446,6 +458,11 @@ export class CodexAppServerClient {
           this.courseTools.migrateAssessmentAllowAccess(request.data),
         );
       }
+      case previewQuestionTool.name: {
+        const request = PreviewQuestionArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() => this.courseTools.previewQuestion(request.data));
+      }
       case requestChangesTool.name: {
         // The tool is offered only when reviews are handled, so this call is a protocol error.
         if (!this.onReview) throw new Error('Review handling is not configured');
@@ -567,6 +584,7 @@ export class CodexAppServerClient {
               listCourseDatasetsTool,
               courseDataTool,
               migrateAssessmentAllowAccessTool,
+              previewQuestionTool,
               ...courseActionTools(config.actions),
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
@@ -839,6 +857,14 @@ const migrateAssessmentAllowAccessTool = {
   description:
     "Convert an assessment's legacy allowAccess rules to accessControl with PrairieLearn's converter, as its \"Migrate to modern format\" button does, rather than by hand. Returns the accessControl list to put in place of allowAccess, with the converter's notes, or the reasons it can't convert. To move an assessment to another term, convert first, then move all of its dates.",
   inputSchema: toolInputSchema(AllowAccessMigrationArguments),
+} satisfies DynamicToolSpec;
+
+const previewQuestionTool = {
+  type: 'function',
+  name: 'preview_question',
+  description:
+    'Get a scoped preview URL (http://preview.internal/...) and HTML lint diagnostics for a synced question in this course so you can open and test it in the sandbox with `agent-browser` (inspecting layout/MathJax/figures, submitting test answers with Save & Grade, trying New variant, checking console/page errors, and taking screenshots). Previews render the version currently synced in PrairieLearn, so save and sync new or edited questions with request_changes first.',
+  inputSchema: toolInputSchema(PreviewQuestionArguments),
 } satisfies DynamicToolSpec;
 
 /**

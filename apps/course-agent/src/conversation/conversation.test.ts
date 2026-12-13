@@ -151,6 +151,8 @@ function fixture(saved = new Map<string, unknown>()) {
     checkpoint: vi.fn(async () => ({ id: 'checkpoint' })),
     destroy: vi.fn(),
     authorizeModel: vi.fn(async (_config: { executionId: string }) => {}),
+    authorizePreview: vi.fn(async (_config: { executionId: string }) => {}),
+    hasUnsavedPathChanges: vi.fn(async () => false),
     captureReview: vi.fn(async () => ({
       type: 'github',
       repository: 'PrairieLearn/course',
@@ -1445,4 +1447,106 @@ it('keeps the course context when its timezone is not a zone name', () => {
     timezone: 'America/Chicago',
   });
   expect(CourseContextSchema.parse({ ...course, timezone: '../../etc/passwd' })).toEqual(course);
+});
+
+it('proxies allowed question preview requests only during the active turn for the conversation course', async () => {
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith('/usage')) return decision();
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: '/pl/course/1/course_agent/tools/question/7/preview?variant_id=12',
+        'X-Forwarded-Auth': new Headers(init?.headers).get('Authorization') ?? '',
+      },
+    });
+  });
+  try {
+    const saved = new Map<string, unknown>();
+    const initial = fixture(saved);
+    saved.set('conversation', {
+      ...(saved.get('conversation') as Record<string, unknown>),
+      courseContext: {
+        courseId: '1',
+        courseTitle: 'Statics',
+        courseShortName: 'TAM 212',
+      },
+    });
+    void initial;
+    const state = await runningConversation(saved);
+    const { executionId } = state.sandbox.authorizePreview.mock.calls.at(-1)![0];
+
+    const ok = await state.conversation.proxyPreviewRequest(
+      {
+        method: 'POST',
+        pathAndSearch: '/pl/course/1/course_agent/tools/question/7/preview',
+        contentType: 'application/x-www-form-urlencoded',
+        body: new TextEncoder().encode('__action=grade').slice().buffer,
+      },
+      executionId,
+    );
+    expect(ok.status).toBe(302);
+    expect(ok.headers.get('Location')).toBe(
+      'http://preview.internal/pl/course/1/course_agent/tools/question/7/preview?variant_id=12',
+    );
+    expect(ok.headers.get('X-Forwarded-Auth')).toBe('Bearer test-token');
+
+    // Blocks cross-course previews, non-preview tool endpoints, and stale execution IDs.
+    expect(
+      (
+        await state.conversation.proxyPreviewRequest(
+          {
+            method: 'GET',
+            pathAndSearch: '/pl/course/2/course_agent/tools/question/7/preview',
+            contentType: null,
+            body: null,
+          },
+          executionId,
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await state.conversation.proxyPreviewRequest(
+          {
+            method: 'POST',
+            pathAndSearch: '/pl/course/1/course_agent/tools/actions/close_issues',
+            contentType: 'application/json',
+            body: null,
+          },
+          executionId,
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await state.conversation.proxyPreviewRequest(
+          {
+            method: 'GET',
+            pathAndSearch: '/pl/course/1/course_agent/tools/question/7/preview',
+            contentType: null,
+            body: null,
+          },
+          'stale-execution',
+        )
+      ).status,
+    ).toBe(403);
+
+    await state.finish();
+    expect(
+      (
+        await state.conversation.proxyPreviewRequest(
+          {
+            method: 'GET',
+            pathAndSearch: '/pl/course/1/course_agent/tools/question/7/preview',
+            contentType: null,
+            body: null,
+          },
+          executionId,
+        )
+      ).status,
+    ).toBe(403);
+  } finally {
+    fetchSpy.mockRestore();
+  }
 });

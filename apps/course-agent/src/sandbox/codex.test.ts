@@ -27,6 +27,10 @@ const unusedCourseTools: CourseTools = {
     success: false,
     text: 'Not used in this test',
   }),
+  previewQuestion: async (): Promise<ToolReply> => ({
+    success: false,
+    text: 'Not used in this test',
+  }),
   requestCourseAction: async (_request: CourseActionRequest): Promise<ToolReply> => ({
     success: false,
     text: 'Not used in this test',
@@ -506,6 +510,10 @@ describe('course agent turns', () => {
         return { success: true, text: `Wrote rows for ${dataset}` };
       }),
       migrateAssessmentAllowAccess: vi.fn(async () => ({ success: true, text: 'Migrated' })),
+      previewQuestion: vi.fn(async ({ question }: { question: string }) => ({
+        success: true,
+        text: `Preview URL: http://preview.internal/pl/course/1/course_agent/tools/question/7/preview (${question})`,
+      })),
     };
     const { native, commands, emit } = runner({ courseTools });
     await native.connect();
@@ -515,6 +523,7 @@ describe('course agent turns', () => {
         { name: 'list_course_datasets' },
         { name: 'get_course_data' },
         { name: 'migrate_assessment_allow_access' },
+        { name: 'preview_question' },
         { name: 'offer_page' },
         { name: 'offer_reload' },
         { name: 'report_feedback' },
@@ -541,9 +550,12 @@ describe('course agent turns', () => {
     });
     call(12, 'get_course_data', { dataset: 'missing', select: ['id'] });
     call(13, 'get_course_data', { filters: [] });
+    call(14, 'preview_question', { question: 'addVectors' });
+    call(15, 'preview_question', { question: '   ' });
     const replies = () => commands.filter((command) => 'result' in command);
-    await vi.waitFor(() => expect(replies()).toHaveLength(4));
+    await vi.waitFor(() => expect(replies()).toHaveLength(6));
     expect(courseTools.listCourseDatasets).toHaveBeenCalledOnce();
+    expect(courseTools.previewQuestion).toHaveBeenCalledWith({ question: 'addVectors' });
     expect(courseTools.getCourseData).toHaveBeenCalledWith({
       dataset: 'submissions',
       filters: [{ column: 'score', op: 'lt', value: 0.5 }],
@@ -558,6 +570,16 @@ describe('course agent turns', () => {
       success: true,
       contentItems: [{ type: 'inputText', text: 'Wrote rows for submissions' }],
     });
+    expect(byId[14]).toEqual({
+      success: true,
+      contentItems: [
+        {
+          type: 'inputText',
+          text: 'Preview URL: http://preview.internal/pl/course/1/course_agent/tools/question/7/preview (addVectors)',
+        },
+      ],
+    });
+    expect(byId[15]).toMatchObject({ success: false });
     expect(byId[12]).toEqual({
       success: false,
       contentItems: [{ type: 'inputText', text: '404: Unknown dataset "missing"' }],
@@ -810,6 +832,7 @@ describe('course agent turns', () => {
           { name: 'list_course_datasets' },
           { name: 'get_course_data' },
           { name: 'migrate_assessment_allow_access' },
+          { name: 'preview_question' },
           {
             name: 'offer_page',
             inputSchema: {

@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 
 import { sentryOptions } from '../monitoring.js';
 
-import { CourseSandbox } from './sandbox.js';
+import { CourseAgentPreviewOutbound, CourseSandbox } from './sandbox.js';
 
 // workerd's loopback bindings create native Fetchers, and Container methods reject any other
 // object, including a Proxy around one. Track the Fetchers the bindings created to check the same.
@@ -23,6 +23,7 @@ const { workerExports, isFetcher } = vi.hoisted(() => {
     workerExports: {
       CourseAgentGitHubOutbound: loopback(),
       CourseAgentModelOutbound: loopback(),
+      CourseAgentPreviewOutbound: loopback(),
     },
     isFetcher: (value: unknown) =>
       typeof value === 'object' && value !== null && fetchers.has(value),
@@ -36,7 +37,12 @@ vi.mock('cloudflare:workers', () => ({
       readonly env: Env,
     ) {}
   },
-  WorkerEntrypoint: class {},
+  WorkerEntrypoint: class {
+    constructor(
+      readonly ctx: ExecutionContext,
+      readonly env: Env,
+    ) {}
+  },
   exports: workerExports,
 }));
 vi.mock('@cloudflare/sandbox', () => ({
@@ -91,7 +97,7 @@ function createSandbox() {
   return { sandbox, intercepted };
 }
 
-it('routes a GitHub course and the model through native Fetchers', async () => {
+it('routes a GitHub course, the model, and previews through native Fetchers', async () => {
   const { sandbox, intercepted } = createSandbox();
 
   await sandbox.prepare(
@@ -99,6 +105,74 @@ it('routes a GitHub course and the model through native Fetchers', async () => {
     null,
   );
   await sandbox.authorizeModel({ model: 'gpt', conversationId: 'c', executionId: 'e' });
+  await sandbox.authorizePreview({ conversationId: 'c', executionId: 'e' });
 
-  expect(intercepted).toEqual(['repository.internal:80', 'model.internal:80']);
+  expect(intercepted).toEqual([
+    'repository.internal:80',
+    'model.internal:80',
+    'preview.internal:80',
+  ]);
+});
+
+it('fetches static assets without credentials and forwards preview routes to Conversation', async () => {
+  const proxyPreviewRequest = vi.fn(async () => new Response('<html>preview</html>'));
+  const outbound = new CourseAgentPreviewOutbound(
+    {
+      props: { sandboxId: 's', conversationId: 'c', executionId: 'e' },
+    } as unknown as ExecutionContext<{
+      sandboxId: string;
+      conversationId: string;
+      executionId: string;
+    }>,
+    {
+      PL_SERVICE_URL: 'https://pl.test',
+      Conversation: { getByName: () => ({ proxyPreviewRequest }) },
+    } as unknown as Env,
+  );
+
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    new Response(null, {
+      status: 302,
+      headers: { Location: '/assets/node_modules/abc/mathjax/tex-svg.js' },
+    }),
+  );
+  try {
+    const assetRes = await outbound.fetch(
+      new Request('http://preview.internal/node_modules/mathjax/tex-svg.js'),
+    );
+    expect(assetRes.status).toBe(302);
+    expect(assetRes.headers.get('Location')).toBe(
+      'http://preview.internal/assets/node_modules/abc/mathjax/tex-svg.js',
+    );
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(proxyPreviewRequest).not.toHaveBeenCalled();
+
+    const wrongHost = await outbound.fetch(new Request('http://example.com/assets/app.js'));
+    expect(wrongHost.status).toBe(403);
+
+    const previewRes = await outbound.fetch(
+      new Request(
+        'http://preview.internal/pl/course/1/course_agent/tools/question/5/preview?variant_id=9',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: '__action=grade&ans=42',
+        },
+      ),
+    );
+    expect(previewRes.status).toBe(200);
+    expect(proxyPreviewRequest).toHaveBeenCalledOnce();
+    const [forwarded, execId] = proxyPreviewRequest.mock.calls[0] as unknown as [
+      { method: string; pathAndSearch: string; contentType: string | null; body: ArrayBuffer },
+      string,
+    ];
+    expect(execId).toBe('e');
+    expect(forwarded.method).toBe('POST');
+    expect(forwarded.pathAndSearch).toBe(
+      '/pl/course/1/course_agent/tools/question/5/preview?variant_id=9',
+    );
+    expect(new TextDecoder().decode(forwarded.body)).toBe('__action=grade&ans=42');
+  } finally {
+    fetchSpy.mockRestore();
+  }
 });

@@ -18,6 +18,12 @@ const isCourseData = (call: ToolCall) =>
 /** Reading its skills is how the agent checks how this kind of work is done. */
 const usesSkills = (call: ToolCall) => call.kind === 'command' && call.command.includes(SKILLS_DIR);
 
+/** Commands that inspect a rendered question in the sandbox's headless browser. */
+const usesPreviewBrowser = (call: ToolCall) =>
+  call.kind === 'command' && /\bagent-browser\b/.test(call.command);
+
+const PreviewArgumentsSchema = z.object({ question: z.string().min(1) });
+
 /** Each verb a step can take, as staff read it while the step runs and once it is done. */
 const VERBS = {
   read: ['Reading', 'Read'],
@@ -33,6 +39,7 @@ const VERBS = {
   wait: ['Waiting', 'Waited'],
   call: ['Calling', 'Called'],
   check: ['Checking', 'Checked'],
+  preview: ['Previewing', 'Previewed'],
   'look up': ['Looking up', 'Looked up'],
   summarize: ['Summarizing', 'Summarized'],
 } satisfies Record<string, [running: string, done: string]>;
@@ -126,6 +133,10 @@ function classify(call: ToolCall): Action[] {
         const words = 'PrairieLearn guidance';
         return [{ verb: 'check', subject: [words], tally: { words } }];
       }
+      if (usesPreviewBrowser(call)) {
+        const words = 'question preview';
+        return [{ verb: 'check', subject: [words], tally: { words } }];
+      }
       const actions = knownActions(call);
       if (!actions) {
         // A closed step has room for one line; the whole command is in its details.
@@ -212,6 +223,23 @@ function classify(call: ToolCall): Action[] {
       if (isCourseData(call)) {
         const words = 'course data';
         return [{ verb: 'look up', subject: [words], tally: { words } }];
+      }
+      if (call.server === null && call.tool === 'preview_question') {
+        let question: string | undefined;
+        try {
+          const parsed = PreviewArgumentsSchema.safeParse(JSON.parse(call.arguments.text));
+          if (parsed.success) question = parsed.data.question;
+        } catch {
+          // Arguments are still streaming or malformed.
+        }
+        return [
+          {
+            verb: 'preview',
+            subject: question ? ['question ', { code: question, title: question }] : ['a question'],
+            tally: question ? { noun: 'question', id: question } : { words: 'a question' },
+            showsArguments: Boolean(question),
+          },
+        ];
       }
       return [{ verb: 'call', subject: [{ code: toolName(call) }], tally: { noun: 'tool' } }];
     case 'compaction': {

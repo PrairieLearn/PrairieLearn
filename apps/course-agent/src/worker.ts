@@ -7,6 +7,7 @@ import { sentryOptions } from './monitoring.js';
 import {
   CourseAgentGitHubOutbound as GitHubOutbound,
   CourseAgentModelOutbound as ModelOutbound,
+  CourseAgentPreviewOutbound as PreviewOutbound,
   CourseSandbox as Sandbox,
 } from './sandbox/sandbox.js';
 
@@ -21,5 +22,6 @@ export class CourseSandbox extends Sentry.instrumentDurableObjectWithSentry(
 ) {}
 export class CourseAgentGitHubOutbound extends Sentry.withSentry(sentryOptions, GitHubOutbound) {}
 export class CourseAgentModelOutbound extends Sentry.withSentry(sentryOptions, ModelOutbound) {}
+export class CourseAgentPreviewOutbound extends Sentry.withSentry(sentryOptions, PreviewOutbound) {}
 
 export default Sentry.withSentry(sentryOptions, { fetch: app.fetch });

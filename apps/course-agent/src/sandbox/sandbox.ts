@@ -26,6 +26,10 @@ import {
   attachmentPath,
   uploadKey,
 } from '../conversation/attachments.js';
+import {
+  isPublicPreviewAssetPath,
+  rewritePreviewRedirect,
+} from '../conversation/question-preview.js';
 import { logEvent, reportError } from '../monitoring.js';
 
 import { codexRequestKind, modelRequestRefusal, prepareSearchRequest } from './model-requests.js';
@@ -299,6 +303,52 @@ export class CourseAgentModelOutbound extends WorkerEntrypoint<
   }
 }
 
+const MAX_PREVIEW_POST_BYTES = 5 * 1024 * 1024;
+
+/** Routes preview.internal static assets without credentials and preview pages through Conversation. */
+export class CourseAgentPreviewOutbound extends WorkerEntrypoint<
+  Env,
+  { sandboxId: string; conversationId: string; executionId: string; assetsPrefix?: string }
+> {
+  override async fetch(request: Request) {
+    const url = new URL(request.url);
+    if (url.hostname !== 'preview.internal') {
+      return new Response('Forbidden', { status: 403 });
+    }
+    if (isPublicPreviewAssetPath(request.method, url.pathname, this.ctx.props.assetsPrefix)) {
+      const base = this.env.PL_SERVICE_URL.endsWith('/')
+        ? this.env.PL_SERVICE_URL
+        : `${this.env.PL_SERVICE_URL}/`;
+      const target = new URL((url.pathname + url.search).replace(/^\//, ''), base);
+      const response = await fetch(target, {
+        method: request.method,
+        redirect: 'manual',
+      });
+      return rewritePreviewRedirect(response, this.env.PL_SERVICE_URL);
+    }
+    if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'POST') {
+      return new Response('Forbidden', { status: 403 });
+    }
+    let body: ArrayBuffer | null = null;
+    if (request.method === 'POST') {
+      body = await request.arrayBuffer();
+      if (body.byteLength > MAX_PREVIEW_POST_BYTES) {
+        return new Response('Payload Too Large', { status: 413 });
+      }
+    }
+    const conversation = this.env.Conversation.getByName(this.ctx.props.conversationId);
+    return conversation.proxyPreviewRequest(
+      {
+        method: request.method,
+        pathAndSearch: url.pathname + url.search,
+        contentType: request.headers.get('Content-Type'),
+        body,
+      },
+      this.ctx.props.executionId,
+    );
+  }
+}
+
 /** Container, process and archive operations only; lifecycle policy lives in Conversation. */
 export class CourseSandbox extends DurableObject<Env> {
   private process: ExecProcess | null = null;
@@ -441,6 +491,55 @@ export class CourseSandbox extends DurableObject<Env> {
         props: { ...config, sandboxId: this.ctx.id.name },
       }),
     );
+  }
+
+  /** Route question previews through the conversation for this turn. */
+  async authorizePreview(config: {
+    conversationId: string;
+    executionId: string;
+    assetsPrefix?: string;
+  }) {
+    await this.container.interceptOutboundHttp(
+      'preview.internal:80',
+      workerExports.CourseAgentPreviewOutbound({
+        props: { ...config, sandboxId: this.ctx.id.name },
+      }),
+    );
+  }
+
+  /** Whether `relativePath` in the course checkout differs from the saved baseline. */
+  async hasUnsavedPathChanges(source: CourseSource, relativePath: string): Promise<boolean> {
+    const course = `${SESSION}/course`;
+    const git = async (...args: string[]) => {
+      const result = await this.exec(
+        ['git', '--literal-pathspecs', '-c', 'safe.directory=*', '-C', course, ...args],
+        AGENT_USER,
+      );
+      return new TextDecoder().decode(result.stdout);
+    };
+    const baseCommit =
+      source.type === 'local'
+        ? (await git('rev-parse', '--verify', `${LOCAL_SAVED_REF}^{commit}`)).trim()
+        : await githubReviewBase(git, source.branch);
+    const tracked = await git(
+      'diff',
+      '--relative',
+      '--name-only',
+      '-z',
+      baseCommit,
+      '--',
+      relativePath,
+    );
+    if (tracked.split('\0').some(Boolean)) return true;
+    const untracked = await git(
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '-z',
+      '--',
+      relativePath,
+    );
+    return untracked.split('\0').some(Boolean);
   }
 
   /**
@@ -977,7 +1076,13 @@ export class CourseSandbox extends DurableObject<Env> {
     await this.stopProcesses();
     return this.backups.backup({
       dir: SESSION,
-      exclude: ['home/.cache', '**/node_modules', 'home/.codex/auth.json'],
+      exclude: [
+        'home/.cache',
+        'home/.agent-browser',
+        'home/.config/chromium',
+        '**/node_modules',
+        'home/.codex/auth.json',
+      ],
     });
   }
 

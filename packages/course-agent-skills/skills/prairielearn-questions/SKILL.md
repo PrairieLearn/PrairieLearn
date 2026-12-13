@@ -21,7 +21,12 @@ The staff request decides what the question asks. The course's existing question
    - no key that `server.py` sets in `data["params"]` has the same name as any `answers-name` in `question.html`;
    - the grading tolerance accepts an answer computed from the displayed values and rounded sensibly;
    - nothing gives away the answer or how to get it, unless the request asks for that.
-6. In your summary, name each course pattern you deliberately didn't follow and why, for example "the existing questions put the input inside the question panel, which hides the correct answer after grading, so this one puts it outside". Offer to fix the pattern in other questions instead of fixing it unasked.
+6. When the question is already synced in PrairieLearn (such as an existing question you are debugging or reviewing, or a new/edited question after `request_changes` saves and syncs it), verify the live preview with `preview_question` and `agent-browser`:
+   - check any HTML lint diagnostics or sync errors/warnings returned by `preview_question`;
+   - open the returned `http://preview.internal/...` URL with `agent-browser open "<url>"` and check `agent-browser errors` and `agent-browser console`;
+   - inspect interactive controls with `agent-browser snapshot -i`, test both a wrong and a correct answer with **Save & Grade**, and test **New variant** to confirm randomization and feedback panels work;
+   - take a screenshot (`agent-browser screenshot`) and view the PNG to check MathJax rendering, figures, and visual layout (keep screenshots outside the course checkout; `/workspace/session/course-data` is the default).
+7. In your summary, name each course pattern you deliberately didn't follow and why, for example "the existing questions put the input inside the question panel, which hides the correct answer after grading, so this one puts it outside". Offer to fix the pattern in other questions instead of fixing it unasked.
 
 ## Rules
 

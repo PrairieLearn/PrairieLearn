@@ -85,6 +85,12 @@ import { fetchCourseActionCatalog, runCourseAction } from './course-actions.js';
 import { getCourseData, listCourseDatasets } from './course-data.js';
 import { buildInstructions, describePageLocation } from './instructions.js';
 import { resolveNavigation } from './navigation.js';
+import { authHeaders } from './prairielearn.js';
+import {
+  isAllowedCoursePreviewPath,
+  previewQuestion,
+  rewritePreviewRedirect,
+} from './question-preview.js';
 import { generateTitle } from './title.js';
 
 // PrairieLearn proxies chat sockets through a load balancer that closes connections after 60 s
@@ -1084,6 +1090,46 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
   }
 
+  /** Proxies question preview requests for this course during an active turn. */
+  async proxyPreviewRequest(
+    request: {
+      method: string;
+      pathAndSearch: string;
+      contentType: string | null;
+      body: ArrayBuffer | null;
+    },
+    executionId: string,
+  ): Promise<Response> {
+    if (
+      this.active?.executionId !== executionId ||
+      this.active.finishing ||
+      this.record.lifecycle.status === 'stopping' ||
+      this.sandboxShutdown
+    ) {
+      return new Response('Forbidden', { status: 403 });
+    }
+    const context = this.prairieLearnContext();
+    if (!context.courseId) {
+      return new Response('Forbidden', { status: 403 });
+    }
+    const parsed = new URL(request.pathAndSearch, 'http://preview.internal');
+    if (!isAllowedCoursePreviewPath(context.courseId, request.method, parsed.pathname)) {
+      return new Response('Forbidden', { status: 403 });
+    }
+    const base = context.plUrl.endsWith('/') ? context.plUrl : `${context.plUrl}/`;
+    const target = new URL(request.pathAndSearch.replace(/^\//, ''), base);
+    const headers: Record<string, string> = { ...authHeaders(context) };
+    if (request.contentType) headers['Content-Type'] = request.contentType;
+    const response = await fetch(target, {
+      method: request.method,
+      headers,
+      body: request.method === 'POST' ? request.body : undefined,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(30_000),
+    });
+    return rewritePreviewRedirect(response, context.plUrl);
+  }
+
   /** Stop retains admission until both sandbox cleanup and SDK completion finish. */
   private async stopLive(shutdown = false) {
     const active = this.active;
@@ -1248,6 +1294,22 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
         migrateAssessmentAllowAccess: (request) =>
           migrateAssessmentAllowAccess({ ...this.prairieLearnContext(), request }),
+        previewQuestion: ({ question }) =>
+          previewQuestion({
+            context: this.prairieLearnContext(),
+            sandbox: this.sandbox,
+            source: this.record.config,
+            question,
+            onAssetsPrefix: async (assetsPrefix) => {
+              if (this.active) {
+                await this.sandbox.authorizePreview({
+                  conversationId: this.name,
+                  executionId: this.active.executionId,
+                  assetsPrefix,
+                });
+              }
+            },
+          }),
         requestCourseAction: (request) => this.requestCourseAction(request),
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
@@ -1270,6 +1332,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         }
         await this.sandbox.authorizeModel({
           model: this.record.config.model,
+          conversationId: this.name,
+          executionId,
+        });
+        await this.sandbox.authorizePreview({
           conversationId: this.name,
           executionId,
         });
