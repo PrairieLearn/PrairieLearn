@@ -616,6 +616,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
             ? ({ decision: 'approved', outcome: { status: 'unknown' } } as const)
             : UNKNOWN_SAVE;
         this.ctx.storage.kv.put(reviewKey(review.id), { ...interrupted, running: false, result });
+        if (!interrupted.result) this.emitReviewDecided(review.id, interrupted, result);
         this._record = { ...this._record, review: { ...review, result } as ReviewRecord };
         this.ctx.storage.kv.put('conversation', this._record);
       }
@@ -623,6 +624,17 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     this.setState(this.publicState);
     // offline, blocked, and waiting_for_user are stable across wakes: none requires
     // reconstructing an in-flight operation. The remaining states need explicit recovery.
+    const recover = (reason: Exclude<BlockedReason, 'usage_limit'>) => {
+      this.emit([
+        {
+          event_type: 'conversation_recovered',
+          name: this.record.lifecycle.status,
+          ok: false,
+          payload: { reason: 'do_restarted_mid_operation', sandboxId: this.record.sandboxId },
+        },
+      ]);
+      this.block(reason);
+    };
     switch (this.record.lifecycle.status) {
       case 'offline':
         // Offline awaits a message, or delivers a review result that arrived before the restart.
@@ -640,30 +652,21 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         await this.scheduleDeadline('idle', this.record.deadline?.at);
         return;
       case 'starting':
+        // Setup lost its execution handle. Resume must discard the incomplete container.
+        recover('startup_failed');
+        return;
       case 'waiting_for_agent':
       case 'stopping':
-      case 'destroying':
-      case 'suspending': {
-        const previousStatus = this.record.lifecycle.status;
-        this.emit([
-          {
-            event_type: 'conversation_recovered',
-            name: previousStatus,
-            ok: false,
-            payload: { reason: 'do_restarted_mid_operation', sandboxId: this.record.sandboxId },
-          },
-        ]);
-        this.block(
-          previousStatus === 'starting'
-            ? 'startup_failed'
-            : previousStatus === 'destroying'
-              ? 'cleanup_failed'
-              : previousStatus === 'suspending'
-                ? 'checkpoint_failed'
-                : 'runtime_failed',
-        );
+        // Native work may still be running. Resume must stop writers and checkpoint their edits.
+        recover('runtime_failed');
         return;
-      }
+      case 'destroying':
+        // The checkpoint is committed. Resume retries destruction without making another backup.
+        recover('cleanup_failed');
+        return;
+      case 'suspending':
+        // Backup was interrupted. Retain the sandbox and previous checkpoint for Resume to retry.
+        recover('checkpoint_failed');
     }
   }
 
@@ -843,7 +846,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const startedAt = Date.now();
     const turnId = this.active?.executionId;
     /** Records the request's usage once; unknown usage is charged the estimate. */
-    const finish = (usage: Usage | null) => {
+    const finish = (usage: Usage | null, ok = usage !== null && !isEmptyUsage(usage)) => {
       if (!this.providerRequests.delete(abort)) return;
       if (!usage) logEvent('provider_usage_estimated', { conversationId: this.name });
       const actual = usage ?? estimate();
@@ -855,7 +858,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           {
             event_type: 'model_request',
             name: kind,
-            ok: usage !== null && !isEmptyUsage(usage),
+            ok,
             elapsed_ms: Date.now() - startedAt,
             usage: actual,
             payload: { estimated: usage === null },
@@ -866,7 +869,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       this.recordUsage(actual);
     };
     // Nothing reads an aborted request, so its usage will never arrive.
-    abort.signal.addEventListener('abort', () => finish(null));
+    abort.signal.addEventListener('abort', () => finish(null, false));
     return { finish, signal: abort.signal };
   }
 
@@ -1026,12 +1029,15 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
 
   private forwardModelResponse(
     response: Response,
-    { finish, signal }: { finish: (usage: Usage | null) => void; signal: AbortSignal },
+    {
+      finish,
+      signal,
+    }: { finish: (usage: Usage | null, ok?: boolean) => void; signal: AbortSignal },
     tally: ModelRequestTally,
   ): Response {
     if (!response.ok) {
       // The provider does not bill a request it rejected or failed to serve.
-      finish(emptyUsage());
+      finish(emptyUsage(), false);
       return response;
     }
     if (!response.body) throw new Error('Provider returned no response body');
@@ -1055,12 +1061,12 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
             const usage = requestUsage(event);
             // A failed response that reports no usage was not billed.
             const charged = usage ?? (event.type === 'response.failed' ? emptyUsage() : null);
-            if (charged) finish(charged);
+            if (charged) finish(charged, event.type === 'response.completed');
           }
         }
       } finally {
         // Charges the estimate unless the usage was recorded above.
-        finish(null);
+        finish(null, false);
       }
     }).catch((error: unknown) => {
       // Turn completion aborts requests nothing reads anymore; that is not a failure.
@@ -1164,10 +1170,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
     try {
       const response = await this.openai('/v1/alpha/search', body, request.signal);
-      request.finish(response.ok ? usage : emptyUsage());
+      request.finish(response.ok ? usage : emptyUsage(), response.ok);
       return response;
     } catch (error) {
-      request.finish(emptyUsage());
+      request.finish(emptyUsage(), false);
       if (request.signal.aborted) return Response.json({ output: SEARCH_NOT_ADMITTED.stopped });
       throw error;
     }
@@ -1573,6 +1579,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       this.block(result.phase === 'startup' ? 'startup_failed' : 'runtime_failed', sentryEventId);
     }
     await active.sdkFinished.promise;
+    // Nothing reads a provider request that is still running after Stop, so abort it rather than
+    // pay for the rest of its output; it is charged its estimate.
+    active.finishing = true;
+    for (const abort of this.providerRequests) abort.abort();
     const assistant = lastAssistantMessage(this.messages);
     const newParts = !assistant
       ? []
@@ -1616,10 +1626,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       ],
       active.executionId,
     );
-    // Nothing reads a provider request that is still running after Stop, so abort it rather than
-    // pay for the rest of its output; it is charged its estimate.
-    active.finishing = true;
-    for (const abort of this.providerRequests) abort.abort();
     // Report the turn's remaining usage now, so Stats and the usage limits include it. This also
     // runs when limited: a request can finish after the decision that limited the turn.
     void this.keepAliveWhile(() => this.flushUsage()).catch((error: unknown) =>

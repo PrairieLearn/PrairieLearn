@@ -1,8 +1,6 @@
 import type { UIMessage } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 
-import { emptyUsage } from '@prairielearn/course-agent-types';
-
 vi.mock('cloudflare:workers', () => ({
   env: {
     PL_SERVICE_TOKEN: 'pl-secret-token',
@@ -12,12 +10,9 @@ vi.mock('cloudflare:workers', () => ({
   },
 }));
 
-const { sendTelemetry, serializePayload, toTelemetryEvents, toolCallInputs } =
-  await import('./telemetry.js');
+const { sendTelemetry, serializePayload, toolCallInputs } = await import('./telemetry.js');
 
 const state = {
-  environment: 'staging',
-  release: 'test-release',
   conversationId: 'conv-123',
   courseId: '42',
   userId: '99',
@@ -26,7 +21,7 @@ const state = {
 };
 
 describe('telemetry', () => {
-  it('redacts worker secrets and truncates payloads over 64 KiB', () => {
+  it('redacts worker secrets and strictly bounds UTF-8 bytes without splitting surrogate pairs', () => {
     const serialized = serializePayload({
       auth: 'Bearer pl-secret-token',
       old: 'pl-old-token',
@@ -40,54 +35,15 @@ describe('telemetry', () => {
     expect(serialized).not.toContain('ghp-github-secret');
     expect(serialized).toContain('[redacted]');
 
-    const huge = serializePayload({ text: 'a'.repeat(100_000) });
-    expect(huge).toBeDefined();
-    expect(huge!.length).toBeLessThanOrEqual(64 * 1024);
-    expect(JSON.parse(huge!)).toMatchObject({
-      truncated: true,
-      originalLength: expect.any(Number),
+    const quoteHeavyWithEmoji = serializePayload({
+      lines: Array.from({ length: 3000 }, (_, i) => `line "${i}" \\ path 😀`),
     });
-  });
-
-  it('projects conversation state and Usage onto Basin row columns', () => {
-    const [row] = toTelemetryEvents(
-      state,
-      [
-        {
-          event_type: 'model_request',
-          name: 'responses',
-          ok: true,
-          elapsed_ms: 420,
-          usage: {
-            ...emptyUsage(),
-            inputTokens: 1200,
-            cachedInputTokens: 800,
-            outputTokens: 300,
-            reasoningTokens: 100,
-          },
-          payload: { estimated: false },
-        },
-      ],
-      '2026-12-11T12:00:00.000Z',
-    );
-    expect(row).toEqual({
-      timestamp: '2026-12-11T12:00:00.000Z',
-      environment: 'staging',
-      release: 'test-release',
-      conversation_id: 'conv-123',
-      course_id: '42',
-      user_id: '99',
-      model: 'gpt-6.1-terra',
-      turn_id: 'turn-1',
-      event_type: 'model_request',
-      name: 'responses',
-      ok: true,
-      elapsed_ms: 420,
-      input_tokens: 1200,
-      input_tokens_cache_read: 800,
-      output_tokens: 300,
-      output_tokens_reasoning: 100,
-      payload_json: '{"estimated":false}',
+    expect(quoteHeavyWithEmoji).toBeDefined();
+    expect(Buffer.byteLength(quoteHeavyWithEmoji!, 'utf8')).toBeLessThanOrEqual(64 * 1024);
+    expect(quoteHeavyWithEmoji!).not.toMatch(/\\ud[89a-f][0-9a-f]{2}/i);
+    expect(JSON.parse(quoteHeavyWithEmoji!)).toMatchObject({
+      truncated: true,
+      originalBytes: expect.any(Number),
     });
   });
 
@@ -104,6 +60,19 @@ describe('telemetry', () => {
           actions: [{ type: 'unknown' }],
           exitCode: 1,
           output: { text: 'SyntaxError', omitted: 0 },
+        },
+      },
+      {
+        type: 'data-tool',
+        id: 'tool:cmd-interrupted',
+        data: {
+          v: 1,
+          kind: 'command',
+          status: 'interrupted',
+          command: 'sleep 30',
+          actions: [],
+          exitCode: null,
+          output: null,
         },
       },
       {
@@ -154,6 +123,7 @@ describe('telemetry', () => {
     const extracted = toolCallInputs(parts);
     expect(extracted.map((e) => ({ name: e.name, ok: e.ok }))).toEqual([
       { name: 'commandExecution', ok: false },
+      { name: 'commandExecution', ok: false },
       { name: 'fileChange', ok: true },
       { name: 'course_actions.issues_close', ok: false },
       { name: 'contextCompaction', ok: true },
@@ -164,7 +134,7 @@ describe('telemetry', () => {
     });
   });
 
-  it('dispatches via waitUntil without blocking or propagating sink failures', async () => {
+  it('dispatches via waitUntil without blocking or propagating sink or serialization failures', async () => {
     const pending: Promise<unknown>[] = [];
     const ctx = {
       waitUntil: (promise: Promise<unknown>) => {
@@ -176,20 +146,17 @@ describe('telemetry', () => {
     sendTelemetry({}, ctx, state, inputs);
     expect(pending).toHaveLength(0);
 
+    const gate = Promise.withResolvers<undefined>();
     let resolved = false;
     const slowSink = {
-      send: vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            setTimeout(() => {
-              resolved = true;
-              resolve();
-            }, 25);
-          }),
-      ),
+      send: vi.fn(async () => {
+        await gate.promise;
+        resolved = true;
+      }),
     };
     sendTelemetry({ TELEMETRY: slowSink, SENTRY_ENVIRONMENT: 'staging' }, ctx, state, inputs);
     expect(resolved).toBe(false);
+    gate.resolve(undefined);
     await Promise.all(pending);
     expect(resolved).toBe(true);
 
@@ -218,8 +185,11 @@ describe('telemetry', () => {
       state,
       inputs,
     );
+    sendTelemetry({ TELEMETRY: slowSink }, ctx, state, [
+      { event_type: 'turn_started', payload: { unserializable: 1n } },
+    ]);
     await Promise.all(pending);
-    expect(errorSpy).toHaveBeenCalledTimes(2);
+    expect(errorSpy).toHaveBeenCalledTimes(3);
     expect(errorSpy.mock.calls[0][1]).not.toContain('pl-secret-token');
     expect(errorSpy.mock.calls[1][1]).not.toContain('sk-openai-secret');
     errorSpy.mockRestore();

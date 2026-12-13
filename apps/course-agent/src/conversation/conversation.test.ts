@@ -1472,16 +1472,32 @@ it('keeps the course context when its timezone is not a zone name', () => {
   expect(CourseContextSchema.parse({ ...course, timezone: '../../etc/passwd' })).toEqual(course);
 });
 
-it('streams turn, message, model, tool, and review telemetry to Basin without blocking', async () => {
+it('streams turn, message, model, search, tool, feedback, and review telemetry to Basin', async () => {
   vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
   vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
   const emitted: Record<string, unknown>[] = [];
-  const slowSend = vi.fn(async (records: Record<string, unknown>[]) => {
-    await new Promise((resolve) => setTimeout(resolve, 10));
+  const sinkSend = vi.fn(async (records: Record<string, unknown>[]) => {
     emitted.push(...records);
   });
-  stubFetch({ usage: async () => decision() });
-  const state = fixture(new Map(), slowSend);
+  stubFetch({
+    usage: async () => decision(),
+    model: async () =>
+      new Response(
+        `data: ${JSON.stringify({
+          type: 'response.completed',
+          response: {
+            usage: {
+              input_tokens: 10_000,
+              input_tokens_details: { cached_tokens: 3_000, cache_write_tokens: 1_500 },
+              output_tokens: 2_000,
+              output_tokens_details: { reasoning_tokens: 500 },
+            },
+          },
+        })}\n\n`,
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      ),
+  });
+  const state = fixture(new Map(), sinkSend);
   const { conversation, sandbox, flushTelemetry } = state;
   await conversation.onStart();
   const connection = { send: vi.fn() };
@@ -1509,6 +1525,17 @@ it('streams turn, message, model, tool, and review telemetry to Basin without bl
   const response = await conversation.proxyModelRequest('{}', executionId);
   await response.text();
   await vi.waitFor(() => expect(metering(state.saved).unreported.inputTokens).toBe(10_000));
+  await conversation.proxySearchRequest('{}', 2, executionId);
+
+  const native = vi.mocked(SandboxTurn).mock.calls.at(-1)![1] as unknown as {
+    sendFeedback: (report: unknown) => string | null;
+  };
+  native.sendFeedback({
+    task: 'Write question',
+    kind: 'broken',
+    impact: 'friction',
+    description: 'Validator failed',
+  });
 
   await submitReview();
   const reviewId = conversation.state.reviewId!;
@@ -1548,16 +1575,21 @@ it('streams turn, message, model, tool, and review telemetry to Basin without bl
     'turn_started',
     'message',
     'model_request',
+    'model_request',
+    'agent_feedback',
     'review_decided',
     'turn_finished',
     'message',
     'tool_call',
   ]);
-  const turnFinished = emitted.find((e) => e.event_type === 'turn_finished');
-  expect(turnFinished).toMatchObject({
+  expect(emitted.find((e) => e.event_type === 'turn_finished')).toMatchObject({
     ok: true,
     input_tokens: 10_000,
+    input_tokens_cache_read: 3_000,
+    input_tokens_cache_write: 1_500,
     output_tokens: 2_000,
+    output_tokens_reasoning: 500,
+    web_search_calls: 2,
   });
   const reviewDecided = emitted.find((e) => e.event_type === 'review_decided');
   expect(reviewDecided).toMatchObject({ name: 'changes', ok: true });
@@ -1567,7 +1599,7 @@ it('streams turn, message, model, tool, and review telemetry to Basin without bl
   });
 });
 
-it('emits error, recovery, and feedback telemetry with Sentry event IDs and survives sink failures', async () => {
+it('records estimated usage before turn_finished on Stop and emits error and restart recovery telemetry', async () => {
   const emitted: Record<string, unknown>[] = [];
   let failOnce = true;
   const flakySend = vi.fn(async (records: Record<string, unknown>[]) => {
@@ -1579,7 +1611,51 @@ it('emits error, recovery, and feedback telemetry with Sentry event IDs and surv
   });
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.mocked(reportError).mockReturnValue('sentry-err-77');
-  stubFetch({ usage: async () => decision() });
+  const openStream = new ReadableStream<Uint8Array>();
+  stubFetch({
+    usage: async () => decision(),
+    model: async () =>
+      new Response(openStream, { headers: { 'Content-Type': 'text/event-stream' } }),
+  });
+
+  const stoppedState = fixture(new Map(), (records) => {
+    emitted.push(...records);
+    return Promise.resolve();
+  });
+  await stoppedState.conversation.onStart();
+  await stoppedState.conversation.persistMessages([
+    { id: 'u-stop', role: 'user', parts: [{ type: 'text', text: 'Stop mid-stream' }] },
+  ]);
+  await stoppedState.conversation.onChatMessage(undefined, { requestId: 'req-stop' });
+  const stopOptions = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
+  await stopOptions.prepare();
+  stopOptions.onReady();
+  const { executionId } = stoppedState.sandbox.authorizeModel.mock.calls.at(-1)![0];
+  await stoppedState.conversation.proxyModelRequest('x'.repeat(800), executionId);
+  const stopExecution = vi.mocked(SandboxTurn).mock.results.at(-1)!.value;
+  stopExecution.completion.resolve({ phase: 'execution', stopped: true });
+  await sdk.completeResponse('req-stop');
+  await vi.waitFor(() => expect(stoppedState.conversation.state.status).toBe('waiting_for_user'));
+  await stoppedState.flushTelemetry();
+
+  const stopEvents = emitted.splice(0);
+  expect(stopEvents.map((e) => e.event_type)).toEqual([
+    'turn_started',
+    'message',
+    'model_request',
+    'turn_finished',
+  ]);
+  expect(stopEvents[2]).toMatchObject({
+    event_type: 'model_request',
+    ok: false,
+    input_tokens: 200,
+  });
+  expect(stopEvents[3]).toMatchObject({
+    event_type: 'turn_finished',
+    ok: false,
+    input_tokens: 200,
+  });
+
   const saved = new Map<string, unknown>();
   const state = fixture(saved, flakySend);
   const { conversation, flushTelemetry } = state;
@@ -1605,13 +1681,33 @@ it('emits error, recovery, and feedback telemetry with Sentry event IDs and surv
     sentryEventId: 'sentry-err-77',
   });
 
-  // Simulate DO restart while waiting_for_agent.
   const current = saved.get('conversation') as Record<string, unknown>;
-  saved.set('conversation', { ...current, lifecycle: { status: 'waiting_for_agent' } });
+  saved.set('review:rev-interrupted', {
+    kind: 'action',
+    action: 'issues_close',
+    input: {},
+    autoApproved: true,
+    running: true,
+    result: null,
+  });
+  saved.set('conversation', {
+    ...current,
+    lifecycle: { status: 'waiting_for_agent' },
+    review: {
+      id: 'rev-interrupted',
+      kind: 'action',
+      action: 'issues_close',
+      result: null,
+      waitsForResume: false,
+    },
+  });
   const restarted = fixture(saved, flakySend);
   await restarted.conversation.onStart();
   await restarted.flushTelemetry();
 
   expect(emitted.some((e) => e.event_type === 'conversation_recovered')).toBe(true);
+  expect(
+    emitted.some((e) => e.event_type === 'review_decided' && e.name === 'action' && e.ok === false),
+  ).toBe(true);
   errorSpy.mockRestore();
 });
