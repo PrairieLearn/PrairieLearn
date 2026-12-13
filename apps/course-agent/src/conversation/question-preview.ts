@@ -1,9 +1,14 @@
-import { QuestionPreviewResponseSchema } from '@prairielearn/course-agent-types';
+import {
+  QuestionPreviewResponseSchema,
+  normalizeQuestionQid,
+} from '@prairielearn/course-agent-types';
 
 import type { ToolReply } from '../sandbox/codex.js';
 import type { CourseSandbox, CourseSource } from '../sandbox/sandbox.js';
 
 import { type PrairieLearnContext, authHeaders, errorMessage } from './prairielearn.js';
+
+export { normalizeQuestionQid };
 
 const REQUEST_TIMEOUT_MS = 30_000;
 export const PREVIEW_ORIGIN = 'http://preview.internal';
@@ -20,9 +25,63 @@ const PUBLIC_STATIC_PREFIXES = [
 
 const PUBLIC_STATIC_EXACT = new Set(['/favicon.ico', '/favicon-dev.ico']);
 
-export function normalizeQuestionQid(raw: string): string {
-  const stripped = raw.trim().replace(/^\/+|\/+$/g, '');
-  return stripped.startsWith('questions/') ? stripped.slice('questions/'.length) : stripped;
+/** Parse a path+query targeting `preview.internal`, rejecting scheme-relative `//` or backslashes. */
+export function parsePreviewPath(pathAndSearch: string): URL | null {
+  if (
+    !pathAndSearch.startsWith('/') ||
+    pathAndSearch.startsWith('//') ||
+    pathAndSearch.includes('\\')
+  ) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(pathAndSearch, PREVIEW_ORIGIN);
+  } catch {
+    return null;
+  }
+  if (
+    parsed.origin !== PREVIEW_ORIGIN ||
+    !parsed.pathname.startsWith('/') ||
+    parsed.pathname.startsWith('//') ||
+    parsed.pathname.includes('\\')
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
+/** Build a target URL on `plUrl`'s origin while preserving any configured base path prefix. */
+export function buildPlTargetUrl(plUrl: string, pathname: string, search = ''): URL {
+  if (!pathname.startsWith('/') || pathname.startsWith('//') || pathname.includes('\\')) {
+    throw new Error('Invalid preview pathname');
+  }
+  const base = new URL(plUrl);
+  const basePath = base.pathname.replace(/\/+$/, '');
+  const target = new URL(base.origin);
+  target.pathname = `${basePath}${pathname}`;
+  target.search = search;
+  if (target.origin !== base.origin) {
+    throw new Error('Preview target origin mismatch');
+  }
+  return target;
+}
+
+function validCustomAssetRoot(assetsPrefix: string | undefined): string | null {
+  if (!assetsPrefix) return null;
+  const trimmed = assetsPrefix.trim().replace(/\/+$/, '');
+  if (
+    trimmed.length <= 1 ||
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes('\\')
+  ) {
+    return null;
+  }
+  if (trimmed.startsWith('/pl') && trimmed !== '/pl/static' && !trimmed.startsWith('/pl/static/')) {
+    return null;
+  }
+  return `${trimmed}/`;
 }
 
 /** Whether `pathname` is a credential-free PrairieLearn static asset needed to render a preview. */
@@ -32,14 +91,20 @@ export function isPublicPreviewAssetPath(
   assetsPrefix = '/assets',
 ) {
   if (method !== 'GET' && method !== 'HEAD') return false;
+  if (!pathname.startsWith('/') || pathname.startsWith('//') || pathname.includes('\\')) {
+    return false;
+  }
   if (PUBLIC_STATIC_EXACT.has(pathname)) return true;
-  const customRoot = `${assetsPrefix.replace(/\/$/, '')}/`;
-  if (pathname.startsWith(customRoot)) return true;
+  const customRoot = validCustomAssetRoot(assetsPrefix);
+  if (customRoot && pathname.startsWith(customRoot)) return true;
   return PUBLIC_STATIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
 /** Whether `method` and `pathname` target an allowed question-preview route in `courseId`. */
 export function isAllowedCoursePreviewPath(courseId: string, method: string, pathname: string) {
+  if (!pathname.startsWith('/') || pathname.startsWith('//') || pathname.includes('\\')) {
+    return false;
+  }
   const prefix = `/pl/course/${courseId}/course_agent/tools/`;
   if (!pathname.startsWith(prefix)) return false;
   const relative = pathname.slice(prefix.length);
@@ -51,10 +116,11 @@ export function isAllowedCoursePreviewPath(courseId: string, method: string, pat
 
   return (
     /^question\/\d+\/preview\/variant\/\d+\/submission\/\d+$/.test(relative) ||
-    /^question\/\d+\/(?:clientFilesCourse|clientFilesQuestion|generatedFilesQuestion|file|preview\/file)\/.+$/.test(
+    /^question\/\d+\/(?:clientFilesCourse|clientFilesQuestion|generatedFilesQuestion|file|preview\/file|text|preview\/text)\/.+$/.test(
       relative,
     ) ||
     /^question\/\d+\/submission\/\d+\/file\/.+$/.test(relative) ||
+    /^clientFilesCourse\/.+$/.test(relative) ||
     /^(?:sharedElements\/course\/\d+\/)?(?:cacheableElements\/[^/]+|elements)\/.+$/.test(
       relative,
     ) ||
@@ -62,23 +128,29 @@ export function isAllowedCoursePreviewPath(courseId: string, method: string, pat
   );
 }
 
-/** Rewrite redirects onto `http://preview.internal` so the sandbox browser stays on the proxy. */
-export function rewritePreviewRedirect(response: Response, plUrl: string): Response {
+/** Strip upstream cookies and rewrite same-origin redirects onto `http://preview.internal`. */
+export function sanitizePreviewResponse(response: Response, plUrl: string): Response {
   const location = response.headers.get('Location');
-  if (!location) return response;
-  let resolved: URL;
-  try {
-    resolved = new URL(location, plUrl);
-  } catch {
-    return response;
-  }
-  const plOrigin = new URL(plUrl).origin;
-  if (resolved.origin !== plOrigin) return response;
+  const hasCookie = response.headers.has('Set-Cookie') || response.headers.has('Set-Cookie2');
+  if (!location && !hasCookie) return response;
+
   const headers = new Headers(response.headers);
-  headers.set(
-    'Location',
-    `${PREVIEW_ORIGIN}${resolved.pathname}${resolved.search}${resolved.hash}`,
-  );
+  headers.delete('Set-Cookie');
+  headers.delete('Set-Cookie2');
+
+  if (location) {
+    try {
+      const resolved = new URL(location, plUrl);
+      if (resolved.origin === new URL(plUrl).origin) {
+        headers.set(
+          'Location',
+          `${PREVIEW_ORIGIN}${resolved.pathname}${resolved.search}${resolved.hash}`,
+        );
+      }
+    } catch {
+      // Leave malformed Location untouched.
+    }
+  }
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -91,12 +163,14 @@ export async function previewQuestion({
   sandbox,
   source,
   question,
+  previewAvailable = true,
   onAssetsPrefix,
 }: {
   context: PrairieLearnContext;
   sandbox: DurableObjectStub<CourseSandbox>;
   source: CourseSource;
   question: string;
+  previewAvailable?: boolean;
   onAssetsPrefix?: (assetsPrefix: string) => Promise<void>;
 }): Promise<ToolReply> {
   if (!context.courseId) {
@@ -105,41 +179,66 @@ export async function previewQuestion({
       text: 'Question previews are unavailable. Reload the PrairieLearn page.',
     };
   }
+  if (!previewAvailable) {
+    return {
+      success: false,
+      text: 'Question previews are unavailable in this sandbox session. Start a new conversation to preview questions in the browser.',
+    };
+  }
   const qid = normalizeQuestionQid(question);
   if (!qid) {
     return { success: false, text: 'Provide a question directory path under questions/.' };
   }
 
-  const [unsavedChanges, response] = await Promise.all([
-    sandbox.hasUnsavedPathChanges(source, `questions/${qid}`).catch(() => false),
-    fetch(
-      new URL(
-        `pl/course/${context.courseId}/course_agent/tools/preview_question`,
-        context.plUrl.endsWith('/') ? context.plUrl : `${context.plUrl}/`,
-      ),
-      {
-        method: 'POST',
-        headers: { ...authHeaders(context), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: qid }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      },
-    ),
-  ]);
+  const target = buildPlTargetUrl(
+    context.plUrl,
+    `/pl/course/${context.courseId}/course_agent/tools/preview_question`,
+  );
+  const response = await fetch(target, {
+    method: 'POST',
+    headers: { ...authHeaders(context), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question: qid }),
+    redirect: 'manual',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+
+  if (response.status >= 300 && response.status < 400) {
+    return {
+      success: false,
+      text: 'Question previews are not available on this PrairieLearn server yet.',
+    };
+  }
 
   if (!response.ok) {
-    if (response.status === 404 && unsavedChanges) {
+    const message = (await errorMessage(response)) || `HTTP ${response.status}`;
+    if (response.status === 404 && !message.includes('no synced question')) {
       return {
         success: false,
-        text: `PrairieLearn does not have a synced question named "${qid}" yet, and questions/${qid} has unsaved changes in your checkout. Save and sync the changes with request_changes first, then preview it.`,
+        text: 'Question previews are not available on this PrairieLearn server yet.',
       };
     }
-    return { success: false, text: await errorMessage(response) };
+    if (response.status === 404) {
+      const unsaved = await sandbox
+        .hasUnsavedPathChanges(source, `questions/${qid}`)
+        .catch(() => false);
+      if (unsaved) {
+        return {
+          success: false,
+          text: `PrairieLearn does not have a synced question named "${qid}" yet, and questions/${qid} has unsaved changes in your checkout. Save and sync the changes with request_changes first, then preview it.`,
+        };
+      }
+    }
+    return { success: false, text: message };
   }
 
   const preview = QuestionPreviewResponseSchema.parse(await response.json());
   if (preview.assetsPrefix && preview.assetsPrefix !== '/assets') {
     await onAssetsPrefix?.(preview.assetsPrefix);
   }
+
+  const unsavedChanges = await sandbox
+    .hasUnsavedPathChanges(source, `questions/${preview.qid}`, preview.commitHash ?? undefined)
+    .catch(() => false);
 
   const lines = [
     `Preview URL: ${PREVIEW_ORIGIN}${preview.previewPath}`,

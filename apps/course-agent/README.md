@@ -90,7 +90,7 @@ Skills in `container/skills/` are copied to `/etc/codex/skills`, where Codex loa
 - `copy-course-instance-to-new-term` copies a course instance for a new term: it maps every date onto the new term's academic calendar by week of instruction and removes per-student rules.
 - `share-course-content` shares questions with other courses or publicly, shares assessments and course instances publicly and stops sharing.
 
-Skills must work with what the sandbox has: the course checkout, the tools in the image, web search, and the course data tools. The agent can't open PrairieLearn pages or sync the course itself, so a skill has it submit edits for review and tell staff what to check afterwards.
+Skills must work with what the sandbox has: the course checkout, the tools in the image, web search, `preview_question` with `agent-browser` for synced question previews, and the course data tools. The agent can't sync the course itself, so a skill has it submit edits for review and preview synced questions or tell staff what else to check afterwards.
 
 ## Web access
 

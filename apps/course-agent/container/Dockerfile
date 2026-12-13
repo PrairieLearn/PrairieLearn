@@ -37,8 +37,9 @@ COPY --from=agent-browser /opt/agent-browser/agent-browser /opt/agent-browser/ag
 RUN printf '%s\n' \
   '#!/bin/sh' \
   'export AGENT_BROWSER_EXECUTABLE_PATH="${AGENT_BROWSER_EXECUTABLE_PATH:-/usr/bin/chromium}"' \
-  'export AGENT_BROWSER_ARGS="${AGENT_BROWSER_ARGS:---no-sandbox,--disable-gpu,--disable-dev-shm-usage}"' \
-  'export AGENT_BROWSER_SCREENSHOT_DIR="${AGENT_BROWSER_SCREENSHOT_DIR:-/workspace/session/course-data}"' \
+  'export AGENT_BROWSER_ARGS="${AGENT_BROWSER_ARGS:---no-sandbox,--disable-gpu,--disable-dev-shm-usage,--disable-background-networking}"' \
+  'export AGENT_BROWSER_SCREENSHOT_DIR="${AGENT_BROWSER_SCREENSHOT_DIR:-/workspace/session/home/.cache/screenshots}"' \
+  'mkdir -p "$AGENT_BROWSER_SCREENSHOT_DIR"' \
   'exec /opt/agent-browser/agent-browser "$@"' \
   > /usr/local/bin/agent-browser \
   && chmod 0755 /usr/local/bin/agent-browser

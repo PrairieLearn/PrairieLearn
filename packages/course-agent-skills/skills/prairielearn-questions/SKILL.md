@@ -25,7 +25,7 @@ The staff request decides what the question asks. The course's existing question
    - check any HTML lint diagnostics or sync errors/warnings returned by `preview_question`;
    - open the returned `http://preview.internal/...` URL with `agent-browser open "<url>"` and check `agent-browser errors` and `agent-browser console`;
    - inspect interactive controls with `agent-browser snapshot -i`, test both a wrong and a correct answer with **Save & Grade**, and test **New variant** to confirm randomization and feedback panels work;
-   - take a screenshot (`agent-browser screenshot`) and view the PNG to check MathJax rendering, figures, and visual layout (keep screenshots outside the course checkout; `/workspace/session/course-data` is the default).
+   - take a full-page screenshot (`agent-browser wait 500 && agent-browser screenshot --full`) and view the PNG to check MathJax rendering, figures, and visual layout (keep screenshots outside the course checkout; `/workspace/session/home/.cache/screenshots` is the default).
 7. In your summary, name each course pattern you deliberately didn't follow and why, for example "the existing questions put the input inside the question panel, which hides the correct answer after grading, so this one puts it outside". Offer to fix the pattern in other questions instead of fixing it unasked.
 
 ## Rules

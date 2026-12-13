@@ -651,9 +651,16 @@ export const QuestionPreviewResponseSchema = z.object({
   title: z.string().nullable(),
   previewPath: z.string().startsWith('/pl/'),
   assetsPrefix: z.string().startsWith('/').optional(),
+  commitHash: z.string().nullable().optional(),
   syncErrors: z.string().nullable(),
   syncWarnings: z.string().nullable(),
   diagnostics: z.array(QuestionPreviewDiagnosticSchema),
 });
 
 export type QuestionPreviewResponse = z.infer<typeof QuestionPreviewResponseSchema>;
+
+export function normalizeQuestionQid(raw: string): string {
+  const stripped = raw.trim().replace(/^\/+|\/+$/g, '');
+  if (stripped === 'questions') return '';
+  return stripped.startsWith('questions/') ? stripped.slice('questions/'.length) : stripped;
+}

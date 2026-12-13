@@ -649,12 +649,39 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     const previewUrl = `${locals.siteUrl}${previewMeta.previewPath}`;
     const pageRes = await fetch(previewUrl, { headers: owner });
     assert.equal(pageRes.status, 200);
+    assert.isNull(pageRes.headers.get('set-cookie'));
     const html = await pageRes.text();
     assert.include(html, 'question-container');
     assert.include(html, 'Save &amp; Grade');
     assert.include(html, 'New variant');
     assert.notInclude(html, 'id="course-nav"');
     assert.notInclude(html, 'Copy question');
+
+    // Blocks viewing or submitting against a student's assessment variant.
+    const [studentVariant] = await getRows(`${dataUrl}/variants`, owner, {
+      select: ['id'],
+      filters: [{ column: 'qid', op: 'eq', value: 'addNumbers' }],
+      limit: 1,
+    });
+    const studentVariantId = z.string().parse(studentVariant.id);
+    const studentViewRes = await fetch(`${previewUrl}?variant_id=${studentVariantId}`, {
+      headers: owner,
+    });
+    assert.equal(studentViewRes.status, 403);
+    const studentPostRes = await fetch(previewUrl, {
+      method: 'POST',
+      headers: {
+        ...owner,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        __action: 'grade',
+        __variant_id: studentVariantId,
+        c: '0',
+      }),
+      redirect: 'manual',
+    });
+    assert.equal(studentPostRes.status, 403);
 
     const variantMatch = /name="__variant_id"\s+value="(\d+)"/.exec(html);
     assert.isNotNull(variantMatch);

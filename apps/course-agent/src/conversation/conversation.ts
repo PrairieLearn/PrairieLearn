@@ -87,9 +87,11 @@ import { buildInstructions, describePageLocation } from './instructions.js';
 import { resolveNavigation } from './navigation.js';
 import { authHeaders } from './prairielearn.js';
 import {
+  buildPlTargetUrl,
   isAllowedCoursePreviewPath,
+  parsePreviewPath,
   previewQuestion,
-  rewritePreviewRedirect,
+  sanitizePreviewResponse,
 } from './question-preview.js';
 import { generateTitle } from './title.js';
 
@@ -451,6 +453,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private autoApprovingReviewId: string | null = null;
   /** In-flight approval request, so overlapping decisions wait for PrairieLearn's answer. */
   private applyingReview: Promise<void> | null = null;
+  private previewAssetsPrefix: string | undefined;
+  private previewAvailable = true;
   private readonly uploadQuota = new UploadQuota(async () => {
     // The delimiter leaves out thumbnails, which are one level down and don't count.
     const { objects } = await this.env.CHECKPOINTS.list({
@@ -1112,12 +1116,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (!context.courseId) {
       return new Response('Forbidden', { status: 403 });
     }
-    const parsed = new URL(request.pathAndSearch, 'http://preview.internal');
-    if (!isAllowedCoursePreviewPath(context.courseId, request.method, parsed.pathname)) {
+    const parsed = parsePreviewPath(request.pathAndSearch);
+    if (!parsed || !isAllowedCoursePreviewPath(context.courseId, request.method, parsed.pathname)) {
       return new Response('Forbidden', { status: 403 });
     }
-    const base = context.plUrl.endsWith('/') ? context.plUrl : `${context.plUrl}/`;
-    const target = new URL(request.pathAndSearch.replace(/^\//, ''), base);
+    const target = buildPlTargetUrl(context.plUrl, parsed.pathname, parsed.search);
     const headers: Record<string, string> = { ...authHeaders(context) };
     if (request.contentType) headers['Content-Type'] = request.contentType;
     const response = await fetch(target, {
@@ -1127,7 +1130,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       redirect: 'manual',
       signal: AbortSignal.timeout(30_000),
     });
-    return rewritePreviewRedirect(response, context.plUrl);
+    return sanitizePreviewResponse(response, context.plUrl);
   }
 
   /** Stop retains admission until both sandbox cleanup and SDK completion finish. */
@@ -1300,8 +1303,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
             sandbox: this.sandbox,
             source: this.record.config,
             question,
+            previewAvailable: this.previewAvailable,
             onAssetsPrefix: async (assetsPrefix) => {
-              if (this.active) {
+              this.previewAssetsPrefix = assetsPrefix;
+              if (this.active && this.previewAvailable) {
                 await this.sandbox.authorizePreview({
                   conversationId: this.name,
                   executionId: this.active.executionId,
@@ -1335,10 +1340,17 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           conversationId: this.name,
           executionId,
         });
-        await this.sandbox.authorizePreview({
-          conversationId: this.name,
-          executionId,
-        });
+        try {
+          await this.sandbox.authorizePreview({
+            conversationId: this.name,
+            executionId,
+            assetsPrefix: this.previewAssetsPrefix,
+          });
+          this.previewAvailable = true;
+        } catch {
+          // A pre-deploy CourseSandbox DO still running an active sandbox lacks authorizePreview.
+          this.previewAvailable = false;
+        }
         const toWrite = [...attachmentsToWrite(earlier, null, startup), ...attachments];
         if (toWrite.length > 0) await this.sandbox.writeAttachments(this.name, toWrite);
         if (reviewResultDelivery) await this.advanceLocalBaseline(reviewResultDelivery.review);

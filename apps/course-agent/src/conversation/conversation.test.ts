@@ -1457,6 +1457,7 @@ it('proxies allowed question preview requests only during the active turn for th
       status: 302,
       headers: {
         Location: '/pl/course/1/course_agent/tools/question/7/preview?variant_id=12',
+        'Set-Cookie': 'pl2_session=stripped',
         'X-Forwarded-Auth': new Headers(init?.headers).get('Authorization') ?? '',
       },
     });
@@ -1486,12 +1487,26 @@ it('proxies allowed question preview requests only during the active turn for th
       executionId,
     );
     expect(ok.status).toBe(302);
+    expect(ok.headers.get('Set-Cookie')).toBeNull();
     expect(ok.headers.get('Location')).toBe(
       'http://preview.internal/pl/course/1/course_agent/tools/question/7/preview?variant_id=12',
     );
     expect(ok.headers.get('X-Forwarded-Auth')).toBe('Bearer test-token');
 
-    // Blocks cross-course previews, non-preview tool endpoints, and stale execution IDs.
+    // Blocks triple-slash SSRF paths, cross-course previews, non-preview tool endpoints, and stale execution IDs.
+    expect(
+      (
+        await state.conversation.proxyPreviewRequest(
+          {
+            method: 'GET',
+            pathAndSearch: '///evil.example.com/pl/course/1/course_agent/tools/question/7/preview',
+            contentType: null,
+            body: null,
+          },
+          executionId,
+        )
+      ).status,
+    ).toBe(403);
     expect(
       (
         await state.conversation.proxyPreviewRequest(

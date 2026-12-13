@@ -3,26 +3,45 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CourseSandbox } from '../sandbox/sandbox.js';
 
 import {
+  buildPlTargetUrl,
   isAllowedCoursePreviewPath,
   isPublicPreviewAssetPath,
   normalizeQuestionQid,
+  parsePreviewPath,
   previewQuestion,
-  rewritePreviewRedirect,
+  sanitizePreviewResponse,
 } from './question-preview.js';
 
 describe('question preview helpers', () => {
-  it('normalizes question directory paths', () => {
+  it('normalizes question directory paths including bare questions/', () => {
     expect(normalizeQuestionQid('addVectors')).toBe('addVectors');
     expect(normalizeQuestionQid('questions/kinematics/freeFall/')).toBe('kinematics/freeFall');
-    expect(normalizeQuestionQid('/questions/q1/')).toBe('q1');
+    expect(normalizeQuestionQid('/questions/')).toBe('');
   });
 
-  it('allows only read-only public static asset paths', () => {
+  it('rejects scheme-relative and backslash paths to prevent SSRF', () => {
+    expect(parsePreviewPath('/pl/course/1/course_agent/tools/question/4/preview?x=1')?.href).toBe(
+      'http://preview.internal/pl/course/1/course_agent/tools/question/4/preview?x=1',
+    );
+    expect(
+      parsePreviewPath('///evil.example.com/pl/course/1/course_agent/tools/question/4/preview'),
+    ).toBeNull();
+    expect(parsePreviewPath('//evil.example.com/assets/app.js')).toBeNull();
+    expect(parsePreviewPath('/\\evil.example.com/assets/app.js')).toBeNull();
+    expect(() => buildPlTargetUrl('https://us.prairielearn.com', '//evil.example.com/x')).toThrow();
+    expect(buildPlTargetUrl('https://pl.test/sub', '/assets/app.js', '?v=1').href).toBe(
+      'https://pl.test/sub/assets/app.js?v=1',
+    );
+  });
+
+  it('allows only read-only public static asset paths and rejects broad custom prefixes', () => {
     expect(isPublicPreviewAssetPath('GET', '/assets/build/question.js')).toBe(true);
     expect(isPublicPreviewAssetPath('HEAD', '/pl/static/elements/pl-figure.css')).toBe(true);
     expect(isPublicPreviewAssetPath('GET', '/cdn-assets/build/app.css', '/cdn-assets')).toBe(true);
+    expect(isPublicPreviewAssetPath('GET', '/pl/course/1/settings', '/')).toBe(false);
+    expect(isPublicPreviewAssetPath('GET', '/pl/course/1/settings', '/pl/course')).toBe(false);
+    expect(isPublicPreviewAssetPath('GET', '//evil.example/assets/a.js')).toBe(false);
     expect(isPublicPreviewAssetPath('POST', '/assets/build/question.js')).toBe(false);
-    expect(isPublicPreviewAssetPath('GET', '/pl/course/1/settings')).toBe(false);
   });
 
   it('allows only scoped question preview and asset paths for the bound course', () => {
@@ -51,7 +70,14 @@ describe('question preview helpers', () => {
       isAllowedCoursePreviewPath(
         '10',
         'GET',
-        '/pl/course/10/course_agent/tools/cacheableElements/abc123/my-el/my-el.js',
+        '/pl/course/10/course_agent/tools/clientFilesCourse/shared.png',
+      ),
+    ).toBe(true);
+    expect(
+      isAllowedCoursePreviewPath(
+        '10',
+        'GET',
+        '/pl/course/10/course_agent/tools/sharedElements/course/2/elements/el/el.js',
       ),
     ).toBe(true);
     expect(
@@ -68,26 +94,25 @@ describe('question preview helpers', () => {
         '/pl/course/10/course_agent/tools/actions/close_issues',
       ),
     ).toBe(false);
-    expect(isAllowedCoursePreviewPath('10', 'GET', '/pl/course/10/question/4/settings')).toBe(
-      false,
-    );
   });
 
-  it('rewrites same-origin redirects onto http://preview.internal', () => {
-    const redirected = rewritePreviewRedirect(
+  it('strips Set-Cookie headers and rewrites only same-origin redirects', () => {
+    const sanitized = sanitizePreviewResponse(
       new Response(null, {
         status: 302,
         headers: {
           Location: '/pl/course/1/course_agent/tools/question/4/preview?variant_id=8',
+          'Set-Cookie': 'pl2_session=secret',
         },
       }),
       'https://us.prairielearn.com',
     );
-    expect(redirected.headers.get('Location')).toBe(
+    expect(sanitized.headers.get('Set-Cookie')).toBeNull();
+    expect(sanitized.headers.get('Location')).toBe(
       'http://preview.internal/pl/course/1/course_agent/tools/question/4/preview?variant_id=8',
     );
 
-    const external = rewritePreviewRedirect(
+    const external = sanitizePreviewResponse(
       new Response(null, {
         status: 302,
         headers: { Location: 'https://evil.example/phish' },
@@ -97,53 +122,75 @@ describe('question preview helpers', () => {
     expect(external.headers.get('Location')).toBe('https://evil.example/phish');
   });
 
-  it('returns preview URL, unsaved-checkout notice, and lint diagnostics', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      Response.json({
-        questionId: '42',
-        qid: 'addVectors',
-        title: 'Add two vectors',
-        previewPath: '/pl/course/1/course_agent/tools/question/42/preview',
-        assetsPrefix: '/custom-assets',
-        syncErrors: null,
-        syncWarnings: 'Unused tag',
-        diagnostics: [
-          {
-            line: 5,
-            column: 3,
-            severity: 'warning',
-            message: 'Use pl-figure instead of img.',
-          },
-        ],
-      }),
-    );
+  it('returns preview URL, passes synced commit hash, and distinguishes old PL servers', async () => {
+    const commitHash = 'b'.repeat(40);
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        Response.json({
+          questionId: '42',
+          qid: 'addVectors',
+          title: 'Add two vectors',
+          previewPath: '/pl/course/1/course_agent/tools/question/42/preview',
+          assetsPrefix: '/custom-assets',
+          commitHash,
+          syncErrors: null,
+          syncWarnings: 'Unused tag',
+          diagnostics: [
+            {
+              line: 5,
+              column: 3,
+              severity: 'warning',
+              message: 'Use pl-figure instead of img.',
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ message: 'Not found.' }, { status: 404 }));
+
     const onAssetsPrefix = vi.fn(async () => {});
-    const sandbox = {
-      hasUnsavedPathChanges: vi.fn(async () => true),
-    } as unknown as DurableObjectStub<CourseSandbox>;
+    const hasUnsavedPathChanges = vi.fn(async () => true);
+    const sandbox = { hasUnsavedPathChanges } as unknown as DurableObjectStub<CourseSandbox>;
+    const context = {
+      plUrl: 'https://pl.test',
+      serviceToken: 'tok',
+      conversationId: 'conv-1',
+      courseId: '1',
+    };
+    const source = { type: 'github' as const, repository: 'Org/course', branch: 'main' };
 
     try {
       const reply = await previewQuestion({
-        context: {
-          plUrl: 'https://pl.test',
-          serviceToken: 'tok',
-          conversationId: 'conv-1',
-          courseId: '1',
-        },
+        context,
         sandbox,
-        source: { type: 'local', archiveKey: 'k', directory: '.' },
+        source,
         question: 'questions/addVectors/',
         onAssetsPrefix,
       });
 
       expect(reply.success).toBe(true);
+      expect(hasUnsavedPathChanges).toHaveBeenCalledWith(
+        source,
+        'questions/addVectors',
+        commitHash,
+      );
       expect(reply.text).toContain(
         'Preview URL: http://preview.internal/pl/course/1/course_agent/tools/question/42/preview',
       );
       expect(reply.text).toContain('has unsaved edits in your checkout');
-      expect(reply.text).toContain('Sync warnings:\nUnused tag');
       expect(reply.text).toContain('line 5:3 [warning] Use pl-figure instead of img.');
       expect(onAssetsPrefix).toHaveBeenCalledWith('/custom-assets');
+
+      const oldServer = await previewQuestion({
+        context,
+        sandbox,
+        source,
+        question: 'addVectors',
+      });
+      expect(oldServer).toEqual({
+        success: false,
+        text: 'Question previews are not available on this PrairieLearn server yet.',
+      });
     } finally {
       fetchSpy.mockRestore();
     }

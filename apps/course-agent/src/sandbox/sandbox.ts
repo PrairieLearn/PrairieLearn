@@ -27,8 +27,10 @@ import {
   uploadKey,
 } from '../conversation/attachments.js';
 import {
+  buildPlTargetUrl,
   isPublicPreviewAssetPath,
-  rewritePreviewRedirect,
+  parsePreviewPath,
+  sanitizePreviewResponse,
 } from '../conversation/question-preview.js';
 import { logEvent, reportError } from '../monitoring.js';
 
@@ -312,19 +314,16 @@ export class CourseAgentPreviewOutbound extends WorkerEntrypoint<
 > {
   override async fetch(request: Request) {
     const url = new URL(request.url);
-    if (url.hostname !== 'preview.internal') {
+    if (url.hostname !== 'preview.internal' || !parsePreviewPath(url.pathname + url.search)) {
       return new Response('Forbidden', { status: 403 });
     }
     if (isPublicPreviewAssetPath(request.method, url.pathname, this.ctx.props.assetsPrefix)) {
-      const base = this.env.PL_SERVICE_URL.endsWith('/')
-        ? this.env.PL_SERVICE_URL
-        : `${this.env.PL_SERVICE_URL}/`;
-      const target = new URL((url.pathname + url.search).replace(/^\//, ''), base);
+      const target = buildPlTargetUrl(this.env.PL_SERVICE_URL, url.pathname, url.search);
       const response = await fetch(target, {
         method: request.method,
         redirect: 'manual',
       });
-      return rewritePreviewRedirect(response, this.env.PL_SERVICE_URL);
+      return sanitizePreviewResponse(response, this.env.PL_SERVICE_URL);
     }
     if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'POST') {
       return new Response('Forbidden', { status: 403 });
@@ -507,8 +506,12 @@ export class CourseSandbox extends DurableObject<Env> {
     );
   }
 
-  /** Whether `relativePath` in the course checkout differs from the saved baseline. */
-  async hasUnsavedPathChanges(source: CourseSource, relativePath: string): Promise<boolean> {
+  /** Whether `relativePath` in the course checkout differs from the synced baseline. */
+  async hasUnsavedPathChanges(
+    source: CourseSource,
+    relativePath: string,
+    syncedCommitHash?: string,
+  ): Promise<boolean> {
     const course = `${SESSION}/course`;
     const git = async (...args: string[]) => {
       const result = await this.exec(
@@ -517,10 +520,29 @@ export class CourseSandbox extends DurableObject<Env> {
       );
       return new TextDecoder().decode(result.stdout);
     };
-    const baseCommit =
-      source.type === 'local'
-        ? (await git('rev-parse', '--verify', `${LOCAL_SAVED_REF}^{commit}`)).trim()
-        : await githubReviewBase(git, source.branch);
+    let baseCommit: string | null = null;
+    if (source.type === 'local') {
+      baseCommit = (await git('rev-parse', '--verify', `${LOCAL_SAVED_REF}^{commit}`)).trim();
+    } else if (syncedCommitHash && /^[0-9a-f]{40}$/.test(syncedCommitHash)) {
+      const hasCommit = await git(
+        'rev-parse',
+        '--verify',
+        '--quiet',
+        `${syncedCommitHash}^{commit}`,
+      )
+        .then(() => true)
+        .catch(() => false);
+      if (hasCommit) {
+        baseCommit = syncedCommitHash;
+      } else {
+        const fetched = await git('fetch', '--depth', '1', 'origin', syncedCommitHash)
+          .then(() => true)
+          .catch(() => false);
+        if (fetched) baseCommit = syncedCommitHash;
+      }
+    }
+    baseCommit ??=
+      source.type === 'local' ? LOCAL_SAVED_REF : await githubReviewBase(git, source.branch);
     const tracked = await git(
       'diff',
       '--relative',

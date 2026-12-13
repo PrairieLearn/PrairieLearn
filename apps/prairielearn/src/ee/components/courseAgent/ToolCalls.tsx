@@ -2,7 +2,7 @@ import clsx from 'clsx';
 import { Fragment, type ReactNode, useEffect, useId, useState } from 'react';
 import { z } from 'zod';
 
-import type { Clip, ToolCall } from '@prairielearn/course-agent-types';
+import { type Clip, type ToolCall, normalizeQuestionQid } from '@prairielearn/course-agent-types';
 
 import { ChatDiff, preloadDiffHighlighting } from './ChatDiff.js';
 
@@ -17,10 +17,6 @@ const isCourseData = (call: ToolCall) =>
 
 /** Reading its skills is how the agent checks how this kind of work is done. */
 const usesSkills = (call: ToolCall) => call.kind === 'command' && call.command.includes(SKILLS_DIR);
-
-/** Commands that inspect a rendered question in the sandbox's headless browser. */
-const usesPreviewBrowser = (call: ToolCall) =>
-  call.kind === 'command' && /\bagent-browser\b/.test(call.command);
 
 const PreviewArgumentsSchema = z.object({ question: z.string().min(1) });
 
@@ -133,10 +129,6 @@ function classify(call: ToolCall): Action[] {
         const words = 'PrairieLearn guidance';
         return [{ verb: 'check', subject: [words], tally: { words } }];
       }
-      if (usesPreviewBrowser(call)) {
-        const words = 'question preview';
-        return [{ verb: 'check', subject: [words], tally: { words } }];
-      }
       const actions = knownActions(call);
       if (!actions) {
         // A closed step has room for one line; the whole command is in its details.
@@ -228,7 +220,10 @@ function classify(call: ToolCall): Action[] {
         let question: string | undefined;
         try {
           const parsed = PreviewArgumentsSchema.safeParse(JSON.parse(call.arguments.text));
-          if (parsed.success) question = parsed.data.question;
+          if (parsed.success) {
+            const normalized = normalizeQuestionQid(parsed.data.question);
+            question = normalized || parsed.data.question;
+          }
         } catch {
           // Arguments are still streaming or malformed.
         }

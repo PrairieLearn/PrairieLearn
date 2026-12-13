@@ -133,7 +133,10 @@ it('fetches static assets without credentials and forwards preview routes to Con
   const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
     new Response(null, {
       status: 302,
-      headers: { Location: '/assets/node_modules/abc/mathjax/tex-svg.js' },
+      headers: {
+        Location: '/assets/node_modules/abc/mathjax/tex-svg.js',
+        'Set-Cookie': 'pl2_session=should_be_stripped',
+      },
     }),
   );
   try {
@@ -141,6 +144,7 @@ it('fetches static assets without credentials and forwards preview routes to Con
       new Request('http://preview.internal/node_modules/mathjax/tex-svg.js'),
     );
     expect(assetRes.status).toBe(302);
+    expect(assetRes.headers.get('Set-Cookie')).toBeNull();
     expect(assetRes.headers.get('Location')).toBe(
       'http://preview.internal/assets/node_modules/abc/mathjax/tex-svg.js',
     );
@@ -149,6 +153,12 @@ it('fetches static assets without credentials and forwards preview routes to Con
 
     const wrongHost = await outbound.fetch(new Request('http://example.com/assets/app.js'));
     expect(wrongHost.status).toBe(403);
+
+    const tripleSlash = await outbound.fetch(
+      new Request('http://preview.internal///evil.example.com/assets/app.js'),
+    );
+    expect(tripleSlash.status).toBe(403);
+    expect(fetchSpy).toHaveBeenCalledOnce();
 
     const previewRes = await outbound.fetch(
       new Request(
