@@ -1,5 +1,6 @@
 import type Stripe from 'stripe';
 
+import { cache } from '@prairielearn/cache';
 import { HttpStatusError } from '@prairielearn/error';
 import { runInTransactionAsync } from '@prairielearn/postgres';
 
@@ -496,6 +497,77 @@ export async function createCourseAgentCheckoutSession({
   return { url: session.url };
 }
 
+async function getOrCreateCourseAgentPortalConfigurationId(extraProductPrice?: {
+  productId: string;
+  priceId: string;
+}): Promise<string> {
+  const productPrices = new Map<string, Set<string>>();
+  for (const plan of config.courseAgentPlans) {
+    const price = await getRecurringPriceForProduct(plan.stripeProductId);
+    const prices = productPrices.get(plan.stripeProductId) ?? new Set<string>();
+    prices.add(price.priceId);
+    productPrices.set(plan.stripeProductId, prices);
+  }
+  if (extraProductPrice) {
+    const prices = productPrices.get(extraProductPrice.productId) ?? new Set<string>();
+    prices.add(extraProductPrice.priceId);
+    productPrices.set(extraProductPrice.productId, prices);
+  }
+
+  const products = Array.from(productPrices.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([product, prices]) => ({
+      product,
+      prices: Array.from(prices).sort(),
+    }));
+  const plansKey = products.map((p) => `${p.product}:${p.prices.join('|')}`).join(',');
+  const cacheKey = `v1:stripe:course_agent_portal_config:${plansKey}`;
+
+  const cached = await cache.get<string>(cacheKey);
+  if (cached) return cached;
+
+  const stripe = getStripeClient();
+  const existing = await stripe.billingPortal.configurations.list({ active: true, limit: 100 });
+  const matched = existing.data.find(
+    (entry) =>
+      entry.metadata?.prairielearn_type === COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE &&
+      entry.metadata.prairielearn_plans_key === plansKey,
+  );
+  if (matched) {
+    cache.set(cacheKey, matched.id, 1000 * 60 * 60);
+    return matched.id;
+  }
+
+  const created = await stripe.billingPortal.configurations.create({
+    business_profile: {
+      headline: 'Manage your Scout subscription',
+    },
+    features: {
+      invoice_history: { enabled: true },
+      payment_method_update: { enabled: true },
+      subscription_cancel: {
+        enabled: true,
+        mode: 'at_period_end',
+      },
+      subscription_update:
+        products.length > 0
+          ? {
+              enabled: true,
+              default_allowed_updates: ['price'],
+              proration_behavior: 'always_invoice',
+              products,
+            }
+          : { enabled: false },
+    },
+    metadata: {
+      prairielearn_type: COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE,
+      prairielearn_plans_key: plansKey,
+    },
+  });
+  cache.set(cacheKey, created.id, 1000 * 60 * 60);
+  return created.id;
+}
+
 export async function createCourseAgentPortalSession({
   user,
   host,
@@ -520,6 +592,11 @@ export async function createCourseAgentPortalSession({
   }
 
   const stripe = getStripeClient();
+  const configurationId = await getOrCreateCourseAgentPortalConfigurationId(
+    activeSub
+      ? { productId: activeSub.stripe_product_id, priceId: activeSub.stripe_price_id }
+      : undefined,
+  );
 
   if (targetPlanId && activeSub) {
     const targetPlan = findCourseAgentPlanById(targetPlanId);
@@ -537,6 +614,7 @@ export async function createCourseAgentPortalSession({
     const syncReturnUrl = `${host}/pl/course_agent/billing/return?subscription_id=${encodeURIComponent(activeSub.stripe_subscription_id)}&return_to=${encodeURIComponent(safeReturnPath)}`;
     const session = await stripe.billingPortal.sessions.create({
       customer: freshUser.stripe_customer_id,
+      configuration: configurationId,
       return_url: fullReturnUrl,
       flow_data: {
         type: 'subscription_update_confirm',
@@ -555,6 +633,7 @@ export async function createCourseAgentPortalSession({
 
   const session = await stripe.billingPortal.sessions.create({
     customer: freshUser.stripe_customer_id,
+    configuration: configurationId,
     return_url: fullReturnUrl,
   });
   return { url: session.url };

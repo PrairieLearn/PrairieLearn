@@ -198,6 +198,10 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         },
       },
       billingPortal: {
+        configurations: {
+          list: vi.fn().mockResolvedValue({ data: [] }),
+          create: vi.fn().mockResolvedValue({ id: 'bpc_test_123' }),
+        },
         sessions: {
           create: vi.fn().mockResolvedValue({
             url: 'https://billing.stripe.com/p/session/bps_test_123',
