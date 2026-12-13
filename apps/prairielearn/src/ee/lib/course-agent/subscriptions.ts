@@ -503,21 +503,14 @@ export async function createCourseAgentCheckoutSession({
   return { url: session.url };
 }
 
-async function getOrCreateCourseAgentPortalConfigurationId(extraProductPrice?: {
-  productId: string;
-  priceId: string;
-}): Promise<string> {
+async function getOrCreateCourseAgentPortalConfigurationId(
+  allowedUpdateProducts?: { productId: string; priceId: string }[],
+): Promise<string> {
   const productPrices = new Map<string, Set<string>>();
-  for (const plan of config.courseAgentPlans) {
-    const price = await getRecurringPriceForProduct(plan.stripeProductId);
-    const prices = productPrices.get(plan.stripeProductId) ?? new Set<string>();
-    prices.add(price.priceId);
-    productPrices.set(plan.stripeProductId, prices);
-  }
-  if (extraProductPrice) {
-    const prices = productPrices.get(extraProductPrice.productId) ?? new Set<string>();
-    prices.add(extraProductPrice.priceId);
-    productPrices.set(extraProductPrice.productId, prices);
+  for (const entry of allowedUpdateProducts ?? []) {
+    const prices = productPrices.get(entry.productId) ?? new Set<string>();
+    prices.add(entry.priceId);
+    productPrices.set(entry.productId, prices);
   }
 
   const products = Array.from(productPrices.entries())
@@ -526,8 +519,11 @@ async function getOrCreateCourseAgentPortalConfigurationId(extraProductPrice?: {
       product,
       prices: Array.from(prices).sort(),
     }));
-  const plansKey = products.map((p) => `${p.product}:${p.prices.join('|')}`).join(',');
-  const cacheKey = `v1:stripe:course_agent_portal_config:${plansKey}`;
+  const plansKey =
+    products.length > 0
+      ? products.map((p) => `${p.product}:${p.prices.join('|')}`).join(',')
+      : 'manage_only';
+  const cacheKey = `v2:stripe:course_agent_portal_config:${plansKey}`;
 
   const cached = await cache.get<string>(cacheKey);
   if (cached) return cached;
@@ -598,16 +594,18 @@ export async function createCourseAgentPortalSession({
   }
 
   const stripe = getStripeClient();
-  const configurationId = await getOrCreateCourseAgentPortalConfigurationId(
-    activeSub
-      ? { productId: activeSub.stripe_product_id, priceId: activeSub.stripe_price_id }
-      : undefined,
-  );
 
   if (targetPlanId && activeSub) {
     const targetPlan = findCourseAgentPlanById(targetPlanId);
     if (!targetPlan) {
       throw new HttpStatusError(400, 'Unknown Scout plan.');
+    }
+    const currentMultiplier = resolveSubscriptionPlan(activeSub)?.multiplier ?? 1;
+    if (targetPlan.multiplier <= currentMultiplier) {
+      throw new HttpStatusError(
+        400,
+        'Downgrades are not available mid-cycle. Cancel your current plan and re-subscribe after it ends.',
+      );
     }
     const [stripeSub, targetPrice] = await Promise.all([
       stripe.subscriptions.retrieve(activeSub.stripe_subscription_id),
@@ -617,6 +615,11 @@ export async function createCourseAgentPortalSession({
     if (!item) {
       throw new Error(`Stripe subscription ${activeSub.stripe_subscription_id} has no items.`);
     }
+    // Include only the current and target higher-tier plan so Stripe never exposes lower tiers.
+    const configurationId = await getOrCreateCourseAgentPortalConfigurationId([
+      { productId: activeSub.stripe_product_id, priceId: activeSub.stripe_price_id },
+      { productId: targetPlan.stripeProductId, priceId: targetPrice.priceId },
+    ]);
     const syncReturnUrl = `${host}/pl/course_agent/billing/return?subscription_id=${encodeURIComponent(activeSub.stripe_subscription_id)}&return_to=${encodeURIComponent(safeReturnPath)}`;
     const session = await stripe.billingPortal.sessions.create({
       customer: freshUser.stripe_customer_id,
@@ -637,6 +640,8 @@ export async function createCourseAgentPortalSession({
     return { url: session.url };
   }
 
+  // General subscription management disables plan switching so downgrades go through cancellation.
+  const configurationId = await getOrCreateCourseAgentPortalConfigurationId();
   const session = await stripe.billingPortal.sessions.create({
     customer: freshUser.stripe_customer_id,
     configuration: configurationId,

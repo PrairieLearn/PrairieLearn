@@ -590,6 +590,19 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           returnPath: '/pl/course/1/course_admin',
         });
         expect(upgradePortal.url).toBe('https://billing.stripe.com/p/session/bps_test_123');
+        expect(mockStripe.billingPortal.configurations.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            features: expect.objectContaining({
+              subscription_update: expect.objectContaining({
+                enabled: true,
+                products: [
+                  { product: MAX_PRODUCT_ID, prices: [MAX_PRICE_ID] },
+                  { product: PRO_PRODUCT_ID, prices: [PRO_PRICE_ID] },
+                ],
+              }),
+            }),
+          }),
+        );
         expect(mockStripe.billingPortal.sessions.create).toHaveBeenCalledWith(
           expect.objectContaining({
             customer: 'cus_created_test',
@@ -603,13 +616,56 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           }),
         );
 
+        // Once on Max, downgrading mid-cycle to Pro is rejected and canUpgrade is false.
+        const maxSub = makeStripeSubscription({
+          id: 'sub_trpc_1',
+          customerId: 'cus_created_test',
+          userId: '1',
+          productId: MAX_PRODUCT_ID,
+          priceId: MAX_PRICE_ID,
+          status: 'active',
+        });
+        await syncStripeCourseAgentSubscription({ subscription: maxSub, userId: '1' });
+
+        const maxStatus = await trpcClient.courseAgentBilling.status.query();
+        expect(maxStatus.billing.currentPlanId).toBe('max');
+        expect(maxStatus.billing.canUpgrade).toBe(false);
+        expect(maxStatus.billing.canManageSubscription).toBe(true);
+
+        await expect(
+          trpcClient.courseAgentBilling.createPortalSession.mutate({
+            targetPlanId: 'pro',
+            returnPath: '/pl/settings',
+          }),
+        ).rejects.toThrow(/Downgrades are not available mid-cycle/);
+        await expect(
+          trpcClient.courseAgentBilling.createCheckout.mutate({
+            planId: 'pro',
+            returnPath: '/pl/settings',
+          }),
+        ).rejects.toThrow(/Downgrades are not available mid-cycle/);
+
+        // General Manage subscription portal disables plan switching so downgrades require canceling.
+        mockStripe.billingPortal.configurations.create.mockClear();
+        const generalPortal = await trpcClient.courseAgentBilling.createPortalSession.mutate({
+          returnPath: '/pl/settings',
+        });
+        expect(generalPortal.url).toBe('https://billing.stripe.com/p/session/bps_test_123');
+        expect(mockStripe.billingPortal.configurations.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            features: expect.objectContaining({
+              subscription_update: { enabled: false },
+            }),
+          }),
+        );
+
         // Even if the feature flag is turned off later, an active subscriber can still view
         // status and open the general portal to cancel or manage billing.
         await withConfig(
           { features: { ...config.features, 'course-agent-subscriptions': false } },
           async () => {
             const subStatus = await trpcClient.courseAgentBilling.status.query();
-            expect(subStatus.billing.currentPlanId).toBe('pro');
+            expect(subStatus.billing.currentPlanId).toBe('max');
             expect(subStatus.billing.canUpgrade).toBe(false);
             expect(subStatus.billing.canManageSubscription).toBe(true);
 
