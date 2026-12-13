@@ -1506,12 +1506,7 @@ it('streams turn, message, model, tool, and review telemetry to Basin without bl
   options.onAccepted('native-turn');
   const { executionId } = sandbox.authorizeModel.mock.calls.at(-1)![0];
 
-  const response = await conversation.proxyModelRequest(
-    JSON.stringify({
-      client_metadata: { 'x-codex-turn-metadata': JSON.stringify({ request_kind: 'turn' }) },
-    }),
-    executionId,
-  );
+  const response = await conversation.proxyModelRequest('{}', executionId);
   await response.text();
   await vi.waitFor(() => expect(metering(state.saved).unreported.inputTokens).toBe(10_000));
 

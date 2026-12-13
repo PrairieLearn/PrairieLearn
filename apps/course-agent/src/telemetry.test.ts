@@ -1,6 +1,8 @@
 import type { UIMessage } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 
+import { emptyUsage } from '@prairielearn/course-agent-types';
+
 vi.mock('cloudflare:workers', () => ({
   env: {
     PL_SERVICE_TOKEN: 'pl-secret-token',
@@ -10,49 +12,20 @@ vi.mock('cloudflare:workers', () => ({
   },
 }));
 
-const {
-  TELEMETRY_EVENT_COLUMNS,
-  buildTelemetryEvents,
-  extractToolCallEvents,
-  sanitizeMessageForTelemetry,
-  sendTelemetry,
-  serializePayload,
-} = await import('./telemetry.js');
+const { sendTelemetry, serializePayload, toTelemetryEvents, toolCallInputs } =
+  await import('./telemetry.js');
 
-const base = {
-  timestamp: '2026-12-11T12:00:00.000Z',
+const state = {
   environment: 'staging',
   release: 'test-release',
-  conversation_id: 'conv-123',
-  course_id: '42',
-  user_id: '99',
+  conversationId: 'conv-123',
+  courseId: '42',
+  userId: '99',
   model: 'gpt-6.1-terra',
-  turn_id: 'turn-1',
+  turnId: 'turn-1',
 };
 
 describe('telemetry', () => {
-  it('exposes all 17 Basin schema columns', () => {
-    expect(TELEMETRY_EVENT_COLUMNS).toEqual([
-      'timestamp',
-      'environment',
-      'release',
-      'conversation_id',
-      'course_id',
-      'user_id',
-      'model',
-      'turn_id',
-      'event_type',
-      'name',
-      'ok',
-      'elapsed_ms',
-      'input_tokens',
-      'input_tokens_cache_read',
-      'output_tokens',
-      'output_tokens_reasoning',
-      'payload_json',
-    ]);
-  });
-
   it('redacts worker secrets and truncates payloads over 64 KiB', () => {
     const serialized = serializePayload({
       auth: 'Bearer pl-secret-token',
@@ -76,63 +49,50 @@ describe('telemetry', () => {
     });
   });
 
-  it('strips inline data URLs from file parts while keeping upload references and text', () => {
-    const message: UIMessage = {
-      id: 'm1',
-      role: 'user',
-      parts: [
-        { type: 'text', text: 'Create a new question' },
+  it('projects conversation state and Usage onto Basin row columns', () => {
+    const [row] = toTelemetryEvents(
+      state,
+      [
         {
-          type: 'file',
-          mediaType: 'image/png',
-          filename: 'diagram.png',
-          url: 'data:image/png;base64,AAAA',
-        },
-        {
-          type: 'file',
-          mediaType: 'application/pdf',
-          filename: 'syllabus.pdf',
-          url: 'upload:file-1',
-        },
-      ],
-    };
-
-    expect(sanitizeMessageForTelemetry(message)).toEqual({
-      id: 'm1',
-      role: 'user',
-      parts: [
-        { type: 'text', text: 'Create a new question' },
-        {
-          type: 'file',
-          mediaType: 'image/png',
-          filename: 'diagram.png',
-          url: '[data-url-omitted]',
-        },
-        {
-          type: 'file',
-          mediaType: 'application/pdf',
-          filename: 'syllabus.pdf',
-          url: 'upload:file-1',
+          event_type: 'model_request',
+          name: 'responses',
+          ok: true,
+          elapsed_ms: 420,
+          usage: {
+            ...emptyUsage(),
+            inputTokens: 1200,
+            cachedInputTokens: 800,
+            outputTokens: 300,
+            reasoningTokens: 100,
+          },
+          payload: { estimated: false },
         },
       ],
+      '2026-12-11T12:00:00.000Z',
+    );
+    expect(row).toEqual({
+      timestamp: '2026-12-11T12:00:00.000Z',
+      environment: 'staging',
+      release: 'test-release',
+      conversation_id: 'conv-123',
+      course_id: '42',
+      user_id: '99',
+      model: 'gpt-6.1-terra',
+      turn_id: 'turn-1',
+      event_type: 'model_request',
+      name: 'responses',
+      ok: true,
+      elapsed_ms: 420,
+      input_tokens: 1200,
+      input_tokens_cache_read: 800,
+      output_tokens: 300,
+      output_tokens_reasoning: 100,
+      payload_json: '{"estimated":false}',
     });
   });
 
-  it('extracts all ToolCall variants and skips baseline tool part IDs', () => {
+  it('extracts all ToolCall variants into tool_call inputs', () => {
     const parts: UIMessage['parts'] = [
-      {
-        type: 'data-tool',
-        id: 'tool:old',
-        data: {
-          v: 1,
-          kind: 'command',
-          status: 'completed',
-          command: 'ls',
-          actions: [{ type: 'listFiles', path: null }],
-          exitCode: 0,
-          output: { text: 'questions\n', omitted: 0 },
-        },
-      },
       {
         type: 'data-tool',
         id: 'tool:cmd-fail',
@@ -191,15 +151,14 @@ describe('telemetry', () => {
       },
     ];
 
-    const extracted = extractToolCallEvents(parts, base, new Set(['tool:old']));
-    expect(extracted).toHaveLength(4);
+    const extracted = toolCallInputs(parts);
     expect(extracted.map((e) => ({ name: e.name, ok: e.ok }))).toEqual([
       { name: 'commandExecution', ok: false },
       { name: 'fileChange', ok: true },
       { name: 'course_actions.issues_close', ok: false },
       { name: 'contextCompaction', ok: true },
     ]);
-    expect(JSON.parse(extracted[0].payload_json!)).toMatchObject({
+    expect(extracted[0].payload).toMatchObject({
       id: 'tool:cmd-fail',
       exitCode: 1,
     });
@@ -212,13 +171,11 @@ describe('telemetry', () => {
         pending.push(promise);
       },
     };
-    const events = buildTelemetryEvents(base, [{ event_type: 'turn_started', ok: true }]);
+    const inputs = [{ event_type: 'turn_started', ok: true }];
 
-    // No-op when sink is absent.
-    sendTelemetry(undefined, ctx, events);
+    sendTelemetry({}, ctx, state, inputs);
     expect(pending).toHaveLength(0);
 
-    // Slow sink returns immediately before resolving.
     let resolved = false;
     const slowSink = {
       send: vi.fn(
@@ -231,25 +188,36 @@ describe('telemetry', () => {
           }),
       ),
     };
-    sendTelemetry(slowSink, ctx, events);
+    sendTelemetry({ TELEMETRY: slowSink, SENTRY_ENVIRONMENT: 'staging' }, ctx, state, inputs);
     expect(resolved).toBe(false);
     await Promise.all(pending);
     expect(resolved).toBe(true);
 
-    // Sync throw and async rejection are both swallowed cleanly.
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const throwingSink = {
-      send: vi.fn(() => {
-        throw new Error('sync boom pl-secret-token');
-      }),
-    };
-    const rejectingSink = {
-      send: vi.fn(async () => {
-        throw new Error('async boom sk-openai-secret');
-      }),
-    };
-    sendTelemetry(throwingSink, ctx, events);
-    sendTelemetry(rejectingSink, ctx, events);
+    sendTelemetry(
+      {
+        TELEMETRY: {
+          send: vi.fn(() => {
+            throw new Error('sync boom pl-secret-token');
+          }),
+        },
+      },
+      ctx,
+      state,
+      inputs,
+    );
+    sendTelemetry(
+      {
+        TELEMETRY: {
+          send: vi.fn(async () => {
+            throw new Error('async boom sk-openai-secret');
+          }),
+        },
+      },
+      ctx,
+      state,
+      inputs,
+    );
     await Promise.all(pending);
     expect(errorSpy).toHaveBeenCalledTimes(2);
     expect(errorSpy.mock.calls[0][1]).not.toContain('pl-secret-token');

@@ -1,41 +1,10 @@
 import type { UIMessage } from 'ai';
 
-import { ToolCallSchema } from '@prairielearn/course-agent-types';
+import { ToolCallSchema, type Usage } from '@prairielearn/course-agent-types';
 
 import { redactSecrets } from './monitoring.js';
 
 const MAX_PAYLOAD_CHARS = 64 * 1024;
-
-export const TELEMETRY_EVENT_COLUMNS = [
-  'timestamp',
-  'environment',
-  'release',
-  'conversation_id',
-  'course_id',
-  'user_id',
-  'model',
-  'turn_id',
-  'event_type',
-  'name',
-  'ok',
-  'elapsed_ms',
-  'input_tokens',
-  'input_tokens_cache_read',
-  'output_tokens',
-  'output_tokens_reasoning',
-  'payload_json',
-] as const;
-
-export type TelemetryEventType =
-  | 'turn_started'
-  | 'turn_finished'
-  | 'message'
-  | 'model_request'
-  | 'tool_call'
-  | 'review_decided'
-  | 'conversation_blocked'
-  | 'conversation_recovered'
-  | 'agent_feedback';
 
 export interface TelemetryEvent {
   timestamp: string;
@@ -46,7 +15,7 @@ export interface TelemetryEvent {
   user_id?: string;
   model?: string;
   turn_id?: string;
-  event_type: TelemetryEventType;
+  event_type: string;
   name?: string;
   ok?: boolean;
   elapsed_ms?: number;
@@ -57,34 +26,27 @@ export interface TelemetryEvent {
   payload_json?: string;
 }
 
-export type TelemetryBase = Pick<
-  TelemetryEvent,
-  | 'timestamp'
-  | 'environment'
-  | 'release'
-  | 'conversation_id'
-  | 'course_id'
-  | 'user_id'
-  | 'model'
-  | 'turn_id'
->;
-
-export type TelemetryDraft = Omit<TelemetryEvent, keyof TelemetryBase | 'payload_json'> & {
+export interface TelemetryInput {
+  event_type: string;
+  name?: string;
+  ok?: boolean;
+  elapsed_ms?: number;
+  usage?: Usage;
   payload?: unknown;
-};
+}
+
+export interface TelemetryState {
+  environment: string;
+  release: string;
+  conversationId: string;
+  courseId?: string;
+  userId?: string;
+  model?: string;
+  turnId?: string;
+}
 
 export interface TelemetrySink {
   send(records: TelemetryEvent[]): Promise<void>;
-}
-
-export type TelemetryEnv = Env & { TELEMETRY?: TelemetrySink };
-
-export function telemetrySink(env: TelemetryEnv): TelemetrySink | undefined {
-  return env.TELEMETRY;
-}
-
-export interface TelemetryContext {
-  waitUntil(promise: Promise<unknown>): void;
 }
 
 /** Serialize and redact event metadata, capping oversized payloads at 64 KiB. */
@@ -101,123 +63,120 @@ export function serializePayload(payload: unknown): string | undefined {
   });
 }
 
-/** Strip inline data URLs from message file parts before streaming to Basin. */
-export function sanitizeMessageForTelemetry(message: UIMessage) {
-  return {
-    id: message.id,
-    role: message.role,
-    parts: message.parts.map((part) => {
-      if (part.type === 'file' && typeof part.url === 'string' && part.url.startsWith('data:')) {
-        return {
-          type: 'file',
-          mediaType: part.mediaType,
-          filename: part.filename,
-          url: '[data-url-omitted]',
-        };
-      }
-      return part;
-    }),
-  };
-}
-
-/** Build one `tool_call` event per completed/failed tool part on a turn's assistant message. */
-export function extractToolCallEvents(
-  parts: UIMessage['parts'],
-  base: TelemetryBase,
-  skipPartIds?: ReadonlySet<string>,
+/** Project conversation state and event inputs into flat Basin rows. */
+export function toTelemetryEvents(
+  state: TelemetryState,
+  inputs: TelemetryInput[],
+  timestamp = new Date().toISOString(),
 ): TelemetryEvent[] {
-  const events: TelemetryEvent[] = [];
-  for (const part of parts) {
-    if (part.type !== 'data-tool') continue;
-    const partId = 'id' in part && typeof part.id === 'string' ? part.id : undefined;
-    if (partId && skipPartIds?.has(partId)) continue;
-    const parsed = ToolCallSchema.safeParse(part.data);
-    if (!parsed.success) continue;
-    const tool = parsed.data;
-    switch (tool.kind) {
-      case 'command':
-        events.push({
-          ...base,
-          event_type: 'tool_call',
-          name: 'commandExecution',
-          ok: tool.exitCode !== null ? tool.exitCode === 0 : tool.status === 'completed',
-          payload_json: serializePayload({
-            id: partId,
-            command: tool.command,
-            exitCode: tool.exitCode,
-            status: tool.status,
-            actions: tool.actions,
-          }),
-        });
-        break;
-      case 'fileChange':
-        events.push({
-          ...base,
-          event_type: 'tool_call',
-          name: 'fileChange',
-          ok: tool.status === 'completed',
-          payload_json: serializePayload({
-            id: partId,
-            status: tool.status,
-            fileCount: tool.changes.length + tool.omittedChanges,
-            changes: tool.changes.map((change) => ({
-              path: change.path,
-              change: change.change,
-              added: change.added,
-              removed: change.removed,
-            })),
-          }),
-        });
-        break;
-      case 'tool':
-        events.push({
-          ...base,
-          event_type: 'tool_call',
-          name: tool.server ? `${tool.server}.${tool.tool}` : tool.tool,
-          ok: !tool.error && tool.status === 'completed',
-          payload_json: serializePayload({
-            id: partId,
-            status: tool.status,
-            server: tool.server,
-            tool: tool.tool,
-            arguments: tool.arguments,
-            error: tool.error,
-          }),
-        });
-        break;
-      case 'compaction':
-        events.push({
-          ...base,
-          event_type: 'tool_call',
-          name: 'contextCompaction',
-          ok: tool.status === 'completed',
-          payload_json: serializePayload({ id: partId, status: tool.status }),
-        });
-        break;
-    }
-  }
-  return events;
-}
-
-/** Format draft events into Basin rows sharing the same timestamp and conversation context. */
-export function buildTelemetryEvents(
-  base: TelemetryBase,
-  drafts: TelemetryDraft[],
-): TelemetryEvent[] {
-  return drafts.map(({ payload, ...rest }) => ({
-    ...base,
+  return inputs.map(({ usage, payload, ...rest }) => ({
+    timestamp,
+    environment: state.environment,
+    release: state.release,
+    conversation_id: state.conversationId,
+    ...(state.courseId ? { course_id: state.courseId } : {}),
+    ...(state.userId ? { user_id: state.userId } : {}),
+    ...(state.model ? { model: state.model } : {}),
+    ...(state.turnId ? { turn_id: state.turnId } : {}),
     ...rest,
+    ...(usage
+      ? {
+          input_tokens: usage.inputTokens,
+          input_tokens_cache_read: usage.cachedInputTokens,
+          output_tokens: usage.outputTokens,
+          output_tokens_reasoning: usage.reasoningTokens,
+        }
+      : {}),
     ...(payload !== undefined ? { payload_json: serializePayload(payload) } : {}),
   }));
 }
 
-/** Dispatch telemetry asynchronously off the turn critical path. */
+/** Extract one `tool_call` input per `data-tool` part on a turn's assistant output. */
+export function toolCallInputs(parts: UIMessage['parts']): TelemetryInput[] {
+  const inputs: TelemetryInput[] = [];
+  for (const part of parts) {
+    if (part.type !== 'data-tool') continue;
+    const id = 'id' in part && typeof part.id === 'string' ? part.id : undefined;
+    const parsed = ToolCallSchema.safeParse(part.data);
+    if (!parsed.success) continue;
+    const tool = parsed.data;
+    if (tool.kind === 'command') {
+      inputs.push({
+        event_type: 'tool_call',
+        name: 'commandExecution',
+        ok: tool.exitCode !== null ? tool.exitCode === 0 : tool.status === 'completed',
+        payload: {
+          id,
+          command: tool.command,
+          exitCode: tool.exitCode,
+          status: tool.status,
+          actions: tool.actions,
+        },
+      });
+    } else if (tool.kind === 'fileChange') {
+      inputs.push({
+        event_type: 'tool_call',
+        name: 'fileChange',
+        ok: tool.status === 'completed',
+        payload: {
+          id,
+          status: tool.status,
+          fileCount: tool.changes.length + tool.omittedChanges,
+          changes: tool.changes.map(({ path, change, added, removed }) => ({
+            path,
+            change,
+            added,
+            removed,
+          })),
+        },
+      });
+    } else if (tool.kind === 'tool') {
+      inputs.push({
+        event_type: 'tool_call',
+        name: tool.server ? `${tool.server}.${tool.tool}` : tool.tool,
+        ok: !tool.error && tool.status === 'completed',
+        payload: {
+          id,
+          status: tool.status,
+          server: tool.server,
+          tool: tool.tool,
+          arguments: tool.arguments,
+          error: tool.error,
+        },
+      });
+    } else {
+      inputs.push({
+        event_type: 'tool_call',
+        name: 'contextCompaction',
+        ok: tool.status === 'completed',
+        payload: { id, status: tool.status },
+      });
+    }
+  }
+  return inputs;
+}
+
+/** Dispatch telemetry off the turn critical path without propagating sink failures. */
 export function sendTelemetry(
-  sink: TelemetrySink | undefined,
-  ctx: TelemetryContext,
-  events: TelemetryEvent[],
+  bindings: {
+    TELEMETRY?: TelemetrySink;
+    SENTRY_ENVIRONMENT?: string;
+    VERSION_METADATA?: { id?: string };
+  },
+  ctx: { waitUntil(promise: Promise<unknown>): void },
+  state: Omit<TelemetryState, 'environment' | 'release'>,
+  inputs: TelemetryInput[],
 ) {
-  if (!sink || events.length === 0) return;
+  const sink = bindings.TELEMETRY;
+  if (!sink || inputs.length === 0) return;
+  const events = toTelemetryEvents(
+    {
+      environment: bindings.SENTRY_ENVIRONMENT ?? 'development',
+      release: bindings.VERSION_METADATA?.id ?? 'unknown',
+      ...state,
+    },
+    inputs,
+  );
   ctx.waitUntil(
     Promise.resolve()
       .then(() => sink.send(events))
