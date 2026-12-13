@@ -7,11 +7,12 @@ import { appErrorFormatter } from '@prairielearn/trpc/server';
 import { UserSchema } from '../../lib/db-types.js';
 import type { ResLocalsForPage } from '../../lib/res-locals.js';
 
-export function createContext({ res }: CreateExpressContextOptions) {
+export function createContext({ req, res }: CreateExpressContextOptions) {
   const locals = res.locals as ResLocalsForPage<'plain'>;
   return {
     authn_user: locals.authn_user,
     locals,
+    req,
   };
 }
 

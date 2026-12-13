@@ -88,16 +88,22 @@ export function CourseAgentPanel({
   courseId,
   courseShortName,
   authnUserId,
+  timezone,
   trpcCsrfToken,
+  userTrpcCsrfToken,
   chatCsrfToken,
+  billingEnabled,
   initialOpen,
   showConversationStats,
 }: {
   courseId: string;
   courseShortName: string | null;
   authnUserId: string;
+  timezone: string;
   trpcCsrfToken: string;
+  userTrpcCsrfToken: string;
   chatCsrfToken: string;
+  billingEnabled: boolean;
   initialOpen: boolean;
   showConversationStats: boolean;
 }) {
@@ -199,8 +205,11 @@ export function CourseAgentPanel({
             courseId={courseId}
             courseShortName={courseShortName}
             authnUserId={authnUserId}
+            timezone={timezone}
             trpcCsrfToken={trpcCsrfToken}
+            userTrpcCsrfToken={userTrpcCsrfToken}
             chatCsrfToken={chatCsrfToken}
+            billingEnabled={billingEnabled}
             active={open}
             showConversationStats={showConversationStats}
             onClose={closePanel}

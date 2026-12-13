@@ -1,0 +1,16 @@
+columns
+    created_at: timestamp with time zone not null default now()
+    expires_at: timestamp with time zone
+    multiplier: double precision not null
+    reason: text not null default ''::text
+    updated_at: timestamp with time zone not null default now()
+    user_id: bigint not null
+
+indexes
+    course_agent_limit_overrides_pkey: PRIMARY KEY (user_id) USING btree (user_id)
+
+check constraints
+    course_agent_limit_overrides_multiplier_check: CHECK (multiplier > 0::double precision)
+
+foreign-key constraints
+    course_agent_limit_overrides_user_id_fkey: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE

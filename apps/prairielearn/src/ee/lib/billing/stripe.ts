@@ -1,7 +1,13 @@
 import Stripe from 'stripe';
 
 import { cache } from '@prairielearn/cache';
-import { execute, loadSqlEquiv, runInTransactionAsync } from '@prairielearn/postgres';
+import {
+  execute,
+  loadSqlEquiv,
+  queryOptionalScalar,
+  runInTransactionAsync,
+} from '@prairielearn/postgres';
+import { IdSchema } from '@prairielearn/zod';
 
 import { config } from '../../../lib/config.js';
 import { selectAndLockUser, selectUserById } from '../../../models/user.js';
@@ -56,6 +62,16 @@ export async function getOrCreateStripeCustomerId(
   return updatedUser.stripe_customer_id;
 }
 
+export async function selectOptionalUserIdByStripeCustomerId(
+  stripe_customer_id: string,
+): Promise<string | null> {
+  return await queryOptionalScalar(
+    sql.select_user_id_by_stripe_customer_id,
+    { stripe_customer_id },
+    IdSchema,
+  );
+}
+
 function stripeProductCacheKey(id: string): string {
   return `v1:stripe:product:${id}`;
 }
@@ -80,7 +96,7 @@ export async function clearStripeProductCache(id: string) {
   await cache.del(cacheKey);
 }
 
-async function getDefaultPriceForStripeProduct(id: string): Promise<Stripe.Price> {
+export async function getDefaultPriceForStripeProduct(id: string): Promise<Stripe.Price> {
   const product = await getStripeProduct(id);
 
   // We instructed Stripe to expand the `default_price` field, so this should

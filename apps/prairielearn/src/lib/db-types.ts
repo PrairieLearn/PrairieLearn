@@ -758,6 +758,32 @@ export const CourseAgentUsageReportSchema = z.object({
 });
 export type CourseAgentUsageReport = z.infer<typeof CourseAgentUsageReportSchema>;
 
+export const CourseAgentSubscriptionSchema = z.object({
+  cancel_at_period_end: z.boolean(),
+  created_at: DateFromISOString,
+  current_period_end: DateFromISOString.nullable(),
+  id: IdSchema,
+  plan_id: z.string(),
+  status: z.string(),
+  stripe_price_id: z.string(),
+  stripe_product_id: z.string(),
+  stripe_subscription_id: z.string(),
+  updated_at: DateFromISOString,
+  usage_reset_at: DateFromISOString.nullable(),
+  user_id: IdSchema,
+});
+export type CourseAgentSubscription = z.infer<typeof CourseAgentSubscriptionSchema>;
+
+export const CourseAgentLimitOverrideSchema = z.object({
+  created_at: DateFromISOString,
+  expires_at: DateFromISOString.nullable(),
+  multiplier: z.number(),
+  reason: z.string(),
+  updated_at: DateFromISOString,
+  user_id: IdSchema,
+});
+export type CourseAgentLimitOverride = z.infer<typeof CourseAgentLimitOverrideSchema>;
+
 export const CourseSchema = z.object({
   ai_grading_free_credit_redemptions_used: z.number(),
   announcement_color: z.string().nullable(),
@@ -1961,6 +1987,8 @@ export const TableNames = [
   'chunks',
   'client_fingerprints',
   'course_agent_conversations',
+  'course_agent_limit_overrides',
+  'course_agent_subscriptions',
   'course_agent_usage_reports',
   'course_agent_user_settings',
   'course_instance_access_rules',

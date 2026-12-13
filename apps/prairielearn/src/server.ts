@@ -684,6 +684,11 @@ export async function initExpress(): Promise<Express> {
       '/pl/course_agent/panel_settings',
       (await import('./ee/pages/courseAgentPanelSettings/courseAgentPanelSettings.js')).default,
     );
+    app.use(
+      '/pl/course_agent/billing/return',
+      (await import('./middlewares/forbidAccessInExamMode.js')).default,
+      (await import('./ee/pages/courseAgentBillingReturn/courseAgentBillingReturn.js')).default,
+    );
   }
 
   app.use('/pl/workspace/:workspace_id(\\d+)', [

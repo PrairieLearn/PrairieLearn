@@ -8,6 +8,7 @@ import type { TableName } from '../lib/db-types.js';
  */
 export const requiredTableFields = {
   ai_grading_credit_checkout_sessions: ['course_instance_id'],
+  course_agent_subscriptions: ['subject_user_id'],
   course_instances: ['course_instance_id'],
   course_instance_ai_grading_credentials: ['course_instance_id'],
   courses: ['course_id'],
@@ -32,6 +33,10 @@ export type SupportedTableActionCombination =
   | {
       tableName: 'ai_grading_credit_checkout_sessions';
       actionDetail?: 'refund' | null;
+    }
+  | {
+      tableName: 'course_agent_subscriptions';
+      actionDetail?: 'stripe_sync' | null;
     }
   | {
       tableName: 'course_instances';

@@ -14,8 +14,10 @@ import { parseRequestBody } from '@prairielearn/zod';
 import { PageLayout } from '../../components/PageLayout.js';
 import { UserSettingsPurchasesCard } from '../../ee/lib/billing/components/UserSettingsPurchasesCard.js';
 import { getPurchasesForUser } from '../../ee/lib/billing/purchases.js';
+import { courseAgentSubscriptionsEnabled } from '../../ee/lib/course-agent/subscriptions.js';
 import { getMcpResource } from '../../ee/mcp/oauth/config.js';
 import { selectAgentConnections } from '../../ee/mcp/oauth/connections.js';
+import { selectOptionalActiveCourseAgentSubscriptionForUser } from '../../ee/models/course-agent-subscription.js';
 import { deleteOauthGrantForUser } from '../../ee/models/oauth-record.js';
 import { getClientIpAddress } from '../../lib/client-ip.js';
 import { UserAccessTokenSchema } from '../../lib/client/safe-db-types.js';
@@ -82,6 +84,17 @@ router.get(
         agents: await selectAgentConnections(authn_user.id),
       };
     });
+    const showScoutPlan = await run(async () => {
+      if (!isEnterprise() || isExamMode) return false;
+      const [enabled, activeSubscription] = await Promise.all([
+        courseAgentSubscriptionsEnabled({
+          institution_id: authn_user.institution_id,
+          user_id: authn_user.id,
+        }),
+        selectOptionalActiveCourseAgentSubscriptionForUser(authn_user.id),
+      ]);
+      return enabled || activeSubscription !== null;
+    });
     const trpcCsrfToken = generatePrefixCsrfToken(
       { url: getUserTrpcUrl(), authn_user_id: authn_user.id },
       config.secretKey,
@@ -114,6 +127,7 @@ router.get(
                 accessTokens={isExamMode ? [] : UserAccessTokenSchema.array().parse(accessTokens)}
                 newAccessTokens={isExamMode ? [] : newAccessTokens}
                 agentConnections={agentConnections}
+                showScoutPlan={showScoutPlan}
                 timezone={authn_institution.display_timezone}
                 isExamMode={isExamMode}
                 csrfToken={res.locals.__csrf_token}

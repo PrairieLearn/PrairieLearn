@@ -10,6 +10,10 @@ import { tryWithKeyRing } from '../../../lib/key-ring.js';
 import { selectInstitutionForCourseInstance } from '../../../models/institution.js';
 import { clearStripeProductCache, getStripeClient } from '../../lib/billing/stripe.js';
 import {
+  COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE,
+  syncStripeCourseAgentSubscription,
+} from '../../lib/course-agent/subscriptions.js';
+import {
   getCreditCheckoutSessionByStripeId,
   processCreditPurchase,
 } from '../../models/ai-grading-credit-checkout-sessions.js';
@@ -42,6 +46,14 @@ function constructEvent(req: Request) {
 }
 
 async function handleSessionUpdate(session: Stripe.Checkout.Session) {
+  if (
+    session.mode === 'subscription' &&
+    session.metadata?.prairielearn_type === COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE
+  ) {
+    await handleCourseAgentSubscriptionSessionUpdate(session);
+    return;
+  }
+
   if (session.payment_status !== 'paid') return;
 
   if (session.metadata?.prairielearn_type === 'ai_grading_credits') {
@@ -50,6 +62,20 @@ async function handleSessionUpdate(session: Stripe.Checkout.Session) {
   }
 
   await handlePlanGrantSessionUpdate(session);
+}
+
+async function handleCourseAgentSubscriptionSessionUpdate(session: Stripe.Checkout.Session) {
+  if (!session.subscription) return;
+  const stripe = getStripeClient();
+  const subscription =
+    typeof session.subscription === 'string'
+      ? await stripe.subscriptions.retrieve(session.subscription)
+      : session.subscription;
+  await syncStripeCourseAgentSubscription({
+    subscription,
+    userId: session.metadata?.prairielearn_user_id,
+    agentUserId: session.metadata?.prairielearn_user_id ?? null,
+  });
 }
 
 async function handleAiGradingCreditSessionUpdate(session: Stripe.Checkout.Session) {
@@ -129,6 +155,12 @@ router.post(
     ) {
       const session = event.data.object;
       await handleSessionUpdate(session);
+    } else if (
+      event.type === 'customer.subscription.created' ||
+      event.type === 'customer.subscription.updated' ||
+      event.type === 'customer.subscription.deleted'
+    ) {
+      await syncStripeCourseAgentSubscription({ subscription: event.data.object });
     } else if (event.type === 'product.updated') {
       const product = event.data.object;
       const productId = product.id;

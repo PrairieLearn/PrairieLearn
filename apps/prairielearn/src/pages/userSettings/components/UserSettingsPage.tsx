@@ -6,6 +6,7 @@ import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert, QueryClientProviderDebug } from '@prairielearn/trpc/react';
 
 import { FriendlyDate } from '../../../components/FriendlyDate.js';
+import { ScoutPlanCard } from '../../../ee/components/courseAgent/ScoutPlanCard.js';
 import type { UserAccessToken } from '../../../lib/client/safe-db-types.js';
 import { createUserTrpcClient } from '../../../trpc/user/client.js';
 import { TRPCProvider, useTRPC } from '../../../trpc/user/context.js';
@@ -32,6 +33,7 @@ interface UserSettingsPageProps {
   newAccessTokens: string[];
   /** Null when the user can't connect agents. */
   agentConnections: AgentConnections | null;
+  showScoutPlan: boolean;
   timezone: string;
   isExamMode: boolean;
   csrfToken: string;
@@ -47,6 +49,7 @@ export function UserSettingsPage({
   accessTokens,
   newAccessTokens,
   agentConnections,
+  showScoutPlan,
   timezone,
   isExamMode,
   csrfToken,
@@ -69,6 +72,8 @@ export function UserSettingsPage({
         />
 
         <UserSettingsCard initialEnableSingleKeyShortcuts={initialEnableSingleKeyShortcuts} />
+
+        {showScoutPlan && <ScoutPlanCard timezone={timezone} />}
 
         <PersonalAccessTokensCard
           accessTokens={accessTokens}

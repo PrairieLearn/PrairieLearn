@@ -1,12 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { useEffect, useState } from 'react';
-import { Button, ProgressBar } from 'react-bootstrap';
+import { Badge, Button, ProgressBar, Spinner } from 'react-bootstrap';
 
-import { formatInterval } from '@prairielearn/formatter';
+import { formatDateFriendly, formatInterval } from '@prairielearn/formatter';
 import { OverlayTrigger } from '@prairielearn/ui';
 
 import { useTRPC } from '../../../trpc/course/context.js';
+import type { CourseAgentBillingStatus } from '../../lib/course-agent/subscriptions.js';
+
+import { formatMultiplier } from './UpgradePlanModal.js';
 
 type UsageLimitWindow = 'session' | 'week';
 
@@ -158,16 +161,54 @@ function UsageRing({ summary }: { summary: UsageLimitSummary }) {
   );
 }
 
-/** Circular usage meter beside Send that reveals a full breakdown on hover or focus. */
+/** Circular usage meter beside Send that reveals a full breakdown and plan actions. */
 export function UsageLimitIndicator({
   usage: { query, now },
+  billing,
+  timezone,
+  managingPlan = false,
+  onOpenUpgrade,
+  onManagePlan,
 }: {
   usage: ReturnType<typeof useUsageLimits>;
+  billing?: CourseAgentBillingStatus | null;
+  timezone?: string;
+  managingPlan?: boolean;
+  onOpenUpgrade?: () => void;
+  onManagePlan?: () => void;
 }) {
+  const [popoverOpen, setPopoverOpen] = useState(false);
+
   if (!query.data || query.data.length === 0) return null;
 
   const { windows, primary } = summarizeUsageLimits(query.data, now);
   if (!primary) return null;
+
+  const subscription = billing?.subscription ?? null;
+  const hasInteractiveActions = Boolean(
+    billing &&
+    ((billing.canUpgrade && onOpenUpgrade) || (billing.canManageSubscription && onManagePlan)),
+  );
+  const planBadgeText = billing
+    ? billing.currentMultiplier > 1
+      ? `${billing.currentPlanName} · ${formatMultiplier(billing.currentMultiplier)}`
+      : billing.currentPlanName
+    : null;
+
+  const popoverHeader = (
+    <div className="d-flex align-items-center justify-content-between gap-2">
+      <span>Scout usage</span>
+      {planBadgeText && (
+        <Badge
+          bg={subscription ? 'primary-subtle' : 'secondary-subtle'}
+          text={subscription ? 'primary-emphasis' : 'secondary-emphasis'}
+          className="fw-normal"
+        >
+          {planBadgeText}
+        </Badge>
+      )}
+    </div>
+  );
 
   const popoverBody = (
     <>
@@ -209,26 +250,75 @@ export function UsageLimitIndicator({
           </div>
         ))}
       </div>
+      {subscription?.status === 'past_due' && (
+        <div className="course-agent-usage-note text-warning-emphasis mt-3">
+          Payment issue on your {subscription.planName} plan.
+        </div>
+      )}
+      {subscription?.cancelAtPeriodEnd && subscription.currentPeriodEnd && timezone && (
+        <div className="course-agent-usage-note text-body-secondary mt-2">
+          Ends {formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true })}.
+        </div>
+      )}
       <div className="course-agent-usage-note text-body-secondary border-top pt-2 mt-3">
         Usage is shared across all your courses.
       </div>
+      {hasInteractiveActions && billing && (
+        <div className="d-flex align-items-center gap-2 mt-2">
+          {billing.canUpgrade && onOpenUpgrade && (
+            <Button
+              type="button"
+              variant={subscription ? 'outline-primary' : 'primary'}
+              size="sm"
+              className={clsx(!subscription && 'w-100')}
+              onClick={() => {
+                setPopoverOpen(false);
+                onOpenUpgrade();
+              }}
+            >
+              {subscription ? 'Change plan' : 'Upgrade plan'}
+            </Button>
+          )}
+          {billing.canManageSubscription && onManagePlan && (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="p-0 text-decoration-none ms-auto"
+              disabled={managingPlan}
+              onClick={() => {
+                setPopoverOpen(false);
+                onManagePlan();
+              }}
+            >
+              {managingPlan && (
+                <Spinner animation="border" size="sm" className="me-1" aria-hidden="true" />
+              )}
+              {subscription?.status === 'past_due' ? 'Update payment' : 'Manage plan'}
+            </Button>
+          )}
+        </div>
+      )}
     </>
   );
 
   return (
     <OverlayTrigger
       placement="top"
-      trigger={['hover', 'focus']}
-      delay={{ show: 100, hide: 150 }}
+      trigger={hasInteractiveActions ? 'click' : ['hover', 'focus']}
+      rootClose={hasInteractiveActions}
+      show={hasInteractiveActions ? popoverOpen : undefined}
+      delay={hasInteractiveActions ? undefined : { show: 100, hide: 150 }}
       popperConfig={{
         modifiers: [{ name: 'preventOverflow', options: { padding: 12 } }],
       }}
       popover={{
-        header: 'Scout usage',
+        header: popoverHeader,
         body: popoverBody,
         props: { className: 'course-agent-usage-popover' },
       }}
       onToggle={(nextShow) => {
+        if (hasInteractiveActions) setPopoverOpen(nextShow);
         if (nextShow) void query.refetch();
       }}
     >

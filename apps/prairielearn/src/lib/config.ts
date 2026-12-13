@@ -667,6 +667,24 @@ export const ConfigSchema = z.object({
    */
   courseAgentSessionLimitDollars: z.number().positive().default(2),
   courseAgentWeeklyLimitDollars: z.number().positive().default(10),
+  /**
+   * Paid subscription plans for Scout, in display order. Each plan scales the base session and
+   * weekly limits by `multiplier` (unless explicit dollar limits are set) and reads its monthly
+   * price from the Stripe product's default price.
+   */
+  courseAgentPlans: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        name: z.string().min(1),
+        multiplier: z.number().positive(),
+        stripeProductId: z.string().min(1),
+        highlight: z.boolean().default(false),
+        sessionLimitDollars: z.number().positive().optional(),
+        weeklyLimitDollars: z.number().positive().optional(),
+      }),
+    )
+    .default([]),
   /** What the course agent is charged for each web search command, in US dollars. */
   courseAgentWebSearchCallCostDollars: z.number().default(0.01),
   /**

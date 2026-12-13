@@ -1,0 +1,593 @@
+import crypto from 'node:crypto';
+
+import Stripe from 'stripe';
+import { afterAll, afterEach, assert, beforeAll, describe, expect, test, vi } from 'vitest';
+
+import {
+  UsageDecisionSchema,
+  type UsageReport,
+  emptyUsage,
+} from '@prairielearn/course-agent-types';
+import { execute, queryRows } from '@prairielearn/postgres';
+import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
+
+import * as stripeLib from '../ee/lib/billing/stripe.js';
+import {
+  COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE,
+  sanitizeCourseAgentReturnPath,
+  syncStripeCourseAgentSubscription,
+} from '../ee/lib/course-agent/subscriptions.js';
+import { selectCourseAgentUsageLimits } from '../ee/lib/course-agent/usage.js';
+import { insertCourseAgentConversation } from '../ee/models/course-agent-conversation.js';
+import {
+  deleteCourseAgentLimitOverride,
+  upsertCourseAgentLimitOverride,
+} from '../ee/models/course-agent-limit-override.js';
+import { selectOptionalActiveCourseAgentSubscriptionForUser } from '../ee/models/course-agent-subscription.js';
+import { getUserTrpcUrl } from '../lib/client/url.js';
+import { config } from '../lib/config.js';
+import { AuditEventSchema } from '../lib/db-types.js';
+import { createUserTrpcClient } from '../trpc/user/client.js';
+
+import * as helperServer from './helperServer.js';
+import { getOrCreateUser } from './utils/auth.js';
+import { withConfig } from './utils/config.js';
+
+const siteUrl = `http://localhost:${config.serverPort}`;
+const WEBHOOK_SECRET = 'whsec_test_course_agent_subscriptions';
+const SERVICE_TOKEN = 'test-course-agent-service-token';
+const PRO_PRODUCT_ID = 'prod_scout_pro';
+const MAX_PRODUCT_ID = 'prod_scout_max';
+const PRO_PRICE_ID = 'price_scout_pro_monthly';
+const MAX_PRICE_ID = 'price_scout_max_monthly';
+
+const TEST_PLANS = [
+  {
+    id: 'pro',
+    name: 'Pro',
+    multiplier: 5,
+    stripeProductId: PRO_PRODUCT_ID,
+    highlight: true,
+  },
+  {
+    id: 'max',
+    name: 'Max',
+    multiplier: 20,
+    stripeProductId: MAX_PRODUCT_ID,
+    highlight: false,
+  },
+];
+
+function makeStripePrice(id: string, productId: string, unitAmount: number): Stripe.Price {
+  return {
+    id,
+    object: 'price',
+    billing_scheme: 'per_unit',
+    currency: 'usd',
+    unit_amount: unitAmount,
+    product: productId,
+    recurring: { interval: 'month' },
+  } as unknown as Stripe.Price;
+}
+
+function makeStripeProduct(id: string, price: Stripe.Price): Stripe.Product {
+  return {
+    id,
+    object: 'product',
+    default_price: price,
+  } as unknown as Stripe.Product;
+}
+
+function makeStripeSubscription({
+  id,
+  customerId,
+  userId,
+  productId,
+  priceId,
+  status = 'active',
+  cancelAtPeriodEnd = false,
+  currentPeriodEndUnix = Math.floor(Date.UTC(2027, 0, 12) / 1000),
+  metadataType = COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE,
+}: {
+  id: string;
+  customerId: string;
+  userId?: string;
+  productId: string;
+  priceId: string;
+  status?: Stripe.Subscription.Status;
+  cancelAtPeriodEnd?: boolean;
+  currentPeriodEndUnix?: number;
+  metadataType?: string | null;
+}): Stripe.Subscription {
+  const metadata: Record<string, string> = {};
+  if (metadataType) metadata.prairielearn_type = metadataType;
+  if (userId) metadata.prairielearn_user_id = userId;
+  return {
+    id,
+    object: 'subscription',
+    customer: customerId,
+    status,
+    cancel_at_period_end: cancelAtPeriodEnd,
+    metadata,
+    items: {
+      object: 'list',
+      data: [
+        {
+          id: `si_${id}`,
+          object: 'subscription_item',
+          current_period_end: currentPeriodEndUnix,
+          price: {
+            id: priceId,
+            object: 'price',
+            product: productId,
+          },
+        },
+      ],
+    },
+  } as unknown as Stripe.Subscription;
+}
+
+function usageReport(outputTokens = 0): UsageReport {
+  return {
+    reportId: crypto.randomUUID(),
+    model: 'gpt-6-luna',
+    usage: { ...emptyUsage(), outputTokens },
+  };
+}
+
+async function reportUsage(agentId: string, report: UsageReport) {
+  const res = await fetch(`${siteUrl}/pl/api/course-agent/conversations/${agentId}/usage`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${SERVICE_TOKEN}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(report),
+  });
+  expect(res.status).toBe(200);
+  return UsageDecisionSchema.parse(await res.json());
+}
+
+describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, () => {
+  const stripeHelper = new Stripe('sk_test_fake');
+
+  beforeAll(async () => {
+    await withConfig(
+      {
+        isEnterprise: true,
+        stripeSecretKey: 'sk_test_fake',
+        stripeWebhookSigningSecret: [WEBHOOK_SECRET],
+        courseAgentServiceUrl: 'http://course-agent.test',
+        courseAgentServiceToken: [SERVICE_TOKEN],
+      },
+      async () => {
+        await helperServer.before()();
+      },
+    );
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await stripeLib.clearStripeProductCache(PRO_PRODUCT_ID);
+    await stripeLib.clearStripeProductCache(MAX_PRODUCT_ID);
+  });
+
+  afterAll(helperServer.after);
+
+  function stubStripeClient(overrides: Partial<Record<string, unknown>> = {}) {
+    const proPrice = makeStripePrice(PRO_PRICE_ID, PRO_PRODUCT_ID, 2000);
+    const maxPrice = makeStripePrice(MAX_PRICE_ID, MAX_PRODUCT_ID, 10000);
+    const mockClient = {
+      customers: {
+        create: vi.fn().mockResolvedValue({ id: 'cus_created_test' }),
+      },
+      products: {
+        retrieve: vi.fn().mockImplementation(async (productId: string) => {
+          if (productId === PRO_PRODUCT_ID) return makeStripeProduct(PRO_PRODUCT_ID, proPrice);
+          if (productId === MAX_PRODUCT_ID) return makeStripeProduct(MAX_PRODUCT_ID, maxPrice);
+          throw new Error(`Unexpected product ${productId}`);
+        }),
+      },
+      checkout: {
+        sessions: {
+          create: vi.fn().mockResolvedValue({
+            id: 'cs_test_123',
+            url: 'https://checkout.stripe.com/c/pay/cs_test_123',
+          }),
+          retrieve: vi.fn(),
+        },
+      },
+      billingPortal: {
+        sessions: {
+          create: vi.fn().mockResolvedValue({
+            url: 'https://billing.stripe.com/p/session/bps_test_123',
+          }),
+        },
+      },
+      subscriptions: {
+        retrieve: vi.fn(),
+      },
+      webhooks: stripeHelper.webhooks,
+      ...overrides,
+    };
+    vi.spyOn(stripeLib, 'getStripeClient').mockReturnValue(mockClient as unknown as Stripe);
+    vi.spyOn(stripeLib, 'getDefaultPriceForStripeProduct').mockImplementation(
+      async (productId: string) => {
+        if (productId === PRO_PRODUCT_ID) return proPrice;
+        if (productId === MAX_PRODUCT_ID) return maxPrice;
+        throw new Error(`Unexpected product ${productId}`);
+      },
+    );
+    vi.spyOn(stripeLib, 'getOrCreateStripeCustomerId').mockImplementation(async (userId) => {
+      await execute('UPDATE users SET stripe_customer_id = $cid WHERE id = $uid', {
+        cid: 'cus_created_test',
+        uid: userId,
+      });
+      return 'cus_created_test';
+    });
+    return mockClient;
+  }
+
+  test('scales limits by plan, resets on strict upgrade, and supports manual overrides', async () => {
+    const user = await getOrCreateUser({
+      uid: 'scout-sub-usage@example.com',
+      name: 'Scout Usage User',
+      uin: 'scout-sub-usage',
+      email: 'scout-sub-usage@example.com',
+    });
+    const conversation = await insertCourseAgentConversation({
+      course_id: '1',
+      user_id: user.id,
+      agent_conversation_id: crypto.randomUUID(),
+      title: 'Usage test',
+    });
+
+    await withConfig(
+      {
+        courseAgentServiceToken: [SERVICE_TOKEN],
+        courseAgentSessionLimitDollars: 2,
+        courseAgentWeeklyLimitDollars: 10,
+        courseAgentPlans: TEST_PLANS,
+      },
+      async () => {
+        // gpt-6-luna output costs $0.50 per million tokens, so 4M tokens = $2 (100% of Free 5h limit).
+        expect(
+          await reportUsage(conversation.agent_conversation_id, usageReport(4_000_000)),
+        ).toMatchObject({ status: 'limited' });
+
+        // Upgrading Free (1x) -> Pro (5x) resets current window usage to 0% and unblocks immediately.
+        const proSub = makeStripeSubscription({
+          id: 'sub_usage_1',
+          customerId: 'cus_usage_1',
+          userId: user.id,
+          productId: PRO_PRODUCT_ID,
+          priceId: PRO_PRICE_ID,
+          status: 'active',
+        });
+        await syncStripeCourseAgentSubscription({ subscription: proSub, userId: user.id });
+
+        expect(await reportUsage(conversation.agent_conversation_id, usageReport())).toEqual({
+          status: 'allowed',
+        });
+        const afterProUpgrade = await selectCourseAgentUsageLimits(user.id);
+        expect(afterProUpgrade[0].used).toBe(0);
+        expect(afterProUpgrade[1].used).toBe(0);
+
+        // Spend $5 on Pro (50% of $10 session limit).
+        expect(
+          await reportUsage(conversation.agent_conversation_id, usageReport(10_000_000)),
+        ).toEqual({ status: 'allowed' });
+        const midPro = await selectCourseAgentUsageLimits(user.id);
+        expect(midPro[0].used).toBeCloseTo(0.5, 5);
+
+        // Replaying the same Pro subscription sync must NOT reset usage again.
+        await syncStripeCourseAgentSubscription({ subscription: proSub, userId: user.id });
+        const afterReplay = await selectCourseAgentUsageLimits(user.id);
+        expect(afterReplay[0].used).toBeCloseTo(0.5, 5);
+
+        // Upgrading Pro (5x) -> Max (20x) resets usage to 0% and raises the session limit to $40.
+        const maxSub = makeStripeSubscription({
+          id: 'sub_usage_1',
+          customerId: 'cus_usage_1',
+          userId: user.id,
+          productId: MAX_PRODUCT_ID,
+          priceId: MAX_PRICE_ID,
+          status: 'active',
+        });
+        await syncStripeCourseAgentSubscription({ subscription: maxSub, userId: user.id });
+        const afterMaxUpgrade = await selectCourseAgentUsageLimits(user.id);
+        expect(afterMaxUpgrade[0].used).toBe(0);
+
+        // Spend $8 on Max (20% of $40 session limit).
+        expect(
+          await reportUsage(conversation.agent_conversation_id, usageReport(16_000_000)),
+        ).toEqual({ status: 'allowed' });
+        expect((await selectCourseAgentUsageLimits(user.id))[0].used).toBeCloseTo(0.2, 5);
+
+        // Downgrading Max (20x) -> Pro (5x) must NOT reset usage ($8 / $10 = 80%).
+        await syncStripeCourseAgentSubscription({ subscription: proSub, userId: user.id });
+        expect((await selectCourseAgentUsageLimits(user.id))[0].used).toBeCloseTo(0.8, 5);
+
+        // past_due keeps Pro limits; canceled drops back to Free ($2 limit -> limited).
+        await syncStripeCourseAgentSubscription({
+          subscription: { ...proSub, status: 'past_due' },
+          userId: user.id,
+        });
+        expect((await selectCourseAgentUsageLimits(user.id))[0].used).toBeCloseTo(0.8, 5);
+
+        await syncStripeCourseAgentSubscription({
+          subscription: { ...proSub, status: 'canceled' },
+          userId: user.id,
+        });
+        expect(await selectOptionalActiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
+        expect(await reportUsage(conversation.agent_conversation_id, usageReport())).toMatchObject({
+          status: 'limited',
+        });
+
+        // A manual limit override raises limits independently of Stripe subscriptions.
+        await upsertCourseAgentLimitOverride({
+          user_id: user.id,
+          multiplier: 10,
+          reason: 'Beta tester',
+        });
+        expect(await reportUsage(conversation.agent_conversation_id, usageReport())).toEqual({
+          status: 'allowed',
+        });
+
+        // Expired overrides stop applying.
+        await upsertCourseAgentLimitOverride({
+          user_id: user.id,
+          multiplier: 10,
+          reason: 'Expired',
+          expires_at: new Date(Date.now() - 60_000),
+        });
+        expect(await reportUsage(conversation.agent_conversation_id, usageReport())).toMatchObject({
+          status: 'limited',
+        });
+        await deleteCourseAgentLimitOverride(user.id);
+      },
+    );
+  });
+
+  test('processes signed Stripe subscription webhooks and ignores unrelated subscriptions', async () => {
+    const user = await getOrCreateUser({
+      uid: 'scout-sub-webhook@example.com',
+      name: 'Scout Webhook User',
+      uin: 'scout-sub-webhook',
+      email: 'scout-sub-webhook@example.com',
+    });
+
+    await withConfig(
+      {
+        isEnterprise: true,
+        stripeSecretKey: 'sk_test_fake',
+        stripeWebhookSigningSecret: [WEBHOOK_SECRET],
+        courseAgentPlans: TEST_PLANS,
+      },
+      async () => {
+        stubStripeClient();
+
+        const sendWebhook = async (event: object) => {
+          const payload = JSON.stringify(event);
+          const signature = stripeHelper.webhooks.generateTestHeaderString({
+            payload,
+            secret: WEBHOOK_SECRET,
+          });
+          return await fetch(`${siteUrl}/pl/webhooks/stripe`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Stripe-Signature': signature,
+            },
+            body: payload,
+          });
+        };
+
+        // Unrelated subscription without Scout metadata or configured product is ignored.
+        const unrelatedRes = await sendWebhook({
+          id: 'evt_unrelated',
+          object: 'event',
+          type: 'customer.subscription.created',
+          data: {
+            object: makeStripeSubscription({
+              id: 'sub_unrelated_1',
+              customerId: 'cus_unrelated',
+              userId: user.id,
+              productId: 'prod_something_else',
+              priceId: 'price_something_else',
+              metadataType: null,
+            }),
+          },
+        });
+        expect(unrelatedRes.status).toBe(204);
+        expect(await selectOptionalActiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
+
+        // Scout subscription webhook creates row and audit event.
+        const createdRes = await sendWebhook({
+          id: 'evt_created',
+          object: 'event',
+          type: 'customer.subscription.created',
+          data: {
+            object: makeStripeSubscription({
+              id: 'sub_webhook_1',
+              customerId: 'cus_webhook_1',
+              userId: user.id,
+              productId: PRO_PRODUCT_ID,
+              priceId: PRO_PRICE_ID,
+              status: 'active',
+            }),
+          },
+        });
+        expect(createdRes.status).toBe(204);
+
+        const active = await selectOptionalActiveCourseAgentSubscriptionForUser(user.id);
+        assert.isNotNull(active);
+        expect(active.plan_id).toBe('pro');
+        expect(active.status).toBe('active');
+
+        const auditEvents = await queryRows(
+          `SELECT * FROM audit_events WHERE table_name = 'course_agent_subscriptions' AND subject_user_id = $user_id`,
+          { user_id: user.id },
+          AuditEventSchema,
+        );
+        expect(auditEvents).toHaveLength(1);
+        expect(auditEvents[0].action).toBe('insert');
+
+        // Deletion webhook marks subscription canceled.
+        const deletedRes = await sendWebhook({
+          id: 'evt_deleted',
+          object: 'event',
+          type: 'customer.subscription.deleted',
+          data: {
+            object: makeStripeSubscription({
+              id: 'sub_webhook_1',
+              customerId: 'cus_webhook_1',
+              userId: user.id,
+              productId: PRO_PRODUCT_ID,
+              priceId: PRO_PRICE_ID,
+              status: 'canceled',
+            }),
+          },
+        });
+        expect(deletedRes.status).toBe(204);
+        expect(await selectOptionalActiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
+      },
+    );
+  });
+
+  test('serves user tRPC billing procedures and return route with ownership and redirect checks', async () => {
+    const trpcClient = createUserTrpcClient({
+      csrfToken: generatePrefixCsrfToken(
+        { url: getUserTrpcUrl(), authn_user_id: '1' },
+        config.secretKey,
+      ),
+      urlBase: siteUrl,
+    });
+
+    expect(sanitizeCourseAgentReturnPath('https://evil.example/pl/course/1')).toBe('/pl/settings');
+    expect(sanitizeCourseAgentReturnPath('//evil.example/pl/course/1')).toBe('/pl/settings');
+    expect(sanitizeCourseAgentReturnPath('/pl/course/1/course_admin?scout_upgraded=1&tab=a')).toBe(
+      '/pl/course/1/course_admin?tab=a',
+    );
+
+    await withConfig(
+      {
+        isEnterprise: true,
+        stripeSecretKey: 'sk_test_fake',
+        courseAgentPlans: TEST_PLANS,
+        features: { ...config.features, 'course-agent-subscriptions': true },
+      },
+      async () => {
+        const mockStripe = stubStripeClient();
+
+        // Free user sees Free + Pro (5x) + Max (20x) plans with live Stripe prices.
+        const initial = await trpcClient.courseAgentBilling.status.query();
+        expect(initial.billing.currentPlanId).toBe('free');
+        expect(initial.billing.canUpgrade).toBe(true);
+        expect(initial.billing.plans.map((p) => [p.id, p.multiplier, p.unitAmountCents])).toEqual([
+          ['pro', 5, 2000],
+          ['max', 20, 10000],
+        ]);
+
+        // Creating checkout sanitizes returnPath and passes subscription metadata.
+        const checkout = await trpcClient.courseAgentBilling.createCheckout.mutate({
+          planId: 'pro',
+          returnPath: 'https://evil.example/phish',
+        });
+        expect(checkout.url).toBe('https://checkout.stripe.com/c/pay/cs_test_123');
+        expect(mockStripe.checkout.sessions.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            mode: 'subscription',
+            cancel_url: `${siteUrl}/pl/settings`,
+            metadata: expect.objectContaining({
+              prairielearn_type: COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE,
+              prairielearn_user_id: '1',
+              prairielearn_plan_id: 'pro',
+            }),
+          }),
+        );
+
+        // Checkout return route rejects a session owned by another user.
+        mockStripe.checkout.sessions.retrieve.mockResolvedValueOnce({
+          id: 'cs_other_user',
+          mode: 'subscription',
+          metadata: {
+            prairielearn_type: COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE,
+            prairielearn_user_id: '999999',
+          },
+          subscription: null,
+        });
+        const badReturn = await fetch(
+          `${siteUrl}/pl/course_agent/billing/return?session_id=cs_other_user&return_to=/pl/course/1`,
+          { redirect: 'manual' },
+        );
+        expect(badReturn.status).toBe(400);
+
+        // Checkout return route syncs subscription and redirects safely with scout_upgraded=1.
+        const proSub = makeStripeSubscription({
+          id: 'sub_trpc_1',
+          customerId: 'cus_created_test',
+          userId: '1',
+          productId: PRO_PRODUCT_ID,
+          priceId: PRO_PRICE_ID,
+          status: 'active',
+        });
+        mockStripe.checkout.sessions.retrieve.mockResolvedValueOnce({
+          id: 'cs_valid_1',
+          mode: 'subscription',
+          metadata: {
+            prairielearn_type: COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE,
+            prairielearn_user_id: '1',
+          },
+          subscription: proSub,
+        });
+        const goodReturn = await fetch(
+          `${siteUrl}/pl/course_agent/billing/return?session_id=cs_valid_1&return_to=${encodeURIComponent('/pl/course/1/course_admin')}`,
+          { redirect: 'manual' },
+        );
+        expect(goodReturn.status).toBe(302);
+        expect(goodReturn.headers.get('location')).toBe(
+          '/pl/course/1/course_admin?scout_upgraded=1',
+        );
+
+        // Once subscribed to Pro, requesting Max uses Billing Portal subscription_update_confirm
+        // instead of creating a duplicate Checkout subscription.
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce(proSub);
+        const upgradePortal = await trpcClient.courseAgentBilling.createPortalSession.mutate({
+          targetPlanId: 'max',
+          returnPath: '/pl/course/1/course_admin',
+        });
+        expect(upgradePortal.url).toBe('https://billing.stripe.com/p/session/bps_test_123');
+        expect(mockStripe.billingPortal.sessions.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            customer: 'cus_created_test',
+            flow_data: expect.objectContaining({
+              type: 'subscription_update_confirm',
+              subscription_update_confirm: {
+                subscription: 'sub_trpc_1',
+                items: [{ id: 'si_sub_trpc_1', price: MAX_PRICE_ID, quantity: 1 }],
+              },
+            }),
+          }),
+        );
+
+        // Even if the feature flag is turned off later, an active subscriber can still view
+        // status and open the general portal to cancel or manage billing.
+        await withConfig(
+          { features: { ...config.features, 'course-agent-subscriptions': false } },
+          async () => {
+            const subStatus = await trpcClient.courseAgentBilling.status.query();
+            expect(subStatus.billing.currentPlanId).toBe('pro');
+            expect(subStatus.billing.canUpgrade).toBe(false);
+            expect(subStatus.billing.canManageSubscription).toBe(true);
+
+            const managePortal = await trpcClient.courseAgentBilling.createPortalSession.mutate({
+              returnPath: '/pl/settings',
+            });
+            expect(managePortal.url).toBe('https://billing.stripe.com/p/session/bps_test_123');
+          },
+        );
+      },
+    );
+  });
+});

@@ -39,6 +39,8 @@ import type { StaffCourseAgentConversation } from '../../../lib/client/safe-db-t
 import type { EnumCourseAgentApprovalMode } from '../../../lib/db-types.js';
 import { useTRPC } from '../../../trpc/course/context.js';
 import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
+import type { CourseAgentBillingError } from '../../../trpc/user/course-agent-billing.js';
+import type { CourseAgentBillingStatus } from '../../lib/course-agent/subscriptions.js';
 import { TextPart } from '../ai/ChatParts.js';
 
 import { ApprovalModePicker } from './ApprovalModePicker.js';
@@ -62,6 +64,15 @@ import { PlanChecklist, planOf } from './Plan.js';
 import { ReviewCard } from './ReviewCard.js';
 import { ScoutIcon } from './ScoutIcon.js';
 import { ToolCalls } from './ToolCalls.js';
+import {
+  UpgradePlanModal,
+  clearScoutUpgradedParam,
+  formatMultiplier,
+  getCurrentReturnPath,
+  hasScoutUpgradedParam,
+  useScoutBilling,
+  useScoutPortalMutation,
+} from './UpgradePlanModal.js';
 import { UsageLimitIndicator, useUsageLimits } from './UsageLimits.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
@@ -74,7 +85,9 @@ export function Conversations({
   courseId,
   courseShortName,
   authnUserId,
+  timezone,
   chatCsrfToken,
+  billingEnabled,
   active,
   showConversationStats,
   onClose,
@@ -82,7 +95,9 @@ export function Conversations({
   courseId: string;
   courseShortName: string | null;
   authnUserId: string;
+  timezone: string;
   chatCsrfToken: string;
+  billingEnabled: boolean;
   active: boolean;
   showConversationStats: boolean;
   onClose: () => void;
@@ -113,7 +128,9 @@ export function Conversations({
       courseId={courseId}
       courseShortName={courseShortName}
       authnUserId={authnUserId}
+      timezone={timezone}
       chatCsrfToken={chatCsrfToken}
+      billingEnabled={billingEnabled}
       active={active}
       showConversationStats={showConversationStats}
       onClose={onClose}
@@ -128,7 +145,9 @@ function ConversationPicker({
   courseId,
   courseShortName,
   authnUserId,
+  timezone,
   chatCsrfToken,
+  billingEnabled,
   active,
   onClose,
 }: {
@@ -137,7 +156,9 @@ function ConversationPicker({
   courseId: string;
   courseShortName: string | null;
   authnUserId: string;
+  timezone: string;
   chatCsrfToken: string;
+  billingEnabled: boolean;
   active: boolean;
   showConversationStats: boolean;
   onClose: () => void;
@@ -145,6 +166,23 @@ function ConversationPicker({
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const usageLimits = useUsageLimits({ enabled: active });
+  const billingQuery = useScoutBilling({ enabled: active && billingEnabled });
+  const billing = billingQuery.data?.billing ?? null;
+  const portalMutation = useScoutPortalMutation();
+  const portalError = getAppError<CourseAgentBillingError['CreatePortalSession']>(
+    portalMutation.error,
+  );
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [showUpgradedBanner, setShowUpgradedBanner] = useState(
+    () => billingEnabled && hasScoutUpgradedParam(),
+  );
+
+  // Strip the one-time redirect param and refresh limits after returning from checkout.
+  useEffect(() => {
+    if (!showUpgradedBanner) return;
+    clearScoutUpgradedParam();
+    void queryClient.invalidateQueries({ queryKey: trpc.courseAgent.limits.queryKey() });
+  }, [showUpgradedBanner, queryClient, trpc]);
   const storageKey = `course-agent:${authnUserId}:${courseId}:conversation`;
   const [pickedId, setPickedId] = useState(() => {
     const storedId = typeof window === 'undefined' ? null : sessionStorage.getItem(storageKey);
@@ -211,8 +249,24 @@ function ConversationPicker({
   const [historyTooltipShown, setHistoryTooltipShown] = useState(false);
   const historyToggleRef = useRef<HTMLButtonElement>(null);
 
+  const openUpgradeModal = () => setShowUpgradeModal(true);
+  const openManagePlan = () => {
+    portalMutation.reset();
+    portalMutation.mutate({ returnPath: getCurrentReturnPath() });
+  };
+
   const headerActions = (
     <>
+      {billing?.canUpgrade && billing.subscription === null && (
+        <Button
+          variant="outline-primary"
+          size="sm"
+          className="text-nowrap"
+          onClick={openUpgradeModal}
+        >
+          Upgrade
+        </Button>
+      )}
       <Dropdown
         align="end"
         show={historyOpen}
@@ -317,15 +371,37 @@ function ConversationPicker({
           render={{ UNKNOWN: ({ message }) => message }}
         />
       )}
+      {portalError && (
+        <AppErrorAlert
+          className="m-3 mb-0"
+          error={portalError}
+          render={{ UNKNOWN: ({ message }) => message }}
+          onDismiss={() => portalMutation.reset()}
+        />
+      )}
+      {showUpgradedBanner && billing && (
+        <Alert
+          variant="success"
+          className="m-3 mb-0 py-2 small"
+          dismissible
+          onClose={() => setShowUpgradedBanner(false)}
+        >
+          You are now on Scout {billing.currentPlanName} (
+          {formatMultiplier(billing.currentMultiplier)} limits).
+        </Alert>
+      )}
       {selectedId && active ? (
         <Chat
           key={selectedId}
           courseId={courseId}
           courseShortName={courseShortName}
           conversationId={selectedId}
+          timezone={timezone}
           showConversationStats={showConversationStats}
           chatCsrfToken={chatCsrfToken}
           usageLimits={usageLimits}
+          billing={billing}
+          managingPlan={portalMutation.isPending}
           initialMessage={
             create.data?.id === selectedId && create.variables
               ? { text: create.variables.text, attachments: initialAttachments }
@@ -334,6 +410,8 @@ function ConversationPicker({
           initialApprovalMode={
             create.data?.id === selectedId ? create.variables?.approvalMode : undefined
           }
+          onOpenUpgrade={billing?.canUpgrade ? openUpgradeModal : undefined}
+          onManagePlan={billing?.canManageSubscription ? openManagePlan : undefined}
           onApprovalModeChosen={rememberApprovalMode}
           onInitialMessageSent={create.reset}
         />
@@ -371,10 +449,26 @@ function ConversationPicker({
             onDraftChange={setDraft}
             onSubmit={submitNew}
           >
-            <UsageLimitIndicator usage={usageLimits} />
+            <UsageLimitIndicator
+              usage={usageLimits}
+              billing={billing}
+              timezone={timezone}
+              managingPlan={portalMutation.isPending}
+              onOpenUpgrade={billing?.canUpgrade ? openUpgradeModal : undefined}
+              onManagePlan={billing?.canManageSubscription ? openManagePlan : undefined}
+            />
           </Composer>
         </FileDropArea>
       ) : null}
+      {billingEnabled && (
+        <UpgradePlanModal
+          show={showUpgradeModal}
+          billing={billing}
+          returnPath={getCurrentReturnPath()}
+          timezone={timezone}
+          onHide={() => setShowUpgradeModal(false)}
+        />
+      )}
     </div>
   );
 }
@@ -556,8 +650,13 @@ function Chat({
   courseId,
   courseShortName,
   conversationId,
+  timezone,
   chatCsrfToken,
   usageLimits,
+  billing,
+  managingPlan,
+  onOpenUpgrade,
+  onManagePlan,
   initialMessage,
   initialApprovalMode,
   onInitialMessageSent,
@@ -567,9 +666,14 @@ function Chat({
   courseId: string;
   courseShortName: string | null;
   conversationId: string;
+  timezone: string;
   showConversationStats: boolean;
   chatCsrfToken: string;
   usageLimits: ReturnType<typeof useUsageLimits>;
+  billing: CourseAgentBillingStatus | null;
+  managingPlan: boolean;
+  onOpenUpgrade: (() => void) | undefined;
+  onManagePlan: (() => void) | undefined;
   initialMessage: { text: string; attachments: DraftAttachment[] } | undefined;
   initialApprovalMode: EnumCourseAgentApprovalMode | undefined;
   /** The instructor chose a mode, which their next new conversation starts in. */
@@ -1036,6 +1140,8 @@ function Chat({
             <BlockedNotice
               state={lifecycle}
               disabled={!connected || resume.isPending}
+              billing={billing}
+              onOpenUpgrade={onOpenUpgrade}
               onResume={() => resume.mutate({ conversationId })}
             />
           )}
@@ -1112,7 +1218,14 @@ function Chat({
         {showConversationStats && (
           <ConversationStats state={lifecycle} conversationId={conversationId} />
         )}
-        <UsageLimitIndicator usage={usageLimits} />
+        <UsageLimitIndicator
+          usage={usageLimits}
+          billing={billing}
+          timezone={timezone}
+          managingPlan={managingPlan}
+          onOpenUpgrade={onOpenUpgrade}
+          onManagePlan={onManagePlan}
+        />
       </Composer>
     </FileDropArea>
   );
