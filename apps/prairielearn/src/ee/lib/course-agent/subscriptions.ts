@@ -270,11 +270,10 @@ export async function syncStripeCourseAgentSubscription({
     const usageResetAt = isActive && nextMultiplier > previousMultiplier ? new Date() : null;
 
     // Stripe Billing Portal cancels at period end by setting cancel_at while leaving cancel_at_period_end false.
-    const cancelAtPeriodEnd = subscription.cancel_at_period_end || subscription.cancel_at !== null;
+    const cancelAtUnix = typeof subscription.cancel_at === 'number' ? subscription.cancel_at : null;
+    const cancelAtPeriodEnd = subscription.cancel_at_period_end || cancelAtUnix !== null;
     const effectivePeriodEnd =
-      subscription.cancel_at !== null
-        ? new Date(subscription.cancel_at * 1000)
-        : itemDetails.currentPeriodEnd;
+      cancelAtUnix !== null ? new Date(cancelAtUnix * 1000) : itemDetails.currentPeriodEnd;
 
     return await upsertCourseAgentSubscription({
       user_id: resolvedUserId,
