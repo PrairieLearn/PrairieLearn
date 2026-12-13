@@ -7,7 +7,7 @@ import { redactSecrets } from './monitoring.js';
 const MAX_PAYLOAD_BYTES = 64 * 1024;
 const encoder = new TextEncoder();
 
-export interface TelemetryEvent {
+interface TelemetryEvent {
   timestamp: string;
   environment: string;
   release: string;
@@ -38,7 +38,7 @@ export interface TelemetryInput {
   payload?: unknown;
 }
 
-export interface TelemetryState {
+interface TelemetryState {
   environment: string;
   release: string;
   conversationId: string;
@@ -48,7 +48,7 @@ export interface TelemetryState {
   turnId?: string;
 }
 
-export interface TelemetrySink {
+interface TelemetrySink {
   send(records: TelemetryEvent[]): Promise<void>;
 }
 
@@ -74,7 +74,7 @@ export function serializePayload(payload: unknown): string | undefined {
 }
 
 /** Project conversation state and event inputs into flat Basin rows. */
-export function toTelemetryEvents(
+function toTelemetryEvents(
   state: TelemetryState,
   inputs: TelemetryInput[],
   timestamp = new Date().toISOString(),
