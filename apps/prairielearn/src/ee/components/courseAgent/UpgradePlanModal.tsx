@@ -16,10 +16,14 @@ export function formatMultiplier(multiplier: number): string {
   return `${multiplier}×`;
 }
 
+export function formatPriceAmount(unitAmountCents: number): string {
+  return unitAmountCents % 100 === 0
+    ? `$${unitAmountCents / 100}`
+    : formatStripePrice(unitAmountCents);
+}
+
 export function formatRecurringPrice(unitAmountCents: number, interval: string): string {
-  const formatted =
-    unitAmountCents % 100 === 0 ? `$${unitAmountCents / 100}` : formatStripePrice(unitAmountCents);
-  return `${formatted} / ${interval}`;
+  return `${formatPriceAmount(unitAmountCents)} / ${interval}`;
 }
 
 /** Checks whether `?scout_upgraded=1` is present in the browser URL. */
@@ -158,8 +162,11 @@ export function UpgradePlanModal({
           <Alert variant="info" className="d-flex flex-wrap align-items-center gap-2">
             <span className="flex-grow-1">
               Your {subscription.planName} plan ends on{' '}
-              {formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true })}. You
-              can renew it anytime before then.
+              {formatDateFriendly(subscription.currentPeriodEnd, timezone, {
+                dateOnly: true,
+                includeTz: false,
+              })}
+              . You can renew it anytime before then.
             </span>
             <Button
               size="sm"
@@ -201,7 +208,7 @@ export function UpgradePlanModal({
             )}
           >
             <div className="col">
-              <div className={clsx('card h-100', activePlanId === 'free' && 'border-primary')}>
+              <div className="card h-100">
                 <div className="card-body d-flex flex-column">
                   <div className="d-flex align-items-center justify-content-between gap-2 mb-1">
                     <h3 className="h5 mb-0">Free</h3>
@@ -254,7 +261,10 @@ export function UpgradePlanModal({
                         )}
                       </div>
                       <div className="fs-4 fw-semibold mb-2">
-                        {formatRecurringPrice(plan.unitAmountCents, plan.interval)}
+                        {formatPriceAmount(plan.unitAmountCents)}{' '}
+                        <span className="fs-6 fw-normal text-body-secondary">
+                          / {plan.interval}
+                        </span>
                       </div>
                       <p className="small text-body-secondary mb-3">
                         {formatMultiplier(plan.multiplier)} higher usage limits

@@ -257,7 +257,12 @@ export function UsageLimitIndicator({
       )}
       {subscription?.cancelAtPeriodEnd && subscription.currentPeriodEnd && timezone && (
         <div className="course-agent-usage-note text-body-secondary mt-2">
-          Ends {formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true })}.
+          Ends{' '}
+          {formatDateFriendly(subscription.currentPeriodEnd, timezone, {
+            dateOnly: true,
+            includeTz: false,
+          })}
+          .
         </div>
       )}
       <div className="course-agent-usage-note text-body-secondary border-top pt-2 mt-3">

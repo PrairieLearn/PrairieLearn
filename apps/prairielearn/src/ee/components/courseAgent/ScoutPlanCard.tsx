@@ -133,8 +133,8 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
                         )}
                         {subscription.currentPeriodEnd &&
                           (subscription.cancelAtPeriodEnd
-                            ? `Ends ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true })}`
-                            : `Renews ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true })}`)}
+                            ? `Ends ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })}`
+                            : `Renews ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })}`)}
                       </>
                     ) : billing.hasOverride ? (
                       `Custom limit active (${formatMultiplier(billing.currentMultiplier)} standard limits)`

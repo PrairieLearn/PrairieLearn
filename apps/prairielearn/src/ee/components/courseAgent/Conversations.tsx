@@ -382,7 +382,7 @@ function ConversationPicker({
       {showUpgradedBanner && billing && (
         <Alert
           variant="success"
-          className="m-3 mb-0 py-2 small"
+          className="m-3 mb-0 small"
           dismissible
           onClose={() => setShowUpgradedBanner(false)}
         >
