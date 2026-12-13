@@ -191,8 +191,14 @@ function extractSubscriptionItemDetails(subscription: Stripe.Subscription) {
   if (!item) return null;
   const price = item.price;
   const productId = typeof price.product === 'string' ? price.product : price.product.id;
-  const currentPeriodEnd =
-    typeof item.current_period_end === 'number' ? new Date(item.current_period_end * 1000) : null;
+  // Newer Stripe API versions place current_period_end on the item; older webhook payloads place it on the subscription.
+  const legacyPeriodEnd =
+    'current_period_end' in subscription && typeof subscription.current_period_end === 'number'
+      ? subscription.current_period_end
+      : null;
+  const periodEndUnix =
+    typeof item.current_period_end === 'number' ? item.current_period_end : legacyPeriodEnd;
+  const currentPeriodEnd = periodEndUnix !== null ? new Date(periodEndUnix * 1000) : null;
   return {
     stripeItemId: item.id,
     stripePriceId: price.id,
