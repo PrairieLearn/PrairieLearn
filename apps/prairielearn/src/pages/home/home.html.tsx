@@ -47,7 +47,7 @@ export function Home({
             <h2 className="h5">
               <a href={`${urlPrefix}/public/hub`}>Content Hub</a>
             </h2>
-            <p className="mb-0">Find and preview questions shared by other courses.</p>
+            <p className="mb-0">Browse shared questions, assessments, and course offerings.</p>
           </div>
         </div>
       )}

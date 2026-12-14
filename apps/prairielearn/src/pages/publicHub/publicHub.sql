@@ -184,3 +184,142 @@ SELECT
   ) AS topics
 FROM
   matching_questions;
+
+-- BLOCK select_collection_course_ids
+SELECT DISTINCT
+  ci.course_id
+FROM
+  course_instances AS ci
+  JOIN courses AS c ON (c.id = ci.course_id)
+WHERE
+  ci.deleted_at IS NULL
+  AND c.deleted_at IS NULL
+  AND (
+    nullif(c.sharing_name, '') IS NOT NULL
+    OR c.example_course
+  )
+  AND (
+    (
+      $section = 'offerings'
+      AND ci.share_source_publicly
+    )
+    OR (
+      $section = 'assessments'
+      AND EXISTS (
+        SELECT
+          1
+        FROM
+          assessments AS a
+        WHERE
+          a.course_instance_id = ci.id
+          AND a.share_source_publicly
+          AND a.deleted_at IS NULL
+      )
+    )
+  );
+
+-- BLOCK select_collections
+WITH
+  eligible_items AS (
+    SELECT
+      ci.id AS course_instance_id,
+      a.id AS assessment_id,
+      CASE
+        WHEN a.id IS NOT NULL THEN coalesce(
+          nullif(btrim(a.title), ''),
+          nullif(a.tid, ''),
+          'Untitled assessment'
+        )
+        ELSE coalesce(nullif(btrim(ci.long_name), ''), ci.short_name)
+      END AS title,
+      CASE
+        WHEN a.id IS NOT NULL
+        AND ci.share_source_publicly THEN coalesce(nullif(btrim(ci.long_name), ''), ci.short_name)
+      END AS offering_name,
+      CASE
+        WHEN nullif(btrim(c.title), '') IS NOT NULL
+        AND nullif(btrim(c.short_name), '') IS NOT NULL
+        AND btrim(c.title) <> btrim(c.short_name) THEN btrim(c.title) || ' (' || btrim(c.short_name) || ')'
+        ELSE coalesce(
+          nullif(btrim(c.title), ''),
+          nullif(btrim(c.short_name), ''),
+          nullif(c.sharing_name, ''),
+          'Example course'
+        )
+      END AS course_name,
+      i.long_name AS institution_name
+    FROM
+      courses AS c
+      JOIN institutions AS i ON (i.id = c.institution_id)
+      JOIN course_instances AS ci ON (ci.course_id = c.id)
+      LEFT JOIN assessments AS a ON (
+        $section = 'assessments'
+        AND a.course_instance_id = ci.id
+        AND a.share_source_publicly
+        AND a.deleted_at IS NULL
+      )
+    WHERE
+      c.id = ANY ($course_ids::bigint[])
+      AND c.deleted_at IS NULL
+      AND (
+        nullif(c.sharing_name, '') IS NOT NULL
+        OR c.example_course
+      )
+      AND ci.deleted_at IS NULL
+      -- An assessment can be shared independently of its offering.
+      AND (
+        (
+          $section = 'offerings'
+          AND ci.share_source_publicly
+        )
+        OR a.id IS NOT NULL
+      )
+  ),
+  matching_items AS (
+    SELECT
+      *
+    FROM
+      eligible_items
+    WHERE
+      strpos(lower(title), lower($search)) > 0
+      OR strpos(lower(course_name), lower($search)) > 0
+      OR strpos(lower(offering_name), lower($search)) > 0
+  ),
+  page_items AS (
+    SELECT
+      course_instance_id::text AS course_instance_id,
+      assessment_id::text AS assessment_id,
+      title,
+      course_name,
+      institution_name,
+      offering_name
+    FROM
+      matching_items
+    ORDER BY
+      lower(title),
+      matching_items.course_instance_id,
+      matching_items.assessment_id
+    LIMIT
+      $limit
+    OFFSET
+      $offset
+  )
+SELECT
+  count(*)::integer AS total,
+  (
+    SELECT
+      coalesce(
+        jsonb_agg(
+          p
+          ORDER BY
+            lower(p.title),
+            p.course_instance_id::bigint,
+            p.assessment_id::bigint
+        ),
+        '[]'::jsonb
+      )
+    FROM
+      page_items AS p
+  ) AS entries
+FROM
+  matching_items;
