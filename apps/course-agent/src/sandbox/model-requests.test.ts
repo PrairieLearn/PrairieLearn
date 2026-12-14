@@ -12,9 +12,27 @@ describe('modelRequestRefusal', () => {
     expect(
       modelRequestRefusal({
         stream: true,
-        tools: [{ type: 'function' }, { type: 'custom' }, { type: 'namespace', tools: [] }],
+        tools: [
+          { type: 'function' },
+          { type: 'custom' },
+          { type: 'namespace', tools: [] },
+          { type: 'tool_search', execution: 'client' },
+        ],
       }),
     ).toBeNull();
+  });
+
+  it('refuses server-executed or nested tool_search declarations', () => {
+    expect(
+      modelRequestRefusal({ stream: true, tools: [{ type: 'tool_search', execution: 'server' }] }),
+    ).not.toBeNull();
+    expect(modelRequestRefusal({ stream: true, tools: [{ type: 'tool_search' }] })).not.toBeNull();
+    expect(
+      modelRequestRefusal({
+        stream: true,
+        tools: [{ type: 'namespace', tools: [{ type: 'tool_search', execution: 'client' }] }],
+      }),
+    ).not.toBeNull();
   });
 
   it('refuses hosted tools that reach other sites', () => {

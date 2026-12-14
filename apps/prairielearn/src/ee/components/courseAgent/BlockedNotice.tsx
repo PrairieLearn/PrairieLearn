@@ -6,12 +6,12 @@ import { UsageLimits, formatResetInterval, useUsageLimits } from './UsageLimits.
 
 const blockedMessage = {
   startup_failed:
-    'The course agent could not start. Resume to clear the incomplete setup, then send a new message.',
+    'This conversation could not start. Resume to clear the incomplete setup, then send a new message.',
   runtime_failed:
-    "The course agent was interrupted. It may have made some changes, and its reply may be incomplete. Resume to continue; your previous message won't run again.",
+    "Scout was interrupted. Some changes may have been made and the reply may be incomplete. Resume to continue; your previous message won't be run again.",
   checkpoint_failed:
-    "The course agent couldn't pause. Resume to try again; its changes are still there.",
-  cleanup_failed: 'The course agent paused, but cleanup did not finish. Resume to finish cleanup.',
+    'Could not pause the session. Resume to try again; any unsaved changes are still there.',
+  cleanup_failed: 'The session paused, but cleanup did not finish. Resume to finish cleanup.',
 } satisfies Record<
   Exclude<Extract<ConversationState, { status: 'blocked' }>['reason'], 'usage_limit'>,
   string
@@ -54,8 +54,8 @@ function UsageLimitNotice({
     <Alert variant="warning">
       <p>
         {remaining > 0
-          ? `You've reached your course agent usage limit. You can continue in ${formatResetInterval(remaining)}.`
-          : 'Your course agent usage limit has reset.'}
+          ? `You've reached your Scout usage limit. You can continue in ${formatResetInterval(remaining)}.`
+          : 'Your Scout usage limit has reset.'}
       </p>
       <UsageLimits usage={usage} className="mb-2" />
       <ResumeButton disabled={disabled || remaining > 0} onResume={onResume} />

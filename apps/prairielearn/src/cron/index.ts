@@ -132,6 +132,11 @@ export async function init() {
         intervalSec:
           config.cronOverrideAllIntervalsSec || config.cronIntervalChunksHostAutoScalingSec,
       },
+      {
+        name: 'cleanOauthRecords',
+        module: await import('../ee/cron/cleanOauthRecords.js'),
+        intervalSec: 'daily',
+      },
     );
   }
 

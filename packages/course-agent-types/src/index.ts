@@ -253,8 +253,54 @@ export const ChangesReviewSchema = z.object({
 
 export type ChangesReview = z.infer<typeof ChangesReviewSchema>;
 
-/** The agent service's record of a review, kept for good. */
-export const ServiceReviewSchema = z.discriminatedUnion('kind', [ChangesReviewSchema]);
+/**
+ * What happened to an action the agent asked for. A failed run changed nothing; an unknown one may
+ * or may not have run. The agent service writes it and PrairieLearn, deployed after it, reads it, so
+ * unknown fields are allowed.
+ */
+export const CourseActionResultSchema = z.discriminatedUnion('decision', [
+  z.object({
+    decision: z.literal('approved'),
+    outcome: z.discriminatedUnion('status', [
+      z.object({ status: z.literal('succeeded'), summary: z.string() }),
+      z.object({ status: z.literal('failed'), message: z.string() }),
+      z.object({ status: z.literal('unknown') }),
+    ]),
+  }),
+  z.object({
+    decision: z.literal('denied'),
+    /** As for file changes: the instructor denied by sending a chat message. */
+    viaMessage: z.literal(true).optional(),
+  }),
+]);
+
+export type CourseActionResult = z.infer<typeof CourseActionResultSchema>;
+
+export type CourseActionOutcome = Extract<CourseActionResult, { decision: 'approved' }>['outcome'];
+
+/**
+ * An action the agent asked for. The agent service keeps it, decides whether it needs the
+ * instructor's approval, and runs it; PrairieLearn keeps no record of the request.
+ */
+export const CourseActionReviewSchema = z.object({
+  id: z.uuid(),
+  kind: z.literal('action'),
+  action: z.string().min(1).max(100),
+  input: z.record(z.string(), z.unknown()),
+  /** Ran without asking, because the conversation was set to Always approve. */
+  autoApproved: z.boolean(),
+  /** Approved and still running. */
+  running: z.boolean(),
+  result: CourseActionResultSchema.nullable(),
+});
+
+export type CourseActionReview = z.infer<typeof CourseActionReviewSchema>;
+
+/** The agent service's record of a review: file changes or an action request, kept for good. */
+export const ServiceReviewSchema = z.discriminatedUnion('kind', [
+  ChangesReviewSchema,
+  CourseActionReviewSchema,
+]);
 
 export type ServiceReview = z.infer<typeof ServiceReviewSchema>;
 
@@ -289,6 +335,20 @@ export const AppliedChangesSchema = z.discriminatedUnion('status', [
 ]);
 
 export type AppliedChanges = z.infer<typeof AppliedChangesSchema>;
+
+/** The actions the agent can ask PrairieLearn to run, as its catalog endpoint lists them. */
+export const CourseActionCatalogSchema = z.object({
+  actions: z.record(
+    z.string(),
+    z.object({
+      description: z.string(),
+      /** JSON Schema of the action's input. */
+      input: z.looseObject({}),
+    }),
+  ),
+});
+
+export type CourseActionCatalog = z.infer<typeof CourseActionCatalogSchema>;
 
 /** Text clipped to a size limit; `omitted` counts the characters not kept. */
 const ClipSchema = z.object({ text: z.string(), omitted: z.number().int().nonnegative() });
@@ -454,7 +514,11 @@ export type SteerPart = z.infer<typeof SteerPartSchema>;
  * A `data-review` part, which shows a review in chat history by ID. The card loads the review's
  * state, including whether it was approved automatically, from PrairieLearn.
  */
-export const ReviewPartSchema = z.object({ reviewId: z.string() });
+export const ReviewPartSchema = z.object({
+  reviewId: z.string(),
+  /** For an action request, the action's name; absent for file changes. */
+  action: z.string().optional(),
+});
 
 export type ReviewPart = z.infer<typeof ReviewPartSchema>;
 
