@@ -1,21 +1,26 @@
 import { Router } from 'express';
+import type { ReactElement } from 'react';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
-import { loadSqlEquiv, queryRow, queryRows } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryRow, queryRows, queryScalars } from '@prairielearn/postgres';
 import { IdSchema, parseRequestQuery } from '@prairielearn/zod';
 
 import { PageLayout } from '../../components/PageLayout.js';
 import { compiledScriptTag } from '../../lib/assets.js';
 import { features } from '../../lib/features/index.js';
-import { typedAsyncHandler } from '../../lib/res-locals.js';
+import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
 import { selectQuestionCopyAdoption } from '../../models/question.js';
 
+import { PublicHubCollections } from './PublicHubCollections.js';
 import { PublicHub } from './publicHub.html.js';
 import {
+  HubCollectionResultsSchema,
   HubResultsSchema,
   HubReuseFilterSchema,
   HubTypeFilterSchema,
+  hubCollectionSections,
+  publicHubCollectionUrl,
   publicHubUrl,
 } from './publicHub.types.js';
 
@@ -38,6 +43,7 @@ const QuerySchema = z.object({
   type: HubTypeFilterSchema.default('all'),
   page: z.string().transform(Number).pipe(z.int32().positive()).default(1),
 });
+const CollectionQuerySchema = QuerySchema.pick({ q: true, page: true });
 
 const SourceCourseSchema = z.object({
   course_id: IdSchema,
@@ -48,13 +54,29 @@ const SourceCourseSchema = z.object({
   has_other_questions: z.boolean(),
 });
 
+function renderHubPage(resLocals: ResLocalsForPage<'plain'>, content: ReactElement) {
+  return PageLayout({
+    resLocals,
+    pageTitle: 'Content Hub',
+    navContext: { type: 'plain', page: 'public_hub' },
+    headContent: compiledScriptTag('publicHubClient.ts'),
+    content,
+  });
+}
+
+router.use(
+  typedAsyncHandler<'plain'>(async (_req, res, next) => {
+    if (!(await features.enabledFromLocals('prairiehub', res.locals))) {
+      throw new HttpStatusError(404, 'Not Found');
+    }
+    next();
+  }),
+);
+
 router.get(
   '/',
   typedAsyncHandler<'plain'>(async (req, res) => {
     const { page, ...filters } = parseRequestQuery(req, QuerySchema);
-    if (!(await features.enabledFromLocals('prairiehub', res.locals))) {
-      throw new HttpStatusError(404, 'Not Found');
-    }
 
     // Resolve the same source-course features as the public preview before paginating.
     const sourceCourses = await queryRows(sql.select_source_courses, {}, SourceCourseSchema);
@@ -125,24 +147,59 @@ router.get(
     );
 
     res.send(
-      PageLayout({
-        resLocals: res.locals,
-        pageTitle: 'Content Hub',
-        navContext: { type: 'plain', page: 'public_hub' },
-        headContent: compiledScriptTag('publicHubClient.ts'),
-        content: (
-          <PublicHub
-            results={results}
-            institutionCounts={institutionCounts}
-            courses={courses}
-            filters={filters}
-            page={page}
-            pageCount={pageCount}
-          />
-        ),
-      }),
+      renderHubPage(
+        res.locals,
+        <PublicHub
+          results={results}
+          institutionCounts={institutionCounts}
+          courses={courses}
+          filters={filters}
+          page={page}
+          pageCount={pageCount}
+        />,
+      ),
     );
   }),
 );
+
+for (const section of hubCollectionSections) {
+  router.get(
+    `/${section}`,
+    typedAsyncHandler<'plain'>(async (req, res) => {
+      const { q, page } = parseRequestQuery(req, CollectionQuerySchema);
+      const sources = await queryScalars(sql.select_collection_course_ids, { section }, IdSchema);
+      const sharingCourses = await features.enabledCourseIds('question-sharing', sources);
+      const { entries, total } = await queryRow(
+        sql.select_collections,
+        {
+          section,
+          course_ids: [...sharingCourses],
+          search: q,
+          limit: PAGE_SIZE,
+          offset: (page - 1) * PAGE_SIZE,
+        },
+        HubCollectionResultsSchema,
+      );
+      const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+      if (page > pageCount) {
+        res.redirect(publicHubCollectionUrl(section, q, pageCount));
+        return;
+      }
+      res.send(
+        renderHubPage(
+          res.locals,
+          <PublicHubCollections
+            section={section}
+            search={q}
+            results={entries}
+            total={total}
+            page={page}
+            pageCount={pageCount}
+          />,
+        ),
+      );
+    }),
+  );
+}
 
 export default router;

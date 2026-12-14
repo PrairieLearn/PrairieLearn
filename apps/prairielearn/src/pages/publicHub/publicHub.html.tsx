@@ -1,10 +1,12 @@
 import clsx from 'clsx';
 
 import {
+  type HubCollectionSection,
   type HubFilters,
   type HubQuestionType,
   type HubResults,
   HubTypeFilterSchema,
+  publicHubCollectionUrl,
   publicHubUrl,
 } from './publicHub.types.js';
 
@@ -13,6 +15,74 @@ const typeBadges = {
   element: { label: 'Element', color: 'bg-secondary-subtle text-secondary-emphasis' },
   autograder: { label: 'Autograder', color: 'bg-info-subtle text-info-emphasis' },
 } satisfies Record<HubQuestionType, { label: string; color: string }>;
+
+export function HubNavigation({ section }: { section: 'questions' | HubCollectionSection }) {
+  const sections = [
+    { id: 'questions', label: 'Questions', href: '/pl/public/hub' },
+    { id: 'assessments', label: 'Assessments', href: publicHubCollectionUrl('assessments') },
+    { id: 'offerings', label: 'Course offerings', href: publicHubCollectionUrl('offerings') },
+  ];
+  return (
+    <nav aria-label="Content Hub" className="nav nav-tabs mb-3">
+      {sections.map(({ id, label, href }) => (
+        <a
+          key={id}
+          className={clsx('nav-link px-2 px-sm-3', id === section && 'active')}
+          aria-current={id === section ? 'page' : undefined}
+          href={href}
+        >
+          {label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+export function HubPagination({
+  label,
+  page,
+  pageCount,
+  pageUrl,
+}: {
+  label: string;
+  page: number;
+  pageCount: number;
+  pageUrl: (page: number) => string;
+}) {
+  return (
+    <nav aria-label={label} className="mt-4">
+      <ul className="pagination pagination-sm justify-content-center mb-0">
+        <li className="page-item">
+          {page > 1 ? (
+            <a className="page-link" href={pageUrl(page - 1)} rel="prev">
+              Previous
+            </a>
+          ) : (
+            <button type="button" className="page-link" disabled>
+              Previous
+            </button>
+          )}
+        </li>
+        <li className="page-item">
+          <span className="page-link text-body" aria-current="page">
+            Page {page} of {pageCount}
+          </span>
+        </li>
+        <li className="page-item">
+          {page < pageCount ? (
+            <a className="page-link" href={pageUrl(page + 1)} rel="next">
+              Next
+            </a>
+          ) : (
+            <button type="button" className="page-link" disabled>
+              Next
+            </button>
+          )}
+        </li>
+      </ul>
+    </nav>
+  );
+}
 
 export function PublicHub({
   results,
@@ -39,6 +109,7 @@ export function PublicHub({
   return (
     <div className="py-4">
       <h1>Content Hub</h1>
+      <HubNavigation section="questions" />
       <p className="text-muted mb-4">
         Open a shared question to preview it. Depending on its sharing settings, you can copy its
         source into your course or reference its question ID (QID) in an assessment.
@@ -229,45 +300,12 @@ export function PublicHub({
               })}
             </div>
 
-            <nav aria-label="Question results pages" className="mt-4">
-              <ul className="pagination pagination-sm justify-content-center mb-0">
-                <li className="page-item">
-                  {page > 1 ? (
-                    <a
-                      className="page-link"
-                      href={publicHubUrl({ ...filters, page: page - 1 })}
-                      rel="prev"
-                    >
-                      Previous
-                    </a>
-                  ) : (
-                    <button type="button" className="page-link" disabled>
-                      Previous
-                    </button>
-                  )}
-                </li>
-                <li className="page-item">
-                  <span className="page-link text-body" aria-current="page">
-                    Page {page} of {pageCount}
-                  </span>
-                </li>
-                <li className="page-item">
-                  {page < pageCount ? (
-                    <a
-                      className="page-link"
-                      href={publicHubUrl({ ...filters, page: page + 1 })}
-                      rel="next"
-                    >
-                      Next
-                    </a>
-                  ) : (
-                    <button type="button" className="page-link" disabled>
-                      Next
-                    </button>
-                  )}
-                </li>
-              </ul>
-            </nav>
+            <HubPagination
+              label="Question results pages"
+              page={page}
+              pageCount={pageCount}
+              pageUrl={(page) => publicHubUrl({ ...filters, page })}
+            />
           </>
         ) : (
           <div className="border rounded p-4 text-center">
