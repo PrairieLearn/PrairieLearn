@@ -152,8 +152,7 @@ export async function syncCourseFromDisk({
 
   job.info('Using full course sync');
   const data =
-    preparedCourseData &&
-    preparedCourseData.revision === endGitHash &&
+    preparedCourseData?.revision === endGitHash &&
     (fingerprint
       ? changedSyncFingerprintKeys(preparedCourseData.fingerprint, fingerprint).length === 0
       : preparedCourseData.fingerprint === null)

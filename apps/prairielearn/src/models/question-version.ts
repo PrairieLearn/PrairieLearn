@@ -5,13 +5,7 @@ import async from 'async';
 import fs from 'fs-extra';
 import { z } from 'zod';
 
-import {
-  execute,
-  loadSqlEquiv,
-  queryRows,
-  queryScalar,
-  runInTransactionAsync,
-} from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryRows, queryScalar } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
 import {
@@ -303,19 +297,4 @@ export async function writeQuestionVersions({
 export async function beginQuestionVersionPublication(courseId: string) {
   await execute(sql.lock_course, { course_id: courseId });
   return await queryScalar(sql.select_publication_date, { course_id: courseId }, z.string());
-}
-
-export async function publishQuestionVersionsFromDisk(options: {
-  courseId: string;
-  coursePath: string;
-  courseData: CourseData;
-  questionIds: Record<string, string>;
-  commitHash: string | null;
-}) {
-  const publication = await prepareQuestionVersions({ ...options, usesChunks: false });
-  if (!publication.versions.length && !publication.supersededIds.length) return;
-  await runInTransactionAsync(async () => {
-    const publishedAt = await beginQuestionVersionPublication(options.courseId);
-    await writeQuestionVersions({ publication, publishedAt, commitHash: options.commitHash });
-  });
 }

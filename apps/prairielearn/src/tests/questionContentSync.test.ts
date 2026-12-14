@@ -169,14 +169,14 @@ describe('content-only question save', () => {
     const beforeChunks = await chunks.selectChunksForCourse(courseId);
     const saveUnchangedFile = async () => await (await save(filePath, originContents)).run();
 
-    await courseModel.publishCourseSyncState(courseId, before.commit_hash!, null);
+    await courseModel.publishCourseSyncState(courseId, before.commit_hash, null);
     const load = vi.spyOn(courseDB, 'loadFullCourse');
     await saveUnchangedFile();
     expect(load).toHaveBeenCalledOnce();
     assert.deepEqual((await selectCourseById(courseId)).sync_state, state);
     assert.deepEqual(await chunks.selectChunksForCourse(courseId), beforeChunks);
 
-    await courseModel.publishCourseSyncState(courseId, before.commit_hash!, {
+    await courseModel.publishCourseSyncState(courseId, before.commit_hash, {
       ...state.fingerprint,
       version: 0,
     });
