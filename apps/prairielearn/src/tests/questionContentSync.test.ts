@@ -542,12 +542,20 @@ describe('content-only question save', () => {
     await operation.run();
     expect(load).not.toHaveBeenCalled();
     assert.include((await operation.result()).output, 'has been limited');
+    const question = await selectQuestionByQid({ course_id: courseId, qid });
+    const versions = await selectQuestionVersions(question.id);
+    expect(versions.at(-1)!.settings).toMatchObject({
+      title: 'Updated settings',
+      partial_credit: false,
+      single_variant: true,
+    });
     const targeted = await metadataSnapshot();
     await util.syncCourseData(courseDir);
     (await metadataSnapshot()).forEach((rows, index) =>
       assert.sameDeepMembers<unknown>(rows, targeted[index]),
     );
     await sync();
+    assert.deepEqual(await selectQuestionVersions(question.id), versions);
     load.mockClear();
     await (await save(infoPath, JSON.stringify(original))).run();
     expect(load).not.toHaveBeenCalled();

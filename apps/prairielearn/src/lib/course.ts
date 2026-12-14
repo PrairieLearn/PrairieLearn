@@ -145,7 +145,7 @@ export async function syncCourseFromDisk({
           course,
           questions: questionChanges.map((change) => ({
             qid: change.qid,
-            info: change.kind === 'recover' ? change.info : undefined,
+            info: change.kind === 'recover' || change.kind === 'settings' ? change.info : undefined,
             previousQid: change.kind === 'rename' ? change.oldQid : undefined,
           })),
           commitHash: endGitHash,
