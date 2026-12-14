@@ -16,7 +16,7 @@ import {
   publishCourseSyncState,
   selectCourseById,
 } from '../models/course.js';
-import { syncQuestionTitle } from '../models/question.js';
+import { syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 import * as courseDB from '../sync/course-db.js';
 import * as infofile from '../sync/infofile.js';
@@ -145,6 +145,7 @@ export async function syncCourseFromDisk({
           questions: questionChanges.map((change) => ({
             qid: change.qid,
             info: change.kind === 'recover' ? change.info : undefined,
+            previousQid: change.kind === 'rename' ? change.oldQid : undefined,
           })),
           commitHash: endGitHash,
           usesChunks: config.chunksGenerator,
@@ -169,6 +170,14 @@ export async function syncCourseFromDisk({
             job.info(`Reprocessing question metadata: ${change.qid}`);
             await syncRecoveredQuestion(course, change);
             for (const error of change.info.errors) job.error(error);
+            break;
+          case 'rename':
+            await syncQuestionQid({
+              course_id: course.id,
+              old_qid: change.oldQid,
+              qid: change.qid,
+              title: change.title,
+            });
             break;
           case 'metadata':
             await syncQuestionMetadata(course, change);
