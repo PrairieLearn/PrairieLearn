@@ -55,9 +55,6 @@ export type EnumChunkType = z.infer<typeof EnumChunkTypeSchema>;
 export const EnumCourseAgentApprovalModeSchema = z.enum(['approval_required', 'always_approve']);
 export type EnumCourseAgentApprovalMode = z.infer<typeof EnumCourseAgentApprovalModeSchema>;
 
-export const EnumCourseAgentReviewDecisionSchema = z.enum(['approved', 'denied']);
-export type EnumCourseAgentReviewDecision = z.infer<typeof EnumCourseAgentReviewDecisionSchema>;
-
 export const EnumCourseRoleSchema = z.enum(['None', 'Previewer', 'Viewer', 'Editor', 'Owner']);
 export type EnumCourseRole = z.infer<typeof EnumCourseRoleSchema>;
 
@@ -732,8 +729,6 @@ export type ClientFingerprint = z.infer<typeof ClientFingerprintSchema>;
 
 export const CourseAgentConversationSchema = z.object({
   agent_conversation_id: z.string(),
-  // The course agent service keeps each conversation's approval mode; this column is being dropped.
-  approval_mode: z.unknown(),
   course_id: IdSchema,
   created_at: DateFromISOString,
   id: IdSchema,
@@ -741,21 +736,6 @@ export const CourseAgentConversationSchema = z.object({
   user_id: IdSchema,
 });
 export type CourseAgentConversation = z.infer<typeof CourseAgentConversationSchema>;
-
-export const CourseAgentReviewSchema = z.object({
-  agent_review_id: z.string(),
-  auto_approved: z.boolean(),
-  course_agent_conversation_id: IdSchema,
-  created_at: DateFromISOString,
-  decision: EnumCourseAgentReviewDecisionSchema,
-  delivery_expired_at: DateFromISOString.nullable(),
-  id: IdSchema,
-  job_sequence_id: IdSchema.nullable(),
-  result: z.unknown(),
-  result_delivered_at: DateFromISOString.nullable(),
-  stuck_delivery_reported_at: DateFromISOString.nullable(),
-});
-export type CourseAgentReview = z.infer<typeof CourseAgentReviewSchema>;
 
 export const CourseAgentUserSettingsSchema = z.object({
   course_id: IdSchema,
@@ -1447,6 +1427,19 @@ export const NewsItemSchema = z.object({
 });
 export type NewsItem = z.infer<typeof NewsItemSchema>;
 
+export const OauthRecordSchema = z.object({
+  client_name: z.string().nullable(),
+  consumed_at: DateFromISOString.nullable(),
+  expires_at: DateFromISOString,
+  grant_id: z.string().nullable(),
+  id: z.string(),
+  model: z.string(),
+  payload: z.record(z.string(), z.unknown()),
+  session_uid: z.string().nullable(),
+  user_id: IdSchema.nullable(),
+});
+export type OauthRecord = z.infer<typeof OauthRecordSchema>;
+
 export const PageViewLogSchema = null;
 
 export const PlanGrantSchema = z.object({
@@ -1971,7 +1964,6 @@ export const TableNames = [
   'chunks',
   'client_fingerprints',
   'course_agent_conversations',
-  'course_agent_reviews',
   'course_agent_usage_reports',
   'course_agent_user_settings',
   'course_instance_access_rules',
@@ -2021,6 +2013,7 @@ export const TableNames = [
   'named_locks',
   'news_item_read_states',
   'news_items',
+  'oauth_records',
   'page_view_logs',
   'courses',
   'plan_grants',

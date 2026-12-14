@@ -223,11 +223,6 @@ const config: KnipConfig = {
     'packages/bind-mount': {
       ignoreDependencies: ['nan'],
     },
-    'packages/eslint-config': {
-      // Loaded dynamically by eslint-plugin-import-x via the
-      // `'import-x/resolver': { typescript: true }` setting.
-      ignoreDependencies: ['eslint-import-resolver-typescript'],
-    },
     'packages/oxlint-config': {
       // JS plugins are resolved by specifier with `import.meta.resolve()` and loaded by oxlint.
       ignoreDependencies: [
