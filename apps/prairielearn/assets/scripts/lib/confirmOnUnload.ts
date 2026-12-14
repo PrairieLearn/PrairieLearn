@@ -86,7 +86,9 @@ function getLeavingLink(event: MouseEvent): HTMLAnchorElement | null {
 function showUnsavedAnswersModal(form: HTMLFormElement, link: HTMLAnchorElement) {
   if (document.getElementById(UNSAVED_ANSWERS_MODAL_ID)) return;
 
-  const saveButton = form.querySelector<HTMLButtonElement>('button.question-save:enabled');
+  const findSaveButton = () =>
+    form.querySelector<HTMLButtonElement>('button.question-save:enabled');
+  const canSave = findSaveButton() != null;
   const titleId = `${UNSAVED_ANSWERS_MODAL_ID}-title`;
   const modal = parseHTMLElement<HTMLDivElement>(
     document,
@@ -109,7 +111,7 @@ function showUnsavedAnswersModal(form: HTMLFormElement, link: HTMLAnchorElement)
                 page, your changes will be lost.
               </p>
               ${
-                saveButton
+                canSave
                   ? html`
                       <p class="mb-0">
                         Saving keeps you on this question so that you can check the saved answer.
@@ -131,7 +133,7 @@ function showUnsavedAnswersModal(form: HTMLFormElement, link: HTMLAnchorElement)
                 Stay on this page
               </button>
               ${
-                saveButton
+                canSave
                   ? html`
                       <button type="button" class="btn btn-primary js-save" disabled>
                         Save answer
@@ -174,8 +176,9 @@ function showUnsavedAnswersModal(form: HTMLFormElement, link: HTMLAnchorElement)
   modal.querySelector('.js-save')?.addEventListener('click', () => {
     // Saving once the modal is gone leaves any browser validation message on
     // the form visible and focused. Clicking the real button keeps the form's
-    // own click and submit handlers.
-    modal.addEventListener('hidden.bs.modal', () => saveButton?.click(), { once: true });
+    // own click and submit handlers. The button is looked up again because
+    // the question footer can be replaced while the modal is open.
+    modal.addEventListener('hidden.bs.modal', () => findSaveButton()?.click(), { once: true });
     bootstrapModal.hide();
   });
   bootstrapModal.show();

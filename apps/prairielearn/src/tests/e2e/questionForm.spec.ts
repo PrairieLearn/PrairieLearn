@@ -188,6 +188,10 @@ test('prompts in the page before a link discards an unsaved answer', async ({
   await expect(answer).toHaveValue('7');
 
   await settingsLink.click();
+  // The page replaces the footer like this when external grading finishes.
+  await form
+    .locator('.card-footer:has(button.question-save)')
+    .evaluate((footer) => footer.replaceWith(footer.cloneNode(true)));
   await dialog.getByRole('button', { name: 'Save answer' }).click();
   await expect(page.getByRole('heading', { name: 'Submitted answer' })).toBeVisible();
   await expect(form).toHaveAttribute('data-original-form-data');
