@@ -4,6 +4,26 @@ Have a question or issue that wasn't listed here, but you think it should be?
 
 Consider **[adding the question or issue](https://github.com/PrairieLearn/PrairieLearn/edit/master/docs/faq.md)** to the FAQ.
 
+## How do I offer extra credit on an assessment?
+
+There are two ways to offer extra credit:
+
+- **Early completion:** Use [access control](assessment/accessControl.md#credit) to set an early deadline with more than 100% credit. Students who reach full points before that deadline receive the extra credit.
+- **Bonus points:** Set [`maxBonusPoints`](assessment/configuration.md#assessment-points) to allow students to earn points above the assessment's `maxPoints`, for example by completing additional questions or through manual grading.
+
+A bonus question is treated as an ordinary question: there is no built-in configuration to tag a question as bonus. Instead, set bonus points equal to the question's point value. For example, an assessment with 100 regular points and a 5-point bonus question can use `maxPoints: 100` and `maxBonusPoints: 5`. Points are pooled across questions, so a student can reach 100 points without answering every regular question.
+
+If you wish to highlight a question to students as a bonus question, you may put it in a [zone](assessment/configuration.md#question-specification) titled "Bonus question" or similar. This title is purely for display purposes and does not affect scoring.
+
+## How do I get or grant access to my course's GitHub repository?
+
+Course staff permissions in PrairieLearn and GitHub repository permissions are managed separately — you don't need GitHub access to edit in the browser, grade student work, or sync the course. Because course repositories are private, accessing one without permission shows a **404 (Page not found)** or `Repository not found` error.
+
+- **Course Owners:** Open **Course settings**, click **Grant myself access**, and accept the GitHub invitation; once you have Admin access, you can manage other staff on GitHub.
+- **Other staff:** Ask a course Owner (listed on the **Staff** page) to add your GitHub username to the repository.
+
+See [GitHub repository access](sync.md#github-repository-access) for step-by-step instructions and eligibility details (including self-hosted servers and repositories outside the `PrairieLearn` organization).
+
 ## How do I let a student continue working on an exam or take the exam again?
 
 There are three different ways to let a student re-attempt or continue an exam:
@@ -318,7 +338,7 @@ To address this, there are a variety of different ways. In particular, we have:
 
 ## Why do special characters like `<` and `>` break my question display?
 
-The HTML specification disallows inserting special characters onto the page (i.e. `<`, `>`, `&`), and using these characters in your question, for example with inline code, may break rendering. To fix this, either escape the characters (`&lt;`, `&gt;`, `&amp;`, more with [this escaping tool](https://www.freeformatter.com/html-entities.html)), or load code snippets from external files into `pl-code` with `source-file-name` attribute. For more information, see the [`pl-code` element documentation](elements/pl-code.md). Additionally, you may use the `<markdown>` tag which will correctly escape any special characters.
+The HTML specification disallows inserting special characters onto the page (i.e. `<`, `>`, `&`), and using these characters in your question, for example with inline code, may break rendering. To fix this, either escape the characters (`&lt;`, `&gt;`, `&amp;`), or load code snippets from external files into `pl-code` with `source-file-name` attribute. For more information, see the [`pl-code` element documentation](elements/pl-code.md). Additionally, you may use the `<markdown>` tag which will correctly escape any special characters.
 
 ## Why can't I connect to PrairieLearn with Docker Toolbox?
 

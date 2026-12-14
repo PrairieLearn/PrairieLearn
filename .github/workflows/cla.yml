@@ -2,6 +2,21 @@ name: 'CLA Assistant'
 on:
   issue_comment:
     types: [created]
+  # `pull_request_target` is deliberate: CLA Assistant needs a personal access
+  # token secret to record signatures, and write access to comment on PRs
+  # from forks.
+  #
+  # Be careful when editing this workflow: `pull_request_target` runs with
+  # the base repository's secrets and a write-capable token, even for PRs
+  # from forks. Never check out, build, or run code from the PR here.
+  #
+  # GitHub blocks `pull_request_target` in public repositories by default.
+  # This file is allowed by the "Allow CLA Assistant events"
+  # Actions policy (Settings > Actions > Policies), which permits only the
+  # events this workflow uses. Renaming this file or adding events requires
+  # updating that policy.
+  #
+  # See https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target
   pull_request_target:
     types: [opened, closed, synchronize]
   merge_group:
