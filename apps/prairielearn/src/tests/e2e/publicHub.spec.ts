@@ -13,7 +13,11 @@ test('filters shared questions in place and returns to the first page', async ({
 }) => {
   await enableFeatureFlag('question-sharing');
   const { syncResults } = await writeAndSyncCourseData({
-    course: { name: 'HUB 101', title: 'Hub filters', topics: [] },
+    course: {
+      name: 'HUB 101',
+      title: 'Hub filters',
+      topics: [{ name: 'Algebra', color: 'blue1' }],
+    },
     courseInstances: {},
     questions: Object.fromEntries(
       Array.from({ length: 25 }, (_, i) => [
@@ -21,6 +25,7 @@ test('filters shared questions in place and returns to the first page', async ({
         {
           uuid: randomUUID(),
           title: `Practice problem ${i}`,
+          topic: 'Algebra',
           type: 'v3',
           shareSourcePublicly: true,
           sharePublicly: i === 0,
@@ -31,6 +36,7 @@ test('filters shared questions in place and returns to the first page', async ({
   await updateCourseSharingName({ course_id: syncResults.courseId, sharing_name: 'hub-filters' });
   await page.goto(`/pl/public/hub?course=${syncResults.courseId}&page=2`);
   await expect(page.getByText('Page 2 of 2')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Apply filters' })).toBeHidden();
 
   const search = page.getByRole('searchbox', { name: 'Search by title or topic' });
   await search.fill('Practice problem 1');
@@ -44,9 +50,9 @@ test('filters shared questions in place and returns to the first page', async ({
   await expect(page.getByRole('heading', { name: 'Practice problem 0' })).toBeVisible();
 
   await page.getByText('Template (0)', { exact: true }).click();
-  await expect(page.getByRole('radio', { name: 'Template (0)' })).toBeChecked();
+  await expect(page.getByRole('radio', { name: /^Template/ })).toBeChecked();
   await expect(page.getByText('No questions match your filters.')).toBeVisible();
   await page.reload();
   await expect(page.getByLabel('Reuse options')).toHaveValue('reference');
-  await expect(page.getByRole('radio', { name: 'Template (0)' })).toBeChecked();
+  await expect(page.getByRole('radio', { name: /^Template/ })).toBeChecked();
 });
