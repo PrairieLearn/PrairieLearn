@@ -3,6 +3,7 @@ import { afterAll, assert, beforeAll, beforeEach, describe, expect, it } from 'v
 import { execute } from '@prairielearn/postgres';
 
 import { FeatureManager } from '../lib/features/manager.js';
+import { selectOrInsertCourseByPath } from '../models/course.js';
 
 import * as helperCourse from './helperCourse.js';
 import * as helperDb from './helperDb.js';
@@ -134,6 +135,27 @@ describe('features', () => {
     );
   });
 
+  it('resolves course and institution grants independently for each course in a batch', async () => {
+    const name = 'test:example-feature-flag';
+    const features = new FeatureManager([name]);
+    const other = await selectOrInsertCourseByPath('second-course');
+    const ids = ['1', other.id];
+    const context = { institution_id: '1', course_id: '1' };
+    await features.disable(name);
+    await features.enable(name, { institution_id: '1' });
+    await features.disable(name, context);
+    await features.enable(name, { ...context, user_id: '1' });
+    await features.enable(name, { ...context, course_instance_id: '1' });
+
+    assert.sameMembers([...(await features.enabledCourseIds(name, ids))], [other.id]);
+    await features.runWithGlobalOverrides({ [name]: false }, async () => {
+      assert.isEmpty(await features.enabledCourseIds(name, ids));
+      await features.runWithOverrides({ [name]: true }, async () => {
+        assert.sameMembers([...(await features.enabledCourseIds(name, ids))], ids);
+      });
+    });
+  });
+
   it('enables a feature flag via course options', async () => {
     const features = new FeatureManager(['test:example-feature-flag']);
     const context = { institution_id: '1', course_id: '1' };
@@ -144,6 +166,7 @@ describe('features', () => {
       },
     });
     assert.isTrue(await features.enabled('test:example-feature-flag', context));
+    assert.isTrue((await features.enabledCourseIds('test:example-feature-flag', ['1'])).has('1'));
 
     await execute('UPDATE courses SET options = $options WHERE id = 1', {
       options: {},
@@ -157,10 +180,12 @@ describe('features', () => {
     await withConfig({ features: { 'test:example-feature-flag': true } }, async () => {
       // Config enables the feature globally.
       assert.isTrue(await features.enabled('test:example-feature-flag'));
+      assert.isTrue((await features.enabledCourseIds('test:example-feature-flag', ['1'])).has('1'));
 
       // A global DB disable should override the config.
       await features.disable('test:example-feature-flag');
       assert.isFalse(await features.enabled('test:example-feature-flag'));
+      assert.isEmpty(await features.enabledCourseIds('test:example-feature-flag', ['1']));
 
       // A scoped DB disable should also override the config for that scope.
       await features.delete('test:example-feature-flag');

@@ -9,6 +9,7 @@ import type { InstructorHomePageCourse, StudentHomePageCourse } from './home.typ
 
 export function Home({
   canAddCourses,
+  showContentHub,
   csrfToken,
   instructorCourses,
   studentCourses,
@@ -21,6 +22,7 @@ export function Home({
   now,
 }: {
   canAddCourses: boolean;
+  showContentHub: boolean;
   csrfToken: string;
   instructorCourses: InstructorHomePageCourse[];
   studentCourses: StudentHomePageCourse[];
@@ -39,6 +41,16 @@ export function Home({
       <AdminInstitutionsCard adminInstitutions={adminInstitutions} />
       <NewsAlert newsItems={unreadNewsItems} csrfToken={csrfToken} blogUrl={blogUrl} now={now} />
       <InstructorCoursesCard instructorCourses={instructorCourses} urlPrefix={urlPrefix} />
+      {showContentHub && (
+        <div className="card mb-4">
+          <div className="card-body">
+            <h2 className="h5">
+              <a href={`${urlPrefix}/public/hub`}>Content Hub</a>
+            </h2>
+            <p className="mb-0">Find and preview questions shared by other courses.</p>
+          </div>
+        </div>
+      )}
       <Hydrate>
         <HomeCards
           studentCourses={studentCourses}
