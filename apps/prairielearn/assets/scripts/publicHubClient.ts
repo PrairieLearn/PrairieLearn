@@ -3,14 +3,13 @@ import { onDocumentReady, parseHTML } from '@prairielearn/browser-utils';
 onDocumentReady(() => {
   const form = document.querySelector<HTMLFormElement>('#hub-filters');
   const input = document.querySelector<HTMLInputElement>('#hub-search');
-  const submit = document.querySelector<HTMLButtonElement>('#hub-search-submit');
+  const manualSubmit = document.getElementById('hub-manual-submit');
   const error = document.getElementById('hub-search-error');
   const resultCount = document.getElementById('hub-result-count');
   const results = document.getElementById('hub-results');
-  if (!form || !input || !submit || !error || !resultCount || !results) return;
+  if (!form || !input || !manualSubmit || !error || !resultCount || !results) return;
 
-  const typeButtonSelector = 'button[name="type"][aria-pressed]';
-  const typeButtons = form.querySelectorAll(typeButtonSelector);
+  const typeCounts = form.querySelectorAll('[data-hub-type-count]');
   let timer: number | undefined;
   let request: AbortController | undefined;
 
@@ -21,7 +20,7 @@ onDocumentReady(() => {
 
   const updateSearch = async (signal: AbortSignal) => {
     const url = new URL(form.action);
-    for (const [name, value] of new FormData(form, submit)) {
+    for (const [name, value] of new FormData(form)) {
       if (typeof value === 'string' && value) url.searchParams.set(name, value);
     }
 
@@ -34,34 +33,55 @@ onDocumentReady(() => {
       // Reuse the normal GET page and update only the results and counts so focus stays in place.
       const nextResults = content.getElementById('hub-results');
       const nextCount = content.getElementById('hub-result-count');
-      const nextTypeButtons = content.querySelectorAll(typeButtonSelector);
-      if (!nextResults || !nextCount || nextTypeButtons.length !== typeButtons.length) {
+      const nextTypeCounts = content.querySelectorAll('[data-hub-type-count]');
+      if (!nextResults || !nextCount || nextTypeCounts.length !== typeCounts.length) {
         throw new Error('Missing search results');
       }
 
       history.replaceState(history.state, '', url);
       results.replaceChildren(...nextResults.childNodes);
       resultCount.textContent = nextCount.textContent;
-      for (const [index, button] of typeButtons.entries()) {
-        button.textContent = nextTypeButtons[index].textContent;
+      for (const [index, count] of typeCounts.entries()) {
+        count.textContent = nextTypeCounts[index].textContent;
       }
     } catch {
-      if (!signal.aborted) error.hidden = false;
+      if (!signal.aborted) {
+        error.hidden = false;
+        manualSubmit.hidden = false;
+      }
     }
   };
 
-  const scheduleSearch = () => {
+  const search = (delay = 0) => {
     cancelSearch();
     error.hidden = true;
+    manualSubmit.hidden = true;
     const controller = new AbortController();
     request = controller;
-    timer = window.setTimeout(() => void updateSearch(controller.signal), 300);
+    timer = window.setTimeout(() => void updateSearch(controller.signal), delay);
   };
 
+  const scheduleSearch = () => search(300);
   input.addEventListener('input', (event) => {
     if (!(event instanceof InputEvent && event.isComposing)) scheduleSearch();
   });
   input.addEventListener('compositionstart', cancelSearch);
   input.addEventListener('compositionend', scheduleSearch);
-  form.addEventListener('submit', cancelSearch);
+  form.addEventListener('change', (event) => {
+    const control = event.target;
+    if (
+      control instanceof HTMLSelectElement ||
+      (control instanceof HTMLInputElement && control.type === 'radio')
+    ) {
+      search();
+    }
+  });
+  form.addEventListener('submit', (event) => {
+    if (manualSubmit.hidden) {
+      event.preventDefault();
+      search();
+    }
+  });
+  // Keep the native GET form available when JavaScript is unavailable or the live request fails.
+  manualSubmit.hidden = true;
 });
