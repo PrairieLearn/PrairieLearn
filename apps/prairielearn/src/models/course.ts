@@ -193,7 +193,7 @@ export async function getGitRemoteUrl(coursePath: string): Promise<string | null
 /** Publish the verified revision and its fingerprint with the active chunk references. */
 export async function publishCourseSyncState(
   courseId: string,
-  revision: string,
+  revision: string | null,
   fingerprint: SyncFingerprint | null,
   { chunksNeedRebuild = false }: { chunksNeedRebuild?: boolean } = {},
 ): Promise<void> {
@@ -212,19 +212,12 @@ export async function markCourseSyncIncomplete(courseId: string): Promise<void> 
   await execute(sql.mark_course_sync_incomplete, { course_id: courseId });
 }
 
-/** Rendering may need a Git revision even for a course whose checkpoint is missing. */
-export async function getOrUpdateCourseCommitHash(course: {
-  id: string;
-  path: string;
-  commit_hash?: string | null;
-}): Promise<string> {
-  if (course.commit_hash != null) return course.commit_hash;
-  const revision = await getCourseCommitHash(course.path);
-  return await queryScalar(
-    sql.initialize_course_commit_hash_for_rendering,
-    { course_id: course.id, commit_hash: revision },
-    z.string(),
-  );
+/** Records the commit after successful publication under the course directory lock. */
+export async function updateCourseCommitHash(courseId: string, commitHash: string): Promise<void> {
+  await execute(sql.update_course_commit_hash, {
+    course_id: courseId,
+    commit_hash: commitHash,
+  });
 }
 
 /**

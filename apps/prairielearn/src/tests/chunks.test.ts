@@ -19,6 +19,7 @@ import * as courseDB from '../sync/course-db.js';
 import { makeInfoFile } from '../sync/infofile.js';
 import { syncDiskToSql, syncOrCreateDiskToSql } from '../sync/syncFromDisk.js';
 
+import { selectChunkCreationDate } from './helperQuestionVersions.js';
 import * as helperServer from './helperServer.js';
 import { makeMockLogger } from './mockLogger.js';
 import { withConfig } from './utils/config.js';
@@ -356,8 +357,6 @@ describe('chunks', () => {
       const { logger } = makeMockLogger();
       const publicationDate = () =>
         sqldb.queryScalar(sql.select_publication_date, { question_id: questionId }, z.string());
-      const chunkDate = (chunkId: string) =>
-        sqldb.queryScalar(sql.select_chunk_creation_date, { chunk_id: chunkId }, z.string());
 
       await withConfig({ chunksGenerator: true }, async () => {
         await syncDiskToSql(course, logger);
@@ -385,7 +384,7 @@ describe('chunks', () => {
         const retriedDate = await publicationDate();
         expect(retriedDate).not.toBe(initialDate);
         const questionChunk = retriedChunks.find((chunk) => chunk.question_id === questionId)!;
-        expect(retriedDate).toBe(await chunkDate(questionChunk.id));
+        expect(retriedDate).toBe(await selectChunkCreationDate(questionChunk.id));
         expect(retriedChunks).toContainEqual(initialDependency);
 
         await fs.writeFile(
@@ -402,7 +401,7 @@ describe('chunks', () => {
         expect(dependency.id).not.toBe(initialDependency.id);
         const dependencyDate = await publicationDate();
         expect(dependencyDate).not.toBe(retriedDate);
-        expect(dependencyDate).toBe(await chunkDate(dependency.id));
+        expect(dependencyDate).toBe(await selectChunkCreationDate(dependency.id));
       });
     });
 
@@ -1218,6 +1217,33 @@ describe('chunks', () => {
       // Also verify the symlink resolves to the correct file
       const resolvedContent = await fs.readFile(unpackedSymlinkPath, 'utf-8');
       assert.equal(resolvedContent, '# Shared library code\n');
+    });
+
+    it('refreshes a dependency chunk without a stored hash only once', async () => {
+      const courseDir = tempTestCourseDir.path;
+
+      const options = {
+        coursePath: courseDir,
+        courseId: course.id,
+        courseData: await courseDB.loadFullCourse(course.id, courseDir),
+      };
+      await chunksLib.updateChunksForCourse(options);
+      const initialChunks = await chunksLib.selectChunksForCourse(course.id);
+      const legacyChunk = initialChunks.find((chunk) => chunk.type === 'clientFilesCourse')!;
+      await sqldb.execute(sql.clear_chunk_content_hash, { chunk_id: legacyChunk.id });
+
+      await chunksLib.updateChunksForCourse(options);
+      const refreshed = await chunksLib.selectChunksForCourse(course.id);
+      const replacement = refreshed.find((chunk) => chunk.type === legacyChunk.type)!;
+      expect(replacement.id).not.toBe(legacyChunk.id);
+      expect(replacement.content_hash).toBe(legacyChunk.content_hash);
+      expect(replacement.content_hash).toBeTypeOf('string');
+      expect(new Set(refreshed.filter((chunk) => chunk.id !== replacement.id))).toEqual(
+        new Set(initialChunks.filter((chunk) => chunk.id !== legacyChunk.id)),
+      );
+
+      await chunksLib.updateChunksForCourse(options);
+      expect(new Set(await chunksLib.selectChunksForCourse(course.id))).toEqual(new Set(refreshed));
     });
 
     it('regenerates all chunk types with nested instance names when no diff is available', async () => {

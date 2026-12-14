@@ -14,9 +14,14 @@ import {
 } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import { QuestionVersionSchema, type QuestionVersionSetting } from '../lib/db-types.js';
+import {
+  type Course,
+  QuestionVersionSchema,
+  type QuestionVersionSetting,
+} from '../lib/db-types.js';
 import { computeStableHash } from '../lib/json.js';
-import type { CourseData } from '../sync/course-db.js';
+import type { QuestionJson } from '../schemas/infoQuestion.js';
+import { type CourseData, loadQuestionInfo } from '../sync/course-db.js';
 import { getQuestionVersionSettings } from '../sync/fromDisk/questions.js';
 import * as infofile from '../sync/infofile.js';
 
@@ -32,7 +37,8 @@ const courseDependencyDirectories = [
 export type CourseDependencyDirectory = (typeof courseDependencyDirectories)[number];
 
 interface PendingQuestionVersion {
-  question_id: string;
+  // Newly created questions receive their IDs when the surrounding transaction writes metadata.
+  question_id: string | null;
   source_hash: string;
   settings: Omit<QuestionVersionSetting, 'question_version_id'>;
 }
@@ -98,9 +104,101 @@ export async function prepareQuestionVersions({
   const idsByQid = questionIds
     ? new Map(Object.entries(questionIds))
     : await selectQuestionIdsForChunkRegeneration(courseId, courseData);
+  return await prepareVersionsForQuestions({
+    courseId,
+    coursePath,
+    questions: courseData.questions,
+    idsByQid,
+    usesChunks,
+    scoped: false,
+  });
+}
+
+export interface QuestionVersionEdit {
+  qid: string;
+  previousQid?: string;
+  /** Validation result when this edit also reprocesses metadata. */
+  info?: infofile.InfoFile<QuestionJson>;
+}
+
+/** The caller has proved that the published diff changes only these questions. */
+export async function prepareEditedQuestionVersions({
+  course,
+  edits,
+  usesChunks,
+}: {
+  course: Course;
+  edits: QuestionVersionEdit[];
+  usesChunks: boolean;
+}) {
+  const qids = new Set(edits.flatMap(({ qid, previousQid }) => [qid, previousQid ?? qid]));
+  const rows = await queryRows(
+    sql.select_edited_questions_and_template_dependents,
+    { course_id: course.id, qids: [...qids] },
+    z.object({
+      id: IdSchema,
+      qid: z.string(),
+      template_directory: z.string().nullable(),
+      sync_errors: z.string().nullable(),
+    }),
+  );
+  // Full sync also versions questions that inherit this question's template files.
+  if (rows.some((row) => row.template_directory != null)) return null;
+  const byQid = new Map(rows.map((row) => [row.qid, row]));
+  const idsByQid = new Map<string, string | null>();
+  const infos = await async.mapLimit(edits, 10, async (edit: QuestionVersionEdit) => {
+    const existing = byQid.get(edit.previousQid ?? edit.qid);
+    idsByQid.set(edit.qid, existing?.id ?? null);
+    const info =
+      edit.info ??
+      (existing?.sync_errors
+        ? infofile.makeError<QuestionJson>(existing.sync_errors)
+        : await loadQuestionInfo(course, edit.qid));
+    return [edit.qid, info] as const;
+  });
+  const questions: CourseData['questions'] = Object.create(null);
+  for (const [qid, info] of infos) {
+    if (!info || info.data?.template) return null;
+    questions[qid] = info;
+  }
+  const publication = await prepareVersionsForQuestions({
+    courseId: course.id,
+    coursePath: course.path,
+    questions,
+    idsByQid,
+    usesChunks,
+    scoped: true,
+  });
+  // A changed invalid question can still have a runtime archive, but no current version.
+  if (usesChunks) {
+    for (const [qid, info] of Object.entries(questions)) {
+      if (!info.data || infofile.hasErrors(info)) publication.questionsToArchive.add(qid);
+    }
+  }
+  return publication;
+}
+
+async function prepareVersionsForQuestions({
+  courseId,
+  coursePath,
+  questions,
+  idsByQid,
+  usesChunks,
+  scoped,
+}: {
+  courseId: string;
+  coursePath: string;
+  questions: CourseData['questions'];
+  idsByQid: ReadonlyMap<string, string | null>;
+  usesChunks: boolean;
+  scoped: boolean;
+}) {
   const current = await queryRows(
     sql.select_current_versions,
-    { course_id: courseId },
+    {
+      course_id: courseId,
+      question_ids: scoped ? [...idsByQid.values()].filter((id) => id !== null) : null,
+    },
     QuestionVersionSchema.pick({
       id: true,
       question_id: true,
@@ -114,17 +212,22 @@ export async function prepareQuestionVersions({
   const versionsToClose = new Map(current.map((version) => [version.question_id, version]));
 
   // A dependency-only publication must advance the pin date even if the question archive is unchanged.
+  // A question-only Git diff keeps the course dependency directories from the last publication.
+  // New courses with no previous version establish the hash using the full-sync algorithm.
+  const priorDependencyHash = scoped ? current[0]?.dependency_hash : undefined;
   const dependencyHashes = new Map(
-    await Promise.all(
-      courseDependencyDirectories.map(
-        async (name) => [name, await hashDirectory(path.join(coursePath, name))] as const,
-      ),
-    ),
+    priorDependencyHash !== undefined || (scoped && idsByQid.size === 0)
+      ? []
+      : await Promise.all(
+          courseDependencyDirectories.map(
+            async (name) => [name, await hashDirectory(path.join(coursePath, name))] as const,
+          ),
+        ),
   );
-  const dependencyHash = computeStableHash([...dependencyHashes.values()]);
+  const dependencyHash = priorDependencyHash ?? computeStableHash([...dependencyHashes.values()]);
   const fileHashes = new Map(
     await async.mapLimit(
-      Object.keys(courseData.questions),
+      Object.keys(questions),
       10,
       async (qid: string) =>
         [qid, await hashDirectory(path.join(coursePath, 'questions', qid))] as const,
@@ -132,24 +235,24 @@ export async function prepareQuestionVersions({
   );
   const versions: PendingQuestionVersion[] = [];
   const questionsToArchive = new Set<string>();
-  for (const [qid, question] of Object.entries(courseData.questions)) {
+  for (const [qid, question] of Object.entries(questions)) {
     const questionId = idsByQid.get(qid);
-    if (!questionId || !question.data || infofile.hasErrors(question)) continue;
+    if (questionId === undefined || !question.data || infofile.hasErrors(question)) continue;
     const settings = getQuestionVersionSettings(qid, question.data);
     const templateHashes = new Map<string, string | undefined>();
     let template = question.data.template;
     while (template && template !== qid && !templateHashes.has(template)) {
       templateHashes.set(template, fileHashes.get(template));
-      template = courseData.questions[template]?.data?.template;
+      template = questions[template]?.data?.template;
     }
     const sourceHash = computeStableHash([qid, settings, fileHashes.get(qid), [...templateHashes]]);
-    const previous = versionsToClose.get(questionId);
+    const previous = questionId === null ? undefined : versionsToClose.get(questionId);
     const sourceIsCurrent =
       previous?.source_hash === sourceHash &&
       previous.uses_chunks === usesChunks &&
       previous.complete;
     if (sourceIsCurrent && previous.dependency_hash === dependencyHash) {
-      versionsToClose.delete(questionId);
+      versionsToClose.delete(previous.question_id);
       continue;
     }
     // A new version can keep using its question archive when only course dependencies changed.
@@ -162,6 +265,7 @@ export async function prepareQuestionVersions({
   }
   const supersededIds = Array.from(versionsToClose.values(), ({ id }) => id);
   return {
+    courseId,
     versions,
     supersededIds,
     usesChunks,
@@ -186,6 +290,7 @@ export async function writeQuestionVersions({
     published_at: publishedAt,
   });
   await execute(sql.insert_versions, {
+    course_id: publication.courseId,
     versions: JSON.stringify(publication.versions),
     published_at: publishedAt,
     commit_hash: commitHash,

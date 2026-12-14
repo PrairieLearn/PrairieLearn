@@ -15,7 +15,15 @@ import * as namedLocks from '@prairielearn/named-locks';
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import { getLockNameForCoursePath } from '../models/course.js';
+import { getLockNameForCoursePath, getOptionalCourseCommitHash } from '../models/course.js';
+import {
+  type CourseDependencyDirectory,
+  type QuestionVersionEdit,
+  beginQuestionVersionPublication,
+  prepareEditedQuestionVersions,
+  prepareQuestionVersions,
+  writeQuestionVersions,
+} from '../models/question-version.js';
 import * as courseDB from '../sync/course-db.js';
 import { type CourseData } from '../sync/course-db.js';
 
@@ -25,6 +33,7 @@ import { config } from './config.js';
 import {
   AssessmentSchema,
   ChunkSchema,
+  type Course,
   CourseInstanceSchema,
   CourseSchema,
   QuestionSchema,
@@ -420,7 +429,9 @@ interface DiffChunksOptions {
   courseId: string;
   courseData: CourseData;
   changedFiles: string[];
-  regenerateAll?: boolean;
+  questionsToArchive: Set<string>;
+  dependencyHashes: ReadonlyMap<CourseDependencyDirectory, string>;
+  refreshInstanceAndAssessmentChunks: boolean;
 }
 
 interface ChunksDiff {
@@ -439,7 +450,9 @@ async function diffChunks({
   courseId,
   courseData,
   changedFiles,
-  regenerateAll = false,
+  questionsToArchive,
+  dependencyHashes,
+  refreshInstanceAndAssessmentChunks,
 }: DiffChunksOptions): Promise<ChunksDiff> {
   const rawCourseChunks = await getAllChunksForCourse(courseId);
   // Build a data structure from the result of getAllChunksForCourse so that
@@ -517,6 +530,7 @@ async function diffChunks({
   });
 
   const changedCourseChunks = identifyChunksFromChangedFiles(changedFiles, courseData);
+
   // Now, let's compute the set of chunks that we need to update or delete.
   const updatedChunks: ChunkMetadata[] = [];
   const deletedChunks: ChunkMetadata[] = [];
@@ -524,10 +538,7 @@ async function diffChunks({
   // A legacy or deleted archive has no usable hash and is regenerated once.
   for (const [chunkType, contentHash] of dependencyHashes) {
     const hasChunkDirectory = await fs.pathExists(path.join(coursePath, chunkType));
-    if (
-      hasChunkDirectory &&
-      (regenerateAll || !existingCourseChunks[chunkType] || changedCourseChunks[chunkType])
-    ) {
+    if (hasChunkDirectory && existingCourseChunks.dependencyHashes.get(chunkType) !== contentHash) {
       updatedChunks.push({ type: chunkType });
     } else if (!hasChunkDirectory && existingCourseChunks.dependencyHashes.has(chunkType)) {
       deletedChunks.push({ type: chunkType });
@@ -537,9 +548,9 @@ async function diffChunks({
   // Next: questions
   Object.keys(courseData.questions).forEach((qid) => {
     if (
-      regenerateAll ||
       !existingCourseChunks.questions.has(qid) ||
-      changedCourseChunks.questions.has(qid)
+      changedCourseChunks.questions.has(qid) ||
+      questionsToArchive.has(qid)
     ) {
       updatedChunks.push({
         type: 'question',
@@ -563,12 +574,9 @@ async function diffChunks({
   const activeCourseInstances = await sqldb.queryRows(
     sql.select_active_course_instance_ids,
     { course_id: courseId },
-    z.object({
-      course_instance_name: z.string(),
-      course_instance_id: z.string(),
-    }),
+    z.object({ course_instance_name: z.string(), course_instance_id: z.string() }),
   );
-  const activeCiByName = new Map(
+  const activeCiIdByName = new Map(
     activeCourseInstances.map((r) => [r.course_instance_name, r.course_instance_id]),
   );
 
@@ -581,12 +589,12 @@ async function diffChunks({
       assessment_id: z.string(),
     }),
   );
-  const activeAssessmentByCourseInstance = new Map<string, Map<string, string>>();
+  const activeAssessmentIdByCourseInstance = new Map<string, Map<string, string>>();
   activeAssessments.forEach((r) => {
-    let assessMap = activeAssessmentByCourseInstance.get(r.course_instance_name);
+    let assessMap = activeAssessmentIdByCourseInstance.get(r.course_instance_name);
     if (!assessMap) {
       assessMap = new Map();
-      activeAssessmentByCourseInstance.set(r.course_instance_name, assessMap);
+      activeAssessmentIdByCourseInstance.set(r.course_instance_name, assessMap);
     }
     assessMap.set(r.assessment_name, r.assessment_id);
   });
@@ -600,7 +608,7 @@ async function diffChunks({
       );
 
       const existingCourseInstanceId = existingCourseInstanceIdByName.get(ciid) ?? null;
-      const activeCourseInstanceId = activeCiByName.get(ciid) ?? null;
+      const activeCourseInstanceId = activeCiIdByName.get(ciid) ?? null;
       const courseInstanceIdMismatch =
         !!activeCourseInstanceId && activeCourseInstanceId !== existingCourseInstanceId;
       const existingCourseInstanceChunk =
@@ -610,7 +618,7 @@ async function diffChunks({
         changedCourseChunks.courseInstances.get(ciid)?.clientFilesCourseInstance;
       if (
         hasClientFilesCourseInstanceDirectory &&
-        (regenerateAll ||
+        (refreshInstanceAndAssessmentChunks ||
           !existingCourseInstanceChunk ||
           changedCourseInstanceChunk ||
           courseInstanceIdMismatch)
@@ -634,7 +642,7 @@ async function diffChunks({
         );
         const existingAssessmentId =
           existingAssessmentIdByCourseInstance.get(ciid)?.get(tid) ?? null;
-        const activeAssessmentId = activeAssessmentByCourseInstance.get(ciid)?.get(tid) ?? null;
+        const activeAssessmentId = activeAssessmentIdByCourseInstance.get(ciid)?.get(tid) ?? null;
         const assessmentIdMismatch =
           !!activeAssessmentId && activeAssessmentId !== existingAssessmentId;
         const hasExistingAssessment =
@@ -643,7 +651,10 @@ async function diffChunks({
           changedCourseChunks.courseInstances.get(ciid)?.assessments.has(tid) ?? false;
         if (
           hasClientFilesAssessmentDirectory &&
-          (regenerateAll || !hasExistingAssessment || hasChangedAssessment || assessmentIdMismatch)
+          (refreshInstanceAndAssessmentChunks ||
+            !hasExistingAssessment ||
+            hasChangedAssessment ||
+            assessmentIdMismatch)
         ) {
           updatedChunks.push({
             type: 'clientFilesAssessment',
@@ -768,29 +779,6 @@ async function createAndUploadChunks(
   return generatedChunks;
 }
 
-export interface PreparedChunks {
-  changes: ChunksDiff;
-  generatedChunks: Awaited<ReturnType<typeof createAndUploadChunks>>;
-  commitHash: string | null;
-}
-
-/** Uploads are complete; the caller applies metadata and this plan in one transaction. */
-export async function applyPreparedChunks(courseId: string, prepared: PreparedChunks) {
-  await sqldb.execute(sql.lock_course_for_chunk_publication, { course_id: courseId });
-  // Preserve database precision so old and new revisions meet at the same instant.
-  const publishedAt = await sqldb.queryScalar(
-    sql.supersede_chunks,
-    { course_id: courseId, chunk_ids: prepared.changes.replacedChunkIds },
-    z.string(),
-  );
-  await sqldb.execute(sql.insert_chunks, {
-    course_id: courseId,
-    chunks: JSON.stringify(prepared.generatedChunks),
-    created_at: publishedAt,
-    commit_hash: prepared.commitHash,
-  });
-}
-
 /**
  * Returns the paths to the chunks directories for the given course
  * ID. The "downloads" directory will hold in-progress chunk
@@ -859,34 +847,59 @@ interface UpdateChunksForCourseOptions {
   commitHash?: string | null;
   changedFiles?: string[];
   regenerateAll?: boolean;
+  usesChunks?: boolean;
 }
 
-/** Upload archives for known questions without loading course metadata. */
+interface PreparedChunks {
+  changes: ChunksDiff;
+  generatedChunks: Awaited<ReturnType<typeof createAndUploadChunks>>;
+  commitHash: string | null;
+  versions: Awaited<ReturnType<typeof prepareQuestionVersions>>;
+}
+
+const emptyDiff = (): ChunksDiff => ({
+  updatedChunks: [],
+  replacedChunkIds: [],
+  deletedChunks: [],
+});
+
+/** Prepare a scoped publication before changing metadata, including IDs assigned by creation or rename. */
 export async function prepareQuestionContentChunks({
-  coursePath,
-  courseId,
-  qids,
+  course,
+  questions,
   commitHash,
+  usesChunks,
 }: {
-  coursePath: string;
-  courseId: string;
-  qids: string[];
+  course: Course;
+  questions: QuestionVersionEdit[];
   commitHash: string;
-}): Promise<PreparedChunks> {
-  const updatedChunks: ChunkMetadata[] = qids.map((qid) => ({
-    type: 'question',
-    questionName: qid,
-  }));
-  const replacedChunkIds = await sqldb.queryScalars(
-    sql.select_current_question_chunk_ids,
-    { course_id: courseId, qids },
-    IdSchema,
-  );
-  return {
-    changes: { updatedChunks, deletedChunks: [], replacedChunkIds },
-    generatedChunks: await createAndUploadChunks(coursePath, courseId, updatedChunks),
-    commitHash,
-  };
+  usesChunks: boolean;
+}): Promise<PreparedChunks | null> {
+  const versions = await prepareEditedQuestionVersions({ course, edits: questions, usesChunks });
+  if (!versions) return null;
+
+  const changes = emptyDiff();
+  if (usesChunks && questions.length > 0) {
+    const currentChunks = await sqldb.queryRows(
+      sql.select_current_question_chunks,
+      {
+        course_id: course.id,
+        qids: questions.map(({ previousQid, qid }) => previousQid ?? qid),
+      },
+      z.object({ id: IdSchema, qid: z.string(), deleted: z.boolean() }),
+    );
+    const byQid = new Map(currentChunks.map((row) => [row.qid, row]));
+    for (const { qid, previousQid } of questions) {
+      const current = byQid.get(previousQid ?? qid);
+      if (current && !current.deleted && !versions.questionsToArchive.has(qid)) continue;
+      changes.updatedChunks.push({ type: 'question', questionName: qid });
+      if (current) changes.replacedChunkIds.push(current.id);
+    }
+  }
+  const generatedChunks = changes.updatedChunks.length
+    ? await createAndUploadChunks(course.path, course.id, changes.updatedChunks)
+    : [];
+  return { changes, generatedChunks, commitHash, versions };
 }
 
 export async function prepareChunksForCourse({
@@ -898,27 +911,71 @@ export async function prepareChunksForCourse({
   commitHash: knownCommitHash,
   changedFiles,
   regenerateAll = false,
+  usesChunks = true,
 }: UpdateChunksForCourseOptions): Promise<PreparedChunks> {
-  const resolvedChangedFiles = await run(async () => {
-    if (changedFiles && (oldHash || newHash)) {
-      throw new Error('cannot specify changedFiles with oldHash or newHash');
-    }
-    if (changedFiles) return changedFiles;
-    if (oldHash && newHash) return await identifyChangedFiles(coursePath, oldHash, newHash);
-    return [];
+  if (changedFiles && oldHash) throw new Error('cannot specify both changedFiles and oldHash');
+  const commitHash =
+    knownCommitHash === undefined ? await getOptionalCourseCommitHash(coursePath) : knownCommitHash;
+  const versions = await prepareQuestionVersions({
+    courseId,
+    coursePath,
+    courseData,
+    questionIds,
+    usesChunks,
   });
+  if (!usesChunks) return { changes: emptyDiff(), generatedChunks: [], commitHash, versions };
+
+  // Unlike questions and course dependencies, instance and assessment assets have no content hashes.
+  const refreshInstanceAndAssessmentChunks =
+    regenerateAll || (!changedFiles && oldHash === null && commitHash !== null);
+  if (!changedFiles && oldHash && commitHash) {
+    changedFiles = await identifyChangedFiles(coursePath, oldHash, commitHash);
+  }
   const changes = await diffChunks({
     coursePath,
     courseId,
     courseData,
-    changedFiles: resolvedChangedFiles,
-    regenerateAll,
+    changedFiles: changedFiles ?? [],
+    questionsToArchive: versions.questionsToArchive,
+    dependencyHashes: versions.dependencyHashes,
+    refreshInstanceAndAssessmentChunks,
   });
-  return {
-    changes,
-    generatedChunks: await createAndUploadChunks(coursePath, courseId, changes.updatedChunks),
-    commitHash: newHash ?? null,
-  };
+  const generatedChunks = changes.updatedChunks.length
+    ? await createAndUploadChunks(coursePath, courseId, changes.updatedChunks)
+    : [];
+  return { changes, generatedChunks, commitHash, versions };
+}
+
+/** The caller also writes question metadata and the processed commit in this transaction. */
+export async function applyPreparedChunks(courseId: string, prepared: PreparedChunks) {
+  const { changes, generatedChunks, versions, commitHash } = prepared;
+  if (
+    !generatedChunks.length &&
+    !changes.replacedChunkIds.length &&
+    !versions.versions.length &&
+    !versions.supersededIds.length
+  ) {
+    return;
+  }
+
+  const publishedAt = await beginQuestionVersionPublication(courseId);
+  if (changes.replacedChunkIds.length) {
+    await sqldb.execute(sql.supersede_chunks, {
+      course_id: courseId,
+      chunk_ids: changes.replacedChunkIds,
+      created_at: publishedAt,
+    });
+  }
+  if (generatedChunks.length) {
+    await sqldb.execute(sql.insert_chunks, {
+      course_id: courseId,
+      chunks: JSON.stringify(generatedChunks),
+      dependency_hashes: JSON.stringify(Object.fromEntries(versions.dependencyHashes)),
+      created_at: publishedAt,
+      commit_hash: commitHash,
+    });
+  }
+  await writeQuestionVersions({ publication: versions, publishedAt, commitHash });
 }
 
 export async function updateChunksForCourse(
