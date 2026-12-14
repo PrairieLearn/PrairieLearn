@@ -98,8 +98,8 @@ export function PublicHub({
                 defaultValue={filters.reuse}
               >
                 <option value="all">Any reuse option</option>
-                <option value="copy">Copyable source</option>
-                <option value="reference">Usable by reference</option>
+                <option value="reference">Can link</option>
+                <option value="copy">Can copy</option>
               </select>
             </div>
             <div className="col-auto">
