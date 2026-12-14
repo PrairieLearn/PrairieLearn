@@ -177,6 +177,14 @@ async function getQuestionRecoveryChange(
   ) {
     return null;
   }
+  // Assessment point splits depend on the grading method last applied to the database.
+  if (
+    info.data &&
+    info.errors.length === 0 &&
+    (info.data.gradingMethod === 'Manual') !== (question.grading_method === 'Manual')
+  ) {
+    return null;
+  }
   if (info.data) {
     const sharingSets = await selectSharingSetsForQuestion({
       course_id: course.id,

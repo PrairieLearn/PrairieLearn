@@ -119,6 +119,7 @@ export async function syncCourseFromDisk({
     );
   }
   const questionChanges =
+    endGitHash !== null &&
     !fromWorkingTree &&
     fingerprint &&
     !forceFull &&
@@ -134,18 +135,21 @@ export async function syncCourseFromDisk({
         )
       : null;
 
-  if (questionChanges !== null) {
+  const prepared =
+    questionChanges !== null && endGitHash !== null
+      ? await chunks.prepareQuestionContentChunks({
+          course,
+          questions: questionChanges.map((change) => ({
+            qid: change.qid,
+            info: change.kind === 'recover' ? change.info : undefined,
+          })),
+          commitHash: endGitHash,
+          usesChunks: config.chunksGenerator,
+        })
+      : null;
+  if (questionChanges !== null && prepared !== null) {
     const qids = questionChanges.map((change) => change.qid);
     job.info(`Syncing question changes: ${qids.join(', ') || 'no changes'}`);
-    const prepared =
-      config.chunksGenerator && qids.length > 0
-        ? await chunks.prepareQuestionContentChunks({
-            coursePath: course.path,
-            courseId: course.id,
-            qids,
-            commitHash: endGitHash,
-          })
-        : undefined;
     await sqldb.runInTransactionAsync(async () => {
       for (const change of questionChanges) {
         switch (change.kind) {
@@ -171,7 +175,7 @@ export async function syncCourseFromDisk({
             assertNever(change);
         }
       }
-      if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
+      await chunks.applyPreparedChunks(course.id, prepared);
       await publishCourseSyncState(course.id, endGitHash, fingerprint);
     });
     chunks.logChunkChangesToJob(prepared.changes, job);

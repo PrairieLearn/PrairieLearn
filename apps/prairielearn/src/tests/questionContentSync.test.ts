@@ -32,6 +32,7 @@ import {
 } from '../lib/editors.js';
 import { features } from '../lib/features/index.js';
 import { selectJobsByJobSequenceId } from '../lib/server-jobs.js';
+import { selectAssessmentQuestionByQuestionId } from '../models/assessment-question.js';
 import * as courseModel from '../models/course.js';
 import { getCourseCommitHash, selectCourseById, updateCourseColumn } from '../models/course.js';
 import { selectOptionalQuestionByQid, selectQuestionByQid } from '../models/question.js';
@@ -297,37 +298,43 @@ describe('content-only question save', () => {
     });
   });
 
-  it('saves nested-question content and publishes only its chunk without loading course metadata', async () => {
-    config.chunksGenerator = true;
-    config.chunksConsumer = true;
-    config.chunksConsumerDirectory = path.join(fixture.baseDir, 'runtime');
-    const before = await chunks.selectChunksForCourse(courseId);
-    const question = await selectQuestionByQid({ course_id: courseId, qid });
-    const load = vi.spyOn(courseDB, 'loadFullCourse');
-    const plan = vi.spyOn(questionSync, 'getQuestionSyncPlan');
-    const metadataBefore = await util.dumpTableWithSchema('questions', QuestionSchema);
-    const operation = await save();
-    let plansWhenPushed: number | undefined;
-    await operation.run({
-      beforeWrite: async (job) => {
-        const exec = job.exec.bind(job);
-        vi.spyOn(job, 'exec').mockImplementation(async (file, args, options) => {
-          const result = await exec(file, args, options);
-          if (file === 'git' && args[0] === 'push') plansWhenPushed = plan.mock.calls.length;
-          return result;
-        });
-      },
-    });
-    assert.equal(plansWhenPushed, 0);
-    expect(plan).toHaveBeenCalledTimes(1);
-    assert.equal(await fs.readFile(filePath, 'utf8'), '<p>Updated</p>');
-    expect(load).not.toHaveBeenCalled();
-    assert.deepEqual(await util.dumpTableWithSchema('questions', QuestionSchema), metadataBefore);
-    assert.equal(classifyEditOutcome((await operation.result()).data), 'success');
-    assert.equal(
-      (await selectCourseById(courseId)).commit_hash,
-      await getCourseCommitHash(courseDir),
-    );
+  it.each([true, false])(
+    'publishes only the edited question version with chunksGenerator=%s',
+    async (chunksGenerator) => {
+      config.chunksGenerator = chunksGenerator;
+      config.chunksConsumer = chunksGenerator;
+      if (!chunksGenerator) await sync();
+      config.chunksConsumerDirectory = path.join(fixture.baseDir, 'runtime');
+      const before = await chunks.selectChunksForCourse(courseId);
+      const question = await selectQuestionByQid({ course_id: courseId, qid });
+      const other = await selectQuestionByQid({ course_id: courseId, qid: util.QUESTION_ID });
+      const beforeVersions = await selectQuestionVersions(question.id);
+      const otherVersions = await selectQuestionVersions(other.id);
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const plan = vi.spyOn(questionSync, 'getQuestionSyncPlan');
+      const metadataBefore = await util.dumpTableWithSchema('questions', QuestionSchema);
+      const operation = await save();
+      let plansWhenPushed: number | undefined;
+      await operation.run({
+        beforeWrite: async (job) => {
+          const exec = job.exec.bind(job);
+          vi.spyOn(job, 'exec').mockImplementation(async (file, args, options) => {
+            const result = await exec(file, args, options);
+            if (file === 'git' && args[0] === 'push') plansWhenPushed = plan.mock.calls.length;
+            return result;
+          });
+        },
+      });
+      assert.equal(plansWhenPushed, 0);
+      expect(plan).toHaveBeenCalledTimes(1);
+      assert.equal(await fs.readFile(filePath, 'utf8'), '<p>Updated</p>');
+      expect(load).not.toHaveBeenCalled();
+      assert.deepEqual(await util.dumpTableWithSchema('questions', QuestionSchema), metadataBefore);
+      assert.equal(classifyEditOutcome((await operation.result()).data), 'success');
+      assert.equal(
+        (await selectCourseById(courseId)).commit_hash,
+        await getCourseCommitHash(courseDir),
+      );
 
       const versions = await selectQuestionVersions(question.id);
       assert.lengthOf(versions, beforeVersions.length + 1);
@@ -545,10 +552,13 @@ describe('content-only question save', () => {
     assert.isFalse((await selectQuestionByQid({ course_id: courseId, qid })).single_variant);
     const fixed = JSON.stringify({ ...original, title: 'Recovered title', singleVariant: true });
     const load = vi.spyOn(courseDB, 'loadFullCourse');
+    const recoveringQuestion = await selectQuestionByQid({ course_id: courseId, qid });
+    const versionsBeforeRecovery = await selectQuestionVersions(recoveringQuestion.id);
     const checkpoint = vi
       .spyOn(courseModel, 'publishCourseSyncState')
       .mockRejectedValueOnce(new Error('Checkpoint failed'));
     await expect((await save(infoPath, fixed)).run()).rejects.toThrow('Checkpoint failed');
+    assert.deepEqual(await selectQuestionVersions(recoveringQuestion.id), versionsBeforeRecovery);
     assert.deepEqual(await util.dumpTableWithSchema('questions', QuestionSchema), before);
     assert.deepEqual(await util.dumpTableWithSchema('chunks', ChunkSchema), beforeChunks);
     assert.equal((await selectCourseById(courseId)).commit_hash, previousCommit);
@@ -567,6 +577,30 @@ describe('content-only question save', () => {
       (await selectCourseById(courseId)).commit_hash,
       await getCourseCommitHash(courseDir),
     );
+  });
+
+  it('recalculates assessment points when a title fix also applies a pending grading method', async () => {
+    const relPath = path.join('questions', 'private', 'info.json');
+    const originPath = path.join(fixture.courseOriginDir, relPath);
+    const manual = { ...(await fs.readJson(originPath)), gradingMethod: 'Manual' };
+    await fs.writeJson(originPath, { ...manual, title: 123 });
+    await execa('git', ['commit', '-am', 'Change grading method with invalid title'], {
+      cwd: fixture.courseOriginDir,
+    });
+    await sync();
+
+    const question = await selectQuestionByQid({ course_id: courseId, qid: 'private' });
+    assert.isNotNull(question.sync_errors);
+    assert.equal(question.grading_method, 'Internal');
+
+    await (await save(path.join(courseDir, relPath), JSON.stringify(manual))).run();
+    const [assessment] = await util.dumpTableWithSchema('assessments', AssessmentSchema);
+    const points = await selectAssessmentQuestionByQuestionId({
+      assessment_id: assessment.id,
+      question_id: question.id,
+    });
+    assert.equal(points.max_manual_points, 10);
+    assert.equal(points.max_auto_points, 0);
   });
 
   it('retains validation errors and unapplied fields when question recovery is still invalid', async () => {
