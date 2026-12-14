@@ -699,6 +699,9 @@ export const BatchedMigrationSchema = null;
 export const ChunkSchema = z.object({
   assessment_id: IdSchema.nullable(),
   commit_hash: z.string().nullable(),
+  // Only elements, elementExtensions, clientFilesCourse, and serverFilesCourse chunks store
+  // a hash of their source directory. Older chunks of these types can also have a null hash.
+  content_hash: z.string().nullable(),
   course_id: IdSchema,
   course_instance_id: IdSchema.nullable(),
   created_at: DateFromISOString.nullable(),
