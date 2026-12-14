@@ -111,8 +111,7 @@ export function PublicHub({
       <h1>Content Hub</h1>
       <HubNavigation section="questions" />
       <p className="text-muted mb-4">
-        Open a shared question to preview it. Depending on its sharing settings, you can copy its
-        source into your course or reference its question ID (QID) in an assessment.
+        Find questions other instructors share, try them, and add them to your course.
       </p>
 
       <form
