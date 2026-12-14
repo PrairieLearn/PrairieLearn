@@ -23,8 +23,8 @@ import * as infofile from '../sync/infofile.js';
 import {
   getQuestionSyncPlan,
   syncNewQuestions,
+  syncQuestionInfo,
   syncQuestionMetadata,
-  syncRecoveredQuestion,
 } from '../sync/questionSync.js';
 import { changedSyncFingerprintKeys, getSyncFingerprint } from '../sync/syncFingerprint.js';
 import { syncDiskToSqlWithLock } from '../sync/syncFromDisk.js';
@@ -145,7 +145,7 @@ export async function syncCourseFromDisk({
           course,
           questions: questionChanges.map((change) => ({
             qid: change.qid,
-            info: change.kind === 'recover' ? change.info : undefined,
+            info: change.kind === 'recover' || change.kind === 'settings' ? change.info : undefined,
             previousQid: change.kind === 'rename' ? change.oldQid : undefined,
           })),
           commitHash: endGitHash,
@@ -173,9 +173,11 @@ export async function syncCourseFromDisk({
             });
             break;
           case 'recover':
+          case 'settings':
             job.info(`Reprocessing question metadata: ${change.qid}`);
-            await syncRecoveredQuestion(course, change);
+            await syncQuestionInfo(course, change);
             for (const error of change.info.errors) job.error(error);
+            for (const warning of change.info.warnings) job.warn(warning);
             break;
           case 'rename':
             await syncQuestionQid({
@@ -200,7 +202,9 @@ export async function syncCourseFromDisk({
     return {
       status: 'complete',
       hadJsonErrors: questionChanges.some(
-        (change) => change.kind === 'recover' && infofile.hasErrors(change.info),
+        (change) =>
+          (change.kind === 'recover' || change.kind === 'settings') &&
+          infofile.hasErrors(change.info),
       ),
     };
   }
