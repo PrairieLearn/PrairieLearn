@@ -183,12 +183,14 @@ test('prompts in the page before a link discards an unsaved answer', async ({
   await settingsLink.click();
   await dialog.getByRole('button', { name: 'Stay on this page' }).click();
   await expect(dialog).toBeHidden();
+  await expect(settingsLink).toBeFocused();
   await expect(page).toHaveURL(/\/preview$/);
   await expect(answer).toHaveValue('7');
 
   await settingsLink.click();
   await dialog.getByRole('button', { name: 'Save answer' }).click();
   await expect(page.getByRole('heading', { name: 'Submitted answer' })).toBeVisible();
+  await expect(form).toHaveAttribute('data-original-form-data');
   await expect(answer).toHaveValue('7');
 
   await answer.fill('8');

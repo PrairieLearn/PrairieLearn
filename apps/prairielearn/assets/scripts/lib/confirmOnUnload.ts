@@ -47,11 +47,11 @@ export function confirmOnUnload(form: HTMLFormElement): () => void {
   // The capture phase keeps other click handlers, like `disable-on-click`,
   // from running for a click that we block.
   const handleLinkClick = (event: MouseEvent) => {
-    const href = getLeavingLinkHref(event);
-    if (href == null || !isQuestionFormDirty(form)) return;
+    const link = getLeavingLink(event);
+    if (link == null || !isQuestionFormDirty(form)) return;
     event.preventDefault();
     event.stopPropagation();
-    showUnsavedAnswersModal(form, href);
+    showUnsavedAnswersModal(form, link);
   };
   document.addEventListener('click', handleLinkClick, true);
 
@@ -62,8 +62,8 @@ export function confirmOnUnload(form: HTMLFormElement): () => void {
   };
 }
 
-/** Returns the URL that a click would load in place of the current page, if any. */
-function getLeavingLinkHref(event: MouseEvent): string | null {
+/** Returns the link that a click would follow in place of the current page, if any. */
+function getLeavingLink(event: MouseEvent): HTMLAnchorElement | null {
   if (event.defaultPrevented || event.button !== 0) return null;
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return null;
   if (!(event.target instanceof Element)) return null;
@@ -75,10 +75,10 @@ function getLeavingLinkHref(event: MouseEvent): string | null {
   if (link.target && link.target !== '_self') return null;
   if (!['http:', 'https:'].includes(link.protocol)) return null;
 
-  return link.href;
+  return link;
 }
 
-function showUnsavedAnswersModal(form: HTMLFormElement, href: string) {
+function showUnsavedAnswersModal(form: HTMLFormElement, link: HTMLAnchorElement) {
   if (document.getElementById(UNSAVED_ANSWERS_MODAL_ID)) return;
 
   const saveButton = form.querySelector<HTMLButtonElement>('button.question-save:enabled');
@@ -142,16 +142,20 @@ function showUnsavedAnswersModal(form: HTMLFormElement, href: string) {
   modal.addEventListener('hidden.bs.modal', () => {
     bootstrapModal.dispose();
     modal.remove();
+    link.focus();
   });
   modal.querySelector('.js-leave')?.addEventListener('click', () => {
+    // A link that starts a download leaves the page in place, so hide the modal.
+    bootstrapModal.hide();
     skipNextFormConfirmation();
-    window.location.assign(href);
+    window.location.assign(link.href);
   });
   modal.querySelector('.js-save')?.addEventListener('click', () => {
-    // Hiding first leaves any browser validation message on the form visible.
-    // Clicking the real button keeps the form's own click and submit handlers.
+    // Saving once the modal is gone leaves any browser validation message on
+    // the form visible and focused. Clicking the real button keeps the form's
+    // own click and submit handlers.
+    modal.addEventListener('hidden.bs.modal', () => saveButton?.click());
     bootstrapModal.hide();
-    saveButton?.click();
   });
   bootstrapModal.show();
 }
