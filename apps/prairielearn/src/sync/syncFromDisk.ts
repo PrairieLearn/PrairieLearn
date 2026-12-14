@@ -146,7 +146,7 @@ export async function syncDiskToSqlWithLock(
     assessmentImportFeatures?: Record<string, boolean>;
     courseData?: courseDB.CourseData;
     oldHash?: string | null;
-    commitHash?: string;
+    commitHash?: string | null;
     /** Supplied by an editor Save or Pull that validates the published revision. */
     fingerprint?: SyncFingerprint | null;
     fromWorkingTree?: boolean;
@@ -280,7 +280,8 @@ export async function syncDiskToSqlWithLock(
   });
 
   await timed('Published question versions', async () => {
-    const currentHash = commitHash ?? (await getOptionalCourseCommitHash(course.path));
+    const currentHash =
+      commitHash === undefined ? await getOptionalCourseCommitHash(course.path) : commitHash;
     const previousHash = oldHash === undefined ? previousCourse.commit_hash : oldHash;
     const previousState = previousCourse.sync_state;
     const needsChunkRebuild =
@@ -298,20 +299,18 @@ export async function syncDiskToSqlWithLock(
     });
     await runInTransactionAsync(async () => {
       await chunks.applyPreparedChunks(course.id, prepared);
-      if (currentHash) {
-        if (fingerprint === undefined) {
-          // A direct disk sync has not established that its files match this revision.
-          // Keep its previous fingerprint marked incomplete for the next editor Save.
-          await updateCourseCommitHash(course.id, currentHash);
-        } else {
-          await publishCourseSyncState(course.id, currentHash, fingerprint, {
-            chunksNeedRebuild:
-              fromWorkingTree ||
-              (!config.chunksGenerator &&
-                !fingerprint &&
-                (needsChunkRebuild || previousHash !== currentHash)),
-          });
-        }
+      if (fingerprint === undefined) {
+        // A direct disk sync has not established that its files match this revision.
+        // Keep its previous fingerprint marked incomplete for the next editor Save.
+        if (currentHash) await updateCourseCommitHash(course.id, currentHash);
+      } else {
+        await publishCourseSyncState(course.id, currentHash, fingerprint, {
+          chunksNeedRebuild:
+            fromWorkingTree ||
+            (!config.chunksGenerator &&
+              !fingerprint &&
+              (needsChunkRebuild || previousHash !== currentHash)),
+        });
       }
     });
     if (config.chunksGenerator) chunks.logChunkChangesToJob(prepared.changes, logger);
