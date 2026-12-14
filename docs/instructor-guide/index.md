@@ -8,7 +8,7 @@ If you've taught with PrairieLearn before, here is a quick checklist to get you 
 
 1. **Copy your previous course instance** by opening last term's course instance, navigating to "Instance settings", and clicking **Make a copy**.
 2. **Update dates** in the new instance, including publishing dates and assessment access rules.
-3. **Update your course staff** for the new term.
+3. **Update your [course staff](../course/index.md#course-staff)** for the new term (and update [GitHub repository collaborators](../sync.md#github-repository-access) if your staff works directly in the GitHub repository).
 
 ## Configure the content of your course
 
@@ -36,4 +36,4 @@ There are four major concepts you will need to configure in your course:
 - [Workspaces](../workspaces/index.md): learn about workspaces, which provide students with a coding environment.
 - [LMS integration](../lmsIntegrationInstructor.md): learn how to send grades to your LMS.
 - [Manual grading](../manualGrading/index.md): learn how to manually grade student responses.
-- [Editing and syncing course content](../sync.md): understand tradeoffs between in-browser editing and local editing.
+- [Editing and syncing course content](../sync.md): understand in-browser vs. local editing, get GitHub repository access, and sync course content.

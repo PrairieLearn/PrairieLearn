@@ -458,11 +458,7 @@ The possible colors for assessment sets, topic, and tags are:
 
 ## Course staff
 
-Access permissions for course staff can be configured on the "Staff" tab. Course staff permissions are separated into _course content roles_ and _student data roles_. These can be mixed and matched arbitrarily, so any combination is possible.
-
-!!! note
-
-    Course staff permissions and GitHub repository permissions are managed separately. Course Owners can grant themselves Admin access to the course's GitHub repository from the "Course settings" page. If you are not an Owner, ask a course Owner for access. You can find the list of Owners on the "Staff" page.
+Access permissions for course staff can be configured on the **Staff** page. Course staff permissions are separated into _course content roles_ and _student data roles_. These can be mixed and matched arbitrarily, so any combination is possible. Note that PrairieLearn staff permissions and [GitHub repository access](#github-repository-access) are managed separately.
 
 ### Exporting and importing staff with CSV
 
@@ -506,16 +502,17 @@ The usual staff editing restrictions apply: only administrators can remove Owner
 
 Course content access roles grant permission to access all course content, such as questions and assessments, including aggregate statistics from student usage.
 
-| Action                                            | None | Previewer | Viewer | Editor | Owner |
-| :------------------------------------------------ | :--: | :-------: | :----: | :----: | :---: |
-| View questions and assessments                    |  ⋅   |     ✓     |   ✓    |   ✓    |   ✓   |
-| View issues                                       |  ⋅   |     ✓     |   ✓    |   ✓    |   ✓   |
-| View aggregate statistics in all course instances |  ⋅   |     ✓     |   ✓    |   ✓    |   ✓   |
-| View question code and JSON files                 |  ⋅   |     ⋅     |   ✓    |   ✓    |   ✓   |
-| Close issues                                      |  ⋅   |     ⋅     |   ⋅    |   ✓    |   ✓   |
-| Edit question code and JSON files                 |  ⋅   |     ⋅     |   ⋅    |   ✓    |   ✓   |
-| Sync from GitHub                                  |  ⋅   |     ⋅     |   ⋅    |   ✓    |   ✓   |
-| Edit course staff permissions                     |  ⋅   |     ⋅     |   ⋅    |   ⋅    |   ✓   |
+| Action                                                    | None | Previewer | Viewer | Editor | Owner |
+| :-------------------------------------------------------- | :--: | :-------: | :----: | :----: | :---: |
+| View questions and assessments                            |  ⋅   |     ✓     |   ✓    |   ✓    |   ✓   |
+| View issues                                               |  ⋅   |     ✓     |   ✓    |   ✓    |   ✓   |
+| View aggregate statistics in all course instances         |  ⋅   |     ✓     |   ✓    |   ✓    |   ✓   |
+| View question code and JSON files                         |  ⋅   |     ⋅     |   ✓    |   ✓    |   ✓   |
+| Close issues                                              |  ⋅   |     ⋅     |   ⋅    |   ✓    |   ✓   |
+| Edit question code and JSON files                         |  ⋅   |     ⋅     |   ⋅    |   ✓    |   ✓   |
+| Sync from GitHub                                          |  ⋅   |     ⋅     |   ⋅    |   ✓    |   ✓   |
+| Edit course staff permissions                             |  ⋅   |     ⋅     |   ⋅    |   ⋅    |   ✓   |
+| Grant yourself GitHub repository access (where supported) |  ⋅   |     ⋅     |   ⋅    |   ⋅    |   ✓   |
 
 ### Student data access roles
 
@@ -541,3 +538,7 @@ While every course should use the different roles in a way that best suits the c
 | TAs involved in grading              |         None          | Student data editor |
 | Other TAs                            |         None          | Student data viewer |
 | Instructors from other classes       | Course content viewer |        None         |
+
+### GitHub repository access
+
+Adding or removing someone on the **Staff** page does not change their GitHub repository access, and you don't need GitHub access to edit files in the browser, grade student work, or sync the course. Course Owners can grant themselves GitHub Admin access from **Course settings** and then manage collaborators on GitHub; other staff should ask a course Owner listed on the **Staff** page. See [GitHub repository access](../sync.md#github-repository-access) for step-by-step instructions and eligibility details.

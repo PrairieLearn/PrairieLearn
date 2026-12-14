@@ -677,8 +677,8 @@ function toolCallDetails(call: ToolCall) {
     case 'compaction':
       return (
         <div className="small text-body-secondary">
-          The conversation got long, so the agent replaced earlier messages with a summary to make
-          room. It may not remember every detail from before this point.
+          The conversation got long, so earlier messages were summarized to make room. Scout may not
+          remember every detail from before this point.
         </div>
       );
   }
