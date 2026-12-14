@@ -58,12 +58,12 @@ export function PublicHubCollections({
               defaultValue={search}
               maxLength={200}
             />
-            <button id="hub-search-submit" type="submit" className="btn btn-primary">
-              Search
+            <button id="hub-manual-submit" type="submit" className="btn btn-primary text-nowrap">
+              Apply filters
             </button>
           </div>
           <p id="hub-search-error" className="text-danger mt-2 mb-0" role="status" hidden>
-            Search couldn’t update. Use the Search button to try again.
+            Filters couldn’t update. Try again.
           </p>
         </div>
       </form>
