@@ -4,13 +4,14 @@ import { Octokit } from '@octokit/rest';
 import fs from 'fs-extra';
 
 import { logger } from '@prairielearn/logger';
+import * as namedLocks from '@prairielearn/named-locks';
 import * as sqldb from '@prairielearn/postgres';
 import * as Sentry from '@prairielearn/sentry';
 
-import { insertCourse } from '../models/course.js';
-import { syncDiskToSql } from '../sync/syncFromDisk.js';
+import { getLockNameForCoursePath, insertCourse } from '../models/course.js';
 
 import { config } from './config.js';
+import { syncCourseFromDisk } from './course.js';
 import { type Course, type User } from './db-types.js';
 import { TEMPLATE_COURSE_PATH } from './paths.js';
 import { formatJsonWithPrettier } from './prettier.js';
@@ -474,10 +475,13 @@ export async function createCourseRepoJob(
     });
 
     job.info('Sync git repository to database');
-    const syncResult = await syncDiskToSql(inserted_course, job);
+    const syncResult = await namedLocks.doWithLock(
+      getLockNameForCoursePath(inserted_course.path),
+      {},
+      () =>
+        syncCourseFromDisk({ course: inserted_course, startGitHash: null, job, forceFull: true }),
+    );
     if (syncResult.status !== 'complete') {
-      // Sync should never fail when creating a brand new repository, if we hit this
-      // then we have a problem.
       throw new Error('Sync failed on brand new course repository');
     }
   };

@@ -19,6 +19,7 @@ import * as courseDB from '../sync/course-db.js';
 import { makeInfoFile } from '../sync/infofile.js';
 import { syncDiskToSql, syncOrCreateDiskToSql } from '../sync/syncFromDisk.js';
 
+import { selectChunkCreationDate } from './helperQuestionVersions.js';
 import * as helperServer from './helperServer.js';
 import { makeMockLogger } from './mockLogger.js';
 import { withConfig } from './utils/config.js';
@@ -356,8 +357,6 @@ describe('chunks', () => {
       const { logger } = makeMockLogger();
       const publicationDate = () =>
         sqldb.queryScalar(sql.select_publication_date, { question_id: questionId }, z.string());
-      const chunkDate = (chunkId: string) =>
-        sqldb.queryScalar(sql.select_chunk_creation_date, { chunk_id: chunkId }, z.string());
 
       await withConfig({ chunksGenerator: true }, async () => {
         await syncDiskToSql(course, logger);
@@ -385,7 +384,7 @@ describe('chunks', () => {
         const retriedDate = await publicationDate();
         expect(retriedDate).not.toBe(initialDate);
         const questionChunk = retriedChunks.find((chunk) => chunk.question_id === questionId)!;
-        expect(retriedDate).toBe(await chunkDate(questionChunk.id));
+        expect(retriedDate).toBe(await selectChunkCreationDate(questionChunk.id));
         expect(retriedChunks).toContainEqual(initialDependency);
 
         await fs.writeFile(
@@ -402,7 +401,7 @@ describe('chunks', () => {
         expect(dependency.id).not.toBe(initialDependency.id);
         const dependencyDate = await publicationDate();
         expect(dependencyDate).not.toBe(retriedDate);
-        expect(dependencyDate).toBe(await chunkDate(dependency.id));
+        expect(dependencyDate).toBe(await selectChunkCreationDate(dependency.id));
       });
     });
 
@@ -901,7 +900,7 @@ describe('chunks', () => {
     });
 
     // See https://github.com/PrairieLearn/PrairieLearn/issues/12873
-    it('creates clientFilesCourseInstance chunk for new course instance id after UUID change', async () => {
+    it('replaces instance chunks after a UUID change even when metadata is invalid', async () => {
       const courseDir = tempTestCourseDir.path;
 
       // Generate initial chunks for the test course.
@@ -921,7 +920,6 @@ describe('chunks', () => {
         ),
       );
 
-      // Change only the UUID in infoCourseInstance.json for Sp15
       const infoCourseInstancePath = path.join(
         courseDir,
         'courseInstances',
@@ -930,26 +928,24 @@ describe('chunks', () => {
       );
       const infoCiJson = await fs.readJson(infoCourseInstancePath);
       infoCiJson.uuid = '22222222-2222-4222-8222-222222222222';
+      infoCiJson.longName = 123;
       await fs.writeJson(infoCourseInstancePath, infoCiJson, { spaces: 2 });
 
       // Sync course to DB so that the course_instance row is replaced (soft-delete old, insert new)
       const { logger } = makeMockLogger();
       await syncDiskToSql(course, logger);
-
-      // Fetch the (new) course instance ID by long_name; this should now differ from the previous id
-      const newCourseInstanceId = await sqldb.queryScalar(
-        sql.select_course_instance,
-        { long_name: 'Spring 2015' },
-        IdSchema,
-      );
-      assert.notEqual(newCourseInstanceId, courseInstanceId);
-
-      // Regenerate chunks. After the fix, this should create a new chunk for newCourseInstanceId
-      await chunksLib.updateChunksForCourse({
+      const prepared = await chunksLib.prepareChunksForCourse({
         coursePath: courseDir,
         courseId: course.id,
         courseData: await courseDB.loadFullCourse(course.id, courseDir),
       });
+
+      const instance = await selectCourseInstanceByShortName({ course, shortName: 'Sp15' });
+      assert.isNotNull(instance.sync_errors);
+      const newCourseInstanceId = instance.id;
+      assert.notEqual(newCourseInstanceId, courseInstanceId);
+
+      await sqldb.runInTransactionAsync(() => chunksLib.applyPreparedChunks(course.id, prepared));
 
       // Re-read chunks from DB
       databaseChunks = await chunksLib.selectChunksForCourse(course.id);
@@ -1100,7 +1096,7 @@ describe('chunks', () => {
     });
 
     // See https://github.com/PrairieLearn/PrairieLearn/issues/12873
-    it('creates clientFilesAssessment chunk for new assessment id after UUID change', async () => {
+    it('replaces assessment chunks after a UUID change even when metadata is invalid', async () => {
       const courseDir = tempTestCourseDir.path;
 
       // Generate initial chunks for the test course.
@@ -1118,7 +1114,6 @@ describe('chunks', () => {
         ),
       );
 
-      // Change only the UUID in infoAssessment.json for exam1-automaticTestSuite
       const infoAssessmentPath = path.join(
         courseDir,
         'courseInstances',
@@ -1130,11 +1125,17 @@ describe('chunks', () => {
       const infoJson = await fs.readJson(infoAssessmentPath);
       // Set a new UUID value to simulate a UUID rotation
       infoJson.uuid = '11111111-1111-4111-8111-111111111111';
+      infoJson.title = 123;
       await fs.writeJson(infoAssessmentPath, infoJson, { spaces: 2 });
 
       // Sync course to DB so that the assessment row is replaced (soft-delete old, insert new)
       const { logger } = makeMockLogger();
       await syncDiskToSql(course, logger);
+      const prepared = await chunksLib.prepareChunksForCourse({
+        coursePath: courseDir,
+        courseId: course.id,
+        courseData: await courseDB.loadFullCourse(course.id, courseDir),
+      });
 
       // Fetch the (new) assessment ID by TID; this should now differ from the previous id
       const newAssessmentId = await sqldb.queryScalar(
@@ -1144,12 +1145,7 @@ describe('chunks', () => {
       );
       assert.notEqual(newAssessmentId, assessmentId);
 
-      // Regenerate chunks. Current buggy behavior: this will NOT create a new chunk for newAssessmentId
-      await chunksLib.updateChunksForCourse({
-        coursePath: courseDir,
-        courseId: course.id,
-        courseData: await courseDB.loadFullCourse(course.id, courseDir),
-      });
+      await sqldb.runInTransactionAsync(() => chunksLib.applyPreparedChunks(course.id, prepared));
 
       // Re-read chunks from DB
       databaseChunks = await chunksLib.selectChunksForCourse(course.id);
@@ -1159,8 +1155,6 @@ describe('chunks', () => {
           (chunk) => chunk.type === 'clientFilesAssessment' && chunk.assessment_id === assessmentId,
         ),
       );
-      // After the fix: a chunk should exist for the new assessment id.
-      // Today (pre-fix): this assertion will fail because we don't regenerate the chunk.
       assert.isOk(
         databaseChunks.find(
           (chunk) =>
@@ -1250,6 +1244,89 @@ describe('chunks', () => {
 
       await chunksLib.updateChunksForCourse(options);
       expect(new Set(await chunksLib.selectChunksForCourse(course.id))).toEqual(new Set(refreshed));
+    });
+
+    it('regenerates all chunk types with nested instance names when no diff is available', async () => {
+      const courseDir = tempTestCourseDir.path;
+      const instanceName = 'term/assessments/fall';
+      await fs.move(
+        path.join(courseDir, 'courseInstances/Sp15'),
+        path.join(courseDir, 'courseInstances', instanceName),
+      );
+      const { logger } = makeMockLogger();
+      await syncDiskToSql(course, logger);
+      const courseData = await courseDB.loadFullCourse(course.id, courseDir);
+      await chunksLib.updateChunksForCourse({
+        coursePath: courseDir,
+        courseId: course.id,
+        courseData,
+      });
+      const assets = [
+        'serverFilesCourse/regeneration.txt',
+        'questions/addNumbers/regeneration.txt',
+        `courseInstances/${instanceName}/clientFilesCourseInstance/regeneration.txt`,
+        `courseInstances/${instanceName}/assessments/exam1-automaticTestSuite/clientFilesAssessment/regeneration.txt`,
+      ];
+      for (const asset of assets) await fs.outputFile(path.join(courseDir, asset), 'Updated asset');
+      const prepared = await chunksLib.prepareChunksForCourse({
+        coursePath: courseDir,
+        courseId: course.id,
+        courseData,
+        regenerateAll: true,
+      });
+      expect(prepared.changes.updatedChunks).toEqual(
+        expect.arrayContaining([
+          { type: 'serverFilesCourse' },
+          { type: 'question', questionName: 'addNumbers' },
+          { type: 'clientFilesCourseInstance', courseInstanceName: instanceName },
+          {
+            type: 'clientFilesAssessment',
+            courseInstanceName: instanceName,
+            assessmentName: 'exam1-automaticTestSuite',
+          },
+        ]),
+      );
+      await sqldb.runInTransactionAsync(() => chunksLib.applyPreparedChunks(course.id, prepared));
+      await chunksLib.ensureChunksForCourseAsync(course.id, [
+        { type: 'serverFilesCourse' },
+        { type: 'question', questionId },
+        { type: 'clientFilesCourseInstance', courseInstanceId },
+        { type: 'clientFilesAssessment', courseInstanceId, assessmentId },
+      ]);
+      const runtime = chunksLib.getRuntimeDirectoryForCourse(course);
+      for (const asset of assets) {
+        assert.equal(await fs.readFile(path.join(runtime, asset), 'utf8'), 'Updated asset');
+      }
+    });
+
+    it('preserves chunks when instance and assessment titles change without identity changes', async () => {
+      const courseDir = tempTestCourseDir.path;
+      await chunksLib.updateChunksForCourse({
+        coursePath: courseDir,
+        courseId: course.id,
+        courseData: await courseDB.loadFullCourse(course.id, courseDir),
+      });
+      const before = await chunksLib.selectChunksForCourse(course.id);
+      const changedFiles = [
+        'courseInstances/Sp15/infoCourseInstance.json',
+        'courseInstances/Sp15/assessments/exam1-automaticTestSuite/infoAssessment.json',
+      ];
+      for (const file of changedFiles) {
+        const infoPath = path.join(courseDir, file);
+        const info = await fs.readJson(infoPath);
+        if (file.endsWith('infoCourseInstance.json')) info.longName = 'New instance title';
+        else info.title = 'New assessment title';
+        await fs.writeJson(infoPath, info);
+      }
+      const prepared = await chunksLib.prepareChunksForCourse({
+        coursePath: courseDir,
+        courseId: course.id,
+        courseData: await courseDB.loadFullCourse(course.id, courseDir),
+        changedFiles,
+      });
+      assert.isEmpty(prepared.generatedChunks);
+      await sqldb.runInTransactionAsync(() => chunksLib.applyPreparedChunks(course.id, prepared));
+      assert.deepEqual(await chunksLib.selectChunksForCourse(course.id), before);
     });
   });
 });

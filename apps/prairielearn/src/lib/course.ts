@@ -1,3 +1,4 @@
+import { execa } from 'execa';
 import fs from 'fs-extra';
 import z from 'zod';
 
@@ -10,14 +11,23 @@ import { IdSchema } from '@prairielearn/zod';
 import {
   getCourseCommitHash,
   getLockNameForCoursePath,
+  getOptionalCourseCommitHash,
+  publishCourseSyncState,
   selectCourseById,
 } from '../models/course.js';
+import { flushElementCache } from '../question-servers/freeform.js';
+import * as courseDB from '../sync/course-db.js';
+import * as infofile from '../sync/infofile.js';
+import { getQuestionContentPlan } from '../sync/questionContent.js';
+import { changedSyncFingerprintKeys, getSyncFingerprint } from '../sync/syncFingerprint.js';
 import { syncDiskToSqlWithLock } from '../sync/syncFromDisk.js';
 
+import * as chunks from './chunks.js';
 import { config } from './config.js';
-import { type Course, type User, UserSchema } from './db-types.js';
+import { type Course, type SyncFingerprint, type User, UserSchema } from './db-types.js';
+import { features } from './features/index.js';
 import { REPOSITORY_ROOT_PATH } from './paths.js';
-import { type ServerJobResult, createServerJob } from './server-jobs.js';
+import { type ServerJob, type ServerJobResult, createServerJob } from './server-jobs.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
@@ -49,6 +59,131 @@ export async function checkAssessmentInstanceBelongsToCourseInstance(
  */
 export async function getCourseOwners(course_id: string): Promise<User[]> {
   return await sqldb.queryRows(sql.select_owners, { course_id }, UserSchema);
+}
+
+export interface PreparedCourseData {
+  data: courseDB.CourseData;
+  fingerprint: SyncFingerprint | null;
+  revision: string;
+}
+
+/** Requires the course lock. Chunk uploads precede activation of their references. */
+export async function syncCourseFromDisk({
+  course,
+  startGitHash,
+  expectedRevision,
+  job,
+  preparedCourseData,
+  editedPaths = [],
+  forceFull = false,
+  fromWorkingTree = false,
+}: {
+  course: Course;
+  startGitHash: string | null;
+  expectedRevision?: string;
+  job: ServerJob;
+  preparedCourseData?: PreparedCourseData;
+  editedPaths?: string[];
+  forceFull?: boolean;
+  fromWorkingTree?: boolean;
+}): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
+  const fingerprint = await getSyncFingerprint(course);
+  const withSyncFeatures = <T>(fn: () => T): T =>
+    fingerprint ? features.runWithOverrides(fingerprint.features, fn) : fn();
+  const endGitHash = fromWorkingTree
+    ? await getOptionalCourseCommitHash(course.path)
+    : await getCourseCommitHash(course.path);
+  if (expectedRevision !== undefined && endGitHash !== expectedRevision) {
+    throw new Error('The course checkout does not match the confirmed Git revision.');
+  }
+  if (startGitHash) {
+    const revision = await execa('git', ['cat-file', '-e', `${startGitHash}^{commit}`], {
+      cwd: course.path,
+      reject: false,
+    });
+    if (revision.exitCode !== 0) startGitHash = null;
+  }
+  const previousState = (await selectCourseById(course.id)).sync_state;
+  const changedKeys = fingerprint
+    ? changedSyncFingerprintKeys(previousState?.fingerprint ?? null, fingerprint)
+    : [];
+  if (previousState?.incomplete) {
+    job.info('Previous course sync did not finish; reprocessing all course metadata');
+  }
+  if (changedKeys.length > 0) {
+    job.info(
+      `Sync fingerprint changed (${changedKeys.join(', ')}); reprocessing all course metadata`,
+    );
+  }
+  const qids =
+    endGitHash !== null &&
+    !fromWorkingTree &&
+    fingerprint &&
+    !forceFull &&
+    !previousState?.incomplete &&
+    changedKeys.length === 0
+      ? await getQuestionContentPlan({
+          course,
+          oldHash: startGitHash,
+          newHash: endGitHash,
+          editedPaths,
+        })
+      : null;
+
+  const prepared =
+    qids !== null && endGitHash !== null
+      ? await chunks.prepareQuestionContentChunks({
+          course,
+          questions: qids.map((qid) => ({ qid })),
+          commitHash: endGitHash,
+          usesChunks: config.chunksGenerator,
+        })
+      : null;
+  if (qids !== null && prepared !== null) {
+    job.info(`Syncing question content: ${qids.join(', ') || 'no changes'}`);
+    await sqldb.runInTransactionAsync(async () => {
+      await chunks.applyPreparedChunks(course.id, prepared);
+      await publishCourseSyncState(course.id, endGitHash, fingerprint);
+    });
+    chunks.logChunkChangesToJob(prepared.changes, job);
+    if (config.devMode) flushElementCache();
+    return { status: 'complete', hadJsonErrors: false };
+  }
+
+  job.info('Using full course sync');
+  const data =
+    preparedCourseData?.revision === endGitHash &&
+    (fingerprint
+      ? changedSyncFingerprintKeys(preparedCourseData.fingerprint, fingerprint).length === 0
+      : preparedCourseData.fingerprint === null)
+      ? preparedCourseData.data
+      : await withSyncFeatures(() => courseDB.loadFullCourse(course.id, course.path));
+  let assessmentImportFeatures: SyncFingerprint['features'] | undefined;
+  if (fingerprint?.devMode && data.course.data && !infofile.hasErrors(data.course)) {
+    const context = { course_id: course.id, institution_id: course.institution_id };
+    const incoming = data.course.data.options.devModeFeatures ?? {};
+    const [questionSharing, consumePublicQuestions] = await Promise.all([
+      features.enabled('question-sharing', context, incoming),
+      features.enabled('consume-public-questions', context, incoming),
+    ]);
+    // Imports use the incoming course options. The fingerprint retains the question-sharing
+    // setting used to validate the course files, so a change revalidates those files next time.
+    fingerprint.features['consume-public-questions'] = consumePublicQuestions;
+    assessmentImportFeatures = { ...fingerprint.features, 'question-sharing': questionSharing };
+  }
+  const result = await withSyncFeatures(() =>
+    syncDiskToSqlWithLock(course, job, {
+      assessmentImportFeatures,
+      courseData: data,
+      oldHash: startGitHash,
+      commitHash: endGitHash,
+      fingerprint,
+      fromWorkingTree,
+    }),
+  );
+  return result.status === 'complete'
+    ? { status: 'complete', hadJsonErrors: result.hadJsonErrors }
+    : { status: 'sharing_error' };
 }
 
 export async function pullAndUpdateCourse({
@@ -106,7 +241,7 @@ export async function pullAndUpdateCourse({
       },
       async () => {
         let startGitHash: string | null = null;
-        let previousHash: string | null = null;
+        let rollbackHash: string | null = null;
 
         // These should be set by the time we get here, but checking to allow typing to assume non-null.
         if (!path || !branch || !repository) {
@@ -127,8 +262,8 @@ export async function pullAndUpdateCourse({
         } else {
           // path exists, update remote origin address, then 'git fetch' and reset to latest with 'git reset'
 
-          previousHash = (await selectCourseById(course.id)).commit_hash;
-          startGitHash = previousHash ?? (await getCourseCommitHash(path));
+          startGitHash = (await selectCourseById(course.id)).commit_hash;
+          rollbackHash = startGitHash ?? (await getCourseCommitHash(path));
 
           job.info('Updating to latest remote origin address');
           await job.exec('git', ['remote', 'set-url', 'origin', repository], gitOptions);
@@ -183,21 +318,16 @@ export async function pullAndUpdateCourse({
           );
         }
 
-        // After either cloning or fetching and resetting from Git, we'll load the
-        // current commit hash. Note that we don't commit this to the database until
-        // after we've synced the changes to the database and generated chunks. This
-        // ensures that if the sync fails, we'll sync from the same starting commit
-        // hash next time.
-        const endGitHash = await getCourseCommitHash(path);
-
         job.info('Sync git repository to database');
-        const syncResult = await syncDiskToSqlWithLock(course, job, {
-          oldHash: previousHash,
-          commitHash: endGitHash,
+        const syncResult = await syncCourseFromDisk({
+          course,
+          startGitHash,
+          job,
+          forceFull: true,
         });
         if (syncResult.status === 'sharing_error') {
-          if (startGitHash) {
-            await job.exec('git', ['reset', '--hard', startGitHash], gitOptions);
+          if (rollbackHash) {
+            await job.exec('git', ['reset', '--hard', rollbackHash], gitOptions);
           }
           job.fail('Sync completely failed due to invalid question sharing edit.');
           return;

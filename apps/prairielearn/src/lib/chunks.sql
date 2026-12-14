@@ -19,6 +19,21 @@ WHERE
   chunks.course_id = $course_id
   AND chunks.superseded_at IS NULL;
 
+-- BLOCK select_current_question_chunks
+SELECT
+  c.id,
+  q.qid,
+  c.deleted
+FROM
+  chunks AS c
+  JOIN questions AS q ON q.id = c.question_id
+WHERE
+  c.course_id = $course_id
+  AND c.type = 'question'
+  AND c.superseded_at IS NULL
+  AND q.deleted_at IS NULL
+  AND q.qid = ANY ($qids::text[]);
+
 -- BLOCK select_course_chunks_at_date
 SELECT
   chunks.*

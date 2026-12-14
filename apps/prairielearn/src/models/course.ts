@@ -21,6 +21,7 @@ import {
   CourseSchema,
   type EnumCourseRole,
   EnumCourseRoleSchema,
+  type SyncFingerprint,
 } from '../lib/db-types.js';
 import { parseGithubRepository } from '../lib/github-utils.js';
 
@@ -187,6 +188,28 @@ export async function getGitRemoteUrl(coursePath: string): Promise<string | null
   } catch {
     return null;
   }
+}
+
+/** Publish the verified revision and its fingerprint with the active chunk references. */
+export async function publishCourseSyncState(
+  courseId: string,
+  revision: string | null,
+  fingerprint: SyncFingerprint | null,
+  { chunksNeedRebuild = false }: { chunksNeedRebuild?: boolean } = {},
+): Promise<void> {
+  const state = chunksNeedRebuild
+    ? { fingerprint: null, incomplete: false, chunksNeedRebuild: true }
+    : fingerprint && { fingerprint, incomplete: false };
+  await execute(sql.publish_course_sync_state, {
+    course_id: courseId,
+    commit_hash: revision,
+    sync_state: state && JSON.stringify(state),
+  });
+}
+
+/** Leave the previous fingerprint available for chunk recovery if metadata sync fails. */
+export async function markCourseSyncIncomplete(courseId: string): Promise<void> {
+  await execute(sql.mark_course_sync_incomplete, { course_id: courseId });
 }
 
 /** Records the commit after successful publication under the course directory lock. */
