@@ -1,11 +1,36 @@
--- BLOCK select_linked_source_courses
-SELECT DISTINCT
-  q.course_id
+-- BLOCK select_linked_questions_for_course
+SELECT
+  q.id,
+  c.id AS linked_course_id,
+  '@' || c.sharing_name || '/' || q.qid AS qid,
+  concat_ws(
+    ' · ',
+    nullif(c.short_name, ''),
+    nullif(c.title, '')
+  ) AS source_course_name,
+  q.grading_method,
+  nullif(q.workspace_image, '') IS NOT NULL AS has_workspace
 FROM
   course_question_links AS l
   JOIN questions AS q ON q.id = l.question_id
+  JOIN courses AS c ON c.id = q.course_id
 WHERE
-  l.course_id = $course_id;
+  l.course_id = $course_id
+  AND (
+    $question_ids::bigint[] IS NULL
+    OR l.question_id = ANY ($question_ids::bigint[])
+  )
+  AND c.id != l.course_id
+  AND c.deleted_at IS NULL
+  AND NOT c.example_course
+  AND nullif(btrim(c.sharing_name), '') IS NOT NULL
+  AND q.deleted_at IS NULL
+  AND q.draft IS FALSE
+  AND q.share_publicly
+  AND nullif(q.qid, '') IS NOT NULL
+ORDER BY
+  qid,
+  q.id;
 
 -- BLOCK select_questions_for_course
 WITH
@@ -34,30 +59,16 @@ WITH
       q.course_id = $course_id
     UNION ALL
     SELECT
-      q.id,
-      c.id AS linked_course_id,
-      '@' || c.sharing_name || '/' || q.qid,
-      concat_ws(
-        ' · ',
-        nullif(c.short_name, ''),
-        nullif(c.title, '')
-      )
+      l.id,
+      l.linked_course_id,
+      l.qid,
+      l.source_course_name
     FROM
-      course_question_links AS l
-      JOIN questions AS q ON q.id = l.question_id
-      JOIN courses AS c ON c.id = q.course_id
-    WHERE
-      l.course_id = $course_id
-      AND c.id != l.course_id
-      AND c.id = ANY ($linked_course_ids::bigint[])
-      AND c.deleted_at IS NULL
-      AND NOT c.example_course
-      AND nullif(btrim(c.sharing_name), '') IS NOT NULL
-      AND q.share_publicly
-      AND nullif(q.qid, '') IS NOT NULL
-      AND (
-        nullif(q.workspace_image, '') IS NULL
-        OR c.id != ALL ($disabled_workspace_courses::bigint[])
+      jsonb_to_recordset($links::jsonb) AS l (
+        id bigint,
+        linked_course_id bigint,
+        qid text,
+        source_course_name text
       )
   )
 SELECT
@@ -146,6 +157,7 @@ SELECT
         aq.question_id = q.id
         AND aq.deleted_at IS NULL
         AND a.deleted_at IS NULL
+        AND a.course_instance_id = ANY ($course_instance_ids::bigint[])
     ),
     '[]'::jsonb
   ) AS assessments

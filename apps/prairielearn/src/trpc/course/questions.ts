@@ -28,6 +28,7 @@ import {
   qidsToRemoveForQuestions,
   selectQuestionsBlockingDeletion,
 } from '../../lib/question-deletion-validation.js';
+import { canConsumePublicQuestions } from '../../lib/sharing-validation.js';
 import {
   selectAssessmentReferencedQuestionCounts,
   selectAssessments,
@@ -39,7 +40,10 @@ import {
   selectOptionalCourseInstanceById,
 } from '../../models/course-instances.js';
 import { selectLiveQuestionsByIdsAndCourseId } from '../../models/question.js';
-import { selectQuestionsForCourse } from '../../models/questions.js';
+import {
+  selectLinkedQuestionsForCourse,
+  selectQuestionsForCourse,
+} from '../../models/questions.js';
 import { selectTagsByCourseId } from '../../models/tags.js';
 import { selectTopicsByCourseId } from '../../models/topics.js';
 import type { AssessmentForPicker } from '../../pages/instructorAssessmentQuestions/types.js';
@@ -66,7 +70,7 @@ const list = t.procedure.use(requireCoursePermissionPreview).query(async ({ ctx 
   const rawQuestions = await selectQuestionsForCourse(
     ctx.course.id,
     courseInstances.map((ci) => ci.id),
-    await features.enabled('prairiehub', { user_id: ctx.locals.authn_user.id }),
+    true,
   );
 
   return rawQuestions.map((q) => SafeQuestionsPageDataSchema.parse(q));
@@ -223,7 +227,38 @@ async function selectAssessmentForEdit({
   return { assessment: result.assessment, courseInstance: result.course_instance };
 }
 
-function buildQuestionBlock(question: Question): ZoneQuestionBlockJsonInput {
+async function selectQuestionsToAdd(ctx: TRPCContext, questionIds: string[]) {
+  const uniqueIds = [...new Set(questionIds)];
+  const localQuestions = await selectLiveQuestionsByIdsAndCourseId({
+    course_id: ctx.course.id,
+    question_ids: uniqueIds,
+  });
+  if (localQuestions.length === uniqueIds.length) return localQuestions;
+
+  const localIds = new Set(localQuestions.map((question) => question.id));
+  const linkedIds = uniqueIds.filter((id) => !localIds.has(id));
+  const [linkedQuestions, canConsume] = await Promise.all([
+    selectLinkedQuestionsForCourse(ctx.course.id, linkedIds),
+    canConsumePublicQuestions(ctx.course),
+  ]);
+  if (linkedQuestions.length !== linkedIds.length) {
+    throw new TRPCError({
+      code: 'BAD_REQUEST',
+      message: 'One or more selected questions are not valid for this course',
+    });
+  }
+  if (!canConsume) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: 'This course cannot use publicly shared questions in assessments.',
+    });
+  }
+  return [...localQuestions, ...linkedQuestions];
+}
+
+function buildQuestionBlock(
+  question: Pick<Question, 'qid' | 'grading_method'>,
+): ZoneQuestionBlockJsonInput {
   if (!question.qid) {
     throw new TRPCError({
       code: 'BAD_REQUEST',
@@ -371,10 +406,7 @@ const addToAssessment = t.procedure
     }),
   )
   .mutation(async ({ input, ctx }) => {
-    const selectedQuestions = await selectQuestionsForMutation({
-      questionIds: input.questionIds,
-      courseId: ctx.course.id,
-    });
+    const selectedQuestions = await selectQuestionsToAdd(ctx, input.questionIds);
 
     return mutateAssessmentMembership({
       ctx,

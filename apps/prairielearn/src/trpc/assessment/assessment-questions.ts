@@ -9,6 +9,7 @@ import {
   StaffTagSchema,
   StaffTopicSchema,
 } from '../../lib/client/safe-db-types.js';
+import { canConsumePublicQuestions } from '../../lib/sharing-validation.js';
 import { selectQuestionsForCourse } from '../../models/questions.js';
 import type { CourseQuestionForPicker } from '../../pages/instructorAssessmentQuestions/types.js';
 
@@ -22,13 +23,17 @@ export interface AssessmentQuestionsError {
 }
 
 const courseQuestions = t.procedure.use(requireCoursePermissionPreview).query(async (opts) => {
-  const courseQuestions = await selectQuestionsForCourse(opts.ctx.course.id, [
-    opts.ctx.course_instance.id,
-  ]);
+  const courseQuestions = await selectQuestionsForCourse(
+    opts.ctx.course.id,
+    [opts.ctx.course_instance.id],
+    await canConsumePublicQuestions(opts.ctx.course),
+  );
 
   const result: CourseQuestionForPicker[] = courseQuestions.map((q) => ({
     id: q.id,
     qid: q.qid,
+    linked_course_id: q.linked_course_id ?? null,
+    source_course_name: q.source_course_name ?? null,
     title: q.title,
     grading_method: q.grading_method,
     topic: { id: q.topic.id, name: q.topic.name, color: q.topic.color },

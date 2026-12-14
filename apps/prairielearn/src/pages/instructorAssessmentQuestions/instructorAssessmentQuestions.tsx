@@ -164,7 +164,7 @@ router.get(
     const canEdit =
       pageContext.authz_data.has_course_permission_edit && !res.locals.course.example_course;
 
-    const courseHasQuestions = await selectCourseHasQuestions(pageContext.course.id);
+    const courseHasQuestions = await selectCourseHasQuestions(pageContext.course);
 
     const trpcCsrfToken = generatePrefixCsrfToken(
       {

@@ -89,6 +89,7 @@ interface QuestionsTableProps<TQueryKey extends readonly unknown[] = readonly un
   addQuestionUrl?: string;
   showAiGenerateQuestionButton: boolean;
   showSharingSets: boolean;
+  canAddLinkedQuestionsToAssessments?: boolean;
   urlPrefix: string;
   isPublic?: boolean;
   qidPrefix?: string;
@@ -111,6 +112,7 @@ export function QuestionsTable<TQueryKey extends readonly unknown[]>({
   addQuestionUrl,
   showAiGenerateQuestionButton,
   showSharingSets,
+  canAddLinkedQuestionsToAssessments = false,
   urlPrefix,
   isPublic,
   qidPrefix,
@@ -250,7 +252,9 @@ export function QuestionsTable<TQueryKey extends readonly unknown[]>({
     columns,
     columnResizeMode: 'onChange',
     globalFilterFn: fuzzyFilter,
-    enableRowSelection: (row) => rowSelectionEnabled && !row.original.linked_course_id,
+    enableRowSelection: (row) =>
+      rowSelectionEnabled &&
+      (row.original.linked_course_id == null || canAddLinkedQuestionsToAssessments),
     getRowId: (row) => row.id,
     state: {
       sorting,
