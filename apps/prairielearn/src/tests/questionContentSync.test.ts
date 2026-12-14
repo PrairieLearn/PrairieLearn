@@ -6,6 +6,7 @@ import fs from 'fs-extra';
 import {
   afterAll,
   afterEach,
+  aroundEach,
   assert,
   beforeAll,
   beforeEach,
@@ -48,26 +49,24 @@ const sql = loadSqlEquiv(import.meta.url);
 describe('content-only question save', () => {
   const qid = 'nested/question';
   const originContents = '<p>Original</p>';
-  const chunksConsumerDirectory = config.chunksConsumerDirectory;
   let fixture: CourseRepoFixture;
   let courseId: string;
   let courseDir: string;
   let filePath: string;
   let user: User;
 
+  aroundEach((runTest) =>
+    withConfig({ fileEditorUseGit: true, chunksGenerator: true, chunksConsumer: false }, runTest),
+  );
   beforeAll(helperDb.before);
   afterAll(helperDb.after);
   afterEach(async () => {
     vi.restoreAllMocks();
-    config.chunksConsumerDirectory = chunksConsumerDirectory;
     await fs.remove(fixture.baseDir);
   });
   beforeEach(async () => {
     await helperDb.resetDatabase();
     await features.enable('partial-course-sync');
-    config.fileEditorUseGit = true;
-    config.chunksGenerator = true;
-    config.chunksConsumer = false;
     const data = util.getCourseData();
     data.questions[qid] = { ...data.questions[util.QUESTION_ID], uuid: randomUUID() };
     fixture = await createCourseRepoFixture({
