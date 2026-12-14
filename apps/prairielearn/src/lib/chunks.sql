@@ -132,6 +132,7 @@ INSERT INTO
     uuid,
     created_at,
     commit_hash,
+    content_hash,
     size_compressed,
     size_uncompressed
   )
@@ -144,6 +145,7 @@ SELECT
   (chunk ->> 'uuid')::uuid,
   $created_at::timestamptz,
   $commit_hash,
+  $dependency_hashes::jsonb ->> (chunk ->> 'type'),
   (chunk ->> 'sizeCompressed')::bigint,
   (chunk ->> 'sizeUncompressed')::bigint
 FROM

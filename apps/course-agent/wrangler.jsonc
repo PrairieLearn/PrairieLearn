@@ -7,12 +7,14 @@
   "workers_dev": true,
   "preview_urls": false,
   "vars": {
-    "OPENAI_MODEL": "gpt-6-luna",
+    "OPENAI_MODEL": "gpt-6.1-terra",
     "AGENT_TURN_SECONDS": "18000",
     "USER_IDLE_SECONDS": "600",
-    // A Cloudflare instance type: lite or standard-1 through standard-4.
-    "SANDBOX_INSTANCE_TYPE": "standard-2",
-    "SENTRY_ENVIRONMENT": "development"
+    // A Cloudflare instance type (lite or standard-1 through standard-4), or a custom size as JSON.
+    "SANDBOX_INSTANCE_TYPE": "{\"vcpu\":4,\"memoryMib\":6144,\"diskMb\":12000}",
+    "SENTRY_ENVIRONMENT": "development",
+    // The PrairieLearn origin that receives usage reports and the Worker's other requests.
+    "PL_SERVICE_URL": "http://localhost:3000"
   },
   "version_metadata": {
     "binding": "VERSION_METADATA"
@@ -76,12 +78,13 @@
     "staging": {
       "name": "prairielearn-course-agent-staging",
       "vars": {
-        "OPENAI_MODEL": "gpt-6-luna",
+        "OPENAI_MODEL": "gpt-6.1-terra",
         "AGENT_TURN_SECONDS": "18000",
         "USER_IDLE_SECONDS": "600",
-        // A Cloudflare instance type: lite or standard-1 through standard-4.
-        "SANDBOX_INSTANCE_TYPE": "standard-2",
-        "SENTRY_ENVIRONMENT": "staging"
+        // A Cloudflare instance type (lite or standard-1 through standard-4), or a custom size as JSON.
+        "SANDBOX_INSTANCE_TYPE": "{\"vcpu\":4,\"memoryMib\":6144,\"diskMb\":12000}",
+        "SENTRY_ENVIRONMENT": "staging",
+        "PL_SERVICE_URL": "https://staging.prairielearn.com"
       },
       "secrets": {
         "required": ["PL_SERVICE_TOKEN", "OPENAI_API_KEY", "GITHUB_READ_TOKEN"]
@@ -99,9 +102,22 @@
           }
         ]
       },
+      "exports": {
+        "Conversation": {
+          "type": "durable-object",
+          "storage": "sqlite"
+        },
+        "CourseSandbox": {
+          "type": "durable-object",
+          "storage": "sqlite",
+          "container": "course-agent-staging"
+        }
+      },
+      // Container application names are unique per account, so each environment's includes
+      // the environment.
       "containers": [
         {
-          "name": "course-agent",
+          "name": "course-agent-staging",
           "scheduling_policy": "durable_object",
           "observability": { "logs": { "enabled": true } },
           "images": {
@@ -125,12 +141,13 @@
     "production": {
       "name": "prairielearn-course-agent-production",
       "vars": {
-        "OPENAI_MODEL": "gpt-6-luna",
+        "OPENAI_MODEL": "gpt-6.1-terra",
         "AGENT_TURN_SECONDS": "18000",
         "USER_IDLE_SECONDS": "600",
-        // A Cloudflare instance type: lite or standard-1 through standard-4.
-        "SANDBOX_INSTANCE_TYPE": "standard-2",
-        "SENTRY_ENVIRONMENT": "production"
+        // A Cloudflare instance type (lite or standard-1 through standard-4), or a custom size as JSON.
+        "SANDBOX_INSTANCE_TYPE": "{\"vcpu\":4,\"memoryMib\":6144,\"diskMb\":12000}",
+        "SENTRY_ENVIRONMENT": "production",
+        "PL_SERVICE_URL": "https://us.prairielearn.com"
       },
       "secrets": {
         "required": ["PL_SERVICE_TOKEN", "OPENAI_API_KEY", "GITHUB_READ_TOKEN"]
@@ -148,9 +165,22 @@
           }
         ]
       },
+      "exports": {
+        "Conversation": {
+          "type": "durable-object",
+          "storage": "sqlite"
+        },
+        "CourseSandbox": {
+          "type": "durable-object",
+          "storage": "sqlite",
+          "container": "course-agent-production"
+        }
+      },
+      // Container application names are unique per account, so each environment's includes
+      // the environment.
       "containers": [
         {
-          "name": "course-agent",
+          "name": "course-agent-production",
           "scheduling_policy": "durable_object",
           "observability": { "logs": { "enabled": true } },
           "images": {

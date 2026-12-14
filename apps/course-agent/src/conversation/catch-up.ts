@@ -1,6 +1,20 @@
 import type { UIMessage, UIMessageChunk } from 'ai';
 
-import { type RequestChangesResult, ToolCallSchema } from '@prairielearn/course-agent-types';
+import {
+  type CourseActionResult,
+  InputRequestPartSchema,
+  NavigationPartSchema,
+  type RequestChangesResult,
+  ReviewPartSchema,
+  type SteerPart,
+  SteerPartSchema,
+  ToolCallSchema,
+  UserMessageMetadataSchema,
+  steerTag,
+} from '@prairielearn/course-agent-types';
+import { assertNever } from '@prairielearn/utils';
+
+import { attachmentOf, attachmentPath } from './attachments.js';
 
 /** Keep the newest turns within a bound that leaves room for the current request. */
 const MAX_CATCH_UP_CHARS = 32_000;
@@ -29,18 +43,45 @@ export function historyBefore(history: UIMessage[], message: UIMessage | null) {
   return history.filter((entry, i) => i < index || (i > index && entry.role !== 'user'));
 }
 
-/**
- * An account of a review result, used in chat history markers and catch-up text. A denial sent
- * as a message includes it in full, like any other user message in catch-up.
- */
-export function summarizeReview(result: RequestChangesResult) {
-  if (result.decision === 'denied') {
-    return result.feedback
-      ? `The instructor denied the submitted changes by sending this message:\n\n${result.feedback}`
-      : 'The instructor denied the submitted changes.';
+/** An action's result, with the action it is for. */
+export interface NamedActionResult {
+  action: string;
+  result: CourseActionResult;
+}
+
+/** A result the agent has yet to receive: of file changes, or of an action. */
+export type ReviewOutcome = RequestChangesResult | NamedActionResult;
+
+function summarizeAction({ action, result }: NamedActionResult): string {
+  if (result.decision === 'denied') return `The instructor denied the action ${action}.`;
+  // Under Always approve no one decided, so this does not say who approved it.
+  const approved = `The action ${action} was approved`;
+  switch (result.outcome.status) {
+    case 'succeeded':
+      return `${approved}, and it ran: ${result.outcome.summary}`;
+    case 'failed':
+      return `${approved}, but it failed and changed nothing.`;
+    case 'unknown':
+      return `${approved}, but PrairieLearn could not confirm whether it ran.`;
+    default:
+      return assertNever(result.outcome);
   }
-  const approved = 'The instructor approved the submitted changes';
-  const sync = result.sync.status === 'failed' ? ', but the course sync failed' : '';
+}
+
+/** An account of a review result, used in chat history markers and catch-up text. */
+export function summarizeReview(outcome: ReviewOutcome) {
+  if ('action' in outcome) return summarizeAction(outcome);
+  const result = outcome;
+  if (result.decision === 'denied') return 'The instructor denied the submitted changes.';
+  // Under Always approve no one decided, so this does not say who approved it.
+  const approved = 'The submitted changes were approved';
+  // The agent offers the page that shows the changes only once they are synced, so say so.
+  const sync =
+    result.sync.status === 'failed'
+      ? ', but the course sync failed'
+      : result.sync.status === 'succeeded'
+        ? ' and the course synced'
+        : '';
   switch (result.publication.status) {
     case 'published':
       return `${approved}; they were published${sync}.`;
@@ -57,24 +98,64 @@ export function summarizeReview(result: RequestChangesResult) {
   }
 }
 
+const DENIAL_NOT_SAVED = 'Nothing was saved; your edits remain private to this conversation.';
+const DENIED_BY_MESSAGE = 'The instructor denied the submitted changes by sending this message.';
+
+/**
+ * The input of a turn whose message denied a pending review: the denial and what the agent
+ * should do next, then the message as written.
+ */
+export function describeDenialMessage(text: string, action?: string) {
+  if (action) {
+    return [
+      `The instructor denied the action ${action} by sending this message. It did not run.`,
+      'Respond to their message. If it asks for a different change, ask for that instead. If it only asks a question, answer it, then ask for the same action again. If it says to drop the action, do not ask for it again.',
+      theirMessage(text),
+    ].join('\n\n');
+  }
+  return [
+    DENIED_BY_MESSAGE,
+    DENIAL_NOT_SAVED,
+    'Respond to their message. If it asks for changes, make them and submit the revised changes for review. If it only asks a question, answer it, then submit the same changes for review again. If it says to drop the changes, do not resubmit.',
+    theirMessage(text),
+  ].join('\n\n');
+}
+
+/** Staff can send only files, which are listed with the message. */
+function theirMessage(text: string) {
+  return text.trim() ? `Their message:\n\n${text}` : 'Their message has only the attached files.';
+}
+
+/**
+ * A result the agent has not received, sent with the instructor's next message: they stopped the
+ * agent, or its delivery failed, so the result waited for them instead of starting a turn.
+ */
+export function describeResultWithMessage(
+  result: ReviewOutcome,
+  source: 'github' | 'local',
+  text: string,
+) {
+  return [
+    describeReviewResult(result, source),
+    'The instructor has since sent a message, which comes first if it changes what to do next.',
+    theirMessage(text),
+  ].join('\n\n');
+}
+
 /**
  * The delivery turn's input: the summary, what the agent should do next, and any save or sync
  * output. The agent never sees the result's structure, only this text.
  */
-export function describeReviewResult(result: RequestChangesResult, source: 'github' | 'local') {
+export function describeReviewResult(outcome: ReviewOutcome, source: 'github' | 'local') {
+  if ('action' in outcome) return describeActionResult(outcome);
+  const result = outcome;
   const output = (title: string, text: string) => `${title}:\n${text.trim() || '(no output)'}`;
   const parts = [summarizeReview(result)];
   if (result.decision === 'denied') {
-    parts.push('Nothing was saved; your edits remain private to this conversation.');
-    if (result.feedback) {
-      parts.push(
-        'Respond to their message. If it asks for changes, make them and submit the revised changes for review. If it only asks a question, answer it, then submit the same changes for review again. If it says to drop the changes, do not resubmit.',
-      );
-    } else {
-      parts.push(
-        'Do not revise or resubmit on your own. Ask the instructor what they would like changed, then end your turn.',
-      );
-    }
+    parts.push(
+      DENIAL_NOT_SAVED,
+      'Do not revise or resubmit on your own. Ask the instructor what they would like changed, then end your turn.',
+    );
   } else if (result.publication.status === 'published') {
     parts.push(
       'Fetch the configured origin branch and reconcile your checkout before editing again.',
@@ -106,12 +187,58 @@ export function describeReviewResult(result: RequestChangesResult, source: 'gith
   return parts.join('\n\n');
 }
 
+function describeActionResult(outcome: NamedActionResult) {
+  const parts = [summarizeAction(outcome)];
+  const { result } = outcome;
+  if (result.decision === 'denied') {
+    parts.push(
+      'Do not ask for it again on your own. Ask the instructor what they would like instead, then end your turn.',
+    );
+  } else if (result.outcome.status === 'failed') {
+    parts.push(`PrairieLearn said:\n${result.outcome.message}`);
+  } else if (result.outcome.status === 'unknown') {
+    parts.push(
+      'The request may still be running or may have already finished. Check course data and tell the instructor what you find; do not ask to run it again unless you are sure it did not run and is safe to repeat.',
+    );
+  }
+  return parts.join('\n\n');
+}
+
 /**
  * A continuation appends to the last assistant message, so chat history marks where each
  * delivery turn begins and what it delivered. A prompt turn begins with its user message.
  */
 export function turnMarker(tag: string, summary: string): UIMessageChunk {
   return { type: 'data-turn', id: tag, data: { tag, summary } };
+}
+
+/**
+ * Marks, in chat history, a review's result — either carried before the turn's user message, or
+ * returned inline during the turn under Always approve.
+ */
+export function reviewResultMarker(
+  reviewId: string,
+  summary: string,
+  { inline = false } = {},
+): UIMessageChunk {
+  return {
+    type: 'data-review-result',
+    id: `review-result:${reviewId}`,
+    data: { reviewId, summary, ...(inline ? { inline: true } : {}) },
+  };
+}
+
+/** Marks, in chat history, that the turn's user message denied a pending review. */
+export function denialMarker(reviewId: string): UIMessageChunk {
+  return { type: 'data-denial', id: `denial:${reviewId}`, data: { reviewId } };
+}
+
+/**
+ * Marks, in chat history, a message staff sent while the agent was working. It sits in the
+ * agent's reply where it arrived, since the turn that receives it is already running.
+ */
+export function steerMarker(steer: SteerPart): UIMessageChunk {
+  return { type: 'data-steer', id: steerTag(steer.id), data: steer };
 }
 
 interface Turn {
@@ -134,6 +261,65 @@ function describeFileChange(data: unknown) {
   return `[Changed files: ${paths.join(', ')}.]`;
 }
 
+/**
+ * A replayed staff line names the page it was sent from and the most specific item on it, so
+ * "this question" or "here" in an earlier message keeps its referent.
+ */
+function staffSpeaker(metadata: unknown) {
+  const location = UserMessageMetadataSchema.safeParse(metadata ?? {}).data?.location;
+  if (!location) return 'Staff';
+  const item = location.question
+    ? `question ${JSON.stringify(location.question)}${location.questionFromAnotherCourse ? ' shared from another course' : ''}`
+    : location.assessment
+      ? `assessment ${JSON.stringify(location.assessment)}`
+      : location.courseInstance
+        ? `course instance ${JSON.stringify(location.courseInstance)}`
+        : null;
+  const hint = [location.page && `page ${JSON.stringify(location.page)}`, item].filter(Boolean);
+  return hint.length > 0 ? `Staff (on ${hint.join(', ')})` : 'Staff';
+}
+
+/** A restored thread may have lost the prompts that staff's next message answers. */
+function describeInputRequest(data: unknown) {
+  const part = InputRequestPartSchema.safeParse(data);
+  if (!part.success) return '';
+  return part.data.prompts
+    .map(({ title, options }) =>
+      options?.length ? `[Asked: ${title} (options: ${options.join('; ')})]` : `[Asked: ${title}]`,
+    )
+    .join('\n');
+}
+
+/** The text a part contributes to catch-up, or an empty string if it contributes none. */
+function describePart(part: UIMessage['parts'][number]) {
+  switch (part.type) {
+    case 'text':
+      return part.text.trim();
+    case 'data-review': {
+      const action = ReviewPartSchema.safeParse(part.data).data?.action;
+      return action
+        ? `[Requested the action ${action}.]`
+        : '[Submitted changes for instructor review.]';
+    }
+    case 'data-input-request':
+      return describeInputRequest(part.data);
+    case 'data-tool':
+      return describeFileChange(part.data);
+    case 'data-navigation': {
+      const navigation = NavigationPartSchema.safeParse(part.data).data;
+      return navigation ? `[Offered to open ${navigation.label} (${navigation.subtitle}).]` : '';
+    }
+    case 'data-reload':
+      return '[Offered to reload the page.]';
+    case 'file': {
+      const attachment = attachmentOf(part);
+      return attachment ? `[Attached ${attachmentPath(attachment)}]` : '';
+    }
+    default:
+      return '';
+  }
+}
+
 /** Split chat history into the turns Codex received, each with its tag and visible text. */
 function splitTurns(history: UIMessage[]) {
   const turns: Turn[] = [];
@@ -147,16 +333,40 @@ function splitTurns(history: UIMessage[]) {
         turns.push({ tag, entries: [`PrairieLearn: ${summary}`] });
         continue;
       }
-      const text =
-        part.type === 'text'
-          ? part.text.trim()
-          : part.type === 'data-review'
-            ? '[Submitted changes for instructor review.]'
-            : part.type === 'data-tool'
-              ? describeFileChange(part.data)
-              : '';
+      if (part.type === 'data-steer') {
+        // Codex saves the message under its own tag, so the thread's position can be found from
+        // it. Anything the agent wrote after it is missed along with it.
+        const steer = SteerPartSchema.safeParse(part.data).data;
+        if (steer) {
+          turns.push({
+            tag: steerTag(steer.id),
+            entries: [`${staffSpeaker({ location: steer.location })}: ${steer.text.trim()}`],
+          });
+        }
+        continue;
+      }
+      if (part.type === 'data-review-result') {
+        const { summary, inline } = part.data as { summary: string; inline?: boolean };
+        const entry = `PrairieLearn: ${summary}`;
+        if (inline) turns.at(-1)?.entries.push(entry);
+        // A carried result preceded the user message that delivered it.
+        else turns.at(-1)?.entries.unshift(entry);
+        continue;
+      }
+      if (part.type === 'data-denial') {
+        // The marker follows the user message it describes, so it precedes it in catch-up.
+        // The marker does not say whether it denied file changes or an action.
+        turns
+          .at(-1)
+          ?.entries.unshift(
+            'PrairieLearn: The instructor denied the pending request by sending this message.',
+          );
+        continue;
+      }
+      const text = describePart(part);
       if (!text) continue;
-      turns.at(-1)?.entries.push(`${message.role === 'user' ? 'Staff' : 'You'}: ${text}`);
+      const speaker = message.role === 'user' ? staffSpeaker(message.metadata) : 'You';
+      turns.at(-1)?.entries.push(`${speaker}: ${text}`);
     }
   }
   return turns;

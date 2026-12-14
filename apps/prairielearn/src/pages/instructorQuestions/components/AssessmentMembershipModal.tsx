@@ -1,18 +1,17 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button, Modal } from 'react-bootstrap';
 
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert } from '@prairielearn/trpc/react';
 
-import type { SafeQuestionsPageData } from '../../../components/QuestionsTable.shared.js';
 import type { PublicCourseInstance } from '../../../lib/client/safe-db-types.js';
 import { useTRPC } from '../../../trpc/course/context.js';
 import type { QuestionsError } from '../../../trpc/course/questions.js';
 
 import { AssessmentChecklist } from './AssessmentChecklist.js';
 import { BulkQuestionErrorAlert } from './BulkQuestionErrorAlert.js';
-import { SelectedQuestionList } from './SelectedQuestionList.js';
+import { type SelectedQuestion, SelectedQuestionList } from './SelectedQuestionList.js';
 import { useInvalidateQuestionsList } from './useInvalidateQuestionsList.js';
 
 type Mode = 'add' | 'remove';
@@ -58,6 +57,14 @@ const MODE_CONFIG: Record<Mode, ModeConfig> = {
   },
 };
 
+const ADD_SINGLE_QUESTION_CONFIG: ModeConfig = {
+  ...MODE_CONFIG.add,
+  title: 'Add question to assessments',
+  noChangeMessage: 'This question was already present in the chosen assessments.',
+  successVerb: 'Added question to',
+  partialSkipMessage: 'This question was already present in some of the chosen assessments.',
+};
+
 /**
  * Add or remove the selected questions to/from assessments in a chosen course
  * instance. The add and remove flows are structurally identical — they differ
@@ -69,7 +76,7 @@ export function AssessmentMembershipModal({
   show,
   onHide,
   selectedQuestions,
-  questionIds,
+  showSelectedQuestions = true,
   courseInstances,
   currentCourseInstanceId,
   urlPrefix,
@@ -79,18 +86,24 @@ export function AssessmentMembershipModal({
   mode: Mode;
   show: boolean;
   onHide: () => void;
-  selectedQuestions: SafeQuestionsPageData[];
-  questionIds: string[];
+  selectedQuestions: SelectedQuestion[];
+  showSelectedQuestions?: boolean;
   courseInstances: PublicCourseInstance[];
   currentCourseInstanceId?: string;
   urlPrefix: string;
-  clearSelection: () => void;
+  clearSelection?: () => void;
   onActionSuccess: (message: string) => void;
 }) {
-  const config = MODE_CONFIG[mode];
+  const isAddingSingleQuestion = mode === 'add' && selectedQuestions.length === 1;
+  const config = isAddingSingleQuestion ? ADD_SINGLE_QUESTION_CONFIG : MODE_CONFIG[mode];
+  const questionIds = selectedQuestions.map((question) => question.id);
   const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const invalidateQuestionsList = useInvalidateQuestionsList();
-  const initialCourseInstanceId = currentCourseInstanceId ?? courseInstances.at(0)?.id ?? '';
+  const initialCourseInstanceId =
+    courseInstances.find((instance) => instance.id === currentCourseInstanceId)?.id ??
+    courseInstances.at(0)?.id ??
+    '';
   const [courseInstanceId, setCourseInstanceId] = useState(() => initialCourseInstanceId);
   const [selectedAssessmentIds, setSelectedAssessmentIds] = useState<Set<string>>(() => new Set());
 
@@ -109,6 +122,11 @@ export function AssessmentMembershipModal({
   // question, since a question can only be removed from an assessment it is in.
   const assessments = (assessmentsQuery.data ?? []).filter(
     (assessment) => config.includeAssessmentsWithoutQuestions || assessment.referencedCount > 0,
+  );
+  const alreadyAddedAssessmentIds = new Set(
+    isAddingSingleQuestion
+      ? assessments.filter((assessment) => assessment.allQuestionsPresent).map(({ id }) => id)
+      : [],
   );
 
   const toggleAssessment = (assessmentId: string) => {
@@ -130,7 +148,10 @@ export function AssessmentMembershipModal({
   const mutation = useMutation({
     ...mutationOptions,
     onSuccess: async ({ results, affectedAssessmentCount }) => {
-      await invalidateQuestionsList();
+      await Promise.all([
+        invalidateQuestionsList(),
+        queryClient.invalidateQueries(trpc.questions.listAssessments.queryFilter()),
+      ]);
       const parts: string[] = [];
       if (affectedAssessmentCount === 0) {
         parts.push(config.noChangeMessage);
@@ -143,14 +164,17 @@ export function AssessmentMembershipModal({
         }
       }
       onActionSuccess(parts.join(' '));
-      clearSelection();
+      clearSelection?.();
       onHide();
     },
   });
   const appError = getAppError<
     QuestionsError['AddToAssessment'] | QuestionsError['RemoveFromAssessment']
   >(mutation.error);
-  const selectedCount = selectedAssessmentIds.size;
+  const assessmentIdsToSubmit = [...selectedAssessmentIds].filter(
+    (id) => !alreadyAddedAssessmentIds.has(id),
+  );
+  const selectedCount = assessmentIdsToSubmit.length;
   const canSubmit = selectedCount > 0;
 
   return (
@@ -199,10 +223,11 @@ export function AssessmentMembershipModal({
           isLoading={assessmentsQuery.isLoading}
           selectedAssessmentIds={selectedAssessmentIds}
           emptyMessage={config.emptyMessage}
+          alreadyAddedAssessmentIds={alreadyAddedAssessmentIds}
           onToggle={toggleAssessment}
         />
 
-        <SelectedQuestionList questions={selectedQuestions} />
+        {showSelectedQuestions && <SelectedQuestionList questions={selectedQuestions} />}
         <BulkQuestionErrorAlert error={appError} urlPrefix={urlPrefix} />
       </Modal.Body>
       <Modal.Footer>
@@ -212,9 +237,7 @@ export function AssessmentMembershipModal({
         <Button
           variant={config.submitVariant}
           disabled={!canSubmit || mutation.isPending}
-          onClick={() =>
-            mutation.mutate({ questionIds, assessmentIds: [...selectedAssessmentIds] })
-          }
+          onClick={() => mutation.mutate({ questionIds, assessmentIds: assessmentIdsToSubmit })}
         >
           {config.submitVerb} {selectedCount} {selectedCount === 1 ? 'assessment' : 'assessments'}
         </Button>

@@ -62,6 +62,13 @@ FROM
 WHERE
   id = $chunk_id;
 
+-- BLOCK clear_chunk_content_hash
+UPDATE chunks
+SET
+  content_hash = NULL
+WHERE
+  id = $chunk_id;
+
 -- BLOCK reject_settings
 ALTER TABLE question_version_settings
 ADD CONSTRAINT reject_settings CHECK (FALSE) NOT VALID;

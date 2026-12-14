@@ -27,14 +27,12 @@ import {
   selectStudentLabelsInCourseInstance,
   updateStudentLabelEnrollments,
 } from '../../models/student-label.js';
-import {
-  MAX_LABEL_UIDS,
-  StudentLabelWithUserDataSchema,
-} from '../../pages/instructorStudentsLabels/instructorStudentsLabels.types.js';
+import { StudentLabelWithUserDataSchema } from '../../pages/instructorStudentsLabels/instructorStudentsLabels.types.js';
 import { getStudentLabelsWithUserData } from '../../pages/instructorStudentsLabels/queries.js';
 import { ColorJsonSchema } from '../../schemas/infoCourse.js';
 import {
   type CourseInstanceJsonInput,
+  MAX_LABEL_UIDS,
   MAX_STUDENT_LABELS_PER_COURSE_INSTANCE,
   StudentLabelJsonSchema,
 } from '../../schemas/infoCourseInstance.js';

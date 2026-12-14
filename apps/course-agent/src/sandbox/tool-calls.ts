@@ -22,7 +22,6 @@ const NOT_TOOL_CALLS = new Set([
   'reasoning',
   'plan',
   'hookPrompt',
-  'contextCompaction',
   'functionCallOutput',
 ]);
 
@@ -80,18 +79,23 @@ const WebSearchItem = z.object({
   action: z
     .object({
       type: z.string(),
+      query: z.string().nullish(),
       queries: z.array(z.string()).nullish(),
       url: z.string().nullish(),
       pattern: z.string().nullish(),
     })
     .nullable(),
 });
+const SleepItem = z.object({ type: z.literal('sleep'), durationMs: z.number() });
+const CompactionItem = z.object({ type: z.literal('contextCompaction') });
 const Item = z.discriminatedUnion('type', [
   CommandItem,
   FileChangeItem,
   McpItem,
   DynamicItem,
   WebSearchItem,
+  SleepItem,
+  CompactionItem,
 ]);
 const OtherItem = z.object({ type: z.string(), path: z.string().nullish(), status: Status });
 
@@ -247,17 +251,49 @@ export function toolCallFromItem(
       const { action } = item;
       const target =
         action?.type === 'openPage' || action?.type === 'findInPage' ? action.url : null;
-      const query = item.query || action?.queries?.join(', ') || action?.pattern || '';
+      // Codex's `query` summarizes the action, such as "'pattern' in address"; page actions use
+      // their own fields instead.
+      const query =
+        action?.type === 'search'
+          ? action.query || action.queries?.join(', ') || item.query
+          : action?.type === 'findInPage'
+            ? (action.pattern ?? '')
+            : action?.type === 'openPage'
+              ? ''
+              : item.query;
+      // These fields are the step's label, so history keeps them, from the start, whatever its
+      // budget. Clipping each field, not the JSON, keeps the arguments parseable.
+      const urlClip = clip(target ?? '', ARGUMENT_CHARS / 2, ARGUMENT_CHARS / 2);
+      const queryClip = clip(query, ARGUMENT_CHARS / 2, ARGUMENT_CHARS / 2);
       return {
         v: 1,
         kind: 'tool',
         status: status(phase, undefined),
         server: 'web',
         tool: action?.type ?? 'search',
-        arguments: clip([target, query].filter(Boolean).join('\n'), keep(ARGUMENT_CHARS)),
+        arguments: {
+          text: json({
+            ...(urlClip.text && { url: urlClip.text }),
+            ...(queryClip.text && { query: queryClip.text }),
+          }),
+          omitted: urlClip.omitted + queryClip.omitted,
+        },
         output: null,
         error: null,
       };
     }
+    case 'sleep':
+      return {
+        v: 1,
+        kind: 'tool',
+        status: status(phase, undefined),
+        server: null,
+        tool: 'sleep',
+        arguments: { text: String(item.durationMs), omitted: 0 },
+        output: null,
+        error: null,
+      };
+    case 'contextCompaction':
+      return { v: 1, kind: 'compaction', status: status(phase, undefined) };
   }
 }

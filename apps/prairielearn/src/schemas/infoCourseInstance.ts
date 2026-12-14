@@ -5,6 +5,7 @@ import { ColorJsonSchema } from './infoCourse.js';
 
 export const MAX_STUDENT_LABEL_NAME_LENGTH = 255;
 export const MAX_STUDENT_LABELS_PER_COURSE_INSTANCE = 100;
+export const MAX_LABEL_UIDS = 1000;
 
 const AccessRuleJsonSchema = z
   .object({

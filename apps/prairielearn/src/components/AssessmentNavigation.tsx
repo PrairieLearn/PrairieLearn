@@ -34,7 +34,6 @@ export function AssessmentNavigation({
         type="button"
         class="btn btn-ghost text-start assessment-switcher-button"
         style="max-width: 100%;"
-        aria-label="Change assessment"
         aria-haspopup="true"
         aria-expanded="false"
         hx-get="/pl/navbar/course_instance/${courseInstanceId}/assessment/${assessment.id}/switcher${
@@ -64,6 +63,7 @@ export function AssessmentNavigation({
             })}
           </span>
         </span>
+        <span class="visually-hidden">Change assessment</span>
       </button>
     </div>
   `;
