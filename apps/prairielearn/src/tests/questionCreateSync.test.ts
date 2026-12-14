@@ -3,10 +3,9 @@ import path from 'node:path';
 
 import { execa } from 'execa';
 import fs from 'fs-extra';
-import { afterAll, afterEach, assert, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, aroundAll, assert, beforeAll, expect, it, vi } from 'vitest';
 
 import * as chunks from '../lib/chunks.js';
-import { config } from '../lib/config.js';
 import { pullAndUpdateCourse } from '../lib/course.js';
 import { ChunkSchema } from '../lib/db-types.js';
 import { QuestionAddEditor, QuestionCopyEditor } from '../lib/editors.js';
@@ -18,6 +17,7 @@ import { selectUserById } from '../models/user.js';
 import * as courseDB from '../sync/course-db.js';
 
 import { type CourseRepoFixture, createCourseRepoFixture } from './helperCourse.js';
+import { selectQuestionVersions } from './helperQuestionVersions.js';
 import * as helperServer from './helperServer.js';
 import {
   assertSnapshotsMatch,
@@ -25,6 +25,7 @@ import {
   dumpTableWithSchema,
   syncCourseData,
 } from './sync/util.js';
+import { withConfig } from './utils/config.js';
 
 let fixture: CourseRepoFixture;
 
@@ -39,12 +40,11 @@ async function sync() {
   await jobPromise;
 }
 
+aroundAll((runSuite) => withConfig({ fileEditorUseGit: true, chunksGenerator: true }, runSuite));
 beforeAll(async () => {
   fixture = await createCourseRepoFixture(
     path.join(import.meta.dirname, 'testFileEditor/courseTemplate'),
   );
-  config.fileEditorUseGit = true;
-  config.chunksGenerator = true;
   await helperServer.before(fixture.courseLiveDir)();
   await features.enable('partial-course-sync');
   await sync();
@@ -145,11 +145,20 @@ it('creates and copies questions without loading the course and matches full syn
     for (const editor of editors) {
       await editor.executeWithServerJob(await editor.prepareServerJob());
       assert.equal(load.mock.calls.length, 0);
+      const question = await selectQuestionByUuid({ course_id: course.id, uuid: editor.uuid });
+      const versions = await selectQuestionVersions(question.id);
+      expect(versions).toMatchObject([
+        {
+          settings: { title: question.title, directory: question.qid },
+          superseded_at: null,
+        },
+      ]);
       const targeted = await captureDatabaseSnapshot();
       await syncCourseData(course.path);
       await sync();
       const full = await captureDatabaseSnapshot();
       assertSnapshotsMatch(targeted, full);
+      assert.deepEqual(await selectQuestionVersions(question.id), versions);
       load.mockClear();
     }
   } finally {

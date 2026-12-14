@@ -9,9 +9,12 @@ import {
 } from '../ee/lib/course-agent/course-data/datasets.js';
 import { insertCourseAgentConversation } from '../ee/models/course-agent-conversation.js';
 import { ensureInstitutionAdministrator } from '../ee/models/institution-administrator.js';
+import { makeAssessmentInstance } from '../lib/assessment.js';
 import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
+import { createGroup, deleteGroup } from '../lib/groups.js';
 import { insertIssue } from '../lib/issues.js';
+import { selectAssessmentByTid } from '../models/assessment.js';
 import { createPublishingExtensionWithEnrollments } from '../models/course-instance-publishing-extensions.js';
 import {
   selectCourseInstanceById,
@@ -300,6 +303,49 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.deepEqual(listed, [{ id: submission.id }]);
   });
 
+  test('assessment_instances and child datasets exclude soft-deleted teams', async function () {
+    const courseInstance = await selectCourseInstanceById(sp15Id);
+    const assessment = await selectAssessmentByTid({
+      course_instance_id: sp15Id,
+      tid: 'exam14-groupWork',
+    });
+    const [member] = await generateAndEnrollUsers({ count: 1, course_instance_id: sp15Id });
+    const team = await createGroup({
+      course_instance: courseInstance,
+      assessment,
+      group_name: 'deletedTeamTest',
+      uids: [member.uid],
+      authn_user_id: '1',
+      authzData: dangerousFullSystemAuthz(),
+    });
+    const instanceId = await makeAssessmentInstance({
+      assessment,
+      user_id: member.id,
+      authn_user_id: '1',
+      mode: 'Public',
+      time_limit_min: null,
+      date: new Date(),
+      client_fingerprint_id: null,
+    });
+    const instanceQuery = {
+      select: ['id', 'team_id'],
+      filters: [{ column: 'id', op: 'eq', value: instanceId }],
+    };
+    const questionsQuery = {
+      select: ['assessment_instance_id'],
+      filters: [{ column: 'assessment_instance_id', op: 'eq', value: instanceId }],
+    };
+
+    assert.deepEqual(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery), [
+      { id: instanceId, team_id: team.id },
+    ]);
+    assert.isNotEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
+
+    await deleteGroup(assessment.id, team.id, '1');
+    assert.isEmpty(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery));
+    assert.isEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
+  });
+
   test('invalid requests explain what is allowed', async function () {
     const select = ['id'];
     const cases = [
@@ -534,11 +580,11 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal(res.status, 200);
     const { actions } = await res.json();
     // IDs are JSON strings, and descriptions on their fields are kept.
-    assert.deepInclude(actions.issues_close.input.properties.issue_ids.items, {
+    assert.deepInclude(actions.close_issues.input.properties.issue_ids.items, {
       type: 'string',
       pattern: '^\\d+$',
     });
-    assert.include(actions.issues_close.input.properties.issue_ids.description, 'Issues page');
+    assert.include(actions.close_issues.input.properties.issue_ids.description, 'Issues page');
   });
 
   test('runs an action as the conversation owner, and returns JSON on refusal or lost access', async function () {
@@ -546,7 +592,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     const [issue] = await getRows(`${dataUrl}/issues`, owner, { select: ['id'] });
     const input = { issue_ids: [issue.id] };
 
-    const refused = await post(`${actionsUrl}/issues_close`, owner, {
+    const refused = await post(`${actionsUrl}/close_issues`, owner, {
       input: { issue_ids: [] },
     });
     assert.equal(refused.status, 400);
@@ -556,7 +602,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     const sessionOwner = await insertStaff('action-session-owner@example.com', 'Owner');
     await withUser(sessionOwner, async () => {
       const res = await post(
-        `${locals.baseUrl}/course/1/COURSE_AGENT/tools/actions/issues_close`,
+        `${locals.baseUrl}/course/1/COURSE_AGENT/tools/actions/close_issues`,
         {},
         { input },
       );
@@ -571,11 +617,11 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       email: 'action-revoked@example.com',
     });
     const revokedHeaders = await conversationHeaders(revoked.id);
-    const denied = await post(`${actionsUrl}/issues_close`, revokedHeaders, { input });
+    const denied = await post(`${actionsUrl}/close_issues`, revokedHeaders, { input });
     assert.equal(denied.status, 403);
     assert.include((await denied.json()).message, 'course agent');
 
-    const ran = await post(`${actionsUrl}/issues_close`, owner, { input });
+    const ran = await post(`${actionsUrl}/close_issues`, owner, { input });
     assert.equal(ran.status, 200);
     assert.equal((await ran.json()).summary, 'Closed 1 issue.');
   });

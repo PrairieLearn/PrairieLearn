@@ -97,19 +97,12 @@ WHERE
   AND JSONB_TYPEOF(sync_state) = 'object'
   AND sync_state -> 'incomplete' IS DISTINCT FROM 'true'::jsonb;
 
--- BLOCK initialize_course_commit_hash_for_rendering
+-- BLOCK update_course_commit_hash
 UPDATE courses
 SET
-  -- A revision looked up for rendering does not represent a completed sync.
-  sync_state = CASE
-    WHEN commit_hash IS NULL THEN NULL
-    ELSE sync_state
-  END,
-  commit_hash = COALESCE(commit_hash, $commit_hash)
+  commit_hash = $commit_hash
 WHERE
-  id = $course_id
-RETURNING
-  commit_hash;
+  id = $course_id;
 
 -- BLOCK select_all_courses
 SELECT

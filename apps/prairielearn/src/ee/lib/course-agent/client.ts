@@ -22,7 +22,7 @@ import { getActiveKey } from '../../../lib/key-ring.js';
 export function buildCourseAgentServiceRequest(path: string) {
   const { courseAgentServiceUrl, courseAgentServiceToken } = config;
   if (!courseAgentServiceUrl || !courseAgentServiceToken) {
-    throw new error.HttpStatusError(503, 'The course agent service is not configured');
+    throw new error.HttpStatusError(503, 'Scout is not configured');
   }
   return {
     url: new URL(
@@ -119,7 +119,7 @@ async function createConversation(
     signal: AbortSignal.timeout(60_000),
   });
   if (!response.ok) {
-    throw new error.HttpStatusError(502, 'Could not create the course agent conversation');
+    throw new error.HttpStatusError(502, 'Could not start a conversation.');
   }
   return CreatedConversationSchema.parse(await response.json()).id;
 }
@@ -138,7 +138,7 @@ export async function resumeCourseAgentConversation(agentConversationId: string)
       response.status === 409 ? 409 : 503,
       response.status === 409
         ? 'Conversation is not blocked or is already recovering.'
-        : 'Could not recover the course agent.',
+        : 'Could not resume the conversation.',
     );
   }
   return z.object({ recovered: z.literal(true) }).parse(await response.json());
@@ -159,7 +159,7 @@ export async function setCourseAgentApprovalMode(
     signal: AbortSignal.timeout(30_000),
   });
   if (!response.ok) {
-    throw new error.HttpStatusError(502, 'Could not change the course agent approval mode.');
+    throw new error.HttpStatusError(502, 'Could not change the approval mode.');
   }
 }
 
@@ -176,7 +176,7 @@ export async function getCourseAgentReview(
     headers,
     signal: AbortSignal.timeout(forSave ? 15_000 : 30_000),
   });
-  if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the course agent review');
+  if (!response.ok) throw new error.HttpStatusError(502, 'Could not load the review');
   return ServiceReviewSchema.nullable().parse(await response.json());
 }
 

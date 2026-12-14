@@ -12,6 +12,7 @@ it('requires a SYNC_VERSION review when full sync rules change', async () => {
   const src = join(APP_ROOT_PATH, 'src');
   const files = await fg(
     [
+      'models/question-version.{ts,sql}',
       'schemas/**/*.ts',
       'sync/fromDisk/**/*.{ts,sql}',
       'sync/{course-db,dates,deduplicate,infofile,syncFromDisk}.ts',
@@ -30,5 +31,5 @@ it('requires a SYNC_VERSION review when full sync rules change', async () => {
   expect(
     hash.digest('hex'),
     'Review SYNC_VERSION in syncFingerprint.ts. If unchanged course files would produce different metadata or diagnostics, bump SYNC_VERSION. After reviewing, update the expected hash below.',
-  ).toBe('cc250f9b7dd889666359c92ce7da7ecc622b1369c3e3ce5678d605e8643dd3c8');
+  ).toBe('893a0224f471d9ac79a85c8b2d9cb60295204ee24fad6a837cbe042f78aea8a7');
 });

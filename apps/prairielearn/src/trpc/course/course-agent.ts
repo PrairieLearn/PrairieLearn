@@ -1,7 +1,10 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
-import { CreateConversationInput } from '@prairielearn/course-agent-types';
+import {
+  CreateConversationInput,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+} from '@prairielearn/course-agent-types';
 import { run } from '@prairielearn/run';
 import { IdSchema } from '@prairielearn/zod';
 
@@ -44,7 +47,7 @@ const requireCourseAgent = t.middleware(async (opts) => {
   if (!(await courseAgentEnabled(opts.ctx.locals))) {
     throw new TRPCError({
       code: 'FORBIDDEN',
-      message: 'The course agent is not available in this course.',
+      message: 'Scout is not available in this course.',
     });
   }
   return opts.next();
@@ -131,10 +134,19 @@ export const courseAgentRouter = t.router({
   // The browser sends the mode it shows, so the new conversation starts in that mode.
   create: courseAgentProcedure
     .input(
-      z.object({
-        text: z.string().trim().min(1).max(20_000),
-        approvalMode: EnumCourseAgentApprovalModeSchema,
-      }),
+      z
+        .object({
+          text: z.string().trim().max(20_000),
+          /** Names a conversation whose first message is only files. */
+          filenames: z
+            .array(z.string().trim().min(1).max(255))
+            .max(MAX_ATTACHMENTS_PER_MESSAGE)
+            .default([]),
+          approvalMode: EnumCourseAgentApprovalModeSchema,
+        })
+        .refine(({ text, filenames }) => text.length > 0 || filenames.length > 0, {
+          message: 'A message needs text or an attachment.',
+        }),
     )
     .mutation(async ({ ctx, input }) => {
       const agentConversationId = await run(async () => {
@@ -173,7 +185,7 @@ export const courseAgentRouter = t.router({
         course_id: ctx.course.id,
         user_id: ctx.locals.authn_user.id,
         agent_conversation_id: agentConversationId,
-        title: formatCourseAgentConversationTitle(input.text),
+        title: formatCourseAgentConversationTitle(input.text || input.filenames.join(', ')),
       });
       return StaffCourseAgentConversationSchema.parse(conversation);
     }),

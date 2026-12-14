@@ -3,12 +3,21 @@ import path from 'node:path';
 
 import { execa } from 'execa';
 import fs from 'fs-extra';
-import { afterAll, afterEach, assert, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  aroundAll,
+  assert,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 
 import { b64EncodeUnicode } from '../lib/base64-util.js';
 import * as chunks from '../lib/chunks.js';
 import { ensureChunksForCourseAsync, getRuntimeDirectoryForCourse } from '../lib/chunks.js';
-import { config } from '../lib/config.js';
 import { pullAndUpdateCourse } from '../lib/course.js';
 import { ChunkSchema } from '../lib/db-types.js';
 import { computeFileContentHash } from '../lib/editorUtil.js';
@@ -22,6 +31,7 @@ import * as courseDB from '../sync/course-db.js';
 import { getQuestionSyncPlan } from '../sync/questionSync.js';
 
 import { type CourseRepoFixture, createCourseRepoFixture } from './helperCourse.js';
+import { selectQuestionVersions } from './helperQuestionVersions.js';
 import * as helperServer from './helperServer.js';
 import {
   assertSnapshotsMatch,
@@ -35,6 +45,7 @@ describe('question QID sync with real Git and a course subdirectory', () => {
   let fixture: CourseRepoFixture;
   let qid = 'test/question';
 
+  aroundAll((runSuite) => withConfig({ fileEditorUseGit: true, chunksGenerator: true }, runSuite));
   beforeAll(async () => {
     fixture = await createCourseRepoFixture({
       populateOrigin: async (repoDirectory) => {
@@ -58,8 +69,6 @@ describe('question QID sync with real Git and a course subdirectory', () => {
     });
     fixture.courseLiveDir = path.join(fixture.courseLiveDir, 'course');
     fixture.courseOriginDir = path.join(fixture.courseOriginDir, 'course');
-    config.fileEditorUseGit = true;
-    config.chunksGenerator = true;
     await helperServer.before(fixture.courseLiveDir)();
     await features.enable('partial-course-sync');
     await sync();
@@ -149,6 +158,13 @@ describe('question QID sync with real Git and a course subdirectory', () => {
       assert.equal(renamed.id, question.id);
       assert.equal(renamed.title, 'Renamed question');
       assert.equal(renamed.directory, qid);
+      const versions = await selectQuestionVersions(renamed.id);
+      expect(versions.at(-1)).toMatchObject({
+        settings: { directory: qid, title: renamed.title },
+        superseded_at: null,
+      });
+      assert.equal(versions.at(-2)!.settings!.directory, question.qid);
+      assert.equal(versions.at(-2)!.superseded_at, versions.at(-1)!.created_at);
       await withConfig(
         { chunksConsumer: true, chunksConsumerDirectory: path.join(fixture.baseDir, 'runtime') },
         async () => {
@@ -188,6 +204,7 @@ describe('question QID sync with real Git and a course subdirectory', () => {
       assert.equal(result.status, 'complete');
       const full = await captureDatabaseSnapshot();
       assertSnapshotsMatch(targeted, full);
+      assert.deepEqual(await selectQuestionVersions(renamed.id), versions);
     },
   );
 

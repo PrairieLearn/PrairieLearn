@@ -30,23 +30,6 @@ ORDER BY
 LIMIT
   1;
 
--- BLOCK select_publishing_extension_by_id
-SELECT
-  *
-FROM
-  course_instance_publishing_extensions
-WHERE
-  id = $id;
-
--- BLOCK select_publishing_extension_by_name
-SELECT
-  *
-FROM
-  course_instance_publishing_extensions
-WHERE
-  course_instance_id = $course_instance_id
-  AND name = $name;
-
 -- BLOCK insert_publishing_extension
 INSERT INTO
   course_instance_publishing_extensions (course_instance_id, name, end_date)
@@ -65,9 +48,7 @@ VALUES
   (
     $course_instance_publishing_extension_id,
     $enrollment_id
-  )
-RETURNING
-  *;
+  );
 
 -- BLOCK remove_enrollment_from_publishing_extension
 DELETE FROM course_instance_publishing_extension_enrollments
@@ -110,11 +91,12 @@ WHERE
 ORDER BY
   e.id;
 
--- BLOCK select_publishing_extension_by_id_in_course_instance
+-- BLOCK select_publishing_extension_by_id_in_course_instance_for_update
 SELECT
   *
 FROM
   course_instance_publishing_extensions
 WHERE
   id = $id
-  AND course_instance_id = $course_instance_id;
+  AND course_instance_id = $course_instance_id
+FOR UPDATE;

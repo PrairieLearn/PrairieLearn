@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
-import { CourseDataQuerySchema, courseDataQuerySchema } from '@prairielearn/course-agent-types';
+import {
+  COURSE_DATA_MAX_IN_VALUES,
+  CourseDataQuerySchema,
+  courseDataQuerySchema,
+} from '@prairielearn/course-agent-types';
 import { loadSqlEquiv } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
@@ -12,7 +16,6 @@ import {
   EnumInstanceQuestionStatusSchema,
   EnumModeSchema,
 } from '../../../../lib/db-types.js';
-import { toJsonSchema } from '../json-schema.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -242,6 +245,9 @@ export const COURSE_DATA_DATASETS = {
       ),
       open: z.boolean().describe('Whether the attempt still accepts answers.'),
       started_at: TimestampSchema.nullable().describe('When the attempt started.'),
+      date_limit: TimestampSchema.nullable().describe(
+        'When the attempt closes due to its time limit. Null when the attempt has no time limit.',
+      ),
       closed_at: TimestampSchema.nullable().describe('When the attempt closed. Null while open.'),
       duration: z
         .number()
@@ -539,16 +545,76 @@ export function isCourseDataset(name: string): name is CourseDatasetName {
 
 const COURSE_DATA_VERSION = 1;
 
+const JsonSchemaProperty = z.looseObject({
+  type: z.union([z.string(), z.array(z.string())]).optional(),
+  format: z.string().optional(),
+  enum: z.array(z.unknown()).optional(),
+  description: z.string().optional(),
+});
+const ColumnSchema = JsonSchemaProperty.extend({
+  anyOf: z.array(JsonSchemaProperty).optional(),
+});
+const CourseDataSchemaShape = z.object({
+  version: z.number(),
+  datasets: z.record(
+    z.string(),
+    z.object({
+      description: z.string(),
+      schema: z.object({ properties: z.record(z.string(), ColumnSchema) }),
+    }),
+  ),
+});
+
+/** One line per column, such as `graded_at (date-time, nullable): Null if not graded.` */
+function describeColumn(name: string, property: z.infer<typeof ColumnSchema>) {
+  const variants = property.anyOf ?? [property];
+  const types = variants.flatMap((variant) =>
+    Array.isArray(variant.type) ? variant.type : variant.type ? [variant.type] : [],
+  );
+  const nullable = types.includes('null');
+  const values = variants.flatMap((variant) => variant.enum ?? []);
+  const type =
+    values.length > 0
+      ? `one of ${values.join(', ')}`
+      : (variants.find((variant) => variant.format)?.format ??
+        types.filter((t) => t !== 'null').join(' or '));
+  const description =
+    property.description ?? variants.find((variant) => variant.description)?.description ?? '';
+  return `  ${name} (${type}${nullable ? ', nullable' : ''})${description ? `: ${description}` : ''}`;
+}
+
+function describeCourseDatasets(schema: z.infer<typeof CourseDataSchemaShape>) {
+  return [
+    `Course datasets (API version ${schema.version}). IDs are strings; timestamps are ISO 8601 in UTC, so convert them to the course instance's display_timezone before grouping by day. Results carry course_instance_short_name, assessment_tid, and qid, the directory names in the course files, so filter by those rather than looking up IDs. Select the columns you need; any column can be filtered (eq, lt, lte, gt, gte, or in with a list of up to ${COURSE_DATA_MAX_IN_VALUES} values) or sorted on.`,
+    ...Object.entries(schema.datasets).flatMap(([name, dataset]) => [
+      '',
+      `${name}: ${dataset.description}`,
+      ...Object.entries(dataset.schema.properties).map(([column, property]) =>
+        describeColumn(column, property),
+      ),
+    ]),
+  ].join('\n');
+}
+
 /** The dataset list endpoint's response. */
 export function courseDataSchema() {
+  const datasets = Object.fromEntries(
+    Object.entries(COURSE_DATA_DATASETS).map(([name, dataset]) => [
+      name,
+      {
+        description: dataset.description,
+        schema: z.toJSONSchema(dataset.schema),
+      },
+    ]),
+  );
+  const description = describeCourseDatasets(
+    CourseDataSchemaShape.parse({ version: COURSE_DATA_VERSION, datasets }),
+  );
   return {
     version: COURSE_DATA_VERSION,
-    query: toJsonSchema(CourseDataQuerySchema),
-    datasets: Object.fromEntries(
-      Object.entries(COURSE_DATA_DATASETS).map(([name, dataset]) => [
-        name,
-        { description: dataset.description, schema: toJsonSchema(dataset.schema) },
-      ]),
-    ),
+    description,
+    // TODO: Drop `query` and `datasets` once the course-agent Worker reads `description`.
+    query: z.toJSONSchema(CourseDataQuerySchema),
+    datasets,
   };
 }

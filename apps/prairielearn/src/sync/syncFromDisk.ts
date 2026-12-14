@@ -3,10 +3,12 @@ import assert from 'node:assert';
 import async from 'async';
 
 import * as namedLocks from '@prairielearn/named-locks';
+import { runInTransactionAsync } from '@prairielearn/postgres';
 
 import { chalk } from '../lib/chalk.js';
+import * as chunks from '../lib/chunks.js';
 import { config } from '../lib/config.js';
-import type { Course } from '../lib/db-types.js';
+import type { Course, SyncFingerprint } from '../lib/db-types.js';
 import { features } from '../lib/features/index.js';
 import { type ServerJobLogger } from '../lib/server-jobs.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
@@ -14,8 +16,12 @@ import {
   getGitDefaultBranch,
   getGitRemoteUrl,
   getLockNameForCoursePath,
+  getOptionalCourseCommitHash,
   markCourseSyncIncomplete,
+  publishCourseSyncState,
+  selectCourseById,
   selectOrInsertCourseByPath,
+  updateCourseCommitHash,
 } from '../models/course.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 
@@ -129,7 +135,22 @@ async function forEachCourseInstance(
 export async function syncDiskToSqlWithLock(
   course: Course,
   logger: ServerJobLogger,
-  courseData?: courseDB.CourseData,
+  {
+    assessmentImportFeatures,
+    courseData,
+    oldHash,
+    commitHash,
+    fingerprint,
+    fromWorkingTree = false,
+  }: {
+    assessmentImportFeatures?: Record<string, boolean>;
+    courseData?: courseDB.CourseData;
+    oldHash?: string | null;
+    commitHash?: string | null;
+    /** Supplied by an editor Save or Pull that validates the published revision. */
+    fingerprint?: SyncFingerprint | null;
+    fromWorkingTree?: boolean;
+  } = {},
 ): Promise<SyncResults> {
   async function timed<T>(label: string, fn: () => Promise<T>): Promise<T> {
     const start = performance.now();
@@ -160,10 +181,11 @@ export async function syncDiskToSqlWithLock(
     };
   }
 
+  const previousCourse = await selectCourseById(course.id);
   await markCourseSyncIncomplete(course.id);
   logger.info('Syncing info to database');
 
-  await timed('Synced all course data', async () => {
+  const questionIds = await timed('Synced all course data', async () => {
     await timed('Synced course info', () =>
       syncCourseInfo.sync(course.path, courseData, course.id),
     );
@@ -192,11 +214,11 @@ export async function syncDiskToSqlWithLock(
     // could produce influences whether the "Unknown" assessment set is created.
     await timed('Check sharing validity', () =>
       forEachCourseInstance(courseData.courseInstances, async ([, ci]) => {
-        const prefs = await syncAssessments.validateAssessmentSharedQuestions(
-          course.id,
-          ci.assessments,
-          questionIds,
-        );
+        const validateImports = () =>
+          syncAssessments.validateAssessmentSharedQuestions(course.id, ci.assessments, questionIds);
+        const prefs = await (assessmentImportFeatures
+          ? features.runWithOverrides(assessmentImportFeatures, validateImports)
+          : validateImports());
         // Pre-validate question preferences so that errors are present when
         // assessment sets are synced (which influences whether "Unknown" is created).
         syncAssessments.preValidateAssessmentPreferences(
@@ -254,6 +276,44 @@ export async function syncDiskToSqlWithLock(
         }
       }),
     );
+    return questionIds;
+  });
+
+  await timed('Published question versions', async () => {
+    const currentHash =
+      commitHash === undefined ? await getOptionalCourseCommitHash(course.path) : commitHash;
+    const previousHash = oldHash === undefined ? previousCourse.commit_hash : oldHash;
+    const previousState = previousCourse.sync_state;
+    const needsChunkRebuild =
+      previousState?.chunksNeedRebuild || previousState?.fingerprint?.chunksGenerator === false;
+    const prepared = await chunks.prepareChunksForCourse({
+      courseId: course.id,
+      coursePath: course.path,
+      courseData,
+      questionIds,
+      oldHash: previousHash,
+      // A working-tree Save can publish files that are not in HEAD.
+      commitHash: fromWorkingTree ? null : currentHash,
+      regenerateAll: fromWorkingTree || needsChunkRebuild,
+      usesChunks: config.chunksGenerator,
+    });
+    await runInTransactionAsync(async () => {
+      await chunks.applyPreparedChunks(course.id, prepared);
+      if (fingerprint === undefined) {
+        // A direct disk sync has not established that its files match this revision.
+        // Keep its previous fingerprint marked incomplete for the next editor Save.
+        if (currentHash) await updateCourseCommitHash(course.id, currentHash);
+      } else {
+        await publishCourseSyncState(course.id, currentHash, fingerprint, {
+          chunksNeedRebuild:
+            fromWorkingTree ||
+            (!config.chunksGenerator &&
+              !fingerprint &&
+              (needsChunkRebuild || previousHash !== currentHash)),
+        });
+      }
+    });
+    if (config.chunksGenerator) chunks.logChunkChangesToJob(prepared.changes, logger);
   });
 
   if (config.devMode) {

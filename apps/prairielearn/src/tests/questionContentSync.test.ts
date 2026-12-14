@@ -6,6 +6,7 @@ import fs from 'fs-extra';
 import {
   afterAll,
   afterEach,
+  aroundEach,
   assert,
   beforeAll,
   beforeEach,
@@ -39,6 +40,7 @@ import {
 } from '../lib/editors.js';
 import { features } from '../lib/features/index.js';
 import { selectJobsByJobSequenceId } from '../lib/server-jobs.js';
+import { selectAssessmentQuestionByQuestionId } from '../models/assessment-question.js';
 import * as courseModel from '../models/course.js';
 import { getCourseCommitHash, selectCourseById, updateCourseColumn } from '../models/course.js';
 import * as questionModel from '../models/question.js';
@@ -56,6 +58,7 @@ import {
   createCourseRepoFixture,
 } from './helperCourse.js';
 import * as helperDb from './helperDb.js';
+import { selectChunkCreationDate, selectQuestionVersions } from './helperQuestionVersions.js';
 import * as util from './sync/util.js';
 import { withConfig } from './utils/config.js';
 
@@ -64,26 +67,24 @@ const sql = loadSqlEquiv(import.meta.url);
 describe('content-only question save', () => {
   const qid = 'nested/question';
   const originContents = '<p>Original</p>';
-  const chunksConsumerDirectory = config.chunksConsumerDirectory;
   let fixture: CourseRepoFixture;
   let courseId: string;
   let courseDir: string;
   let filePath: string;
   let user: User;
 
+  aroundEach((runTest) =>
+    withConfig({ fileEditorUseGit: true, chunksGenerator: true, chunksConsumer: false }, runTest),
+  );
   beforeAll(helperDb.before);
   afterAll(helperDb.after);
   afterEach(async () => {
     vi.restoreAllMocks();
-    config.chunksConsumerDirectory = chunksConsumerDirectory;
     await fs.remove(fixture.baseDir);
   });
   beforeEach(async () => {
     await helperDb.resetDatabase();
     await features.enable('partial-course-sync');
-    config.fileEditorUseGit = true;
-    config.chunksGenerator = true;
-    config.chunksConsumer = false;
     const data = util.getCourseData();
     data.questions[qid] = {
       ...data.questions[util.QUESTION_ID],
@@ -219,14 +220,14 @@ describe('content-only question save', () => {
     const beforeChunks = await chunks.selectChunksForCourse(courseId);
     const saveUnchangedFile = async () => await (await save(filePath, originContents)).run();
 
-    await courseModel.publishCourseSyncState(courseId, before.commit_hash!, null);
+    await courseModel.publishCourseSyncState(courseId, before.commit_hash, null);
     const load = vi.spyOn(courseDB, 'loadFullCourse');
     await saveUnchangedFile();
     expect(load).toHaveBeenCalledOnce();
     assert.deepEqual((await selectCourseById(courseId)).sync_state, state);
     assert.deepEqual(await chunks.selectChunksForCourse(courseId), beforeChunks);
 
-    await courseModel.publishCourseSyncState(courseId, before.commit_hash!, {
+    await courseModel.publishCourseSyncState(courseId, before.commit_hash, {
       ...state.fingerprint,
       version: state.fingerprint.version - 1,
     });
@@ -308,61 +309,119 @@ describe('content-only question save', () => {
     });
   });
 
-  it('saves nested-question content and publishes only its chunk without loading course metadata', async () => {
-    config.chunksGenerator = true;
-    config.chunksConsumer = true;
-    config.chunksConsumerDirectory = path.join(fixture.baseDir, 'runtime');
-    const before = await chunks.selectChunksForCourse(courseId);
-    const question = await selectQuestionByQid({ course_id: courseId, qid });
-    const load = vi.spyOn(courseDB, 'loadFullCourse');
-    const plan = vi.spyOn(questionSync, 'getQuestionSyncPlan');
-    const metadataBefore = await util.dumpTableWithSchema('questions', QuestionSchema);
-    const operation = await save();
-    let plansWhenPushed: number | undefined;
-    await operation.run({
-      beforeWrite: async (job) => {
-        const exec = job.exec.bind(job);
-        vi.spyOn(job, 'exec').mockImplementation(async (file, args, options) => {
-          const result = await exec(file, args, options);
-          if (file === 'git' && args[0] === 'push') plansWhenPushed = plan.mock.calls.length;
-          return result;
-        });
-      },
-    });
-    assert.equal(plansWhenPushed, 0);
-    expect(plan).toHaveBeenCalledTimes(1);
-    assert.equal(await fs.readFile(filePath, 'utf8'), '<p>Updated</p>');
-    expect(load).not.toHaveBeenCalled();
-    assert.deepEqual(await util.dumpTableWithSchema('questions', QuestionSchema), metadataBefore);
-    assert.equal(classifyEditOutcome((await operation.result()).data), 'success');
-    assert.equal(
-      (await selectCourseById(courseId)).commit_hash,
-      await getCourseCommitHash(courseDir),
-    );
+  it.each([true, false])(
+    'publishes only the edited question version with chunksGenerator=%s',
+    async (chunksGenerator) => {
+      config.chunksGenerator = chunksGenerator;
+      config.chunksConsumer = chunksGenerator;
+      if (!chunksGenerator) await sync();
+      config.chunksConsumerDirectory = path.join(fixture.baseDir, 'runtime');
+      const before = await chunks.selectChunksForCourse(courseId);
+      const question = await selectQuestionByQid({ course_id: courseId, qid });
+      const other = await selectQuestionByQid({ course_id: courseId, qid: util.QUESTION_ID });
+      const beforeVersions = await selectQuestionVersions(question.id);
+      const otherVersions = await selectQuestionVersions(other.id);
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const plan = vi.spyOn(questionSync, 'getQuestionSyncPlan');
+      const metadataBefore = await util.dumpTableWithSchema('questions', QuestionSchema);
+      const operation = await save();
+      let plansWhenPushed: number | undefined;
+      await operation.run({
+        beforeWrite: async (job) => {
+          const exec = job.exec.bind(job);
+          vi.spyOn(job, 'exec').mockImplementation(async (file, args, options) => {
+            const result = await exec(file, args, options);
+            if (file === 'git' && args[0] === 'push') plansWhenPushed = plan.mock.calls.length;
+            return result;
+          });
+        },
+      });
+      assert.equal(plansWhenPushed, 0);
+      expect(plan).toHaveBeenCalledTimes(1);
+      assert.equal(await fs.readFile(filePath, 'utf8'), '<p>Updated</p>');
+      expect(load).not.toHaveBeenCalled();
+      assert.deepEqual(await util.dumpTableWithSchema('questions', QuestionSchema), metadataBefore);
+      assert.equal(classifyEditOutcome((await operation.result()).data), 'success');
+      assert.equal(
+        (await selectCourseById(courseId)).commit_hash,
+        await getCourseCommitHash(courseDir),
+      );
 
-    const after = await chunks.selectChunksForCourse(courseId);
-    assert.lengthOf(after, before.length);
-    const updated = after.find((chunk) => chunk.question_id === question.id)!;
-    assert.equal(updated.commit_hash, await getCourseCommitHash(courseDir));
-    assert.isAbove(updated.size_compressed!, 0);
-    assert.isAbove(updated.size_uncompressed!, 0);
-    assert.notEqual(
-      after.find((chunk) => chunk.question_id === question.id)!.uuid,
-      before.find((chunk) => chunk.question_id === question.id)!.uuid,
+      const versions = await selectQuestionVersions(question.id);
+      assert.lengthOf(versions, beforeVersions.length + 1);
+      const current = versions.at(-1)!;
+      expect(current).toMatchObject({
+        question_version: {
+          commit_hash: await getCourseCommitHash(fixture.courseOriginDir),
+          uses_chunks: chunksGenerator,
+        },
+        settings: { directory: qid, title: question.title },
+        superseded_at: null,
+      });
+      assert.equal(versions.at(-2)!.superseded_at, current.created_at);
+      assert.deepEqual(await selectQuestionVersions(other.id), otherVersions);
+
+      const after = await chunks.selectChunksForCourse(courseId);
+      if (chunksGenerator) {
+        assert.lengthOf(after, before.length);
+        const updated = after.find((chunk) => chunk.question_id === question.id)!;
+        assert.equal(updated.commit_hash, await getCourseCommitHash(courseDir));
+        assert.equal(await selectChunkCreationDate(updated.id), current.created_at);
+        assert.isAbove(updated.size_compressed!, 0);
+        assert.isAbove(updated.size_uncompressed!, 0);
+        assert.notEqual(
+          after.find((chunk) => chunk.question_id === question.id)!.uuid,
+          before.find((chunk) => chunk.question_id === question.id)!.uuid,
+        );
+        assert.deepEqual(
+          after.filter((chunk) => chunk.question_id !== question.id),
+          before.filter((chunk) => chunk.question_id !== question.id),
+        );
+        await chunks.ensureChunksForCourseAsync(courseId, {
+          type: 'question',
+          questionId: question.id,
+        });
+        const runtimePath = chunks.getRuntimeDirectoryForCourse({ id: courseId, path: courseDir });
+        assert.equal(
+          await fs.readFile(path.join(runtimePath, 'questions', qid, 'question.html'), 'utf8'),
+          '<p>Updated</p>',
+        );
+      } else {
+        assert.deepEqual(after, before);
+      }
+
+      await sync();
+      assert.deepEqual(await selectQuestionVersions(question.id), versions);
+      assert.deepEqual(await selectQuestionVersions(other.id), otherVersions);
+    },
+  );
+
+  it('versions both the template and its dependent after editing a template file', async () => {
+    const dependentPath = path.join(
+      fixture.courseOriginDir,
+      'questions',
+      util.QUESTION_ID,
+      'info.json',
     );
-    assert.deepEqual(
-      after.filter((chunk) => chunk.question_id !== question.id),
-      before.filter((chunk) => chunk.question_id !== question.id),
-    );
-    await chunks.ensureChunksForCourseAsync(courseId, {
-      type: 'question',
-      questionId: question.id,
-    });
-    const runtimePath = chunks.getRuntimeDirectoryForCourse({ id: courseId, path: courseDir });
-    assert.equal(
-      await fs.readFile(path.join(runtimePath, 'questions', qid, 'question.html'), 'utf8'),
-      '<p>Updated</p>',
-    );
+    await fs.writeJson(dependentPath, { ...(await fs.readJson(dependentPath)), template: qid });
+    await commitOriginAndSync(fixture, 'Use nested question as template');
+    await sync();
+
+    const template = await selectQuestionByQid({ course_id: courseId, qid });
+    const dependent = await selectQuestionByQid({ course_id: courseId, qid: util.QUESTION_ID });
+    const previousTemplate = await selectQuestionVersions(template.id);
+    const previousDependent = await selectQuestionVersions(dependent.id);
+    await (await save()).run();
+
+    const commit = await getCourseCommitHash(fixture.courseOriginDir);
+    const templateVersions = await selectQuestionVersions(template.id);
+    const dependentVersions = await selectQuestionVersions(dependent.id);
+    assert.lengthOf(templateVersions, previousTemplate.length + 1);
+    assert.lengthOf(dependentVersions, previousDependent.length + 1);
+    assert.equal(templateVersions.at(-1)!.question_version.commit_hash, commit);
+    assert.equal(dependentVersions.at(-1)!.question_version.commit_hash, commit);
+    await sync();
+    assert.deepEqual(await selectQuestionVersions(dependent.id), dependentVersions);
   });
 
   it.each(['unknown revision', 'unexpected change', 'symlink'])(
@@ -483,12 +542,20 @@ describe('content-only question save', () => {
     await operation.run();
     expect(load).not.toHaveBeenCalled();
     assert.include((await operation.result()).output, 'has been limited');
+    const question = await selectQuestionByQid({ course_id: courseId, qid });
+    const versions = await selectQuestionVersions(question.id);
+    expect(versions.at(-1)!.settings).toMatchObject({
+      title: 'Updated settings',
+      partial_credit: false,
+      single_variant: true,
+    });
     const targeted = await metadataSnapshot();
     await util.syncCourseData(courseDir);
     (await metadataSnapshot()).forEach((rows, index) =>
       assert.sameDeepMembers<unknown>(rows, targeted[index]),
     );
     await sync();
+    assert.deepEqual(await selectQuestionVersions(question.id), versions);
     load.mockClear();
     await (await save(infoPath, JSON.stringify(original))).run();
     expect(load).not.toHaveBeenCalled();
@@ -631,10 +698,13 @@ describe('content-only question save', () => {
     assert.isFalse((await selectQuestionByQid({ course_id: courseId, qid })).single_variant);
     const fixed = JSON.stringify({ ...pending, title: 'Recovered title' });
     const load = vi.spyOn(courseDB, 'loadFullCourse');
+    const recoveringQuestion = await selectQuestionByQid({ course_id: courseId, qid });
+    const versionsBeforeRecovery = await selectQuestionVersions(recoveringQuestion.id);
     const checkpoint = vi
       .spyOn(courseModel, 'publishCourseSyncState')
       .mockRejectedValueOnce(new Error('Checkpoint failed'));
     await expect((await save(infoPath, fixed)).run()).rejects.toThrow('Checkpoint failed');
+    assert.deepEqual(await selectQuestionVersions(recoveringQuestion.id), versionsBeforeRecovery);
     assert.deepEqual(await metadataSnapshot(), beforeMetadata);
     assert.deepEqual(await util.dumpTableWithSchema('chunks', ChunkSchema), beforeChunks);
     assert.equal((await selectCourseById(courseId)).commit_hash, previousCommit);
@@ -695,6 +765,30 @@ describe('content-only question save', () => {
       finalTopics.map((topic) => topic.name),
       pending.topic,
     );
+  });
+
+  it('recalculates assessment points when a title fix also applies a pending grading method', async () => {
+    const relPath = path.join('questions', 'private', 'info.json');
+    const originPath = path.join(fixture.courseOriginDir, relPath);
+    const manual = { ...(await fs.readJson(originPath)), gradingMethod: 'Manual' };
+    await fs.writeJson(originPath, { ...manual, title: 123 });
+    await execa('git', ['commit', '-am', 'Change grading method with invalid title'], {
+      cwd: fixture.courseOriginDir,
+    });
+    await sync();
+
+    const question = await selectQuestionByQid({ course_id: courseId, qid: 'private' });
+    assert.isNotNull(question.sync_errors);
+    assert.equal(question.grading_method, 'Internal');
+
+    await (await save(path.join(courseDir, relPath), JSON.stringify(manual))).run();
+    const [assessment] = await util.dumpTableWithSchema('assessments', AssessmentSchema);
+    const points = await selectAssessmentQuestionByQuestionId({
+      assessment_id: assessment.id,
+      question_id: question.id,
+    });
+    assert.equal(points.max_manual_points, 10);
+    assert.equal(points.max_auto_points, 0);
   });
 
   it('retains validation errors and unapplied fields when question recovery is still invalid', async () => {
@@ -1149,37 +1243,43 @@ describe('content-only question save', () => {
     return { sourceData, sourceDir, sourceId };
   }
 
-  it('uses incoming development sharing settings on the first pull and respects database grants', async () => {
-    await withConfig({ devMode: true, checkSharingOnSync: true }, async () => {
-      await prepareSharedAssessment();
-      await features.delete('question-sharing');
-      const assessmentErrors = async () =>
-        (await util.dumpTableWithSchema('assessments', AssessmentSchema))[0].sync_errors;
-      await sync();
-      assert.include((await assessmentErrors())!, 'question sharing is not enabled');
+  it.each(['consume-public-questions', 'question-sharing'] as const)(
+    'honors incoming %s on the first pull and respects database grants',
+    async (feature) => {
+      await withConfig({ devMode: true, checkSharingOnSync: true }, async () => {
+        await prepareSharedAssessment();
+        await features.delete('question-sharing');
+        const assessmentErrors = async () =>
+          (await util.dumpTableWithSchema('assessments', AssessmentSchema))[0].sync_errors;
+        await sync();
+        assert.include((await assessmentErrors())!, 'question sharing is not enabled');
 
-      const infoPath = path.join(fixture.courseOriginDir, 'infoCourse.json');
-      const info = await fs.readJson(infoPath);
-      await fs.writeJson(infoPath, {
-        ...info,
-        options: { ...info.options, devModeFeatures: { 'consume-public-questions': true } },
-      });
-      await execa('git', ['commit', '-am', 'Enable public question imports in development'], {
-        cwd: fixture.courseOriginDir,
-      });
-      await sync();
-      assert.isNull(await assessmentErrors());
-      const course = await selectCourseById(courseId);
-      assert.isTrue(course.sync_state?.fingerprint?.features['consume-public-questions']);
+        const infoPath = path.join(fixture.courseOriginDir, 'infoCourse.json');
+        const info = await fs.readJson(infoPath);
+        await fs.writeJson(infoPath, {
+          ...info,
+          options: { ...info.options, devModeFeatures: { [feature]: true } },
+        });
+        await execa('git', ['commit', '-am', 'Enable public question imports in development'], {
+          cwd: fixture.courseOriginDir,
+        });
+        await sync();
+        assert.isNull(await assessmentErrors());
+        const course = await selectCourseById(courseId);
+        assert.equal(
+          course.sync_state?.fingerprint?.features[feature],
+          feature === 'consume-public-questions',
+        );
 
-      await features.disable('consume-public-questions', {
-        institution_id: course.institution_id,
-        course_id: courseId,
+        await features.disable(feature, {
+          institution_id: course.institution_id,
+          course_id: courseId,
+        });
+        await sync();
+        assert.include((await assessmentErrors())!, 'question sharing is not enabled');
       });
-      await sync();
-      assert.include((await assessmentErrors())!, 'question sharing is not enabled');
-    });
-  });
+    },
+  );
 
   it('revalidates incompatible shared preferences on pull with an empty diff and keeps partial saves scoped', async () => {
     await withConfig({ checkSharingOnSync: true }, async () => {
@@ -1286,6 +1386,7 @@ describe('content-only question save', () => {
     async (failure) => {
       const beforeQuestion = await selectQuestionByQid({ course_id: courseId, qid });
       const beforeCourse = await selectCourseById(courseId);
+      const beforeVersions = await selectQuestionVersions(beforeQuestion.id);
       const beforeChunks = await util.dumpTableWithSchema('chunks', ChunkSchema);
       const infoPath = path.join(path.dirname(filePath), 'info.json');
       const original = await fs.readFile(infoPath, 'utf8');
@@ -1313,6 +1414,7 @@ describe('content-only question save', () => {
           );
           const afterQuestion = await selectQuestionByQid({ course_id: courseId, qid });
           assert.deepEqual(await util.dumpTableWithSchema('chunks', ChunkSchema), beforeChunks);
+          assert.deepEqual(await selectQuestionVersions(beforeQuestion.id), beforeVersions);
           const afterCourse = await selectCourseById(courseId);
           assert.equal(afterCourse.commit_hash, beforeCourse.commit_hash);
           assert.notEqual(await getCourseCommitHash(courseDir), beforeCourse.commit_hash);

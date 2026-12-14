@@ -15,7 +15,6 @@ import {
   type AssessmentActionContext,
   LocalDateTimeSchema,
   assessmentAction,
-  canonicalIds,
   count,
   formatLocalDateTime,
   listSome,
@@ -23,7 +22,7 @@ import {
 
 /** The assessment's instances with these IDs; refused if one belongs to another assessment. */
 async function selectAssessmentInstances(ctx: AssessmentActionContext, instanceIds: string[]) {
-  const ids = canonicalIds(instanceIds);
+  const ids = [...new Set(instanceIds)];
   const instances = await selectAssessmentInstancesByIdsForAssessment({
     assessment_id: ctx.assessment.id,
     assessment_instance_ids: ids,
@@ -134,25 +133,27 @@ type TimeLimitInput = z.infer<typeof TimeLimitInputSchema>;
 
 /** The change as the card states it, such as `Add 10 minutes to 2 assessment instances on exam1 in Fa25`. */
 function describeTimeLimit(input: TimeLimitInput) {
-  const n = canonicalIds(input.assessment_instance_ids).length;
+  const n = new Set(input.assessment_instance_ids).size;
   const instances = `${count(n, 'assessment instance')} on ${input.assessment_tid} in ${input.course_instance_short_name}`;
   const minutes = count(input.minutes ?? 0, 'minute');
   const sentence = {
     add_minutes: `Add ${minutes} to ${instances}`,
-    subtract_minutes: `Take ${minutes} off ${instances}`,
-    set_total_minutes: `Give ${instances} a time limit of ${minutes} from when ${n === 1 ? 'it' : 'they'} started`,
+    subtract_minutes: `Subtract ${minutes} from ${instances}`,
+    set_total_minutes: `Set ${instances} to ${minutes} from start`,
     set_remaining_minutes: `Give ${instances} ${minutes} from now`,
     set_closing_time: `Set ${instances} to close at ${input.closing_time && formatLocalDateTime(input.closing_time)}`,
     remove_limit: `Remove the time limit from ${instances}`,
     expire_now: `Expire ${instances} now`,
   }[input.change];
-  return `${sentence}${input.reopen_closed ? `, reopening ${n === 1 ? 'it if it has' : 'any that have'} closed` : ''}`;
+  return `${sentence}${input.reopen_closed ? ' (reopening if closed)' : ''}`;
 }
 
 export const assessmentInstanceActions = {
-  assessment_instances_set_time_limit: assessmentAction({
+  set_assessment_instance_time_limit: assessmentAction({
+    title: 'Set assessment instance time limit',
     description:
       "Change the time limit on assessment instances students have already started, such as extra time for one student during an exam. Can also reopen closed assessment instances. To change the limit for students who have not started, edit the assessment's access rules in the course files instead.",
+    annotations: { destructiveHint: true, idempotentHint: false },
     describe: describeTimeLimit,
     courseInstanceRole: 'Student Data Editor',
     input: TimeLimitInputSchema,
@@ -176,32 +177,23 @@ export const assessmentInstanceActions = {
         authn_user_id: ctx.user.id,
       });
       if (updatedCount === 0) {
-        const one = instances.length === 1;
         if (input.change === 'expire_now') {
           throw new HttpStatusError(
             400,
-            `${one ? 'This assessment instance is' : 'These assessment instances are'} already closed, so expire_now does nothing.`,
+            'No assessment instances were updated because they are already closed.',
           );
         }
         const reopenable = instances.filter((instance) => instance.open || input.reopen_closed);
         throw new HttpStatusError(
           400,
           reopenable.length === 0 || change.base_time !== 'date_limit'
-            ? `${one ? 'This assessment instance is' : 'These assessment instances are'} closed, so the change does nothing. Set reopen_closed to reopen ${one ? 'it' : 'them'}.`
-            : `${reopenable.length === 1 ? 'This assessment instance has' : 'These assessment instances have'} no time limit to add to or subtract from. Use set_remaining_minutes or set_total_minutes instead.`,
+            ? 'No assessment instances were updated because they are closed. Set reopen_closed to reopen them.'
+            : 'No assessment instances have a time limit to add to or subtract from. Use set_remaining_minutes or set_total_minutes instead.',
         );
       }
       const unchanged = instances.length - updatedCount;
       return {
-        summary: [
-          `Changed the time limit on ${count(updatedCount, 'assessment instance')}`,
-          reopenedCount > 0 && `, reopening ${reopenedCount} that had closed`,
-          unchanged > 0 &&
-            `, and left ${count(unchanged, 'assessment instance')} as ${unchanged === 1 ? 'it was' : 'they were'}`,
-          '.',
-        ]
-          .filter(Boolean)
-          .join(''),
+        summary: `Updated the time limit on ${count(updatedCount, 'assessment instance')}${reopenedCount > 0 ? ` (${reopenedCount} reopened)` : ''}${unchanged > 0 ? `, leaving ${count(unchanged, 'assessment instance')} unchanged` : ''}.`,
       };
     },
   }),

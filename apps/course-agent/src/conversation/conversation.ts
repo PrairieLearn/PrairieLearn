@@ -81,7 +81,7 @@ import {
   summarizeReview,
   turnMarker,
 } from './catch-up.js';
-import { listCourseActions, runCourseAction } from './course-actions.js';
+import { fetchCourseActionCatalog, runCourseAction } from './course-actions.js';
 import { getCourseData, listCourseDatasets } from './course-data.js';
 import { buildInstructions, describePageLocation } from './instructions.js';
 import { resolveNavigation } from './navigation.js';
@@ -1156,7 +1156,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return new Error(reason);
     };
     if (!admitted || this.active || this.recovering || this.sandboxShutdown) {
-      throw refuse('The course agent sandbox is not ready.');
+      throw refuse('Scout is not ready yet.');
     }
     if (message && this.metering.limitedUntil) {
       this.setRecord({
@@ -1248,7 +1248,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
         migrateAssessmentAllowAccess: (request) =>
           migrateAssessmentAllowAccess({ ...this.prairieLearnContext(), request }),
-        listCourseActions: () => listCourseActions(this.prairieLearnContext()),
         requestCourseAction: (request) => this.requestCourseAction(request),
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
@@ -1291,6 +1290,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
               );
             }
           : undefined,
+      loadActions: (signal) =>
+        fetchCourseActionCatalog(this.prairieLearnContext(), {
+          signal,
+          onError: (error) => this.reportError(error),
+        }),
       thread: {
         model: this.record.config.model,
         instructions: buildInstructions(this.record.courseContext ?? undefined, source.type),
@@ -1675,16 +1679,27 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     // Chat history shows the review by ID; its contents and outcome stay out of history. It is
     // emitted with no await since the checks above, so the stream is still open to record it.
     this.native.emit({ type: 'data-review', id, data: { reviewId: id } satisfies ReviewPart });
+    let autoApproved = false;
     if (autoApprove) {
       try {
-        await this.decideCourseChanges(id, { decision: 'approved' }, { autoApproved: true });
+        const outcome = await this.decideCourseChanges(
+          id,
+          { decision: 'approved' },
+          { autoApproved: true },
+        );
+        autoApproved = outcome !== null && 'decision' in outcome && outcome.decision === 'approved';
       } finally {
         this.finishAutoApproving(id);
       }
     }
+    const autoApprovalSettled = autoApproved && this.storedCourseChanges(id)?.result !== null;
     return {
       success: true,
-      text: 'Submitted the changes for instructor review; edits after this point are not part of it. The decision arrives in a later message. End your turn now with a brief summary of the submitted changes for staff, unless you already gave one, and make no further edits or tool calls.',
+      text: autoApprovalSettled
+        ? 'Automatic saving could not be confirmed; edits after this point are not part of this save. Details arrive in a later message. End your turn now without saying the changes were saved or await approval, and make no further edits or tool calls.'
+        : autoApproved
+          ? 'Saving and syncing the changes automatically; edits after this point are not part of this save. The result arrives in a later message. End your turn now with a brief summary of the changes for staff, unless you already gave one, without saying they await approval, and make no further edits or tool calls.'
+          : 'Submitted the changes for instructor review; edits after this point are not part of it. The decision arrives in a later message. End your turn now with a brief summary of the submitted changes for staff, unless you already gave one, and make no further edits or tool calls.',
     };
   }
 
@@ -1772,8 +1787,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return {
         conflict:
           result.decision === 'approved'
-            ? 'This review was already approved, so your message was not sent. Send it again once the course agent continues.'
-            : 'This review was already denied, so your message was not sent. Send it again once the course agent continues.',
+            ? 'This review was already approved, so your message was not sent. Send it again once Scout continues.'
+            : 'This review was already denied, so your message was not sent. Send it again once Scout continues.',
       };
     }
     if (result.decision !== decision) {
@@ -2037,7 +2052,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /**
-   * Serves `request_course_action`. The request holds the review slot until the agent has its
+   * Serves `course_actions` tool calls. The request holds the review slot until the agent has its
    * outcome. Under Always approve the action runs now and the reply says what happened; if the
    * turn stops, fails, or the object restarts first, the slot delivers the outcome instead.
    * Otherwise the instructor is asked, the call returns at once, and the outcome arrives in a

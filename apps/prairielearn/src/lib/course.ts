@@ -13,6 +13,7 @@ import { syncAssessmentTitle } from '../models/assessment.js';
 import {
   getCourseCommitHash,
   getLockNameForCoursePath,
+  getOptionalCourseCommitHash,
   publishCourseSyncState,
   selectCourseById,
 } from '../models/course.js';
@@ -100,7 +101,9 @@ export async function syncCourseFromDisk({
   const fingerprint = await getSyncFingerprint(course);
   const withSyncFeatures = <T>(fn: () => T): T =>
     fingerprint ? features.runWithOverrides(fingerprint.features, fn) : fn();
-  const endGitHash = await getCourseCommitHash(course.path);
+  const endGitHash = fromWorkingTree
+    ? await getOptionalCourseCommitHash(course.path)
+    : await getCourseCommitHash(course.path);
   if (expectedRevision !== undefined && endGitHash !== expectedRevision) {
     throw new Error('The course checkout does not match the confirmed Git revision.');
   }
@@ -123,119 +126,117 @@ export async function syncCourseFromDisk({
       `Sync fingerprint changed (${changedKeys.join(', ')}); reprocessing all course metadata`,
     );
   }
-  const partial = await withSyncFeatures(
-    async (): Promise<{
-      status: 'complete';
-      hadJsonErrors: boolean;
-    } | null> => {
-      const canPlanPartialSync =
-        !fromWorkingTree &&
-        fingerprint &&
-        !forceFull &&
-        !previousState?.incomplete &&
-        changedKeys.length === 0;
-      if (canPlanPartialSync && startGitHash && expectedRevision && assessmentEdit) {
-        const change = await planAssessmentTitleSync({
+  const canPlanPartialSync =
+    endGitHash !== null &&
+    !fromWorkingTree &&
+    fingerprint &&
+    !forceFull &&
+    !previousState?.incomplete &&
+    changedKeys.length === 0;
+  if (canPlanPartialSync && startGitHash && expectedRevision && assessmentEdit) {
+    const oldHash = startGitHash;
+    const change = await withSyncFeatures(() =>
+      planAssessmentTitleSync({
+        course,
+        oldHash,
+        newHash: endGitHash,
+        edit: assessmentEdit,
+        editedPaths,
+      }),
+    );
+    if (change) {
+      job.info('Syncing assessment title');
+      await sqldb.runInTransactionAsync(async () => {
+        await syncAssessmentTitle({
+          course_id: course.id,
+          assessment_id: change.assessmentId,
+          title: change.title,
+        });
+        await publishCourseSyncState(course.id, endGitHash, fingerprint);
+      });
+      return { status: 'complete', hadJsonErrors: false };
+    }
+  }
+  const questionChanges = canPlanPartialSync
+    ? await withSyncFeatures(() =>
+        getQuestionSyncPlan({
           course,
           oldHash: startGitHash,
           newHash: endGitHash,
-          edit: assessmentEdit,
           editedPaths,
-        });
-        if (change) {
-          job.info('Syncing assessment title');
-          await sqldb.runInTransactionAsync(async () => {
-            await syncAssessmentTitle({
+        }),
+      )
+    : null;
+
+  const prepared =
+    questionChanges !== null && endGitHash !== null
+      ? await chunks.prepareQuestionContentChunks({
+          course,
+          questions: questionChanges.map((change) => ({
+            qid: change.qid,
+            info: change.kind === 'recover' || change.kind === 'settings' ? change.info : undefined,
+            previousQid: change.kind === 'rename' ? change.oldQid : undefined,
+          })),
+          commitHash: endGitHash,
+          usesChunks: config.chunksGenerator,
+        })
+      : null;
+  if (questionChanges !== null && prepared !== null) {
+    const qids = questionChanges.map((change) => change.qid);
+    job.info(`Syncing question changes: ${qids.join(', ') || 'no changes'}`);
+    await sqldb.runInTransactionAsync(async () => {
+      await syncNewQuestions(
+        course,
+        questionChanges.filter((change) => change.kind === 'create'),
+      );
+      for (const change of questionChanges) {
+        switch (change.kind) {
+          case 'content':
+          case 'create':
+            break;
+          case 'title':
+            await syncQuestionTitle({
               course_id: course.id,
-              assessment_id: change.assessmentId,
+              qid: change.qid,
               title: change.title,
             });
-            await publishCourseSyncState(course.id, endGitHash, fingerprint);
-          });
-          return { status: 'complete', hadJsonErrors: false };
+            break;
+          case 'recover':
+          case 'settings':
+            job.info(`Reprocessing question metadata: ${change.qid}`);
+            await syncQuestionInfo(course, change);
+            for (const error of change.info.errors) job.error(error);
+            for (const warning of change.info.warnings) job.warn(warning);
+            break;
+          case 'rename':
+            await syncQuestionQid({
+              course_id: course.id,
+              old_qid: change.oldQid,
+              qid: change.qid,
+              title: change.title,
+            });
+            break;
+          case 'metadata':
+            await syncQuestionMetadata(course, change);
+            break;
+          default:
+            assertNever(change);
         }
       }
-      const questionChanges = canPlanPartialSync
-        ? await getQuestionSyncPlan({
-            course,
-            oldHash: startGitHash,
-            newHash: endGitHash,
-            editedPaths,
-          })
-        : null;
-
-      if (questionChanges !== null) {
-        const qids = questionChanges.map((change) => change.qid);
-        job.info(`Syncing question changes: ${qids.join(', ') || 'no changes'}`);
-        const prepared =
-          config.chunksGenerator && qids.length > 0
-            ? await chunks.prepareQuestionContentChunks({
-                coursePath: course.path,
-                courseId: course.id,
-                qids,
-                commitHash: endGitHash,
-                replacedQids: questionChanges.map((change) =>
-                  change.kind === 'rename' ? change.oldQid : change.qid,
-                ),
-              })
-            : undefined;
-        await sqldb.runInTransactionAsync(async () => {
-          await syncNewQuestions(
-            course,
-            questionChanges.filter((change) => change.kind === 'create'),
-          );
-          for (const change of questionChanges) {
-            switch (change.kind) {
-              case 'content':
-              case 'create':
-                break;
-              case 'title':
-                await syncQuestionTitle({
-                  course_id: course.id,
-                  qid: change.qid,
-                  title: change.title,
-                });
-                break;
-              case 'recover':
-              case 'settings':
-                job.info(`Reprocessing question metadata: ${change.qid}`);
-                await syncQuestionInfo(course, change);
-                for (const error of change.info.errors) job.error(error);
-                for (const warning of change.info.warnings) job.warn(warning);
-                break;
-              case 'rename':
-                await syncQuestionQid({
-                  course_id: course.id,
-                  old_qid: change.oldQid,
-                  qid: change.qid,
-                  title: change.title,
-                });
-                break;
-              case 'metadata':
-                await syncQuestionMetadata(course, change);
-                break;
-              default:
-                assertNever(change);
-            }
-          }
-          if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
-          await publishCourseSyncState(course.id, endGitHash, fingerprint);
-        });
-        if (prepared) chunks.logChunkChangesToJob(prepared.changes, job);
-        if (config.devMode) flushElementCache();
-        return {
-          status: 'complete',
-          hadJsonErrors: questionChanges.some(
-            (change) =>
-              (change.kind === 'recover' || change.kind === 'settings') &&
-              infofile.hasErrors(change.info),
-          ),
-        };
-      }
-      return null;
-    },
-  );
-  if (partial) return partial;
+      await chunks.applyPreparedChunks(course.id, prepared);
+      await publishCourseSyncState(course.id, endGitHash, fingerprint);
+    });
+    chunks.logChunkChangesToJob(prepared.changes, job);
+    if (config.devMode) flushElementCache();
+    return {
+      status: 'complete',
+      hadJsonErrors: questionChanges.some(
+        (change) =>
+          (change.kind === 'recover' || change.kind === 'settings') &&
+          infofile.hasErrors(change.info),
+      ),
+    };
+  }
 
   job.info('Using full course sync');
   const data =
@@ -245,45 +246,32 @@ export async function syncCourseFromDisk({
       : preparedCourseData.fingerprint === null)
       ? preparedCourseData.data
       : await withSyncFeatures(() => courseDB.loadFullCourse(course.id, course.path));
+  let assessmentImportFeatures: SyncFingerprint['features'] | undefined;
   if (fingerprint?.devMode && data.course.data && !infofile.hasErrors(data.course)) {
-    // Assessment imports are validated after the new course options have been applied.
-    fingerprint.features['consume-public-questions'] = await features.enabled(
-      'consume-public-questions',
-      { course_id: course.id, institution_id: course.institution_id },
-      data.course.data.options.devModeFeatures ?? {},
-    );
+    const context = { course_id: course.id, institution_id: course.institution_id };
+    const incoming = data.course.data.options.devModeFeatures ?? {};
+    const [questionSharing, consumePublicQuestions] = await Promise.all([
+      features.enabled('question-sharing', context, incoming),
+      features.enabled('consume-public-questions', context, incoming),
+    ]);
+    // Imports use the incoming course options. The fingerprint retains the question-sharing
+    // setting used to validate the course files, so a change revalidates those files next time.
+    fingerprint.features['consume-public-questions'] = consumePublicQuestions;
+    assessmentImportFeatures = { ...fingerprint.features, 'question-sharing': questionSharing };
   }
-  // Full sync already publishes metadata in stages. Load the resulting entity IDs
-  // before preparing chunks so there is no need to predict which IDs will change.
-  const result = await withSyncFeatures(() => syncDiskToSqlWithLock(course, job, data));
-  if (result.status !== 'complete') return { status: 'sharing_error' };
-
-  const needsChunkRebuild =
-    previousState?.chunksNeedRebuild || previousState?.fingerprint?.chunksGenerator === false;
-  const prepared = config.chunksGenerator
-    ? await chunks.prepareChunksForCourse({
-        coursePath: course.path,
-        courseId: course.id,
-        courseData: data,
-        oldHash: startGitHash,
-        newHash: fromWorkingTree ? null : endGitHash,
-        regenerateAll: fromWorkingTree || !startGitHash || needsChunkRebuild,
-      })
-    : undefined;
-  await sqldb.runInTransactionAsync(async () => {
-    if (prepared) await chunks.applyPreparedChunks(course.id, prepared);
-    // A Git diff cannot describe working-tree chunks. When no fingerprint is recorded,
-    // keep evidence of skipped generation until the chunks can be published from Git.
-    await publishCourseSyncState(course.id, endGitHash, fingerprint, {
-      chunksNeedRebuild:
-        fromWorkingTree ||
-        (!config.chunksGenerator &&
-          !fingerprint &&
-          (needsChunkRebuild || startGitHash !== endGitHash)),
-    });
-  });
-  if (prepared) chunks.logChunkChangesToJob(prepared.changes, job);
-  return { status: 'complete', hadJsonErrors: result.hadJsonErrors };
+  const result = await withSyncFeatures(() =>
+    syncDiskToSqlWithLock(course, job, {
+      assessmentImportFeatures,
+      courseData: data,
+      oldHash: startGitHash,
+      commitHash: endGitHash,
+      fingerprint,
+      fromWorkingTree,
+    }),
+  );
+  return result.status === 'complete'
+    ? { status: 'complete', hadJsonErrors: result.hadJsonErrors }
+    : { status: 'sharing_error' };
 }
 
 export async function pullAndUpdateCourse({
@@ -341,6 +329,7 @@ export async function pullAndUpdateCourse({
       },
       async () => {
         let startGitHash: string | null = null;
+        let rollbackHash: string | null = null;
 
         // These should be set by the time we get here, but checking to allow typing to assume non-null.
         if (!path || !branch || !repository) {
@@ -362,6 +351,7 @@ export async function pullAndUpdateCourse({
           // path exists, update remote origin address, then 'git fetch' and reset to latest with 'git reset'
 
           startGitHash = (await selectCourseById(course.id)).commit_hash;
+          rollbackHash = startGitHash ?? (await getCourseCommitHash(path));
 
           job.info('Updating to latest remote origin address');
           await job.exec('git', ['remote', 'set-url', 'origin', repository], gitOptions);
@@ -424,8 +414,8 @@ export async function pullAndUpdateCourse({
           forceFull: true,
         });
         if (syncResult.status === 'sharing_error') {
-          if (startGitHash) {
-            await job.exec('git', ['reset', '--hard', startGitHash], gitOptions);
+          if (rollbackHash) {
+            await job.exec('git', ['reset', '--hard', rollbackHash], gitOptions);
           }
           job.fail('Sync completely failed due to invalid question sharing edit.');
           return;

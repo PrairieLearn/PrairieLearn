@@ -1,4 +1,5 @@
 import * as error from '@prairielearn/error';
+import { formatDateFriendly } from '@prairielearn/formatter';
 import {
   execute,
   loadSqlEquiv,
@@ -11,8 +12,6 @@ import {
 import {
   type CourseInstance,
   type CourseInstancePublishingExtension,
-  type CourseInstancePublishingExtensionEnrollment,
-  CourseInstancePublishingExtensionEnrollmentSchema,
   CourseInstancePublishingExtensionSchema,
   type Enrollment,
   EnrollmentSchema,
@@ -21,56 +20,80 @@ import { lockEnrollments } from '../lib/enrollment/lock.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
-function assertPublishingExtensionBelongsToCourseInstance(
-  extension: CourseInstancePublishingExtension,
-  courseInstance: CourseInstance,
-) {
-  if (extension.course_instance_id !== courseInstance.id) {
-    throw new error.HttpStatusError(403, 'Access denied');
-  }
-}
+type EnrollmentsSource = Enrollment[] | (() => Promise<Enrollment[]>);
 
-function assertEnrollmentBelongsToPublishingExtensionCourseInstance(
-  enrollment: Enrollment,
-  extension: CourseInstancePublishingExtension,
-) {
-  if (enrollment.course_instance_id !== extension.course_instance_id) {
+function assertModernPublishing(courseInstance: CourseInstance) {
+  if (!courseInstance.modern_publishing) {
     throw new error.HttpStatusError(
-      403,
-      'Enrollment does not belong to the same course instance as the publishing extension',
+      400,
+      'This course instance uses legacy access rules, which do not support publishing extensions.',
     );
   }
 }
 
-export async function selectPublishingExtensionById({
-  id,
-  courseInstance,
-}: {
-  id: string;
-  courseInstance: CourseInstance;
-}) {
-  const extension = await queryRow(
-    sql.select_publishing_extension_by_id,
-    { id },
+function assertEndDateAfterPublishing(courseInstance: CourseInstance, endDate: Date) {
+  if (courseInstance.publishing_end_date && endDate <= courseInstance.publishing_end_date) {
+    throw new error.HttpStatusError(
+      400,
+      `The course instance is open to everyone until ${formatDateFriendly(courseInstance.publishing_end_date, courseInstance.display_timezone)}, so a publishing extension must end later than that.`,
+    );
+  }
+}
+
+function assertEnrollmentsBelongToCourseInstance(
+  enrollments: Enrollment[],
+  courseInstanceId: string,
+) {
+  for (const enrollment of enrollments) {
+    if (enrollment.course_instance_id !== courseInstanceId) {
+      throw new error.HttpStatusError(
+        403,
+        'Enrollment does not belong to the same course instance as the publishing extension',
+      );
+    }
+  }
+}
+
+function translateUniqueNameError(err: unknown, name: string | null | undefined): never {
+  if (
+    name &&
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    err.code === '23505' &&
+    'constraint' in err &&
+    err.constraint === 'course_instance_publishing_extensions_unique_name'
+  ) {
+    throw new error.HttpStatusError(
+      409,
+      `A publishing extension named "${name}" already exists in this course instance.`,
+    );
+  }
+  throw err;
+}
+
+async function lockExistingExtension(courseInstance: CourseInstance, extensionId: string) {
+  const extension = await queryOptionalRow(
+    sql.select_publishing_extension_by_id_in_course_instance_for_update,
+    { id: extensionId, course_instance_id: courseInstance.id },
     CourseInstancePublishingExtensionSchema,
   );
-  assertPublishingExtensionBelongsToCourseInstance(extension, courseInstance);
+  if (!extension) {
+    throw new error.HttpStatusError(
+      404,
+      `Course instance "${courseInstance.short_name}" has no publishing extension with ID ${extensionId}.`,
+    );
+  }
   return extension;
 }
 
-/** The course instance's publishing extension with this ID, or null if it has none. */
-export async function selectOptionalPublishingExtensionById({
-  id,
-  courseInstance,
-}: {
-  id: string;
-  courseInstance: CourseInstance;
-}) {
-  return await queryOptionalRow(
-    sql.select_publishing_extension_by_id_in_course_instance,
-    { id, course_instance_id: courseInstance.id },
-    CourseInstancePublishingExtensionSchema,
-  );
+async function resolveUniqueEnrollments(source: EnrollmentsSource): Promise<Enrollment[]> {
+  const list = typeof source === 'function' ? await source() : source;
+  const unique = [...new Map(list.map((e) => [e.id, e])).values()];
+  if (unique.length === 0) {
+    throw new error.HttpStatusError(400, 'At least one enrolled student is required.');
+  }
+  return unique;
 }
 
 /**
@@ -111,140 +134,6 @@ export async function selectLatestPublishingExtensionByEnrollmentIds({
   );
 }
 
-/**
- * Finds a publishing extension by name within a course instance.
- */
-export async function selectPublishingExtensionByName({
-  name,
-  courseInstance,
-}: {
-  name: string;
-  courseInstance: CourseInstance;
-}): Promise<CourseInstancePublishingExtension | null> {
-  const extension = await queryOptionalRow(
-    sql.select_publishing_extension_by_name,
-    { name, course_instance_id: courseInstance.id },
-    CourseInstancePublishingExtensionSchema,
-  );
-  if (extension) {
-    assertPublishingExtensionBelongsToCourseInstance(extension, courseInstance);
-  }
-  return extension;
-}
-
-/**
- * Creates a new publishing extension for a course instance.
- */
-export async function insertPublishingExtension({
-  courseInstance,
-  name,
-  endDate,
-}: {
-  courseInstance: CourseInstance;
-  name: string | null;
-  endDate: Date | null;
-}): Promise<CourseInstancePublishingExtension> {
-  return await queryRow(
-    sql.insert_publishing_extension,
-    {
-      course_instance_id: courseInstance.id,
-      name,
-      end_date: endDate,
-    },
-    CourseInstancePublishingExtensionSchema,
-  );
-}
-
-/**
- * Links a publishing extension to a specific enrollment.
- */
-export async function addEnrollmentToPublishingExtension({
-  courseInstancePublishingExtension,
-  enrollment,
-}: {
-  courseInstancePublishingExtension: CourseInstancePublishingExtension;
-  enrollment: Enrollment;
-}): Promise<CourseInstancePublishingExtensionEnrollment> {
-  assertEnrollmentBelongsToPublishingExtensionCourseInstance(
-    enrollment,
-    courseInstancePublishingExtension,
-  );
-
-  return await runInTransactionAsync(async () => {
-    await lockEnrollments([enrollment.id]);
-
-    return await queryRow(
-      sql.add_enrollment_to_publishing_extension,
-      {
-        course_instance_publishing_extension_id: courseInstancePublishingExtension.id,
-        enrollment_id: enrollment.id,
-      },
-      CourseInstancePublishingExtensionEnrollmentSchema,
-    );
-  });
-}
-
-/**
- * Removes a student from a publishing extension.
- */
-export async function removeStudentFromPublishingExtension({
-  courseInstancePublishingExtension,
-  enrollment,
-}: {
-  courseInstancePublishingExtension: CourseInstancePublishingExtension;
-  enrollment: Enrollment;
-}): Promise<void> {
-  assertEnrollmentBelongsToPublishingExtensionCourseInstance(
-    enrollment,
-    courseInstancePublishingExtension,
-  );
-
-  await runInTransactionAsync(async () => {
-    await lockEnrollments([enrollment.id]);
-
-    await execute(sql.remove_enrollment_from_publishing_extension, {
-      extension_id: courseInstancePublishingExtension.id,
-      enrollment_id: enrollment.id,
-    });
-  });
-}
-
-export async function updatePublishingExtensionEnrollments({
-  courseInstancePublishingExtension,
-  enrollmentsToAdd,
-  enrollmentsToRemove,
-}: {
-  courseInstancePublishingExtension: CourseInstancePublishingExtension;
-  enrollmentsToAdd: Enrollment[];
-  enrollmentsToRemove: Enrollment[];
-}): Promise<void> {
-  const affectedEnrollments = [...enrollmentsToAdd, ...enrollmentsToRemove];
-  for (const enrollment of affectedEnrollments) {
-    assertEnrollmentBelongsToPublishingExtensionCourseInstance(
-      enrollment,
-      courseInstancePublishingExtension,
-    );
-  }
-
-  await runInTransactionAsync(async () => {
-    await lockEnrollments(affectedEnrollments.map((enrollment) => enrollment.id));
-
-    for (const enrollment of enrollmentsToRemove) {
-      await removeStudentFromPublishingExtension({
-        courseInstancePublishingExtension,
-        enrollment,
-      });
-    }
-
-    for (const enrollment of enrollmentsToAdd) {
-      await addEnrollmentToPublishingExtension({
-        courseInstancePublishingExtension,
-        enrollment,
-      });
-    }
-  });
-}
-
 export async function createPublishingExtensionWithEnrollments({
   courseInstance,
   name,
@@ -256,28 +145,21 @@ export async function createPublishingExtensionWithEnrollments({
   endDate: Date | null;
   enrollments: Enrollment[];
 }): Promise<CourseInstancePublishingExtension> {
-  for (const enrollment of enrollments) {
-    if (enrollment.course_instance_id !== courseInstance.id) {
-      throw new error.HttpStatusError(
-        403,
-        'Enrollment does not belong to the same course instance as the publishing extension',
-      );
-    }
-  }
+  assertEnrollmentsBelongToCourseInstance(enrollments, courseInstance.id);
 
   return await runInTransactionAsync(async () => {
-    await lockEnrollments(enrollments.map((enrollment) => enrollment.id));
+    await lockEnrollments(enrollments.map((e) => e.id));
 
-    const extension = await insertPublishingExtension({
-      courseInstance,
-      name,
-      endDate,
-    });
+    const extension = await queryRow(
+      sql.insert_publishing_extension,
+      { course_instance_id: courseInstance.id, name, end_date: endDate },
+      CourseInstancePublishingExtensionSchema,
+    );
 
     for (const enrollment of enrollments) {
-      await addEnrollmentToPublishingExtension({
-        courseInstancePublishingExtension: extension,
-        enrollment,
+      await execute(sql.add_enrollment_to_publishing_extension, {
+        course_instance_publishing_extension_id: extension.id,
+        enrollment_id: enrollment.id,
       });
     }
 
@@ -285,9 +167,6 @@ export async function createPublishingExtensionWithEnrollments({
   });
 }
 
-/**
- * Deletes a publishing extension.
- */
 export async function deletePublishingExtension({
   extension,
   courseInstance,
@@ -295,47 +174,158 @@ export async function deletePublishingExtension({
   extension: CourseInstancePublishingExtension;
   courseInstance: CourseInstance;
 }): Promise<void> {
-  assertPublishingExtensionBelongsToCourseInstance(extension, courseInstance);
-  await execute(sql.delete_publishing_extension, {
-    extension_id: extension.id,
+  if (extension.course_instance_id !== courseInstance.id) {
+    throw new error.HttpStatusError(403, 'Access denied');
+  }
+  await execute(sql.delete_publishing_extension, { extension_id: extension.id });
+}
+
+/**
+ * Validates and creates a publishing extension with its student enrollments in one transaction.
+ */
+export async function addPublishingExtension({
+  courseInstance,
+  name,
+  endDate,
+  enrollments,
+  requirePublished = false,
+}: {
+  courseInstance: CourseInstance;
+  name: string | null;
+  endDate: Date;
+  enrollments: EnrollmentsSource;
+  /** Require a saved `publishing_start_date` before adding extensions. */
+  requirePublished?: boolean;
+}): Promise<{ extension: CourseInstancePublishingExtension; studentCount: number }> {
+  assertModernPublishing(courseInstance);
+  if (requirePublished && !courseInstance.publishing_start_date) {
+    throw new error.HttpStatusError(
+      400,
+      'This course instance is not published yet, so publishing extensions have no effect. Publish it first.',
+    );
+  }
+  assertEndDateAfterPublishing(courseInstance, endDate);
+
+  return await runInTransactionAsync(async () => {
+    const uniqueEnrollments = await resolveUniqueEnrollments(enrollments);
+    try {
+      const extension = await createPublishingExtensionWithEnrollments({
+        courseInstance,
+        name,
+        endDate,
+        enrollments: uniqueEnrollments,
+      });
+      return { extension, studentCount: uniqueEnrollments.length };
+    } catch (err) {
+      translateUniqueNameError(err, name);
+    }
   });
 }
 
-export async function selectEnrollmentsForPublishingExtension({
-  extension,
-}: {
-  extension: CourseInstancePublishingExtension;
-}) {
-  return await queryRows(
-    sql.select_enrollments_for_publishing_extension,
-    {
-      extension_id: extension.id,
-    },
-    EnrollmentSchema,
-  );
-}
 /**
- * Updates a publishing extension. Omitted fields are left unchanged.
+ * Validates and updates a publishing extension and/or its enrollments in one transaction, locking
+ * the extension row so concurrent membership replacements serialize cleanly.
  */
-export async function updatePublishingExtension({
-  extension,
+export async function editPublishingExtension({
+  courseInstance,
+  extensionId,
   name,
   endDate,
+  enrollments,
+  validateEndDate = true,
 }: {
-  extension: CourseInstancePublishingExtension;
+  courseInstance: CourseInstance;
+  extensionId: string;
   name?: string | null;
-  endDate?: Date | null;
-}): Promise<CourseInstancePublishingExtension> {
-  const updatedExtension = await queryRow(
-    sql.update_publishing_extension,
-    {
-      extension_id: extension.id,
-      update_name: name !== undefined,
-      name: name ?? null,
-      update_end_date: endDate !== undefined,
-      end_date: endDate ?? null,
-    },
-    CourseInstancePublishingExtensionSchema,
-  );
-  return updatedExtension;
+  endDate?: Date;
+  enrollments?: EnrollmentsSource;
+  /**
+   * When true (default), requires any provided `endDate` to be after the course instance's
+   * `publishing_end_date`. Pass false to skip this check (matching `ExtensionModifyModal` edit mode).
+   */
+  validateEndDate?: boolean;
+}): Promise<{ extension: CourseInstancePublishingExtension; studentCount: number }> {
+  assertModernPublishing(courseInstance);
+
+  return await runInTransactionAsync(async () => {
+    const extension = await lockExistingExtension(courseInstance, extensionId);
+    if (endDate !== undefined && validateEndDate) {
+      assertEndDateAfterPublishing(courseInstance, endDate);
+    }
+    const desired =
+      enrollments !== undefined ? await resolveUniqueEnrollments(enrollments) : undefined;
+    if (desired !== undefined) {
+      assertEnrollmentsBelongToCourseInstance(desired, courseInstance.id);
+    }
+
+    let updated = extension;
+    if (name !== undefined || endDate !== undefined) {
+      try {
+        updated = await queryRow(
+          sql.update_publishing_extension,
+          {
+            extension_id: extension.id,
+            update_name: name !== undefined,
+            name: name ?? null,
+            update_end_date: endDate !== undefined,
+            end_date: endDate ?? null,
+          },
+          CourseInstancePublishingExtensionSchema,
+        );
+      } catch (err) {
+        translateUniqueNameError(err, name);
+      }
+    }
+
+    const current = await queryRows(
+      sql.select_enrollments_for_publishing_extension,
+      { extension_id: updated.id },
+      EnrollmentSchema,
+    );
+    if (desired === undefined) {
+      return { extension: updated, studentCount: current.length };
+    }
+
+    const desiredIds = new Set(desired.map((e) => e.id));
+    const currentIds = new Set(current.map((e) => e.id));
+    const toRemove = current.filter((e) => !desiredIds.has(e.id));
+    const toAdd = desired.filter((e) => !currentIds.has(e.id));
+    await lockEnrollments([...toAdd, ...toRemove].map((e) => e.id));
+    for (const enrollment of toRemove) {
+      await execute(sql.remove_enrollment_from_publishing_extension, {
+        extension_id: updated.id,
+        enrollment_id: enrollment.id,
+      });
+    }
+    for (const enrollment of toAdd) {
+      await execute(sql.add_enrollment_to_publishing_extension, {
+        course_instance_publishing_extension_id: updated.id,
+        enrollment_id: enrollment.id,
+      });
+    }
+    return { extension: updated, studentCount: desired.length };
+  });
+}
+
+/**
+ * Deletes a publishing extension in one transaction after locking its row.
+ */
+export async function removePublishingExtension({
+  courseInstance,
+  extensionId,
+}: {
+  courseInstance: CourseInstance;
+  extensionId: string;
+}): Promise<{ extension: CourseInstancePublishingExtension; studentCount: number }> {
+  assertModernPublishing(courseInstance);
+  return await runInTransactionAsync(async () => {
+    const extension = await lockExistingExtension(courseInstance, extensionId);
+    const enrollments = await queryRows(
+      sql.select_enrollments_for_publishing_extension,
+      { extension_id: extension.id },
+      EnrollmentSchema,
+    );
+    await deletePublishingExtension({ extension, courseInstance });
+    return { extension, studentCount: enrollments.length };
+  });
 }

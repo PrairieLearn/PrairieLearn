@@ -1,15 +1,15 @@
 import { z } from 'zod';
 
 import {
+  type CourseActionCatalog,
   CourseActionCatalogSchema,
   type CourseActionOutcome,
 } from '@prairielearn/course-agent-types';
 
-import type { ToolReply } from '../sandbox/codex.js';
-
 import { type PrairieLearnContext, authHeaders, errorMessage } from './prairielearn.js';
 
 const REQUEST_TIMEOUT_MS = 60_000;
+const CATALOG_TIMEOUT_MS = 5_000;
 
 const UNAVAILABLE = 'Course actions are unavailable. Reload the PrairieLearn page.';
 
@@ -17,27 +17,46 @@ function isRedirect(response: Response) {
   return response.status >= 300 && response.status < 400;
 }
 
-/** Serves `list_course_actions` from `GET /pl/course/:course_id/course_agent/tools/actions`. */
-export async function listCourseActions(context: PrairieLearnContext): Promise<ToolReply> {
-  if (!context.courseId) return { success: false, text: UNAVAILABLE };
-  const response = await fetch(
-    new URL(`/pl/course/${context.courseId}/course_agent/tools/actions`, context.plUrl),
-    {
-      headers: authHeaders(context),
-      // A PrairieLearn without these routes sends the service to its login page.
-      redirect: 'manual',
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    },
-  );
-  if (isRedirect(response)) return { success: false, text: UNAVAILABLE };
-  if (!response.ok) {
-    return { success: false, text: `${response.status}: ${await errorMessage(response)}` };
+/**
+ * Fetches PrairieLearn's action catalog when starting a new thread so each action can be
+ * registered as its own deferred dynamic tool. Returns `null` when the route is absent (`3xx`/404)
+ * or fails transiently (reporting unexpected errors to `onError`).
+ */
+export async function fetchCourseActionCatalog(
+  context: PrairieLearnContext,
+  {
+    signal,
+    onError,
+  }: {
+    signal?: AbortSignal;
+    onError?: (error: unknown) => void;
+  } = {},
+): Promise<CourseActionCatalog['actions'] | null> {
+  if (!context.courseId) return null;
+  const timeout = AbortSignal.timeout(CATALOG_TIMEOUT_MS);
+  const combinedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  try {
+    const response = await fetch(
+      new URL(`/pl/course/${context.courseId}/course_agent/tools/actions`, context.plUrl),
+      {
+        headers: authHeaders(context),
+        // A PrairieLearn without these routes sends the service to its login page.
+        redirect: 'manual',
+        signal: combinedSignal,
+      },
+    );
+    if (isRedirect(response) || response.status === 404) return null;
+    if (!response.ok) {
+      throw new Error(
+        `PrairieLearn answered ${response.status} listing course actions: ${await errorMessage(response)}`,
+      );
+    }
+    const { actions } = CourseActionCatalogSchema.parse(await response.json());
+    return actions;
+  } catch (error) {
+    if (!signal?.aborted) onError?.(error);
+    return null;
   }
-  const { actions } = CourseActionCatalogSchema.parse(await response.json());
-  return {
-    success: true,
-    text: `Course actions change state in PrairieLearn outside course files. Ask for one with request_course_action; it runs as the instructor once approved. IDs are strings and come from course data (get_course_data).\n\n${JSON.stringify(actions)}`,
-  };
 }
 
 /**
