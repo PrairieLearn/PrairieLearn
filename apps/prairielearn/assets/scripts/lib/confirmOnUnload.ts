@@ -1,4 +1,9 @@
+import { parseHTMLElement } from '@prairielearn/browser-utils';
+import { html } from '@prairielearn/html';
+
 import { initializeQuestionFormState, isQuestionFormDirty } from './questionForm.js';
+
+const UNSAVED_ANSWERS_MODAL_ID = 'unsaved-answers-modal';
 
 let skipNextConfirmation = false;
 
@@ -37,8 +42,116 @@ export function confirmOnUnload(form: HTMLFormElement): () => void {
   };
   window.addEventListener('beforeunload', handleBeforeUnload);
 
+  // Some browsers never show the `beforeunload` prompt (iOS Safari, kiosk and
+  // lockdown browsers), so links also get a prompt that is part of the page.
+  // The capture phase keeps other click handlers, like `disable-on-click`,
+  // from running for a click that we block.
+  const handleLinkClick = (event: MouseEvent) => {
+    const href = getLeavingLinkHref(event);
+    if (href == null || !isQuestionFormDirty(form)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    showUnsavedAnswersModal(form, href);
+  };
+  document.addEventListener('click', handleLinkClick, true);
+
   return () => {
     cleanupFormState();
     window.removeEventListener('beforeunload', handleBeforeUnload);
+    document.removeEventListener('click', handleLinkClick, true);
   };
+}
+
+/** Returns the URL that a click would load in place of the current page, if any. */
+function getLeavingLinkHref(event: MouseEvent): string | null {
+  if (event.defaultPrevented || event.button !== 0) return null;
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return null;
+  if (!(event.target instanceof Element)) return null;
+
+  const link = event.target.closest('a');
+  const href = link?.getAttribute('href');
+  if (!link || !href || href.startsWith('#')) return null;
+  if (link.hasAttribute('download') || link.dataset.bsToggle) return null;
+  if (link.target && link.target !== '_self') return null;
+  if (!['http:', 'https:'].includes(link.protocol)) return null;
+
+  return link.href;
+}
+
+function showUnsavedAnswersModal(form: HTMLFormElement, href: string) {
+  if (document.getElementById(UNSAVED_ANSWERS_MODAL_ID)) return;
+
+  const saveButton = form.querySelector<HTMLButtonElement>('button.question-save:enabled');
+  const titleId = `${UNSAVED_ANSWERS_MODAL_ID}-title`;
+  const modal = parseHTMLElement<HTMLDivElement>(
+    document,
+    html`
+      <div
+        class="modal fade"
+        tabindex="-1"
+        role="dialog"
+        id="${UNSAVED_ANSWERS_MODAL_ID}"
+        aria-labelledby="${titleId}"
+      >
+        <div class="modal-dialog" role="document">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h2 class="modal-title h4" id="${titleId}">Unsaved answer</h2>
+            </div>
+            <div class="modal-body">
+              <p>
+                You changed your answer to this question but did not save it. If you leave this
+                page, your changes will be lost.
+              </p>
+              ${
+                saveButton
+                  ? html`
+                      <p class="mb-0">
+                        Saving keeps you on this question so that you can check the saved answer.
+                      </p>
+                    `
+                  : ''
+              }
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-outline-danger js-leave">
+                Leave without saving
+              </button>
+              <button type="button" class="btn btn-secondary js-stay" data-bs-dismiss="modal">
+                Stay on this page
+              </button>
+              ${
+                saveButton
+                  ? html`
+                      <button type="button" class="btn btn-primary js-save">Save answer</button>
+                    `
+                  : ''
+              }
+            </div>
+          </div>
+        </div>
+      </div>
+    `,
+  );
+  document.body.append(modal);
+
+  const bootstrapModal = new window.bootstrap.Modal(modal);
+  modal.addEventListener('shown.bs.modal', () => {
+    modal.querySelector<HTMLButtonElement>('.js-stay')?.focus();
+  });
+  modal.addEventListener('hidden.bs.modal', () => {
+    bootstrapModal.dispose();
+    modal.remove();
+  });
+  modal.querySelector('.js-leave')?.addEventListener('click', () => {
+    skipNextFormConfirmation();
+    window.location.assign(href);
+  });
+  modal.querySelector('.js-save')?.addEventListener('click', () => {
+    // Hiding first leaves any browser validation message on the form visible.
+    // Clicking the real button keeps the form's own click and submit handlers.
+    bootstrapModal.hide();
+    saveButton?.click();
+  });
+  bootstrapModal.show();
 }

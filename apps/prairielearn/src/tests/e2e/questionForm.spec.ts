@@ -161,3 +161,38 @@ test('allows grading when a legacy answer getter throws during initialization', 
   expect((await submitted).postDataJSON().__action).toBe('grade');
   await expect(page.getByRole('heading', { name: 'Submitted answer' })).toBeVisible();
 });
+
+test('prompts in the page before a link discards an unsaved answer', async ({
+  page,
+  courseInstance,
+}) => {
+  const question = await selectQuestionByQid({
+    course_id: courseInstance.course_id,
+    qid: 'addNumbers',
+  });
+  await page.goto(
+    `/pl/course_instance/${courseInstance.id}/instructor/question/${question.id}/preview`,
+  );
+  const form = page.locator('form.question-form');
+  const answer = form.getByRole('textbox');
+  const settingsLink = page.getByRole('link', { name: 'Settings', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Unsaved answer' });
+  await expect(form).toHaveAttribute('data-original-form-data');
+
+  await answer.fill('7');
+  await settingsLink.click();
+  await dialog.getByRole('button', { name: 'Stay on this page' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/\/preview$/);
+  await expect(answer).toHaveValue('7');
+
+  await settingsLink.click();
+  await dialog.getByRole('button', { name: 'Save answer' }).click();
+  await expect(page.getByRole('heading', { name: 'Submitted answer' })).toBeVisible();
+  await expect(answer).toHaveValue('7');
+
+  await answer.fill('8');
+  await settingsLink.click();
+  await dialog.getByRole('button', { name: 'Leave without saving' }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+});
