@@ -145,6 +145,7 @@ export async function syncCourseFromDisk({
           questions: questionChanges.map((change) => ({
             qid: change.qid,
             info: change.kind === 'recover' ? change.info : undefined,
+            previousQid: change.kind === 'rename' ? change.oldQid : undefined,
           })),
           commitHash: endGitHash,
           usesChunks: config.chunksGenerator,
@@ -153,18 +154,6 @@ export async function syncCourseFromDisk({
   if (questionChanges !== null && prepared !== null) {
     const qids = questionChanges.map((change) => change.qid);
     job.info(`Syncing question changes: ${qids.join(', ') || 'no changes'}`);
-    const prepared =
-      config.chunksGenerator && qids.length > 0
-        ? await chunks.prepareQuestionContentChunks({
-            coursePath: course.path,
-            courseId: course.id,
-            qids,
-            commitHash: endGitHash,
-            replacedQids: questionChanges.map((change) =>
-              change.kind === 'rename' ? change.oldQid : change.qid,
-            ),
-          })
-        : undefined;
     await sqldb.runInTransactionAsync(async () => {
       for (const change of questionChanges) {
         switch (change.kind) {

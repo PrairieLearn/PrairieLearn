@@ -22,6 +22,7 @@ import * as courseDB from '../sync/course-db.js';
 import { getQuestionSyncPlan } from '../sync/questionSync.js';
 
 import { type CourseRepoFixture, createCourseRepoFixture } from './helperCourse.js';
+import { selectQuestionVersions } from './helperQuestionVersions.js';
 import * as helperServer from './helperServer.js';
 import {
   assertSnapshotsMatch,
@@ -149,6 +150,13 @@ describe('question QID sync with real Git and a course subdirectory', () => {
       assert.equal(renamed.id, question.id);
       assert.equal(renamed.title, 'Renamed question');
       assert.equal(renamed.directory, qid);
+      const versions = await selectQuestionVersions(renamed.id);
+      expect(versions.at(-1)).toMatchObject({
+        settings: { directory: qid, title: renamed.title },
+        superseded_at: null,
+      });
+      assert.equal(versions.at(-2)!.settings!.directory, question.qid);
+      assert.equal(versions.at(-2)!.superseded_at, versions.at(-1)!.created_at);
       await withConfig(
         { chunksConsumer: true, chunksConsumerDirectory: path.join(fixture.baseDir, 'runtime') },
         async () => {
@@ -188,6 +196,7 @@ describe('question QID sync with real Git and a course subdirectory', () => {
       assert.equal(result.status, 'complete');
       const full = await captureDatabaseSnapshot();
       assertSnapshotsMatch(targeted, full);
+      assert.deepEqual(await selectQuestionVersions(renamed.id), versions);
     },
   );
 
