@@ -194,7 +194,11 @@ test('prompts in the page before a link discards an unsaved answer', async ({
   await expect(answer).toHaveValue('7');
 
   await answer.fill('8');
+  await settingsLink.evaluate((link) => {
+    link.addEventListener('click', () => sessionStorage.setItem('link-click-handled', 'true'));
+  });
   await settingsLink.click();
   await dialog.getByRole('button', { name: 'Leave without saving' }).click();
   await expect(page).toHaveURL(/\/settings$/);
+  expect(await page.evaluate(() => sessionStorage.getItem('link-click-handled'))).toBe('true');
 });

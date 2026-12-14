@@ -7,6 +7,9 @@ const UNSAVED_ANSWERS_MODAL_ID = 'unsaved-answers-modal';
 
 let skipNextConfirmation = false;
 
+// The link whose click is being replayed after the user chose to leave.
+let confirmedLink: HTMLAnchorElement | null = null;
+
 /**
  * Disables the "unsaved changes" confirmation for the next page unload.
  * Call this immediately before intentionally navigating away (e.g., form submission).
@@ -48,7 +51,7 @@ export function confirmOnUnload(form: HTMLFormElement): () => void {
   // from running for a click that we block.
   const handleLinkClick = (event: MouseEvent) => {
     const link = getLeavingLink(event);
-    if (link == null || !isQuestionFormDirty(form)) return;
+    if (link == null || link === confirmedLink || !isQuestionFormDirty(form)) return;
     event.preventDefault();
     event.stopPropagation();
     showUnsavedAnswersModal(form, link);
@@ -74,6 +77,8 @@ function getLeavingLink(event: MouseEvent): HTMLAnchorElement | null {
   if (link.hasAttribute('download') || link.dataset.bsToggle) return null;
   if (link.target && link.target !== '_self') return null;
   if (!['http:', 'https:'].includes(link.protocol)) return null;
+  // A link to another place in this document does not unload the page.
+  if (link.hash && link.href.split('#')[0] === window.location.href.split('#')[0]) return null;
 
   return link;
 }
@@ -114,16 +119,23 @@ function showUnsavedAnswersModal(form: HTMLFormElement, link: HTMLAnchorElement)
               }
             </div>
             <div class="modal-footer">
-              <button type="button" class="btn btn-outline-danger js-leave">
+              <button type="button" class="btn btn-outline-danger js-leave" disabled>
                 Leave without saving
               </button>
-              <button type="button" class="btn btn-secondary js-stay" data-bs-dismiss="modal">
+              <button
+                type="button"
+                class="btn btn-secondary js-stay"
+                data-bs-dismiss="modal"
+                disabled
+              >
                 Stay on this page
               </button>
               ${
                 saveButton
                   ? html`
-                      <button type="button" class="btn btn-primary js-save">Save answer</button>
+                      <button type="button" class="btn btn-primary js-save" disabled>
+                        Save answer
+                      </button>
                     `
                   : ''
               }
@@ -137,6 +149,11 @@ function showUnsavedAnswersModal(form: HTMLFormElement, link: HTMLAnchorElement)
 
   const bootstrapModal = new window.bootstrap.Modal(modal);
   modal.addEventListener('shown.bs.modal', () => {
+    // Bootstrap ignores `hide()` while the modal is still fading in, so the
+    // buttons only become usable once it is fully shown.
+    modal.querySelectorAll<HTMLButtonElement>('.modal-footer button').forEach((button) => {
+      button.disabled = false;
+    });
     modal.querySelector<HTMLButtonElement>('.js-stay')?.focus();
   });
   modal.addEventListener('hidden.bs.modal', () => {
@@ -148,13 +165,17 @@ function showUnsavedAnswersModal(form: HTMLFormElement, link: HTMLAnchorElement)
     // A link that starts a download leaves the page in place, so hide the modal.
     bootstrapModal.hide();
     skipNextFormConfirmation();
-    window.location.assign(link.href);
+    // Replaying the click runs the link's own click handlers, which
+    // `location.assign()` would skip, and lets the browser follow the link.
+    confirmedLink = link;
+    link.click();
+    confirmedLink = null;
   });
   modal.querySelector('.js-save')?.addEventListener('click', () => {
     // Saving once the modal is gone leaves any browser validation message on
     // the form visible and focused. Clicking the real button keeps the form's
     // own click and submit handlers.
-    modal.addEventListener('hidden.bs.modal', () => saveButton?.click());
+    modal.addEventListener('hidden.bs.modal', () => saveButton?.click(), { once: true });
     bootstrapModal.hide();
   });
   bootstrapModal.show();
