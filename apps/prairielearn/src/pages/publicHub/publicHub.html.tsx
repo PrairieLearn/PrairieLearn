@@ -102,38 +102,37 @@ export function PublicHub({
                 <option value="copy">Can copy</option>
               </select>
             </div>
-            <div className="col-auto">
-              <button
-                id="hub-search-submit"
-                type="submit"
-                name="type"
-                value={filters.type}
-                className="btn btn-primary"
-              >
-                Search
+            <div id="hub-manual-submit" className="col-auto">
+              <button type="submit" className="btn btn-primary">
+                Apply filters
               </button>
             </div>
           </div>
           <p id="hub-search-error" className="text-danger mt-2 mb-0" role="status" hidden>
-            Search couldn’t update. Use the Search button to try again.
+            Filters couldn’t update. Try again.
           </p>
-          <div role="group" aria-label="Question type" className="d-flex flex-wrap gap-2 mt-3">
+          <fieldset className="d-flex flex-wrap gap-2 mt-3">
+            <legend className="visually-hidden">Question type</legend>
             {HubTypeFilterSchema.options.map((type) => (
-              <button
-                key={type}
-                type="submit"
-                name="type"
-                value={type}
-                aria-pressed={filters.type === type}
-                className={clsx(
-                  'btn btn-sm rounded-pill',
-                  filters.type === type ? 'btn-secondary' : 'btn-outline-secondary',
-                )}
-              >
-                {type === 'all' ? 'All' : typeBadges[type].label} ({results.counts[type]})
-              </button>
+              <span key={type}>
+                <input
+                  id={`hub-type-${type}`}
+                  type="radio"
+                  name="type"
+                  value={type}
+                  className="btn-check"
+                  defaultChecked={filters.type === type}
+                />
+                <label
+                  className="btn btn-sm btn-outline-secondary rounded-pill"
+                  htmlFor={`hub-type-${type}`}
+                >
+                  {type === 'all' ? 'All' : typeBadges[type].label} (
+                  <span data-hub-type-count>{results.counts[type]}</span>)
+                </label>
+              </span>
             ))}
-          </div>
+          </fieldset>
           <details className="mt-3" open={!!(filters.course || filters.institution)}>
             <summary className="fw-semibold">More filters</summary>
             <div className="row g-3 mt-1">
