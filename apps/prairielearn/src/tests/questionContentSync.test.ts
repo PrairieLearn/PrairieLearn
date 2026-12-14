@@ -574,6 +574,7 @@ describe('content-only question save', () => {
       .spyOn(courseModel, 'publishCourseSyncState')
       .mockRejectedValueOnce(new Error('Checkpoint failed'));
     await expect((await save(infoPath, fixed)).run()).rejects.toThrow('Checkpoint failed');
+    assert.deepEqual(await selectQuestionVersions(recoveringQuestion.id), versionsBeforeRecovery);
     assert.deepEqual(await metadataSnapshot(), beforeMetadata);
     assert.deepEqual(await util.dumpTableWithSchema('chunks', ChunkSchema), beforeChunks);
     assert.equal((await selectCourseById(courseId)).commit_hash, previousCommit);
