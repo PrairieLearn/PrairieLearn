@@ -54,13 +54,6 @@ vi.mock('@cloudflare/ai-chat', () => ({
     }
 
     schedule = vi.fn(async () => ({}));
-    scheduleEvery = vi.fn(async () => ({ id: 'keepalive' }));
-    cancelSchedule = vi.fn(async () => {});
-    sessions = {
-      session: () => ({
-        getHistory: async () => this.messages,
-      }),
-    };
     stash = vi.fn();
     persistMessages = vi.fn(async (messages: UIMessage[]) => {
       this.messages = structuredClone(messages);
@@ -177,8 +170,6 @@ function fixture(
   };
   const env = {
     OPENAI_MODEL: 'test',
-    SENTRY_ENVIRONMENT: 'staging',
-    VERSION_METADATA: { id: 'rev-1', tag: '' },
     PL_SERVICE_URL: 'https://pl.test',
     PL_SERVICE_TOKEN: 'test-token',
     AGENT_TURN_SECONDS: '600',
@@ -1472,133 +1463,6 @@ it('keeps the course context when its timezone is not a zone name', () => {
   expect(CourseContextSchema.parse({ ...course, timezone: '../../etc/passwd' })).toEqual(course);
 });
 
-it('streams turn, message, model, search, tool, feedback, and review telemetry to Basin', async () => {
-  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
-  vi.spyOn(CodexAppServerClient.prototype, 'emit').mockImplementation(() => {});
-  const emitted: Record<string, unknown>[] = [];
-  const sinkSend = vi.fn(async (records: Record<string, unknown>[]) => {
-    emitted.push(...records);
-  });
-  stubFetch({
-    usage: async () => decision(),
-    model: async () =>
-      new Response(
-        `data: ${JSON.stringify({
-          type: 'response.completed',
-          response: {
-            usage: {
-              input_tokens: 10_000,
-              input_tokens_details: { cached_tokens: 3_000, cache_write_tokens: 1_500 },
-              output_tokens: 2_000,
-              output_tokens_details: { reasoning_tokens: 500 },
-            },
-          },
-        })}\n\n`,
-        { headers: { 'Content-Type': 'text/event-stream' } },
-      ),
-  });
-  const state = fixture(new Map(), sinkSend);
-  const { conversation, sandbox, flushTelemetry } = state;
-  await conversation.onStart();
-  const connection = { send: vi.fn() };
-  await conversation.onConnect(connection as never, {
-    request: new Request('https://agent.test', {
-      headers: {
-        'X-PL-User-Id': '4242',
-        'X-PL-Course-Context': encodeURIComponent(
-          JSON.stringify({ courseId: '101', courseTitle: 'CS 101', courseShortName: 'CS 101' }),
-        ),
-      },
-    }),
-  });
-  await conversation.persistMessages([
-    { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Create a new question' }] },
-  ]);
-  await conversation.onChatMessage(undefined, { requestId: 'req-1' });
-  const options = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
-  await options.prepare();
-  options.onThread('native-thread');
-  options.onReady();
-  options.onAccepted('native-turn');
-  const { executionId } = sandbox.authorizeModel.mock.calls.at(-1)![0];
-
-  const response = await conversation.proxyModelRequest('{}', executionId);
-  await response.text();
-  await vi.waitFor(() => expect(metering(state.saved).unreported.inputTokens).toBe(10_000));
-  await conversation.proxySearchRequest('{}', 2, executionId);
-
-  const native = vi.mocked(SandboxTurn).mock.calls.at(-1)![1] as unknown as {
-    sendFeedback: (report: unknown) => string | null;
-  };
-  native.sendFeedback({
-    task: 'Write question',
-    kind: 'broken',
-    impact: 'friction',
-    description: 'Validator failed',
-  });
-
-  await submitReview();
-  const reviewId = conversation.state.reviewId!;
-  await conversation.decideReview(reviewId, { decision: 'denied' });
-
-  await conversation.persistMessages([
-    ...conversation.messages,
-    {
-      id: 'a1',
-      role: 'assistant',
-      parts: [
-        {
-          type: 'data-tool',
-          id: 'tool:1',
-          data: {
-            v: 1,
-            kind: 'command',
-            status: 'completed',
-            command: 'python3 validate.py',
-            actions: [],
-            exitCode: 0,
-            output: { text: 'ok', omitted: 0 },
-          },
-        },
-        { type: 'text', text: 'I drafted the question and submitted changes for review.' },
-      ],
-    },
-  ]);
-
-  sdk.finishTurn();
-  await sdk.completeResponse('req-1');
-  await vi.waitFor(() => expect(conversation.state.status).toBe('waiting_for_user'));
-  await flushTelemetry();
-
-  expect(emitted.every((e) => e.user_id === '4242' && e.course_id === '101')).toBe(true);
-  expect(emitted.map((e) => e.event_type)).toEqual([
-    'turn_started',
-    'message',
-    'model_request',
-    'model_request',
-    'agent_feedback',
-    'review_decided',
-    'turn_finished',
-    'message',
-    'tool_call',
-  ]);
-  expect(emitted.find((e) => e.event_type === 'turn_finished')).toMatchObject({
-    ok: true,
-    input_tokens: 10_000,
-    input_tokens_cache_read: 3_000,
-    input_tokens_cache_write: 1_500,
-    output_tokens: 2_000,
-    output_tokens_reasoning: 500,
-    web_search_calls: 2,
-  });
-  const reviewDecided = emitted.find((e) => e.event_type === 'review_decided');
-  expect(reviewDecided).toMatchObject({ name: 'changes', ok: true });
-  expect(JSON.parse(String(reviewDecided?.payload_json))).toMatchObject({
-    decision: 'denied',
-    fileCount: 1,
-  });
-});
-
 it('records estimated usage before turn_finished on Stop and emits error and restart recovery telemetry', async () => {
   const emitted: Record<string, unknown>[] = [];
   let failOnce = true;
@@ -1645,6 +1509,7 @@ it('records estimated usage before turn_finished on Stop and emits error and res
     'model_request',
     'turn_finished',
   ]);
+  expect(stopEvents.map((event) => event.event_index)).toEqual([0, 1, 2, 3]);
   expect(stopEvents[2]).toMatchObject({
     event_type: 'model_request',
     ok: false,

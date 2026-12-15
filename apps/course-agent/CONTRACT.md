@@ -228,4 +228,6 @@ Resume restores the checkpoint. To import newer local course files, start a new 
 
 ## Telemetry streaming
 
-When the optional `TELEMETRY` Basin pipeline binding is present, `Conversation` emits non-blocking event batches via `ctx.waitUntil` at turn boundaries (`turn_started`, `turn_finished`, `message`), model and search requests (`model_request`), extracted `data-tool` parts (`tool_call`), review settlements (`review_decided`), blocked/recovery transitions (`conversation_blocked`, `conversation_recovered`), and `agent_feedback`. Service secrets are redacted and `payload_json` is capped at 64 KiB; delivery is best-effort and never blocks or fails a turn.
+When the optional `TELEMETRY` Basin pipeline binding is present, `Conversation` emits non-blocking event batches via `ctx.waitUntil` at turn boundaries (`turn_started`, `turn_finished`, `message`), model and search requests (`model_request`), completed or interrupted tool calls (`tool_call`), review settlements (`review_decided`), blocked/recovery transitions (`conversation_blocked`, `conversation_recovered`), and `agent_feedback`. Service secrets are redacted and `payload_json` is capped at 64 KiB; delivery is best-effort and never blocks or fails a turn.
+
+Tool calls are timestamped when their final status is emitted. Within a turn, order events by `event_index` (zero-based), including events sharing a millisecond. The assistant message is recorded at turn end before `turn_finished`.

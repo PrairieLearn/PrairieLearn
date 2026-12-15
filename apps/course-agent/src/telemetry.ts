@@ -1,6 +1,4 @@
-import type { UIMessage } from 'ai';
-
-import { ToolCallSchema, type Usage } from '@prairielearn/course-agent-types';
+import type { ToolCall, Usage } from '@prairielearn/course-agent-types';
 
 import { redactSecrets } from './monitoring.js';
 
@@ -16,6 +14,7 @@ interface TelemetryEvent {
   user_id?: string;
   model?: string;
   turn_id?: string;
+  event_index?: number;
   event_type: string;
   name?: string;
   ok?: boolean;
@@ -46,6 +45,7 @@ interface TelemetryState {
   userId?: string;
   model?: string;
   turnId?: string;
+  firstEventIndex?: number;
 }
 
 interface TelemetrySink {
@@ -79,7 +79,7 @@ function toTelemetryEvents(
   inputs: TelemetryInput[],
   timestamp = new Date().toISOString(),
 ): TelemetryEvent[] {
-  return inputs.map(({ usage, payload, ...rest }) => {
+  return inputs.map(({ usage, payload, ...rest }, index) => {
     const payloadJson = serializePayload(payload);
     return {
       timestamp,
@@ -90,6 +90,9 @@ function toTelemetryEvents(
       ...(state.userId ? { user_id: state.userId } : {}),
       ...(state.model ? { model: state.model } : {}),
       ...(state.turnId ? { turn_id: state.turnId } : {}),
+      ...(state.firstEventIndex !== undefined
+        ? { event_index: state.firstEventIndex + index }
+        : {}),
       ...rest,
       ...(usage
         ? {
@@ -106,78 +109,64 @@ function toTelemetryEvents(
   });
 }
 
-/** Extract one `tool_call` input per `data-tool` part on a turn's assistant output. */
-export function toolCallInputs(parts: UIMessage['parts']): TelemetryInput[] {
-  const inputs: TelemetryInput[] = [];
-  for (const part of parts) {
-    if (part.type !== 'data-tool') continue;
-    const id = 'id' in part && typeof part.id === 'string' ? part.id : undefined;
-    const parsed = ToolCallSchema.safeParse(part.data);
-    if (!parsed.success) continue;
-    const tool = parsed.data;
-    switch (tool.kind) {
-      case 'command':
-        inputs.push({
-          event_type: 'tool_call',
-          name: 'commandExecution',
-          ok: tool.status === 'completed' && (tool.exitCode === null || tool.exitCode === 0),
-          payload: {
-            id,
-            command: tool.command,
-            exitCode: tool.exitCode,
-            status: tool.status,
-            actions: tool.actions,
-          },
-        });
-        break;
-      case 'fileChange':
-        inputs.push({
-          event_type: 'tool_call',
-          name: 'fileChange',
-          ok: tool.status === 'completed',
-          payload: {
-            id,
-            status: tool.status,
-            fileCount: tool.changes.length + tool.omittedChanges,
-            changes: tool.changes.map(({ path, change, added, removed }) => ({
-              path,
-              change,
-              added,
-              removed,
-            })),
-          },
-        });
-        break;
-      case 'tool':
-        inputs.push({
-          event_type: 'tool_call',
-          name: tool.server ? `${tool.server}.${tool.tool}` : tool.tool,
-          ok: !tool.error && tool.status === 'completed',
-          payload: {
-            id,
-            status: tool.status,
-            server: tool.server,
-            tool: tool.tool,
-            arguments: tool.arguments,
-            error: tool.error,
-          },
-        });
-        break;
-      case 'compaction':
-        inputs.push({
-          event_type: 'tool_call',
-          name: 'contextCompaction',
-          ok: tool.status === 'completed',
-          payload: { id, status: tool.status },
-        });
-        break;
-      default: {
-        const exhaustive: never = tool;
-        throw new Error(`Unhandled tool kind: ${String(exhaustive)}`);
-      }
+export function toolCallInput(id: string, tool: ToolCall): TelemetryInput {
+  switch (tool.kind) {
+    case 'command':
+      return {
+        event_type: 'tool_call',
+        name: 'commandExecution',
+        ok: tool.status === 'completed' && (tool.exitCode === null || tool.exitCode === 0),
+        payload: {
+          id,
+          command: tool.command,
+          exitCode: tool.exitCode,
+          status: tool.status,
+          actions: tool.actions,
+        },
+      };
+    case 'fileChange':
+      return {
+        event_type: 'tool_call',
+        name: 'fileChange',
+        ok: tool.status === 'completed',
+        payload: {
+          id,
+          status: tool.status,
+          fileCount: tool.changes.length + tool.omittedChanges,
+          changes: tool.changes.map(({ path, change, added, removed }) => ({
+            path,
+            change,
+            added,
+            removed,
+          })),
+        },
+      };
+    case 'tool':
+      return {
+        event_type: 'tool_call',
+        name: tool.server ? `${tool.server}.${tool.tool}` : tool.tool,
+        ok: !tool.error && tool.status === 'completed',
+        payload: {
+          id,
+          status: tool.status,
+          server: tool.server,
+          tool: tool.tool,
+          arguments: tool.arguments,
+          error: tool.error,
+        },
+      };
+    case 'compaction':
+      return {
+        event_type: 'tool_call',
+        name: 'contextCompaction',
+        ok: tool.status === 'completed',
+        payload: { id, status: tool.status },
+      };
+    default: {
+      const exhaustive: never = tool;
+      throw new Error(`Unhandled tool kind: ${String(exhaustive)}`);
     }
   }
-  return inputs;
 }
 
 /** Dispatch telemetry off the turn critical path without propagating sink or serialization failures. */

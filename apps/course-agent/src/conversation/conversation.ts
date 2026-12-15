@@ -50,7 +50,7 @@ import {
 } from '../sandbox/codex.js';
 import type { CourseSource } from '../sandbox/sandbox.js';
 import { SandboxTurn } from '../sandbox/turn.js';
-import { type TelemetryInput, sendTelemetry, toolCallInputs } from '../telemetry.js';
+import { type TelemetryInput, sendTelemetry, toolCallInput } from '../telemetry.js';
 
 import { migrateAssessmentAllowAccess } from './assessment-allow-access-migration.js';
 import {
@@ -381,6 +381,7 @@ interface ActiveTurn {
   finishing: boolean;
   feedbackSent: number;
   turnUsage: Usage;
+  nextEventIndex: number;
   previousAssistantId: string | null;
   previousAssistantParts: number;
 }
@@ -474,6 +475,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   private emit(inputs: TelemetryInput[], turnId = this.active?.executionId) {
+    const turn = this.active?.executionId === turnId ? this.active : null;
+    const firstEventIndex = turn?.nextEventIndex;
+    if (turn) turn.nextEventIndex += inputs.length;
     sendTelemetry(
       this.env,
       this.ctx,
@@ -483,6 +487,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         userId: this._record?.userId,
         model: this._record?.config.model,
         turnId,
+        firstEventIndex,
       },
       inputs,
     );
@@ -1347,6 +1352,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
       (report) => this.reportFeedback(feedback, report),
+      (id, call) => this.emit([toolCallInput(id, call)]),
     ));
     let nativeThreadId = this.record.nativeThreadId;
     const executionId = crypto.randomUUID();
@@ -1441,6 +1447,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       finishing: false,
       feedbackSent: 0,
       turnUsage: emptyUsage(),
+      nextEventIndex: 0,
       previousAssistantId: previousAssistant?.id ?? null,
       previousAssistantParts: previousAssistant?.parts.length ?? 0,
     };
@@ -1592,6 +1599,16 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const turnOk = !result.error && !result.stopped;
     this.emit(
       [
+        ...(assistant && newParts.length > 0
+          ? [
+              {
+                event_type: 'message',
+                name: 'assistant',
+                ok: turnOk,
+                payload: { id: assistant.id, role: assistant.role, parts: newParts },
+              },
+            ]
+          : []),
         {
           event_type: 'turn_finished',
           name: result.phase,
@@ -1612,17 +1629,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
             ...(sentryEventId ? { sentryEventId } : {}),
           },
         },
-        ...(assistant && newParts.length > 0
-          ? [
-              {
-                event_type: 'message',
-                name: 'assistant',
-                ok: turnOk,
-                payload: { id: assistant.id, role: assistant.role, parts: newParts },
-              },
-              ...toolCallInputs(newParts),
-            ]
-          : []),
       ],
       active.executionId,
     );

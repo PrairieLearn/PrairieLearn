@@ -1,4 +1,4 @@
-import type { UIMessage } from 'ai';
+import type { ToolCall } from '@prairielearn/course-agent-types';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('cloudflare:workers', () => ({
@@ -10,7 +10,7 @@ vi.mock('cloudflare:workers', () => ({
   },
 }));
 
-const { sendTelemetry, serializePayload, toolCallInputs } = await import('./telemetry.js');
+const { sendTelemetry, serializePayload, toolCallInput } = await import('./telemetry.js');
 
 const state = {
   conversationId: 'conv-123',
@@ -47,10 +47,9 @@ describe('telemetry', () => {
     });
   });
 
-  it('extracts all ToolCall variants into tool_call inputs', () => {
-    const parts: UIMessage['parts'] = [
+  it('maps tool outcomes to telemetry', () => {
+    const calls: { id: string; data: ToolCall }[] = [
       {
-        type: 'data-tool',
         id: 'tool:cmd-fail',
         data: {
           v: 1,
@@ -63,7 +62,6 @@ describe('telemetry', () => {
         },
       },
       {
-        type: 'data-tool',
         id: 'tool:cmd-interrupted',
         data: {
           v: 1,
@@ -76,7 +74,6 @@ describe('telemetry', () => {
         },
       },
       {
-        type: 'data-tool',
         id: 'tool:edit',
         data: {
           v: 1,
@@ -96,7 +93,6 @@ describe('telemetry', () => {
         },
       },
       {
-        type: 'data-tool',
         id: 'tool:dyn',
         data: {
           v: 1,
@@ -110,7 +106,6 @@ describe('telemetry', () => {
         },
       },
       {
-        type: 'data-tool',
         id: 'tool:compact',
         data: {
           v: 1,
@@ -120,7 +115,7 @@ describe('telemetry', () => {
       },
     ];
 
-    const extracted = toolCallInputs(parts);
+    const extracted = calls.map(({ id, data }) => toolCallInput(id, data));
     expect(extracted.map((e) => ({ name: e.name, ok: e.ok }))).toEqual([
       { name: 'commandExecution', ok: false },
       { name: 'commandExecution', ok: false },

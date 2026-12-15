@@ -95,6 +95,7 @@ function runner({
     stopProcesses: vi.fn(async () => {}),
   } as unknown as DurableObjectStub<CourseSandbox>;
   const feedback: AgentFeedback[] = [];
+  const onToolFinished = vi.fn();
   const native = new CodexAppServerClient(
     sandbox,
     { ...unusedCourseTools, ...courseTools },
@@ -109,8 +110,17 @@ function runner({
       };
     },
     (report) => `feedback-${feedback.push(report)}`,
+    onToolFinished,
   );
-  return { sandbox, native, commands, emit, feedback, disconnect: () => socket.close() };
+  return {
+    sandbox,
+    native,
+    commands,
+    emit,
+    feedback,
+    onToolFinished,
+    disconnect: () => socket.close(),
+  };
 }
 
 const thread = {
@@ -337,7 +347,7 @@ describe('course agent turns', () => {
   });
 
   it('streams tool calls as parts replaced on completion, leaving reviews to the review card', async () => {
-    const { sandbox, native, emit } = runner();
+    const { sandbox, native, emit, onToolFinished } = runner();
     const accepted = Promise.withResolvers<undefined>();
     const turn = new SandboxTurn(
       sandbox,
@@ -373,6 +383,7 @@ describe('course agent turns', () => {
       aggregatedOutput: 'q1\n',
       exitCode: 0,
     });
+    await vi.waitFor(() => expect(onToolFinished).toHaveBeenCalledOnce());
     item('item/started', { ...review, status: 'inProgress' });
     item('item/completed', { ...review, status: 'completed', success: true });
     item('item/completed', {
@@ -389,6 +400,11 @@ describe('course agent turns', () => {
       params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } },
     });
     await turn.finished;
+    expect(onToolFinished.mock.calls).toMatchObject([
+      ['tool:ls', { status: 'completed' }],
+      ['tool:empty-review', { status: 'failed' }],
+      ['tool:stuck', { status: 'interrupted' }],
+    ]);
     const chunks: UIMessageChunk[] = [];
     for await (const chunk of turn.stream) chunks.push(chunk);
     expect(chunks.filter((chunk) => chunk.type === 'data-tool')).toMatchObject([
