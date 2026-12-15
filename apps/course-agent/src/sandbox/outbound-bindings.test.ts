@@ -39,7 +39,12 @@ vi.mock('cloudflare:workers', () => ({
   WorkerEntrypoint: class {},
   exports: workerExports,
 }));
-vi.mock('@cloudflare/sandbox', () => ({ DirectoryBackup: vi.fn(), Files: vi.fn() }));
+vi.mock('@cloudflare/sandbox', () => ({
+  DirectoryBackup: vi.fn(),
+  Files: class {
+    writeFile = vi.fn();
+  },
+}));
 
 function createSandbox() {
   const intercepted: string[] = [];

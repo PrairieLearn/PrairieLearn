@@ -11,6 +11,7 @@ import { QuestionContainer } from '../../components/QuestionContainer.js';
 import { selectPrintFormQuestions } from '../../models/print-form-question.js';
 import { getPrintFormUrl } from '../client/url.js';
 import { config } from '../config.js';
+import { formatPoints } from '../format.js';
 import { FatalQuestionRenderError, getAndRenderVariant } from '../question-render.js';
 import type { ResLocalsForPage } from '../res-locals.js';
 
@@ -255,6 +256,8 @@ export interface RenderPrintFormQuestionsOptions {
   /** Stops queueing and preparing questions once the request is aborted. */
   signal: AbortSignal;
   defaultQuestionBlockSize?: QuestionBlockSize;
+  showQuestionPoints?: boolean;
+  showQuestionTitles?: boolean;
   questionBlockSizeOverrides?: ReadonlyMap<string, QuestionBlockSize>;
   excludedQuestionNumbers?: ReadonlySet<string>;
   document?: PrintDocument;
@@ -267,6 +270,8 @@ async function renderPrintFormQuestionsUnbounded(
   {
     signal,
     defaultQuestionBlockSize = 'auto',
+    showQuestionPoints = true,
+    showQuestionTitles = !!resLocals.assessment.show_question_titles,
     questionBlockSizeOverrides = new Map(),
     excludedQuestionNumbers = new Set(),
     document = 'assessment',
@@ -373,9 +378,11 @@ async function renderPrintFormQuestionsUnbounded(
 
       extraHeaderHtmls.push(extraHeadersHtml);
 
+      const points = printableQuestion.print_form_question.max_points;
       const questionHtml = QuestionContainer({
         resLocals: {
           ...renderLocals,
+          assessment: { ...renderLocals.assessment, show_question_titles: showQuestionTitles },
           ...renderState,
           answerHtml:
             document === 'answer_key' && answerHtml.trim() === ''
@@ -386,7 +393,9 @@ async function renderPrintFormQuestionsUnbounded(
           issues: [],
         },
         questionContext: 'student_exam',
-        questionNumber: printableQuestion.print_form_question.question_number,
+        questionNumber: showQuestionPoints
+          ? `${base.questionNumber} (${formatPoints(points)} ${points === 1 ? 'point' : 'points'})`
+          : base.questionNumber,
         showFooter: false,
       }).toString();
 
@@ -412,7 +421,7 @@ async function renderPrintFormQuestionsUnbounded(
       });
       previousZoneId = printableQuestion.zone?.id;
       questionResults.push({ ...base, status: 'rendered' });
-      maxPoints += printableQuestion.print_form_question.max_points;
+      maxPoints += points;
     } catch (error) {
       if (!(error instanceof FatalQuestionRenderError)) throw error;
       questionResults.push({

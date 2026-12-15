@@ -82,6 +82,7 @@ interface PrintPreparationProps {
   courseInstanceId: string;
   displayTimezone: string;
   hasRandomization: boolean;
+  assessmentShowQuestionTitles: boolean;
   groupWork: boolean;
   canEditPrintForms: boolean;
   requireHonorCode: boolean;
@@ -119,6 +120,7 @@ function PrintPreparation({
   courseInstanceId,
   displayTimezone,
   hasRandomization,
+  assessmentShowQuestionTitles,
   groupWork,
   canEditPrintForms,
   requireHonorCode,
@@ -200,7 +202,11 @@ function PrintPreparation({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const validForm = forms.data.some((form) => form.id === formId);
   const [document, setDocument] = useState<PrintDocument>('assessment');
-  const defaultSettings = { ...DEFAULT_PRINT_SETTINGS, includeHonorCode: requireHonorCode };
+  const defaultSettings = {
+    ...DEFAULT_PRINT_SETTINGS,
+    includeHonorCode: requireHonorCode,
+    showQuestionTitles: assessmentShowQuestionTitles,
+  };
   const currentForm = forms.data.find((form) => form.id === formId);
   const settings = currentForm?.settings ?? defaultSettings;
   const questionSelectionLocked = currentForm?.question_selection_locked_at != null;
@@ -233,21 +239,32 @@ function PrintPreparation({
   const nextFormFocusRef = useRef<string | null>(null);
   const formToFocusRef = useRef<{ id: string; waitForSelection: boolean } | null>(null);
   const [formFocusRequest, setFormFocusRequest] = useState(0);
+  function getFormValues(savedSettings: PrintSettings) {
+    return {
+      ...savedSettings,
+      showQuestionTitles: savedSettings.showQuestionTitles ?? assessmentShowQuestionTitles,
+    };
+  }
+  const formValues = getFormValues(settings);
   const formMethods = useForm<PrintSettings>({
-    defaultValues: settings,
-    values: settings,
+    defaultValues: formValues,
+    values: formValues,
     // A shared form can refresh while this instructor is editing it.
     resetOptions: { keepDirtyValues: true },
   });
   const {
     handleSubmit,
-    reset,
     watch,
     getValues,
     setValue,
     trigger,
     formState: { dirtyFields, isDirty, isSubmitting },
   } = formMethods;
+
+  function resetFormValues(savedSettings: PrintSettings) {
+    formMethods.reset(getFormValues(savedSettings), { keepDirtyValues: false });
+  }
+
   const questionSizes = watch('questionSizes');
   const excludedQuestions = watch('excludedQuestions');
   const excludedQuestionNumbers = new Set(excludedQuestions);
@@ -744,7 +761,7 @@ function PrintPreparation({
     reuseCachedPreview(nextUrl);
     previewSelectionRef.current = { formId: id, document };
     setPreviewUrl(nextUrl);
-    reset(next, { keepDirtyValues: false });
+    resetFormValues(next);
     setSelectedQuestion(null);
     setDismissedReviewWarning(null);
     setPreview(null);
@@ -1003,7 +1020,7 @@ function PrintPreparation({
       if (replacement) {
         switchForm(selectedId, selected.settings);
       } else {
-        reset(selected.settings, { keepDirtyValues: false });
+        resetFormValues(selected.settings);
       }
       if (identityWasDirty) {
         setValue('identityFields', identityDraft, { shouldDirty: true });
@@ -1080,7 +1097,7 @@ function PrintPreparation({
         },
         expectedSettings: settings,
       });
-      reset(updated.settings, { keepDirtyValues: false });
+      resetFormValues(updated.settings);
       if (
         field !== 'identityFields' &&
         !saveIdentityDraft &&
@@ -1163,7 +1180,7 @@ function PrintPreparation({
           await questions.refetch();
         }
       }
-      reset(values, { keepDirtyValues: false });
+      resetFormValues(values);
       if (nextFormId) {
         const nextPreview = invalidateFormPreview(nextFormId, values);
         if (snapshotStale) stalePreviewRefreshesRef.current.set(nextFormId, nextPreview.key);
@@ -1175,7 +1192,7 @@ function PrintPreparation({
         const latest = await forms.refetch();
         const saved = latest.data?.find((form) => form.id === formId);
         if (saved && error.message.includes(PRINT_QUESTION_SELECTION_LOCKED_MESSAGE)) {
-          reset(saved.settings, { keepDirtyValues: false });
+          resetFormValues(saved.settings);
         }
       }
       throw error;
@@ -1378,7 +1395,7 @@ function PrintPreparation({
                   onArchive={({ id, label }) => openFormAction({ action: 'archive', id, label })}
                 />
                 <PaperLayoutCard
-                  settings={settings}
+                  settings={formValues}
                   settingsLocked={settingsLocked}
                   mixedPaperSizes={mixedPaperSizes}
                   canEditPrintForms={canEditPrintForms}
