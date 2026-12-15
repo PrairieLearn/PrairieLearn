@@ -1,5 +1,4 @@
 # ruff:file-ignore[unused-import]
-# pyright: reportUnusedImport=false
 import pytest
 
 

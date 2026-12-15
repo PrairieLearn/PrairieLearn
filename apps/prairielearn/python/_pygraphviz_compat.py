@@ -33,4 +33,4 @@ def patch_pygraphviz() -> None:
             return None
         return original_draw(self, path=path, format=format, prog=prog, args=args)
 
-    pygraphviz.AGraph.draw = draw
+    pygraphviz.AGraph.draw = draw  # ty: ignore[invalid-assignment]

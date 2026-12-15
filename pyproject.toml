@@ -56,6 +56,7 @@ dev = [
   "sqlfluff==4.3.0",
   "squawk-cli==2.66.0",
   "tomlkit==0.15.1",
+  "ty==1.0.0",
   "types-chevron==0.14.2.20260408",
   "types-lxml==2026.2.16",
   "types-pygments==2.21.0.20260819",
@@ -272,10 +273,11 @@ exclude = [
   "./exampleCourse/questions/demo/autograder/python/square/tests/initial_code.py",
 ]
 
-[tool.pyright]
-venvPath = "."
-venv = ".venv"
-typeCheckingMode = "strict"
+[tool.ty.environment]
+python-version = "3.13"
+extra-paths = ["./apps/prairielearn/python"]
+
+[tool.ty.src]
 include = [
   "./apps/prairielearn/elements",
   "./apps/prairielearn/python",
@@ -284,37 +286,23 @@ include = [
   "./graders",
   "./scripts",
 ]
-ignore = [
+exclude = [
   "./apps/prairielearn/elements/pl-drawing", # requires refactor
   "./apps/prairielearn/elements/pl-prairiedraw-figure", # deprecated
   "./exampleCourse/questions/**/tests", # autograder tests, use different dependencies
 ]
-extraPaths = ["./apps/prairielearn/python"]
-pythonVersion = "3.13"
-executionEnvironments = [
-  # TODO: after https://github.com/tamasfe/taplo/issues/332, split with newlines
-  { root = "./graders/python", reportUntypedNamedTuple = "none", reportUntypedFunctionDecorator = "none", reportUnnecessaryComparison = "none", reportUnnecessaryIsInstance = "none", reportMissingTypeArgument = "none", extraPaths = [
 
-  ] },
-  { root = "./graders/c", reportArgumentType = "none", reportOperatorIssue = "none", reportAttributeAccessIssue = "none", reportIndexIssue = "none", reportCallIssue = "none", reportMissingTypeArgument = "none", extraPaths = [
+[tool.ty.rules]
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
 
-  ] },
-  { root = "./exampleCourse/questions", reportArgumentType = "none", reportUnknownParameterType = "none", reportMissingParameterType = "none", reportOperatorIssue = "none", reportCallIssue = "none", reportConstantRedefinition = "none" },
-]
-reportUnnecessaryTypeIgnoreComment = "error"
-# These rules would require significant changes
-reportUnknownMemberType = "none"
-reportUnknownArgumentType = "none"
-reportUnknownVariableType = "none"
-# These rules don't provide much value
-reportPrivateUsage = "none"
-reportUnnecessaryIsInstance = "none"
-reportUnknownLambdaType = "none"
-# These rules require improved upstream type annotations
-reportMissingTypeStubs = "none"
-reportMissingTypeArgument = "none"
-reportOperatorIssue = "information"
-reportUnknownParameterType = "information"
+# Example course questions are written for readability, not strict typing.
+[[tool.ty.overrides]]
+include = ["./exampleCourse/questions/**"]
+
+[tool.ty.overrides.rules]
+invalid-argument-type = "ignore"
+not-callable = "ignore"
 
 [tool.pytest]
 pythonpath = ["apps/prairielearn/python"]

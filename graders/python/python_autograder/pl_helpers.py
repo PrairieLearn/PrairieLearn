@@ -85,7 +85,8 @@ def name(name: str) -> Callable[..., Callable[..., None]]:
     def decorator(f: Callable[..., T]) -> Callable[..., None]:
         @wraps(f)
         def wrapped(test_instance: Any) -> None:
-            Feedback.set_name(f.__name__)
+            # https://github.com/astral-sh/ty/issues/1495
+            Feedback.set_name(f.__name__)  # ty: ignore[missing-attribute]
             if test_instance.total_iters > 1 and getattr(
                 test_instance, "print_iteration_prefix", True
             ):
