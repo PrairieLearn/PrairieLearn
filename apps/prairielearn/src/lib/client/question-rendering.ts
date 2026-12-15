@@ -174,6 +174,8 @@ export function replaceCanvasesWithImages(
   const collect = (root: ParentNode) => {
     const canvases = [...root.querySelectorAll('canvas')].filter(
       // A canvas has no layout box when it or an ancestor has display: none.
+      // Printing and AI grading intentionally skip these canvases based on screen
+      // layout, even if print CSS would reveal them.
       (canvas) => canvas.width > 0 && canvas.height > 0 && canvas.getClientRects().length > 0,
     );
     for (const canvas of canvases) {
