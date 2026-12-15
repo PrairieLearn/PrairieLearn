@@ -355,6 +355,13 @@ const ClipSchema = z.object({ text: z.string(), omitted: z.number().int().nonneg
 
 export type Clip = z.infer<typeof ClipSchema>;
 
+export const PreviewViewportSchema = z.enum(['compact', 'standard', 'wide']);
+export type PreviewViewport = z.infer<typeof PreviewViewportSchema>;
+export const PREVIEW_WIDTHS = { compact: 600, standard: 900, wide: 1200 } satisfies Record<
+  PreviewViewport,
+  number
+>;
+
 /**
  * One Codex tool call as chat history shows it, in a `data-tool` part keyed by the Codex item
  * ID. Fields come from Codex's own item, and the browser derives labels from them, so labels
@@ -413,6 +420,10 @@ export const ToolCallSchema = z
         tool: z.string(),
         /** JSON arguments, or plain text such as a search query or a path. */
         arguments: ClipSchema,
+        screenshots: z
+          .array(z.object({ id: z.uuid(), viewport: PreviewViewportSchema }))
+          .max(3)
+          .optional(),
         output: ClipSchema.nullable(),
         error: z.string().nullable(),
       }),

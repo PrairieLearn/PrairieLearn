@@ -21,6 +21,7 @@ import {
   type CourseActionOutcome,
   type CourseActionResult,
   type CourseActionReview,
+  MAX_ATTACHMENT_BYTES,
   type PageCatalog,
   type RequestChangesResult,
   type ReviewDecision,
@@ -40,6 +41,13 @@ import {
   steerTag,
 } from '@prairielearn/course-agent-types';
 
+import {
+  buildPlTargetUrl,
+  isAllowedCoursePreviewPath,
+  parsePreviewPath,
+  sanitizePreviewResponse,
+} from '../browser/preview-requests.js';
+import { QuestionBrowser } from '../browser/question-browser.js';
 import { feedbackReporter, logEvent, reportError } from '../monitoring.js';
 import {
   type AgentFeedback,
@@ -48,12 +56,6 @@ import {
   type ToolReply,
   type TurnInput,
 } from '../sandbox/codex.js';
-import {
-  buildPlTargetUrl,
-  isAllowedCoursePreviewPath,
-  parsePreviewPath,
-  sanitizePreviewResponse,
-} from '../sandbox/preview-requests.js';
 import type { CourseSource } from '../sandbox/sandbox.js';
 import { SandboxTurn } from '../sandbox/turn.js';
 
@@ -363,6 +365,7 @@ type ConversationRecord = RecordData &
   );
 
 interface ActiveTurn {
+  browser: QuestionBrowser;
   /** Authorizes this turn's model requests; requests made outside a turn are refused. */
   executionId: string;
   requestId: string;
@@ -453,8 +456,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   private autoApprovingReviewId: string | null = null;
   /** In-flight approval request, so overlapping decisions wait for PrairieLearn's answer. */
   private applyingReview: Promise<void> | null = null;
-  private previewAssetsPrefix: string | undefined;
-  private previewAvailable = true;
   private readonly uploadQuota = new UploadQuota(async () => {
     // The delimiter leaves out thumbnails, which are one level down and don't count.
     const { objects } = await this.env.CHECKPOINTS.list({
@@ -1094,6 +1095,13 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     }
   }
 
+  private get questionBrowser() {
+    if (!this.active || this.active.finishing || this.active.stop) {
+      throw new Error('No active turn.');
+    }
+    return this.active.browser;
+  }
+
   /** Proxies question preview requests for this course during an active turn. */
   async proxyPreviewRequest(
     request: {
@@ -1297,24 +1305,35 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
         migrateAssessmentAllowAccess: (request) =>
           migrateAssessmentAllowAccess({ ...this.prairieLearnContext(), request }),
-        previewQuestion: ({ question }) =>
-          previewQuestion({
-            context: this.prairieLearnContext(),
-            sandbox: this.sandbox,
-            source: this.record.config,
-            question,
-            previewAvailable: this.previewAvailable,
-            onAssetsPrefix: async (assetsPrefix) => {
-              this.previewAssetsPrefix = assetsPrefix;
-              if (this.active && this.previewAvailable) {
-                await this.sandbox.authorizePreview({
-                  conversationId: this.name,
-                  executionId: this.active.executionId,
-                  assetsPrefix,
-                });
-              }
-            },
-          }),
+        previewQuestion: ({ question }) => {
+          const browser = this.questionBrowser;
+          return browser.run(() =>
+            previewQuestion({
+              context: this.prairieLearnContext(),
+              sandbox: this.sandbox,
+              source: this.record.config,
+              question,
+              open: (url, prefix) => browser.open(url, prefix),
+            }),
+          );
+        },
+        browserTool: async (tool, actions, viewport) => {
+          const browser = this.questionBrowser;
+          const reply = await browser.run(() => browser.execute(tool, actions, viewport));
+          // Keep image bytes out of chat history. Storage limits must not block the model's inspection.
+          if (reply.screenshots) {
+            await Promise.all(
+              reply.screenshots.map(async (shot) => {
+                try {
+                  shot.id = await this.storeScreenshot(shot.bytes);
+                } catch (error) {
+                  this.reportError(error);
+                }
+              }),
+            );
+          }
+          return reply;
+        },
         requestCourseAction: (request) => this.requestCourseAction(request),
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
@@ -1340,17 +1359,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           conversationId: this.name,
           executionId,
         });
-        try {
-          await this.sandbox.authorizePreview({
-            conversationId: this.name,
-            executionId,
-            assetsPrefix: this.previewAssetsPrefix,
-          });
-          this.previewAvailable = true;
-        } catch {
-          // A pre-deploy CourseSandbox DO still running an active sandbox lacks authorizePreview.
-          this.previewAvailable = false;
-        }
         const toWrite = [...attachmentsToWrite(earlier, null, startup), ...attachments];
         if (toWrite.length > 0) await this.sandbox.writeAttachments(this.name, toWrite);
         if (reviewResultDelivery) await this.advanceLocalBaseline(reviewResultDelivery.review);
@@ -1411,6 +1419,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       log,
     });
     const active: ActiveTurn = {
+      browser: new QuestionBrowser(this.env, this.name, executionId),
       executionId,
       requestId: options.requestId,
       startedAt,
@@ -1523,6 +1532,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   /** The single completion path chooses waiting, startup cleanup, or deadline shutdown. */
   private async finishTurn(active: ActiveTurn) {
     const result = await active.execution.finished;
+    const closingBrowser = active.browser
+      .close()
+      .catch((error: unknown) => this.reportError(error));
     logEvent('turn_finished', {
       conversationId: this.name,
       phase: result.phase,
@@ -1554,7 +1566,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     );
     if (this.active !== active) return;
     try {
-      await active.stop;
+      await Promise.all([active.stop, closingBrowser]);
     } finally {
       this.active = null;
       active.released.resolve(undefined);
@@ -1568,6 +1580,22 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     } else {
       this.setRecord({ ...this.record, lifecycle: { status: 'waiting_for_user' } });
       await this.scheduleDeadline('idle');
+    }
+  }
+
+  private async storeScreenshot(bytes: Buffer) {
+    if (bytes.length > MAX_ATTACHMENT_BYTES || !(await this.uploadQuota.reserve(bytes.length))) {
+      return;
+    }
+    const id = crypto.randomUUID();
+    try {
+      await this.env.CHECKPOINTS.put(uploadKey(this.name, id), bytes, {
+        httpMetadata: { contentType: 'image/jpeg' },
+      });
+      return id;
+    } catch (error) {
+      await this.uploadQuota.release(bytes.length);
+      throw error;
     }
   }
 

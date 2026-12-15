@@ -24,6 +24,9 @@ const sdk = vi.hoisted(() => ({
   continuationCallback: () => Promise.resolve(),
 }));
 
+vi.mock('cloudflare:workers', () => ({ exports: {} }));
+vi.mock('@cloudflare/playwright', () => ({ launch: vi.fn() }));
+
 vi.mock('agents', () => ({ callable: () => (method: unknown) => method }));
 
 vi.mock('@cloudflare/ai-chat', () => ({
@@ -151,7 +154,6 @@ function fixture(saved = new Map<string, unknown>()) {
     checkpoint: vi.fn(async () => ({ id: 'checkpoint' })),
     destroy: vi.fn(),
     authorizeModel: vi.fn(async (_config: { executionId: string }) => {}),
-    authorizePreview: vi.fn(async (_config: { executionId: string }) => {}),
     hasUnsavedPathChanges: vi.fn(async () => false),
     captureReview: vi.fn(async () => ({
       type: 'github',
@@ -1475,7 +1477,7 @@ it('proxies allowed question preview requests only during the active turn for th
     });
     void initial;
     const state = await runningConversation(saved);
-    const { executionId } = state.sandbox.authorizePreview.mock.calls.at(-1)![0];
+    const { executionId } = state.sandbox.authorizeModel.mock.calls.at(-1)![0];
 
     const ok = await state.conversation.proxyPreviewRequest(
       {

@@ -1,9 +1,10 @@
 import * as Sentry from '@sentry/cloudflare';
 import { expect, it, vi } from 'vitest';
 
+import { CourseAgentPreviewOutbound } from '../browser/outbound.js';
 import { sentryOptions } from '../monitoring.js';
 
-import { CourseAgentPreviewOutbound, CourseSandbox } from './sandbox.js';
+import { CourseSandbox } from './sandbox.js';
 
 // workerd's loopback bindings create native Fetchers, and Container methods reject any other
 // object, including a Proxy around one. Track the Fetchers the bindings created to check the same.
@@ -97,7 +98,7 @@ function createSandbox() {
   return { sandbox, intercepted };
 }
 
-it('routes a GitHub course, the model, and previews through native Fetchers', async () => {
+it('routes a GitHub course and the model through native Fetchers', async () => {
   const { sandbox, intercepted } = createSandbox();
 
   await sandbox.prepare(
@@ -105,22 +106,15 @@ it('routes a GitHub course, the model, and previews through native Fetchers', as
     null,
   );
   await sandbox.authorizeModel({ model: 'gpt', conversationId: 'c', executionId: 'e' });
-  await sandbox.authorizePreview({ conversationId: 'c', executionId: 'e' });
-
-  expect(intercepted).toEqual([
-    'repository.internal:80',
-    'model.internal:80',
-    'preview.internal:80',
-  ]);
+  expect(intercepted).toEqual(['repository.internal:80', 'model.internal:80']);
 });
 
 it('fetches static assets without credentials and forwards preview routes to Conversation', async () => {
   const proxyPreviewRequest = vi.fn(async () => new Response('<html>preview</html>'));
   const outbound = new CourseAgentPreviewOutbound(
     {
-      props: { sandboxId: 's', conversationId: 'c', executionId: 'e' },
+      props: { conversationId: 'c', executionId: 'e' },
     } as unknown as ExecutionContext<{
-      sandboxId: string;
       conversationId: string;
       executionId: string;
     }>,

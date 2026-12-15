@@ -232,9 +232,16 @@ export function toolCallFromItem(
       };
     }
     case 'dynamicToolCall': {
-      const output = item.contentItems
-        ?.flatMap((content) => (content.text === undefined ? [] : [content.text]))
-        .join('\n');
+      // Snapshots and images belong to the model. Keep browser errors in the activity feed.
+      const browser =
+        item.namespace === 'question_browser' ||
+        (item.namespace === null && item.tool === 'preview_question');
+      const output =
+        browser && item.success !== false
+          ? undefined
+          : item.contentItems
+              ?.flatMap((content) => (content.text === undefined ? [] : [content.text]))
+              .join('\n');
       return {
         v: 1,
         kind: 'tool',

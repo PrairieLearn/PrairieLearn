@@ -3,8 +3,8 @@ import {
   normalizeQuestionQid,
 } from '@prairielearn/course-agent-types';
 
+import { PREVIEW_ORIGIN, buildPlTargetUrl } from '../browser/preview-requests.js';
 import type { ToolReply } from '../sandbox/codex.js';
-import { PREVIEW_ORIGIN, buildPlTargetUrl } from '../sandbox/preview-requests.js';
 import type { CourseSandbox, CourseSource } from '../sandbox/sandbox.js';
 
 import { type PrairieLearnContext, authHeaders, errorMessage } from './prairielearn.js';
@@ -16,26 +16,18 @@ export async function previewQuestion({
   sandbox,
   source,
   question,
-  previewAvailable = true,
-  onAssetsPrefix,
+  open,
 }: {
   context: PrairieLearnContext;
   sandbox: DurableObjectStub<CourseSandbox>;
   source: CourseSource;
   question: string;
-  previewAvailable?: boolean;
-  onAssetsPrefix?: (assetsPrefix: string) => Promise<void>;
+  open: (url: string, assetsPrefix?: string) => Promise<string>;
 }): Promise<ToolReply> {
   if (!context.courseId) {
     return {
       success: false,
       text: 'Question previews are unavailable. Reload the PrairieLearn page.',
-    };
-  }
-  if (!previewAvailable) {
-    return {
-      success: false,
-      text: 'Question previews are unavailable in this sandbox session. Start a new conversation to preview questions in the browser.',
     };
   }
   const qid = normalizeQuestionQid(question);
@@ -85,16 +77,11 @@ export async function previewQuestion({
   }
 
   const preview = QuestionPreviewResponseSchema.parse(await response.json());
-  if (preview.assetsPrefix && preview.assetsPrefix !== '/assets') {
-    await onAssetsPrefix?.(preview.assetsPrefix);
-  }
-
   const unsavedChanges = await sandbox
     .hasUnsavedPathChanges(source, `questions/${preview.qid}`, preview.commitHash ?? undefined)
     .catch(() => false);
 
   const lines = [
-    `Preview URL: ${PREVIEW_ORIGIN}${preview.previewPath}`,
     `Question: ${preview.qid}${preview.title ? ` (${preview.title})` : ''}`,
     unsavedChanges
       ? `Checkout status: questions/${preview.qid} has unsaved edits in your checkout. This preview renders the version currently synced in PrairieLearn; save and sync with request_changes first to preview new edits.`
@@ -114,9 +101,13 @@ export async function previewQuestion({
       ),
     );
   }
-  lines.push(
-    'Open this URL with `agent-browser open "<url>"` to inspect the rendered page, test answers with Save & Grade, try New variant, check `agent-browser errors` / `agent-browser console`, or capture a screenshot with `agent-browser screenshot` and inspect the PNG.',
-  );
-
+  try {
+    lines.push(await open(PREVIEW_ORIGIN + preview.previewPath, preview.assetsPrefix ?? undefined));
+  } catch (error) {
+    lines.push(
+      'Could not open preview: ' + (error instanceof Error ? error.message : String(error)),
+    );
+    return { success: false, text: lines.join('\n') };
+  }
   return { success: true, text: lines.join('\n') };
 }

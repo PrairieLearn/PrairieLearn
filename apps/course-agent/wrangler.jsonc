@@ -13,9 +13,11 @@
     // A Cloudflare instance type (lite or standard-1 through standard-4), or a custom size as JSON.
     "SANDBOX_INSTANCE_TYPE": "{\"vcpu\":4,\"memoryMib\":6144,\"diskMb\":12000}",
     "SENTRY_ENVIRONMENT": "development",
+    "LOCAL_PREVIEW_BROWSER": "true",
     // The PrairieLearn origin that receives usage reports and the Worker's other requests.
     "PL_SERVICE_URL": "http://localhost:3000"
   },
+  "browser": { "binding": "BROWSER" },
   "version_metadata": {
     "binding": "VERSION_METADATA"
   },
@@ -84,6 +86,7 @@
         // A Cloudflare instance type (lite or standard-1 through standard-4), or a custom size as JSON.
         "SANDBOX_INSTANCE_TYPE": "{\"vcpu\":4,\"memoryMib\":6144,\"diskMb\":12000}",
         "SENTRY_ENVIRONMENT": "staging",
+        "LOCAL_PREVIEW_BROWSER": "false",
         "PL_SERVICE_URL": "https://staging.prairielearn.com"
       },
       "secrets": {
@@ -134,6 +137,7 @@
           "bucket_name": "prairielearn-course-agent-checkpoints-staging"
         }
       ],
+      "browser": { "binding": "BROWSER" },
       "version_metadata": {
         "binding": "VERSION_METADATA"
       }
@@ -147,6 +151,7 @@
         // A Cloudflare instance type (lite or standard-1 through standard-4), or a custom size as JSON.
         "SANDBOX_INSTANCE_TYPE": "{\"vcpu\":4,\"memoryMib\":6144,\"diskMb\":12000}",
         "SENTRY_ENVIRONMENT": "production",
+        "LOCAL_PREVIEW_BROWSER": "false",
         "PL_SERVICE_URL": "https://us.prairielearn.com"
       },
       "secrets": {
@@ -197,6 +202,7 @@
           "bucket_name": "prairielearn-course-agent-checkpoints-production"
         }
       ],
+      "browser": { "binding": "BROWSER" },
       "version_metadata": {
         "binding": "VERSION_METADATA"
       }

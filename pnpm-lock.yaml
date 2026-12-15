@@ -314,6 +314,9 @@ importers:
       '@cloudflare/ai-chat':
         specifier: 0.12.3
         version: 0.12.3(@ai-sdk/react@4.0.189(react@19.3.1)(zod@4.6.7))(agents@0.34.1(@ai-sdk/provider@4.0.39)(@ai-sdk/react@4.0.189(react@19.3.1)(zod@4.6.7))(@babel/core@8.0.6)(@babel/runtime@7.29.16)(@modelcontextprotocol/client@2.4.0)(@modelcontextprotocol/server@2.4.0)(ai@7.0.184(zod@4.6.7))(react@19.3.1)(rolldown@1.2.16)(vite@8.3.5(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.105.0)(tsx@4.23.15)(yaml@2.9.1))(zod@4.6.7))(ai@7.0.184(zod@4.6.7))(react@19.3.1)
+      '@cloudflare/playwright':
+        specifier: 1.4.0
+        version: 1.4.0(playwright-core@1.65.1)
       '@cloudflare/sandbox':
         specifier: 1.0.3
         version: 1.0.3
@@ -366,6 +369,9 @@ importers:
       oxfmt:
         specifier: ^0.80.0
         version: 0.80.0
+      playwright-core:
+        specifier: ^1.65.1
+        version: 1.65.1
       ts-morph:
         specifier: ^28.0.0
         version: 28.0.0
@@ -3573,6 +3579,14 @@ packages:
   '@cloudflare/kv-asset-handler@0.5.0':
     resolution: {integrity: sha512-jxQYkj8dSIzc0cD6cMMNdOc1UVjqSqu8BZdor5s8cGjW2I8BjODt/kWPVdY+u9zj3ms75Q5qaZgnxUad83+eAg==}
     engines: {node: '>=22.0.0'}
+
+  '@cloudflare/playwright@1.4.0':
+    resolution: {integrity: sha512-VQa2JawivLEsKutCzY7ctwx/ZeAgorjpr3rLZ3mxnaBJWQawDYGTcUwBi2c24z24/UtKrJrWnrwYqlAfQaYwvw==}
+    peerDependencies:
+      playwright-core: '*'
+    peerDependenciesMeta:
+      playwright-core:
+        optional: true
 
   '@cloudflare/sandbox@1.0.3':
     resolution: {integrity: sha512-QbpiKDVztiRSG3CETxsocYc16CviM0tV2DzPU9MIcAX09Ee+j7MDS5ec6gJfMCv+rDd1hOGvOJOQ4ztCTuZj2Q==}
@@ -12447,6 +12461,10 @@ snapshots:
       react: 19.3.1
 
   '@cloudflare/kv-asset-handler@0.5.0': {}
+
+  '@cloudflare/playwright@1.4.0(playwright-core@1.65.1)':
+    optionalDependencies:
+      playwright-core: 1.65.1
 
   '@cloudflare/sandbox@1.0.3':
     dependencies:

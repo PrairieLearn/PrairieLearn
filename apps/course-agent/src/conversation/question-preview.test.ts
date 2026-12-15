@@ -8,7 +8,7 @@ import {
   isPublicPreviewAssetPath,
   parsePreviewPath,
   sanitizePreviewResponse,
-} from '../sandbox/preview-requests.js';
+} from '../browser/preview-requests.js';
 import type { CourseSandbox } from '../sandbox/sandbox.js';
 
 import { previewQuestion } from './question-preview.js';
@@ -123,7 +123,7 @@ describe('question preview helpers', () => {
     expect(external.headers.get('Location')).toBe('https://evil.example/phish');
   });
 
-  it('returns preview URL, passes synced commit hash, and distinguishes old PL servers', async () => {
+  it('opens a preview, passes synced commit hash, and distinguishes old PL servers', async () => {
     const commitHash = 'b'.repeat(40);
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
@@ -149,7 +149,7 @@ describe('question preview helpers', () => {
       )
       .mockResolvedValueOnce(Response.json({ message: 'Not found.' }, { status: 404 }));
 
-    const onAssetsPrefix = vi.fn(async () => {});
+    const open = vi.fn(async () => 'Rendered snapshot');
     const hasUnsavedPathChanges = vi.fn(async () => true);
     const sandbox = { hasUnsavedPathChanges } as unknown as DurableObjectStub<CourseSandbox>;
     const context = {
@@ -166,7 +166,7 @@ describe('question preview helpers', () => {
         sandbox,
         source,
         question: 'questions/addVectors/',
-        onAssetsPrefix,
+        open,
       });
 
       expect(reply.success).toBe(true);
@@ -175,18 +175,20 @@ describe('question preview helpers', () => {
         'questions/addVectors',
         commitHash,
       );
-      expect(reply.text).toContain(
-        'Preview URL: http://preview.internal/pl/course/1/course_agent/tools/question/42/preview',
+      expect(reply.text).toContain('Rendered snapshot');
+      expect(open).toHaveBeenCalledWith(
+        'http://preview.internal/pl/course/1/course_agent/tools/question/42/preview',
+        '/custom-assets',
       );
       expect(reply.text).toContain('has unsaved edits in your checkout');
       expect(reply.text).toContain('line 5:3 [warning] Use pl-figure instead of img.');
-      expect(onAssetsPrefix).toHaveBeenCalledWith('/custom-assets');
 
       const oldServer = await previewQuestion({
         context,
         sandbox,
         source,
         question: 'addVectors',
+        open,
       });
       expect(oldServer).toEqual({
         success: false,

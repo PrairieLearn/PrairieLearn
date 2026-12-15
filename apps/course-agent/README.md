@@ -61,7 +61,7 @@ Each review supports at most 100 changed files, with a 1 MiB limit on each origi
 
 ## Sandbox image
 
-The sandbox image (`container/Dockerfile`) is Debian slim with Codex's app server, headless Chromium with `agent-browser`, a few CLI tools, and Python with pandas and numpy for analyzing course data. It has no Node.js, so the agent can't run `node`, `npm`, or `npx`. Each sandbox installs the Codex config from `container/codex-config.toml` into its workspace, and installs it again after restoring a checkpoint.
+The sandbox image (`container/Dockerfile`) is Debian slim with Codex's app server, a few CLI tools, and Python with pandas and numpy for analyzing course data. It has no Node.js, so the agent can't run `node`, `npm`, or `npx`. Each sandbox installs the Codex config from `container/codex-config.toml` into its workspace, and installs it again after restoring a checkpoint.
 
 PrairieLearn sends the course's timezone with the course context. New threads get rules for stating times in it, and before starting each runner the sandbox sets its system timezone (`/etc/localtime` and `/etc/timezone`) to it, or to UTC when the zone is missing or unknown. Codex tells the model the date and zone from that clock, including in threads that started before the zone was known or before it changed, and commands such as `date` print course-local times. A changed zone reaches the clock when the next runner starts.
 
@@ -90,7 +90,7 @@ Skills in `container/skills/` are copied to `/etc/codex/skills`, where Codex loa
 - `copy-course-instance-to-new-term` copies a course instance for a new term: it maps every date onto the new term's academic calendar by week of instruction and removes per-student rules.
 - `share-course-content` shares questions with other courses or publicly, shares assessments and course instances publicly and stops sharing.
 
-Skills must work with what the sandbox has: the course checkout, the tools in the image, web search, `preview_question` with `agent-browser` for synced question previews, and the course data tools. The agent can't sync the course itself, so a skill has it submit edits for review and preview synced questions or tell staff what else to check afterwards.
+Skills must work with what the sandbox has: the course checkout, the tools in the image, web search, browser tools for synced question previews, and the course data tools. The agent can't sync the course itself, so a skill has it submit edits for review and preview synced questions or tell staff what else to check afterwards.
 
 ## Web access
 
@@ -104,7 +104,15 @@ The Worker serves both tools from PrairieLearn's internal tool routes (`/pl/cour
 
 `migrate_assessment_allow_access` converts an assessment's legacy `allowAccess` rules to `accessControl` with PrairieLearn's converter, the one behind the **Migrate to modern format** button. The Worker sends the rules the model gives it, with the model's fallback release date, to `/pl/course/:course_id/course_agent/tools/migrate_assessment_allow_access`, which is authenticated and authorized like the course data tools and changes no course files. The model gets the `accessControl` array with the converter's notes, or the converter's errors when the rules can't be converted, and edits `infoAssessment.json` itself.
 
-`preview_question` resolves a synced question in the conversation's course through `POST /pl/course/:course_id/course_agent/tools/preview_question`, returning HTML lint diagnostics, sync status, and a `http://preview.internal/...` URL. Inside the offline sandbox, `agent-browser` opens that URL through `CourseAgentPreviewOutbound` (`preview.internal:80`), which fetches public static assets without credentials and proxies question preview routes (`/pl/course/:course_id/course_agent/tools/question/:question_id/preview` and its client/generated/element files) through `Conversation` only while a turn is active. PrairieLearn renders the question container without navigation chrome, using the conversation owner's non-administrator permissions, and the container never sees `PL_SERVICE_TOKEN` or session cookies.
+### Question previews
+
+`preview_question` resolves the synced question through PrairieLearn and opens a fresh page. The Conversation Durable Object launches Cloudflare Browser Run through `@cloudflare/playwright` on the first preview, reuses the session within the turn and closes it when the turn ends. `question_browser.interact` performs ordered actions on the current page. `question_browser.snapshot` returns controls and browser errors. `question_browser.screenshot` returns a full-page JPEG at a standard viewport of 900 CSS pixels. Use `viewport: "all"` to capture compact (600), standard (900), and wide (1200) views of the same variant. Captures restore the original viewport. The activity feed references the images through authenticated conversation uploads. They count against the conversation attachment limits. If storage is unavailable, Codex still receives the images.
+
+Browser Run routes HTTP requests for `preview.internal` to `CourseAgentPreviewOutbound` and denies other HTTP and HTTPS destinations. The Worker serves public assets without credentials. Conversation checks the active execution and course before adding service authentication to preview requests. PrairieLearn renders and grades as the conversation owner without administrator access. The browser receives neither the service token nor instructor session cookies.
+
+Locally, run the same development commands above. Wrangler downloads Chrome on first use. Set `X_BROWSER_HEADFUL=true` to watch it. The default local configuration uses Playwright request interception with the same outbound Worker because local Chrome lacks Browser Run's outbound bindings. Use trusted local course content. Staging and production set `LOCAL_PREVIEW_BROWSER` to `false` and require managed routing and guardrails.
+
+### Course actions
 
 For changes outside the course files, such as closing an issue, adding students to a student label, managing publishing extensions, or changing assessment instance time limits, the Worker fetches PrairieLearn's action catalog at thread start and registers one deferred dynamic tool per action under the `course_actions` namespace. Unless the conversation is set to always approve, the chat shows a card asking the instructor, and the action runs, as the conversation's owner, once they approve it. The Worker fetches the catalog and runs actions through PrairieLearn's internal tools route (`/pl/course/:course_id/course_agent/tools/actions`), authenticated the same way. See [Actions](CONTRACT.md#actions).
 

@@ -15,6 +15,7 @@ import { SandboxTurn } from './turn.js';
 
 /** `history` lists thread items newest first, as thread/items/list returns them. */
 const unusedCourseTools: CourseTools = {
+  browserTool: async () => ({ success: false, text: 'Not used in this test' }),
   listCourseDatasets: async (): Promise<ToolReply> => ({
     success: false,
     text: 'Not used in this test',
@@ -510,26 +511,40 @@ describe('course agent turns', () => {
         return { success: true, text: `Wrote rows for ${dataset}` };
       }),
       migrateAssessmentAllowAccess: vi.fn(async () => ({ success: true, text: 'Migrated' })),
+      browserTool: vi.fn(async () => ({
+        success: true,
+        text: 'Captured a screenshot.',
+        screenshots: (['compact', 'standard', 'wide'] as const).map((viewport) => ({
+          viewport,
+          bytes: Buffer.from(viewport),
+        })),
+      })),
       previewQuestion: vi.fn(async ({ question }: { question: string }) => ({
         success: true,
-        text: `Preview URL: http://preview.internal/pl/course/1/course_agent/tools/question/7/preview (${question})`,
+        text: `Rendered question (${question})`,
       })),
     };
     const { native, commands, emit } = runner({ courseTools });
     await native.connect();
     await native.thread(thread);
     expect(commands.find((command) => command.method === 'thread/start')?.params).toMatchObject({
+      config: { 'features.code_mode.direct_only_tool_namespaces': ['question_browser'] },
       dynamicTools: [
         { name: 'list_course_datasets' },
         { name: 'get_course_data' },
         { name: 'migrate_assessment_allow_access' },
         { name: 'preview_question' },
+        {
+          type: 'namespace',
+          name: 'question_browser',
+          tools: [{ name: 'snapshot' }, { name: 'interact' }, { name: 'screenshot' }],
+        },
         { name: 'offer_page' },
         { name: 'offer_reload' },
         { name: 'report_feedback' },
       ],
     });
-    const call = (id: number, tool: string, args: unknown) =>
+    const call = (id: number, tool: string, args: unknown, namespace: string | null = null) =>
       emit({
         id,
         method: 'item/tool/call',
@@ -537,7 +552,7 @@ describe('course agent turns', () => {
           threadId: 'thread',
           turnId: 'turn',
           callId: `call-${id}`,
-          namespace: null,
+          namespace,
           tool,
           arguments: args,
         },
@@ -552,8 +567,16 @@ describe('course agent turns', () => {
     call(13, 'get_course_data', { filters: [] });
     call(14, 'preview_question', { question: 'addVectors' });
     call(15, 'preview_question', { question: '   ' });
+    call(16, 'screenshot', { viewport: 'all' }, 'question_browser');
+    call(18, 'screenshot', { viewport: 'phone' }, 'question_browser');
+    call(
+      17,
+      'interact',
+      { actions: [{ type: 'navigate', url: 'https://example.com' }] },
+      'question_browser',
+    );
     const replies = () => commands.filter((command) => 'result' in command);
-    await vi.waitFor(() => expect(replies()).toHaveLength(6));
+    await vi.waitFor(() => expect(replies()).toHaveLength(9));
     expect(courseTools.listCourseDatasets).toHaveBeenCalledOnce();
     expect(courseTools.previewQuestion).toHaveBeenCalledWith({ question: 'addVectors' });
     expect(courseTools.getCourseData).toHaveBeenCalledWith({
@@ -575,10 +598,25 @@ describe('course agent turns', () => {
       contentItems: [
         {
           type: 'inputText',
-          text: 'Preview URL: http://preview.internal/pl/course/1/course_agent/tools/question/7/preview (addVectors)',
+          text: 'Rendered question (addVectors)',
         },
       ],
     });
+    expect(byId[16]).toEqual({
+      success: true,
+      contentItems: [
+        { type: 'inputText', text: 'Captured a screenshot.' },
+        { type: 'inputText', text: 'compact (600 px)' },
+        { type: 'inputImage', imageUrl: 'data:image/jpeg;base64,Y29tcGFjdA==' },
+        { type: 'inputText', text: 'standard (900 px)' },
+        { type: 'inputImage', imageUrl: 'data:image/jpeg;base64,c3RhbmRhcmQ=' },
+        { type: 'inputText', text: 'wide (1200 px)' },
+        { type: 'inputImage', imageUrl: 'data:image/jpeg;base64,d2lkZQ==' },
+      ],
+    });
+    expect(byId[17]).toMatchObject({ success: false });
+    expect(courseTools.browserTool).toHaveBeenCalledExactlyOnceWith('screenshot', [], 'all');
+    expect(byId[18]).toMatchObject({ success: false });
     expect(byId[15]).toMatchObject({ success: false });
     expect(byId[12]).toEqual({
       success: false,
@@ -833,6 +871,11 @@ describe('course agent turns', () => {
           { name: 'get_course_data' },
           { name: 'migrate_assessment_allow_access' },
           { name: 'preview_question' },
+          {
+            type: 'namespace',
+            name: 'question_browser',
+            tools: [{ name: 'snapshot' }, { name: 'interact' }, { name: 'screenshot' }],
+          },
           {
             name: 'offer_page',
             inputSchema: {

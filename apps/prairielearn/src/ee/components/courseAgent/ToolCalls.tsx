@@ -2,8 +2,15 @@ import clsx from 'clsx';
 import { Fragment, type ReactNode, useEffect, useId, useState } from 'react';
 import { z } from 'zod';
 
-import { type Clip, type ToolCall, normalizeQuestionQid } from '@prairielearn/course-agent-types';
+import {
+  type Clip,
+  PREVIEW_WIDTHS,
+  type PreviewViewport,
+  type ToolCall,
+  normalizeQuestionQid,
+} from '@prairielearn/course-agent-types';
 
+import { ImageViewer } from './Attachments.js';
 import { ChatDiff, preloadDiffHighlighting } from './ChatDiff.js';
 
 /** Where the sandbox keeps the agent's skills, which staff cannot see. */
@@ -17,6 +24,68 @@ const isCourseData = (call: ToolCall) =>
 
 /** Reading its skills is how the agent checks how this kind of work is done. */
 const usesSkills = (call: ToolCall) => call.kind === 'command' && call.command.includes(SKILLS_DIR);
+
+const InteractionSchema = z.object({
+  actions: z
+    .array(
+      z.object({
+        type: z.enum(['click', 'fill', 'select', 'press']),
+        target: z.object({ name: z.string().optional() }),
+        key: z.string().optional(),
+      }),
+    )
+    .min(1),
+});
+
+function browserActions(text: string): Action[] {
+  try {
+    return InteractionSchema.parse(JSON.parse(text)).actions.map(
+      ({ type, target, key }): Action => {
+        const name = target.name ? ['“' + target.name + '”'] : null;
+        switch (type) {
+          case 'fill':
+            return {
+              verb: type,
+              subject: name ?? ['an input'],
+              tally: { noun: 'input' },
+              showsArguments: true,
+            };
+          case 'click':
+            return {
+              verb: type,
+              subject: name ?? ['a control'],
+              tally: { noun: 'control' },
+              showsArguments: true,
+            };
+          case 'select':
+            return {
+              verb: type,
+              subject: ['an option'],
+              tally: { noun: 'option' },
+              showsArguments: true,
+            };
+          case 'press':
+            return {
+              verb: type,
+              subject: [key ?? 'a key'],
+              tally: { noun: 'key' },
+              showsArguments: true,
+            };
+        }
+      },
+    );
+  } catch {
+    // The arguments may be incomplete while streaming, or clipped in history.
+    return [
+      {
+        verb: 'interact with',
+        subject: ['the question'],
+        tally: { words: 'the question' },
+        showsArguments: true,
+      },
+    ];
+  }
+}
 
 const PreviewArgumentsSchema = z.object({ question: z.string().min(1) });
 
@@ -36,6 +105,13 @@ const VERBS = {
   call: ['Calling', 'Called'],
   check: ['Checking', 'Checked'],
   preview: ['Previewing', 'Previewed'],
+  inspect: ['Inspecting', 'Inspected'],
+  capture: ['Capturing', 'Captured'],
+  fill: ['Filling', 'Filled'],
+  click: ['Clicking', 'Clicked'],
+  select: ['Selecting', 'Selected'],
+  press: ['Pressing', 'Pressed'],
+  'interact with': ['Interacting with', 'Interacted with'],
   'look up': ['Looking up', 'Looked up'],
   summarize: ['Summarizing', 'Summarized'],
 } satisfies Record<string, [running: string, done: string]>;
@@ -215,6 +291,31 @@ function classify(call: ToolCall): Action[] {
       if (isCourseData(call)) {
         const words = 'course data';
         return [{ verb: 'look up', subject: [words], tally: { words } }];
+      }
+      if (call.server === 'question_browser') {
+        if (call.tool === 'interact') return browserActions(call.arguments.text);
+        if (call.tool === 'snapshot') {
+          return [
+            {
+              verb: 'inspect',
+              subject: ['the question'],
+              tally: { words: 'the question' },
+              showsArguments: true,
+            },
+          ];
+        }
+        if (call.tool === 'screenshot') {
+          const all =
+            call.screenshots?.length === 3 || /"viewport"\s*:\s*"all"/.test(call.arguments.text);
+          return [
+            {
+              verb: all ? 'check' : 'capture',
+              subject: all ? ['question layout at 3 screen sizes'] : ['a screenshot'],
+              tally: all ? { words: 'question layout at 3 screen sizes' } : { noun: 'screenshot' },
+              showsArguments: true,
+            },
+          ];
+        }
       }
       if (call.server === null && call.tool === 'preview_question') {
         let question: string | undefined;
@@ -521,9 +622,9 @@ function failureNote(call: ToolCall) {
 }
 
 /** What a step's line opens to show, or nothing when that would only repeat the line. */
-function stepDetails(call: ToolCall) {
+function stepDetails(call: ToolCall, uploadsUrl: string) {
   const failure = failureNote(call);
-  const details = toolCallDetails(call);
+  const details = toolCallDetails(call, uploadsUrl);
   if (!failure && !details) return undefined;
   return (
     <div className="d-flex flex-column gap-1 my-1">
@@ -534,8 +635,18 @@ function stepDetails(call: ToolCall) {
 }
 
 /** One call in the list of steps, which opens to show its command, output, or changes. */
-function Step({ call, live, ongoing }: { call: ToolCall; live: boolean; ongoing: boolean }) {
-  return <Fold {...stepLine(call, live, ongoing)}>{stepDetails(call)}</Fold>;
+function Step({
+  call,
+  live,
+  ongoing,
+  uploadsUrl,
+}: {
+  uploadsUrl: string;
+  call: ToolCall;
+  live: boolean;
+  ongoing: boolean;
+}) {
+  return <Fold {...stepLine(call, live, ongoing)}>{stepDetails(call, uploadsUrl)}</Fold>;
 }
 
 /**
@@ -564,10 +675,12 @@ function summarize(calls: ToolCall[], live: boolean) {
  */
 export function ToolCalls({
   calls,
+  uploadsUrl,
   live,
   ongoing,
 }: {
   calls: ToolCall[];
+  uploadsUrl: string;
   /** Whether the agent is still working on this message; otherwise a running call was cut off. */
   live: boolean;
   /** Whether the agent may add more steps to this run, because nothing follows it yet. */
@@ -590,7 +703,7 @@ export function ToolCalls({
   if (calls.length === 1) {
     return (
       <div>
-        <Fold {...stepLine(calls[0], live, ongoing)}>{stepDetails(calls[0])}</Fold>
+        <Fold {...stepLine(calls[0], live, ongoing)}>{stepDetails(calls[0], uploadsUrl)}</Fold>
       </div>
     );
   }
@@ -620,6 +733,7 @@ export function ToolCalls({
             <li key={i} className="course-agent-step px-2 py-1">
               <Step
                 call={call}
+                uploadsUrl={uploadsUrl}
                 live={live}
                 // The latest step reads as the line above it does, so the two never disagree.
                 ongoing={ongoing && i === calls.length - 1}
@@ -632,7 +746,38 @@ export function ToolCalls({
   );
 }
 
-function toolCallDetails(call: ToolCall) {
+function ScreenshotGallery({
+  shots,
+  uploadsUrl,
+}: {
+  shots: { id: string; viewport: PreviewViewport }[];
+  uploadsUrl: string;
+}) {
+  const [image, setImage] = useState<{ url: string; filename: string } | null>(null);
+  return (
+    <div className="d-flex gap-2">
+      {shots.map(({ id, viewport }) => {
+        const url = `${uploadsUrl}/${id}`;
+        const label = `${viewport} · ${PREVIEW_WIDTHS[viewport]} px`;
+        return (
+          <button
+            key={id}
+            type="button"
+            className="btn btn-light border p-1 flex-fill small"
+            style={{ minWidth: 0, flexBasis: 0 }}
+            onClick={() => setImage({ url, filename: `question-${viewport}.jpg` })}
+          >
+            <img className="w-100 object-fit-contain" height="96" src={url} alt="" />
+            <span className="small">{label}</span>
+          </button>
+        );
+      })}
+      <ImageViewer image={image} show={image !== null} onHide={() => setImage(null)} />
+    </div>
+  );
+}
+
+function toolCallDetails(call: ToolCall, uploadsUrl: string) {
   switch (call.kind) {
     case 'command':
       return (
@@ -676,6 +821,31 @@ function toolCallDetails(call: ToolCall) {
         </>
       );
     case 'tool': {
+      if (
+        call.server === 'question_browser' &&
+        call.tool === 'screenshot' &&
+        call.screenshots?.length
+      ) {
+        return <ScreenshotGallery shots={call.screenshots} uploadsUrl={uploadsUrl} />;
+      }
+      if (
+        call.server === 'question_browser' &&
+        call.tool === 'interact' &&
+        call.status === 'completed'
+      ) {
+        const actions = browserActions(call.arguments.text);
+        if (actions.length < 2) return null;
+        return (
+          <ol className="small mb-0">
+            {actions.map((action, i) => (
+              // oxlint-disable-next-line react/no-array-index-key
+              <li key={i}>
+                <ClauseLabel clauses={[action]} wordFor={(verb) => VERBS[verb][1]} />
+              </li>
+            ))}
+          </ol>
+        );
+      }
       const args = argumentsAddDetail(call);
       if (!args && !call.output && !call.error) return null;
       return (

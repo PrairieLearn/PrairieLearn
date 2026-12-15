@@ -10,8 +10,11 @@ import {
   type NavigationPart,
   type NavigationTarget,
   NavigationTargetSchema,
+  PREVIEW_WIDTHS,
   type PageCatalog,
   type PlanPart,
+  type PreviewViewport,
+  PreviewViewportSchema,
   type ToolCall,
 } from '@prairielearn/course-agent-types';
 
@@ -119,6 +122,60 @@ const AllowAccessMigrationArguments = z.strictObject({
     ),
 });
 export type AllowAccessMigrationRequest = z.infer<typeof AllowAccessMigrationArguments>;
+const BrowserTarget = z.union([
+  z.strictObject({ selector: z.string().min(1).max(500).describe('CSS selector') }),
+  z.strictObject({
+    role: z.enum([
+      'button',
+      'link',
+      'checkbox',
+      'radio',
+      'textbox',
+      'spinbutton',
+      'combobox',
+      'option',
+      'slider',
+      'tab',
+      'switch',
+      'listbox',
+      'searchbox',
+    ]),
+    name: z.string().max(500),
+  }),
+]);
+const BrowserArguments = z.strictObject({
+  actions: z
+    .array(
+      z.discriminatedUnion('type', [
+        z.strictObject({ type: z.literal('click'), target: BrowserTarget }),
+        z.strictObject({
+          type: z.literal('fill'),
+          target: BrowserTarget,
+          value: z.string().max(10000),
+        }),
+        z.strictObject({
+          type: z.literal('select'),
+          target: BrowserTarget,
+          value: z.string().max(500),
+        }),
+        z.strictObject({
+          type: z.literal('press'),
+          target: BrowserTarget,
+          key: z.string().max(100),
+        }),
+      ]),
+    )
+    .min(1)
+    .max(12),
+});
+export type BrowserAction = z.infer<typeof BrowserArguments>['actions'][number];
+export type BrowserTool = 'snapshot' | 'interact' | 'screenshot';
+
+const ScreenshotArguments = z.strictObject({
+  viewport: PreviewViewportSchema.or(z.literal('all')).optional(),
+});
+export type ScreenshotViewport = PreviewViewport | 'all';
+
 const PreviewQuestionArguments = z.strictObject({
   question: z
     .string()
@@ -196,6 +253,11 @@ export interface CourseTools {
   listCourseDatasets(): Promise<ToolReply>;
   getCourseData(request: CourseDataRequest): Promise<ToolReply>;
   migrateAssessmentAllowAccess(request: AllowAccessMigrationRequest): Promise<ToolReply>;
+  browserTool(
+    tool: BrowserTool,
+    actions: BrowserAction[],
+    viewport?: ScreenshotViewport,
+  ): Promise<ToolReply>;
   previewQuestion(request: PreviewQuestionRequest): Promise<ToolReply>;
   requestCourseAction(request: CourseActionRequest): Promise<ToolReply>;
 }
@@ -247,6 +309,7 @@ export interface TurnInput {
 
 /** The model receives the reply as the tool result; it does not wait for an instructor. */
 export interface ToolReply {
+  screenshots?: { viewport: PreviewViewport; bytes: Buffer; id?: string }[];
   success: boolean;
   text: string;
 }
@@ -262,6 +325,7 @@ export class CodexAppServerClient {
   private newThread = false;
   private parts = new Map<string, 'text' | 'reasoning'>();
   /** Calls Codex has started but not finished, by history part ID. */
+  private screenshotRefs = new Map<string, { viewport: PreviewViewport; id: string }[]>();
   private runningTools = new Map<string, ToolCall>();
   /** Chat parts for steered messages Codex has acknowledged but the agent has not read, by tag. */
   private undeliveredSteers = new Map<string, UIMessageChunk>();
@@ -286,6 +350,7 @@ export class CodexAppServerClient {
     this.terminal = Promise.withResolvers<undefined>();
     this.turnId = null;
     this.parts.clear();
+    this.screenshotRefs.clear();
     this.runningTools.clear();
     this.undeliveredSteers.clear();
     // A cancelled stream could not clear its plan, so the next turn does. Its message ID cannot say
@@ -340,7 +405,16 @@ export class CodexAppServerClient {
       const reply = await this.callTool(value);
       return {
         success: reply.success,
-        contentItems: [{ type: 'inputText', text: reply.text }],
+        contentItems: [
+          { type: 'inputText', text: reply.text },
+          ...(reply.screenshots ?? []).flatMap(({ viewport, bytes }) => [
+            { type: 'inputText' as const, text: `${viewport} (${PREVIEW_WIDTHS[viewport]} px)` },
+            {
+              type: 'inputImage' as const,
+              imageUrl: 'data:image/jpeg;base64,' + bytes.toString('base64'),
+            },
+          ]),
+        ],
       } satisfies DynamicToolCallResponse;
     });
     rpc.listen();
@@ -436,6 +510,36 @@ export class CodexAppServerClient {
       return await replyWithError(() =>
         this.courseTools.requestCourseAction({ action: call.data.tool, input: input.data }),
       );
+    }
+    if (call.data.namespace === 'question_browser') {
+      switch (call.data.tool) {
+        case 'screenshot': {
+          const request = ScreenshotArguments.safeParse(call.data.arguments);
+          if (!request.success) return invalidArguments(request.error);
+          const reply = await replyWithError(() =>
+            this.courseTools.browserTool('screenshot', [], request.data.viewport),
+          );
+          const refs = reply.screenshots?.flatMap(({ id, viewport }) =>
+            id ? [{ id, viewport }] : [],
+          );
+          if (refs?.length) this.screenshotRefs.set(call.data.callId, refs);
+          return reply;
+        }
+        case 'snapshot':
+        case 'interact': {
+          const tool = call.data.tool;
+          const request = (tool === 'interact' ? BrowserArguments : z.strictObject({})).safeParse(
+            call.data.arguments,
+          );
+          if (!request.success) return invalidArguments(request.error);
+          return await replyWithError(() =>
+            this.courseTools.browserTool(
+              tool,
+              'actions' in request.data ? request.data.actions : [],
+            ),
+          );
+        }
+      }
     }
     if (call.data.namespace !== null) {
       throw new Error(`Unknown tool: ${call.data.namespace}.${call.data.tool}`);
@@ -559,7 +663,11 @@ export class CodexAppServerClient {
     const settings = {
       model: config.model,
       // Terra charges higher rates above 272,000 input tokens.
-      config: config.model === 'gpt-6.1-terra' ? { model_context_window: 272_000 } : undefined,
+      config: {
+        ...(config.model === 'gpt-6.1-terra' ? { model_context_window: 272_000 } : {}),
+        // Nested calls in code mode serialize image replies as text and truncate the JPEGs.
+        'features.code_mode.direct_only_tool_namespaces': ['question_browser'],
+      },
       cwd: COURSE_DIR,
       approvalPolicy: 'never' as const,
       sandbox: 'danger-full-access' as const,
@@ -585,6 +693,13 @@ export class CodexAppServerClient {
               courseDataTool,
               migrateAssessmentAllowAccessTool,
               previewQuestionTool,
+              {
+                type: 'namespace',
+                name: 'question_browser',
+                description:
+                  'Inspect and interact with the synced question opened by preview_question.',
+                tools: browserTools,
+              },
               ...courseActionTools(config.actions),
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
@@ -754,6 +869,9 @@ export class CodexAppServerClient {
     } else {
       this.runningTools.delete(id);
       const overBudget = this.toolChars.used + JSON.stringify(call).length > MESSAGE_TOOL_CHARS;
+      const refs = this.screenshotRefs.get(params.item.id);
+      this.screenshotRefs.delete(params.item.id);
+      if (!overBudget && call.kind === 'tool' && refs) call.screenshots = refs;
       this.emitFinal(id, overBudget ? toolCallFromItem(phase, params.item, false)! : call);
     }
   }
@@ -859,11 +977,34 @@ const migrateAssessmentAllowAccessTool = {
   inputSchema: toolInputSchema(AllowAccessMigrationArguments),
 } satisfies DynamicToolSpec;
 
+const browserTools = [
+  {
+    type: 'function',
+    name: 'snapshot',
+    description: 'Inspect the current question, controls and browser errors.',
+    inputSchema: toolInputSchema(z.strictObject({})),
+  },
+  {
+    type: 'function',
+    name: 'interact',
+    description:
+      'Interact with the current question in order using exact accessible role/name or a CSS selector. Select by option value. Returns an updated snapshot. Earlier actions can succeed even if a later one fails.',
+    inputSchema: toolInputSchema(BrowserArguments),
+  },
+  {
+    type: 'function',
+    name: 'screenshot',
+    description:
+      'Capture the same full question at standard (900px, default), compact (600px), wide (1200px), or all three widths. Use all for visual review, diagrams and tables.',
+    inputSchema: toolInputSchema(ScreenshotArguments),
+  },
+] satisfies DynamicToolSpec[];
+
 const previewQuestionTool = {
   type: 'function',
   name: 'preview_question',
   description:
-    'Get a scoped preview URL (http://preview.internal/...) and HTML lint diagnostics for a synced question in this course so you can open and test it in the sandbox with `agent-browser` (inspecting layout/MathJax/figures, submitting test answers with Save & Grade, trying New variant, checking console/page errors, and taking screenshots). Previews render the version currently synced in PrairieLearn, so save and sync new or edited questions with request_changes first.',
+    'Open a synced question in a fresh browser page. Returns sync status, HTML diagnostics, controls and snapshot. Replaces the current page. Save and sync edits with request_changes first.',
   inputSchema: toolInputSchema(PreviewQuestionArguments),
 } satisfies DynamicToolSpec;
 

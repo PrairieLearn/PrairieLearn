@@ -29,12 +29,6 @@ import {
 import { logEvent, reportError } from '../monitoring.js';
 
 import { codexRequestKind, modelRequestRefusal, prepareSearchRequest } from './model-requests.js';
-import {
-  buildPlTargetUrl,
-  isPublicPreviewAssetPath,
-  parsePreviewPath,
-  sanitizePreviewResponse,
-} from './preview-requests.js';
 
 const SESSION = '/workspace/session';
 // Downloaded course data and the agent's analysis scripts.
@@ -305,49 +299,6 @@ export class CourseAgentModelOutbound extends WorkerEntrypoint<
   }
 }
 
-const MAX_PREVIEW_POST_BYTES = 5 * 1024 * 1024;
-
-/** Routes preview.internal static assets without credentials and preview pages through Conversation. */
-export class CourseAgentPreviewOutbound extends WorkerEntrypoint<
-  Env,
-  { sandboxId: string; conversationId: string; executionId: string; assetsPrefix?: string }
-> {
-  override async fetch(request: Request) {
-    const url = new URL(request.url);
-    if (url.hostname !== 'preview.internal' || !parsePreviewPath(url.pathname + url.search)) {
-      return new Response('Forbidden', { status: 403 });
-    }
-    if (isPublicPreviewAssetPath(request.method, url.pathname, this.ctx.props.assetsPrefix)) {
-      const target = buildPlTargetUrl(this.env.PL_SERVICE_URL, url.pathname, url.search);
-      const response = await fetch(target, {
-        method: request.method,
-        redirect: 'manual',
-      });
-      return sanitizePreviewResponse(response, this.env.PL_SERVICE_URL);
-    }
-    if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'POST') {
-      return new Response('Forbidden', { status: 403 });
-    }
-    let body: ArrayBuffer | null = null;
-    if (request.method === 'POST') {
-      body = await request.arrayBuffer();
-      if (body.byteLength > MAX_PREVIEW_POST_BYTES) {
-        return new Response('Payload Too Large', { status: 413 });
-      }
-    }
-    const conversation = this.env.Conversation.getByName(this.ctx.props.conversationId);
-    return conversation.proxyPreviewRequest(
-      {
-        method: request.method,
-        pathAndSearch: url.pathname + url.search,
-        contentType: request.headers.get('Content-Type'),
-        body,
-      },
-      this.ctx.props.executionId,
-    );
-  }
-}
-
 /** Container, process and archive operations only; lifecycle policy lives in Conversation. */
 export class CourseSandbox extends DurableObject<Env> {
   private process: ExecProcess | null = null;
@@ -487,20 +438,6 @@ export class CourseSandbox extends DurableObject<Env> {
     await this.container.interceptOutboundHttp(
       'model.internal:80',
       workerExports.CourseAgentModelOutbound({
-        props: { ...config, sandboxId: this.ctx.id.name },
-      }),
-    );
-  }
-
-  /** Route question previews through the conversation for this turn. */
-  async authorizePreview(config: {
-    conversationId: string;
-    executionId: string;
-    assetsPrefix?: string;
-  }) {
-    await this.container.interceptOutboundHttp(
-      'preview.internal:80',
-      workerExports.CourseAgentPreviewOutbound({
         props: { ...config, sandboxId: this.ctx.id.name },
       }),
     );
@@ -1098,13 +1035,7 @@ export class CourseSandbox extends DurableObject<Env> {
     await this.stopProcesses();
     return this.backups.backup({
       dir: SESSION,
-      exclude: [
-        'home/.cache',
-        'home/.agent-browser',
-        'home/.config/chromium',
-        '**/node_modules',
-        'home/.codex/auth.json',
-      ],
+      exclude: ['home/.cache', '**/node_modules', 'home/.codex/auth.json'],
     });
   }
 

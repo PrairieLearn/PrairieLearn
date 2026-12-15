@@ -1,13 +1,13 @@
 import { DirectoryBackupGateway } from '@cloudflare/sandbox';
 import * as Sentry from '@sentry/cloudflare';
 
+import { CourseAgentPreviewOutbound as PreviewOutbound } from './browser/outbound.js';
 import { Conversation as ConversationAgent } from './conversation/conversation.js';
 import app from './http/routes.js';
 import { sentryOptions } from './monitoring.js';
 import {
   CourseAgentGitHubOutbound as GitHubOutbound,
   CourseAgentModelOutbound as ModelOutbound,
-  CourseAgentPreviewOutbound as PreviewOutbound,
   CourseSandbox as Sandbox,
 } from './sandbox/sandbox.js';
 

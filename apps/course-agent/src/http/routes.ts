@@ -148,7 +148,10 @@ conversations.get('/:id/uploads/:uploadId', async (c) => {
   if (!upload) return c.notFound();
   return new Response(upload.body, {
     headers: {
-      'Content-Type': 'application/octet-stream',
+      'Content-Type':
+        upload.httpMetadata?.contentType === 'image/jpeg'
+          ? 'image/jpeg'
+          : 'application/octet-stream',
       'Content-Length': String(upload.size),
     },
   });

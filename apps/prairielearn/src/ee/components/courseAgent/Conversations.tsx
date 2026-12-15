@@ -1358,6 +1358,7 @@ function Message({
         <ToolCalls
           key={steps.key}
           calls={steps.calls}
+          uploadsUrl={uploadsUrl}
           live={live && steps.index > latestTurn}
           ongoing={ongoing}
         />,
