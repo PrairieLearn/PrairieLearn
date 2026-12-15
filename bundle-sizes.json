@@ -19,15 +19,20 @@
     "gzip": 1485,
     "brotli": 1309
   },
+  "scripts/ai-grading-canvas-client.ts": {
+    "raw": 8053,
+    "gzip": 3299,
+    "brotli": 2933
+  },
   "scripts/application.ts": {
     "raw": 19147,
     "gzip": 6601,
     "brotli": 5917
   },
   "scripts/assessment-printing-client.ts": {
-    "raw": 32713,
-    "gzip": 10231,
-    "brotli": 9089
+    "raw": 35968,
+    "gzip": 11399,
+    "brotli": 10179
   },
   "scripts/calculatorClient.ts": {
     "raw": 3058649,
