@@ -17,7 +17,9 @@ FROM
   LEFT JOIN questions AS q ON (q.id = chunks.question_id)
 WHERE
   chunks.course_id = $course_id
-  AND chunks.superseded_at IS NULL;
+  AND chunks.superseded_at IS NULL
+ORDER BY
+  chunks.id;
 
 -- BLOCK select_current_question_chunks
 SELECT
@@ -49,7 +51,9 @@ WHERE
   AND (
     chunks.superseded_at IS NULL
     OR chunks.superseded_at > $at_date
-  );
+  )
+ORDER BY
+  chunks.id;
 
 -- BLOCK select_metadata_for_chunks
 SELECT
