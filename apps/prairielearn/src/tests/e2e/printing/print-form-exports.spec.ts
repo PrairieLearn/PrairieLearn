@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import type { Page } from '@playwright/test';
+import { load } from 'cheerio';
 import * as unzipper from 'unzipper';
 
 import { syncCourse } from '../../helperCourse.js';
@@ -20,6 +21,52 @@ const test = createTest({ features: { 'printable-assessments': true } });
 test.describe.configure({ timeout: 180_000 });
 
 const DOCX_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+test('leaves unruled writing space in PDF previews and Word for questions without inputs', async ({
+  page,
+  courseInstance,
+  testCoursePath,
+}) => {
+  const questionPath = path.join(testCoursePath, 'questions/addNumbers/question.html');
+  const original = await fs.readFile(questionPath, 'utf8');
+  try {
+    await fs.writeFile(
+      questionPath,
+      '<pl-question-panel><p>Draw a graph of the function.</p></pl-question-panel>',
+    );
+    await syncCourse(testCoursePath);
+    const { printUrl, printForm } = await createPrintableForm(
+      courseInstance,
+      'exam20-assessmentTools',
+    );
+    const query = await savePrintSettings(printForm, {
+      includeCoverPage: false,
+      excludedQuestions: ['2'],
+    });
+    await page.goto(`${printUrl}/preview?${query}`);
+    await waitForPrintablePage(page);
+    const responseArea = page
+      .getByRole('region', { name: 'Question 1', exact: true })
+      .locator('[data-print-response-area] .printing-response-lines');
+    await expect(responseArea).toHaveCount(1);
+    await expect(responseArea).toHaveCSS('background-image', 'none');
+    expect((await responseArea.boundingBox())!.height).toBeGreaterThanOrEqual(206);
+
+    const response = await downloadPrintableWord(page, printUrl);
+    expect(response.status()).toBe(200);
+    const archive = await unzipper.Open.buffer(await response.body());
+    const xml = (
+      await archive.files.find((file) => file.path === 'word/document.xml')!.buffer()
+    ).toString();
+    const word = load(xml, { xml: true });
+    expect(word('w\\:trHeight')).toHaveLength(1);
+    expect(Number(word('w\\:trHeight').attr('w:val'))).toBeGreaterThanOrEqual(3090);
+    expect(word('w\\:tcBorders > [w\\:val="single"]')).toHaveLength(0);
+  } finally {
+    await fs.writeFile(questionPath, original);
+    await syncCourse(testCoursePath);
+  }
+});
 
 async function readWarnings(page: Page) {
   return await page.locator(':root').evaluate(

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Fragment, type ReactNode } from 'react';
 import { Button, Card } from 'react-bootstrap';
-import { type FieldErrors, get } from 'react-hook-form';
+import { type FieldError, type FieldErrors, get } from 'react-hook-form';
 
 import { run } from '@prairielearn/run';
 
@@ -307,7 +307,8 @@ export function generateDefaultRuleDateTableRows(
           ? formatCreditPercent(afterLastDeadline.credit)
           : 'Practice for zero credit'
         : 'No submissions allowed',
-      error: get(formErrors, 'afterLastDeadline.credit')?.message,
+      error: get<typeof formErrors, FieldError | undefined>(formErrors, 'afterLastDeadline.credit')
+        ?.message,
       current: isAfterLastSegment,
       currentVariant,
     });
@@ -672,7 +673,8 @@ function generateOverrideFieldItems(
     items.push({
       label: 'After last deadline',
       value: formatAfterLastDeadline(rule.afterLastDeadline),
-      error: get(formErrors, 'afterLastDeadline.credit')?.message,
+      error: get<typeof formErrors, FieldError | undefined>(formErrors, 'afterLastDeadline.credit')
+        ?.message,
     });
   }
 

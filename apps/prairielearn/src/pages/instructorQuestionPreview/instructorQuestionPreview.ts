@@ -152,8 +152,7 @@ router.get(
         !res.locals.authz_data.has_course_permission_edit ||
         course.example_course ||
         !idsEqual(question.course_id, course.id) ||
-        question.draft ||
-        !(await fs.pathExists(course.path))
+        question.draft
       ) {
         return;
       }
