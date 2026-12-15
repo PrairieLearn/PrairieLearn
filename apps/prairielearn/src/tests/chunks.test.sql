@@ -54,14 +54,6 @@ WHERE
   AND qv.uses_chunks
   AND qv.superseded_at IS NULL;
 
--- BLOCK select_chunk_creation_date
-SELECT
-  created_at::text
-FROM
-  chunks
-WHERE
-  id = $chunk_id;
-
 -- BLOCK clear_chunk_content_hash
 UPDATE chunks
 SET

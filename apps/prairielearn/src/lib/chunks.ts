@@ -18,7 +18,9 @@ import { IdSchema } from '@prairielearn/zod';
 import { getLockNameForCoursePath, getOptionalCourseCommitHash } from '../models/course.js';
 import {
   type CourseDependencyDirectory,
+  type QuestionVersionEdit,
   beginQuestionVersionPublication,
+  prepareEditedQuestionVersions,
   prepareQuestionVersions,
   writeQuestionVersions,
 } from '../models/question-version.js';
@@ -31,6 +33,7 @@ import { config } from './config.js';
 import {
   AssessmentSchema,
   ChunkSchema,
+  type Course,
   CourseInstanceSchema,
   CourseSchema,
   QuestionSchema,
@@ -844,9 +847,63 @@ interface UpdateChunksForCourseOptions {
   /** The resolved commit at HEAD, if the caller already has it. */
   commitHash?: string | null;
   changedFiles?: string[];
+  regenerateAll?: boolean;
+  usesChunks?: boolean;
 }
 
-export async function updateChunksForCourse({
+interface PreparedChunks {
+  changes: ChunksDiff;
+  generatedChunks: Awaited<ReturnType<typeof createAndUploadChunks>>;
+  commitHash: string | null;
+  versions: Awaited<ReturnType<typeof prepareQuestionVersions>>;
+}
+
+const emptyDiff = (): ChunksDiff => ({
+  updatedChunks: [],
+  replacedChunkIds: [],
+  deletedChunks: [],
+});
+
+/** Prepare a scoped publication before changing metadata, including IDs assigned by creation or rename. */
+export async function prepareQuestionContentChunks({
+  course,
+  questions,
+  commitHash,
+  usesChunks,
+}: {
+  course: Course;
+  questions: QuestionVersionEdit[];
+  commitHash: string;
+  usesChunks: boolean;
+}): Promise<PreparedChunks | null> {
+  const versions = await prepareEditedQuestionVersions({ course, edits: questions, usesChunks });
+  if (!versions) return null;
+
+  const changes = emptyDiff();
+  if (usesChunks && questions.length > 0) {
+    const currentChunks = await sqldb.queryRows(
+      sql.select_current_question_chunks,
+      {
+        course_id: course.id,
+        qids: questions.map(({ previousQid, qid }) => previousQid ?? qid),
+      },
+      z.object({ id: IdSchema, qid: z.string(), deleted: z.boolean() }),
+    );
+    const byQid = new Map(currentChunks.map((row) => [row.qid, row]));
+    for (const { qid, previousQid } of questions) {
+      const current = byQid.get(previousQid ?? qid);
+      if (current && !current.deleted && !versions.questionsToArchive.has(qid)) continue;
+      changes.updatedChunks.push({ type: 'question', questionName: qid });
+      if (current) changes.replacedChunkIds.push(current.id);
+    }
+  }
+  const generatedChunks = changes.updatedChunks.length
+    ? await createAndUploadChunks(course.path, course.id, changes.updatedChunks)
+    : [];
+  return { changes, generatedChunks, commitHash, versions };
+}
+
+export async function prepareChunksForCourse({
   coursePath,
   courseId,
   courseData,
@@ -854,64 +911,80 @@ export async function updateChunksForCourse({
   oldHash,
   commitHash: knownCommitHash,
   changedFiles,
-}: UpdateChunksForCourseOptions): Promise<ChunksDiff> {
+  regenerateAll = false,
+  usesChunks = true,
+}: UpdateChunksForCourseOptions): Promise<PreparedChunks> {
   if (changedFiles && oldHash) throw new Error('cannot specify both changedFiles and oldHash');
   const commitHash =
     knownCommitHash === undefined ? await getOptionalCourseCommitHash(coursePath) : knownCommitHash;
-  // These archives have no content hashes to compare when establishing a Git baseline.
-  const refreshInstanceAndAssessmentChunks =
-    !changedFiles && oldHash === null && commitHash !== null;
-  if (!changedFiles && oldHash && commitHash) {
-    changedFiles = await identifyChangedFiles(coursePath, oldHash, commitHash);
-  }
-
-  const publication = await prepareQuestionVersions({
+  const versions = await prepareQuestionVersions({
     courseId,
     coursePath,
     courseData,
     questionIds,
-    usesChunks: true,
+    usesChunks,
   });
-  const diff = await diffChunks({
+  if (!usesChunks) return { changes: emptyDiff(), generatedChunks: [], commitHash, versions };
+
+  // Unlike questions and course dependencies, instance and assessment assets have no content hashes.
+  const refreshInstanceAndAssessmentChunks =
+    regenerateAll || (!changedFiles && oldHash === null && commitHash !== null);
+  if (!changedFiles && oldHash && commitHash) {
+    changedFiles = await identifyChangedFiles(coursePath, oldHash, commitHash);
+  }
+  const changes = await diffChunks({
     coursePath,
     courseId,
     courseData,
     changedFiles: changedFiles ?? [],
-    questionsToArchive: publication.questionsToArchive,
-    dependencyHashes: publication.dependencyHashes,
+    questionsToArchive: versions.questionsToArchive,
+    dependencyHashes: versions.dependencyHashes,
     refreshInstanceAndAssessmentChunks,
   });
+  const generatedChunks = changes.updatedChunks.length
+    ? await createAndUploadChunks(coursePath, courseId, changes.updatedChunks)
+    : [];
+  return { changes, generatedChunks, commitHash, versions };
+}
 
+/** The caller also writes question metadata and the processed commit in this transaction. */
+export async function applyPreparedChunks(courseId: string, prepared: PreparedChunks) {
+  const { changes, generatedChunks, versions, commitHash } = prepared;
   if (
-    !diff.updatedChunks.length &&
-    !diff.replacedChunkIds.length &&
-    !publication.versions.length &&
-    !publication.supersededIds.length
+    !generatedChunks.length &&
+    !changes.replacedChunkIds.length &&
+    !versions.versions.length &&
+    !versions.supersededIds.length
   ) {
-    return diff;
+    return;
   }
 
-  const generatedChunks = await createAndUploadChunks(coursePath, courseId, diff.updatedChunks);
-
-  // Uploads finish before the transaction, so it only holds row locks briefly.
-  await sqldb.runInTransactionAsync(async () => {
-    const publishedAt = await beginQuestionVersionPublication(courseId);
+  const publishedAt = await beginQuestionVersionPublication(courseId);
+  if (changes.replacedChunkIds.length) {
     await sqldb.execute(sql.supersede_chunks, {
       course_id: courseId,
-      chunk_ids: diff.replacedChunkIds,
+      chunk_ids: changes.replacedChunkIds,
       created_at: publishedAt,
     });
+  }
+  if (generatedChunks.length) {
     await sqldb.execute(sql.insert_chunks, {
       course_id: courseId,
       chunks: JSON.stringify(generatedChunks),
-      dependency_hashes: JSON.stringify(Object.fromEntries(publication.dependencyHashes)),
+      dependency_hashes: JSON.stringify(Object.fromEntries(versions.dependencyHashes)),
       created_at: publishedAt,
       commit_hash: commitHash,
     });
-    await writeQuestionVersions({ publication, publishedAt, commitHash });
-  });
+  }
+  await writeQuestionVersions({ publication: versions, publishedAt, commitHash });
+}
 
-  return diff;
+export async function updateChunksForCourse(
+  options: UpdateChunksForCourseOptions,
+): Promise<ChunksDiff> {
+  const prepared = await prepareChunksForCourse(options);
+  await sqldb.runInTransactionAsync(() => applyPreparedChunks(options.courseId, prepared));
+  return prepared.changes;
 }
 
 /**

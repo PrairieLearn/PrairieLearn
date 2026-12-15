@@ -10,6 +10,23 @@ WHERE
   AND deleted_at IS NULL
   AND qid IS NOT NULL;
 
+-- BLOCK select_edited_questions_and_template_dependents
+SELECT
+  id,
+  qid,
+  template_directory,
+  sync_errors
+FROM
+  questions
+WHERE
+  course_id = $course_id
+  AND deleted_at IS NULL
+  AND qid IS NOT NULL
+  AND (
+    qid = ANY ($qids::text[])
+    OR template_directory = ANY ($qids::text[])
+  );
+
 -- BLOCK select_current_versions
 SELECT
   qv.id,
@@ -43,7 +60,11 @@ FROM
   LEFT JOIN question_version_settings AS s ON s.question_version_id = qv.id
 WHERE
   q.course_id = $course_id
-  AND qv.superseded_at IS NULL;
+  AND qv.superseded_at IS NULL
+  AND (
+    $question_ids::bigint[] IS NULL
+    OR q.id = ANY ($question_ids::bigint[])
+  );
 
 -- BLOCK lock_course
 SELECT
@@ -93,12 +114,20 @@ WHERE
 WITH
   versions AS (
     SELECT
-      *
+      COALESCE(v.question_id, q.id) AS question_id,
+      v.source_hash,
+      v.settings
     FROM
       JSONB_TO_RECORDSET($versions::jsonb) AS v (
         question_id bigint,
         source_hash text,
         settings jsonb
+      )
+      LEFT JOIN questions AS q ON (
+        v.question_id IS NULL
+        AND q.course_id = $course_id
+        AND q.qid = (v.settings ->> 'directory')
+        AND q.deleted_at IS NULL
       )
   ),
   inserted_versions AS (

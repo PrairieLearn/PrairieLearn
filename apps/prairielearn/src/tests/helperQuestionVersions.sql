@@ -13,6 +13,14 @@ WHERE
 ORDER BY
   qv.id;
 
+-- BLOCK select_chunk_creation_date
+SELECT
+  created_at::text
+FROM
+  chunks
+WHERE
+  id = $chunk_id;
+
 -- BLOCK delete_settings
 DELETE FROM question_version_settings
 WHERE
