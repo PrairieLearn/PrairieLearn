@@ -1,3 +1,7 @@
+"""Convert between the symbolic input editor's MathJSON and SymPy."""
+
+from __future__ import annotations
+
 import functools
 import itertools
 import json
@@ -5,14 +9,36 @@ import re
 import unicodedata
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
-from typing import cast
+from typing import TypedDict, cast
 
 import prairielearn.sympy_utils as psu
 import sympy
 import sympy.logic.boolalg
-from mathjson import ExpressionObject, MathJsonExpression, MathJsonFunctionExpression
 from sympy.core.parameters import global_parameters
 from sympy.core.symbol import Str
+
+
+class _NumberObject(TypedDict):
+    num: str
+
+
+class _SymbolObject(TypedDict):
+    sym: str
+
+
+class _StringObject(TypedDict):
+    str: str
+
+
+class _FunctionObject(TypedDict):
+    fn: _MathJsonFunctionExpression
+
+
+type _ExpressionObject = _NumberObject | _SymbolObject | _StringObject | _FunctionObject
+type _MathJsonFunctionExpression = list[_MathJsonExpression]
+type _MathJsonExpression = (
+    bool | int | float | str | _ExpressionObject | _MathJsonFunctionExpression
+)
 
 
 class MathJsonStudentError(Exception):
@@ -23,7 +49,7 @@ class MathJsonParseError(MathJsonStudentError, ValueError):
     """Raised when a MathJSON expression contains parser errors."""
 
 
-class MathJsonConversionError(MathJsonStudentError, TypeError):
+class _MathJsonConversionError(MathJsonStudentError, TypeError):
     """Raised when well-formed MathJSON cannot be converted to supported SymPy."""
 
 
@@ -89,7 +115,6 @@ _CONSTANTS: dict[str, sympy.Basic] = {
     "True": sympy.S.true,
 }
 
-# PEP0764 PLEASE
 # Pylance follows SymPy's dynamic Function.__new__ annotations too literally
 # for these function classes, so narrow their results after invocation.
 _UNARY_FUNCTIONS: dict[str, Callable[[sympy.Expr], object]] = {
@@ -292,53 +317,13 @@ def raw_mathjson_to_sympy_expr(
     Returns:
         The converted SymPy object.
     """
-    return mathjson_to_sympy_expr(
-        json.loads(raw),
-        allow_sets=allow_sets,
-        allow_trig=allow_trig,
-        simplify_expression=simplify_expression,
-        scope=scope,
-    )
-
-
-def mathjson_to_sympy_expr(
-    expr: object,
-    *,
-    allow_sets: bool = False,
-    allow_trig: bool = True,
-    simplify_expression: bool = True,
-    scope: MathJsonScope | None = None,
-) -> sympy.Basic:
-    """Check a deserialized MathJSON value and convert it to a SymPy object.
-
-    Examples:
-        ``["Add", "x", 1]`` becomes ``x + 1``.
-        ``{"str": "hello"}`` becomes ``Str("hello")``.
-
-    Args:
-        expr: A deserialized MathJSON value.
-        scope: Optional question-specific names to check before evaluation.
-        allow_sets: If true:
-            - ``["List", e1, e2]`` -> ``["Interval", e1, e2]``,
-            - ``["Delimiter", ["Sequence", e1, e2], {"str": "(,)"}]`` ->
-              ``["Interval", [ "Open", e1], ["Open", e2]]``,
-            - ``["Delimiter", ["Sequence", *args], {"str": ","}]`` -> ``["Set", *args]``
-        allow_trig: If false, raises on trig functions.
-        simplify_expression: Whether to evaluate expressions during conversion.
-            Disabling evaluation preserves arithmetic, but SymPy still normalizes
-            some constructs, including sets and degenerate intervals.
-
-    Returns:
-        The converted SymPy object.
-    """
-    # pretend that expr is in the shape of MathJsonExpression
-    expr = cast(MathJsonExpression, expr)
+    expr: _MathJsonExpression = json.loads(raw)
     _raise_mathjson_errors(expr, allow_trig=allow_trig)
     with sympy.evaluate(simplify_expression):
         return _mathjson_to_sympy_expr(expr, _ConversionOptions(allow_sets, scope))
 
 
-def _sympy_expr_to_mathjson(expr: sympy.Basic) -> MathJsonExpression:
+def _sympy_expr_to_mathjson(expr: sympy.Basic) -> _MathJsonExpression:
     match expr:
         case sympy.S.true:
             return True
@@ -373,7 +358,7 @@ def _sympy_expr_to_mathjson(expr: sympy.Basic) -> MathJsonExpression:
                 "Tuple", *(_sympy_expr_to_mathjson(arg) for arg in expr.args)
             )
         case sympy.Derivative():
-            variables: list[MathJsonExpression] = []
+            variables: list[_MathJsonExpression] = []
             for variable_count in expr.variable_count:
                 variable, count = variable_count.args
                 if not isinstance(count, sympy.Integer):
@@ -383,7 +368,7 @@ def _sympy_expr_to_mathjson(expr: sympy.Basic) -> MathJsonExpression:
                 "D", _sympy_expr_to_mathjson(expr.expr), *variables
             )
         case sympy.Integral():
-            limits: list[MathJsonExpression] = []
+            limits: list[_MathJsonExpression] = []
             for limit_tuple in expr.limits:
                 limit = limit_tuple.args
                 if len(limit) == 1:
@@ -457,7 +442,7 @@ def _sympy_expr_to_mathjson(expr: sympy.Basic) -> MathJsonExpression:
 
 
 def _mathjson_to_sympy_expr(
-    expr: MathJsonExpression, options: _ConversionOptions
+    expr: _MathJsonExpression, options: _ConversionOptions
 ) -> sympy.Basic:
     match expr:
         case True:
@@ -471,35 +456,35 @@ def _mathjson_to_sympy_expr(
         case str(value):
             return _string_number_or_symbol(value, options)
         case {}:
-            return _mathjson_object_to_sympy_expr(cast(ExpressionObject, expr), options)
+            return _mathjson_object_to_sympy_expr(
+                cast(_ExpressionObject, expr), options
+            )
         case [*_]:
             return _function(expr, options)
         case _:
-            raise MathJsonConversionError("Invalid formula editor input.")
+            raise _MathJsonConversionError("Invalid formula editor input.")
 
 
 def _mathjson_object_to_sympy_expr(
-    expr: ExpressionObject, options: _ConversionOptions
+    expr: _ExpressionObject, options: _ConversionOptions
 ) -> sympy.Basic:
     match expr:
         case {"num": str(num)}:
             return options.number(num)
         case {"num": _}:
-            raise MathJsonConversionError("Invalid formula editor input.")
+            raise _MathJsonConversionError("Invalid formula editor input.")
         case {"sym": str(sym)}:
             return options.symbol(sym)
         case {"sym": _}:
-            raise MathJsonConversionError("Invalid formula editor input.")
+            raise _MathJsonConversionError("Invalid formula editor input.")
         case {"fn": fn}:
             return _function(fn, options)
         case {"str": str(string)}:
             return _string(string)
         case {"str": _}:
-            raise MathJsonConversionError("Invalid formula editor input.")
-        case {"dict": _}:
-            raise MathJsonConversionError("Unsupported formula editor input.")
+            raise _MathJsonConversionError("Invalid formula editor input.")
         case _:
-            raise MathJsonConversionError("Unsupported formula editor input.")
+            raise _MathJsonConversionError("Unsupported formula editor input.")
 
 
 def _number(value: str) -> sympy.Basic:
@@ -558,16 +543,16 @@ def _string_number_or_symbol(value: str, options: _ConversionOptions) -> sympy.B
 
 
 def _function(
-    expr: MathJsonFunctionExpression, options: _ConversionOptions
+    expr: _MathJsonFunctionExpression, options: _ConversionOptions
 ) -> sympy.Basic:
     if not isinstance(expr, list | tuple):
-        raise MathJsonConversionError("Invalid formula editor input.")
+        raise _MathJsonConversionError("Invalid formula editor input.")
     if len(expr) == 0:
-        raise MathJsonConversionError("Invalid formula editor input.")
+        raise _MathJsonConversionError("Invalid formula editor input.")
 
     head = expr[0]
     if not isinstance(head, str):
-        raise MathJsonConversionError("Invalid formula editor input.")
+        raise _MathJsonConversionError("Invalid formula editor input.")
 
     raw_args = tuple(expr[1:])
 
@@ -607,13 +592,13 @@ def _function(
             )
         case "Symbol":
             if len(raw_args) != 1:
-                raise MathJsonConversionError(
+                raise _MathJsonConversionError(
                     "Symbol expects a single symbol argument."
                 )
             symbol_name = _symbol_name(raw_args[0])
             return options.symbol(symbol_name)
         case "String":
-            raise MathJsonConversionError(
+            raise _MathJsonConversionError(
                 "Text values cannot be used as symbolic expressions."
             )
         case "Apply":
@@ -734,7 +719,7 @@ def _function(
 
     if head == "KroneckerDelta":
         if len(args) != 2:
-            raise MathJsonConversionError(
+            raise _MathJsonConversionError(
                 "KroneckerDelta expects exactly two arguments."
             )
         if options.scope is not None:
@@ -758,7 +743,7 @@ def _function(
 
 
 def _interval(
-    head: str, raw_args: list[MathJsonExpression], options: _ConversionOptions
+    head: str, raw_args: list[_MathJsonExpression], options: _ConversionOptions
 ) -> sympy.Basic:
     _require_arity(head, raw_args, 2)
     start_arg, start_open = _interval_endpoint(raw_args[0])
@@ -780,15 +765,15 @@ def _interval(
         case (("Interval" | "List"), False, False):
             return sympy.Interval(start, end)
         case _:
-            raise MathJsonConversionError("Could not construct interval.")
+            raise _MathJsonConversionError("Could not construct interval.")
 
 
-def _interval_endpoint(expr: MathJsonExpression) -> tuple[MathJsonExpression, bool]:
+def _interval_endpoint(expr: _MathJsonExpression) -> tuple[_MathJsonExpression, bool]:
     match expr:
         case ["Open", endpoint]:
             return endpoint, True
         case ["Open", *_]:
-            raise MathJsonConversionError(
+            raise _MathJsonConversionError(
                 "Open interval endpoint expects exactly one argument."
             )
         case _:
@@ -806,20 +791,20 @@ def _require_arity(
 
     if max_count is None:
         if len(args) < min_count:
-            raise MathJsonConversionError(
+            raise _MathJsonConversionError(
                 f"{head} expects at least {min_count} {_pluralize_arg(min_count)}."
             )
         return
 
     if min_count == max_count:
         if len(args) != min_count:
-            raise MathJsonConversionError(
+            raise _MathJsonConversionError(
                 f"{head} expects exactly {min_count} {_pluralize_arg(min_count)}."
             )
         return
 
     if len(args) < min_count or len(args) > max_count:
-        raise MathJsonConversionError(
+        raise _MathJsonConversionError(
             f"{head} expects between {min_count} and {max_count} arguments."
         )
 
@@ -834,7 +819,7 @@ def _divide(left: sympy.Basic, right: sympy.Basic) -> sympy.Basic:
 
 def _set_difference(left: sympy.Basic, right: sympy.Basic) -> sympy.Basic:
     if not isinstance(left, sympy.Set) or not isinstance(right, sympy.Set):
-        raise MathJsonConversionError("Expected a set expression.")
+        raise _MathJsonConversionError("Expected a set expression.")
     # Complement defaults to evaluating rather than respecting the evaluation context.
     return sympy.Complement(left, right, evaluate=global_parameters.evaluate)
 
@@ -850,7 +835,7 @@ def _relation(head: str, args: tuple[sympy.Basic, ...]) -> sympy.Basic:
 
 
 def _raise_mathjson_errors(
-    expr: MathJsonExpression, *, allow_trig: bool = True
+    expr: _MathJsonExpression, *, allow_trig: bool = True
 ) -> None:
     errors = _collect_mathjson_errors(expr, allow_trig=allow_trig)
     match errors:
@@ -864,7 +849,7 @@ def _raise_mathjson_errors(
             pass
 
 
-trig_commands = {
+_TRIG_COMMANDS = {
     "Arcsin",
     "Arccos",
     "Arctan",
@@ -894,7 +879,7 @@ trig_commands = {
 
 
 def _collect_mathjson_errors(
-    expr: MathJsonExpression, *, allow_trig: bool = True
+    expr: _MathJsonExpression, *, allow_trig: bool = True
 ) -> list[str]:
     match expr:
         case bool() | int() | float() | str():
@@ -905,7 +890,7 @@ def _collect_mathjson_errors(
             return []
         case ["Error", *_]:
             return [_format_error(expr)]
-        case [head, *_] if head in trig_commands and not allow_trig:
+        case [head, *_] if head in _TRIG_COMMANDS and not allow_trig:
             return [f"Use of {head} is not allowed"]
         case [_, *args]:
             return [
@@ -917,7 +902,7 @@ def _collect_mathjson_errors(
             return []
 
 
-def _format_error(expr: MathJsonFunctionExpression) -> str:
+def _format_error(expr: _MathJsonFunctionExpression) -> str:
     match expr:
         case ["Error", code_expr]:
             code, details = _format_error_code(code_expr)
@@ -927,10 +912,10 @@ def _format_error(expr: MathJsonFunctionExpression) -> str:
             detail = details[0] if details else _format_error_part(detail_expr)
             return f"{code}: {detail}"
         case _:
-            raise MathJsonConversionError("Invalid formula editor parse error.")
+            raise _MathJsonConversionError("Invalid formula editor parse error.")
 
 
-def _format_error_code(expr: MathJsonExpression) -> tuple[str, list[str]]:
+def _format_error_code(expr: _MathJsonExpression) -> tuple[str, list[str]]:
     match expr:
         case ["ErrorCode", code_expr, *detail_exprs]:
             return (
@@ -941,7 +926,7 @@ def _format_error_code(expr: MathJsonExpression) -> tuple[str, list[str]]:
             return (_format_error_part(expr), [])
 
 
-def _format_error_part(expr: MathJsonExpression) -> str:
+def _format_error_part(expr: _MathJsonExpression) -> str:
     match expr:
         case bool() | int() | float():
             return str(expr)
@@ -992,11 +977,11 @@ def _matches_symbol(value: str) -> bool:
     )
 
 
-def _mathjson_function(head: str, *args: MathJsonExpression) -> MathJsonExpression:
-    return cast(MathJsonExpression, (head, *args))
+def _mathjson_function(head: str, *args: _MathJsonExpression) -> _MathJsonExpression:
+    return cast(_MathJsonExpression, (head, *args))
 
 
-def _sympy_symbol_to_mathjson(name: str) -> MathJsonExpression:
+def _sympy_symbol_to_mathjson(name: str) -> _MathJsonExpression:
     if _matches_symbol(name) and not _matches_number(name):
         return _normalize_symbol(name)
     return {"sym": _normalize_symbol(name)}
@@ -1042,7 +1027,7 @@ def _as_expr(value: sympy.Basic) -> sympy.Expr:
     # non-algebraic atoms like `Str`, which SymPy deprecates in `Add`/`Mul` and
     # does not handle consistently.
     if not isinstance(value, sympy.Expr):
-        raise MathJsonConversionError("Expected a numeric expression.")
+        raise _MathJsonConversionError("Expected a numeric expression.")
     return value
 
 
@@ -1054,7 +1039,7 @@ def _as_exprs(values: Iterable[sympy.Basic]) -> tuple[sympy.Expr, ...]:
 def _as_boolean(value: sympy.Basic) -> sympy.logic.boolalg.Boolean:
     """Require a SymPy boolean for logical operators."""
     if not isinstance(value, sympy.logic.boolalg.Boolean):
-        raise MathJsonConversionError("Expected a logical expression.")
+        raise _MathJsonConversionError("Expected a logical expression.")
     return value
 
 
@@ -1074,7 +1059,7 @@ def _symbol_name(expr: object) -> str:
         case {"sym": str(sym)}:
             return _normalize_symbol(sym)
         case _:
-            raise MathJsonConversionError("Expected a symbol.")
+            raise _MathJsonConversionError("Expected a symbol.")
 
 
 def _undefined_function(name: str) -> Callable[..., sympy.Basic]:
@@ -1090,7 +1075,6 @@ __all__ = [
     "MathJsonParseError",
     "MathJsonScope",
     "MathJsonStudentError",
-    "mathjson_to_sympy_expr",
     "raw_mathjson_to_sympy_expr",
     "sympy_expr_to_raw_mathjson",
 ]
