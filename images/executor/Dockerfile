@@ -1,5 +1,5 @@
 FROM prairielearn/prairielearn:latest
-ARG CACHEBUST=2026-09-15-14-09-16
+ARG CACHEBUST=2026-12-15-14-06-58
 
 WORKDIR /PrairieLearn/
 

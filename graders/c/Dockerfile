@@ -1,5 +1,5 @@
 FROM ubuntu:24.04
-ARG CACHEBUST=2026-09-15-14-09-16
+ARG CACHEBUST=2026-12-15-14-06-58
 
 LABEL maintainer="jonatan@yorku.ca"
 
