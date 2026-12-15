@@ -142,7 +142,9 @@ test.describe('pl-symbolic-input formula editor', () => {
     ).toBeVisible();
 
     const sets = page.getByLabel('Set notation expression', { exact: true });
-    await sets.pressSequentially('{1}&{2}');
+    await sets.pressSequentially('{1}&');
+    await expect(page.locator('input[name="interval_notation-latex"]')).toHaveValue(/\\cap$/);
+    await sets.pressSequentially('{2}');
     await expect(page.locator('input[name="interval_notation-json"]')).toHaveValue(
       JSON.stringify(['Intersection', ['Set', 1], ['Set', 2]]),
     );

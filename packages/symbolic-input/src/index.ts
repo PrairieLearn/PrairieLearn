@@ -1780,8 +1780,8 @@ interface KeyboardLayout {
       ...Object.fromEntries([...greekLettersToUnicode.keys()].map((l) => [l, { value: `\\${l}` }])),
     };
     if (allowSets) {
-      for (const alias of ['cup', '\\cup', 'U']) inlineShortcuts[alias] = '{#@} \\cup {#?}';
-      for (const alias of ['cap', '\\cap', '&']) inlineShortcuts[alias] = '{#@} \\cap {#?}';
+      for (const alias of ['cup', '\\cup', 'U']) inlineShortcuts[alias] = '{#@}\\cup';
+      for (const alias of ['cap', '\\cap', '&']) inlineShortcuts[alias] = '{#@}\\cap';
     }
 
     const shortcutProxy = makeShortcutProxy(inlineShortcuts, mf);
