@@ -1491,6 +1491,45 @@
       "type": "number",
       "exclusiveMinimum": 0
     },
+    "courseAgentPlans": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "multiplier": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "stripeProductId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "highlight": {
+            "default": false,
+            "type": "boolean"
+          },
+          "sessionLimitDollars": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "weeklyLimitDollars": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": ["id", "name", "multiplier", "stripeProductId"],
+        "additionalProperties": false
+      }
+    },
     "courseAgentWebSearchCallCostDollars": {
       "default": 0.01,
       "type": "number"
