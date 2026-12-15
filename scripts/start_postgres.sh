@@ -25,21 +25,25 @@ chown -f postgres:postgres $PGDATA
 su postgres -c 'pg_ctl status' > /dev/null 2>&1
 if [[ $? == 4 ]]; then
     echo "Making new postgres database at ${PGDATA}"
-    su postgres -c "initdb" > /dev/null 2>&1
-    INIT_RESOLVE=0
+    if ! INITDB_OUTPUT=$(su postgres -c "initdb" 2>&1); then
+        echo "$INITDB_OUTPUT" >&2
+        echo "Failed to initialize postgres database at ${PGDATA}" >&2
+        exit 1
+    fi
+    INITIALIZED_CLUSTER=true
     ACTION=start
 fi
 
-# Only locally start postgres if we weren't given a PGHOST environment variable
-if [[ -z "$PGHOST" ]]; then
-    su postgres -c "pg_ctl --silent --log=${PGDATA}/postgresql.log ${ACTION}"
+if ! su postgres -c "pg_ctl --silent --log=${PGDATA}/postgresql.log ${ACTION}"; then
+    tail -n 20 "${PGDATA}/postgresql.log" >&2
+    exit 1
 fi
 
 if [[ "$ACTION" == "start" ]]; then
-    # wait for postgres to start (local or PGHOST)
+    # wait for postgres to accept connections
     until pg_isready -q; do sleep 1; done
 fi
 
-if [[ $INIT_RESOLVE ]]; then
+if [[ "$INITIALIZED_CLUSTER" == true ]]; then
     su postgres -c "createuser -s root"
 fi

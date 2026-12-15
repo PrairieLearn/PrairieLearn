@@ -18,7 +18,10 @@ const test = createTest({ features: { 'printable-assessments': true } });
 
 test('uses the shared footer on cover and question pages', async ({ page, courseInstance }) => {
   test.setTimeout(120_000);
-  const { printUrl } = await createPrintableForm(courseInstance, 'exam20-assessmentTools');
+  const { printUrl, printForm } = await createPrintableForm(
+    courseInstance,
+    'exam20-assessmentTools',
+  );
   for (const document of ['assessment', 'answer_key']) {
     await page.goto(`${printUrl}/preview?paper_size=Letter&document=${document}`);
     await waitForPrintablePage(page);
@@ -44,8 +47,8 @@ test('uses the shared footer on cover and question pages', async ({ page, course
       expect(footer.center).toContain('Exam with assessment tools');
       expect(footer.right).toContain(
         document === 'answer_key'
-          ? `Answer key${separator}Form A1${separator}Page `
-          : `Form A1${separator}Page `,
+          ? `Answer key${separator}Form ${printForm.label}${separator}Page `
+          : `Form ${printForm.label}${separator}Page `,
       );
     }
     await expect(page.getByRole('article', { name: /cover page/ }).locator('footer')).toHaveCount(

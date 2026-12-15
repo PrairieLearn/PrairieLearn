@@ -9,6 +9,7 @@ import { extractPageContext } from '../../lib/client/page-context.js';
 import { StaffPrintPreparationFormSchema } from '../../lib/client/safe-db-types.js';
 import { getAssessmentTrpcUrl } from '../../lib/client/url.js';
 import { config } from '../../lib/config.js';
+import { getDefaultPrintInstructions, getPrintCoverHtml } from '../../lib/printing/print-cover.js';
 import {
   assessmentHasPrintRandomization,
   selectPrintPreparationForms,
@@ -71,9 +72,13 @@ router.get(
               assessmentId={assessment.id}
               courseInstanceId={course_instance.id}
               hasRandomization={await assessmentHasPrintRandomization(assessment.id)}
+              assessmentShowQuestionTitles={!!assessment.show_question_titles}
               groupWork={assessment.team_work}
               canEditPrintForms={authz_data.has_course_permission_edit}
               requireHonorCode={!!assessment.require_honor_code}
+              defaultInstructions={getDefaultPrintInstructions(
+                getPrintCoverHtml(assessment, res.locals.urlPrefix).assessmentTextHtml,
+              )}
               displayTimezone={course_instance.display_timezone}
               forms={forms}
               enrolledStudents={studentCount}

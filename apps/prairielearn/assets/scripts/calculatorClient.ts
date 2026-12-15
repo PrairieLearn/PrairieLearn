@@ -126,6 +126,14 @@ const INVERSE_TRIG_FUNCTIONS = new Set([
   'Acsch',
 ]);
 
+// Compute Engine parses `0.1(2)` as the repeating decimal 0.1222..., but
+// students mean multiplication. `\overline` stays enabled because displayed
+// results use it.
+const CALCULATOR_PARSE_OPTIONS = {
+  parseNumbers: 'rational',
+  repeatingDecimal: 'vinculum',
+} as const;
+
 export function withCalculatorTimeLimit<T>(
   ce: InstanceType<typeof ComputeEngine>,
   callback: () => T extends Promise<unknown> ? never : T,
@@ -145,6 +153,9 @@ export function initCalculator(
   initColumnNavigation(drawer);
   const disposeDrawer = initDrawerUI(drawer, fab, fabClose, storageKey, storage);
   const ce = new ComputeEngine();
+  // Register before opening the user scope, which history restore evaluates in
+  // and "Clear all" replaces.
+  registerCustomFunctions(ce);
   ce.pushScope();
   const calculatorInputElement = ensureElement(
     drawer.querySelector<MathfieldElement>('#calculator-input'),
@@ -323,6 +334,9 @@ export function initCalculator(
       historyItemEl.querySelector<MathfieldElement>('.history-output .pl-calculator-history-text'),
     );
     outputField.value = result ? `=${result.displayed}` : '';
+    ensureElement(
+      historyItemEl.querySelector<HTMLElement>('.history-output .history-copy-btn'),
+    ).dataset.clipboardText = clipboardOutput(result?.displayed ?? '');
     updateHistoryInsertion(historyItemEl, result?.insertableOutput ?? null);
 
     // Forward propagation: if the next item uses ans, re-evaluate it too
@@ -375,7 +389,7 @@ export function initCalculator(
             ce.assign('ans', savedAns);
           }
 
-          let parsed = ce.parse(input, { parseNumbers: 'rational' });
+          let parsed = ce.parse(input, CALCULATOR_PARSE_OPTIONS);
 
           if (angleMode === 'deg') {
             parsed = ce.expr(radianToDegree(parsed.json));
@@ -388,7 +402,14 @@ export function initCalculator(
 
           const evaluated = parsed.evaluate();
           const numericValue = displayMode === 'symbolic' ? evaluated : evaluated.N();
-          let displayed = numericValue.toLatex(latexOptions);
+          // Compute Engine searches every digit for a repeating pattern before
+          // truncating, which takes minutes for exact results with tens of
+          // thousands of digits. Only approximate values, whose digits are
+          // bounded by the precision, need the search.
+          let displayed = numericValue.toLatex({
+            ...latexOptions,
+            repeatingDecimal: isNumber(numericValue) && !numericValue.isExact ? 'auto' : 'none',
+          });
           // Compute Engine guesses recurrence from digit patterns, even for finite
           // decimals. Keep an overbar only if it round-trips to the exact result;
           // isSame avoids the tolerance used by numeric equality checks.
@@ -396,7 +417,7 @@ export function initCalculator(
             displayed.includes('\\overline') &&
             (!isNumber(evaluated) ||
               !evaluated.isExact ||
-              !evaluated.isSame(ce.parse(displayed, { parseNumbers: 'rational' })))
+              !evaluated.isSame(ce.parse(displayed, CALCULATOR_PARSE_OPTIONS)))
           ) {
             displayed = numericValue.toLatex({ ...latexOptions, repeatingDecimal: 'none' });
           }
@@ -582,8 +603,6 @@ export function initCalculator(
     calculatorOutput.value = '';
     calculatorInputGroup.classList.remove('error');
   });
-
-  registerCustomFunctions(ce);
 
   // Buttons for number and letter inputs
   drawer.querySelectorAll<HTMLButtonElement>('.btn-key').forEach((button) => {
