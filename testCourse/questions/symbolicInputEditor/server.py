@@ -2,7 +2,7 @@ import prairielearn as pl
 import sympy
 
 
-def generate(data):
+def generate(data: pl.QuestionData) -> None:
     (y, b, a, m) = sympy.symbols("y b a m")
     x = (y - b) / a
     z = m * (sympy.cos(a) + sympy.I * sympy.sin(a))
@@ -12,7 +12,7 @@ def generate(data):
     data["correct_answers"]["I"] = "V / R"
     data["correct_answers"]["c"] = pl.to_json(c)
     data["correct_answers"]["dx"] = "x"
-    x = sympy.var("x")
+    x = sympy.Symbol("x")
     data["correct_answers"]["lnx"] = pl.to_json(sympy.log(x) + 1)
 
     # Sympy automatically simplifies expressions, irrespective of the element attributes.
@@ -38,3 +38,4 @@ def generate(data):
     outer_expr = x + sympy.Abs(inner_expr)
     nested_abs_expr = sympy.Abs(outer_expr)
     data["correct_answers"]["nested_abs"] = pl.to_json(nested_abs_expr)
+    data["correct_answers"]["inferred"] = pl.to_json(x**2 + sympy.Symbol("position"))
