@@ -323,7 +323,7 @@ describe('chunks', () => {
         courseId: course.id,
         courseData: await courseDB.loadFullCourse(course.id, courseDir),
       });
-      const baselineDate = new Date('2000-01-01T00:00:00.000Z');
+      const baselineDate = '2000-01-01T00:00:00.000001Z';
       await sqldb.execute(sql.prepare_history_baseline, {
         course_id: course.id,
         created_at: baselineDate,

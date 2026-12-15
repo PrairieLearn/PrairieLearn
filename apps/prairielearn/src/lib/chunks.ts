@@ -407,7 +407,7 @@ async function getAllChunksForCourse(courseId: string) {
  * until replaced, so cutoffs must not predate activation.
  * Pass database timestamp strings directly to retain microseconds.
  */
-export async function selectChunksForCourse(courseId: string, atDate: string | Date | null = null) {
+export async function selectChunksForCourse(courseId: string, atDate: string | null = null) {
   if (atDate == null) {
     return await sqldb.queryRows(
       sql.select_current_course_chunks,
