@@ -688,14 +688,18 @@ it('under Always approve, shows each review in history before asking PrairieLear
     { idempotent: true },
   );
 
-  // A refusal or 4xx rejection leaves the review waiting for the instructor, with the same reply.
+  expect(approved.reply).toMatchObject({
+    success: true,
+    text: expect.stringContaining('Saving and syncing the changes automatically'),
+  });
+
+  // A refusal or 4xx rejection leaves the review waiting for the instructor.
   // A 5xx request may have started the save, so it may or may not have happened.
   const refused = await submit(async () =>
     Response.json({ status: 'refused', message: 'You can no longer edit this course.' }),
   );
   expect(refused.conversation.state.reviewAutoApproving).toBe(false);
   expect(refused.review).toMatchObject({ autoApproved: false, running: false, result: null });
-  expect(refused.reply).toEqual(approved.reply);
   const rejected = await submit(async () => new Response(null, { status: 409 }));
   expect(rejected.conversation.state.reviewAutoApproving).toBe(false);
   expect(rejected.review).toMatchObject({ autoApproved: false, running: false, result: null });
@@ -703,6 +707,10 @@ it('under Always approve, shows each review in history before asking PrairieLear
   expect(failed.review).toMatchObject({
     running: false,
     result: { decision: 'approved', publication: { status: 'unknown' } },
+  });
+  expect(failed.reply).toMatchObject({
+    success: true,
+    text: expect.stringContaining('Automatic saving could not be confirmed'),
   });
 
   // Under Ask first the review waits for the instructor without asking PrairieLearn.
@@ -712,7 +720,11 @@ it('under Always approve, shows each review in history before asking PrairieLear
   );
   expect(manual.requests).toEqual([]);
   expect(manual.part).toHaveProperty('data', { reviewId: manual.conversation.state.reviewId });
-  expect(manual.reply).toEqual(approved.reply);
+  expect(manual.reply).toMatchObject({
+    success: true,
+    text: expect.stringContaining('Submitted the changes for instructor review'),
+  });
+  expect(refused.reply).toEqual(manual.reply);
 });
 
 it('polls a save until PrairieLearn finishes it, then delivers the result', async () => {
@@ -744,7 +756,7 @@ it('polls a save until PrairieLearn finishes it, then delivers the result', asyn
     await conversation.decideReview(reviewId, { decision: 'denied', viaMessage: true }),
   ).toEqual({
     conflict:
-      'This review was already approved, so your message was not sent. Send it again once the course agent continues.',
+      'This review was already approved, so your message was not sent. Send it again once Scout continues.',
   });
   vi.mocked(conversation.schedule).mockClear();
   await conversation.pollAppliedChanges({ reviewId, step: 0 });

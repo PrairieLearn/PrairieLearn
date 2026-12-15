@@ -455,27 +455,22 @@ export class CourseSandbox extends DurableObject<Env> {
       if (!archive) throw new Error('The local course snapshot is missing');
       const files = new Files(this.container);
       await files.writeFile('/tmp/course-source.tar.gz', archive.body);
-      await this.exec(['mkdir', '-p', `${SESSION}/repository`], AGENT_USER);
-      await this.exec(
-        ['tar', '-xzf', '/tmp/course-source.tar.gz', '-C', `${SESSION}/repository`],
-        AGENT_USER,
-      );
+      const repoDir = config.directory === '.' ? `${SESSION}/course` : `${SESSION}/repository`;
+      await this.exec(['mkdir', '-p', repoDir], AGENT_USER);
+      await this.exec(['tar', '-xzf', '/tmp/course-source.tar.gz', '-C', repoDir], AGENT_USER);
       await this.exec(['rm', '/tmp/course-source.tar.gz']);
-      await this.exec(
-        ['git', 'init', '--initial-branch=local', `${SESSION}/repository`],
-        AGENT_USER,
-      );
+      await this.exec(['git', 'init', '--initial-branch=local', repoDir], AGENT_USER);
       // Local Git must track exact bytes for both the baseline and later reviews.
       await files.writeFile(
-        `${SESSION}/repository/.git/info/attributes`,
+        `${repoDir}/.git/info/attributes`,
         '* -text -filter -ident -working-tree-encoding\n',
       );
-      await this.exec(['git', '-C', `${SESSION}/repository`, 'add', '--all'], AGENT_USER);
+      await this.exec(['git', '-C', repoDir, 'add', '--all'], AGENT_USER);
       await this.exec(
         [
           'git',
           '-C',
-          `${SESSION}/repository`,
+          repoDir,
           '-c',
           'commit.gpgsign=false',
           'commit',
@@ -485,15 +480,14 @@ export class CourseSandbox extends DurableObject<Env> {
         ],
         AGENT_USER,
       );
-      await this.exec(
-        ['git', '-C', `${SESSION}/repository`, 'update-ref', LOCAL_SAVED_REF, 'HEAD'],
-        AGENT_USER,
-      );
-      // Preserve the original Git paths while keeping the native runner's course path stable.
-      await this.exec(
-        ['ln', '-s', `repository/${config.directory}`, `${SESSION}/course`],
-        AGENT_USER,
-      );
+      await this.exec(['git', '-C', repoDir, 'update-ref', LOCAL_SAVED_REF, 'HEAD'], AGENT_USER);
+      if (config.directory !== '.') {
+        // Preserve the original Git paths while keeping the native runner's course path stable.
+        await this.exec(
+          ['ln', '-s', `repository/${config.directory}`, `${SESSION}/course`],
+          AGENT_USER,
+        );
+      }
       loaded = { source: 'local' };
     } else {
       const lookup = courseId

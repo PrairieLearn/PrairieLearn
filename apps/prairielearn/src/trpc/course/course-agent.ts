@@ -47,7 +47,7 @@ const requireCourseAgent = t.middleware(async (opts) => {
   if (!(await courseAgentEnabled(opts.ctx.locals))) {
     throw new TRPCError({
       code: 'FORBIDDEN',
-      message: 'The course agent is not available in this course.',
+      message: 'Scout is not available in this course.',
     });
   }
   return opts.next();

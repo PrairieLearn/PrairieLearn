@@ -187,7 +187,7 @@ describe('Course agent access and conversation privacy', () => {
     expect(await decision(await report(agentId, usageReport()))).toEqual({ status: 'allowed' });
     const first: UsageReport = {
       reportId: crypto.randomUUID(),
-      model: 'gpt-6-luna',
+      model: 'gpt-6.1-terra',
       usage: {
         ...emptyUsage(),
         inputTokens: 10_000,
@@ -206,8 +206,7 @@ describe('Course agent access and conversation privacy', () => {
     expect(await decision(await report(agentId, first))).toEqual({ status: 'allowed' });
     expect((await report(agentId, { ...usageReport(), model: 'unpriced' })).status).toBe(400);
     expect((await report(crypto.randomUUID(), usageReport())).status).toBe(404);
-    // gpt-6-luna: 2000 uncached, 6000 cached and 2000 cache-write input tokens plus 2000 output
-    // tokens is $0.00151, and three web searches at $0.01 each add $0.03.
+    // GPT-6.1 Terra costs $0.0148 for these tokens, plus $0.03 for three web searches.
     const usage = await selectCourseAgentConversationUsage(conversation.id);
     expect(usage).toEqual({
       input_tokens: 10_000,
@@ -218,7 +217,7 @@ describe('Course agent access and conversation privacy', () => {
       web_search_calls: 3,
       cost: expect.any(Number),
     });
-    expect(usage.cost).toBeCloseTo(0.03151, 8);
+    expect(usage.cost).toBeCloseTo(0.0448, 8);
   });
 
   test('limits spending per user in fixed five-hour and weekly UTC windows', async () => {
