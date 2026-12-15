@@ -370,7 +370,7 @@ interface ViewedImage {
   url: string;
 }
 
-export function ImageViewer({
+function ImageViewer({
   image,
   show,
   onHide,

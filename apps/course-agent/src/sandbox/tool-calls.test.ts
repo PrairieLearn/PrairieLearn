@@ -26,6 +26,31 @@ describe('tool call history parts', () => {
     ).toMatchObject({ status: 'failed', output: { text: 'Session expired' } });
   });
 
+  it('keeps only the screenshot request in chat history', () => {
+    const call = toolCallFromItem('completed', {
+      type: 'dynamicToolCall',
+      namespace: 'question_browser',
+      tool: 'screenshot',
+      status: 'completed',
+      arguments: { viewport: 'all' },
+      success: true,
+      contentItems: [
+        { type: 'inputText', text: 'compact (600 px)' },
+        { type: 'inputImage', imageUrl: 'data:image/jpeg;base64,YWJj' },
+      ],
+    });
+    expect(call).toEqual({
+      v: 1,
+      kind: 'tool',
+      server: 'question_browser',
+      tool: 'screenshot',
+      status: 'completed',
+      arguments: { text: JSON.stringify({ viewport: 'all' }, null, 2), omitted: 0 },
+      output: null,
+      error: null,
+    });
+  });
+
   it('keeps the start and end of long output with a count of what was cut', () => {
     const text = `${'a'.repeat(5_000)}${'z'.repeat(5_000)}`;
     const clipped = clip(text, 4_000);

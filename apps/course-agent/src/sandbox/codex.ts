@@ -10,11 +10,8 @@ import {
   type NavigationPart,
   type NavigationTarget,
   NavigationTargetSchema,
-  PREVIEW_WIDTHS,
   type PageCatalog,
   type PlanPart,
-  type PreviewViewport,
-  PreviewViewportSchema,
   type ToolCall,
 } from '@prairielearn/course-agent-types';
 
@@ -29,6 +26,11 @@ import type { ThreadStartParams } from '../../generated/types/v2/ThreadStartPara
 import type { TurnInterruptParams } from '../../generated/types/v2/TurnInterruptParams.js';
 import type { TurnStartParams } from '../../generated/types/v2/TurnStartParams.js';
 import type { TurnSteerParams } from '../../generated/types/v2/TurnSteerParams.js';
+import {
+  PREVIEW_WIDTHS,
+  type PreviewViewport,
+  PreviewViewportSchema,
+} from '../browser/viewport.js';
 
 import { createCodexConnection } from './codex-connection.js';
 import type { CourseSandbox } from './sandbox.js';
@@ -309,7 +311,7 @@ export interface TurnInput {
 
 /** The model receives the reply as the tool result; it does not wait for an instructor. */
 export interface ToolReply {
-  screenshots?: { viewport: PreviewViewport; bytes: Buffer; id?: string }[];
+  screenshots?: { viewport: PreviewViewport; bytes: Buffer }[];
   success: boolean;
   text: string;
 }
@@ -325,7 +327,6 @@ export class CodexAppServerClient {
   private newThread = false;
   private parts = new Map<string, 'text' | 'reasoning'>();
   /** Calls Codex has started but not finished, by history part ID. */
-  private screenshotRefs = new Map<string, { viewport: PreviewViewport; id: string }[]>();
   private runningTools = new Map<string, ToolCall>();
   /** Chat parts for steered messages Codex has acknowledged but the agent has not read, by tag. */
   private undeliveredSteers = new Map<string, UIMessageChunk>();
@@ -350,7 +351,6 @@ export class CodexAppServerClient {
     this.terminal = Promise.withResolvers<undefined>();
     this.turnId = null;
     this.parts.clear();
-    this.screenshotRefs.clear();
     this.runningTools.clear();
     this.undeliveredSteers.clear();
     // A cancelled stream could not clear its plan, so the next turn does. Its message ID cannot say
@@ -516,14 +516,9 @@ export class CodexAppServerClient {
         case 'screenshot': {
           const request = ScreenshotArguments.safeParse(call.data.arguments);
           if (!request.success) return invalidArguments(request.error);
-          const reply = await replyWithError(() =>
+          return await replyWithError(() =>
             this.courseTools.browserTool('screenshot', [], request.data.viewport),
           );
-          const refs = reply.screenshots?.flatMap(({ id, viewport }) =>
-            id ? [{ id, viewport }] : [],
-          );
-          if (refs?.length) this.screenshotRefs.set(call.data.callId, refs);
-          return reply;
         }
         case 'snapshot':
         case 'interact': {
@@ -869,9 +864,6 @@ export class CodexAppServerClient {
     } else {
       this.runningTools.delete(id);
       const overBudget = this.toolChars.used + JSON.stringify(call).length > MESSAGE_TOOL_CHARS;
-      const refs = this.screenshotRefs.get(params.item.id);
-      this.screenshotRefs.delete(params.item.id);
-      if (!overBudget && call.kind === 'tool' && refs) call.screenshots = refs;
       this.emitFinal(id, overBudget ? toolCallFromItem(phase, params.item, false)! : call);
     }
   }

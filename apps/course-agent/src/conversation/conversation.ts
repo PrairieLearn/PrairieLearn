@@ -21,7 +21,6 @@ import {
   type CourseActionOutcome,
   type CourseActionResult,
   type CourseActionReview,
-  MAX_ATTACHMENT_BYTES,
   type PageCatalog,
   type RequestChangesResult,
   type ReviewDecision,
@@ -1317,22 +1316,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
             }),
           );
         },
-        browserTool: async (tool, actions, viewport) => {
+        browserTool: (tool, actions, viewport) => {
           const browser = this.questionBrowser;
-          const reply = await browser.run(() => browser.execute(tool, actions, viewport));
-          // Keep image bytes out of chat history. Storage limits must not block the model's inspection.
-          if (reply.screenshots) {
-            await Promise.all(
-              reply.screenshots.map(async (shot) => {
-                try {
-                  shot.id = await this.storeScreenshot(shot.bytes);
-                } catch (error) {
-                  this.reportError(error);
-                }
-              }),
-            );
-          }
-          return reply;
+          return browser.run(() => browser.execute(tool, actions, viewport));
         },
         requestCourseAction: (request) => this.requestCourseAction(request),
       },
@@ -1580,22 +1566,6 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     } else {
       this.setRecord({ ...this.record, lifecycle: { status: 'waiting_for_user' } });
       await this.scheduleDeadline('idle');
-    }
-  }
-
-  private async storeScreenshot(bytes: Buffer) {
-    if (bytes.length > MAX_ATTACHMENT_BYTES || !(await this.uploadQuota.reserve(bytes.length))) {
-      return;
-    }
-    const id = crypto.randomUUID();
-    try {
-      await this.env.CHECKPOINTS.put(uploadKey(this.name, id), bytes, {
-        httpMetadata: { contentType: 'image/jpeg' },
-      });
-      return id;
-    } catch (error) {
-      await this.uploadQuota.release(bytes.length);
-      throw error;
     }
   }
 

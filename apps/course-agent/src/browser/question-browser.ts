@@ -3,8 +3,6 @@ import { exports as workerExports } from 'cloudflare:workers';
 // The Cloudflare package's extensionless type re-exports do not resolve under NodeNext.
 import type { Browser, Page } from 'playwright-core';
 
-import { PREVIEW_WIDTHS, PreviewViewportSchema } from '@prairielearn/course-agent-types';
-
 import type {
   BrowserAction,
   BrowserTool,
@@ -14,6 +12,7 @@ import type {
 
 import { routeLocal } from './local-preview.js';
 import { PREVIEW_ORIGIN } from './preview-requests.js';
+import { PREVIEW_WIDTHS, PreviewViewportSchema } from './viewport.js';
 
 async function settle(page: Page) {
   await page.waitForLoadState('load');
