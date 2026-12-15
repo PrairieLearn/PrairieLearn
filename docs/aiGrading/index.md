@@ -46,7 +46,35 @@ For example, an SVG file can be included with:
 <pl-figure file-name="diagram.svg"></pl-figure>
 ```
 
-Inline `<svg>` drawings, `<canvas>` drawings, and CSS background images are not captured. AI grading does not execute browser JavaScript to produce images. Student-submitted files follow the [submitted file format rules](#submitted-file-formats) below; submitted SVG files are handled as text rather than rendered images.
+Canvas drawings in the question and instructor reference answer, including `pl-drawing` and `pl-excalidraw`, are rendered in a browser and included as PNG images. Question scripts and their declared dependencies run before the canvases are captured. Each panel is rendered separately, so its scripts should initialize drawings within that panel.
+
+Canvas layers with the same displayed bounds and positioning container can be combined into one PNG. A loaded PrairieLearn or inline image aligned with a canvas can also be included in the combined image, for example when a canvas draws highlights over a base image.
+
+A panel uses browser rendering when its rendered HTML contains a `<canvas>` or a drawing container marked by a built-in element. `pl-drawing` and `pl-excalidraw` emit a `data-ai-grading-render` attribute on their drawing containers, allowing detection before JavaScript creates a canvas. Scripts and dependency headers alone do not trigger rendering. Custom drawings must include a `<canvas>` in the question HTML; canvases created entirely by arbitrary scripts are not supported. Once a panel needs rendering, all of its declared dependencies are loaded.
+
+The AI grading preview does not run question scripts. It shows a placeholder for each marked drawing container or standalone canvas, including built-in drawings whose canvases are created later. These placeholders are not included in the actual grading prompt.
+
+Mathematical expressions explicitly typeset by question elements are restored to TeX before preparing the grading prompt. External `<img>` sources continue through the existing image loader; they do not need to load in the rendering browser. Images used by scripts to draw onto a canvas must still be served through PrairieLearn.
+
+For asynchronous drawing code, register a promise before initialization finishes:
+
+```html
+<canvas id="diagram" width="400" height="200" aria-label="Force diagram"></canvas>
+<script>
+  const ready = drawDiagram(document.getElementById('diagram'));
+  window.PrairieLearnAssessmentPrinting?.waitUntil(ready);
+</script>
+```
+
+The promise should resolve after the final drawing operation. `pl-drawing` registers its initialization and mathematical labels automatically. Animations should provide a completed frame through the readiness promise; arbitrary timers are not automatically awaited.
+
+Canvas rendering reuses the printing implementation and credentials, with a separate browser and queue for AI grading. Configure `printingCloudflareAccountId`, `printingCloudflareApiToken`, and `serverCanonicalHost` for Cloudflare Browser Run, or install the matching Playwright Chromium build for local development. Each app process runs at most one grading render at a time, with up to 100 requests waiting for at most five minutes. The 45-second rendering deadline starts after admission. Cloudflare browser connection throttling and temporary unavailability are retried up to three times with backoff, within that deadline. Separate browsers isolate rendering slots and browser failures; they still share Cloudflare account limits across all app processes.
+
+Canvas rendering does not require the printable assessments feature flag. Browser requests are limited to same-origin assets authorized for the assessment instance and question; external drawing dependencies must be served through PrairieLearn. Each panel may contain up to 32 nonempty canvases, with at most 16 million pixels per canvas and 10 MiB of captured PNG data. Canvas images also count toward the section's existing image budget. Rendering failures stop grading rather than omitting the drawing.
+
+Inline `<svg>` drawings and CSS background images are not captured. Canvas conversion currently applies to the question and instructor reference answer panels. Student-submitted files follow the [submitted file format rules](#submitted-file-formats) below; submitted SVG files are handled as text rather than rendered images.
+
+When developing locally with Cloudflare, set `serverCanonicalHost` to a public HTTPS origin such as `https://example.com`, rather than `http://localhost:3000`. This is the remote browser's page origin; your development server still runs on localhost, and the renderer proxies assets from it. No public tunnel is required. A localhost origin can cause `page.goto: net::ERR_BLOCKED_BY_ADMINISTRATOR` in the remote browser.
 
 Repeated references to the same image source are included once per question or reference-answer section. If an image cannot be loaded or uses an unsupported format, AI grading fails for that submission.
 

@@ -541,6 +541,8 @@ export class CodexAppServerClient {
   }) {
     const settings = {
       model: config.model,
+      // Terra charges higher rates above 272,000 input tokens.
+      config: config.model === 'gpt-6.1-terra' ? { model_context_window: 272_000 } : undefined,
       cwd: COURSE_DIR,
       approvalPolicy: 'never' as const,
       sandbox: 'danger-full-access' as const,
@@ -777,7 +779,7 @@ export class CodexAppServerClient {
     if (error) {
       this.controller.enqueue({
         type: 'error',
-        errorText: 'The course agent stopped unexpectedly. Resume the conversation to continue.',
+        errorText: 'Scout stopped unexpectedly. Resume the conversation to continue.',
       });
     }
     this.controller.enqueue({ type: 'finish' });
@@ -873,7 +875,7 @@ const requestChangesTool = {
   type: 'function',
   name: 'request_changes',
   description:
-    'Submit the current course edits for instructor review. Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. If approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The decision arrives in a later message; do not push yourself.',
+    'Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
 } satisfies DynamicToolSpec;
 

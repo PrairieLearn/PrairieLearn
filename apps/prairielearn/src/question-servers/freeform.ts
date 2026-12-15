@@ -25,7 +25,7 @@ import { isEnterprise } from '../lib/license.js';
 import * as markdown from '../lib/markdown.js';
 import { renderMustache } from '../lib/mustache.js';
 import { APP_ROOT_PATH } from '../lib/paths.js';
-import { getOrUpdateCourseCommitHash } from '../models/course.js';
+import { getCourseCommitHash } from '../models/course.js';
 import {
   type ElementCoreJson,
   ElementCoreJsonSchema,
@@ -1096,9 +1096,15 @@ async function renderPanel({
   // of `getCachedDataOrCompute` so that we don't need to find a way to factor
   // the transformation into the cache key.
   const html = await run(async () => {
-    if (isEnterprise() && locals.questionRenderContext === 'ai_grading') {
+    if (
+      isEnterprise() &&
+      locals.questionRenderContext === 'ai_grading' &&
+      !locals.deferAiGradingHtmlProcessing
+    ) {
       const { stripHtmlForAiGrading } = await import('../ee/lib/ai-grading/ai-grading-render.js');
-      return await stripHtmlForAiGrading(cachedData.html);
+      return await stripHtmlForAiGrading(cachedData.html, {
+        showCanvasPlaceholders: locals.showAiGradingCanvasPlaceholders && panel !== 'submission',
+      });
     }
 
     return cachedData.html;
@@ -1910,7 +1916,7 @@ async function getCacheKey(
   context: QuestionProcessingContext,
 ): Promise<string | null> {
   try {
-    const commitHash = await getOrUpdateCourseCommitHash(course);
+    const commitHash = course.commit_hash ?? (await getCourseCommitHash(course.path));
 
     const dataHash = objectHash(
       [

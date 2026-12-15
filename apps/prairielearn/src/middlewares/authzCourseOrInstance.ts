@@ -349,7 +349,7 @@ export interface ResLocalsCourse {
   question_sharing_enabled: boolean;
   is_administrator: boolean;
   /** Set by the course agent panel middleware (EE) on instructor pages. */
-  course_agent_panel?: HtmlSafeString;
+  course_agent_panel?: { desktop: HtmlSafeString; mobile: HtmlSafeString };
 }
 
 export interface ResLocalsCourseInstance extends ResLocalsCourse {
