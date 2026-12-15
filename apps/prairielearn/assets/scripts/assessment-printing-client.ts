@@ -139,7 +139,6 @@ function createAnswerKeyArea(answerBody: HTMLElement, responseHeight: number): H
   const content = document.createElement('div');
   content.className = 'printing-answer-key-content answer-body';
   content.append(...answerBody.childNodes);
-  if (content.querySelector('pre')) answerKey.classList.add('printing-answer-key-code');
   viewport.append(content);
   answerKey.append(label, viewport);
   return answerKey;
@@ -373,7 +372,13 @@ function layoutQuestions(source: HTMLElement): PrintLayout {
       question.dataset.printStudentHeight ?? question.getBoundingClientRect().height,
     );
     questionElements.set(id, question);
-    return { id, label, naturalHeight, blockSize };
+    return {
+      id,
+      label,
+      naturalHeight,
+      blockSize,
+      breakBefore: question.dataset.printBreakBefore === 'true',
+    };
   });
   const pages = planPrintQuestionPages({ questions: measurements, pageHeight });
   const laidOutPages = document.createDocumentFragment();
@@ -545,11 +550,23 @@ async function paginateAssessment(): Promise<{ totalPages: number }> {
 
   const flow = await window.PagedPolyfill.preview(source, undefined, output);
   validatePagedLayout(output, layout);
-  const questionHeadingLevel = output.querySelector('.assessment-cover h1') ? '2' : '1';
+  // Paged.js uses columns to find page breaks. Completed pages must not fragment again on reload.
+  for (const content of output.querySelectorAll<HTMLElement>('.pagedjs_page_content')) {
+    content.style.columnWidth = 'auto';
+    content.style.columnCount = 'auto';
+    content.style.columnGap = 'normal';
+  }
+  const headingLevel = output.querySelector('.assessment-cover h1') ? 2 : 1;
+  const zoneHeadings = output.querySelectorAll('.printing-zone-title');
+  for (const heading of zoneHeadings) {
+    heading.setAttribute('aria-level', String(headingLevel));
+  }
   for (const heading of output.querySelectorAll(
     '.printing-question .question-block > .card-header h1',
   )) {
-    heading.setAttribute('aria-level', questionHeadingLevel);
+    const hasZoneTitle =
+      heading.closest<HTMLElement>('.printing-question')!.dataset.printZoneHasTitle === 'true';
+    heading.setAttribute('aria-level', String(headingLevel + (hasZoneTitle ? 1 : 0)));
   }
   source.remove();
   document.documentElement.dataset.printStatus = 'ready';

@@ -48,6 +48,14 @@ export const PrintExportWorkSchema = z.discriminatedUnion('format', [
 ]);
 export type PrintExportWork = z.infer<typeof PrintExportWorkSchema>;
 
+function getWorkerPreviewUrl(previewUrl: string): string {
+  // The export worker may use a different local listener than the server that queued it.
+  const url = new URL(previewUrl);
+  url.protocol = `${config.serverType}:`;
+  url.host = `localhost:${config.serverPort}`;
+  return url.href;
+}
+
 /**
  * Rejects pages that differ from the signed preview. The browser normalizes the
  * submitted HTML, so the comparison doesn't block the Node event loop.
@@ -91,7 +99,7 @@ export async function renderPrintExport(
     });
     return await renderer.render(
       {
-        url: work.snapshot.localPreviewUrl,
+        url: getWorkerPreviewUrl(work.snapshot.localPreviewUrl),
         browserOrigin: config.serverCanonicalHost ?? undefined,
         html: work.snapshot.html,
         assetScope: work.snapshot.assetScope,
@@ -114,7 +122,7 @@ export async function renderPrintExport(
     if (shutdownSignal?.aborted) throw new Error('Print export was interrupted');
     const rendered = await renderer.render<{ pdf: Buffer; coverPageCount: number }>(
       {
-        url: snapshot.localPreviewUrl,
+        url: getWorkerPreviewUrl(snapshot.localPreviewUrl),
         browserOrigin: config.serverCanonicalHost ?? undefined,
         html: snapshot.html,
         assetScope: snapshot.assetScope,

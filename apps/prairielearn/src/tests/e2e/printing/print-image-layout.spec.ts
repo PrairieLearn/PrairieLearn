@@ -28,6 +28,52 @@ const test = createTest({ features: { 'printable-assessments': true } }).extend<
 
 test.describe.configure({ timeout: 180_000 });
 
+test('prints interactive drawing content once without its tools', async ({
+  page,
+  imageQuestion,
+}) => {
+  const preview = await imageQuestion(`
+    <pl-question-panel><p>Draw the matching shape.</p></pl-question-panel>
+    <pl-drawing gradable="true" answers-name="drawing" width="180" height="120" grid-size="0" aria-label="Reference diagram" hide-answer-panel="false">
+      <pl-drawing-initial>
+        <pl-rectangle x1="90" y1="60" width="60" height="40" color="#ff0000"></pl-rectangle>
+      </pl-drawing-initial>
+      <pl-drawing-answer>
+        <pl-vector x1="90" y1="60" angle="0"></pl-vector>
+      </pl-drawing-answer>
+      <pl-controls>
+        <pl-controls-group label="Drawing tools">
+          <pl-drawing-button type="pl-vector"></pl-drawing-button>
+        </pl-controls-group>
+      </pl-controls>
+    </pl-drawing>
+  `);
+  const response = await page.goto(
+    `${preview}?paper_size=Letter&exclude_question=2&include_cover=false`,
+  );
+  expect(response!.ok()).toBe(true);
+  await waitForPrintablePage(page);
+
+  const diagram = page.getByRole('img', { name: 'Reference diagram', exact: true });
+  await expect(diagram).toHaveCount(1);
+  await expect(page.getByText('Drawing tools', { exact: true })).toHaveCount(0);
+  const pixel = await diagram.evaluate((image: HTMLImageElement) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d')!;
+    context.drawImage(image, 0, 0);
+    return [...context.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data];
+  });
+  expect(pixel).toEqual([255, 0, 0, 255]);
+  const source = await page.evaluate(() =>
+    JSON.parse(document.getElementById('pl-print-docx-source')!.textContent),
+  );
+  expect(source.figures).toEqual([
+    expect.objectContaining({ alt: 'Reference diagram', width: 182, height: 122 }),
+  ]);
+});
+
 function imageChoices({
   element,
   dimensions,

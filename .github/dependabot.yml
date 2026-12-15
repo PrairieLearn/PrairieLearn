@@ -106,6 +106,12 @@ updates:
       - dependency-name: 'quill'
         versions: ['>2.0.2']
 
+      # wrangler 4.165.0 stopped bundling the `cloudflare` SDK, which installs
+      # node-fetch@2 and other unused polyfills. Unpin once this is fixed:
+      # https://github.com/cloudflare/workers-sdk/issues/17249
+      - dependency-name: 'wrangler'
+        versions: ['>4.164.0']
+
     groups:
       # Many OpenTelemetry packages are still pre-v1, so updates frequently won't
       # be considered patch/minor updates. We always want to bump these all
