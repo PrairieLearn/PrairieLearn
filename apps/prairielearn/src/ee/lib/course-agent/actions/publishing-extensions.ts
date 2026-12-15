@@ -108,9 +108,11 @@ function describeEdit(input: z.infer<typeof EditInputSchema>) {
 }
 
 export const publishingExtensionActions = {
-  publishing_extensions_add: courseInstanceAction({
+  create_publishing_extension: courseInstanceAction({
+    title: 'Create a publishing extension',
     description:
       'Add a publishing extension giving students access to the course instance after it closes for everyone else. Each assessment still follows its own dates.',
+    annotations: { destructiveHint: false, idempotentHint: false },
     describe: (input) =>
       `Add publishing extension${input.name ? ` "${input.name}"` : ''} for ${countStudents(input)} in ${input.course_instance_short_name} until ${formatLocalDateTime(input.end_date)}`,
     // The Publishing page offers publishing extensions only to Editors who are also Student Data Editors.
@@ -130,9 +132,11 @@ export const publishingExtensionActions = {
       };
     },
   }),
-  publishing_extensions_edit: courseInstanceAction({
+  update_publishing_extension: courseInstanceAction({
+    title: 'Update a publishing extension',
     description:
       "Change a publishing extension's name, end date, or students. Give only what changes.",
+    annotations: { destructiveHint: false, idempotentHint: true },
     describe: (input) =>
       `Update publishing extension ${input.extension_id} in ${input.course_instance_short_name}: ${describeEdit(input)}`,
     courseInstanceRole: 'Student Data Editor',
@@ -153,8 +157,10 @@ export const publishingExtensionActions = {
       };
     },
   }),
-  publishing_extensions_remove: courseInstanceAction({
+  delete_publishing_extension: courseInstanceAction({
+    title: 'Delete a publishing extension',
     description: 'Remove a publishing extension.',
+    annotations: { destructiveHint: true, idempotentHint: false },
     describe: (input) =>
       `Remove publishing extension ${input.extension_id} from ${input.course_instance_short_name}`,
     courseInstanceRole: 'Student Data Editor',

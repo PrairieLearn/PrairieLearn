@@ -53,27 +53,27 @@ const issueAuditLogs = (id: string) =>
 
 it('refuses missing targets or missing roles without partial writes', async () => {
   await expect(
-    fixture.run('issues_close', { issue_ids: [issueId] }, fixture.student),
+    fixture.run('close_issues', { issue_ids: [issueId] }, fixture.student),
   ).rejects.toMatchObject({
     status: 403,
   });
-  await expect(fixture.run('issues_close', { issue_ids: [issueId, '999999999'] })).rejects.toThrow(
+  await expect(fixture.run('close_issues', { issue_ids: [issueId, '999999999'] })).rejects.toThrow(
     'no issue with ID 999999999',
   );
   expect(await issueAuditLogs(issueId)).toEqual([]);
 });
 
 it('closes and reopens issues once, auditing only actual state changes', async () => {
-  expect(COURSE_AGENT_ACTIONS.issues_close.describe({ issue_ids: [issueId, '7', issueId] })).toBe(
+  expect(COURSE_AGENT_ACTIONS.close_issues.describe({ issue_ids: [issueId, '7', issueId] })).toBe(
     `Close issues #${issueId} and #7`,
   );
-  await expect(fixture.run('issues_close', { issue_ids: [issueId] })).resolves.toEqual({
+  await expect(fixture.run('close_issues', { issue_ids: [issueId] })).resolves.toEqual({
     summary: 'Closed 1 issue.',
   });
-  await expect(fixture.run('issues_reopen', { issue_ids: [issueId] })).resolves.toEqual({
+  await expect(fixture.run('reopen_issues', { issue_ids: [issueId] })).resolves.toEqual({
     summary: 'Reopened 1 issue.',
   });
-  await expect(fixture.run('issues_reopen', { issue_ids: [issueId] })).resolves.toEqual({
+  await expect(fixture.run('reopen_issues', { issue_ids: [issueId] })).resolves.toEqual({
     summary: 'Reopened 0 issues, and left 1 already open.',
   });
   expect(await issueAuditLogs(issueId)).toEqual([

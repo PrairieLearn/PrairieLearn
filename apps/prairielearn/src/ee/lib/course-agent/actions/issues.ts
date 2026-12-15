@@ -37,8 +37,10 @@ async function selectIssueIds(ctx: CourseActionContext, issueIds: string[]) {
 }
 
 export const issueActions = {
-  issues_close: courseAction({
+  close_issues: courseAction({
+    title: 'Close issues',
     description: 'Close open issues. Issues that are already closed are left unchanged.',
+    annotations: { destructiveHint: false, idempotentHint: true },
     describe: (input) => `Close ${describeIssues(input.issue_ids)}`,
     courseRole: 'Editor',
     input: IssuesInputSchema,
@@ -56,8 +58,10 @@ export const issueActions = {
       };
     },
   }),
-  issues_reopen: courseAction({
+  reopen_issues: courseAction({
+    title: 'Reopen issues',
     description: 'Reopen closed issues. Issues that are already open are left unchanged.',
+    annotations: { destructiveHint: false, idempotentHint: true },
     describe: (input) => `Reopen ${describeIssues(input.issue_ids)}`,
     courseRole: 'Editor',
     input: IssuesInputSchema,

@@ -13,6 +13,7 @@ import { logger } from '@prairielearn/logger';
 import * as Sentry from '@prairielearn/sentry';
 
 import { config } from '../../lib/config.js';
+import { selectActiveReservationInfo } from '../../lib/exam-mode.js';
 import { features } from '../../lib/features/index.js';
 import { RedisRateLimiter } from '../../lib/redis-rate-limiter.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
@@ -85,6 +86,39 @@ const rateLimitMcpEndpoint = asyncHandler(async (req, res, next) => {
         });
       return;
     }
+  }
+  next();
+});
+
+const forbidMcpInExamMode = asyncHandler(async (req, res, next) => {
+  if (!req.auth) {
+    next();
+    return;
+  }
+  const { user_id } = mcpAuthFromAuthInfo(req.auth);
+  if (!req.ip) {
+    res.status(403).json({
+      jsonrpc: '2.0',
+      error: { code: -32000, message: 'PrairieLearn could not determine the request IP address.' },
+      id: null,
+    });
+    return;
+  }
+  const { exam_mode, requires_lockdown_browser } = await selectActiveReservationInfo({
+    ip: req.ip,
+    date: new Date(),
+    authn_user_id: user_id,
+  });
+  if (exam_mode || requires_lockdown_browser) {
+    res.status(403).json({
+      jsonrpc: '2.0',
+      error: {
+        code: -32000,
+        message: 'PrairieLearn cannot be used through an agent during an exam.',
+      },
+      id: null,
+    });
+    return;
   }
   next();
 });
@@ -193,9 +227,9 @@ router.all(
     verifier: { verifyAccessToken },
     resourceMetadataUrl,
     expectedResource: resource,
-    requiredScopes: OAUTH_SCOPE_NAMES,
   }),
   rateLimitMcpEndpoint,
+  forbidMcpInExamMode,
   asyncHandler(async (req, res) => {
     await mcpHandler(req, res);
   }),

@@ -251,18 +251,14 @@ function ActionReview({
     // Open while the instructor decides, since it is what they approve.
     <details className="small w-100" open={!decided && !running}>
       <summary>Input</summary>
-      <pre
-        className="bg-body border rounded p-2 mt-1 mb-0 overflow-auto"
-        // Wraps long values but keeps every space, since inputs differing only in spacing differ.
-        style={{ maxHeight: '12rem', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
-        // Scrollable regions must be reachable by keyboard.
-        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-        tabIndex={0}
-        role="region"
-        aria-label="Action input"
-      >
-        {JSON.stringify(input, null, 2)}
-      </pre>
+      {/* Wraps long values but keeps every space, since inputs differing only in spacing differ. */}
+      <ScrollableOutput
+        label="Action input"
+        text={JSON.stringify(input, null, 2)}
+        maxHeight="12rem"
+        className="mt-1"
+        wrap
+      />
     </details>
   );
   if (decided || running) {
@@ -291,7 +287,7 @@ function ActionReview({
                 <span className="text-body-secondary">({code})</span>
               </>
             ) : (
-              <>The agent would like to run {code}.</>
+              <>Scout would like to run {code}.</>
             )}
           </span>
         </p>
@@ -322,8 +318,8 @@ function ActionResultStatus({
 }) {
   const outcome = result.decision === 'approved' ? result.outcome : null;
   return (
-    <div className={clsx(entering && 'course-agent-fade')} role="status">
-      <p className="d-flex align-items-baseline gap-2 mb-0">
+    <div className={clsx('w-100', entering && 'course-agent-fade')}>
+      <p className="d-flex align-items-baseline gap-2 mb-0" role="status">
         {result.decision === 'denied' ? (
           <i className="bi bi-x-circle text-body-secondary" aria-hidden="true" />
         ) : outcome?.status === 'succeeded' ? (
@@ -351,9 +347,12 @@ function ActionResultStatus({
       {outcome?.status === 'failed' && (
         <details className="mt-2">
           <summary>Error</summary>
-          <pre className="small text-wrap mt-2 mb-0" style={{ overflowWrap: 'anywhere' }}>
-            {outcome.message}
-          </pre>
+          <ScrollableOutput
+            label="Action error"
+            text={outcome.message.trim() || '(no output)'}
+            className="mt-2"
+            wrap
+          />
         </details>
       )}
     </div>
@@ -586,8 +585,8 @@ function ReviewResult({
         : 'Changes saved, but the course sync failed.';
   }
   return (
-    <div className={clsx(entering && 'course-agent-fade')} role="status">
-      <p className="d-flex align-items-baseline gap-2 mb-0">
+    <div className={clsx('w-100', entering && 'course-agent-fade')}>
+      <p className="d-flex align-items-baseline gap-2 mb-0" role="status">
         {saved && result.sync.status === 'succeeded' && (
           <i className="bi bi-check-circle-fill text-success" aria-hidden="true" />
         )}
@@ -603,14 +602,53 @@ function ReviewResult({
         </ul>
       )}
       {result.publication.status === 'failed' && (
-        <pre className="small text-wrap mt-2 mb-0">{result.publication.error}</pre>
+        <ScrollableOutput
+          label="Save error"
+          text={result.publication.error.trim() || '(no output)'}
+          className="mt-2"
+        />
       )}
       {result.sync.status === 'failed' && (
         <details className="mt-2">
           <summary>Error</summary>
-          <pre className="small text-wrap mt-2 mb-0">{result.sync.error}</pre>
+          <ScrollableOutput
+            label="Course sync error"
+            text={result.sync.error.trim() || '(no output)'}
+            className="mt-2"
+          />
         </details>
       )}
     </div>
+  );
+}
+
+function ScrollableOutput({
+  label,
+  text,
+  maxHeight = '16rem',
+  className,
+  wrap = false,
+}: {
+  label: string;
+  text: string;
+  maxHeight?: string;
+  className?: string;
+  wrap?: boolean;
+}) {
+  return (
+    <pre
+      className={clsx('small bg-body border rounded p-2 mb-0 overflow-auto', className)}
+      style={{
+        maxHeight,
+        ...(wrap ? { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } : {}),
+      }}
+      // Scrollable regions must be reachable by keyboard.
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+      tabIndex={0}
+      role="region"
+      aria-label={label}
+    >
+      {text}
+    </pre>
   );
 }
