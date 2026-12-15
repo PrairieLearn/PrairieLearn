@@ -72,6 +72,30 @@ export function PaperLayoutCard({
             </Alert>
           )}
         </Form.Group>
+        <Form.Check
+          id="print-show-question-points"
+          className="mb-3"
+          label="Show question points"
+          defaultChecked={settings.showQuestionPoints}
+          disabled={settingsLocked}
+          {...register('showQuestionPoints', {
+            onChange: (event: ChangeEvent<HTMLInputElement>) => {
+              void saveSetting('showQuestionPoints', event.target.checked).catch(() => {});
+            },
+          })}
+        />
+        <Form.Check
+          id="print-show-question-titles"
+          className="mb-3"
+          label="Show question titles"
+          defaultChecked={settings.showQuestionTitles}
+          disabled={settingsLocked}
+          {...register('showQuestionTitles', {
+            onChange: (event: ChangeEvent<HTMLInputElement>) => {
+              void saveSetting('showQuestionTitles', event.target.checked).catch(() => {});
+            },
+          })}
+        />
         <Form.Group controlId="print-block-size">
           <Form.Label>Space per question</Form.Label>
           <Form.Select
@@ -96,6 +120,32 @@ export function PaperLayoutCard({
             Reserve room for written work. Individual questions can override this below.
           </Form.Text>
         </Form.Group>
+        <Form.Check
+          type="checkbox"
+          id="print-zone-titles"
+          label="Show zone titles"
+          className="mt-3"
+          defaultChecked={settings.showZoneTitles}
+          disabled={settingsLocked}
+          {...register('showZoneTitles', {
+            onChange: (event: ChangeEvent<HTMLInputElement>) => {
+              void saveSetting('showZoneTitles', event.target.checked).catch(() => {});
+            },
+          })}
+        />
+        <Form.Check
+          type="checkbox"
+          id="print-zone-page-breaks"
+          label="Start each zone on a new page"
+          className="mt-2"
+          defaultChecked={settings.pageBreakBetweenZones}
+          disabled={settingsLocked}
+          {...register('pageBreakBetweenZones', {
+            onChange: (event: ChangeEvent<HTMLInputElement>) => {
+              void saveSetting('pageBreakBetweenZones', event.target.checked).catch(() => {});
+            },
+          })}
+        />
       </Card.Body>
     </Card>
   );
