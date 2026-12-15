@@ -495,144 +495,144 @@ interface KeyboardLayout {
       [...customFunctions].sort(),
       [...variables].sort(),
     ]);
-    let latexSyntax = latexSyntaxCache.get(cacheKey);
-    if (!latexSyntax) {
-      const declaredNames = new Set([...variables, ...customFunctions]);
-      const {
-        LatexSyntax,
-        CORE_DICTIONARY,
-        SYMBOLS_DICTIONARY,
-        ALGEBRA_DICTIONARY,
-        LOGIC_DICTIONARY,
-        SETS_DICTIONARY,
-        INEQUALITIES_DICTIONARY,
-        ARITHMETIC_DICTIONARY,
-        COMPLEX_DICTIONARY,
-        TRIGONOMETRY_DICTIONARY,
-        CALCULUS_DICTIONARY,
-        LINEAR_ALGEBRA_DICTIONARY,
-        STATISTICS_DICTIONARY,
-        UNITS_DICTIONARY,
-        OTHERS_DICTIONARY,
-      } = parser;
+    const cached = latexSyntaxCache.get(cacheKey);
+    if (cached) return cached;
 
-      // https://github.com/cortex-js/compute-engine/blob/b8db7dbf7ebd39d65b1c9f071936226ee2ce4885/src/compute-engine/latex-syntax/dictionary/default-dictionary.ts#L82-L103
-      latexSyntax = new LatexSyntax({
-        parseStrict: false,
-        dictionary: [
-          ...CORE_DICTIONARY,
-          ...SYMBOLS_DICTIONARY,
-          ...ALGEBRA_DICTIONARY,
-          ...LOGIC_DICTIONARY,
-          ...INEQUALITIES_DICTIONARY,
-          ...ARITHMETIC_DICTIONARY.map((entry) => {
-            const head = entry.name ?? ('symbolTrigger' in entry ? entry.symbolTrigger : undefined);
-            if (!head || !['Ln', 'Log', 'ln', 'log'].includes(head)) return entry;
-            const parse = entry.parse as ExpressionParseHandler;
-            return {
-              ...entry,
-              parse: ((parser, until) => {
-                parser.skipSpace();
-                // Keep CE's handling of grouped arguments, log bases, and function powers.
-                if (['<{>', '_', '^'].includes(parser.peek)) return parse(parser, until);
-                const name = head === 'ln' ? 'Ln' : head === 'log' ? 'Log' : head;
-                const args = parser.parseArguments('enclosure');
-                if (args !== null) return [name, ...args];
+    const declaredNames = new Set([...variables, ...customFunctions]);
+    const {
+      LatexSyntax,
+      CORE_DICTIONARY,
+      SYMBOLS_DICTIONARY,
+      ALGEBRA_DICTIONARY,
+      LOGIC_DICTIONARY,
+      SETS_DICTIONARY,
+      INEQUALITIES_DICTIONARY,
+      ARITHMETIC_DICTIONARY,
+      COMPLEX_DICTIONARY,
+      TRIGONOMETRY_DICTIONARY,
+      CALCULUS_DICTIONARY,
+      LINEAR_ALGEBRA_DICTIONARY,
+      STATISTICS_DICTIONARY,
+      UNITS_DICTIONARY,
+      OTHERS_DICTIONARY,
+    } = parser;
 
-                // Bare arguments include juxtaposed factors (ln 2x), but not explicit products.
-                const argument = parser.parseExpression({
-                  minPrec: 391,
-                  condition: (p) =>
-                    ['*', '\\cdot', '\\times', '/', '\\div'].includes(p.peek) ||
-                    (until?.condition?.(p) ?? false),
-                });
-                if (argument === null) return name;
-                if (Array.isArray(argument) && argument[0] === 'InvisibleOperator') {
-                  // A following parenthesized factor ends the bare argument: ln 8(x+1).
-                  const boundary = argument.findIndex((arg, index) => {
-                    if (index <= 1) return false;
-                    while (
-                      Array.isArray(arg) &&
-                      ['Power', 'Factorial', 'Factorial2'].includes(arg[0])
-                    ) {
-                      arg = arg[1];
-                    }
-                    return Array.isArray(arg) && arg[0] === 'Delimiter';
-                  });
-                  if (boundary !== -1) {
-                    const value = boundary === 2 ? argument[1] : argument.slice(0, boundary);
-                    return ['InvisibleOperator', [name, value], ...argument.slice(boundary)];
+    // https://github.com/cortex-js/compute-engine/blob/b8db7dbf7ebd39d65b1c9f071936226ee2ce4885/src/compute-engine/latex-syntax/dictionary/default-dictionary.ts#L82-L103
+    const latexSyntax = new LatexSyntax({
+      parseStrict: false,
+      dictionary: [
+        ...CORE_DICTIONARY,
+        ...SYMBOLS_DICTIONARY,
+        ...ALGEBRA_DICTIONARY,
+        ...LOGIC_DICTIONARY,
+        ...INEQUALITIES_DICTIONARY,
+        ...ARITHMETIC_DICTIONARY.map((entry) => {
+          const head = entry.name ?? ('symbolTrigger' in entry ? entry.symbolTrigger : undefined);
+          if (!head || !['Ln', 'Log', 'ln', 'log'].includes(head)) return entry;
+          const parse = entry.parse as ExpressionParseHandler;
+          return {
+            ...entry,
+            parse: ((parser, until) => {
+              parser.skipSpace();
+              // Keep CE's handling of grouped arguments, log bases, and function powers.
+              if (['<{>', '_', '^'].includes(parser.peek)) return parse(parser, until);
+              const name = head === 'ln' ? 'Ln' : head === 'log' ? 'Log' : head;
+              const args = parser.parseArguments('enclosure');
+              if (args !== null) return [name, ...args];
+
+              // Bare arguments include juxtaposed factors (ln 2x), but not explicit products.
+              const argument = parser.parseExpression({
+                minPrec: 391,
+                condition: (p) =>
+                  ['*', '\\cdot', '\\times', '/', '\\div'].includes(p.peek) ||
+                  (until?.condition?.(p) ?? false),
+              });
+              if (argument === null) return name;
+              if (Array.isArray(argument) && argument[0] === 'InvisibleOperator') {
+                // A following parenthesized factor ends the bare argument: ln 8(x+1).
+                const boundary = argument.findIndex((arg, index) => {
+                  if (index <= 1) return false;
+                  while (
+                    Array.isArray(arg) &&
+                    ['Power', 'Factorial', 'Factorial2'].includes(arg[0])
+                  ) {
+                    arg = arg[1];
                   }
+                  return Array.isArray(arg) && arg[0] === 'Delimiter';
+                });
+                if (boundary !== -1) {
+                  const value = boundary === 2 ? argument[1] : argument.slice(0, boundary);
+                  return ['InvisibleOperator', [name, value], ...argument.slice(boundary)];
                 }
-                return [name, argument];
-              }) satisfies ExpressionParseHandler,
-            };
-          }),
-          ...COMPLEX_DICTIONARY,
-          ...CALCULUS_DICTIONARY,
-          ...LINEAR_ALGEBRA_DICTIONARY,
-          ...STATISTICS_DICTIONARY,
-          ...UNITS_DICTIONARY,
-          ...OTHERS_DICTIONARY,
-          // With trig disabled, instructors can declare names such as "sin" themselves.
-          ...TRIGONOMETRY_DICTIONARY.filter(
-            (entry) =>
-              !(
-                'symbolTrigger' in entry &&
-                entry.symbolTrigger &&
-                declaredNames.has(entry.symbolTrigger)
-              ),
-          ),
-          ...['atan2', 'arctan2']
-            .filter((name) => !declaredNames.has(name))
-            .map((symbolTrigger) => ({
-              kind: 'function' as const,
-              symbolTrigger,
-              parse: 'Arctan2',
-            })),
-          ...variables.map((variable) => ({
-            kind: 'symbol' as const,
-            latexTrigger: variable,
-            parse: variable,
+              }
+              return [name, argument];
+            }) satisfies ExpressionParseHandler,
+          };
+        }),
+        ...COMPLEX_DICTIONARY,
+        ...CALCULUS_DICTIONARY,
+        ...LINEAR_ALGEBRA_DICTIONARY,
+        ...STATISTICS_DICTIONARY,
+        ...UNITS_DICTIONARY,
+        ...OTHERS_DICTIONARY,
+        // With trig disabled, instructors can declare names such as "sin" themselves.
+        ...TRIGONOMETRY_DICTIONARY.filter(
+          (entry) =>
+            !(
+              'symbolTrigger' in entry &&
+              entry.symbolTrigger &&
+              declaredNames.has(entry.symbolTrigger)
+            ),
+        ),
+        ...['atan2', 'arctan2']
+          .filter((name) => !declaredNames.has(name))
+          .map((symbolTrigger) => ({
+            kind: 'function' as const,
+            symbolTrigger,
+            parse: 'Arctan2',
           })),
-          ...['oo', 'inf', 'infty', 'infinity'].map((latexTrigger) => ({
-            latexTrigger,
-            parse: 'PositiveInfinity',
+        ...variables.map((variable) => ({
+          kind: 'symbol' as const,
+          latexTrigger: variable,
+          parse: variable,
+        })),
+        ...['oo', 'inf', 'infty', 'infinity'].map((latexTrigger) => ({
+          latexTrigger,
+          parse: 'PositiveInfinity',
+        })),
+        ...customFunctions.flatMap((fun) =>
+          [
+            { latexTrigger: fun },
+            { symbolTrigger: fun },
+            // MathLive wraps typed function names in upright text, which would
+            // otherwise change single-letter names (e.g. f becomes f_upright).
+            { latexTrigger: `\\operatorname{\\mathrm{${fun}}}` },
+          ].map((trigger) => ({
+            kind: 'function' as const,
+            ...trigger,
+            parse: fun,
           })),
-          ...customFunctions.flatMap((fun) =>
-            [
-              { latexTrigger: fun },
-              { symbolTrigger: fun },
-              // MathLive wraps typed function names in upright text, which would
-              // otherwise change single-letter names (e.g. f becomes f_upright).
-              { latexTrigger: `\\operatorname{\\mathrm{${fun}}}` },
-            ].map((trigger) => ({
-              kind: 'function' as const,
-              ...trigger,
-              parse: fun,
-            })),
-          ),
-          ...(allowSets
-            ? [
-                ...SETS_DICTIONARY,
-                ...['|', 'U', 'cup'].map((latexTrigger) => ({
-                  latexTrigger,
-                  kind: 'infix' as const,
-                  precedence: 350,
-                  parse: 'Union',
-                })),
-                ...['&', 'cap'].map((latexTrigger) => ({
-                  latexTrigger,
-                  kind: 'infix' as const,
-                  precedence: 350,
-                  parse: 'Intersection',
-                })),
-              ]
-            : []),
-        ],
-      });
-      latexSyntaxCache.set(cacheKey, latexSyntax);
-    }
+        ),
+        ...(allowSets
+          ? [
+              ...SETS_DICTIONARY,
+              ...['|', 'U', 'cup'].map((latexTrigger) => ({
+                latexTrigger,
+                kind: 'infix' as const,
+                precedence: 350,
+                parse: 'Union',
+              })),
+              ...['&', 'cap'].map((latexTrigger) => ({
+                latexTrigger,
+                kind: 'infix' as const,
+                precedence: 350,
+                parse: 'Intersection',
+              })),
+            ]
+          : []),
+      ],
+    });
+    latexSyntaxCache.set(cacheKey, latexSyntax);
     return latexSyntax;
   }
 
