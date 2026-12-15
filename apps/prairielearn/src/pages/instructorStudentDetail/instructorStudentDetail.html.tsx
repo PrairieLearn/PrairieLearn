@@ -70,7 +70,7 @@ export function InstructorStudentDetail({
       <div className="card mb-4">
         <div className="card-header bg-primary text-white d-flex align-items-center justify-content-between">
           <h2 className="mb-0">Gradebook</h2>
-          {user && student.enrollment.user_id && (
+          {user && student.enrollment.status === 'joined' && (
             <button
               type="button"
               className="btn btn-sm btn-light d-flex flex-row align-items-center gap-1"

@@ -1,8 +1,39 @@
 import importlib
 import json
 import math
+from pathlib import Path
+
+import lxml.html
+import pytest
 
 pl_drawing = importlib.import_module("pl-drawing")
+
+
+@pytest.mark.parametrize("ai_grading", [False, True])
+def test_render_drawing_controls_and_hint(
+    ai_grading: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(Path(__file__).parent)
+    data = make_question_data()
+    data.update(
+        panel="question",
+        ai_grading=ai_grading,
+        editable=True,
+        options={"base_url": "/", "client_files_extensions_url": "/extensions"},
+    )
+    result = pl_drawing.render(
+        '<pl-drawing answers-name="drawing" gradable="true" show-tolerance-hint="true" '
+        'tolerance-hint="Tolerance hint"><pl-controls><pl-drawing-button '
+        'type="pl-vector"></pl-drawing-button></pl-controls></pl-drawing>',
+        data,
+    )
+    tree = lxml.html.fragment_fromstring(result, create_parent=True)
+    assert len(tree.xpath(".//canvas")) == 1
+    assert bool(tree.xpath(".//button")) is not ai_grading
+    assert ("Tolerance hint" in tree.text_content()) is not ai_grading
+    script = tree.xpath(".//script")[0].text
+    options = json.loads(script.split("let options = JSON.parse(`")[1].split("`)")[0])
+    assert options["editable"] is not ai_grading
 
 
 def build_element_html(
