@@ -104,7 +104,7 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
             </div>
           ) : billing ? (
             <>
-              <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+              <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
                 <div>
                   <div className="d-flex align-items-center gap-2">
                     <span className="fw-semibold fs-5">
@@ -174,34 +174,32 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
               </div>
 
               {windows.length > 0 && (
-                <div className="border-top pt-3 mt-3">
-                  <div className="row g-3">
-                    {windows.map((entry) => (
-                      <div key={entry.window} className="col-12 col-md-6">
-                        <div className="d-flex align-items-baseline justify-content-between gap-2 mb-1 small">
-                          <span className="fw-medium">{windowLabel[entry.window]}</span>
-                          <span className="text-body-secondary">{entry.percentText} used</span>
-                        </div>
-                        <ProgressBar
-                          now={entry.percent}
-                          variant={
-                            entry.status === 'reached'
-                              ? 'danger'
-                              : entry.status === 'warning'
-                                ? 'warning'
-                                : 'primary'
-                          }
-                          style={{ height: '0.4rem' }}
-                          aria-label={`${windowLabel[entry.window]}: ${entry.percentText} used`}
-                        />
-                        <div className="small text-body-secondary mt-1">
-                          {entry.remainingMs > 0 && entry.effectiveUsed > 0
-                            ? `Resets in ${formatResetInterval(entry.remainingMs)}`
-                            : 'No usage in this window'}
-                        </div>
+                <div className="row g-3 mt-0">
+                  {windows.map((entry) => (
+                    <div key={entry.window} className="col-12 col-md-6">
+                      <div className="d-flex align-items-baseline justify-content-between gap-2 mb-1 small">
+                        <span className="fw-medium">{windowLabel[entry.window]}</span>
+                        <span className="text-body-secondary">{entry.percentText} used</span>
                       </div>
-                    ))}
-                  </div>
+                      <ProgressBar
+                        now={entry.percent}
+                        variant={
+                          entry.status === 'reached'
+                            ? 'danger'
+                            : entry.status === 'warning'
+                              ? 'warning'
+                              : 'primary'
+                        }
+                        style={{ height: '0.4rem' }}
+                        aria-label={`${windowLabel[entry.window]}: ${entry.percentText} used`}
+                      />
+                      <div className="small text-body-secondary mt-1">
+                        {entry.remainingMs > 0 && entry.effectiveUsed > 0
+                          ? `Resets in ${formatResetInterval(entry.remainingMs)}`
+                          : 'No usage in this window'}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </>
