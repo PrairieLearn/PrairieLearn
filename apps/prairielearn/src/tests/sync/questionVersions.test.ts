@@ -5,9 +5,13 @@ import fs from 'fs-extra';
 import { afterAll, assert, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { ChunkSchema, QuestionVersionSettingSchema } from '../../lib/db-types.js';
+import { selectOptionalQuestionVersionAtDate } from '../../models/question-version.js';
 import { selectQuestionByQid } from '../../models/question.js';
 import * as helperDb from '../helperDb.js';
-import { selectQuestionVersions } from '../helperQuestionVersions.js';
+import {
+  deleteQuestionVersionSettings,
+  selectQuestionVersions,
+} from '../helperQuestionVersions.js';
 
 import * as util from './util.js';
 
@@ -174,5 +178,41 @@ describe('Question version sync without chunks', () => {
     const deleted = await selectQuestionVersions(question.id);
     expect(deleted).toHaveLength(3);
     expect(deleted[2].superseded_at).not.toBeNull();
+
+    const lookup = (at_date: string) =>
+      selectOptionalQuestionVersionAtDate({ question_id: question.id, at_date });
+    const [first, restored, last] = deleted;
+    await expect(lookup(first.before_date)).resolves.toBeNull();
+    await expect(lookup(first.superseded_at!)).resolves.toBeNull();
+    await expect(lookup(last.before_date)).resolves.toMatchObject({
+      question_version: { id: restored.question_version.id },
+      settings: { directory: util.QUESTION_ID },
+    });
+    await expect(lookup(last.created_at)).resolves.toMatchObject({
+      settings: { directory: 'renamed' },
+      version_date: last.created_at,
+      chunk: null,
+    });
+    await expect(lookup(last.superseded_at!)).resolves.toBeNull();
+  });
+
+  it('reports missing settings and creates a fresh baseline without repairing old history', async () => {
+    const { courseDir, syncResults } = await util.createAndSyncCourseData();
+    const question = await selectQuestion(syncResults.courseId);
+    const [initial] = await selectQuestionVersions(question.id);
+    await deleteQuestionVersionSettings(initial.question_version.id);
+
+    await util.syncCourseData(courseDir);
+    const versions = await selectQuestionVersions(question.id);
+    expect(versions).toHaveLength(2);
+    const [old, current] = versions;
+    const lookup = (at_date: string) =>
+      selectOptionalQuestionVersionAtDate({ question_id: question.id, at_date });
+    await expect(lookup(old.created_at)).rejects.toMatchObject({
+      name: 'QuestionHistoryUnavailableError',
+    });
+    await expect(lookup(current.created_at)).resolves.toMatchObject({
+      settings: { ...initial.settings, question_version_id: current.question_version.id },
+    });
   });
 });
