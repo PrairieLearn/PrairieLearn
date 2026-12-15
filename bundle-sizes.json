@@ -165,9 +165,9 @@
     "brotli": 1736
   },
   "stylesheets/courseAgent.css": {
-    "raw": 33439,
-    "gzip": 6421,
-    "brotli": 5260
+    "raw": 33163,
+    "gzip": 6369,
+    "brotli": 5199
   },
   "stylesheets/instructorAiGenerateDraftEditor.css": {
     "raw": 2504,
@@ -210,9 +210,9 @@
     "brotli": 364
   },
   "stylesheets/pageLayout.css": {
-    "raw": 7061,
-    "gzip": 1732,
-    "brotli": 1452
+    "raw": 6869,
+    "gzip": 1690,
+    "brotli": 1415
   },
   "stylesheets/prairielearn-ui.css": {
     "raw": 3412,
