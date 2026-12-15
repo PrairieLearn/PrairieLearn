@@ -93,10 +93,11 @@ export function QuestionPickerPanel({
     const assessmentMap = new Map<string, FilterItem>();
 
     courseQuestions.forEach((q) => {
-      const t = q.topic;
-      topicMap.set(String(t.id), { id: String(t.id), name: t.name, color: t.color });
+      // Linked questions can have the same topic and tag names under different course-local IDs.
+      const { name, color } = q.topic;
+      topicMap.set(name, { id: name, name, color });
       q.tags?.forEach((tag) => {
-        tagMap.set(String(tag.id), { id: String(tag.id), name: tag.name, color: tag.color });
+        tagMap.set(tag.name, { id: tag.name, name: tag.name, color: tag.color });
       });
       q.assessments?.forEach((assessment) => {
         if (assessment.assessment_id !== currentAssessmentId) {
@@ -129,10 +130,10 @@ export function QuestionPickerPanel({
         rankSearchText(q.qid, searchLower).passed ||
         rankSearchText(q.title, searchLower).passed;
 
-      const matchesTopic = selectedTopics.size === 0 || selectedTopics.has(String(q.topic.id));
+      const matchesTopic = selectedTopics.size === 0 || selectedTopics.has(q.topic.name);
 
       const matchesTags =
-        selectedTags.size === 0 || q.tags?.some((tag) => selectedTags.has(String(tag.id)));
+        selectedTags.size === 0 || q.tags?.some((tag) => selectedTags.has(tag.name));
 
       let matchesAssessment = selectedAssessments.size === 0;
       if (!matchesAssessment) {

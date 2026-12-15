@@ -9,7 +9,7 @@ import type { CopyTarget } from '../../lib/copy-content.js';
 import type { UntypedResLocals } from '../../lib/res-locals.types.js';
 
 import { AboutThisQuestion } from './AboutThisQuestion.js';
-import type { PublicQuestionDetails } from './publicQuestionPreview.js';
+import type { PublicQuestionDetails } from './publicQuestionPreview.types.js';
 
 export function PublicQuestionPreview({
   resLocals,

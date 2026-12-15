@@ -4,7 +4,7 @@ import { TagBadgeList } from '../../components/TagBadge.js';
 import { TopicBadge } from '../../components/TopicBadge.js';
 import type { Course } from '../../lib/db-types.js';
 
-import type { PublicQuestionDetails } from './publicQuestionPreview.js';
+import type { PublicQuestionDetails } from './publicQuestionPreview.types.js';
 
 export function AboutThisQuestion({
   course,

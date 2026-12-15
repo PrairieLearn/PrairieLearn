@@ -6,12 +6,7 @@ import * as error from '@prairielearn/error';
 import { loadSqlEquiv, queryRow } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import { PublicTagSchema, PublicTopicSchema } from '../../lib/client/safe-db-types.js';
-import {
-  type QuestionReuseOptions,
-  canLinkPublicQuestion,
-  getQuestionCopyTargets,
-} from '../../lib/copy-content.js';
+import { canLinkPublicQuestion, getQuestionCopyTargets } from '../../lib/copy-content.js';
 import { UserSchema } from '../../lib/db-types.js';
 import { features } from '../../lib/features/index.js';
 import { getAndRenderVariant, renderPanelsForSubmission } from '../../lib/question-render.js';
@@ -21,16 +16,9 @@ import { selectQuestionById } from '../../models/question.js';
 import { selectAndAuthzVariant } from '../../models/variant.js';
 
 import { PublicQuestionPreview } from './publicQuestionPreview.html.js';
+import { QuestionMetadataSchema } from './publicQuestionPreview.types.js';
 
 const sql = loadSqlEquiv(import.meta.url);
-const QuestionMetadataSchema = z.object({
-  topic: PublicTopicSchema.nullable(),
-  tags: z.array(PublicTagSchema),
-  institution_name: z.string(),
-});
-export type PublicQuestionDetails = z.infer<typeof QuestionMetadataSchema> & {
-  reuseOptions: QuestionReuseOptions;
-};
 
 const router = Router({ mergeParams: true });
 
