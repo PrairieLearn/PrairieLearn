@@ -66,14 +66,9 @@ async function handleSessionUpdate(session: Stripe.Checkout.Session) {
 
 async function handleCourseAgentSubscriptionSessionUpdate(session: Stripe.Checkout.Session) {
   if (!session.subscription) return;
-  const stripe = getStripeClient();
-  const subscription =
-    typeof session.subscription === 'string'
-      ? await stripe.subscriptions.retrieve(session.subscription)
-      : session.subscription;
   await syncStripeCourseAgentSubscription({
-    subscription,
-    userId: session.metadata?.prairielearn_user_id,
+    subscriptionId:
+      typeof session.subscription === 'string' ? session.subscription : session.subscription.id,
     agentUserId: session.metadata?.prairielearn_user_id ?? null,
   });
 }
@@ -160,7 +155,7 @@ router.post(
       event.type === 'customer.subscription.updated' ||
       event.type === 'customer.subscription.deleted'
     ) {
-      await syncStripeCourseAgentSubscription({ subscription: event.data.object });
+      await syncStripeCourseAgentSubscription({ subscriptionId: event.data.object.id });
     } else if (event.type === 'product.updated') {
       const product = event.data.object;
       const productId = product.id;

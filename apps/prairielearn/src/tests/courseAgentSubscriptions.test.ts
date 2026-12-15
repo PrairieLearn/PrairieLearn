@@ -8,7 +8,7 @@ import {
   type UsageReport,
   emptyUsage,
 } from '@prairielearn/course-agent-types';
-import { execute, queryRows } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryRows } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 
 import * as stripeLib from '../ee/lib/billing/stripe.js';
@@ -33,6 +33,7 @@ import * as helperServer from './helperServer.js';
 import { getOrCreateUser } from './utils/auth.js';
 import { withConfig } from './utils/config.js';
 
+const sql = loadSqlEquiv(import.meta.url);
 const siteUrl = `http://localhost:${config.serverPort}`;
 const WEBHOOK_SECRET = 'whsec_test_course_agent_subscriptions';
 const SERVICE_TOKEN = 'test-course-agent-service-token';
@@ -68,14 +69,6 @@ function makeStripePrice(id: string, productId: string, unitAmount: number): Str
     product: productId,
     recurring: { interval: 'month' },
   } as unknown as Stripe.Price;
-}
-
-function makeStripeProduct(id: string, price: Stripe.Price): Stripe.Product {
-  return {
-    id,
-    object: 'product',
-    default_price: price,
-  } as unknown as Stripe.Product;
 }
 
 function makeStripeSubscription({
@@ -177,26 +170,16 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
 
   afterAll(helperServer.after);
 
-  function stubStripeClient(overrides: Partial<Record<string, unknown>> = {}) {
+  function stubStripeClient() {
     const proPrice = makeStripePrice(PRO_PRICE_ID, PRO_PRODUCT_ID, 2000);
     const maxPrice = makeStripePrice(MAX_PRICE_ID, MAX_PRODUCT_ID, 10000);
     const mockClient = {
-      customers: {
-        create: vi.fn().mockResolvedValue({ id: 'cus_created_test' }),
-      },
-      products: {
-        retrieve: vi.fn().mockImplementation(async (productId: string) => {
-          if (productId === PRO_PRODUCT_ID) return makeStripeProduct(PRO_PRODUCT_ID, proPrice);
-          if (productId === MAX_PRODUCT_ID) return makeStripeProduct(MAX_PRODUCT_ID, maxPrice);
-          throw new Error(`Unexpected product ${productId}`);
-        }),
-      },
+      prices: { retrieve: vi.fn() },
       checkout: {
         sessions: {
-          create: vi.fn().mockResolvedValue({
-            id: 'cs_test_123',
-            url: 'https://checkout.stripe.com/c/pay/cs_test_123',
-          }),
+          list: vi.fn().mockReturnValue([]),
+          expire: vi.fn(),
+          create: vi.fn(),
           retrieve: vi.fn(),
         },
       },
@@ -212,10 +195,10 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         },
       },
       subscriptions: {
+        list: vi.fn().mockReturnValue([]),
         retrieve: vi.fn(),
       },
       webhooks: stripeHelper.webhooks,
-      ...overrides,
     };
     vi.spyOn(stripeLib, 'getStripeClient').mockReturnValue(mockClient as unknown as Stripe);
     vi.spyOn(stripeLib, 'getDefaultPriceForStripeProduct').mockImplementation(
@@ -226,7 +209,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
       },
     );
     vi.spyOn(stripeLib, 'getOrCreateStripeCustomerId').mockImplementation(async (userId) => {
-      await execute('UPDATE users SET stripe_customer_id = $cid WHERE id = $uid', {
+      await execute(sql.set_stripe_customer, {
         cid: 'cus_created_test',
         uid: userId,
       });
@@ -257,6 +240,11 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         courseAgentPlans: TEST_PLANS,
       },
       async () => {
+        const stripe = stubStripeClient();
+        async function sync(subscription: Stripe.Subscription) {
+          stripe.subscriptions.retrieve.mockResolvedValueOnce(subscription);
+          await syncStripeCourseAgentSubscription({ subscriptionId: subscription.id });
+        }
         // gpt-6-luna output costs $0.50 per million tokens, so 4M tokens = $2 (100% of Free 5h limit).
         expect(
           await reportUsage(conversation.agent_conversation_id, usageReport(4_000_000)),
@@ -271,7 +259,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           priceId: PRO_PRICE_ID,
           status: 'active',
         });
-        await syncStripeCourseAgentSubscription({ subscription: proSub, userId: user.id });
+        await sync(proSub);
 
         expect(await reportUsage(conversation.agent_conversation_id, usageReport())).toEqual({
           status: 'allowed',
@@ -288,7 +276,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect(midPro[0].used).toBeCloseTo(0.5, 5);
 
         // Replaying the same Pro subscription sync must NOT reset usage again.
-        await syncStripeCourseAgentSubscription({ subscription: proSub, userId: user.id });
+        await sync(proSub);
         const afterReplay = await selectCourseAgentUsageLimits(user.id);
         expect(afterReplay[0].used).toBeCloseTo(0.5, 5);
 
@@ -301,7 +289,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           priceId: MAX_PRICE_ID,
           status: 'active',
         });
-        await syncStripeCourseAgentSubscription({ subscription: maxSub, userId: user.id });
+        await sync(maxSub);
         const afterMaxUpgrade = await selectCourseAgentUsageLimits(user.id);
         expect(afterMaxUpgrade[0].used).toBe(0);
 
@@ -312,20 +300,14 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect((await selectCourseAgentUsageLimits(user.id))[0].used).toBeCloseTo(0.2, 5);
 
         // Downgrading Max (20x) -> Pro (5x) must NOT reset usage ($8 / $10 = 80%).
-        await syncStripeCourseAgentSubscription({ subscription: proSub, userId: user.id });
+        await sync(proSub);
         expect((await selectCourseAgentUsageLimits(user.id))[0].used).toBeCloseTo(0.8, 5);
 
         // past_due keeps Pro limits; canceled drops back to Free ($2 limit -> limited).
-        await syncStripeCourseAgentSubscription({
-          subscription: { ...proSub, status: 'past_due' },
-          userId: user.id,
-        });
+        await sync({ ...proSub, status: 'past_due' });
         expect((await selectCourseAgentUsageLimits(user.id))[0].used).toBeCloseTo(0.8, 5);
 
-        await syncStripeCourseAgentSubscription({
-          subscription: { ...proSub, status: 'canceled' },
-          userId: user.id,
-        });
+        await sync({ ...proSub, status: 'canceled' });
         expect(await selectOptionalActiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
         expect(await reportUsage(conversation.agent_conversation_id, usageReport())).toMatchObject({
           status: 'limited',
@@ -372,9 +354,18 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         courseAgentPlans: TEST_PLANS,
       },
       async () => {
-        stubStripeClient();
+        const stripe = stubStripeClient();
 
-        const sendWebhook = async (event: object) => {
+        const sendWebhook = async (
+          event: {
+            id: string;
+            object: string;
+            type: string;
+            data: { object: Stripe.Subscription };
+          },
+          current = event.data.object,
+        ) => {
+          stripe.subscriptions.retrieve.mockResolvedValueOnce(current);
           const payload = JSON.stringify(event);
           const signature = stripeHelper.webhooks.generateTestHeaderString({
             payload,
@@ -433,7 +424,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect(active.status).toBe('active');
 
         const auditEvents = await queryRows(
-          `SELECT * FROM audit_events WHERE table_name = 'course_agent_subscriptions' AND subject_user_id = $user_id`,
+          sql.subscription_audit_events,
           { user_id: user.id },
           AuditEventSchema,
         );
@@ -466,22 +457,33 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect(canceling.current_period_end).toEqual(new Date(cancelAtUnix * 1000));
 
         // Deletion webhook marks subscription canceled.
+        const canceled = makeStripeSubscription({
+          id: 'sub_webhook_1',
+          customerId: 'cus_webhook_1',
+          userId: user.id,
+          productId: PRO_PRODUCT_ID,
+          priceId: PRO_PRICE_ID,
+          status: 'canceled',
+        });
         const deletedRes = await sendWebhook({
           id: 'evt_deleted',
           object: 'event',
           type: 'customer.subscription.deleted',
-          data: {
-            object: makeStripeSubscription({
-              id: 'sub_webhook_1',
-              customerId: 'cus_webhook_1',
-              userId: user.id,
-              productId: PRO_PRODUCT_ID,
-              priceId: PRO_PRICE_ID,
-              status: 'canceled',
-            }),
-          },
+          data: { object: canceled },
         });
         expect(deletedRes.status).toBe(204);
+        expect(await selectOptionalActiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
+
+        const lateUpdate = await sendWebhook(
+          {
+            id: 'evt_delayed',
+            object: 'event',
+            type: 'customer.subscription.updated',
+            data: { object: { ...canceled, status: 'active' } },
+          },
+          canceled,
+        );
+        expect(lateUpdate.status).toBe(204);
         expect(await selectOptionalActiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
       },
     );
@@ -521,11 +523,44 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           ['max', 20, 10000],
         ]);
 
-        // Creating checkout sanitizes returnPath and passes subscription metadata.
-        const checkout = await trpcClient.courseAgentBilling.createCheckout.mutate({
-          planId: 'pro',
-          returnPath: 'https://evil.example/phish',
+        // Two tabs opening Checkout should share one session at the current price.
+        const sessions = mockStripe.checkout.sessions;
+        const open = new Map<string, object>([
+          [
+            'cs_old',
+            {
+              id: 'cs_old',
+              url: 'https://checkout.stripe.com/old',
+              cancel_url: `${siteUrl}/pl/settings`,
+              metadata: {
+                prairielearn_type: COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE,
+                prairielearn_price_id: 'price_old',
+              },
+            },
+          ],
+          ['cs_other', { id: 'cs_other', metadata: { prairielearn_type: 'ai_grading_credits' } }],
+        ]);
+        sessions.list.mockImplementation(() => [...open.values()]);
+        sessions.expire.mockImplementation(async (id: string) => open.delete(id));
+        sessions.create.mockImplementation(async (input: Stripe.Checkout.SessionCreateParams) => {
+          const session = {
+            ...input,
+            id: 'cs_test_123',
+            url: 'https://checkout.stripe.com/c/pay/cs_test_123',
+          };
+          open.set(session.id, session);
+          return session;
         });
+        const startCheckout = () =>
+          trpcClient.courseAgentBilling.createCheckout.mutate({
+            planId: 'pro',
+            returnPath: 'https://evil.example/phish',
+          });
+        const [checkout, secondTab] = await Promise.all([startCheckout(), startCheckout()]);
+        expect(secondTab).toEqual(checkout);
+        expect(sessions.create).toHaveBeenCalledTimes(1);
+        expect([...open.keys()]).toEqual(['cs_other', 'cs_test_123']);
+        open.delete('cs_test_123');
         expect(checkout.url).toBe('https://checkout.stripe.com/c/pay/cs_test_123');
         expect(mockStripe.checkout.sessions.create).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -573,6 +608,13 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           },
           subscription: proSub,
         });
+        mockStripe.subscriptions.list.mockReturnValueOnce([proSub]);
+        await expect(
+          trpcClient.courseAgentBilling.createCheckout.mutate({ planId: 'pro' }),
+        ).rejects.toThrow(/already have a Scout subscription/);
+        expect(mockStripe.checkout.sessions.create).toHaveBeenCalledTimes(1);
+
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce(proSub);
         const goodReturn = await fetch(
           `${siteUrl}/pl/course_agent/billing/return?session_id=cs_valid_1&return_to=${encodeURIComponent('/pl/course/1/course_admin')}`,
           { redirect: 'manual' },
@@ -581,6 +623,17 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect(goodReturn.headers.get('location')).toBe(
           '/pl/course/1/course_admin?scout_upgraded=1',
         );
+
+        const newPrice = makeStripePrice('price_new_pro', PRO_PRODUCT_ID, 3000);
+        vi.mocked(stripeLib.getDefaultPriceForStripeProduct).mockImplementation(async (id) =>
+          id === PRO_PRODUCT_ID ? newPrice : makeStripePrice(MAX_PRICE_ID, MAX_PRODUCT_ID, 10000),
+        );
+        mockStripe.prices.retrieve.mockResolvedValue(
+          makeStripePrice(PRO_PRICE_ID, PRO_PRODUCT_ID, 2000),
+        );
+        const repriced = await trpcClient.courseAgentBilling.status.query();
+        expect(repriced.billing.subscription?.unitAmountCents).toBe(2000);
+        expect(repriced.billing.plans[0].unitAmountCents).toBe(3000);
 
         // Once subscribed to Pro, requesting Max uses Billing Portal subscription_update_confirm
         // instead of creating a duplicate Checkout subscription.
@@ -625,7 +678,12 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           priceId: MAX_PRICE_ID,
           status: 'active',
         });
-        await syncStripeCourseAgentSubscription({ subscription: maxSub, userId: '1' });
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce(maxSub);
+        const portalReturn = await fetch(
+          `${siteUrl}/pl/course_agent/billing/return?subscription_id=${maxSub.id}`,
+          { redirect: 'manual' },
+        );
+        expect(portalReturn.headers.get('location')).toBe('/pl/settings?scout_upgraded=1');
 
         const maxStatus = await trpcClient.courseAgentBilling.status.query();
         expect(maxStatus.billing.currentPlanId).toBe('max');

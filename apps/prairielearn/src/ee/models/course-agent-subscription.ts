@@ -5,11 +5,7 @@ import { insertAuditEvent } from '../../models/audit-event.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
-export const ACTIVE_COURSE_AGENT_SUBSCRIPTION_STATUSES = [
-  'active',
-  'trialing',
-  'past_due',
-] as const;
+const ACTIVE_COURSE_AGENT_SUBSCRIPTION_STATUSES = ['active', 'trialing', 'past_due'] as const;
 
 export function isCourseAgentSubscriptionActive(status: string): boolean {
   return (ACTIVE_COURSE_AGENT_SUBSCRIPTION_STATUSES as readonly string[]).includes(status);

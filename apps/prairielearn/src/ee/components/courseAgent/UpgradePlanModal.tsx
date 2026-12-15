@@ -16,7 +16,7 @@ export function formatMultiplier(multiplier: number): string {
   return `${multiplier}×`;
 }
 
-export function formatPriceAmount(unitAmountCents: number): string {
+function formatPriceAmount(unitAmountCents: number): string {
   return unitAmountCents % 100 === 0
     ? `$${unitAmountCents / 100}`
     : formatStripePrice(unitAmountCents);
@@ -237,6 +237,7 @@ export function UpgradePlanModal({
 
             {billing.plans.map((plan) => {
               const isCurrent = activePlanId === plan.id;
+              const currentPrice = isCurrent ? subscription : null;
               const isUpgrade = !subscription || plan.multiplier > subscription.multiplier;
               const isPending = isRedirecting && pendingPlanId === plan.id;
               return (
@@ -261,9 +262,9 @@ export function UpgradePlanModal({
                         )}
                       </div>
                       <div className="fs-4 fw-semibold mb-2">
-                        {formatPriceAmount(plan.unitAmountCents)}{' '}
+                        {formatPriceAmount(currentPrice?.unitAmountCents ?? plan.unitAmountCents)}{' '}
                         <span className="fs-6 fw-normal text-body-secondary">
-                          / {plan.interval}
+                          / {currentPrice?.interval ?? plan.interval}
                         </span>
                       </div>
                       <p className="small text-body-secondary mb-3">

@@ -2,6 +2,7 @@ import type Stripe from 'stripe';
 
 import { cache } from '@prairielearn/cache';
 import { HttpStatusError } from '@prairielearn/error';
+import { doWithLock } from '@prairielearn/named-locks';
 import { runInTransactionAsync } from '@prairielearn/postgres';
 
 import { config } from '../../../lib/config.js';
@@ -28,11 +29,11 @@ import {
 } from '../billing/stripe.js';
 
 export const COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE = 'course_agent_subscription';
-export const FREE_COURSE_AGENT_PLAN_ID = 'free';
+const FREE_COURSE_AGENT_PLAN_ID = 'free';
 
 export type CourseAgentPlanConfig = (typeof config.courseAgentPlans)[number];
 
-export interface CourseAgentBillingPlanOption {
+interface CourseAgentBillingPlanOption {
   id: string;
   name: string;
   multiplier: number;
@@ -76,17 +77,17 @@ export async function courseAgentSubscriptionsEnabled({
   return await features.enabled('course-agent-subscriptions', { institution_id, user_id });
 }
 
-export function findCourseAgentPlanById(planId: string): CourseAgentPlanConfig | null {
+function findCourseAgentPlanById(planId: string): CourseAgentPlanConfig | null {
   return config.courseAgentPlans.find((plan) => plan.id === planId) ?? null;
 }
 
-export function findCourseAgentPlanByStripeProductId(
+function findCourseAgentPlanByStripeProductId(
   stripeProductId: string,
 ): CourseAgentPlanConfig | null {
   return config.courseAgentPlans.find((plan) => plan.stripeProductId === stripeProductId) ?? null;
 }
 
-export function resolveSubscriptionPlan(
+function resolveSubscriptionPlan(
   subscription: Pick<CourseAgentSubscription, 'stripe_product_id' | 'plan_id'>,
 ): CourseAgentPlanConfig | null {
   return (
@@ -95,7 +96,7 @@ export function resolveSubscriptionPlan(
   );
 }
 
-export function getPlanDollarLimits(plan: CourseAgentPlanConfig | null) {
+function getPlanDollarLimits(plan: CourseAgentPlanConfig | null) {
   if (!plan) {
     return {
       multiplier: 1,
@@ -218,74 +219,78 @@ function isCourseAgentStripeSubscription(
   );
 }
 
-/**
- * Syncs a Stripe subscription into `course_agent_subscriptions`. Returns null when the
- * Stripe subscription does not belong to Scout or cannot be matched to a local user.
- */
+// Stripe can deliver old snapshots after newer webhooks or the browser return.
+// Serialize the read as well as the write so a slower request cannot undo a newer one.
 export async function syncStripeCourseAgentSubscription({
-  subscription,
-  userId,
+  subscriptionId,
+  user,
   agentUserId = null,
 }: {
-  subscription: Stripe.Subscription;
-  userId?: string;
+  subscriptionId: string;
+  user?: User;
   agentUserId?: string | null;
 }): Promise<CourseAgentSubscription | null> {
-  const itemDetails = extractSubscriptionItemDetails(subscription);
-  if (!itemDetails) return null;
+  return await doWithLock(`scout:subscription:${subscriptionId}`, { timeout: 10000 }, async () => {
+    const subscription = await getStripeClient().subscriptions.retrieve(subscriptionId);
+    const itemDetails = extractSubscriptionItemDetails(subscription);
+    if (!itemDetails) return null;
 
-  const existingByStripeId = await selectOptionalCourseAgentSubscriptionByStripeId(subscription.id);
-  if (
-    !existingByStripeId &&
-    !isCourseAgentStripeSubscription(subscription, itemDetails.stripeProductId)
-  ) {
-    return null;
-  }
-
-  let resolvedUserId = userId ?? existingByStripeId?.user_id ?? null;
-  if (!resolvedUserId && subscription.metadata.prairielearn_user_id) {
-    resolvedUserId = subscription.metadata.prairielearn_user_id;
-  }
-  if (!resolvedUserId) {
-    resolvedUserId = await selectOptionalUserIdByStripeCustomerId(
-      getStripeCustomerId(subscription.customer),
+    const existingByStripeId = await selectOptionalCourseAgentSubscriptionByStripeId(
+      subscription.id,
     );
-  }
-  if (!resolvedUserId) return null;
+    if (
+      !existingByStripeId &&
+      !isCourseAgentStripeSubscription(subscription, itemDetails.stripeProductId)
+    ) {
+      return null;
+    }
 
-  const matchedPlan = findCourseAgentPlanByStripeProductId(itemDetails.stripeProductId);
-  const planId = matchedPlan?.id ?? existingByStripeId?.plan_id ?? itemDetails.stripeProductId;
+    const customerId = getStripeCustomerId(subscription.customer);
+    const resolvedUserId =
+      existingByStripeId?.user_id ||
+      subscription.metadata.prairielearn_user_id ||
+      (await selectOptionalUserIdByStripeCustomerId(customerId));
+    if (user && (resolvedUserId !== user.id || customerId !== user.stripe_customer_id)) {
+      throw new HttpStatusError(400, 'Invalid subscription.');
+    }
+    if (!resolvedUserId) return null;
 
-  return await runInTransactionAsync(async () => {
-    await selectAndLockUser(resolvedUserId);
+    const matchedPlan = findCourseAgentPlanByStripeProductId(itemDetails.stripeProductId);
+    const planId = matchedPlan?.id ?? existingByStripeId?.plan_id ?? itemDetails.stripeProductId;
 
-    const previousActive = await selectOptionalActiveCourseAgentSubscriptionForUser(resolvedUserId);
-    const previousMultiplier = previousActive
-      ? (resolveSubscriptionPlan(previousActive)?.multiplier ?? 1)
-      : 1;
-    const isActive = isCourseAgentSubscriptionActive(subscription.status);
-    const nextMultiplier = isActive ? (matchedPlan?.multiplier ?? 1) : 1;
+    return await runInTransactionAsync(async () => {
+      await selectAndLockUser(resolvedUserId);
 
-    // Reset current window usage only on a strict tier increase.
-    const usageResetAt = isActive && nextMultiplier > previousMultiplier ? new Date() : null;
+      const previousActive =
+        await selectOptionalActiveCourseAgentSubscriptionForUser(resolvedUserId);
+      const previousMultiplier = previousActive
+        ? (resolveSubscriptionPlan(previousActive)?.multiplier ?? 1)
+        : 1;
+      const isActive = isCourseAgentSubscriptionActive(subscription.status);
+      const nextMultiplier = isActive ? (matchedPlan?.multiplier ?? 1) : 1;
 
-    // Stripe Billing Portal cancels at period end by setting cancel_at while leaving cancel_at_period_end false.
-    const cancelAtUnix = typeof subscription.cancel_at === 'number' ? subscription.cancel_at : null;
-    const cancelAtPeriodEnd = subscription.cancel_at_period_end || cancelAtUnix !== null;
-    const effectivePeriodEnd =
-      cancelAtUnix !== null ? new Date(cancelAtUnix * 1000) : itemDetails.currentPeriodEnd;
+      // Reset current window usage only on a strict tier increase.
+      const usageResetAt = isActive && nextMultiplier > previousMultiplier ? new Date() : null;
 
-    return await upsertCourseAgentSubscription({
-      user_id: resolvedUserId,
-      stripe_subscription_id: subscription.id,
-      stripe_product_id: itemDetails.stripeProductId,
-      stripe_price_id: itemDetails.stripePriceId,
-      plan_id: planId,
-      status: subscription.status,
-      current_period_end: effectivePeriodEnd,
-      cancel_at_period_end: cancelAtPeriodEnd,
-      usage_reset_at: usageResetAt,
-      agent_user_id: agentUserId,
+      // Stripe Billing Portal cancels at period end by setting cancel_at while leaving cancel_at_period_end false.
+      const cancelAtUnix =
+        typeof subscription.cancel_at === 'number' ? subscription.cancel_at : null;
+      const cancelAtPeriodEnd = subscription.cancel_at_period_end || cancelAtUnix !== null;
+      const effectivePeriodEnd =
+        cancelAtUnix !== null ? new Date(cancelAtUnix * 1000) : itemDetails.currentPeriodEnd;
+
+      return await upsertCourseAgentSubscription({
+        user_id: resolvedUserId,
+        stripe_subscription_id: subscription.id,
+        stripe_product_id: itemDetails.stripeProductId,
+        stripe_price_id: itemDetails.stripePriceId,
+        plan_id: planId,
+        status: subscription.status,
+        current_period_end: effectivePeriodEnd,
+        cancel_at_period_end: cancelAtPeriodEnd,
+        usage_reset_at: usageResetAt,
+        agent_user_id: agentUserId,
+      });
     });
   });
 }
@@ -298,9 +303,7 @@ export async function syncStripeCheckoutSessionForUser({
   sessionId: string;
 }): Promise<{ upgraded: boolean; subscription: CourseAgentSubscription | null }> {
   const stripe = getStripeClient();
-  const session = await stripe.checkout.sessions.retrieve(sessionId, {
-    expand: ['subscription'],
-  });
+  const session = await stripe.checkout.sessions.retrieve(sessionId);
 
   if (
     session.mode !== 'subscription' ||
@@ -314,21 +317,11 @@ export async function syncStripeCheckoutSessionForUser({
     return { upgraded: false, subscription: null };
   }
 
-  const subscription =
-    typeof session.subscription === 'string'
-      ? await stripe.subscriptions.retrieve(session.subscription)
-      : session.subscription;
-
-  const saved = await syncStripeCourseAgentSubscription({
-    subscription,
-    userId: user.id,
-    agentUserId: user.id,
+  return await syncSubscriptionReturn({
+    user,
+    subscriptionId:
+      typeof session.subscription === 'string' ? session.subscription : session.subscription.id,
   });
-
-  return {
-    upgraded: saved !== null && isCourseAgentSubscriptionActive(saved.status),
-    subscription: saved,
-  };
 }
 
 export async function syncStripeSubscriptionForUser({
@@ -337,23 +330,26 @@ export async function syncStripeSubscriptionForUser({
 }: {
   user: User;
   subscriptionId: string;
-}): Promise<{ upgraded: boolean; subscription: CourseAgentSubscription | null }> {
-  const stripe = getStripeClient();
-  const subscription = await stripe.subscriptions.retrieve(subscriptionId);
-  const existing = await selectOptionalCourseAgentSubscriptionByStripeId(subscription.id);
-  const customerId = getStripeCustomerId(subscription.customer);
-
-  const ownsSubscription =
-    subscription.metadata.prairielearn_user_id === user.id ||
-    existing?.user_id === user.id ||
-    (user.stripe_customer_id !== null && customerId === user.stripe_customer_id);
-  if (!ownsSubscription) {
+}) {
+  // Portal returns always reference a subscription we already manage. Check it
+  // before using the query parameter as a lock name or sending it to Stripe.
+  const existing = await selectOptionalCourseAgentSubscriptionByStripeId(subscriptionId);
+  if (existing?.user_id !== user.id) {
     throw new HttpStatusError(400, 'Invalid subscription.');
   }
+  return await syncSubscriptionReturn({ user, subscriptionId });
+}
 
+async function syncSubscriptionReturn({
+  user,
+  subscriptionId,
+}: {
+  user: User;
+  subscriptionId: string;
+}): Promise<{ upgraded: boolean; subscription: CourseAgentSubscription | null }> {
   const saved = await syncStripeCourseAgentSubscription({
-    subscription,
-    userId: user.id,
+    subscriptionId,
+    user,
     agentUserId: user.id,
   });
 
@@ -363,19 +359,18 @@ export async function syncStripeSubscriptionForUser({
   };
 }
 
-async function getRecurringPriceForProduct(productId: string): Promise<{
-  priceId: string;
-  unitAmountCents: number;
-  interval: string;
-}> {
-  const price = await getDefaultPriceForStripeProduct(productId);
+async function getRecurringPriceForProduct(productId: string) {
+  return recurringPrice(await getDefaultPriceForStripeProduct(productId));
+}
+
+function recurringPrice(price: Stripe.Price) {
   if (
     price.billing_scheme !== 'per_unit' ||
     price.unit_amount == null ||
     price.currency !== 'usd' ||
     !price.recurring
   ) {
-    throw new Error(`Invalid recurring USD price ${price.id} for product ${productId}`);
+    throw new Error(`Invalid recurring USD price ${price.id}`);
   }
   return {
     priceId: price.id,
@@ -384,7 +379,7 @@ async function getRecurringPriceForProduct(productId: string): Promise<{
   };
 }
 
-export async function getAvailableCourseAgentPlans(): Promise<CourseAgentBillingPlanOption[]> {
+async function getAvailableCourseAgentPlans() {
   if (!courseAgentSubscriptionsConfigured()) return [];
   return await Promise.all(
     config.courseAgentPlans.map(async (plan) => {
@@ -394,8 +389,7 @@ export async function getAvailableCourseAgentPlans(): Promise<CourseAgentBilling
         name: plan.name,
         multiplier: plan.multiplier,
         highlight: plan.highlight,
-        unitAmountCents: price.unitAmountCents,
-        interval: price.interval,
+        ...price,
       };
     }),
   );
@@ -411,7 +405,13 @@ export async function getCourseAgentBillingStatus(
   ]);
 
   const activePlan = resolved.plan;
-  const activePlanOption = activePlan ? (plans.find((p) => p.id === activePlan.id) ?? null) : null;
+  // Existing subscriptions keep their Stripe price when the catalog is repriced.
+  const priceId = resolved.subscription?.stripe_price_id;
+  const subscriptionPrice =
+    priceId && config.stripeSecretKey
+      ? (plans.find((plan) => plan.priceId === priceId) ??
+        recurringPrice(await getStripeClient().prices.retrieve(priceId)))
+      : null;
   const currentPlanId = activePlan?.id ?? FREE_COURSE_AGENT_PLAN_ID;
   const currentPlanName = activePlan?.name ?? 'Free';
   const subMultiplier = activePlan?.multiplier ?? 1;
@@ -430,8 +430,8 @@ export async function getCourseAgentBillingStatus(
           status: resolved.subscription.status,
           currentPeriodEnd: resolved.subscription.current_period_end,
           cancelAtPeriodEnd: resolved.subscription.cancel_at_period_end,
-          unitAmountCents: activePlanOption?.unitAmountCents ?? null,
-          interval: activePlanOption?.interval ?? null,
+          unitAmountCents: subscriptionPrice?.unitAmountCents ?? null,
+          interval: subscriptionPrice?.interval ?? null,
         }
       : null,
     plans,
@@ -459,48 +459,85 @@ export async function createCourseAgentCheckoutSession({
     throw new HttpStatusError(400, 'Unknown Scout plan.');
   }
 
-  const existingActive = await selectOptionalActiveCourseAgentSubscriptionForUser(user.id);
-  if (existingActive) {
-    return await createCourseAgentPortalSession({
-      user,
-      host,
-      returnPath,
-      targetPlanId: plan.id,
+  return await doWithLock(`scout:checkout:${user.id}`, { timeout: 10000 }, async () => {
+    const existingActive = await selectOptionalActiveCourseAgentSubscriptionForUser(user.id);
+    if (existingActive) {
+      return await createCourseAgentPortalSession({
+        user,
+        host,
+        returnPath,
+        targetPlanId: plan.id,
+      });
+    }
+
+    const [customerId, price] = await Promise.all([
+      getOrCreateStripeCustomerId(user.id, { name: user.name }),
+      getRecurringPriceForProduct(plan.stripeProductId),
+    ]);
+    const safeReturnPath = sanitizeCourseAgentReturnPath(returnPath);
+    const metadata = {
+      prairielearn_type: COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE,
+      prairielearn_user_id: user.id,
+      prairielearn_plan_id: plan.id,
+      prairielearn_price_id: price.priceId,
+    };
+
+    const stripe = getStripeClient();
+    let reusableUrl: string | null = null;
+    // Close earlier Scout checkouts before checking subscriptions. If the customer
+    // completed one while we were expiring it, Stripe rejects the expiration.
+    for await (const pending of stripe.checkout.sessions.list({
+      customer: customerId,
+      status: 'open',
+    })) {
+      if (pending.metadata?.prairielearn_type !== COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE) continue;
+      if (
+        !reusableUrl &&
+        pending.metadata.prairielearn_price_id === price.priceId &&
+        pending.cancel_url === host + safeReturnPath &&
+        pending.url
+      ) {
+        reusableUrl = pending.url;
+        continue;
+      }
+      await stripe.checkout.sessions.expire(pending.id);
+    }
+    // Checkout may have completed before either the webhook or the return route ran.
+    for await (const subscription of stripe.subscriptions.list({ customer: customerId })) {
+      const item = extractSubscriptionItemDetails(subscription);
+      if (
+        item &&
+        isCourseAgentStripeSubscription(subscription, item.stripeProductId) &&
+        subscription.status !== 'incomplete_expired'
+      ) {
+        throw new HttpStatusError(
+          400,
+          'You already have a Scout subscription. Refresh your settings to manage it.',
+        );
+      }
+    }
+    if (reusableUrl) return { url: reusableUrl };
+    const session = await stripe.checkout.sessions.create({
+      customer: customerId,
+      customer_update: {
+        name: 'auto',
+        address: 'auto',
+      },
+      mode: 'subscription',
+      line_items: [{ price: price.priceId, quantity: 1 }],
+      allow_promotion_codes: true,
+      metadata,
+      subscription_data: { metadata },
+      success_url: `${host}/pl/course_agent/billing/return?session_id={CHECKOUT_SESSION_ID}&return_to=${encodeURIComponent(safeReturnPath)}`,
+      cancel_url: `${host}${safeReturnPath}`,
     });
-  }
 
-  const [customerId, price] = await Promise.all([
-    getOrCreateStripeCustomerId(user.id, { name: user.name }),
-    getRecurringPriceForProduct(plan.stripeProductId),
-  ]);
-  const safeReturnPath = sanitizeCourseAgentReturnPath(returnPath);
-  const metadata = {
-    prairielearn_type: COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE,
-    prairielearn_user_id: user.id,
-    prairielearn_plan_id: plan.id,
-  };
+    if (!session.url) {
+      throw new Error('Stripe checkout session did not return a URL.');
+    }
 
-  const stripe = getStripeClient();
-  const session = await stripe.checkout.sessions.create({
-    customer: customerId,
-    customer_update: {
-      name: 'auto',
-      address: 'auto',
-    },
-    mode: 'subscription',
-    line_items: [{ price: price.priceId, quantity: 1 }],
-    allow_promotion_codes: true,
-    metadata,
-    subscription_data: { metadata },
-    success_url: `${host}/pl/course_agent/billing/return?session_id={CHECKOUT_SESSION_ID}&return_to=${encodeURIComponent(safeReturnPath)}`,
-    cancel_url: `${host}${safeReturnPath}`,
+    return { url: session.url };
   });
-
-  if (!session.url) {
-    throw new Error('Stripe checkout session did not return a URL.');
-  }
-
-  return { url: session.url };
 }
 
 async function getOrCreateCourseAgentPortalConfigurationId(
