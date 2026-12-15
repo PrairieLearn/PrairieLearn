@@ -1,5 +1,6 @@
-import type { ToolCall } from '@prairielearn/course-agent-types';
 import { describe, expect, it, vi } from 'vitest';
+
+import type { ToolCall } from '@prairielearn/course-agent-types';
 
 vi.mock('cloudflare:workers', () => ({
   env: {
