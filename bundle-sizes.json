@@ -2290,9 +2290,9 @@
     "brotli": 1347
   },
   "scripts/esm-bundles/hydrated-components/InstructorStudentDetail.ts": {
-    "raw": 1841229,
-    "gzip": 519964,
-    "brotli": 424639
+    "raw": 1841434,
+    "gzip": 520035,
+    "brotli": 424704
   },
   "scripts/esm-bundles/hydrated-components/InstructorStudents.ts": {
     "raw": 1748736,
