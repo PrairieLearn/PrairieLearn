@@ -32,6 +32,8 @@
 
 # Forbid specific patterns.
 apps/course-agent/
+# Wrangler passes the Dockerfile on stdin, so Docker uses this ignore file.
+!apps/course-agent/container/codex-config.toml
 **/node_modules/
 **/.turbo/
 **/__pycache__/
