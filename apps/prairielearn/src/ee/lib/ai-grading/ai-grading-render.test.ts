@@ -12,7 +12,7 @@ describe('stripHtmlForAiGrading', () => {
 
     expect(preview('div')).toHaveLength(1);
     expect(preview('div').text().replace(/\s+/g, ' ').trim()).toBe(
-      '[Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.]',
+      '[Canvas drawing omitted from preview. Visible drawings will be included as images during AI grading.]',
     );
     expect(preview('canvas, script').length).toBe(0);
     expect(await stripHtmlForAiGrading(html)).toBe('');
@@ -23,8 +23,8 @@ describe('stripHtmlForAiGrading', () => {
       '<div data-ai-grading-render><div class="widget-root"></div></div><script>initialize()</script>';
     const preview = await stripHtmlForAiGrading(html, { showCanvasPlaceholders: true });
 
-    expect(preview).toBe(
-      '[Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.]',
+    expect(preview.replace(/\s+/g, ' ')).toBe(
+      '[Canvas drawing omitted from preview. Visible drawings will be included as images during AI grading.]',
     );
     expect(await stripHtmlForAiGrading(html)).toBe('');
   });
@@ -47,8 +47,9 @@ describe('stripHtmlForAiGrading', () => {
   it('uses one placeholder for a marked drawing containing multiple canvases', async () => {
     const html =
       '<div data-ai-grading-render><canvas></canvas><div data-ai-grading-render><canvas></canvas></div></div>';
-    expect(await stripHtmlForAiGrading(html, { showCanvasPlaceholders: true })).toBe(
-      '[Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.]',
+    const preview = await stripHtmlForAiGrading(html, { showCanvasPlaceholders: true });
+    expect(preview.replace(/\s+/g, ' ')).toBe(
+      '[Canvas drawing omitted from preview. Visible drawings will be included as images during AI grading.]',
     );
   });
 

@@ -105,7 +105,7 @@ export async function stripHtmlForAiGrading(
   $('[aria-hidden="true"]').remove();
   if (showCanvasPlaceholders) {
     const placeholder =
-      '[Canvas drawing omitted from preview. The drawing will be included as an image during AI grading.]';
+      '[Canvas drawing omitted from preview. Visible drawings will be included as images during AI grading.]';
     $(AI_GRADING_CANVAS_SELECTOR).replaceWith(placeholder);
   }
 
