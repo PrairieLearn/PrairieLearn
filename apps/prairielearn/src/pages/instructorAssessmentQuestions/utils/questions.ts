@@ -510,7 +510,7 @@ export function buildQuestionMetadata(opts: {
 
   const otherAssessments: OtherAssessment[] | null = (() => {
     if (!courseQuestions) return null;
-    const courseQuestion = courseQuestions.find((q) => q.qid === data.question.qid);
+    const courseQuestion = courseQuestions.find((q) => q.id === data.question.id);
     if (!courseQuestion?.assessments?.length) return null;
     const filtered = courseQuestion.assessments
       .filter((a) => a.assessment_id !== assessment.id)

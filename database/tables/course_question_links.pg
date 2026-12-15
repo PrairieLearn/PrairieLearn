@@ -1,0 +1,11 @@
+columns
+    course_id: bigint not null
+    question_id: bigint not null
+
+indexes
+    course_question_links_pkey: PRIMARY KEY (course_id, question_id) USING btree (course_id, question_id)
+    course_question_links_question_id_idx: USING btree (question_id)
+
+foreign-key constraints
+    course_question_links_course_id_fkey: FOREIGN KEY (course_id) REFERENCES courses(id) ON UPDATE CASCADE ON DELETE CASCADE
+    course_question_links_question_id_fkey: FOREIGN KEY (question_id) REFERENCES questions(id) ON UPDATE CASCADE ON DELETE CASCADE

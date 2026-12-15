@@ -23,6 +23,7 @@ import { getCourseOwners } from '../../lib/course.js';
 import { features } from '../../lib/features/index.js';
 import { isEnterprise } from '../../lib/license.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
+import { canConsumePublicQuestions } from '../../lib/sharing-validation.js';
 import { getSearchParams, getUrl } from '../../lib/url.js';
 import { createAuthzMiddleware } from '../../middlewares/authzHelper.js';
 import { selectCourseInstancesWithStaffAccess } from '../../models/course-instances.js';
@@ -75,6 +76,7 @@ router.get(
     const rawQuestions = await selectQuestionsForCourse(
       course.id,
       courseInstances.map((ci) => ci.id),
+      true,
     );
 
     const questions = rawQuestions.map((q) => SafeQuestionsPageDataSchema.parse(q));
@@ -86,6 +88,8 @@ router.get(
 
     const showAddQuestionButton =
       authzData.has_course_permission_edit && !course.example_course && courseDirExists;
+    const canAddLinkedQuestionsToAssessments =
+      showAddQuestionButton && (await canConsumePublicQuestions(course));
     const showAiGenerateQuestionButton =
       authzData.has_course_permission_edit &&
       !course.example_course &&
@@ -126,6 +130,7 @@ router.get(
               showAiGenerateQuestionButton={showAiGenerateQuestionButton}
               showSharingSets={res.locals.question_sharing_enabled}
               canEditQuestions={showAddQuestionButton}
+              canAddLinkedQuestionsToAssessments={canAddLinkedQuestionsToAssessments}
               urlPrefix={res.locals.urlPrefix}
               trpcCsrfToken={trpcCsrfToken}
               search={search}

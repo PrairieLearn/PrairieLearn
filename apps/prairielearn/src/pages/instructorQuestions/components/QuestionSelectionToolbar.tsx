@@ -44,6 +44,9 @@ export function QuestionSelectionToolbar({
   const addTagsModal = useModalState<SafeQuestionsPageData[]>();
   const removeTagsModal = useModalState<SafeQuestionsPageData[]>();
   const deleteModal = useModalState<SafeQuestionsPageData[]>();
+  const allQuestionsLocal = selectedQuestions.every(
+    (question) => question.linked_course_id == null,
+  );
   const selectionLimitExceeded = selectedQuestions.length > MAX_BULK_QUESTION_SELECTION;
   const selectionLimitMessage = `Select ${MAX_BULK_QUESTION_SELECTION} or fewer questions to use bulk actions`;
 
@@ -75,31 +78,35 @@ export function QuestionSelectionToolbar({
             <i className="bi bi-plus-square me-2" aria-hidden="true" />
             Add to assessments
           </Dropdown.Item>
-          <Dropdown.Item onClick={() => removeAssessmentModal.showWithData(selectedQuestions)}>
-            <i className="bi bi-dash-square me-2" aria-hidden="true" />
-            Remove from assessments
-          </Dropdown.Item>
-          <Dropdown.Divider />
-          <Dropdown.Item onClick={() => changeTopicModal.showWithData(selectedQuestions)}>
-            <i className="bi bi-collection me-2" aria-hidden="true" />
-            Change topic
-          </Dropdown.Item>
-          <Dropdown.Item onClick={() => addTagsModal.showWithData(selectedQuestions)}>
-            <i className="bi bi-bookmark-plus me-2" aria-hidden="true" />
-            Add tags
-          </Dropdown.Item>
-          <Dropdown.Item onClick={() => removeTagsModal.showWithData(selectedQuestions)}>
-            <i className="bi bi-bookmark-dash me-2" aria-hidden="true" />
-            Remove tags
-          </Dropdown.Item>
-          <Dropdown.Divider />
-          <Dropdown.Item
-            className="text-danger"
-            onClick={() => deleteModal.showWithData(selectedQuestions)}
-          >
-            <i className="bi bi-trash3 me-2" aria-hidden="true" />
-            Delete
-          </Dropdown.Item>
+          {allQuestionsLocal && (
+            <>
+              <Dropdown.Item onClick={() => removeAssessmentModal.showWithData(selectedQuestions)}>
+                <i className="bi bi-dash-square me-2" aria-hidden="true" />
+                Remove from assessments
+              </Dropdown.Item>
+              <Dropdown.Divider />
+              <Dropdown.Item onClick={() => changeTopicModal.showWithData(selectedQuestions)}>
+                <i className="bi bi-collection me-2" aria-hidden="true" />
+                Change topic
+              </Dropdown.Item>
+              <Dropdown.Item onClick={() => addTagsModal.showWithData(selectedQuestions)}>
+                <i className="bi bi-bookmark-plus me-2" aria-hidden="true" />
+                Add tags
+              </Dropdown.Item>
+              <Dropdown.Item onClick={() => removeTagsModal.showWithData(selectedQuestions)}>
+                <i className="bi bi-bookmark-dash me-2" aria-hidden="true" />
+                Remove tags
+              </Dropdown.Item>
+              <Dropdown.Divider />
+              <Dropdown.Item
+                className="text-danger"
+                onClick={() => deleteModal.showWithData(selectedQuestions)}
+              >
+                <i className="bi bi-trash3 me-2" aria-hidden="true" />
+                Delete
+              </Dropdown.Item>
+            </>
+          )}
         </DropdownButton>
       </div>
 

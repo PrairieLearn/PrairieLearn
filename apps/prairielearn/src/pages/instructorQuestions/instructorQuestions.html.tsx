@@ -28,6 +28,7 @@ interface InstructorQuestionsTableProps {
   showAiGenerateQuestionButton: boolean;
   showSharingSets: boolean;
   canEditQuestions: boolean;
+  canAddLinkedQuestionsToAssessments: boolean;
   urlPrefix: string;
   qidPrefix?: string;
   trpcCsrfToken: string;
@@ -50,6 +51,7 @@ function InstructorQuestionsTableInner({
   showAiGenerateQuestionButton,
   showSharingSets,
   canEditQuestions,
+  canAddLinkedQuestionsToAssessments,
   urlPrefix,
   qidPrefix,
 }: InstructorQuestionsTableInnerProps) {
@@ -75,6 +77,7 @@ function InstructorQuestionsTableInner({
         currentCourseInstanceId={currentCourseInstanceId}
         showAiGenerateQuestionButton={showAiGenerateQuestionButton}
         showSharingSets={showSharingSets}
+        canAddLinkedQuestionsToAssessments={canAddLinkedQuestionsToAssessments}
         urlPrefix={urlPrefix}
         qidPrefix={qidPrefix}
         questionsQueryOptions={trpc.questions.list.queryOptions()}

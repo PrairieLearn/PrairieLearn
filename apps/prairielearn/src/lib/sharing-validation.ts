@@ -4,6 +4,9 @@ import { HttpStatusError } from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
+import type { Course } from './db-types.js';
+import { features } from './features/index.js';
+
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
 const NonPublicQuestionSchema = z.object({ id: IdSchema, qid: z.string() });
@@ -11,6 +14,15 @@ type NonPublicQuestion = z.infer<typeof NonPublicQuestionSchema>;
 
 const NonPublicAssessmentSchema = z.object({ id: IdSchema, tid: z.string() });
 type NonPublicAssessment = z.infer<typeof NonPublicAssessmentSchema>;
+
+export async function canConsumePublicQuestions(course: Pick<Course, 'id' | 'institution_id'>) {
+  const context = { course_id: course.id, institution_id: course.institution_id };
+  const [sharingEnabled, consumeEnabled] = await Promise.all([
+    features.enabled('question-sharing', context),
+    features.enabled('consume-public-questions', context),
+  ]);
+  return sharingEnabled || consumeEnabled;
+}
 
 export async function selectNonPublicQuestionsInAssessment({
   assessment_id,

@@ -116,6 +116,8 @@ export interface AssessmentForPicker {
 export interface CourseQuestionForPicker {
   id: Question['id'];
   qid: string;
+  linked_course_id: Question['course_id'] | null;
+  source_course_name: string | null;
   title: Question['title'];
   grading_method: Question['grading_method'];
   topic: Pick<Topic, 'id' | 'name' | 'color'>;

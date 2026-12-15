@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   AssessmentSchema,
   AssessmentSetSchema,
+  CourseSchema,
   QuestionSchema,
   SharingSetSchema,
   TagSchema,
@@ -25,6 +26,8 @@ export const QuestionsPageDataSchema = QuestionSchema.pick({
   share_publicly: true,
   share_source_publicly: true,
 }).extend({
+  linked_course_id: CourseSchema.shape.id.nullish(),
+  source_course_name: z.string().nullish(),
   // These are non-nullable because the queries filter out deleted questions (which lack a QID/title).
   qid: z.string(),
   title: z.string(),

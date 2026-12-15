@@ -7,7 +7,7 @@ import { type AppError, getAppError, renderAppError } from '@prairielearn/trpc/c
 import { FilterDropdown, type FilterItem } from '@prairielearn/ui';
 
 import { rankSearchText } from '../../../../lib/client/search.js';
-import { getQuestionCreateUrl, getQuestionUrl } from '../../../../lib/client/url.js';
+import { getQuestionCreateUrl, getQuestionPreviewUrl } from '../../../../lib/client/url.js';
 import type {
   AssessmentQuestionsError,
   QuestionByQidResult,
@@ -93,10 +93,11 @@ export function QuestionPickerPanel({
     const assessmentMap = new Map<string, FilterItem>();
 
     courseQuestions.forEach((q) => {
-      const t = q.topic;
-      topicMap.set(String(t.id), { id: String(t.id), name: t.name, color: t.color });
+      // Linked questions can have the same topic and tag names under different course-local IDs.
+      const { name, color } = q.topic;
+      topicMap.set(name, { id: name, name, color });
       q.tags?.forEach((tag) => {
-        tagMap.set(String(tag.id), { id: String(tag.id), name: tag.name, color: tag.color });
+        tagMap.set(tag.name, { id: tag.name, name: tag.name, color: tag.color });
       });
       q.assessments?.forEach((assessment) => {
         if (assessment.assessment_id !== currentAssessmentId) {
@@ -129,10 +130,10 @@ export function QuestionPickerPanel({
         rankSearchText(q.qid, searchLower).passed ||
         rankSearchText(q.title, searchLower).passed;
 
-      const matchesTopic = selectedTopics.size === 0 || selectedTopics.has(String(q.topic.id));
+      const matchesTopic = selectedTopics.size === 0 || selectedTopics.has(q.topic.name);
 
       const matchesTags =
-        selectedTags.size === 0 || q.tags?.some((tag) => selectedTags.has(String(tag.id)));
+        selectedTags.size === 0 || q.tags?.some((tag) => selectedTags.has(tag.name));
 
       let matchesAssessment = selectedAssessments.size === 0;
       if (!matchesAssessment) {
@@ -456,7 +457,11 @@ export function QuestionPickerPanel({
                   <div className="flex-grow-1" style={{ minWidth: 0 }}>
                     <div className="d-flex align-items-center gap-1">
                       <a
-                        href={getQuestionUrl({ courseId, questionId: question.id })}
+                        href={getQuestionPreviewUrl({
+                          courseId: question.linked_course_id ?? courseId,
+                          questionId: question.id,
+                          isPublic: !!question.linked_course_id,
+                        })}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-nowrap"
@@ -464,6 +469,9 @@ export function QuestionPickerPanel({
                       >
                         <code className="small">{qid}</code>
                       </a>
+                      {question.linked_course_id && (
+                        <span className="badge bg-light text-muted border">Linked</span>
+                      )}
                       {isInAssessment && (
                         <span className="badge bg-secondary" style={{ fontSize: '0.65rem' }}>
                           {addedZoneNames.join(', ')}
@@ -471,6 +479,11 @@ export function QuestionPickerPanel({
                       )}
                     </div>
                     {hasTitle && <div className="text-truncate small">{question.title}</div>}
+                    {question.source_course_name && (
+                      <div className="text-truncate text-muted small">
+                        {question.source_course_name}
+                      </div>
+                    )}
                     <div className="d-flex flex-wrap gap-1 mt-1">
                       <QuestionTopicTagBadges
                         topic={question.topic}

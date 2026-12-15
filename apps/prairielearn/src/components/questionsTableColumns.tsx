@@ -87,15 +87,18 @@ export function createQuestionsTableColumns({
             <a
               className="text-truncate"
               href={getQuestionPreviewUrl({
-                courseId,
-                courseInstanceId,
+                courseId: question.linked_course_id ?? courseId,
+                courseInstanceId: question.linked_course_id ? undefined : courseInstanceId,
                 questionId: question.id,
-                isPublic,
+                isPublic: !!question.linked_course_id || isPublic,
               })}
             >
               {prefix}
               {question.qid}
             </a>
+            {question.linked_course_id && (
+              <span className="badge text-bg-secondary ms-1">Linked</span>
+            )}
             {question.open_issue_count > 0 && (
               <IssueBadge
                 count={question.open_issue_count}
@@ -122,7 +125,14 @@ export function createQuestionsTableColumns({
     columnHelper.accessor('title', {
       id: 'title',
       header: 'Title',
-      cell: (info) => <div className="text-wrap">{info.getValue()}</div>,
+      cell: (info) => (
+        <div className="text-wrap">
+          {info.getValue()}
+          {info.row.original.source_course_name && (
+            <div className="small text-muted">{info.row.original.source_course_name}</div>
+          )}
+        </div>
+      ),
       size: 300,
       maxSize: 500,
       meta: {

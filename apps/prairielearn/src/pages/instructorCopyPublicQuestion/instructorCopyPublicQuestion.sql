@@ -10,3 +10,10 @@ WHERE
   AND q.deleted_at IS NULL
   AND q.course_id = $course_id
   AND c.deleted_at IS NULL;
+
+-- BLOCK link_question
+INSERT INTO
+  course_question_links (course_id, question_id)
+VALUES
+  ($course_id, $question_id)
+ON CONFLICT (course_id, question_id) DO NOTHING;

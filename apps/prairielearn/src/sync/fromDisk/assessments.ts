@@ -8,9 +8,9 @@ import { IdSchema } from '@prairielearn/zod';
 
 import { config } from '../../lib/config.js';
 import { type AssessmentTool, SprocSyncAssessmentsSchema } from '../../lib/db-types.js';
-import { features } from '../../lib/features/index.js';
 import { convertLegacyGroupsToGroupsConfig } from '../../lib/group-config.js';
 import { extractDefaultPreferences } from '../../lib/question-preferences.js';
+import { canConsumePublicQuestions } from '../../lib/sharing-validation.js';
 import { parseLocalDateTime } from '../../lib/timezones.js';
 import {
   type AssessmentJson,
@@ -765,15 +765,10 @@ export async function validateAssessmentSharedQuestions(
       { course_id: courseId },
       z.string(),
     );
-    const questionSharingEnabled = await features.enabled('question-sharing', {
-      institution_id: institutionId,
-      course_id: courseId,
-    });
-    const consumePublicQuestionsEnabled = await features.enabled('consume-public-questions', {
-      institution_id: institutionId,
-      course_id: courseId,
-    });
-    if (!(questionSharingEnabled || consumePublicQuestionsEnabled) && config.checkSharingOnSync) {
+    if (
+      config.checkSharingOnSync &&
+      !(await canConsumePublicQuestions({ id: courseId, institution_id: institutionId }))
+    ) {
       for (const [tid, qids] of assessmentImportedQids.entries()) {
         if (qids.length > 0) {
           infofile.addError(
