@@ -795,12 +795,12 @@ export async function aiGrade({
 
         const RubricGradingResultSchema = z.object({
           explanation: z.string().describe(explanationDescription),
+          rubric_items: RubricGradingItemsSchema,
           feedback: z
             .string()
             .describe(
-              'Student-facing feedback governed by the feedback policy in the grading instructions. Return an empty string unless the Instructor grading guidelines explicitly request feedback and any stated conditions are met. Assume the student will not see the rubric item selections; do not treat them as a substitute for requested feedback. When provided, address the student as "you" and follow the requested content, length, and format.',
+              'Return "" for full rubric credit, even if hints are requested. Otherwise, address only the specific unmet criteria or applied deductions that cost the student credit. Return "" unless the Instructor grading guidelines explicitly request feedback and their conditions are met. Follow the requested feedback type and address the student as "you" without referring to rubric item numbers.',
             ),
-          rubric_items: RubricGradingItemsSchema,
         });
 
         const RubricImageGradingResultSchema = RubricGradingResultSchema.extend(
