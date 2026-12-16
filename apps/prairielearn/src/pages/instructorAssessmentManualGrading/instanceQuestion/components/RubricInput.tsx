@@ -265,6 +265,7 @@ function RubricGroup({
   const selectedPoints = selectedLeaves.reduce((sum, leaf) => sum + leaf.points, 0);
   const selectionProblem = describeSelectionProblem(item.selectionRule, selectedChildCount);
   const childrenId = `rubric-group-${context}-${item.id}`;
+  const selectionStatusId = `${childrenId}-status`;
 
   return (
     // Top-level groups get extra space around them, to set them apart. The
@@ -279,6 +280,7 @@ function RubricGroup({
           className="btn w-100 d-flex align-items-start gap-2 text-start p-0 border-0"
           aria-expanded={!collapsed}
           aria-controls={childrenId}
+          aria-describedby={rule ? selectionStatusId : undefined}
           onClick={onToggleCollapsed}
         >
           {/* One line tall, so the chevron stays on the name's line when the rule wraps below it. */}
@@ -310,10 +312,6 @@ function RubricGroup({
                   <i className="bi bi-exclamation-triangle me-1" aria-hidden="true" />
                 )}
                 {rule}
-                {/* Always mounted, so screen readers announce when a selection breaks the rule. */}
-                <span className="visually-hidden" role="status">
-                  {selectionProblem && `: ${selectionProblem}`}
-                </span>
               </span>
             )}
           </span>
@@ -334,6 +332,15 @@ function RubricGroup({
             </span>
           )}
         </button>
+        {/*
+          Always mounted, so screen readers announce when a selection breaks the rule. It's outside
+          the button because live regions inside one may not be announced.
+        */}
+        {rule && (
+          <div id={selectionStatusId} className="visually-hidden" role="status">
+            {selectionProblem && `${rule}: ${selectionProblem}`}
+          </div>
+        )}
         {(item.explanationRendered || item.graderNoteRendered) && (
           // Lines up with the group name, after the chevron. Hidden rather than
           // unmounted while collapsed, so math that MathJax typeset on page

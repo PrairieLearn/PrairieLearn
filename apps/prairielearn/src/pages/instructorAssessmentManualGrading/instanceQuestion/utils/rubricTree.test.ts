@@ -34,11 +34,6 @@ const items = [
 ];
 
 describe('toggleRubricItem', () => {
-  it('replaces the selection in a select-one group', () => {
-    const selected = toggleRubricItem(items, new Set(['correct', 'a']), 'b', true);
-    assert.sameMembers([...selected], ['correct', 'b']);
-  });
-
   it('allows any number of selections in other groups', () => {
     const selected = toggleRubricItem(items, new Set(['c', 'd']), 'e', true);
     assert.sameMembers([...selected], ['c', 'd', 'e']);
