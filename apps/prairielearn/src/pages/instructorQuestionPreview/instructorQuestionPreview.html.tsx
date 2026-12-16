@@ -5,7 +5,6 @@ import { html, unsafeHtml } from '@prairielearn/html';
 import { renderHtml } from '@prairielearn/react';
 import { hydrateHtml } from '@prairielearn/react/server';
 
-import { CalculatorDrawerHeadScripts } from '../../components/CalculatorAssets.js';
 import { CalculatorDrawer, CalculatorDrawerToggle } from '../../components/CalculatorDrawer.js';
 import { InstructorInfoPanel } from '../../components/InstructorInfoPanel.js';
 import { PageLayout } from '../../components/PageLayout.js';
@@ -87,7 +86,7 @@ export function InstructorQuestionPreview({
     },
     headContent: html`
       ${independentScrolling ? compiledStylesheetTag('questionLayout.css') : ''}
-      ${QuestionPreviewScripts({ resLocals })} ${CalculatorDrawerHeadScripts()}
+      ${QuestionPreviewScripts({ resLocals, includeCalculator: true })}
       <style>
         .markdown-body :last-child {
           margin-bottom: 0;

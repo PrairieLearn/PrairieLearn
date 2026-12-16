@@ -3,13 +3,22 @@ import { html, unsafeHtml } from '@prairielearn/html';
 import { assetPath, compiledScriptTag, nodeModulesAssetPath } from '../lib/assets.js';
 import type { UntypedResLocals } from '../lib/res-locals.types.js';
 
-export function QuestionPreviewScripts({ resLocals }: { resLocals: UntypedResLocals }) {
+import { CalculatorDrawerHeadScripts } from './CalculatorAssets.js';
+
+export function QuestionPreviewScripts({
+  resLocals,
+  includeCalculator = false,
+}: {
+  resLocals: UntypedResLocals;
+  includeCalculator?: boolean;
+}) {
+  // MathLive must load before legacy Calculation questions install RequireJS.
   return html`
     <meta
       name="mathjax-fonts-path"
       content="${nodeModulesAssetPath('@mathjax/mathjax-newcm-font')}"
     />
-    ${compiledScriptTag('question.ts')}
+    ${compiledScriptTag('question.ts')} ${includeCalculator ? CalculatorDrawerHeadScripts() : ''}
     <script defer src="${nodeModulesAssetPath('mathjax/tex-svg.js')}"></script>
     <script>
       document.urlPrefix = '${resLocals.urlPrefix}';
