@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import * as path from 'path';
 
@@ -12,6 +11,8 @@ import * as async from 'async';
 import byline from 'byline';
 import Docker from 'dockerode';
 import { execa } from 'execa';
+import { Disk } from 'flydrive';
+import { S3Driver } from 'flydrive/drivers/s3';
 import fs from 'fs-extra';
 import * as shlex from 'shlex';
 import * as tmp from 'tmp-promise';
@@ -473,11 +474,11 @@ async function initFiles(context: Context) {
     });
 
     logger.info('Loading job files');
-    const object = await s3.getObject({
-      Bucket: s3Bucket,
-      Key: `${s3RootKey}/job.tar.gz`,
-    });
-    await pipeline(object.Body as Readable, fs.createWriteStream(jobArchiveFile.path));
+    const disk = new Disk(
+      new S3Driver({ client: s3, bucket: s3Bucket, visibility: 'private', supportsACL: false }),
+    );
+    const object = await disk.getStream(`${s3RootKey}/job.tar.gz`);
+    await pipeline(object, fs.createWriteStream(jobArchiveFile.path));
 
     logger.info('Unzipping files');
     await execa('tar', ['-xf', jobArchiveFile.path, '-C', jobDirectory.path]);
