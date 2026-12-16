@@ -6,7 +6,7 @@ import { afterAll, assert, beforeAll, beforeEach, describe, it } from 'vitest';
 import { QuestionSchema, QuestionTagSchema, TagSchema, TopicSchema } from '../../lib/db-types.js';
 import { idsEqual } from '../../lib/id.js';
 import { selectCourseById } from '../../models/course.js';
-import { updateQuestion } from '../../models/question.js';
+import { selectQuestionByQid, updateQuestion } from '../../models/question.js';
 import { selectTagsByCourseId, selectTagsByQuestionId } from '../../models/tags.js';
 import {
   type QuestionJsonInput,
@@ -106,46 +106,75 @@ describe('Question syncing', () => {
   });
 
   describe('linkedFrom', () => {
-    it('keeps independent destination tags when a resync resolves two links to the same source', async () => {
+    it('preserves destination tags when two courses resync links to the same source', async () => {
       await withConfig({ devMode: true }, async () => {
         const source = await util.createAndSyncCourseData();
         const sourceCourse = await selectCourseById(source.syncResults.courseId);
         const sourceQuestion = await findSyncedQuestion(util.QUESTION_ID);
         const sourceTags = await selectTagsByQuestionId(sourceQuestion.id);
-
-        const destination = await util.createAndSyncCourseData();
-        const [firstTag, secondTag] = await selectTagsByCourseId(destination.syncResults.courseId);
-        const links = [
-          { qid: 'first-link', tag: firstTag },
-          { qid: 'second-link', tag: secondTag },
-        ];
-        for (const { qid, tag } of links) {
-          await fs.outputJson(path.join(destination.courseDir, 'questions', qid, 'info.json'), {
+        const linkedFrom = { courseUuid: sourceCourse.uuid, questionUuid: sourceQuestion.uuid };
+        const qid = 'linked';
+        const links = [];
+        for (const tagName of ['test', 'another test']) {
+          const {
+            courseDir,
+            syncResults: { courseId },
+          } = await util.createAndSyncCourseData();
+          const tag = (await selectTagsByCourseId(courseId)).find((tag) => tag.name === tagName);
+          assert.isDefined(tag);
+          await fs.outputJson(path.join(courseDir, 'questions', qid, 'info.json'), {
             uuid: crypto.randomUUID(),
-            linkedFrom: { courseUuid: sourceCourse.uuid, questionUuid: sourceQuestion.uuid },
+            linkedFrom,
             topic: 'Test',
-            tags: [tag.name],
+            tags: [tagName],
           });
+          await util.syncCourseData(courseDir);
+          const row = await selectQuestionByQid({ course_id: courseId, qid });
+          assert.isNull(row.linked_source_question_id);
+          assert.deepEqual(await selectTagsByQuestionId(row.id), [tag]);
+          links.push({ courseDir, courseId, tag, id: row.id });
         }
-        await util.syncCourseData(destination.courseDir);
-
-        async function checkLinks(expectedSourceId: string | null) {
-          return await Promise.all(
-            links.map(async ({ qid, tag }) => {
-              const link = await findSyncedUndeletedQuestion(qid);
-              assert.equal(link.linked_source_question_id, expectedSourceId);
-              assert.deepEqual(await selectTagsByQuestionId(link.id), [tag]);
-              return link.id;
-            }),
-          );
-        }
-        const originalIds = await checkLinks(null);
-        assert.notEqual(originalIds[0], originalIds[1]);
 
         await updateQuestion({ question_id: sourceQuestion.id, patch: { share_publicly: true } });
-        await util.syncCourseData(destination.courseDir);
-        assert.deepEqual(await checkLinks(sourceQuestion.id), originalIds);
+        for (const { courseDir, courseId, tag, id } of links) {
+          await util.syncCourseData(courseDir);
+          const row = await selectQuestionByQid({ course_id: courseId, qid });
+          assert.equal(row.id, id);
+          assert.equal(row.linked_source_question_id, sourceQuestion.id);
+          assert.deepEqual(await selectTagsByQuestionId(row.id), [tag]);
+        }
         assert.deepEqual(await selectTagsByQuestionId(sourceQuestion.id), sourceTags);
+      });
+    });
+
+    it('rejects two question IDs in one course declaring the same unresolved source', async () => {
+      await withConfig({ devMode: true }, async () => {
+        const courseDir = await util.writeCourseToTempDirectory(util.getCourseData());
+        const linkedFrom = { courseUuid: crypto.randomUUID(), questionUuid: crypto.randomUUID() };
+        const originalFile = path.join(courseDir, 'questions', 'original', 'info.json');
+        const replacementFile = path.join(courseDir, 'questions', 'replacement', 'info.json');
+        const original = { uuid: crypto.randomUUID(), linkedFrom, topic: 'Test' };
+        await fs.outputJson(originalFile, original);
+        await util.syncCourseData(courseDir);
+
+        await fs.remove(originalFile);
+        await fs.outputJson(replacementFile, { ...original, uuid: crypto.randomUUID() });
+        await util.syncCourseData(courseDir);
+        const replacement = await findSyncedUndeletedQuestion('replacement');
+        assert.isNull(replacement.sync_errors);
+
+        await fs.outputJson(originalFile, original);
+        await util.syncCourseData(courseDir);
+        for (const qid of ['original', 'replacement']) {
+          const row = await findSyncedUndeletedQuestion(qid);
+          assert.match(row.sync_errors ?? '', /same source/);
+        }
+
+        await fs.remove(originalFile);
+        await util.syncCourseData(courseDir);
+        const retained = await findSyncedUndeletedQuestion('replacement');
+        assert.equal(retained.id, replacement.id);
+        assert.isNull(retained.sync_errors);
       });
     });
 

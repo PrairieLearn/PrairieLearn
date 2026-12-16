@@ -1780,7 +1780,7 @@ export async function loadQuestionInfo(course: Course, qid: string) {
   }
   if (!info) return null;
   const { data, ...metadata } = info;
-  // The scoped editor sync only handles authored questions.
+  // Full sync can check whether another local question links to the same source.
   if (data && 'linkedFrom' in data) return null;
   return { ...metadata, data };
 }
@@ -1815,6 +1815,24 @@ export async function loadQuestions({
     questions,
     (uuid, ids) => `UUID "${uuid}" is used in other questions: ${ids.join(', ')}`,
   );
+
+  const qidsBySource = new Map<string, string[]>();
+  for (const [qid, { data }] of Object.entries(questions)) {
+    if (!data || !('linkedFrom' in data)) continue;
+    const { courseUuid, questionUuid } = data.linkedFrom;
+    const source = `${courseUuid.toLowerCase()}/${questionUuid.toLowerCase()}`;
+    const qids = qidsBySource.get(source);
+    if (qids) {
+      qids.push(qid);
+    } else {
+      qidsBySource.set(source, [qid]);
+    }
+  }
+  for (const qids of qidsBySource.values()) {
+    if (qids.length < 2) continue;
+    const message = `Questions ${formatValues(qids.sort())} link to the same source. Keep one link per source question in this course.`;
+    for (const qid of qids) infofile.addError(questions[qid], message);
+  }
 
   return questions;
 }
