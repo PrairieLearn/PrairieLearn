@@ -703,6 +703,8 @@ export async function aiGrade({
         return rendered;
       };
       for (const [index, rubric_item] of rubric_items.entries()) {
+        // The model never sees groups, so a template error in one shouldn't block grading.
+        if (rubric_item.is_group) continue;
         const displayNumber = index + 1;
         rubric_item.description =
           renderRubricField(rubric_item.description, 'description', displayNumber) ?? '';
