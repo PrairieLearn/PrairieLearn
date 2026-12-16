@@ -3,6 +3,23 @@ import { describe, expect, it } from 'vitest';
 import { planPrintQuestionPages } from './print-question-layout.js';
 
 describe('planPrintQuestionPages', () => {
+  it('starts a requested zone on a fresh page without adding blank pages', () => {
+    const pages = planPrintQuestionPages({
+      pageHeight: 900,
+      questions: [
+        { id: '1', naturalHeight: 100, blockSize: 'auto', breakBefore: true },
+        { id: '2', naturalHeight: 100, blockSize: 'auto' },
+        { id: '3', naturalHeight: 100, blockSize: 'auto', breakBefore: true },
+        { id: '4', naturalHeight: 100, blockSize: 'auto' },
+      ],
+    });
+
+    expect(pages.map((page) => page.questions.map((question) => question.id))).toEqual([
+      ['1', '2'],
+      ['3', '4'],
+    ]);
+  });
+
   it('packs sequential automatic questions onto the same page when they fit', () => {
     const pages = planPrintQuestionPages({
       pageHeight: 900,

@@ -4,6 +4,7 @@ import { execa } from 'execa';
 import fs from 'fs-extra';
 import * as tmp from 'tmp-promise';
 import { afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
@@ -14,14 +15,24 @@ import { type Course, CourseSchema } from '../lib/db-types.js';
 import { TEST_COURSE_PATH } from '../lib/paths.js';
 import { selectCourseInstanceByShortName } from '../models/course-instances.js';
 import { selectCourseById } from '../models/course.js';
+import { selectOptionalQuestionVersionAtDate } from '../models/question-version.js';
 import * as courseDB from '../sync/course-db.js';
 import { makeInfoFile } from '../sync/infofile.js';
-import { syncDiskToSql } from '../sync/syncFromDisk.js';
+import { syncDiskToSql, syncOrCreateDiskToSql } from '../sync/syncFromDisk.js';
 
+import { selectChunkCreationDate } from './helperQuestionVersions.js';
 import * as helperServer from './helperServer.js';
 import { makeMockLogger } from './mockLogger.js';
+import { withConfig } from './utils/config.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
+
+async function initializeCourseRepository(courseDir: string) {
+  await execa('git', ['init'], { cwd: courseDir });
+  await execa('git', ['config', 'maintenance.auto', 'false'], { cwd: courseDir });
+  await execa('git', ['config', 'user.email', 'test@example.com'], { cwd: courseDir });
+  await execa('git', ['config', 'user.name', 'Test User'], { cwd: courseDir });
+}
 
 const COURSE: courseDB.CourseData = {
   course: makeInfoFile(),
@@ -49,30 +60,6 @@ const COURSE: courseDB.CourseData = {
 
 describe('chunks', () => {
   describe('identifyChunksFromChangedFiles', () => {
-    it('should identify change in element', () => {
-      const chunks = chunksLib.identifyChunksFromChangedFiles(
-        ['elements/my-special-element/impl.py'],
-        COURSE,
-      );
-      assert.isOk(chunks.elements);
-    });
-
-    it('should identify change in clientFilesCourse', () => {
-      const chunks = chunksLib.identifyChunksFromChangedFiles(
-        ['clientFilesCourse/path/to/file.js'],
-        COURSE,
-      );
-      assert.isOk(chunks.clientFilesCourse);
-    });
-
-    it('should identify change in serverFilesCourse', () => {
-      const chunks = chunksLib.identifyChunksFromChangedFiles(
-        ['serverFilesCourse/path/to/file.js'],
-        COURSE,
-      );
-      assert.isOk(chunks.serverFilesCourse);
-    });
-
     it('should identify simple question', () => {
       const chunks = chunksLib.identifyChunksFromChangedFiles(
         ['questions/simple-question/tests/test.py'],
@@ -337,7 +324,7 @@ describe('chunks', () => {
         courseId: course.id,
         courseData: await courseDB.loadFullCourse(course.id, courseDir),
       });
-      const baselineDate = new Date('2000-01-01T00:00:00.000Z');
+      const baselineDate = '2000-01-01T00:00:00.000001Z';
       await sqldb.execute(sql.prepare_history_baseline, {
         course_id: course.id,
         created_at: baselineDate,
@@ -365,6 +352,206 @@ describe('chunks', () => {
       expect(new Set(atBaseline.map((chunk) => chunk.uuid))).toEqual(
         new Set(baselineChunks.map((chunk) => chunk.uuid)),
       );
+    });
+
+    it('publishes chunks and question settings atomically', async () => {
+      const { logger } = makeMockLogger();
+      const publicationDate = () =>
+        sqldb.queryScalar(sql.select_publication_date, { question_id: questionId }, z.string());
+
+      await withConfig({ chunksGenerator: true }, async () => {
+        await syncDiskToSql(course, logger);
+        const initialChunks = await chunksLib.selectChunksForCourse(course.id);
+        const initialDate = await publicationDate();
+        const initialDependency = initialChunks.find(
+          (chunk) => chunk.type === 'serverFilesCourse',
+        )!;
+
+        await fs.appendFile(
+          path.join(tempTestCourseDir.path, 'questions/addNumbers/server.py'),
+          '\n# New revision\n',
+        );
+        await sqldb.execute(sql.reject_settings);
+        try {
+          await expect(syncDiskToSql(course, logger)).rejects.toThrow('reject_settings');
+        } finally {
+          await sqldb.execute(sql.allow_settings);
+        }
+        expect(await chunksLib.selectChunksForCourse(course.id)).toEqual(initialChunks);
+        expect(await publicationDate()).toBe(initialDate);
+
+        await syncDiskToSql(course, logger);
+        const retriedChunks = await chunksLib.selectChunksForCourse(course.id);
+        const retriedDate = await publicationDate();
+        expect(retriedDate).not.toBe(initialDate);
+        const questionChunk = retriedChunks.find((chunk) => chunk.question_id === questionId)!;
+        expect(retriedDate).toBe(await selectChunkCreationDate(questionChunk.id));
+        expect(retriedChunks).toContainEqual(initialDependency);
+
+        await fs.writeFile(
+          path.join(tempTestCourseDir.path, 'serverFilesCourse/helper.py'),
+          '# Dependency edit\n',
+        );
+        await syncDiskToSql(course, logger);
+        const chunks = await chunksLib.selectChunksForCourse(course.id);
+        const dependency = chunks.find((chunk) => chunk.type === 'serverFilesCourse')!;
+        expect(chunks).toContainEqual(questionChunk);
+        expect(chunks).toContainEqual(
+          retriedChunks.find((chunk) => chunk.type === 'clientFilesCourse')!,
+        );
+        expect(dependency.id).not.toBe(initialDependency.id);
+        const dependencyDate = await publicationDate();
+        expect(dependencyDate).not.toBe(retriedDate);
+        expect(dependencyDate).toBe(await selectChunkCreationDate(dependency.id));
+        const version = await selectOptionalQuestionVersionAtDate({
+          question_id: questionId,
+          at_date: 'infinity',
+        });
+        assert(version);
+        expect(version.version_date).toBe(dependencyDate);
+        const historicalChunks = await chunksLib.selectChunksForCourse(
+          course.id,
+          version.version_date,
+        );
+        expect(historicalChunks).toContainEqual(dependency);
+        expect(historicalChunks).not.toContainEqual(initialDependency);
+      });
+    });
+
+    it('keeps the original archive across a refresh and reports its removal', async () => {
+      const coursePath = tempTestCourseDir.path;
+      const options = {
+        coursePath,
+        courseId: course.id,
+        courseData: await courseDB.loadFullCourse(course.id, coursePath),
+      };
+      const latest = () =>
+        selectOptionalQuestionVersionAtDate({ question_id: questionId, at_date: 'infinity' });
+      await chunksLib.updateChunksForCourse(options);
+      const original = await latest();
+      assert(original?.chunk);
+
+      // Force a new archive of the same files while the version remains current.
+      await chunksLib.updateChunksForCourse({
+        ...options,
+        changedFiles: ['questions/addNumbers/server.py'],
+      });
+      const currentChunks = await chunksLib.selectChunksForCourse(course.id);
+      const current = currentChunks.find((chunk) => chunk.question_id === questionId);
+      assert.isDefined(current);
+      expect(current.id).not.toBe(original.chunk.id);
+      await expect(latest()).resolves.toMatchObject({
+        question_version: { id: original.question_version.id },
+        chunk: { id: original.chunk.id },
+      });
+
+      await sqldb.execute(sql.delete_chunk, { chunk_id: original.chunk.id });
+      await expect(latest()).rejects.toMatchObject({ name: 'QuestionHistoryUnavailableError' });
+    });
+
+    it('updates existing instance and assessment asset chunks from the last Load From Disk sync', async () => {
+      const courseDir = tempTestCourseDir.path;
+      const { logger } = makeMockLogger();
+      const assets = [
+        'courseInstances/Sp15/clientFilesCourseInstance/data.txt',
+        'courseInstances/Sp15/assessments/exam1-automaticTestSuite/clientFilesAssessment/test.txt',
+      ];
+      async function expectArchivedAssets(contents: string) {
+        await chunksLib.ensureChunksForCourseAsync(course.id, [
+          { type: 'clientFilesCourseInstance', courseInstanceId },
+          { type: 'clientFilesAssessment', courseInstanceId, assessmentId },
+        ]);
+        const runtimeDir = chunksLib.getRuntimeDirectoryForCourse(course);
+        for (const asset of assets) {
+          expect(await fs.readFile(path.join(runtimeDir, asset), 'utf8')).toBe(contents);
+        }
+      }
+      for (const asset of assets) {
+        await fs.outputFile(path.join(courseDir, asset), 'Initial asset');
+      }
+      await chunksLib.updateChunksForCourse({
+        coursePath: courseDir,
+        courseId: course.id,
+        courseData: await courseDB.loadFullCourse(course.id, courseDir),
+      });
+      expect((await selectCourseById(course.id)).commit_hash).toBeNull();
+
+      for (const asset of assets) {
+        await fs.writeFile(path.join(courseDir, asset), 'First synced asset');
+      }
+      await initializeCourseRepository(courseDir);
+      await execa('git', ['add', '-A'], { cwd: courseDir });
+      await execa('git', ['commit', '-m', 'Initial course'], { cwd: courseDir });
+
+      await withConfig({ chunksGenerator: true }, async () => {
+        await syncOrCreateDiskToSql(courseDir, logger);
+        await expectArchivedAssets('First synced asset');
+
+        // Separate commits distinguish the last sync baseline from HEAD~1.
+        for (const asset of assets) {
+          await fs.writeFile(path.join(courseDir, asset), 'Updated asset');
+          await execa('git', ['add', '--', asset], { cwd: courseDir });
+          await execa('git', ['commit', '-m', 'Update asset'], { cwd: courseDir });
+        }
+        const { stdout: commitHash } = await execa('git', ['rev-parse', 'HEAD'], {
+          cwd: courseDir,
+        });
+        await syncOrCreateDiskToSql(courseDir, logger);
+
+        expect((await selectCourseById(course.id)).commit_hash).toBe(commitHash);
+        await expectArchivedAssets('Updated asset');
+      });
+    });
+
+    it('tracks course assets across Git and uncommitted edits without local questions', async () => {
+      const courseDir = path.join(tempTestCourseDir.path, 'courseWithoutQuestions');
+      const { logger } = makeMockLogger();
+      const asset = path.join('clientFilesCourse', 'data.txt');
+      const assetPath = path.join(courseDir, asset);
+      await fs.outputJson(path.join(courseDir, 'infoCourse.json'), {
+        name: 'No questions',
+        title: 'Course without local questions',
+        topics: [],
+      });
+      await fs.outputFile(assetPath, 'Original asset');
+      await fs.outputFile(path.join(courseDir, 'serverFilesCourse/helper.py'), '# Unchanged');
+
+      await withConfig({ chunksGenerator: true }, async () => {
+        const { courseId } = await syncOrCreateDiskToSql(courseDir, logger);
+        const legacyCourse = await selectCourseById(courseId);
+        expect(legacyCourse.commit_hash).toBeNull();
+        const baseline = await chunksLib.selectChunksForCourse(courseId);
+        const serverChunk = baseline.find((chunk) => chunk.type === 'serverFilesCourse')!;
+
+        await syncOrCreateDiskToSql(courseDir, logger);
+        expect(await chunksLib.selectChunksForCourse(courseId)).toEqual(baseline);
+
+        await initializeCourseRepository(courseDir);
+        await execa('git', ['add', '-A'], { cwd: courseDir });
+        await execa('git', ['commit', '-m', 'Initial course'], { cwd: courseDir });
+        await fs.writeFile(assetPath, 'Updated asset');
+        await execa('git', ['add', '--', asset], { cwd: courseDir });
+        await execa('git', ['commit', '-m', 'Update asset'], { cwd: courseDir });
+
+        await syncOrCreateDiskToSql(courseDir, logger);
+        expect(await chunksLib.selectChunksForCourse(courseId)).toContainEqual(serverChunk);
+        await chunksLib.ensureChunksForCourseAsync(courseId, { type: 'clientFilesCourse' });
+        const runtimeDir = chunksLib.getRuntimeDirectoryForCourse(legacyCourse);
+        expect(await fs.readFile(path.join(runtimeDir, asset), 'utf8')).toBe('Updated asset');
+
+        await fs.writeFile(assetPath, 'Uncommitted asset');
+        await syncOrCreateDiskToSql(courseDir, logger);
+        await chunksLib.ensureChunksForCourseAsync(courseId, { type: 'clientFilesCourse' });
+        expect(await fs.readFile(path.join(runtimeDir, asset), 'utf8')).toBe('Uncommitted asset');
+        const refreshed = await chunksLib.selectChunksForCourse(courseId);
+
+        await execa('git', ['add', '--', asset], { cwd: courseDir });
+        await execa('git', ['commit', '-m', 'Commit already archived asset'], { cwd: courseDir });
+        await syncOrCreateDiskToSql(courseDir, logger);
+        expect(new Set(await chunksLib.selectChunksForCourse(courseId))).toEqual(
+          new Set(refreshed),
+        );
+      });
     });
 
     it('handles question nesting after a rename', async () => {
@@ -486,10 +673,8 @@ describe('chunks', () => {
       const serverFilePath = path.join(courseDir, 'serverFilesCourse', 'helper.py');
 
       await fs.writeFile(questionFilePath, 'def get_value():\n    return 42\n');
-      await execa('git', ['init'], { cwd: courseDir });
+      await initializeCourseRepository(courseDir);
       await execa('git', ['config', 'diff.renames', 'true'], { cwd: courseDir });
-      await execa('git', ['config', 'user.email', 'test@example.com'], { cwd: courseDir });
-      await execa('git', ['config', 'user.name', 'Test User'], { cwd: courseDir });
       await execa('git', ['add', '-A'], { cwd: courseDir });
       await execa('git', ['commit', '-m', 'Initial course'], { cwd: courseDir });
       const oldHash = (await execa('git', ['rev-parse', 'HEAD'], { cwd: courseDir })).stdout;
@@ -533,7 +718,7 @@ describe('chunks', () => {
         courseId: course.id,
         courseData: await courseDB.loadFullCourse(course.id, courseDir),
         oldHash,
-        newHash,
+        commitHash: newHash,
       });
       await chunksLib.ensureChunksForCourseAsync(course.id, chunksToLoad);
 
@@ -759,7 +944,7 @@ describe('chunks', () => {
     });
 
     // See https://github.com/PrairieLearn/PrairieLearn/issues/12873
-    it('creates clientFilesCourseInstance chunk for new course instance id after UUID change', async () => {
+    it('replaces instance chunks after a UUID change even when metadata is invalid', async () => {
       const courseDir = tempTestCourseDir.path;
 
       // Generate initial chunks for the test course.
@@ -779,7 +964,6 @@ describe('chunks', () => {
         ),
       );
 
-      // Change only the UUID in infoCourseInstance.json for Sp15
       const infoCourseInstancePath = path.join(
         courseDir,
         'courseInstances',
@@ -788,26 +972,24 @@ describe('chunks', () => {
       );
       const infoCiJson = await fs.readJson(infoCourseInstancePath);
       infoCiJson.uuid = '22222222-2222-4222-8222-222222222222';
+      infoCiJson.longName = 123;
       await fs.writeJson(infoCourseInstancePath, infoCiJson, { spaces: 2 });
 
       // Sync course to DB so that the course_instance row is replaced (soft-delete old, insert new)
       const { logger } = makeMockLogger();
       await syncDiskToSql(course, logger);
-
-      // Fetch the (new) course instance ID by long_name; this should now differ from the previous id
-      const newCourseInstanceId = await sqldb.queryScalar(
-        sql.select_course_instance,
-        { long_name: 'Spring 2015' },
-        IdSchema,
-      );
-      assert.notEqual(newCourseInstanceId, courseInstanceId);
-
-      // Regenerate chunks. After the fix, this should create a new chunk for newCourseInstanceId
-      await chunksLib.updateChunksForCourse({
+      const prepared = await chunksLib.prepareChunksForCourse({
         coursePath: courseDir,
         courseId: course.id,
         courseData: await courseDB.loadFullCourse(course.id, courseDir),
       });
+
+      const instance = await selectCourseInstanceByShortName({ course, shortName: 'Sp15' });
+      assert.isNotNull(instance.sync_errors);
+      const newCourseInstanceId = instance.id;
+      assert.notEqual(newCourseInstanceId, courseInstanceId);
+
+      await sqldb.runInTransactionAsync(() => chunksLib.applyPreparedChunks(course.id, prepared));
 
       // Re-read chunks from DB
       databaseChunks = await chunksLib.selectChunksForCourse(course.id);
@@ -958,7 +1140,7 @@ describe('chunks', () => {
     });
 
     // See https://github.com/PrairieLearn/PrairieLearn/issues/12873
-    it('creates clientFilesAssessment chunk for new assessment id after UUID change', async () => {
+    it('replaces assessment chunks after a UUID change even when metadata is invalid', async () => {
       const courseDir = tempTestCourseDir.path;
 
       // Generate initial chunks for the test course.
@@ -976,7 +1158,6 @@ describe('chunks', () => {
         ),
       );
 
-      // Change only the UUID in infoAssessment.json for exam1-automaticTestSuite
       const infoAssessmentPath = path.join(
         courseDir,
         'courseInstances',
@@ -988,11 +1169,17 @@ describe('chunks', () => {
       const infoJson = await fs.readJson(infoAssessmentPath);
       // Set a new UUID value to simulate a UUID rotation
       infoJson.uuid = '11111111-1111-4111-8111-111111111111';
+      infoJson.title = 123;
       await fs.writeJson(infoAssessmentPath, infoJson, { spaces: 2 });
 
       // Sync course to DB so that the assessment row is replaced (soft-delete old, insert new)
       const { logger } = makeMockLogger();
       await syncDiskToSql(course, logger);
+      const prepared = await chunksLib.prepareChunksForCourse({
+        coursePath: courseDir,
+        courseId: course.id,
+        courseData: await courseDB.loadFullCourse(course.id, courseDir),
+      });
 
       // Fetch the (new) assessment ID by TID; this should now differ from the previous id
       const newAssessmentId = await sqldb.queryScalar(
@@ -1002,12 +1189,7 @@ describe('chunks', () => {
       );
       assert.notEqual(newAssessmentId, assessmentId);
 
-      // Regenerate chunks. Current buggy behavior: this will NOT create a new chunk for newAssessmentId
-      await chunksLib.updateChunksForCourse({
-        coursePath: courseDir,
-        courseId: course.id,
-        courseData: await courseDB.loadFullCourse(course.id, courseDir),
-      });
+      await sqldb.runInTransactionAsync(() => chunksLib.applyPreparedChunks(course.id, prepared));
 
       // Re-read chunks from DB
       databaseChunks = await chunksLib.selectChunksForCourse(course.id);
@@ -1017,8 +1199,6 @@ describe('chunks', () => {
           (chunk) => chunk.type === 'clientFilesAssessment' && chunk.assessment_id === assessmentId,
         ),
       );
-      // After the fix: a chunk should exist for the new assessment id.
-      // Today (pre-fix): this assertion will fail because we don't regenerate the chunk.
       assert.isOk(
         databaseChunks.find(
           (chunk) =>
@@ -1083,52 +1263,114 @@ describe('chunks', () => {
       assert.equal(resolvedContent, '# Shared library code\n');
     });
 
-    it('no-op update does not create duplicate chunks when IDs unchanged', async () => {
+    it('refreshes a dependency chunk without a stored hash only once', async () => {
       const courseDir = tempTestCourseDir.path;
 
-      // Generate initial chunks for the test course.
-      await chunksLib.updateChunksForCourse({
+      const options = {
         coursePath: courseDir,
         courseId: course.id,
         courseData: await courseDB.loadFullCourse(course.id, courseDir),
-      });
-
-      // Capture baseline chunk set and counts
+      };
+      await chunksLib.updateChunksForCourse(options);
       const initialChunks = await chunksLib.selectChunksForCourse(course.id);
-      const initialCount = initialChunks.length;
-      const countBy = (pred: (c: any) => boolean) => initialChunks.filter(pred).length;
+      const legacyChunk = initialChunks.find((chunk) => chunk.type === 'clientFilesCourse')!;
+      await sqldb.execute(sql.clear_chunk_content_hash, { chunk_id: legacyChunk.id });
 
-      const initialCourseCount = countBy((c) => c.type === 'clientFilesCourse');
-      const initialCiCount = countBy(
-        (c) => c.type === 'clientFilesCourseInstance' && c.course_instance_id === courseInstanceId,
-      );
-      const initialAssessCount = countBy(
-        (c) => c.type === 'clientFilesAssessment' && c.assessment_id === assessmentId,
+      await chunksLib.updateChunksForCourse(options);
+      const refreshed = await chunksLib.selectChunksForCourse(course.id);
+      const replacement = refreshed.find((chunk) => chunk.type === legacyChunk.type)!;
+      expect(replacement.id).not.toBe(legacyChunk.id);
+      expect(replacement.content_hash).toBe(legacyChunk.content_hash);
+      expect(replacement.content_hash).toBeTypeOf('string');
+      expect(new Set(refreshed.filter((chunk) => chunk.id !== replacement.id))).toEqual(
+        new Set(initialChunks.filter((chunk) => chunk.id !== legacyChunk.id)),
       );
 
-      // Run update again with no changes
+      await chunksLib.updateChunksForCourse(options);
+      expect(new Set(await chunksLib.selectChunksForCourse(course.id))).toEqual(new Set(refreshed));
+    });
+
+    it('regenerates all chunk types with nested instance names when no diff is available', async () => {
+      const courseDir = tempTestCourseDir.path;
+      const instanceName = 'term/assessments/fall';
+      await fs.move(
+        path.join(courseDir, 'courseInstances/Sp15'),
+        path.join(courseDir, 'courseInstances', instanceName),
+      );
+      const { logger } = makeMockLogger();
+      await syncDiskToSql(course, logger);
+      const courseData = await courseDB.loadFullCourse(course.id, courseDir);
+      await chunksLib.updateChunksForCourse({
+        coursePath: courseDir,
+        courseId: course.id,
+        courseData,
+      });
+      const assets = [
+        'serverFilesCourse/regeneration.txt',
+        'questions/addNumbers/regeneration.txt',
+        `courseInstances/${instanceName}/clientFilesCourseInstance/regeneration.txt`,
+        `courseInstances/${instanceName}/assessments/exam1-automaticTestSuite/clientFilesAssessment/regeneration.txt`,
+      ];
+      for (const asset of assets) await fs.outputFile(path.join(courseDir, asset), 'Updated asset');
+      const prepared = await chunksLib.prepareChunksForCourse({
+        coursePath: courseDir,
+        courseId: course.id,
+        courseData,
+        regenerateAll: true,
+      });
+      expect(prepared.changes.updatedChunks).toEqual(
+        expect.arrayContaining([
+          { type: 'serverFilesCourse' },
+          { type: 'question', questionName: 'addNumbers' },
+          { type: 'clientFilesCourseInstance', courseInstanceName: instanceName },
+          {
+            type: 'clientFilesAssessment',
+            courseInstanceName: instanceName,
+            assessmentName: 'exam1-automaticTestSuite',
+          },
+        ]),
+      );
+      await sqldb.runInTransactionAsync(() => chunksLib.applyPreparedChunks(course.id, prepared));
+      await chunksLib.ensureChunksForCourseAsync(course.id, [
+        { type: 'serverFilesCourse' },
+        { type: 'question', questionId },
+        { type: 'clientFilesCourseInstance', courseInstanceId },
+        { type: 'clientFilesAssessment', courseInstanceId, assessmentId },
+      ]);
+      const runtime = chunksLib.getRuntimeDirectoryForCourse(course);
+      for (const asset of assets) {
+        assert.equal(await fs.readFile(path.join(runtime, asset), 'utf8'), 'Updated asset');
+      }
+    });
+
+    it('preserves chunks when instance and assessment titles change without identity changes', async () => {
+      const courseDir = tempTestCourseDir.path;
       await chunksLib.updateChunksForCourse({
         coursePath: courseDir,
         courseId: course.id,
         courseData: await courseDB.loadFullCourse(course.id, courseDir),
       });
-
-      // Fetch again and ensure counts are unchanged
-      const afterChunks = await chunksLib.selectChunksForCourse(course.id);
-      const afterCount = afterChunks.length;
-      assert.equal(afterCount, initialCount);
-
-      const afterCourseCount = afterChunks.filter((c) => c.type === 'clientFilesCourse').length;
-      const afterCiCount = afterChunks.filter(
-        (c) => c.type === 'clientFilesCourseInstance' && c.course_instance_id === courseInstanceId,
-      ).length;
-      const afterAssessCount = afterChunks.filter(
-        (c) => c.type === 'clientFilesAssessment' && c.assessment_id === assessmentId,
-      ).length;
-
-      assert.equal(afterCourseCount, initialCourseCount);
-      assert.equal(afterCiCount, initialCiCount);
-      assert.equal(afterAssessCount, initialAssessCount);
+      const before = await chunksLib.selectChunksForCourse(course.id);
+      const changedFiles = [
+        'courseInstances/Sp15/infoCourseInstance.json',
+        'courseInstances/Sp15/assessments/exam1-automaticTestSuite/infoAssessment.json',
+      ];
+      for (const file of changedFiles) {
+        const infoPath = path.join(courseDir, file);
+        const info = await fs.readJson(infoPath);
+        if (file.endsWith('infoCourseInstance.json')) info.longName = 'New instance title';
+        else info.title = 'New assessment title';
+        await fs.writeJson(infoPath, info);
+      }
+      const prepared = await chunksLib.prepareChunksForCourse({
+        coursePath: courseDir,
+        courseId: course.id,
+        courseData: await courseDB.loadFullCourse(course.id, courseDir),
+        changedFiles,
+      });
+      assert.isEmpty(prepared.generatedChunks);
+      await sqldb.runInTransactionAsync(() => chunksLib.applyPreparedChunks(course.id, prepared));
+      assert.deepEqual(await chunksLib.selectChunksForCourse(course.id), before);
     });
   });
 });

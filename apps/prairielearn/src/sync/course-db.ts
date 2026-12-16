@@ -15,6 +15,7 @@ import * as Sentry from '@prairielearn/sentry';
 import { validateAccessControlRules } from '../lib/assessment-access-control/validation.js';
 import { chalk } from '../lib/chalk.js';
 import { config } from '../lib/config.js';
+import type { Course } from '../lib/db-types.js';
 import { isDraftQid } from '../lib/draft-question.js';
 import { features } from '../lib/features/index.js';
 import { convertLegacyGroupsToGroupsConfig } from '../lib/group-config.js';
@@ -602,7 +603,7 @@ async function loadCourseInfo({
   // Tags in DEFAULT_TAGS may be in use but not present in the course info JSON
   // file. This ensures that default tags are added if a question uses them, and
   // removed if not.
-  const defaultTagsInUse = DEFAULT_TAGS.filter((tag) => tagsInUse.has(tag.name));
+  const defaultTagsInUse = getDefaultTagsInUse(tagsInUse);
 
   const tags = getFieldWithoutDuplicates('tags', defaultTagsInUse);
   const topics = getFieldWithoutDuplicates('topics');
@@ -906,7 +907,7 @@ function checkAllowAccessRoles(rule: { role?: string }): string[] {
  * parse into a JavaScript `Date` object. If the supplied date is considered
  * invalid, `null` is returned.
  */
-function parseJsonDate(date: string): Date | null {
+export function parseJsonDate(date: string): Date | null {
   // This ensures we don't accept strings like "2024-04", which `parseISO`
   // would happily accept. We want folks to always be explicit about days/times.
   //
@@ -1747,6 +1748,25 @@ function validateCourseInstance({
   return { warnings, errors };
 }
 
+/** Loads one question without reconciling course-wide identities or catalogs. */
+export async function loadQuestionInfo(course: Course, qid: string) {
+  const sharingEnabled = await features.enabled('question-sharing', {
+    course_id: course.id,
+    institution_id: course.institution_id,
+  });
+  const info = await loadAndValidateJson({
+    coursePath: course.path,
+    filePath: path.join('questions', qid, 'info.json'),
+    schema: schemas.infoQuestion,
+    zodSchema: schemas.QuestionJsonSchema,
+    validate: (question) => validateQuestion({ question, sharingEnabled }),
+  });
+  if (info && qid.startsWith('@')) {
+    infofile.addError(info, "Question IDs are not allowed to begin with '@'");
+  }
+  return info;
+}
+
 /**
  * Loads all questions in a course directory.
  */
@@ -1935,4 +1955,8 @@ function checkInvalidSharingSetAdditions(courseData: CourseData): void {
       );
     }
   }
+}
+
+export function getDefaultTagsInUse(tagsInUse: Set<string>): TagJson[] {
+  return DEFAULT_TAGS.filter((tag) => tagsInUse.has(tag.name));
 }
