@@ -7,10 +7,13 @@ import { z } from 'zod';
 import type { JsonValue } from '../../generated/types/serde_json/JsonValue.js';
 import type { PrairieLearnContext } from '../conversation/prairielearn.js';
 import { resolveQuestionPreview } from '../conversation/question-preview.js';
+import { logEvent } from '../monitoring.js';
 import type { ToolReply } from '../sandbox/codex.js';
 
 import { attachLocalRouting } from './local-preview.js';
 import { PREVIEW_ORIGIN, isAllowedCoursePreviewPath } from './preview-requests.js';
+
+const PREVIEW_IDLE_MS = 60_000;
 
 const Screenshot = z.object({
   type: z.literal('browser_screenshot'),
@@ -21,6 +24,8 @@ const Screenshot = z.object({
 /** One turn owns the browser. Only the host can open an authenticated preview. */
 export class QuestionPreviewSession {
   private browser?: Browser;
+  private openedAt = 0;
+  private lastActivityAt = 0;
   private local?: Awaited<ReturnType<typeof attachLocalRouting>>;
   private pending = Promise.resolve();
   private readonly abort = new AbortController();
@@ -72,7 +77,7 @@ export class QuestionPreviewSession {
 
   open(question: string) {
     return this.run(async () => {
-      await this.reset();
+      await this.closePreview('replaced');
       const preview = await resolveQuestionPreview(this.context, question);
       const url = new URL(preview.path, PREVIEW_ORIGIN);
       if (
@@ -95,27 +100,34 @@ export class QuestionPreviewSession {
       // unrestricted HTTP browser launch when deployed.
       const browser = new Browser({
         provider: local
-          ? browserRun(binding, { guardrails: { allowedDomains: ['preview.internal'] } })
-          : browserRun({
-              fetch: binding.fetch.bind(binding),
-              closeSession: binding.closeSession.bind(binding),
-              acquire: async () => {
-                try {
-                  return await binding.acquire({
-                    guardrails: { allowedDomains: [] },
-                    outboundByHost: { 'preview.internal': outbound },
-                    keepAlive: 600_000,
-                  });
-                } catch (cause) {
-                  // The SDK otherwise retries a missing acquire() via HTTP without the outbound Worker.
-                  throw new Error('Could not acquire a restricted browser session.', { cause });
-                }
+          ? browserRun(binding, {
+              keepAliveMs: PREVIEW_IDLE_MS,
+              guardrails: { allowedDomains: ['preview.internal'] },
+            })
+          : browserRun(
+              {
+                fetch: binding.fetch.bind(binding),
+                closeSession: binding.closeSession.bind(binding),
+                acquire: async (options) => {
+                  try {
+                    return await binding.acquire({
+                      guardrails: { allowedDomains: [] },
+                      outboundByHost: { 'preview.internal': outbound },
+                      keepAlive: options?.keepAlive,
+                    });
+                  } catch (cause) {
+                    // The SDK otherwise retries a missing acquire() via HTTP without the outbound Worker.
+                    throw new Error('Could not acquire a restricted browser session.', { cause });
+                  }
+                },
               },
-            }),
+              { keepAliveMs: PREVIEW_IDLE_MS },
+            ),
         store: new DurableBrowserSessionStore(this.storage),
         name: 'question',
       });
       this.browser = browser;
+      this.openedAt = Date.now();
       try {
         // Retire any remaining session after a DO restart before attaching credentials.
         await browser.close();
@@ -156,9 +168,10 @@ export class QuestionPreviewSession {
         } finally {
           await session.close();
         }
+        this.lastActivityAt = Date.now();
         return { success: true, text: preview.text + '\nPreview opened in the active tab.' };
       } catch (error) {
-        await this.reset();
+        await this.closePreview('open_failed');
         return {
           success: false,
           text:
@@ -175,8 +188,14 @@ export class QuestionPreviewSession {
       if (!this.browser) {
         return { success: false, text: 'No open question. Call preview_question first.' };
       }
+      // The SDK can replace an expired browser with a blank tab. Only open() can restore a preview.
+      if (Date.now() - this.lastActivityAt >= PREVIEW_IDLE_MS) {
+        await this.closePreview('idle');
+        return { success: false, text: 'Preview expired. Call preview_question again.' };
+      }
       const tool = this.tool();
       const output = await tool.execute({ code }, { abortSignal: this.abort.signal });
+      this.lastActivityAt = Date.now();
       if (output.status === 'error') return { success: false, text: output.error };
       const screenshot = Screenshot.safeParse(output.result);
       if (screenshot.success) {
@@ -195,20 +214,26 @@ export class QuestionPreviewSession {
     });
   }
 
-  private async reset() {
+  private async closePreview(reason: 'replaced' | 'open_failed' | 'idle' | 'turn_end') {
     const { local, browser } = this;
+    if (!browser) return;
     this.local = undefined;
     this.browser = undefined;
     try {
       await local?.close();
     } finally {
-      await browser?.close();
+      await browser.close();
+      logEvent('question_preview_released', {
+        executionId: this.executionId,
+        reason,
+        elapsedMs: Date.now() - this.openedAt,
+      });
     }
   }
 
   async close() {
     this.abort.abort();
     await this.pending;
-    await this.reset();
+    await this.closePreview('turn_end');
   }
 }

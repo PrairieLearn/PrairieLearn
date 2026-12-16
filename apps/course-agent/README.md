@@ -106,7 +106,7 @@ The Worker serves both tools from PrairieLearn's internal tool routes (`/pl/cour
 
 ### Question previews
 
-Scout registers two Codex dynamic tools. `preview_question` opens the version synced to PrairieLearn in a fresh Browser Run session and returns sync and HTML diagnostics. Opening another question invalidates the earlier session even when the replacement fails. The Conversation Durable Object closes the session at turn end.
+Scout registers two Codex dynamic tools. `preview_question` opens the version synced to PrairieLearn in a fresh Browser Run session and returns sync and HTML diagnostics. Opening another question invalidates the earlier session even when the replacement fails. Browser Run expires idle previews after 60 seconds. Scout must call `preview_question` again to reopen an expired preview. The Conversation Durable Object closes the browser on preview failure, replacement, or turn completion, including cancellation. The `question_preview_released` log measures how long Scout held the preview reference, which can include time after Browser Run expired the browser.
 
 `question_browser.run({ code })` wraps the Cloudflare Agents SDK [browser tool](https://developers.cloudflare.com/agents/tools/browser/). Cloudflare executes the async function in an isolated Dynamic Worker via the `LOADER` binding. Calls share the active tab through CDP. The SDK supplies the schema and browser instructions. Scout can return text, JSON, or an explicit screenshot. The Codex adapter sends screenshots to the model as image inputs. The activity feed omits code and successful browser results. External MCP clients use the normal PrairieLearn interface.
 
