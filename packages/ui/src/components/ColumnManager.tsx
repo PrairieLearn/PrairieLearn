@@ -1,6 +1,6 @@
 import type { RowData } from '@tanstack/react-table';
 import clsx from 'clsx';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, type Ref, useEffect, useState } from 'react';
 import Button from 'react-bootstrap/Button';
 import Dropdown from 'react-bootstrap/Dropdown';
 
@@ -160,6 +160,14 @@ function ColumnItem<RowDataModel extends RowData>({
 interface ColumnManagerProps<RowDataModel extends RowData> {
   table: TanstackTableInstance<RowDataModel>;
   topContent?: ReactNode;
+  viewActions?: {
+    toggleRef: Ref<HTMLButtonElement>;
+    defaultFrozenColumns: string[];
+    hasSavedView: boolean;
+    isDirty: boolean;
+    disabled: boolean;
+    onRestore: () => void;
+  };
 }
 
 /**
@@ -178,6 +186,7 @@ function findLastIndex<T>(arr: T[], predicate: (value: T, index: number) => bool
 export function ColumnManager<RowDataModel extends RowData>({
   table,
   topContent,
+  viewActions,
 }: ColumnManagerProps<RowDataModel>) {
   const [activeElementId, setActiveElementId] = useState<string | null>(null);
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -188,11 +197,14 @@ export function ColumnManager<RowDataModel extends RowData>({
     const currentColumnIndex = allLeafColumns.findIndex((c) => c.id === columnId);
     let newStart: string[];
     if (isPinned) {
-      // Get the previous column that can be set to unpinned.
-      // This is useful since we want to unpin/pin columns that are not shown in the view manager.
+      // Keep utility columns frozen only when the application pinned them. A saved
+      // view can also pin them temporarily as part of a longer prefix.
+      const defaultFrozenColumns =
+        viewActions?.defaultFrozenColumns ?? table.initialState.columnPinning.start;
       const previousFrozenColumnIndex = findLastIndex(
         allLeafColumns,
-        (c, index) => c.getCanHide() && index < currentColumnIndex,
+        (c, index) =>
+          index < currentColumnIndex && (c.getCanHide() || defaultFrozenColumns.includes(c.id)),
       );
       newStart = allLeafColumns.slice(0, previousFrozenColumnIndex + 1).map((c) => c.id);
     } else {
@@ -213,7 +225,8 @@ export function ColumnManager<RowDataModel extends RowData>({
   const isPinningChanged =
     initialPinning.length !== currentPinning.length ||
     initialPinning.some((id) => !currentPinning.includes(id));
-  const showResetButton = isVisibilityChanged || isPinningChanged;
+  const showResetButton = !viewActions && (isVisibilityChanged || isPinningChanged);
+  const hasActions = showResetButton || viewActions?.isDirty;
 
   const allLeafColumns = table.getAllLeafColumns();
   const pinnedMenuColumns = allLeafColumns.filter(
@@ -273,10 +286,10 @@ export function ColumnManager<RowDataModel extends RowData>({
   }, [activeElementId]);
 
   const hasHideableColumns = allLeafColumns.some((c) => c.getCanHide());
-  if (!hasHideableColumns && !topContent) return null;
+  if (!hasHideableColumns && !topContent && !viewActions?.isDirty) return null;
 
   const hasMenuSectionsBelowTopContent =
-    pinnedMenuColumns.length > 0 || unpinnedRootColumns.length > 0 || showResetButton;
+    pinnedMenuColumns.length > 0 || unpinnedRootColumns.length > 0 || hasActions;
 
   return (
     <Dropdown
@@ -285,6 +298,7 @@ export function ColumnManager<RowDataModel extends RowData>({
       onToggle={(isOpen, _meta) => setDropdownOpen(isOpen)}
     >
       <Dropdown.Toggle
+        ref={viewActions?.toggleRef}
         // We assume that this component will only appear once per page. If that changes,
         // we'll need to do something to ensure ID uniqueness here.
         id="column-manager"
@@ -335,8 +349,21 @@ export function ColumnManager<RowDataModel extends RowData>({
                 );
               })}
             </div>
-            {showResetButton && <Dropdown.Divider />}
+            {hasActions && <Dropdown.Divider />}
           </>
+        )}
+        {viewActions?.isDirty && (
+          <Dropdown.Item
+            as="button"
+            disabled={viewActions.disabled}
+            onClick={() => {
+              setDropdownOpen(false);
+              viewActions.onRestore();
+            }}
+          >
+            <i className="bi bi-arrow-counterclockwise me-2" aria-hidden="true" />
+            {viewActions.hasSavedView ? 'Restore my default' : 'Reset view'}
+          </Dropdown.Item>
         )}
         {showResetButton && (
           <div className="px-2 py-1">

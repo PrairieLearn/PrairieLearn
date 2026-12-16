@@ -49,6 +49,8 @@ export {
   parseAsMultiSelectFilter,
 } from './components/nuqs.js';
 export { useColumnVisibilityQueryState } from './hooks/use-column-visibility-query-state.js';
+export { useTableViewPreferences } from './hooks/use-table-view-preferences.js';
+export type { TableViewPreferences } from './table-view-preferences.js';
 export { useColumnFilters, type ColumnFilterEntry } from './hooks/use-column-filters.js';
 export { usePruneRowSelection } from './hooks/use-prune-row-selection.js';
 
