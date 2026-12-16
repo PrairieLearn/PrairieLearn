@@ -393,7 +393,7 @@ You can add sharing sets to your course by listing them in the `infoCourse.json`
 }
 ```
 
-At this time, sharing sets cannot be renamed or removed from `infoCourse.json` once they have been added, because deleting a sharing set shared to another course could break assessments in that course.
+A sharing set cannot be removed from `infoCourse.json` once it contains questions or has been shared with another course, because deleting a sharing set shared to another course could break assessments in that course. Attempting to do so causes the course sync to fail. Renaming a sharing set counts as removing it and adding a new one, so the same restriction applies. Course owners can also create sharing sets, edit their descriptions, and delete them (when allowed) on the "Sharing" tab of the course settings page.
 
 ## Timezone
 
