@@ -1,0 +1,9 @@
+-- Replaced by lti13_course_instance_id. Nothing ever wrote this column.
+ALTER TABLE enrollments
+DROP CONSTRAINT enrollments_pending_fields_null_if_resolved,
+DROP CONSTRAINT enrollments_pending_lti13_ciid_sub_course_instance_id_key,
+DROP CONSTRAINT enrollments_pending_lti13_course_instance_id_fkey,
+DROP COLUMN pending_lti13_course_instance_id;
+
+ALTER TABLE enrollments
+RENAME CONSTRAINT enrollments_pending_fields_null_if_resolved_v2 TO enrollments_pending_fields_null_if_resolved;
