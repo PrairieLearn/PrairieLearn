@@ -16,5 +16,8 @@ export function IndeterminateCheckbox({ indeterminate, ...props }: Indeterminate
     }
   }, [indeterminate]);
 
-  return <input ref={checkboxRef} type="checkbox" {...props} />;
+  // Checkboxes are typically controlled by React state. Without `autoComplete="off"`,
+  // the browser can restore a stale checked state on back/forward navigation or
+  // tab restore that doesn't match the hydrated React state.
+  return <input ref={checkboxRef} type="checkbox" autoComplete="off" {...props} />;
 }

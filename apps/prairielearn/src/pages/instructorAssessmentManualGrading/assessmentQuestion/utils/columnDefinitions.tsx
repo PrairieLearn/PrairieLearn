@@ -34,8 +34,6 @@ function SelectAllCheckbox({ table }: { table: TanstackTableCoreInstance<Instanc
     <IndeterminateCheckbox
       checked={allSelected}
       indeterminate={table.getIsSomeRowsSelected() && !allSelected}
-      // Prevent browser from autocompleting the checkbox value when you return to the page.
-      autoComplete="off"
       onChange={table.getToggleAllRowsSelectedHandler()}
     />
   );
@@ -97,6 +95,7 @@ export function createColumns({
         return (
           <input
             type="checkbox"
+            autoComplete="off"
             checked={row.getIsSelected()}
             disabled={!row.getCanSelect()}
             onChange={row.getToggleSelectedHandler()}
