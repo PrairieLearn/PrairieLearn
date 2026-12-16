@@ -29,7 +29,7 @@ export async function fetchLocalPreview(
 
 // Wrangler's local Chrome binding only supports the HTTP launch API. Keep local pages
 // on the same preview proxy without exposing the development server to the internet.
-export async function routeLocal(route: Route, outbound: Fetcher) {
+async function routeLocal(route: Route, outbound: Fetcher) {
   const request = route.request();
   const contentType = request.headers()['content-type'];
   const response = await fetchLocalPreview(outbound.fetch.bind(outbound), request.url(), {
