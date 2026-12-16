@@ -262,6 +262,7 @@ function RubricGroup({
   const selectedPoints = selectedLeaves.reduce((sum, leaf) => sum + leaf.points, 0);
   const selectionProblem = describeSelectionProblem(item.selectionRule, selectedChildCount);
   const childrenId = `rubric-group-${context}-${item.id}`;
+  const selectionStatusId = `${childrenId}-status`;
 
   return (
     <div className="pb-1" data-testid="rubric-group">
@@ -270,6 +271,7 @@ function RubricGroup({
         className="btn btn-sm w-100 d-flex align-items-start gap-2 text-start px-1 border-0"
         aria-expanded={!collapsed}
         aria-controls={childrenId}
+        aria-describedby={rule ? selectionStatusId : undefined}
         onClick={onToggleCollapsed}
       >
         <i
@@ -296,10 +298,6 @@ function RubricGroup({
                 <i className="bi bi-exclamation-triangle me-1" aria-hidden="true" />
               )}
               {rule}
-              {/* Always mounted, so screen readers announce when a selection breaks the rule. */}
-              <span className="visually-hidden" role="status">
-                {selectionProblem && `: ${selectionProblem}`}
-              </span>
             </span>
           )}
         </span>
@@ -315,6 +313,15 @@ function RubricGroup({
           </span>
         )}
       </button>
+      {/*
+        Always mounted, so screen readers announce when a selection breaks the rule. It's outside
+        the button because live regions inside one may not be announced.
+      */}
+      {rule && (
+        <div id={selectionStatusId} className="visually-hidden" role="status">
+          {selectionProblem && `${rule}: ${selectionProblem}`}
+        </div>
+      )}
       {(item.explanationRendered || item.graderNoteRendered) && (
         // Hidden rather than unmounted while collapsed, so math that MathJax
         // typeset on page load is still rendered when the group is expanded.
