@@ -17,6 +17,7 @@ const router = Router();
 const ReturnQuerySchema = z.object({
   session_id: z.string().min(1).optional(),
   subscription_id: z.string().min(1).optional(),
+  manage: z.literal('1').optional(),
   return_to: z.string().max(2048).optional(),
 });
 
@@ -39,7 +40,7 @@ router.get(
         user: authnUser,
         subscriptionId: query.subscription_id,
       });
-      upgraded = result.upgraded;
+      upgraded = !query.manage && result.upgraded;
     }
 
     if (

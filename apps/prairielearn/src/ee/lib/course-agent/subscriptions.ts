@@ -217,7 +217,9 @@ export async function syncStripeCourseAgentSubscription({
     // upgrade. Only a paid invoice can establish a previous grant in that case.
     const recovered =
       subscription.status === 'past_due' &&
-      (!existingByStripeId || existingByStripeId.plan_id === 'free')
+      (!existingByStripeId ||
+        existingByStripeId.plan_id === 'free' ||
+        existingByStripeId.plan_id !== matchedPlan?.id)
         ? await recoverPaidPlan(subscription.id)
         : null;
     const saved = await runInTransactionAsync(async () => {
@@ -232,7 +234,12 @@ export async function syncStripeCourseAgentSubscription({
       if (confirmed && !matchedPlan) {
         throw new Error('Unknown Stripe product for Scout subscription');
       }
-      const plan = confirmed && matchedPlan ? matchedPlan : (recovered?.plan ?? previous);
+      const plan =
+        confirmed && matchedPlan
+          ? matchedPlan
+          : recovered && recovered.plan.sessionLimitDollars > previous.sessionLimitDollars
+            ? recovered.plan
+            : previous;
       const usageResetAt =
         plan.sessionLimitDollars > previous.sessionLimitDollars
           ? (recovered?.paidAt ?? new Date())
@@ -647,13 +654,19 @@ export async function createCourseAgentPortalSession({
     throw new HttpStatusError(400, 'No billing account found for this user.');
   }
 
-  if (!config.stripeSecretKey || (!activeSub && !targetPlanId)) {
+  if (!activeSub && targetPlanId) {
+    throw new HttpStatusError(
+      400,
+      'Refresh the page to check your subscription and available upgrades.',
+    );
+  }
+  if (!config.stripeSecretKey || !activeSub) {
     throw new HttpStatusError(403, 'No Scout subscription to manage.');
   }
   const stripe = getStripeClient();
 
   if (targetPlanId) {
-    if (!activeSub || !['active', 'trialing'].includes(activeSub.status)) {
+    if (!['active', 'trialing'].includes(activeSub.status)) {
       throw new HttpStatusError(
         400,
         'Refresh the page to check your subscription and available upgrades.',
@@ -715,12 +728,14 @@ export async function createCourseAgentPortalSession({
     return { url: session.url };
   }
 
+  // Refresh scheduled cancellations and reversals even if the webhook is delayed.
+  const manageReturnUrl = `${host}/pl/course_agent/billing/return?subscription_id=${encodeURIComponent(activeSub.stripe_subscription_id)}&manage=1&return_to=${encodeURIComponent(safeReturnPath)}`;
   // General subscription management disables plan switching so downgrades go through cancellation.
   const configurationId = await getOrCreateCourseAgentPortalConfigurationId();
   const session = await stripe.billingPortal.sessions.create({
     customer: freshUser.stripe_customer_id,
     configuration: configurationId,
-    return_url: fullReturnUrl,
+    return_url: manageReturnUrl,
   });
   return { url: session.url };
 }

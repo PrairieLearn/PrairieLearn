@@ -739,6 +739,13 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         );
         expect(portalReturn.headers.get('location')).toBe('/pl/settings?scout_upgraded=1');
 
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce(maxSub);
+        const manageReturn = await fetch(
+          `${siteUrl}/pl/course_agent/billing/return?subscription_id=${maxSub.id}&manage=1`,
+          { redirect: 'manual' },
+        );
+        expect(manageReturn.headers.get('location')).toBe('/pl/settings');
+
         const maxStatus = await trpcClient.courseAgentBilling.status.query();
         expect(maxStatus.billing.currentPlanId).toBe('max');
         expect(maxStatus.billing.canUpgrade).toBe(false);
@@ -827,26 +834,40 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         );
         const late = { ...maxSub, id: 'sub_missed', status: 'past_due' };
         mockStripe.subscriptions.retrieve.mockResolvedValueOnce(late);
-        mockStripe.invoices.list.mockResolvedValueOnce({
-          data: [
-            {
-              status_transitions: { paid_at: 1710000000 },
-              lines: {
-                data: [
-                  {
-                    amount: 2000,
-                    parent: { type: 'subscription_item_details' },
-                    pricing: { price_details: { product: PRO_PRODUCT_ID } },
-                  },
-                ],
+        function paidInvoice(product: string, paid_at: number) {
+          return {
+            data: [
+              {
+                status_transitions: { paid_at },
+                lines: {
+                  data: [
+                    {
+                      amount: 2000,
+                      parent: { type: 'subscription_item_details' },
+                      pricing: { price_details: { product } },
+                    },
+                  ],
+                },
               },
-            },
-          ],
-        });
-        await syncStripeCourseAgentSubscription({ subscriptionId: late.id });
+            ],
+          };
+        }
+        mockStripe.invoices.list.mockResolvedValueOnce(paidInvoice(PRO_PRODUCT_ID, 1710000000));
+        mockStripe.subscriptions.list.mockReturnValueOnce([late]);
+        await withConfig(
+          { features: { ...config.features, 'course-agent-subscriptions': false } },
+          reconcileSubscriptions,
+        );
         expect(await selectOptionalLiveCourseAgentSubscriptionForUser('1')).toMatchObject({
           plan_id: 'pro',
           usage_reset_at: new Date(1710000000000),
+        });
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce(late);
+        mockStripe.invoices.list.mockResolvedValueOnce(paidInvoice(MAX_PRODUCT_ID, 1720000000));
+        await syncStripeCourseAgentSubscription({ subscriptionId: late.id });
+        expect(await selectOptionalLiveCourseAgentSubscriptionForUser('1')).toMatchObject({
+          plan_id: 'max',
+          usage_reset_at: new Date(1720000000000),
         });
       },
     );
