@@ -6,16 +6,22 @@ FROM
 WHERE
   stripe_subscription_id = $stripe_subscription_id;
 
--- BLOCK select_active_for_user
+-- BLOCK select_live_for_user
 SELECT
   *
 FROM
   course_agent_subscriptions
 WHERE
   user_id = $user_id
-  AND status = ANY (
-    $active_statuses::enum_course_agent_subscription_status[]
-  );
+  AND status NOT IN ('canceled', 'incomplete_expired');
+
+-- BLOCK select_live_subscription_ids
+SELECT
+  stripe_subscription_id
+FROM
+  course_agent_subscriptions
+WHERE
+  status NOT IN ('canceled', 'incomplete_expired');
 
 -- BLOCK upsert_subscription
 INSERT INTO

@@ -16,8 +16,8 @@ import { isEnterprise } from '../../../lib/license.js';
 import { selectAndLockUser, selectUserById } from '../../../models/user.js';
 import {
   isCourseAgentSubscriptionActive,
-  selectOptionalActiveCourseAgentSubscriptionForUser,
   selectOptionalCourseAgentSubscriptionByStripeId,
+  selectOptionalLiveCourseAgentSubscriptionForUser,
   upsertCourseAgentSubscription,
 } from '../../models/course-agent-subscription.js';
 import {
@@ -57,6 +57,7 @@ export interface CourseAgentBillingStatus {
   plans: CourseAgentBillingPlanOption[];
   canManageSubscription: boolean;
   canUpgrade: boolean;
+  hasLowerPaidPlan: boolean;
 }
 
 export function courseAgentSubscriptionsConfigured(): boolean {
@@ -162,7 +163,7 @@ export async function syncStripeCourseAgentSubscription({
   subscriptionId: string;
   user?: User;
   agentUserId?: string | null;
-}): Promise<CourseAgentSubscription | null> {
+}) {
   return await doWithLock(`scout:subscription:${subscriptionId}`, { timeout: 10000 }, async () => {
     const subscription = await getStripeClient().subscriptions.retrieve(subscriptionId);
     const itemDetails = extractSubscriptionItemDetails(subscription);
@@ -193,7 +194,7 @@ export async function syncStripeCourseAgentSubscription({
       return null;
     }
     const matchedPlan = findCourseAgentPlanByStripeProductId(itemDetails.stripeProductId);
-    return await runInTransactionAsync(async () => {
+    const saved = await runInTransactionAsync(async () => {
       const owner = await selectAndLockUser(resolvedUserId);
       if (owner.stripe_customer_id !== customerId) {
         throw new HttpStatusError(400, 'Stripe customer does not match the subscription owner.');
@@ -218,6 +219,7 @@ export async function syncStripeCourseAgentSubscription({
         agent_user_id: agentUserId,
       });
     });
+    return { saved, remote: subscription };
   });
 }
 
@@ -273,12 +275,13 @@ async function syncSubscriptionReturn({
   user: User;
   subscriptionId: string;
 }): Promise<{ upgraded: boolean; subscription: CourseAgentSubscription | null }> {
-  const saved = await syncStripeCourseAgentSubscription({
+  const synced = await syncStripeCourseAgentSubscription({
     subscriptionId,
     user,
     agentUserId: user.id,
   });
 
+  const saved = synced?.saved ?? null;
   return {
     upgraded:
       saved !== null &&
@@ -325,39 +328,77 @@ async function getAvailableCourseAgentPlans() {
   );
 }
 
+function isTerminal(status: Stripe.Subscription.Status) {
+  return status === 'canceled' || status === 'incomplete_expired';
+}
+
+async function findStripeScoutSubscription(customer: string) {
+  for await (const subscription of getStripeClient().subscriptions.list({ customer })) {
+    const item = extractSubscriptionItemDetails(subscription);
+    if (
+      item &&
+      isCourseAgentStripeSubscription(subscription, item.stripeProductId) &&
+      !isTerminal(subscription.status)
+    ) {
+      return subscription;
+    }
+  }
+  return null;
+}
+
 /** Ordinary Scout use only reads the local grant. Billing screens opt into Stripe details. */
 export async function getCourseAgentBillingStatus({
   subscription,
+  customerId,
   enabled,
   view,
 }: {
   subscription: CourseAgentSubscription | null;
+  customerId: string | null;
   enabled: boolean;
   view: 'status' | 'details' | 'catalog';
 }): Promise<CourseAgentBillingStatus> {
-  const plan = getCourseAgentPlan(subscription?.plan_id ?? null);
-  const [plans, remote] = await Promise.all([
-    view === 'catalog' && enabled ? getAvailableCourseAgentPlans() : [],
-    view !== 'status' && subscription && config.stripeSecretKey
-      ? getStripeClient().subscriptions.retrieve(subscription.stripe_subscription_id)
-      : null,
-  ]);
+  let remote: Stripe.Subscription | null = null;
+  if (view !== 'status' && config.stripeSecretKey) {
+    // A return and a webhook can both land on an older instance during rollout.
+    const subscriptionId =
+      subscription?.stripe_subscription_id ??
+      (view === 'details' && customerId && enabled
+        ? (await findStripeScoutSubscription(customerId))?.id
+        : undefined);
+    if (subscriptionId) {
+      const synced = await syncStripeCourseAgentSubscription({ subscriptionId });
+      if (synced) {
+        remote = synced.remote;
+        subscription = isTerminal(synced.saved.status) ? null : synced.saved;
+      }
+    }
+  }
+  const plans = view === 'catalog' && enabled ? await getAvailableCourseAgentPlans() : [];
+  const subscribedPlan = getCourseAgentPlan(subscription?.plan_id ?? null);
+  const plan =
+    subscription && isCourseAgentSubscriptionActive(subscription.status)
+      ? subscribedPlan
+      : getCourseAgentPlan(null);
   const periodEnd = remote ? extractSubscriptionItemDetails(remote)?.currentPeriodEnd : null;
   const price = remote?.items.data.at(0)?.price;
-  const paymentIssue = subscription?.status === 'past_due';
+  const paymentIssue =
+    subscription && subscription.status !== 'active' && subscription.status !== 'trialing';
   return {
     currentPlanId: plan.id,
     currentPlanName: plan.name,
     currentMultiplier: multiplier(plan),
     subscription: subscription
       ? {
-          planId: plan.id,
-          planName: plan.name,
-          multiplier: multiplier(plan),
+          planId: subscribedPlan.id,
+          planName: subscribedPlan.name,
+          multiplier: multiplier(subscribedPlan),
           status: subscription.status,
-          currentPeriodEnd: remote?.cancel_at
-            ? new Date(remote.cancel_at * 1000)
-            : (periodEnd ?? null),
+          currentPeriodEnd: paymentIssue
+            ? null
+            : remote?.cancel_at
+              ? new Date(remote.cancel_at * 1000)
+              : (periodEnd ?? null),
           cancelAtPeriodEnd: Boolean(remote?.cancel_at_period_end || remote?.cancel_at),
           unitAmountCents: paymentIssue ? null : (price?.unit_amount ?? null),
           interval:
@@ -369,6 +410,9 @@ export async function getCourseAgentBillingStatus({
         }
       : null,
     plans,
+    hasLowerPaidPlan: config.courseAgentPlans.some(
+      (p) => p.stripeProductId && p.sessionLimitDollars < plan.sessionLimitDollars,
+    ),
     canManageSubscription: Boolean(config.stripeSecretKey && subscription),
     canUpgrade:
       enabled &&
@@ -395,8 +439,16 @@ export async function createCourseAgentCheckoutSession({
 
   const productId = plan.stripeProductId;
   return await doWithLock(`scout:checkout:${user.id}`, { timeout: 10000 }, async () => {
-    const existingActive = await selectOptionalActiveCourseAgentSubscriptionForUser(user.id);
-    if (existingActive) {
+    const existing = await selectOptionalLiveCourseAgentSubscriptionForUser(user.id);
+    if (existing && !isCourseAgentSubscriptionActive(existing.status)) {
+      // Release the unique slot before starting a replacement Checkout.
+      const synced = await syncStripeCourseAgentSubscription({
+        subscriptionId: existing.stripe_subscription_id,
+      });
+      if (!synced || !isTerminal(synced.saved.status)) {
+        throw new HttpStatusError(400, 'Manage your existing Scout subscription in Settings.');
+      }
+    } else if (existing) {
       return await createCourseAgentPortalSession({
         user,
         host,
@@ -438,18 +490,13 @@ export async function createCourseAgentCheckoutSession({
       await stripe.checkout.sessions.expire(pending.id);
     }
     // Checkout may have completed before either the webhook or the return route ran.
-    for await (const subscription of stripe.subscriptions.list({ customer: customerId })) {
-      const item = extractSubscriptionItemDetails(subscription);
-      if (
-        item &&
-        isCourseAgentStripeSubscription(subscription, item.stripeProductId) &&
-        subscription.status !== 'incomplete_expired'
-      ) {
-        throw new HttpStatusError(
-          400,
-          'You already have a Scout subscription. Refresh your settings to manage it.',
-        );
-      }
+    const missing = await findStripeScoutSubscription(customerId);
+    if (missing) {
+      await syncStripeCourseAgentSubscription({ subscriptionId: missing.id });
+      throw new HttpStatusError(
+        400,
+        'You already have a Scout subscription. Refresh your settings to manage it.',
+      );
     }
     if (reusableUrl) return { url: reusableUrl };
     const session = await stripe.checkout.sessions.create({
@@ -558,7 +605,7 @@ export async function createCourseAgentPortalSession({
 
   const [freshUser, activeSub] = await Promise.all([
     selectUserById(user.id),
-    selectOptionalActiveCourseAgentSubscriptionForUser(user.id),
+    selectOptionalLiveCourseAgentSubscriptionForUser(user.id),
   ]);
 
   if (!freshUser.stripe_customer_id) {
@@ -568,7 +615,7 @@ export async function createCourseAgentPortalSession({
   const stripe = getStripeClient();
 
   if (targetPlanId) {
-    if (!activeSub || activeSub.status === 'past_due') {
+    if (!activeSub || !['active', 'trialing'].includes(activeSub.status)) {
       throw new HttpStatusError(
         400,
         'Refresh the page to check your subscription and available upgrades.',

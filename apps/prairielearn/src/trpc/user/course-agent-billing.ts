@@ -14,7 +14,7 @@ import {
   CourseAgentUsageLimitSchema,
   selectCourseAgentUsageLimits,
 } from '../../ee/lib/course-agent/usage.js';
-import { selectOptionalActiveCourseAgentSubscriptionForUser } from '../../ee/models/course-agent-subscription.js';
+import { selectOptionalLiveCourseAgentSubscriptionForUser } from '../../ee/models/course-agent-subscription.js';
 import { ipToMode } from '../../lib/exam-mode.js';
 import { isEnterprise } from '../../lib/license.js';
 import { getCanonicalHost } from '../../lib/url.js';
@@ -58,6 +58,7 @@ const BillingStatusOutputSchema = z.object({
     plans: z.array(BillingPlanOptionSchema),
     canManageSubscription: z.boolean(),
     canUpgrade: z.boolean(),
+    hasLowerPaidPlan: z.boolean(),
   }),
   limits: z.array(CourseAgentUsageLimitSchema),
 });
@@ -100,15 +101,18 @@ function billingStatus(view: 'status' | 'details' | 'catalog') {
     const user_id = ctx.authn_user.id;
     const [enabled, subscription] = await Promise.all([
       courseAgentSubscriptionsEnabled({ institution_id: ctx.authn_user.institution_id, user_id }),
-      selectOptionalActiveCourseAgentSubscriptionForUser(user_id),
+      selectOptionalLiveCourseAgentSubscriptionForUser(user_id),
     ]);
     if (!enabled && !subscription) {
       throw new TRPCError({ code: 'FORBIDDEN', message: 'Scout subscriptions are not enabled.' });
     }
-    const [billing, limits] = await Promise.all([
-      getCourseAgentBillingStatus({ subscription, enabled, view }),
-      view === 'details' ? selectCourseAgentUsageLimits(user_id) : [],
-    ]);
+    const billing = await getCourseAgentBillingStatus({
+      subscription,
+      customerId: ctx.authn_user.stripe_customer_id,
+      enabled,
+      view,
+    });
+    const limits = view === 'details' ? await selectCourseAgentUsageLimits(user_id) : [];
     return { billing, limits };
   });
 }
@@ -161,9 +165,7 @@ const createPortalSession = billingProcedure
         throw new TRPCError({ code: 'FORBIDDEN', message: 'Scout subscriptions are not enabled.' });
       }
     } else if (!courseAgentSubscriptionsConfigured()) {
-      const existingSub = await selectOptionalActiveCourseAgentSubscriptionForUser(
-        ctx.authn_user.id,
-      );
+      const existingSub = await selectOptionalLiveCourseAgentSubscriptionForUser(ctx.authn_user.id);
       if (!existingSub) {
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',

@@ -120,6 +120,8 @@ The limit is soft: it applies once a report shows it was reached, so spending ca
 
 Deploy PrairieLearn with the usage route before a Worker that reports to it. The model in `OPENAI_MODEL` needs a price in PrairieLearn's `costPerMillionTokens`, or its reports are rejected and turns fail. A conversation keeps the model it started with, so keep a model's price for as long as conversations started on it are in use.
 
+For deployments with custom limits, move `courseAgentSessionLimitDollars` and `courseAgentWeeklyLimitDollars` into the Free entry as `sessionLimitDollars` and `weeklyLimitDollars`. The old keys take precedence during migration. Deploy the billing routes and webhook handler everywhere before enabling paid plans.
+
 ### Scout access state machine
 
 The states are the limits PrairieLearn enforces. Pro and Max illustrate a deployment with two paid products. The default configuration has only Free.
@@ -136,11 +138,11 @@ stateDiagram-v2
 
 Stripe owns prices, Checkout, proration, renewals, payment retries and cancellation. Scheduling cancellation turns off renewal. The user keeps the same limits until Stripe ends access. To switch from Max to Pro, cancel and purchase Pro after Max ends.
 
-PrairieLearn refreshes the subscription from Stripe on a billing return or webhook and verifies the customer. It stores the Stripe subscription ID, user, last granted plan, Stripe status and usage reset time. Chat checks local data. Settings reads billing dates and the current price from Stripe. Only the upgrade dialog needs the price catalog.
+PrairieLearn refreshes the subscription from Stripe on a billing return or webhook and verifies the customer. It stores the Stripe subscription ID, user, last granted plan, Stripe status and usage reset time. Chat checks local data. Settings reads billing dates and the current price from Stripe. Only the upgrade dialog needs the price catalog. Settings and Checkout recover subscriptions missed during deployment. A daily job refreshes open subscriptions so missed cancellations also take effect for users who never revisit Settings.
 
 - `active` or `trialing` grants the configured product's tier. A higher grant resets both meters once. A renewal or repeated event leaves usage intact.
 - `past_due` keeps the last grant (Free if the first payment failed). The user can manage payment in Stripe. Upgrades are blocked until payment recovers.
-- `incomplete`, `incomplete_expired`, `paused`, `unpaid` and `canceled` grant no paid access. Free limits apply to usage since the latest upgrade within each window, even after cancellation.
+- `incomplete`, `incomplete_expired`, `paused`, `unpaid` and `canceled` grant no paid access. Unpaid users can still open the billing portal. Free limits apply to usage since the latest upgrade within each window, even after cancellation.
 - Exhausting either window blocks Scout without changing the tier. Usage can resume once both windows have room or a confirmed upgrade resets them.
 
 ## Attachment retention

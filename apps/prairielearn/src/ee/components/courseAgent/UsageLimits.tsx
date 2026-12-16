@@ -256,7 +256,7 @@ export function UsageLimitIndicator({
           </div>
         ))}
       </div>
-      {subscription?.status === 'past_due' && (
+      {(subscription?.status === 'past_due' || subscription?.status === 'unpaid') && (
         <div className="course-agent-usage-note text-warning-emphasis mt-3">
           Payment issue on your {subscription.planName} plan.
         </div>
@@ -305,7 +305,9 @@ export function UsageLimitIndicator({
               {managingPlan && (
                 <Spinner animation="border" size="sm" className="me-1" aria-hidden="true" />
               )}
-              {subscription?.status === 'past_due' ? 'Update payment' : 'Manage plan'}
+              {subscription?.status === 'past_due' || subscription?.status === 'unpaid'
+                ? 'Update payment'
+                : 'Manage plan'}
             </Button>
           )}
         </div>

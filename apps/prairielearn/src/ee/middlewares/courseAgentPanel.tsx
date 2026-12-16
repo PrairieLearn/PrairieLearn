@@ -10,7 +10,7 @@ import { CourseAgentPanel } from '../components/courseAgent/CourseAgentPanel.js'
 import { ScoutIcon } from '../components/courseAgent/ScoutIcon.js';
 import { courseAgentEnabled } from '../lib/course-agent/access.js';
 import { courseAgentSubscriptionsEnabled } from '../lib/course-agent/subscriptions.js';
-import { selectOptionalActiveCourseAgentSubscriptionForUser } from '../models/course-agent-subscription.js';
+import { selectOptionalLiveCourseAgentSubscriptionForUser } from '../models/course-agent-subscription.js';
 
 /**
  * Renders the course agent panel into `res.locals.course_agent_panel` for
@@ -43,7 +43,7 @@ export default typedAsyncHandler<'course'>(async (req, res, next) => {
       institution_id: res.locals.authn_user.institution_id,
       user_id: authnUserId,
     }),
-    selectOptionalActiveCourseAgentSubscriptionForUser(authnUserId),
+    selectOptionalLiveCourseAgentSubscriptionForUser(authnUserId),
   ]);
   const billingEnabled = subscriptionsEnabled || activeSubscription !== null;
   res.locals.course_agent_panel = {

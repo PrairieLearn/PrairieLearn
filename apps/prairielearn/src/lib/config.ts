@@ -810,7 +810,34 @@ export const ConfigSchema = z.object({
 
 export type Config = z.infer<typeof ConfigSchema>;
 
-const loader = new ConfigLoader(ConfigSchema);
+// ConfigLoader merges defaults before parsing. Translate legacy limits before
+// Zod strips unknown keys, including during a rolling deployment.
+export const RuntimeConfigSchema = z.preprocess((input) => {
+  const legacy = z
+    .object({
+      courseAgentSessionLimitDollars: z.number().positive().optional(),
+      courseAgentWeeklyLimitDollars: z.number().positive().optional(),
+    })
+    .parse(input);
+  const session = legacy.courseAgentSessionLimitDollars;
+  const week = legacy.courseAgentWeeklyLimitDollars;
+  if (session === undefined && week === undefined) return input;
+  const parsed = ConfigSchema.parse(input);
+  const [free, ...paid] = parsed.courseAgentPlans;
+  return {
+    ...parsed,
+    courseAgentPlans: [
+      {
+        ...free,
+        sessionLimitDollars: session ?? free.sessionLimitDollars,
+        weeklyLimitDollars: week ?? free.weeklyLimitDollars,
+      },
+      ...paid,
+    ],
+  };
+}, ConfigSchema);
+
+const loader = new ConfigLoader(RuntimeConfigSchema);
 
 export const config = loader.config;
 

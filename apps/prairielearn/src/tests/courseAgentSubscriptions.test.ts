@@ -11,6 +11,7 @@ import {
 import { execute, loadSqlEquiv, queryRows } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 
+import { run as reconcileSubscriptions } from '../ee/cron/reconcileCourseAgentSubscriptions.js';
 import * as stripeLib from '../ee/lib/billing/stripe.js';
 import {
   COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE,
@@ -19,9 +20,9 @@ import {
 } from '../ee/lib/course-agent/subscriptions.js';
 import { selectCourseAgentUsageLimits } from '../ee/lib/course-agent/usage.js';
 import { insertCourseAgentConversation } from '../ee/models/course-agent-conversation.js';
-import { selectOptionalActiveCourseAgentSubscriptionForUser } from '../ee/models/course-agent-subscription.js';
+import { selectOptionalLiveCourseAgentSubscriptionForUser } from '../ee/models/course-agent-subscription.js';
 import { getUserTrpcUrl } from '../lib/client/url.js';
-import { config } from '../lib/config.js';
+import { RuntimeConfigSchema, config } from '../lib/config.js';
 import { AuditEventSchema } from '../lib/db-types.js';
 import { createUserTrpcClient } from '../trpc/user/client.js';
 
@@ -141,6 +142,16 @@ async function reportUsage(agentId: string, report: UsageReport) {
 
 describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, () => {
   const stripeHelper = new Stripe('sk_test_fake');
+
+  test('keeps custom Free limits from before plan configuration', () => {
+    const parsed = RuntimeConfigSchema.parse({
+      courseAgentSessionLimitDollars: 0.5,
+      courseAgentWeeklyLimitDollars: 4,
+    });
+    expect(parsed.courseAgentPlans).toEqual([
+      { id: 'free', name: 'Free', sessionLimitDollars: 0.5, weeklyLimitDollars: 4 },
+    ]);
+  });
 
   beforeAll(async () => {
     await withConfig(
@@ -283,7 +294,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           status: 'active',
         });
         await sync({ ...maxSub, status: 'past_due' });
-        expect((await selectOptionalActiveCourseAgentSubscriptionForUser(user.id))?.plan_id).toBe(
+        expect((await selectOptionalLiveCourseAgentSubscriptionForUser(user.id))?.plan_id).toBe(
           'pro',
         );
         expect((await selectCourseAgentUsageLimits(user.id))[0].used).toBeCloseTo(0.5, 5);
@@ -309,7 +320,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect((await selectCourseAgentUsageLimits(user.id))[0].used).toBeCloseTo(0.8, 5);
         await sync({ ...proSub, status: 'canceled' });
         expect((await selectCourseAgentUsageLimits(user.id))[1].used).toBeCloseTo(0.8, 5);
-        expect(await selectOptionalActiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
+        expect(await selectOptionalLiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
         expect(await reportUsage(conversation.agent_conversation_id, usageReport())).toMatchObject({
           status: 'limited',
         });
@@ -378,7 +389,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           },
         });
         expect(unrelatedRes.status).toBe(204);
-        expect(await selectOptionalActiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
+        expect(await selectOptionalLiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
 
         const foreign = await sendWebhook({
           id: 'evt_foreign',
@@ -395,7 +406,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           },
         });
         expect(foreign.status).toBe(204);
-        expect(await selectOptionalActiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
+        expect(await selectOptionalLiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
 
         // Scout subscription webhook creates row and audit event.
         const createdRes = await sendWebhook({
@@ -415,7 +426,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         });
         expect(createdRes.status).toBe(204);
 
-        const active = await selectOptionalActiveCourseAgentSubscriptionForUser(user.id);
+        const active = await selectOptionalLiveCourseAgentSubscriptionForUser(user.id);
         assert.isNotNull(active);
         expect(active.plan_id).toBe('pro');
         expect(active.status).toBe('active');
@@ -448,7 +459,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           },
         });
         expect(scheduledCancelRes.status).toBe(204);
-        const canceling = await selectOptionalActiveCourseAgentSubscriptionForUser(user.id);
+        const canceling = await selectOptionalLiveCourseAgentSubscriptionForUser(user.id);
         assert.isNotNull(canceling);
         expect(canceling).toEqual(active);
         expect(
@@ -471,7 +482,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           data: { object: canceled },
         });
         expect(deletedRes.status).toBe(204);
-        expect(await selectOptionalActiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
+        expect(await selectOptionalLiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
 
         const lateUpdate = await sendWebhook(
           {
@@ -483,7 +494,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           canceled,
         );
         expect(lateUpdate.status).toBe(204);
-        expect(await selectOptionalActiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
+        expect(await selectOptionalLiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
       },
     );
   });
@@ -616,12 +627,21 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           },
           subscription: proSub,
         });
+        const predecessor = { ...proSub, id: 'sub_expiring', status: 'incomplete' };
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce(predecessor);
+        await syncStripeCourseAgentSubscription({ subscriptionId: predecessor.id });
+        mockStripe.subscriptions.retrieve
+          .mockResolvedValueOnce({ ...predecessor, status: 'incomplete_expired' })
+          .mockResolvedValueOnce(proSub);
         mockStripe.subscriptions.list.mockReturnValueOnce([proSub]);
         await expect(
           trpcClient.courseAgentBilling.createCheckout.mutate({ planId: 'pro' }),
         ).rejects.toThrow(/already have a Scout subscription/);
         expect(mockStripe.checkout.sessions.create).toHaveBeenCalledTimes(1);
-
+        expect((await trpcClient.courseAgentBilling.status.query()).billing.currentPlanId).toBe(
+          'pro',
+        );
+        mockStripe.subscriptions.retrieve.mockClear();
         mockStripe.subscriptions.retrieve.mockResolvedValueOnce(proSub);
         const goodReturn = await fetch(
           `${siteUrl}/pl/course_agent/billing/return?session_id=cs_valid_1&return_to=${encodeURIComponent('/pl/course/1/course_admin')}`,
@@ -740,14 +760,48 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
             mockStripe.subscriptions.retrieve.mockResolvedValueOnce(maxSub);
             const subStatus = await trpcClient.courseAgentBilling.details.query();
             expect(subStatus.billing.currentPlanId).toBe('max');
+            expect(subStatus.billing.hasLowerPaidPlan).toBe(true);
             expect(subStatus.billing.canUpgrade).toBe(false);
             expect(subStatus.billing.canManageSubscription).toBe(true);
 
+            mockStripe.subscriptions.retrieve.mockResolvedValueOnce({
+              ...maxSub,
+              status: 'unpaid',
+            });
+            const unpaid = await trpcClient.courseAgentBilling.details.query();
+            expect(unpaid.billing).toMatchObject({
+              currentPlanId: 'free',
+              canManageSubscription: true,
+              canUpgrade: false,
+              subscription: { status: 'unpaid' },
+            });
+            expect((await trpcClient.courseAgentBilling.status.query()).billing.currentPlanId).toBe(
+              'free',
+            );
             const managePortal = await trpcClient.courseAgentBilling.createPortalSession.mutate({
               returnPath: '/pl/settings',
             });
             expect(managePortal.url).toBe('https://billing.stripe.com/p/session/bps_test_123');
           },
+        );
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce({ ...maxSub, status: 'canceled' });
+        expect(
+          (await trpcClient.courseAgentBilling.details.query()).billing.subscription,
+        ).toBeNull();
+        expect(await selectOptionalLiveCourseAgentSubscriptionForUser('1')).toBeNull();
+        const replacement = { ...maxSub, id: 'sub_recovered' };
+        mockStripe.subscriptions.list.mockReturnValueOnce([replacement]);
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce(replacement);
+        expect((await trpcClient.courseAgentBilling.details.query()).billing.currentPlanId).toBe(
+          'max',
+        );
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce({
+          ...replacement,
+          status: 'canceled',
+        });
+        await reconcileSubscriptions();
+        expect((await trpcClient.courseAgentBilling.status.query()).billing.currentPlanId).toBe(
+          'free',
         );
       },
     );

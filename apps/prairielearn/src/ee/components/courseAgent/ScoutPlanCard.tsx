@@ -29,12 +29,15 @@ function SubscriptionStatusBadge({
   status: string;
   cancelAtPeriodEnd: boolean;
 }) {
-  if (status === 'past_due') {
+  if (status === 'past_due' || status === 'unpaid') {
     return (
       <Badge bg="warning" text="dark">
         Payment issue
       </Badge>
     );
+  }
+  if (status === 'paused' || status === 'incomplete') {
+    return <Badge bg="secondary">{status === 'paused' ? 'Paused' : 'Incomplete'}</Badge>;
   }
   if (cancelAtPeriodEnd) {
     return <Badge bg="secondary">Cancels at period end</Badge>;
@@ -132,14 +135,12 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
                       'Standard usage limits across all your courses'
                     )}
                   </div>
-                  {subscription &&
-                    !subscription.cancelAtPeriodEnd &&
-                    billing.plans.some((plan) => plan.multiplier < subscription.multiplier) && (
-                      <div className="small text-body-secondary mt-1">
-                        To switch to a lower plan, cancel your subscription and re-subscribe after
-                        your current period ends.
-                      </div>
-                    )}
+                  {subscription && !subscription.cancelAtPeriodEnd && billing.hasLowerPaidPlan && (
+                    <div className="small text-body-secondary mt-1">
+                      To switch to a lower plan, cancel your subscription and re-subscribe after
+                      your current period ends.
+                    </div>
+                  )}
                 </div>
                 <div className="d-flex flex-wrap gap-2">
                   {billing.canUpgrade && (

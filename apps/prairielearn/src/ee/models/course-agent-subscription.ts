@@ -1,4 +1,4 @@
-import { loadSqlEquiv, queryOptionalRow, queryRow } from '@prairielearn/postgres';
+import { loadSqlEquiv, queryOptionalRow, queryRow, queryRows } from '@prairielearn/postgres';
 
 import { type CourseAgentSubscription, CourseAgentSubscriptionSchema } from '../../lib/db-types.js';
 import { insertAuditEvent } from '../../models/audit-event.js';
@@ -25,12 +25,20 @@ export async function selectOptionalCourseAgentSubscriptionByStripeId(
   );
 }
 
-export async function selectOptionalActiveCourseAgentSubscriptionForUser(
+export async function selectLiveCourseAgentSubscriptionIds() {
+  return await queryRows(
+    sql.select_live_subscription_ids,
+    {},
+    CourseAgentSubscriptionSchema.pick({ stripe_subscription_id: true }),
+  );
+}
+
+export async function selectOptionalLiveCourseAgentSubscriptionForUser(
   user_id: string,
 ): Promise<CourseAgentSubscription | null> {
   return await queryOptionalRow(
-    sql.select_active_for_user,
-    { user_id, active_statuses: [...ACTIVE_COURSE_AGENT_SUBSCRIPTION_STATUSES] },
+    sql.select_live_for_user,
+    { user_id },
     CourseAgentSubscriptionSchema,
   );
 }

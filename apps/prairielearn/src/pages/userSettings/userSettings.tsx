@@ -17,7 +17,7 @@ import { getPurchasesForUser } from '../../ee/lib/billing/purchases.js';
 import { courseAgentSubscriptionsEnabled } from '../../ee/lib/course-agent/subscriptions.js';
 import { getMcpResource } from '../../ee/mcp/oauth/config.js';
 import { selectAgentConnections } from '../../ee/mcp/oauth/connections.js';
-import { selectOptionalActiveCourseAgentSubscriptionForUser } from '../../ee/models/course-agent-subscription.js';
+import { selectOptionalLiveCourseAgentSubscriptionForUser } from '../../ee/models/course-agent-subscription.js';
 import { deleteOauthGrantForUser } from '../../ee/models/oauth-record.js';
 import { getClientIpAddress } from '../../lib/client-ip.js';
 import { UserAccessTokenSchema } from '../../lib/client/safe-db-types.js';
@@ -92,7 +92,7 @@ router.get(
           institution_id: authn_user.institution_id,
           user_id: authn_user.id,
         }),
-        selectOptionalActiveCourseAgentSubscriptionForUser(authn_user.id),
+        selectOptionalLiveCourseAgentSubscriptionForUser(authn_user.id),
       ]);
       return enabled || activeSubscription !== null;
     });
