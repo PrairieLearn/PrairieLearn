@@ -3,7 +3,9 @@ CREATE FUNCTION
         IN disk_questions_data jsonb[],
         IN syncing_course_id bigint,
         IN sync_mode text,
-        OUT name_to_id_map jsonb
+        OUT name_to_id_map jsonb,
+        OUT link_errors jsonb,
+        OUT linked_qids text[]
     )
 AS $$
 DECLARE
@@ -23,7 +25,10 @@ BEGIN
         uuid uuid,
         errors TEXT,
         warnings TEXT,
-        data JSONB
+        data JSONB,
+        source_course_uuid uuid,
+        source_question_uuid uuid,
+        source_question_id bigint
     ) ON COMMIT DROP;
 
 
@@ -32,13 +37,17 @@ BEGIN
         uuid,
         errors,
         warnings,
-        data
+        data,
+        source_course_uuid,
+        source_question_uuid
     ) SELECT
         entries->>0,
         (entries->>1)::uuid,
         entries->>2,
         entries->>3,
-        (entries->4)::JSONB
+        entries->4,
+        (entries->4->>'linked_source_course_uuid')::uuid,
+        (entries->4->>'linked_source_question_uuid')::uuid
     FROM UNNEST(disk_questions_data) AS entries;
 
     IF sync_mode NOT IN ('full', 'metadata', 'insert') THEN
@@ -124,7 +133,10 @@ BEGIN
         ),
         update_matched_dest_rows AS (
             UPDATE questions AS dest
-            SET qid = src_qid, uuid = src_uuid, deleted_at = NULL
+            SET qid = src_qid, uuid = src_uuid,
+                -- A restored link can share its previous target with the current
+                -- owner's link. Activate it after validating the whole input.
+                deleted_at = CASE WHEN dest.linked_source_course_uuid IS NOT NULL THEN dest.deleted_at END
             FROM matched_rows
             WHERE dest.id = dest_id AND dest.course_id = syncing_course_id
         ),
@@ -140,6 +152,67 @@ BEGIN
         INTO name_to_id_map
         FROM matched_rows LEFT JOIN insert_unmatched_src_rows USING (src_qid);
     END IF;
+
+    -- Validate against the row chosen by identity reconciliation, including its
+    -- QID fallback for older rows without a UUID. A failed edit keeps its last
+    -- valid settings and tag assignments, as other question sync errors do.
+    WITH link_targets AS (
+        SELECT src.qid, CASE
+                WHEN (dest.type IS NOT NULL OR dest.linked_source_course_uuid IS NOT NULL)
+                    AND (dest.linked_source_course_uuid, dest.linked_source_question_uuid)
+                        IS DISTINCT FROM (src.source_course_uuid, src.source_question_uuid)
+                    THEN 'Use a new question UUID to change a linked source or convert between authored and linked questions.'
+                WHEN publisher.id = syncing_course_id OR source.linked_source_course_uuid IS NOT NULL
+                    THEN 'Link to an original question in a different course.'
+            END AS error,
+            CASE WHEN source.share_publicly AND NOT source.draft THEN source.id END AS source_id
+        FROM disk_questions AS src
+        JOIN questions AS dest ON dest.id = (name_to_id_map->>src.qid)::bigint
+        LEFT JOIN courses AS publisher ON publisher.uuid = src.source_course_uuid AND publisher.deleted_at IS NULL
+        LEFT JOIN questions AS source ON source.course_id = publisher.id AND source.uuid = src.source_question_uuid AND source.deleted_at IS NULL
+        WHERE (src.source_course_uuid IS NOT NULL OR dest.linked_source_course_uuid IS NOT NULL)
+            AND NULLIF(src.errors, '') IS NULL
+    ), resolved AS (
+        UPDATE disk_questions AS src
+        SET errors = target.error, source_question_id = target.source_id
+        FROM link_targets AS target
+        WHERE src.qid = target.qid
+        RETURNING src.qid, src.errors
+    )
+    SELECT COALESCE(jsonb_object_agg(qid, errors) FILTER (WHERE errors IS NOT NULL), '{}'::jsonb)
+    INTO link_errors FROM resolved;
+
+    -- Release a source claimed by an invalid link before activating its replacement.
+    -- Keep the invalid row's last declaration and restore its ID for error reporting.
+    UPDATE questions AS dest
+    SET
+        directory = src.qid,
+        deleted_at = NULL,
+        sync_errors = src.errors,
+        sync_warnings = src.warnings
+    FROM disk_questions AS src
+    WHERE dest.id = (name_to_id_map->>src.qid)::bigint
+        AND NULLIF(src.errors, '') IS NOT NULL;
+
+    -- Only the publisher owns executable settings. An unavailable source leaves
+    -- the local UUID, topic and tag assignments intact for a later course sync.
+    UPDATE questions AS dest
+    SET
+        directory = src.qid,
+        draft = (src.data->>'draft')::boolean,
+        topic_id = topic.id,
+        json_comment = src.data->'comment',
+        linked_source_course_uuid = src.source_course_uuid,
+        linked_source_question_uuid = src.source_question_uuid,
+        linked_source_question_id = src.source_question_id,
+        deleted_at = NULL,
+        sync_errors = NULL,
+        sync_warnings = src.warnings
+    FROM disk_questions AS src
+    JOIN topics AS topic ON topic.course_id = syncing_course_id AND topic.name = src.data->>'topic'
+    WHERE dest.id = (name_to_id_map->>src.qid)::bigint
+        AND src.source_course_uuid IS NOT NULL
+        AND NULLIF(src.errors, '') IS NULL;
 
     -- Internal consistency checks to ensure that dest (questions) and
     -- src (disk_questions) are in fact synchronized.
@@ -172,7 +245,7 @@ BEGIN
     -- that we loaded from disk. It is now safe to update all those rows with
     -- the new information from disk (if we have any).
 
-    -- First pass: update complete information for all questions without errors
+    -- Update complete information for authored questions without errors
     UPDATE questions AS dest
     SET
         directory = src.qid,
@@ -225,22 +298,9 @@ BEGIN
         dest.qid = src.qid
         AND dest.deleted_at IS NULL
         AND dest.qid = aggregates.qid
+        AND src.source_course_uuid IS NULL
         AND dest.course_id = syncing_course_id
         AND (src.errors IS NULL OR src.errors = '');
-
-    -- Second pass: add errors where needed. We'll also fill in everything we
-    -- know without needing to know JSON, which is pretty much just the directory
-    UPDATE questions AS dest
-    SET
-        directory = src.qid,
-        sync_errors = src.errors,
-        sync_warnings = src.warnings
-    FROM disk_questions AS src
-    WHERE
-        dest.qid = src.qid
-        AND dest.deleted_at IS NULL
-        AND dest.course_id = syncing_course_id
-        AND (src.errors IS NOT NULL AND src.errors != '');
 
     IF sync_mode != 'metadata' THEN
         -- Ensure that all questions have numbers
@@ -287,5 +347,9 @@ BEGIN
         WHERE q.id = qwnn.id;
     END IF;
 
+    SELECT ARRAY(
+        SELECT qid FROM questions
+        WHERE course_id = syncing_course_id AND deleted_at IS NULL AND linked_source_course_uuid IS NOT NULL
+    ) INTO linked_qids;
 END;
 $$ LANGUAGE plpgsql VOLATILE;

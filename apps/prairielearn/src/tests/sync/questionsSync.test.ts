@@ -4,9 +4,12 @@ import fs from 'fs-extra';
 import { afterAll, assert, beforeAll, beforeEach, describe, it } from 'vitest';
 
 import { QuestionSchema, QuestionTagSchema, TagSchema, TopicSchema } from '../../lib/db-types.js';
+import { features } from '../../lib/features/index.js';
 import { idsEqual } from '../../lib/id.js';
-import { selectCourseById } from '../../models/course.js';
-import { updateQuestion } from '../../models/question.js';
+import { selectCourseById, updateCourseSharingName } from '../../models/course.js';
+import { selectQuestionByQid, updateQuestion } from '../../models/question.js';
+import { selectQuestionsForCourse } from '../../models/questions.js';
+import { selectTagsByCourseId, selectTagsByQuestionId } from '../../models/tags.js';
 import {
   type QuestionJsonInput,
   type TagJsonInput,
@@ -101,6 +104,205 @@ describe('Question syncing', () => {
       const sourceQuestion = await findSyncedQuestion('origin');
       const resolvedQuestion = await findSyncedQuestion(util.QUESTION_ID);
       assert.equal(resolvedQuestion.copied_from_question_id, sourceQuestion.id);
+    });
+  });
+
+  describe('linkedFrom', () => {
+    it('keeps a destination tag through source resolution and subsequent full syncs', async () => {
+      await withConfig({ devMode: true }, async () => {
+        await features.enable('question-sharing');
+        const source = await util.createAndSyncCourseData();
+        const sourceCourse = await selectCourseById(source.syncResults.courseId);
+        await updateCourseSharingName({ course_id: sourceCourse.id, sharing_name: 'publisher' });
+        const sourceQuestion = await selectQuestionByQid({
+          course_id: sourceCourse.id,
+          qid: util.QUESTION_ID,
+        });
+        const sourceTags = await selectTagsByQuestionId(sourceQuestion.id);
+
+        const destination = await util.createAndSyncCourseData();
+        const courseId = destination.syncResults.courseId;
+        const destinationTags = await selectTagsByCourseId(courseId);
+        const destinationTag = destinationTags.find((tag) => tag.name === 'another test');
+        assert.isDefined(destinationTag);
+
+        const qid = 'linked';
+        await fs.outputJson(path.join(destination.courseDir, 'questions', qid, 'info.json'), {
+          uuid: crypto.randomUUID(),
+          linkedFrom: { courseUuid: sourceCourse.uuid, questionUuid: sourceQuestion.uuid },
+          topic: 'Test',
+          tags: [destinationTag.name],
+        });
+        await util.syncCourseData(destination.courseDir);
+        const link = await selectQuestionByQid({ course_id: courseId, qid });
+        assert.equal(link.linked_source_course_uuid, sourceCourse.uuid);
+        assert.equal(link.linked_source_question_uuid, sourceQuestion.uuid);
+        assert.isNull(link.linked_source_question_id);
+        assert.deepEqual(await selectTagsByQuestionId(link.id), [destinationTag]);
+
+        source.courseData.questions[util.QUESTION_ID].sharePublicly = true;
+        await util.overwriteAndSyncCourseData(source.courseData, source.courseDir);
+        await util.syncCourseData(destination.courseDir);
+        const resolved = await selectQuestionByQid({ course_id: courseId, qid });
+        assert.isNull(resolved.sync_errors);
+        assert.equal(resolved.id, link.id);
+        assert.equal(resolved.linked_source_question_id, sourceQuestion.id);
+        assert.deepEqual(await selectTagsByQuestionId(resolved.id), [destinationTag]);
+        const listedQids = (await selectQuestionsForCourse(courseId, [])).map((q) => q.qid);
+        assert.include(listedQids, util.QUESTION_ID);
+        assert.notInclude(listedQids, qid);
+
+        await util.syncCourseData(destination.courseDir);
+        const resynced = await selectQuestionByQid({ course_id: courseId, qid });
+        assert.equal(resynced.id, resolved.id);
+        assert.equal(resynced.linked_source_question_id, sourceQuestion.id);
+        assert.deepEqual(await selectTagsByQuestionId(resynced.id), [destinationTag]);
+        assert.deepEqual(await selectTagsByQuestionId(sourceQuestion.id), sourceTags);
+      });
+    });
+
+    it('preserves an authored question matched by QID when its stored UUID is null', async () => {
+      await withConfig({ devMode: true }, async () => {
+        const courseData = util.getCourseData();
+        const qid = util.MANUAL_GRADING_QUESTION_ID;
+        courseData.questions.duplicate = courseData.questions[qid];
+        const { courseDir } = await util.writeAndSyncCourseData(courseData);
+        const original = await findSyncedUndeletedQuestion(qid);
+        const originalTags = await selectTagsByQuestionId(original.id);
+        assert.isNull(original.uuid);
+        assert.equal(original.grading_method, 'Manual');
+
+        await fs.writeJson(path.join(courseDir, 'questions', qid, 'info.json'), {
+          uuid: crypto.randomUUID(),
+          linkedFrom: { courseUuid: crypto.randomUUID(), questionUuid: crypto.randomUUID() },
+          topic: 'Another test',
+        });
+        await util.syncCourseData(courseDir);
+        const question = await findSyncedUndeletedQuestion(qid);
+        assert.match(question.sync_errors ?? '', /new question UUID/);
+        assert.equal(question.id, original.id);
+        assert.equal(question.title, original.title);
+        assert.equal(question.grading_method, original.grading_method);
+        assert.equal(question.topic_id, original.topic_id);
+        assert.deepEqual(await selectTagsByQuestionId(question.id), originalTags);
+        assert.isNull(question.linked_source_course_uuid);
+        assert.isNull(question.linked_source_question_uuid);
+        assert.isNull(question.linked_source_question_id);
+      });
+    });
+
+    it('retains the original source and rejects assignment after attempts to change a link in place', async () => {
+      await withConfig({ devMode: true }, async () => {
+        await features.enable('question-sharing');
+        const sourceData = util.getCourseData();
+        sourceData.questions[util.QUESTION_ID].sharePublicly = true;
+        sourceData.questions[util.MANUAL_GRADING_QUESTION_ID].sharePublicly = true;
+        const source = await util.writeAndSyncCourseData(sourceData);
+        const sourceCourse = await selectCourseById(source.syncResults.courseId);
+        const sourceQuestion = await selectQuestionByQid({
+          course_id: sourceCourse.id,
+          qid: util.QUESTION_ID,
+        });
+        const destinationData = util.getCourseData();
+        const destinationDir = await util.writeCourseToTempDirectory(destinationData);
+        const infoPath = path.join(destinationDir, 'questions', 'linked', 'info.json');
+        const declaration = {
+          uuid: crypto.randomUUID(),
+          linkedFrom: { courseUuid: sourceCourse.uuid, questionUuid: sourceQuestion.uuid },
+          topic: 'Original implicit topic',
+        };
+        await fs.outputJson(infoPath, declaration);
+        await util.syncCourseData(destinationDir);
+        const link = await findSyncedUndeletedQuestion('linked');
+        assert.equal(link.linked_source_question_id, sourceQuestion.id);
+        assert.isNotNull(link.topic_id);
+
+        declaration.linkedFrom.questionUuid =
+          sourceData.questions[util.MANUAL_GRADING_QUESTION_ID].uuid;
+        declaration.topic = 'Replacement implicit topic';
+        await fs.writeJson(infoPath, declaration);
+        await util.syncCourseData(destinationDir);
+        const question = await findSyncedUndeletedQuestion('linked');
+        assert.match(question.sync_errors ?? '', /new question UUID/);
+        assert.equal(question.id, link.id);
+        assert.equal(question.linked_source_question_id, sourceQuestion.id);
+        assert.equal(question.linked_source_question_uuid, sourceQuestion.uuid);
+        assert.equal(question.topic_id, link.topic_id);
+
+        destinationData.questions.linked = {
+          ...makeQuestion(destinationData),
+          uuid: declaration.uuid,
+        };
+        const assessment =
+          destinationData.courseInstances[util.COURSE_INSTANCE_ID].assessments[util.ASSESSMENT_ID];
+        assessment.zones = [{ questions: [{ id: 'linked', points: 1 }] }];
+        await util.writeCourseToDirectory(destinationData, destinationDir);
+        const result = await util.syncCourseData(destinationDir);
+        assert(result.status === 'complete');
+        const syncedAssessment =
+          result.courseData.courseInstances[util.COURSE_INSTANCE_ID].assessments[
+            util.ASSESSMENT_ID
+          ];
+        assert.include(
+          syncedAssessment.errors,
+          'Linked question "linked" cannot be assigned to an assessment yet.',
+        );
+        assert.equal(
+          (await findSyncedUndeletedQuestion('linked')).linked_source_question_id,
+          sourceQuestion.id,
+        );
+      });
+    });
+
+    it('reports a sync error for a link declaration outside development mode', async () => {
+      const courseDir = await util.writeCourseToTempDirectory(util.getCourseData());
+      await fs.outputJson(path.join(courseDir, 'questions', 'linked', 'info.json'), {
+        uuid: crypto.randomUUID(),
+        linkedFrom: { courseUuid: crypto.randomUUID(), questionUuid: crypto.randomUUID() },
+        topic: 'Test',
+      });
+      await withConfig({ devMode: false }, () => util.syncCourseData(courseDir));
+      const question = await findSyncedUndeletedQuestion('linked');
+      assert.match(question.sync_errors ?? '', /only in development/);
+      assert.isNull(question.linked_source_question_id);
+    });
+
+    it('restores a link alongside its replacement when one declaration is invalid', async () => {
+      await withConfig({ devMode: true }, async () => {
+        const courseDir = await util.writeCourseToTempDirectory(util.getCourseData());
+        const originalFile = path.join(courseDir, 'questions', 'original', 'info.json');
+        const replacementFile = path.join(courseDir, 'questions', 'replacement', 'info.json');
+        const linkedFrom = { courseUuid: crypto.randomUUID(), questionUuid: crypto.randomUUID() };
+        const original = { uuid: crypto.randomUUID(), topic: 'Test', linkedFrom };
+        const replacement = { ...original, uuid: crypto.randomUUID() };
+
+        await fs.outputJson(originalFile, original);
+        await util.syncCourseData(courseDir);
+        const originalId = (await findSyncedUndeletedQuestion('original')).id;
+
+        await fs.remove(originalFile);
+        await fs.outputJson(replacementFile, replacement);
+        await util.syncCourseData(courseDir);
+        const replacementId = (await findSyncedUndeletedQuestion('replacement')).id;
+
+        await fs.outputJson(originalFile, { uuid: original.uuid, linkedFrom });
+        await util.syncCourseData(courseDir);
+        const invalid = await findSyncedUndeletedQuestion('original');
+        assert.equal(invalid.id, originalId);
+        assert.isNotEmpty(invalid.sync_errors);
+        assert.equal(invalid.linked_source_question_uuid, linkedFrom.questionUuid);
+        assert.isNull((await findSyncedUndeletedQuestion('replacement')).sync_errors);
+
+        await fs.writeJson(originalFile, original);
+        await fs.writeJson(replacementFile, { uuid: replacement.uuid, linkedFrom });
+        await util.syncCourseData(courseDir);
+        const restored = await findSyncedUndeletedQuestion('original');
+        assert.equal(restored.id, originalId);
+        assert.isNull(restored.sync_errors);
+        const invalidReplacement = await findSyncedUndeletedQuestion('replacement');
+        assert.equal(invalidReplacement.id, replacementId);
+        assert.isNotEmpty(invalidReplacement.sync_errors);
+      });
     });
   });
 

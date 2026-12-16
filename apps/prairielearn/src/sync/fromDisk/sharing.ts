@@ -49,7 +49,7 @@ export async function sync(
   const questionSharingSets: { question_id: string; sharing_set_id: string }[] = [];
   const syncedQuestionIds: string[] = [];
   Object.entries(courseData.questions).forEach(([qid, question]) => {
-    if (infofile.hasErrors(question)) return;
+    if (infofile.hasErrors(question) || (question.data && 'linkedFrom' in question.data)) return;
     syncedQuestionIds.push(questionIds[qid]);
     const dedupedQuestionSharingSetNames = new Set(question.data?.sharingSets);
     const questionSharingSetIds = Array.from(

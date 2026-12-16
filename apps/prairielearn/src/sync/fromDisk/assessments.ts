@@ -16,7 +16,7 @@ import {
   type AssessmentJson,
   EnumAssessmentToolSchema,
   type QuestionAlternativeJson,
-  type QuestionJson,
+  type QuestionFileJson,
   type QuestionPointsJson,
   type QuestionPreferences,
   type QuestionPreferencesSchemaJson,
@@ -691,7 +691,8 @@ async function syncAssessmentTools(
  */
 export function preValidateAssessmentPreferences(
   assessments: CourseInstanceData['assessments'],
-  questions: Record<string, infofile.InfoFile<QuestionJson>>,
+  questions: Record<string, infofile.InfoFile<QuestionFileJson>>,
+  linkedQids: ReadonlySet<string>,
   sharedQuestionPreferences: Record<string, QuestionPreferencesSchemaJson | null>,
 ): void {
   const ajv = new Ajv({ allErrors: true, allowUnionTypes: true });
@@ -707,7 +708,15 @@ export function preValidateAssessmentPreferences(
             schema = sharedQuestionPreferences[qid];
           } else {
             if (!(qid in questions)) return; // Missing QID will be caught later during assessment sync
-            schema = questions[qid].data?.preferences ?? null;
+            const data = questions[qid].data;
+            if (linkedQids.has(qid) || (data && 'linkedFrom' in data)) {
+              infofile.addError(
+                assessment,
+                `Linked question "${qid}" cannot be assigned to an assessment yet.`,
+              );
+              return;
+            }
+            schema = data?.preferences ?? null;
           }
           const { errors } = mergeAndValidatePreferences(ajv, qid, schema, preferences);
           infofile.addErrors(assessment, errors);

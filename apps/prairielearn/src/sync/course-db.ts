@@ -29,7 +29,7 @@ import {
   type AssessmentSetJson,
   type CourseInstanceJson,
   type CourseJson,
-  type QuestionJson,
+  type QuestionFileJson,
   type QuestionPointsJson,
   type TagJson,
 } from '../schemas/index.js';
@@ -198,7 +198,7 @@ export interface CourseInstanceData {
 
 export interface CourseData {
   course: InfoFile<CourseJson>;
-  questions: Record<string, InfoFile<QuestionJson>>;
+  questions: Record<string, InfoFile<QuestionFileJson>>;
   courseInstances: Record<string, CourseInstanceData>;
 }
 
@@ -403,12 +403,12 @@ export function courseDataHasErrorsOrWarnings(courseData: CourseData): boolean {
 export async function loadInfoFile<T = { uuid: string }>({
   coursePath,
   filePath,
-  schema,
+  schema: schemaOrSelector,
   tolerateMissing = false,
 }: {
   coursePath: string;
   filePath: string;
-  schema?: JSONSchemaType<T>;
+  schema?: JSONSchemaType<T> | ((json: unknown) => JSONSchemaType<T>);
   /** Whether or not a missing file constitutes an error */
   tolerateMissing?: boolean;
 }): Promise<InfoFile<T> | null> {
@@ -466,6 +466,8 @@ export async function loadInfoFile<T = { uuid: string }>({
       }
     }
 
+    const schema =
+      typeof schemaOrSelector === 'function' ? schemaOrSelector(json) : schemaOrSelector;
     if (!schema) {
       // Skip schema validation, just return the data
       return infofile.makeInfoFile({
@@ -992,11 +994,19 @@ function validateQuestion({
   question,
   sharingEnabled,
 }: {
-  question: QuestionJson;
+  question: QuestionFileJson;
   sharingEnabled: boolean;
 }): { warnings: string[]; errors: string[] } {
   const warnings: string[] = [];
   const errors: string[] = [];
+
+  if ('linkedFrom' in question) {
+    // Support declarative links in development while assessment execution is being implemented.
+    if (!config.devMode) {
+      errors.push('Linked questions are currently available only in development.');
+    }
+    return { warnings, errors };
+  }
 
   if (config.checkSharingOnSync && !sharingEnabled) {
     if (question.sharingSets) {
@@ -1075,7 +1085,7 @@ function validateAssessment({
 }: {
   assessment: AssessmentJson;
   rawAssessment: AssessmentJsonInput;
-  questions: Record<string, InfoFile<QuestionJson>>;
+  questions: CourseData['questions'];
   sharingEnabled: boolean;
   courseInstanceExpired: boolean;
   validStudentLabelNames?: Set<string>;
@@ -1199,6 +1209,10 @@ function validateAssessment({
     }
     if (!foundQids.has(qid)) {
       foundQids.add(qid);
+      const question = questions[qid]?.data;
+      if (question && 'linkedFrom' in question) {
+        errors.push(`Linked question "${qid}" cannot be assigned to an assessment yet.`);
+      }
     } else {
       duplicateQids.add(qid);
     }
@@ -1757,14 +1771,18 @@ export async function loadQuestionInfo(course: Course, qid: string) {
   const info = await loadAndValidateJson({
     coursePath: course.path,
     filePath: path.join('questions', qid, 'info.json'),
-    schema: schemas.infoQuestion,
-    zodSchema: schemas.QuestionJsonSchema,
+    schema: schemas.getQuestionValidationSchema,
+    zodSchema: schemas.QuestionFileJsonSchema,
     validate: (question) => validateQuestion({ question, sharingEnabled }),
   });
   if (info && qid.startsWith('@')) {
     infofile.addError(info, "Question IDs are not allowed to begin with '@'");
   }
-  return info;
+  if (!info) return null;
+  const { data, ...metadata } = info;
+  // Scoped sync handles authored questions. Links need course-wide identity validation.
+  if (data && 'linkedFrom' in data) return null;
+  return { ...metadata, data };
 }
 
 /**
@@ -1776,13 +1794,13 @@ export async function loadQuestions({
 }: {
   coursePath: string;
   sharingEnabled: boolean;
-}): Promise<Record<string, InfoFile<QuestionJson>>> {
+}): Promise<CourseData['questions']> {
   const questions = await loadInfoForDirectory({
     coursePath,
     directory: 'questions',
     infoFilename: 'info.json',
-    zodSchema: schemas.QuestionJsonSchema,
-    schema: schemas.infoQuestion,
+    zodSchema: schemas.QuestionFileJsonSchema,
+    schema: schemas.getQuestionValidationSchema,
     validate: (question) => validateQuestion({ question, sharingEnabled }),
     recursive: true,
   });
@@ -1797,6 +1815,21 @@ export async function loadQuestions({
     questions,
     (uuid, ids) => `UUID "${uuid}" is used in other questions: ${ids.join(', ')}`,
   );
+
+  const linkedSources = new Map<string, string>();
+  for (const [qid, question] of Object.entries(questions)) {
+    if (!question.data || !('linkedFrom' in question.data)) continue;
+    const { courseUuid, questionUuid } = question.data.linkedFrom;
+    const source = `${courseUuid.toLowerCase()}/${questionUuid.toLowerCase()}`;
+    const firstQid = linkedSources.get(source);
+    if (firstQid === undefined) {
+      linkedSources.set(source, qid);
+    } else {
+      const message = `Questions "${firstQid}" and "${qid}" link to the same source. Keep one link per source question.`;
+      infofile.addError(questions[firstQid], message);
+      infofile.addError(question, message);
+    }
+  }
 
   return questions;
 }
@@ -1842,7 +1875,7 @@ async function loadAssessments({
   coursePath: string;
   courseInstanceDirectory: string;
   courseInstanceExpired: boolean;
-  questions: Record<string, InfoFile<QuestionJson>>;
+  questions: CourseData['questions'];
   sharingEnabled: boolean;
   validStudentLabelNames?: Set<string>;
 }): Promise<Record<string, InfoFile<AssessmentJson>>> {
@@ -1874,7 +1907,7 @@ async function loadAssessments({
 
 function checkInvalidDraftQuestionSharing(courseData: CourseData): void {
   for (const [qid, question] of Object.entries(courseData.questions)) {
-    if (!isDraftQid(qid)) continue;
+    if (!isDraftQid(qid) || (question.data && 'linkedFrom' in question.data)) continue;
 
     if (question.data?.sharingSets && question.data.sharingSets.length > 0) {
       infofile.addError(question, 'Draft questions cannot be added to sharing sets.');
@@ -1919,7 +1952,12 @@ function checkInvalidSharedAssessments(courseData: CourseData): void {
             !infofile.hasErrors(courseData.questions[qid]),
         )
         .map((qid) => courseData.questions[qid].data)
-        .some((infoJson) => infoJson && !infoJson.sharePublicly && !infoJson.shareSourcePublicly);
+        .some(
+          (infoJson) =>
+            infoJson &&
+            ('linkedFrom' in infoJson ||
+              (!infoJson.sharePublicly && !infoJson.shareSourcePublicly)),
+        );
       if (containsNonPublicQuestions) {
         infofile.addError(
           assessment,
@@ -1939,6 +1977,7 @@ function checkInvalidSharingSetAdditions(courseData: CourseData): void {
 
   for (const qid in courseData.questions) {
     const question = courseData.questions[qid];
+    if (question.data && 'linkedFrom' in question.data) continue;
     const questionSharingSets = question.data?.sharingSets || [];
     const invalidSharingSets = questionSharingSets.filter(
       (sharingSet) => !sharingSetNames.has(sharingSet),

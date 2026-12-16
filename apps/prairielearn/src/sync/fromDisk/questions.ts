@@ -74,31 +74,55 @@ export async function sync(
   courseId: string,
   courseData: Pick<CourseData, 'questions'>,
   mode: 'full' | 'metadata' | 'insert' = 'full',
-): Promise<Record<string, string>> {
+) {
   const questionParams = Object.entries(courseData.questions).map(([qid, question]) => {
+    const data = question.data;
+    let params;
+    if (data && 'linkedFrom' in data) {
+      params = {
+        linked_source_course_uuid: data.linkedFrom.courseUuid,
+        linked_source_question_uuid: data.linkedFrom.questionUuid,
+        topic: data.topic,
+        comment: data.comment,
+        draft: isDraftQid(qid),
+      };
+    } else if (data) {
+      params = getParamsForQuestion(qid, data);
+    }
     return JSON.stringify([
       qid,
       question.uuid,
       infofile.stringifyErrors(question),
       infofile.stringifyWarnings(question),
-      question.data ? getParamsForQuestion(qid, question.data) : null,
+      params ?? null,
     ]);
   });
 
-  const result = await sqldb.callScalar(
+  const {
+    name_to_id_map: questionIds,
+    link_errors,
+    linked_qids,
+  } = await sqldb.callRow(
     'sync_questions',
     [questionParams, courseId, mode],
-    z.record(z.string(), IdSchema),
+    z.object({
+      name_to_id_map: z.record(z.string(), IdSchema),
+      link_errors: z.record(z.string(), z.string()),
+      linked_qids: z.array(z.string()),
+    }),
   );
 
-  await syncQuestionCopyProvenance(courseId, courseData, result);
+  for (const [qid, message] of Object.entries(link_errors)) {
+    infofile.addError(courseData.questions[qid], message);
+  }
+  await syncQuestionCopyProvenance(courseId, courseData, questionIds);
   if (mode === 'insert') {
     await sqldb.execute(sql.resolve_copies_of_new_questions, {
       course_id: courseId,
-      new_question_ids: Object.values(result),
+      new_question_ids: Object.values(questionIds),
     });
   }
-  return result;
+  return { questionIds, linkedQids: new Set(linked_qids) };
 }
 
 async function syncQuestionCopyProvenance(
@@ -107,7 +131,7 @@ async function syncQuestionCopyProvenance(
   questionIds: Record<string, string>,
 ): Promise<void> {
   const validQuestions = Object.entries(courseData.questions).flatMap(([qid, question]) => {
-    if (!question.data || infofile.hasErrors(question)) return [];
+    if (!question.data || 'linkedFrom' in question.data || infofile.hasErrors(question)) return [];
     return [{ qid, copiedFrom: question.data.copiedFrom ?? null }];
   });
   if (validQuestions.length === 0) return;

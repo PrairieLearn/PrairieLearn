@@ -102,6 +102,7 @@ FROM
 WHERE
   q.course_id = $course_id
   AND q.deleted_at IS NULL
+  AND q.linked_source_course_uuid IS NULL
   AND q.draft IS FALSE
 GROUP BY
   q.id,
@@ -120,6 +121,7 @@ SELECT
     WHERE
       q.course_id = $course_id
       AND q.deleted_at IS NULL
+      AND q.linked_source_course_uuid IS NULL
       AND q.draft IS FALSE
   );
 
