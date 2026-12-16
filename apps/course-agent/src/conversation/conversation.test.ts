@@ -24,6 +24,13 @@ const sdk = vi.hoisted(() => ({
   continuationCallback: () => Promise.resolve(),
 }));
 
+vi.mock('cloudflare:workers', () => ({ exports: {} }));
+vi.mock('../browser/question-browser.js', () => ({
+  QuestionPreviewSession: class {
+    async close() {}
+  },
+}));
+
 vi.mock('agents', () => ({ callable: () => (method: unknown) => method }));
 
 vi.mock('@cloudflare/ai-chat', () => ({
@@ -151,6 +158,7 @@ function fixture(saved = new Map<string, unknown>()) {
     checkpoint: vi.fn(async () => ({ id: 'checkpoint' })),
     destroy: vi.fn(),
     authorizeModel: vi.fn(async (_config: { executionId: string }) => {}),
+
     captureReview: vi.fn(async () => ({
       type: 'github',
       repository: 'PrairieLearn/course',
@@ -1445,4 +1453,73 @@ it('keeps the course context when its timezone is not a zone name', () => {
     timezone: 'America/Chicago',
   });
   expect(CourseContextSchema.parse({ ...course, timezone: '../../etc/passwd' })).toEqual(course);
+});
+
+it('proxies allowed question preview requests only during the active turn for the conversation course', async () => {
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith('/usage')) return decision();
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: '/pl/course/1/course_agent/tools/preview/question/7/preview?variant_id=12',
+        'Set-Cookie': 'pl2_session=stripped',
+        'X-Forwarded-Auth': new Headers(init?.headers).get('Authorization') ?? '',
+      },
+    });
+  });
+  try {
+    const saved = new Map<string, unknown>();
+    const initial = fixture(saved);
+    saved.set('conversation', {
+      ...(saved.get('conversation') as Record<string, unknown>),
+      courseContext: {
+        courseId: '1',
+        courseTitle: 'Statics',
+        courseShortName: 'TAM 212',
+      },
+    });
+    void initial;
+    const state = await runningConversation(saved);
+    const { executionId } = state.sandbox.authorizeModel.mock.calls.at(-1)![0];
+
+    const url = 'http://preview.internal/pl/course/1/course_agent/tools/preview/question/7/preview';
+    const ok = await state.conversation.proxyPreviewRequest(
+      new Request(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Cookie: 'untrusted',
+          Authorization: 'untrusted',
+        },
+        body: '__action=grade',
+      }),
+      executionId,
+    );
+    expect(ok.status).toBe(302);
+    expect(ok.headers.get('Set-Cookie')).toBeNull();
+    expect(ok.headers.get('Location')).toBe(
+      'http://preview.internal/pl/course/1/course_agent/tools/preview/question/7/preview?variant_id=12',
+    );
+    expect(ok.headers.get('X-Forwarded-Auth')).toBe('Bearer test-token');
+
+    for (const bad of [
+      url.replace('preview.internal', 'evil.example'),
+      url.replace('/course/1/', '/course/2/'),
+      url.replace('/preview/question/7/preview', '/actions/close_issues'),
+    ]) {
+      expect(
+        (await state.conversation.proxyPreviewRequest(new Request(bad), executionId)).status,
+      ).toBe(403);
+    }
+    expect(
+      (await state.conversation.proxyPreviewRequest(new Request(url), 'stale-execution')).status,
+    ).toBe(403);
+    await state.finish();
+    expect(
+      (await state.conversation.proxyPreviewRequest(new Request(url), executionId)).status,
+    ).toBe(403);
+  } finally {
+    fetchSpy.mockRestore();
+  }
 });

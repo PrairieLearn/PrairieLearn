@@ -21,7 +21,12 @@ The staff request decides what the question asks. The course's existing question
    - no key that `server.py` sets in `data["params"]` has the same name as any `answers-name` in `question.html`;
    - the grading tolerance accepts an answer computed from the displayed values and rounded sensibly;
    - nothing gives away the answer or how to get it, unless the request asks for that.
-6. In your summary, name each course pattern you deliberately didn't follow and why, for example "the existing questions put the input inside the question panel, which hides the correct answer after grading, so this one puts it outside". Offer to fix the pattern in other questions instead of fixing it unasked.
+6. When the question is already synced in PrairieLearn (such as an existing question you are debugging or reviewing, or a new/edited question after `request_changes` saves and syncs it), verify the live preview with `preview_question`:
+   - check any HTML lint diagnostics or sync errors/warnings returned by `preview_question`;
+   - use `question_browser.run` to inspect the active tab, enter answers, and click **Save & Grade**. Read the resulting feedback after navigation. Test a wrong and a correct answer and try **New variant**;
+   - capture screenshots when checking figures, MathJax, or layout. For responsive reviews, compare the same variant at 600, 900, and 1200 CSS pixels. Reading the page text is usually enough for grading checks.
+   - finish testing one question before opening another. Reopen the preview in a new turn.
+7. In your summary, name each course pattern you deliberately didn't follow and why, for example "the existing questions put the input inside the question panel, which hides the correct answer after grading, so this one puts it outside". Offer to fix the pattern in other questions instead of fixing it unasked.
 
 ## Rules
 

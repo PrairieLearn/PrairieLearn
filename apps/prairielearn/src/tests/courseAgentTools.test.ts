@@ -625,4 +625,123 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal(ran.status, 200);
     assert.equal((await ran.json()).summary, 'Closed 1 issue.');
   });
+
+  test('resolves, renders, grades, and serves client files for scoped question previews', async function () {
+    const toolsUrl = `${locals.baseUrl}/course/1/course_agent/tools`;
+
+    const missing = await post(`${toolsUrl}/preview_question`, owner, {
+      question: 'doesNotExist',
+    });
+    assert.equal(missing.status, 404);
+    assert.include((await missing.json()).message, 'doesNotExist');
+
+    const resolved = await post(`${toolsUrl}/preview_question`, owner, {
+      question: 'questions/addNumbers/',
+    });
+    assert.equal(resolved.status, 200);
+    const previewMeta = await resolved.json();
+    assert.equal(previewMeta.qid, 'addNumbers');
+    assert.equal(
+      previewMeta.previewPath,
+      `/pl/course/1/course_agent/tools/preview/question/${previewMeta.questionId}/preview`,
+    );
+
+    const previewUrl = `${locals.siteUrl}${previewMeta.previewPath}`;
+    const pageRes = await fetch(previewUrl, { headers: owner });
+    assert.equal(pageRes.status, 200);
+    assert.isNull(pageRes.headers.get('set-cookie'));
+    const html = await pageRes.text();
+    assert.include(html, 'question-container');
+    assert.include(html, 'Save &amp; Grade');
+    assert.include(html, 'New variant');
+    assert.notInclude(html, 'id="course-nav"');
+    assert.notInclude(html, 'Copy question');
+
+    // Blocks viewing or submitting against a student's assessment variant.
+    const [studentVariant] = await getRows(`${dataUrl}/variants`, owner, {
+      select: ['id'],
+      filters: [{ column: 'qid', op: 'eq', value: 'addNumbers' }],
+      limit: 1,
+    });
+    const studentVariantId = z.string().parse(studentVariant.id);
+    const studentViewRes = await fetch(`${previewUrl}?variant_id=${studentVariantId}`, {
+      headers: owner,
+    });
+    assert.equal(studentViewRes.status, 403);
+    const studentPostRes = await fetch(previewUrl, {
+      method: 'POST',
+      headers: {
+        ...owner,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        __action: 'grade',
+        __variant_id: studentVariantId,
+        c: '0',
+      }),
+      redirect: 'manual',
+    });
+    assert.equal(studentPostRes.status, 403);
+
+    const variantMatch = /name="__variant_id"\s+value="(\d+)"/.exec(html);
+    assert.isNotNull(variantMatch);
+    const variantId = variantMatch[1];
+
+    const invalid = await fetch(previewUrl, {
+      method: 'POST',
+      headers: owner,
+      body: new URLSearchParams({ __action: 'grade', __variant_id: 'invalid' }),
+    });
+    assert.equal(invalid.status, 400);
+    const studentFile = await fetch(
+      `${toolsUrl}/preview/question/${previewMeta.questionId}/generatedFilesQuestion/variant/${studentVariantId}/image.png`,
+      { headers: owner },
+    );
+    assert.equal(studentFile.status, 403);
+
+    const gradeRes = await fetch(previewUrl, {
+      method: 'POST',
+      headers: {
+        ...owner,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        __action: 'grade',
+        __variant_id: variantId,
+        c: '999999',
+      }),
+      redirect: 'manual',
+    });
+    assert.equal(gradeRes.status, 302);
+    assert.equal(
+      gradeRes.headers.get('location'),
+      `${previewMeta.previewPath}?variant_id=${variantId}`,
+    );
+
+    const gradedRes = await fetch(`${locals.siteUrl}${gradeRes.headers.get('location')}`, {
+      headers: owner,
+    });
+    assert.equal(gradedRes.status, 200);
+    const gradedHtml = await gradedRes.text();
+    assert.include(gradedHtml, 'Correct answer');
+    assert.include(gradedHtml, 'Submitted answer');
+    assert.include(gradedHtml, '999999');
+
+    const graphMetaRes = await post(`${toolsUrl}/preview_question`, owner, {
+      question: 'positionTimeGraph',
+    });
+    assert.equal(graphMetaRes.status, 200);
+    const graphMeta = await graphMetaRes.json();
+    const fileRes = await fetch(
+      `${toolsUrl}/preview/question/${graphMeta.questionId}/clientFilesQuestion/graph.png`,
+      { headers: owner },
+    );
+    assert.equal(fileRes.status, 200);
+    assert.equal(fileRes.headers.get('content-type'), 'image/png');
+
+    // Non-owners (such as Editor) are rejected on question preview routes.
+    const editor = await staffHeaders('preview-editor@example.com', 'Editor');
+    const denied = await fetch(previewUrl, { headers: editor });
+    assert.equal(denied.status, 403);
+  });
 });

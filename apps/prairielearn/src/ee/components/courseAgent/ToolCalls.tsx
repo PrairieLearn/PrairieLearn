@@ -2,7 +2,7 @@ import clsx from 'clsx';
 import { Fragment, type ReactNode, useEffect, useId, useState } from 'react';
 import { z } from 'zod';
 
-import type { Clip, ToolCall } from '@prairielearn/course-agent-types';
+import { type Clip, type ToolCall, normalizeQuestionQid } from '@prairielearn/course-agent-types';
 
 import { ChatDiff, preloadDiffHighlighting } from './ChatDiff.js';
 
@@ -17,6 +17,8 @@ const isCourseData = (call: ToolCall) =>
 
 /** Reading its skills is how the agent checks how this kind of work is done. */
 const usesSkills = (call: ToolCall) => call.kind === 'command' && call.command.includes(SKILLS_DIR);
+
+const PreviewArgumentsSchema = z.object({ question: z.string().min(1) });
 
 /** Each verb a step can take, as staff read it while the step runs and once it is done. */
 const VERBS = {
@@ -33,6 +35,8 @@ const VERBS = {
   wait: ['Waiting', 'Waited'],
   call: ['Calling', 'Called'],
   check: ['Checking', 'Checked'],
+  preview: ['Previewing', 'Previewed'],
+  'interact with': ['Interacting with', 'Interacted with'],
   'look up': ['Looking up', 'Looked up'],
   summarize: ['Summarizing', 'Summarized'],
 } satisfies Record<string, [running: string, done: string]>;
@@ -212,6 +216,36 @@ function classify(call: ToolCall): Action[] {
       if (isCourseData(call)) {
         const words = 'course data';
         return [{ verb: 'look up', subject: [words], tally: { words } }];
+      }
+      if (call.server === 'question_browser') {
+        return [
+          {
+            verb: 'interact with',
+            subject: ['the question'],
+            tally: { words: 'the question' },
+            showsArguments: true,
+          },
+        ];
+      }
+      if (call.server === null && call.tool === 'preview_question') {
+        let question: string | undefined;
+        try {
+          const parsed = PreviewArgumentsSchema.safeParse(JSON.parse(call.arguments.text));
+          if (parsed.success) {
+            const normalized = normalizeQuestionQid(parsed.data.question);
+            question = normalized || parsed.data.question;
+          }
+        } catch {
+          // Arguments are still streaming or malformed.
+        }
+        return [
+          {
+            verb: 'preview',
+            subject: question ? ['question ', { code: question, title: question }] : ['a question'],
+            tally: question ? { noun: 'question', id: question } : { words: 'a question' },
+            showsArguments: Boolean(question),
+          },
+        ];
       }
       return [{ verb: 'call', subject: [{ code: toolName(call) }], tally: { noun: 'tool' } }];
     case 'compaction': {

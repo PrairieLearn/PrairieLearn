@@ -635,3 +635,31 @@ export const NavigationPartSchema = z.object({
 });
 
 export type NavigationPart = z.infer<typeof NavigationPartSchema>;
+
+export const QuestionPreviewDiagnosticSchema = z.object({
+  line: z.number().int().positive(),
+  column: z.number().int().positive(),
+  severity: z.enum(['error', 'warning']),
+  message: z.string(),
+});
+
+export type QuestionPreviewDiagnostic = z.infer<typeof QuestionPreviewDiagnosticSchema>;
+
+export const QuestionPreviewResponseSchema = z.object({
+  questionId: z.string(),
+  qid: z.string(),
+  title: z.string().nullable(),
+  previewPath: z.string().startsWith('/pl/'),
+  assetsPrefix: z.string().startsWith('/').optional(),
+  syncErrors: z.string().nullable(),
+  syncWarnings: z.string().nullable(),
+  diagnostics: z.array(QuestionPreviewDiagnosticSchema),
+});
+
+export type QuestionPreviewResponse = z.infer<typeof QuestionPreviewResponseSchema>;
+
+export function normalizeQuestionQid(raw: string): string {
+  const stripped = raw.trim().replace(/^\/+|\/+$/g, '');
+  if (stripped === 'questions') return '';
+  return stripped.startsWith('questions/') ? stripped.slice('questions/'.length) : stripped;
+}

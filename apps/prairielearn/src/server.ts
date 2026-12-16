@@ -234,6 +234,7 @@ export async function initExpress(): Promise<Express> {
               /^\/\.well-known\/oauth-protected-resource\/pl\/mcp$/i,
               /^\/\.well-known\/oauth-authorization-server\/pl\/oauth$/i,
               /^\/pl\/oauth\/(?:token|revoke|jwks)$/i,
+              /^\/pl\/course\/\d+\/course_agent\/tools(?:\/|$)/i,
             ]
           : []),
         // Static assets don't need to read from or write to sessions.

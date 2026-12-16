@@ -17,6 +17,8 @@ import { parseAndMigrateAllowAccess } from '../../lib/course-agent/allow-access-
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
 import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js';
 
+import questionPreviewRouter from './questionPreview.js';
+
 interface CourseAgentToolsLocals {
   authn_user: User;
   course: Course;
@@ -133,6 +135,8 @@ router.post(
     );
   }),
 );
+
+router.use(questionPreviewRouter);
 
 router.use((_req, _res, next) => {
   next(new HttpStatusError(404, 'Not found.'));
