@@ -16,6 +16,7 @@ const sql = loadSqlEquiv(import.meta.url);
 const GroupUsersRowSchema = z.object({
   group_id: IdSchema,
   name: z.string(),
+  has_assessment_instance: z.boolean(),
   size: z.number(),
   users: z.array(z.object({ id: IdSchema, uid: z.string() })),
 });

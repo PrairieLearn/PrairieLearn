@@ -505,6 +505,8 @@ groupB,three@example.com
 groupB,four@example.com
 ```
 
+Uploading adds students to groups, creating groups as needed. Students who are already in a group can't be reassigned by uploading; edit their groups individually instead. Avoid deleting groups that have already started the assessment: students lose access to their group's work, and a recreated group starts a new assessment instance, even if it has the same name and members.
+
 The assessment's "Downloads" tab has an `<assessment>_groups.csv` file that contains the current group memberships. This can be used to copy group memberships from one assessment to another. The same file can also be exported from the "Groups" tab by using "Actions" > "Export CSV".
 
 Alternatively, the "Assign randomly" button can be used to randomly assign students to groups based on a desired minimum/maximum group size.

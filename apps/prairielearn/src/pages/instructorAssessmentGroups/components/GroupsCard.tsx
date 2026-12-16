@@ -207,8 +207,23 @@ function DeleteGroupModal({
             </Alert>
           )}
           <p>
-            Are you sure you want to delete the group <strong>{row.name}</strong>?
+            Are you sure you want to delete the group <strong>{row.name}</strong>? This cannot be
+            undone.
           </p>
+          {row.has_assessment_instance && (
+            <Alert variant="warning" className="mb-0">
+              <p>
+                This group has already started this assessment. If you delete it, its members will
+                lose access to the group's work, and that work will no longer appear on the Students
+                tab.
+              </p>
+              <p className="mb-0">
+                Adding the students to a new group, even one with the same name and members, will
+                start a new assessment instance. To change who is in this group without losing work,
+                edit the group instead.
+              </p>
+            </Alert>
+          )}
         </Modal.Body>
         <Modal.Footer>
           <button type="button" className="btn btn-secondary" onClick={handleHide}>
@@ -248,8 +263,12 @@ groupB,three@example.com
 groupB,four@example.com`}
           </pre>
           <p>
-            The <code>group_name</code> column should be a unique identifier for each group. To
-            change the grouping, link uids to the group name.
+            The <code>group_name</code> column should be a unique identifier for each group.
+            Uploading adds students to groups, creating groups as needed.
+          </p>
+          <p>
+            Students who are already in a group can't be reassigned by uploading. To move them, edit
+            their groups individually instead.
           </p>
           <div className="mb-3">
             <label className="form-label" htmlFor="uploadAssessmentGroupsFileInput">
@@ -548,12 +567,14 @@ function AddGroupModal({
 function DeleteAllGroupsModal({
   assessmentSetName,
   assessmentNumber,
+  groups,
   show,
   onHide,
   onGroupMembershipChanged,
 }: {
   assessmentSetName: string;
   assessmentNumber: string;
+  groups: GroupUsersRow[];
   show: boolean;
   onHide: () => void;
   onGroupMembershipChanged: () => void;
@@ -561,6 +582,7 @@ function DeleteAllGroupsModal({
   const trpc = useTRPC();
   const mutation = useMutation(trpc.assessmentGroups.deleteAll.mutationOptions());
   const appError = getAppError<AssessmentGroupsError['DeleteAll']>(mutation.error);
+  const startedGroupCount = groups.filter((group) => group.has_assessment_instance).length;
 
   const handleHide = () => {
     mutation.reset();
@@ -597,6 +619,26 @@ function DeleteAllGroupsModal({
             </strong>
             ? This cannot be undone.
           </p>
+          {startedGroupCount > 0 && (
+            <Alert variant="warning" className="mb-0">
+              <p>
+                {run(() => {
+                  if (groups.length === 1) return 'The group has';
+                  if (startedGroupCount === groups.length) {
+                    return `All ${startedGroupCount} groups have`;
+                  }
+                  return `${startedGroupCount} of ${groups.length} groups ${startedGroupCount === 1 ? 'has' : 'have'}`;
+                })}{' '}
+                already started this assessment. Deleting all groups will remove students' access to
+                their group's work, and that work will no longer appear on the Students tab.
+              </p>
+              <p className="mb-0">
+                Uploading or creating groups again, even with the same names and members, will start
+                new assessment instances. To change group membership without losing work, edit
+                individual groups instead.
+              </p>
+            </Alert>
+          )}
         </Modal.Body>
         <Modal.Footer>
           <button type="button" className="btn btn-secondary" onClick={handleHide}>
@@ -744,6 +786,7 @@ export function GroupsCard({
           <DeleteAllGroupsModal
             assessmentSetName={assessmentSet.name}
             assessmentNumber={assessment.number}
+            groups={groups}
             show={deleteAllModal.show}
             onHide={deleteAllModal.hide}
             onGroupMembershipChanged={onRefresh}

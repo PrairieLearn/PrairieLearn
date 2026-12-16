@@ -12,9 +12,19 @@ WITH
   assessment_groups AS (
     SELECT
       g.id,
-      g.name
+      g.name,
+      EXISTS (
+        SELECT
+          1
+        FROM
+          assessment_instances AS ai
+        WHERE
+          ai.assessment_id = gc.assessment_id
+          AND ai.team_id = g.id
+      ) AS has_assessment_instance
     FROM
       teams AS g
+      JOIN team_configs AS gc ON (gc.id = g.team_config_id)
     WHERE
       g.deleted_at IS NULL
       AND g.team_config_id = $group_config_id
@@ -34,6 +44,7 @@ WITH
 SELECT
   ag.id AS group_id,
   ag.name,
+  ag.has_assessment_instance,
   COALESCE(agu.size, 0) AS size,
   COALESCE(agu.users, '[]'::jsonb) AS users
 FROM
@@ -57,6 +68,15 @@ WITH
 SELECT
   g.id AS group_id,
   g.name,
+  EXISTS (
+    SELECT
+      1
+    FROM
+      assessment_instances AS ai
+    WHERE
+      ai.assessment_id = tc.assessment_id
+      AND ai.team_id = g.id
+  ) AS has_assessment_instance,
   COALESCE(gu.size, 0) AS size,
   COALESCE(gu.users, '[]'::jsonb) AS users
 FROM
