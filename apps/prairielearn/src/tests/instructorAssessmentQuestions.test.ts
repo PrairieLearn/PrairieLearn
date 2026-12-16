@@ -1052,4 +1052,26 @@ describe('Partial sync of assessment zones', { concurrent: false }, () => {
       assert.notEqual(await courseModel.getCourseCommitHash(fixture.courseOriginDir), checkpoint);
     });
   });
+
+  test('falls back to full sync when the Questions tab adds a missing QID', async () => {
+    await withPartialSync(async () => {
+      const target = await selectAssessmentByTid({ course_instance_id: '1', tid: 'HW1' });
+      const load = vi.spyOn(courseDB, 'loadFullCourse');
+      const location = await saveZones(target.id, [
+        {
+          questions: [
+            { id: 'test/question', points: 10 },
+            { id: 'toString', points: 5 },
+          ],
+        },
+      ]);
+
+      assert.include(location, '/edit_error/');
+      expect(load).toHaveBeenCalledOnce();
+      assert.include(
+        (await selectAssessmentById(target.id)).sync_errors!,
+        'The following questions do not exist in this course: "toString"',
+      );
+    });
+  });
 });

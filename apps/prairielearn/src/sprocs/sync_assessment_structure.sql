@@ -107,7 +107,7 @@ BEGIN
                 (alternative_pool->>'number')::integer,
                 (alternative_pool->>'number_choose')::integer,
                 new_zone_id
-            )                 ON CONFLICT (number, assessment_id) DO UPDATE
+            ) ON CONFLICT (number, assessment_id) DO UPDATE
             SET
                 advance_score_perc = EXCLUDED.advance_score_perc,
                 json_allow_real_time_grading = EXCLUDED.json_allow_real_time_grading,
@@ -219,7 +219,7 @@ BEGIN
                     (assessment_question->>'json_force_max_points')::boolean,
                     (assessment_question->>'json_tries_per_variant')::integer,
                     (assessment_question->'preferences')
-                )                     ON CONFLICT (question_id, assessment_id) DO UPDATE
+                ) ON CONFLICT (question_id, assessment_id) DO UPDATE
                 SET
                     number = EXCLUDED.number,
                     max_points = EXCLUDED.max_points,

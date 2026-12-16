@@ -223,6 +223,7 @@ export async function loadFullCourse(
   });
 
   const questions = await loadQuestions({ coursePath, sharingEnabled });
+  const existingQids = new Set(Object.keys(questions));
   const tagsInUse = new Set<string>();
 
   for (const question of Object.values(questions)) {
@@ -245,7 +246,7 @@ export async function loadFullCourse(
       coursePath,
       courseInstanceDirectory,
       courseInstanceExpired,
-      questions,
+      existingQids,
       sharingEnabled,
       validStudentLabelNames,
     });
@@ -1041,14 +1042,14 @@ function formatValues(qids: Set<string> | string[]) {
 function validateAssessment({
   assessment,
   rawAssessment,
-  questions,
+  existingQids,
   sharingEnabled,
   courseInstanceExpired,
   validStudentLabelNames,
 }: {
   assessment: AssessmentJson;
   rawAssessment: AssessmentJsonInput;
-  questions: Record<string, unknown>;
+  existingQids: ReadonlySet<string>;
   sharingEnabled: boolean;
   courseInstanceExpired: boolean;
   validStudentLabelNames?: Set<string>;
@@ -1167,7 +1168,7 @@ function validateAssessment({
       // sync time because we need to query the database to verify that the question exists
       return;
     }
-    if (!(qid in questions)) {
+    if (!existingQids.has(qid)) {
       missingQids.add(qid);
     }
     if (!foundQids.has(qid)) {
@@ -1838,13 +1839,13 @@ export async function loadAssessmentForStructureSync({
   coursePath,
   filePath,
   ciid,
-  questions,
+  existingQids,
   sharingEnabled,
 }: {
   coursePath: string;
   filePath: string;
   ciid: string;
-  questions: Record<string, unknown>;
+  existingQids: ReadonlySet<string>;
   sharingEnabled: boolean;
 }) {
   const instance = await loadAndValidateJson({
@@ -1862,7 +1863,7 @@ export async function loadAssessmentForStructureSync({
     schema: schemas.infoAssessment,
     zodSchema: schemas.AssessmentJsonSchema,
     validate: (assessment, rawAssessment) =>
-      validateAssessment({ assessment, rawAssessment, questions, sharingEnabled, ...context }),
+      validateAssessment({ assessment, rawAssessment, existingQids, sharingEnabled, ...context }),
   });
 }
 
@@ -1873,14 +1874,14 @@ async function loadAssessments({
   coursePath,
   courseInstanceDirectory,
   courseInstanceExpired,
-  questions,
+  existingQids,
   sharingEnabled,
   validStudentLabelNames,
 }: {
   coursePath: string;
   courseInstanceDirectory: string;
   courseInstanceExpired: boolean;
-  questions: Record<string, InfoFile<QuestionJson>>;
+  existingQids: ReadonlySet<string>;
   sharingEnabled: boolean;
   validStudentLabelNames?: Set<string>;
 }): Promise<Record<string, InfoFile<AssessmentJson>>> {
@@ -1895,7 +1896,7 @@ async function loadAssessments({
       validateAssessment({
         assessment,
         rawAssessment,
-        questions,
+        existingQids,
         sharingEnabled,
         courseInstanceExpired,
         validStudentLabelNames,

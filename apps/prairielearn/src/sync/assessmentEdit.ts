@@ -2,13 +2,12 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { omit } from 'es-toolkit';
-import { execa } from 'execa';
-import { z } from 'zod';
 
 import { contains } from '@prairielearn/path-utils';
 
 import { type Course } from '../lib/db-types.js';
 import { getAssessmentInfoJsonPath } from '../lib/editorUtil.js';
+import { collectAssessmentQids } from '../lib/infoAssessment-edits.js';
 import { selectOptionalAssessmentInCourse } from '../models/assessment.js';
 import { selectLiveQuestionsByQids } from '../models/question.js';
 import { type AssessmentJson, AssessmentJsonSchema } from '../schemas/infoAssessment.js';
@@ -16,14 +15,13 @@ import { type AssessmentJson, AssessmentJsonSchema } from '../schemas/infoAssess
 import { loadAssessmentForStructureSync } from './course-db.js';
 import { validateAccessControl } from './fromDisk/accessControl.js';
 import { preValidateAssessmentPreferences } from './fromDisk/assessments.js';
+import { readCourseFileChanges, readJsonObjectAtRevision } from './gitChanges.js';
 import * as infofile from './infofile.js';
 
 export interface AssessmentEdit {
   assessmentId: string;
   infoPath: string;
 }
-
-const JsonObjectSchema = z.record(z.string(), z.unknown());
 
 /** Checks the authored change, including commits pending since the last sync. */
 async function readAssessmentChange({
@@ -39,76 +37,36 @@ async function readAssessmentChange({
 }) {
   if (!contains(coursePath, infoPath)) return null;
   const file = path.relative(coursePath, infoPath);
-  const options = { cwd: coursePath, reject: false } as const;
-  const diff = await execa(
-    'git',
-    ['diff', '--relative', '--no-renames', '--raw', '-z', oldHash, newHash, '--', '.'],
-    options,
-  );
-  if (diff.exitCode !== 0) return null;
-  const [header, changedFile, ...rest] = diff.stdout.split('\0');
-  if (
-    changedFile !== file ||
-    rest.length !== 1 ||
-    !/^:(100644|100755) \1 [0-9a-f]+ [0-9a-f]+ M$/.test(header)
-  ) {
-    return null;
-  }
+  const changes = await readCourseFileChanges(coursePath, oldHash, newHash, {
+    unchangedModeBasename: path.basename(infoPath),
+  });
+  // Editing an existing assessment may modify only its metadata file.
+  // Adding or deleting it requires discovering the assessments in the course again.
+  if (changes?.size !== 1 || changes.get(file) !== 'M') return null;
 
-  const [previous, current, trackedFiles] = await Promise.all([
-    execa('git', ['show', `${oldHash}:./${file}`], options),
-    execa('git', ['show', `${newHash}:./${file}`], options),
-    execa('git', ['ls-files', '--stage', '-z', '--', '.'], options),
+  const [before, after] = await Promise.all([
+    readJsonObjectAtRevision(coursePath, oldHash, file),
+    readJsonObjectAtRevision(coursePath, newHash, file),
   ]);
-  // Another course file can point to this assessment's metadata.
   if (
-    previous.exitCode !== 0 ||
-    current.exitCode !== 0 ||
-    trackedFiles.exitCode !== 0 ||
-    trackedFiles.stdout.split('\0').some((entry) => /^(120000|160000) /.test(entry))
+    !before ||
+    !after ||
+    typeof before.title !== 'string' ||
+    typeof after.title !== 'string' ||
+    !isDeepStrictEqual(omit(before, ['title', 'zones']), omit(after, ['title', 'zones']))
   ) {
     return null;
   }
-
-  try {
-    const before = JsonObjectSchema.safeParse(JSON.parse(previous.stdout));
-    const after = JsonObjectSchema.safeParse(JSON.parse(current.stdout));
-    if (!before.success || !after.success) return null;
-    if (
-      typeof before.data.title !== 'string' ||
-      typeof after.data.title !== 'string' ||
-      !isDeepStrictEqual(
-        omit(before.data, ['title', 'zones']),
-        omit(after.data, ['title', 'zones']),
-      )
-    ) {
-      return null;
-    }
-    if (!isDeepStrictEqual(before.data.zones, after.data.zones)) {
-      return { kind: 'zones' as const, before: before.data, after: after.data };
-    }
-    if (before.data.title !== after.data.title) {
-      return { kind: 'title' as const, before: before.data, after: after.data };
-    }
-    return null;
-  } catch {
-    return null;
+  if (!isDeepStrictEqual(before.zones, after.zones)) {
+    return { kind: 'zones' as const, before, after };
   }
+  if (before.title !== after.title) {
+    return { kind: 'title' as const, before, after };
+  }
+  return null;
 }
 
-function getQuestionQids(assessment: AssessmentJson) {
-  return new Set(
-    assessment.zones.flatMap((zone) =>
-      zone.questions.flatMap((block) =>
-        (block.alternatives ?? [block]).flatMap((question) =>
-          question.id == null ? [] : [question.id],
-        ),
-      ),
-    ),
-  );
-}
-
-function hasExternalDependencies(assessment: AssessmentJson, qids: Set<string>) {
+function hasExternalDependencies(assessment: AssessmentJson, qids: ReadonlySet<string>) {
   return (
     assessment.shareSourcePublicly ||
     assessment.allowAccess?.some((rule) => rule.examUuid) ||
@@ -130,7 +88,7 @@ export async function assessmentEditPreservesSharing(
     return (
       parsed.success &&
       !parsed.data.shareSourcePublicly &&
-      ![...getQuestionQids(parsed.data)].some((qid) => qid.startsWith('@'))
+      ![...collectAssessmentQids(parsed.data)].some((qid) => qid.startsWith('@'))
     );
   });
 }
@@ -179,7 +137,7 @@ export async function planAssessmentEditSync({
     return null;
   }
 
-  const qids = getQuestionQids(parsed.data);
+  const qids = collectAssessmentQids(parsed.data);
   if (hasExternalDependencies(parsed.data, qids)) return null;
   if (change.kind === 'title') {
     return { kind: 'title' as const, assessmentId: target.assessment.id, title: parsed.data.title };
@@ -188,7 +146,7 @@ export async function planAssessmentEditSync({
   const previous = AssessmentJsonSchema.safeParse(change.before);
   if (
     !previous.success ||
-    hasExternalDependencies(previous.data, getQuestionQids(previous.data)) ||
+    hasExternalDependencies(previous.data, collectAssessmentQids(previous.data)) ||
     target.assessment.share_source_publicly ||
     target.course_instance.share_source_publicly ||
     target.course_instance.sync_errors ||
@@ -200,8 +158,9 @@ export async function planAssessmentEditSync({
   }
 
   const questions = await selectLiveQuestionsByQids(course.id, [...qids]);
+  const existingQids = new Set(questions.map((question) => question.qid));
   if (
-    questions.length !== qids.size ||
+    existingQids.size !== questions.length ||
     questions.some((question) => !question.uuid || question.sync_errors)
   ) {
     return null;
@@ -212,7 +171,7 @@ export async function planAssessmentEditSync({
     filePath: path.relative(course.path, edit.infoPath),
     ciid: target.course_instance.short_name,
     sharingEnabled,
-    questions: Object.fromEntries(questions.map((question) => [question.qid, question])),
+    existingQids,
   });
   if (!assessment?.data || infofile.hasErrors(assessment)) return null;
 

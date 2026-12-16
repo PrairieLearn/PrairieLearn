@@ -147,22 +147,26 @@ export async function syncCourseFromDisk({
       }),
     );
     if (change) {
-      job.info(change.kind === 'title' ? 'Syncing assessment title' : 'Syncing assessment zones');
       await sqldb.runInTransactionAsync(async () => {
-        if (change.kind === 'title') {
-          await syncAssessmentTitle({
-            course_id: course.id,
-            assessment_id: change.assessmentId,
-            title: change.title,
-          });
-        } else {
-          await syncAssessmentStructure({ ...change, courseId: course.id });
+        switch (change.kind) {
+          case 'title':
+            job.info('Syncing assessment title');
+            await syncAssessmentTitle({
+              course_id: course.id,
+              assessment_id: change.assessmentId,
+              title: change.title,
+            });
+            break;
+          case 'zones':
+            job.info('Syncing assessment zones');
+            await syncAssessmentStructure({ ...change, courseId: course.id });
+            for (const warning of change.assessment.warnings) job.warn(warning);
+            break;
+          default:
+            assertNever(change);
         }
         await publishCourseSyncState(course.id, endGitHash, fingerprint);
       });
-      if (change.kind === 'zones') {
-        for (const warning of change.assessment.warnings) job.warn(warning);
-      }
       return { status: 'complete', hadJsonErrors: false };
     }
   }
