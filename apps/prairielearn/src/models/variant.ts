@@ -137,7 +137,7 @@ export async function selectAndAuthzVariant(options: {
    *   additional checks to ensure that the caller has permission to view student data.
    */
   instance_question_id?: string;
-  authz_data?: Record<string, any>;
+  authz_data?: Record<string, any> & { variant_access?: 'own_standalone' };
   authn_user: User;
   user: User;
   is_administrator: boolean;
@@ -170,6 +170,15 @@ export async function selectAndAuthzVariant(options: {
   }
 
   if (variant == null) denyAccess();
+  if (
+    authz_data?.variant_access === 'own_standalone' &&
+    (variant.instance_question_id != null ||
+      variant.course_instance_id != null ||
+      variant.user_id == null ||
+      !idsEqual(variant.user_id, authn_user.id))
+  ) {
+    denyAccess();
+  }
   if (!idsEqual(variant.question_id, question_id)) denyAccess();
   if (!idsEqual(variant.course_id, variant_course.id)) denyAccess();
 

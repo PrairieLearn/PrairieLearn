@@ -25,6 +25,8 @@ import {
 
 /** Course-level authz data (always available on course+ pages). */
 const RawCoursePageAuthzDataSchema = z.object({
+  /** Restrict otherwise privileged preview requests, including files and submission panels. */
+  variant_access: z.literal('own_standalone').optional(),
   authn_user: RawStaffUserSchema,
   authn_is_administrator: z.boolean(),
   authn_has_course_permission_preview: z.boolean(),
