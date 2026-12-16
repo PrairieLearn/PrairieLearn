@@ -106,7 +106,7 @@ describe('Question syncing', () => {
   });
 
   describe('linkedFrom', () => {
-    it('keeps the existing destination tag when a resync resolves the source', async () => {
+    it('keeps independent destination tags when a resync resolves two links to the same source', async () => {
       await withConfig({ devMode: true }, async () => {
         const source = await util.createAndSyncCourseData();
         const sourceCourse = await selectCourseById(source.syncResults.courseId);
@@ -114,26 +114,37 @@ describe('Question syncing', () => {
         const sourceTags = await selectTagsByQuestionId(sourceQuestion.id);
 
         const destination = await util.createAndSyncCourseData();
-        const courseTags = await selectTagsByCourseId(destination.syncResults.courseId);
-        const tag = courseTags.find((tag) => tag.name === 'another test');
-        assert.isDefined(tag);
-        await fs.outputJson(path.join(destination.courseDir, 'questions', 'linked', 'info.json'), {
-          uuid: crypto.randomUUID(),
-          linkedFrom: { courseUuid: sourceCourse.uuid, questionUuid: sourceQuestion.uuid },
-          topic: 'Test',
-          tags: [tag.name],
-        });
+        const [firstTag, secondTag] = await selectTagsByCourseId(destination.syncResults.courseId);
+        const links = [
+          { qid: 'first-link', tag: firstTag },
+          { qid: 'second-link', tag: secondTag },
+        ];
+        for (const { qid, tag } of links) {
+          await fs.outputJson(path.join(destination.courseDir, 'questions', qid, 'info.json'), {
+            uuid: crypto.randomUUID(),
+            linkedFrom: { courseUuid: sourceCourse.uuid, questionUuid: sourceQuestion.uuid },
+            topic: 'Test',
+            tags: [tag.name],
+          });
+        }
         await util.syncCourseData(destination.courseDir);
-        const link = await findSyncedUndeletedQuestion('linked');
-        assert.isNull(link.linked_source_question_id);
-        assert.deepEqual(await selectTagsByQuestionId(link.id), [tag]);
+
+        async function checkLinks(expectedSourceId: string | null) {
+          return await Promise.all(
+            links.map(async ({ qid, tag }) => {
+              const link = await findSyncedUndeletedQuestion(qid);
+              assert.equal(link.linked_source_question_id, expectedSourceId);
+              assert.deepEqual(await selectTagsByQuestionId(link.id), [tag]);
+              return link.id;
+            }),
+          );
+        }
+        const originalIds = await checkLinks(null);
+        assert.notEqual(originalIds[0], originalIds[1]);
 
         await updateQuestion({ question_id: sourceQuestion.id, patch: { share_publicly: true } });
         await util.syncCourseData(destination.courseDir);
-        const resolved = await findSyncedUndeletedQuestion('linked');
-        assert.equal(resolved.id, link.id);
-        assert.equal(resolved.linked_source_question_id, sourceQuestion.id);
-        assert.deepEqual(await selectTagsByQuestionId(resolved.id), [tag]);
+        assert.deepEqual(await checkLinks(sourceQuestion.id), originalIds);
         assert.deepEqual(await selectTagsByQuestionId(sourceQuestion.id), sourceTags);
       });
     });

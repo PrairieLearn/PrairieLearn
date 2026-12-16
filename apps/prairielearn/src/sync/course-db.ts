@@ -1780,7 +1780,7 @@ export async function loadQuestionInfo(course: Course, qid: string) {
   }
   if (!info) return null;
   const { data, ...metadata } = info;
-  // Scoped sync handles authored questions. Links need course-wide identity validation.
+  // The scoped editor sync only handles authored questions.
   if (data && 'linkedFrom' in data) return null;
   return { ...metadata, data };
 }
@@ -1815,21 +1815,6 @@ export async function loadQuestions({
     questions,
     (uuid, ids) => `UUID "${uuid}" is used in other questions: ${ids.join(', ')}`,
   );
-
-  const linkedSources = new Map<string, string>();
-  for (const [qid, question] of Object.entries(questions)) {
-    if (!question.data || !('linkedFrom' in question.data)) continue;
-    const { courseUuid, questionUuid } = question.data.linkedFrom;
-    const source = `${courseUuid.toLowerCase()}/${questionUuid.toLowerCase()}`;
-    const firstQid = linkedSources.get(source);
-    if (firstQid === undefined) {
-      linkedSources.set(source, qid);
-    } else {
-      const message = `Questions "${firstQid}" and "${qid}" link to the same source. Keep one link per source question.`;
-      infofile.addError(questions[firstQid], message);
-      infofile.addError(question, message);
-    }
-  }
 
   return questions;
 }
