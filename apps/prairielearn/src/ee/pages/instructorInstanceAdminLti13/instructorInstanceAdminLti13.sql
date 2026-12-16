@@ -49,6 +49,30 @@ WHERE
   institution_id = $institution_id
   AND deleted_at IS NULL;
 
+-- BLOCK delete_lti13_pending_enrollments
+DELETE FROM enrollments
+WHERE
+  course_instance_id = $course_instance_id
+  AND lti13_course_instance_id = $lti13_course_instance_id
+  AND user_id IS NULL
+  AND first_joined_at IS NULL
+  AND created_at IS NOT NULL
+RETURNING
+  *;
+
+-- BLOCK clear_lti13_enrollment_links
+-- Clear pending_lti13_sub alongside lti13_course_instance_id so any surviving
+-- unbound row (for example one with first_joined_at IS NOT NULL) still satisfies
+-- enrollments_lti13_sub_course_instance_id_pair. Bound rows already have
+-- pending_lti13_sub IS NULL.
+UPDATE enrollments
+SET
+  lti13_course_instance_id = NULL,
+  pending_lti13_sub = NULL
+WHERE
+  course_instance_id = $course_instance_id
+  AND lti13_course_instance_id = $lti13_course_instance_id;
+
 -- BLOCK delete_lti13_course_instance
 DELETE FROM lti13_course_instances AS lci
 WHERE
