@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { fetchLocalPreview } from './local-preview.js';
 
 it('follows grading redirects through the same private route and drops POST data on the GET', async () => {
-  const url = 'http://preview.internal/pl/course/1/course_agent/tools/question/7/preview';
+  const url = 'http://preview.internal/pl/course/1/course_agent/tools/preview/question/7/preview';
   const fetch = vi
     .fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.redirect(url + '?variant_id=2', 302))
@@ -23,3 +23,4 @@ it('blocks other origins before fetching and after a redirect', async () => {
   expect(await fetchLocalPreview(fetch, 'http://preview.internal/preview', {})).toBeNull();
   expect(fetch).toHaveBeenCalledOnce();
 });
+vi.mock('@cloudflare/playwright', () => ({ connect: vi.fn() }));

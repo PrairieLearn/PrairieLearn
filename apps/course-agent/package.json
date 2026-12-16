@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@cloudflare/ai-chat": "0.12.3",
+    "@cloudflare/codemode": "^0.5.7",
     "@cloudflare/playwright": "1.4.0",
     "@cloudflare/sandbox": "1.0.3",
     "@prairielearn/course-agent-skills": "workspace:^",

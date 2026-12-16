@@ -25,7 +25,11 @@ const sdk = vi.hoisted(() => ({
 }));
 
 vi.mock('cloudflare:workers', () => ({ exports: {} }));
-vi.mock('@cloudflare/playwright', () => ({ launch: vi.fn() }));
+vi.mock('../browser/question-browser.js', () => ({
+  QuestionPreviewSession: class {
+    async close() {}
+  },
+}));
 
 vi.mock('agents', () => ({ callable: () => (method: unknown) => method }));
 
@@ -154,7 +158,7 @@ function fixture(saved = new Map<string, unknown>()) {
     checkpoint: vi.fn(async () => ({ id: 'checkpoint' })),
     destroy: vi.fn(),
     authorizeModel: vi.fn(async (_config: { executionId: string }) => {}),
-    hasUnsavedPathChanges: vi.fn(async () => false),
+
     captureReview: vi.fn(async () => ({
       type: 'github',
       repository: 'PrairieLearn/course',
@@ -1458,7 +1462,7 @@ it('proxies allowed question preview requests only during the active turn for th
     return new Response(null, {
       status: 302,
       headers: {
-        Location: '/pl/course/1/course_agent/tools/question/7/preview?variant_id=12',
+        Location: '/pl/course/1/course_agent/tools/preview/question/7/preview?variant_id=12',
         'Set-Cookie': 'pl2_session=stripped',
         'X-Forwarded-Auth': new Headers(init?.headers).get('Authorization') ?? '',
       },
@@ -1479,89 +1483,41 @@ it('proxies allowed question preview requests only during the active turn for th
     const state = await runningConversation(saved);
     const { executionId } = state.sandbox.authorizeModel.mock.calls.at(-1)![0];
 
+    const url = 'http://preview.internal/pl/course/1/course_agent/tools/preview/question/7/preview';
     const ok = await state.conversation.proxyPreviewRequest(
-      {
+      new Request(url, {
         method: 'POST',
-        pathAndSearch: '/pl/course/1/course_agent/tools/question/7/preview',
-        contentType: 'application/x-www-form-urlencoded',
-        body: new TextEncoder().encode('__action=grade').slice().buffer,
-      },
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Cookie: 'untrusted',
+          Authorization: 'untrusted',
+        },
+        body: '__action=grade',
+      }),
       executionId,
     );
     expect(ok.status).toBe(302);
     expect(ok.headers.get('Set-Cookie')).toBeNull();
     expect(ok.headers.get('Location')).toBe(
-      'http://preview.internal/pl/course/1/course_agent/tools/question/7/preview?variant_id=12',
+      'http://preview.internal/pl/course/1/course_agent/tools/preview/question/7/preview?variant_id=12',
     );
     expect(ok.headers.get('X-Forwarded-Auth')).toBe('Bearer test-token');
 
-    // Blocks triple-slash SSRF paths, cross-course previews, non-preview tool endpoints, and stale execution IDs.
+    for (const bad of [
+      url.replace('preview.internal', 'evil.example'),
+      url.replace('/course/1/', '/course/2/'),
+      url.replace('/preview/question/7/preview', '/actions/close_issues'),
+    ]) {
+      expect(
+        (await state.conversation.proxyPreviewRequest(new Request(bad), executionId)).status,
+      ).toBe(403);
+    }
     expect(
-      (
-        await state.conversation.proxyPreviewRequest(
-          {
-            method: 'GET',
-            pathAndSearch: '///evil.example.com/pl/course/1/course_agent/tools/question/7/preview',
-            contentType: null,
-            body: null,
-          },
-          executionId,
-        )
-      ).status,
+      (await state.conversation.proxyPreviewRequest(new Request(url), 'stale-execution')).status,
     ).toBe(403);
-    expect(
-      (
-        await state.conversation.proxyPreviewRequest(
-          {
-            method: 'GET',
-            pathAndSearch: '/pl/course/2/course_agent/tools/question/7/preview',
-            contentType: null,
-            body: null,
-          },
-          executionId,
-        )
-      ).status,
-    ).toBe(403);
-    expect(
-      (
-        await state.conversation.proxyPreviewRequest(
-          {
-            method: 'POST',
-            pathAndSearch: '/pl/course/1/course_agent/tools/actions/close_issues',
-            contentType: 'application/json',
-            body: null,
-          },
-          executionId,
-        )
-      ).status,
-    ).toBe(403);
-    expect(
-      (
-        await state.conversation.proxyPreviewRequest(
-          {
-            method: 'GET',
-            pathAndSearch: '/pl/course/1/course_agent/tools/question/7/preview',
-            contentType: null,
-            body: null,
-          },
-          'stale-execution',
-        )
-      ).status,
-    ).toBe(403);
-
     await state.finish();
     expect(
-      (
-        await state.conversation.proxyPreviewRequest(
-          {
-            method: 'GET',
-            pathAndSearch: '/pl/course/1/course_agent/tools/question/7/preview',
-            contentType: null,
-            body: null,
-          },
-          executionId,
-        )
-      ).status,
+      (await state.conversation.proxyPreviewRequest(new Request(url), executionId)).status,
     ).toBe(403);
   } finally {
     fetchSpy.mockRestore();

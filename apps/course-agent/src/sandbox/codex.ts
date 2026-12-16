@@ -26,11 +26,6 @@ import type { ThreadStartParams } from '../../generated/types/v2/ThreadStartPara
 import type { TurnInterruptParams } from '../../generated/types/v2/TurnInterruptParams.js';
 import type { TurnStartParams } from '../../generated/types/v2/TurnStartParams.js';
 import type { TurnSteerParams } from '../../generated/types/v2/TurnSteerParams.js';
-import {
-  PREVIEW_WIDTHS,
-  type PreviewViewport,
-  PreviewViewportSchema,
-} from '../browser/viewport.js';
 
 import { createCodexConnection } from './codex-connection.js';
 import type { CourseSandbox } from './sandbox.js';
@@ -124,59 +119,7 @@ const AllowAccessMigrationArguments = z.strictObject({
     ),
 });
 export type AllowAccessMigrationRequest = z.infer<typeof AllowAccessMigrationArguments>;
-const BrowserTarget = z.union([
-  z.strictObject({ selector: z.string().min(1).max(500).describe('CSS selector') }),
-  z.strictObject({
-    role: z.enum([
-      'button',
-      'link',
-      'checkbox',
-      'radio',
-      'textbox',
-      'spinbutton',
-      'combobox',
-      'option',
-      'slider',
-      'tab',
-      'switch',
-      'listbox',
-      'searchbox',
-    ]),
-    name: z.string().max(500),
-  }),
-]);
-const BrowserArguments = z.strictObject({
-  actions: z
-    .array(
-      z.discriminatedUnion('type', [
-        z.strictObject({ type: z.literal('click'), target: BrowserTarget }),
-        z.strictObject({
-          type: z.literal('fill'),
-          target: BrowserTarget,
-          value: z.string().max(10000),
-        }),
-        z.strictObject({
-          type: z.literal('select'),
-          target: BrowserTarget,
-          value: z.string().max(500),
-        }),
-        z.strictObject({
-          type: z.literal('press'),
-          target: BrowserTarget,
-          key: z.string().max(100),
-        }),
-      ]),
-    )
-    .min(1)
-    .max(12),
-});
-export type BrowserAction = z.infer<typeof BrowserArguments>['actions'][number];
-export type BrowserTool = 'snapshot' | 'interact' | 'screenshot';
-
-const ScreenshotArguments = z.strictObject({
-  viewport: PreviewViewportSchema.or(z.literal('all')).optional(),
-});
-export type ScreenshotViewport = PreviewViewport | 'all';
+const BrowserArguments = z.strictObject({ code: z.string().min(1) });
 
 const PreviewQuestionArguments = z.strictObject({
   question: z
@@ -255,11 +198,8 @@ export interface CourseTools {
   listCourseDatasets(): Promise<ToolReply>;
   getCourseData(request: CourseDataRequest): Promise<ToolReply>;
   migrateAssessmentAllowAccess(request: AllowAccessMigrationRequest): Promise<ToolReply>;
-  browserTool(
-    tool: BrowserTool,
-    actions: BrowserAction[],
-    viewport?: ScreenshotViewport,
-  ): Promise<ToolReply>;
+  browserSpec(): Promise<{ description: string; inputSchema: JsonValue }>;
+  browserTool(code: string): Promise<ToolReply>;
   previewQuestion(request: PreviewQuestionRequest): Promise<ToolReply>;
   requestCourseAction(request: CourseActionRequest): Promise<ToolReply>;
 }
@@ -311,7 +251,7 @@ export interface TurnInput {
 
 /** The model receives the reply as the tool result; it does not wait for an instructor. */
 export interface ToolReply {
-  screenshots?: { viewport: PreviewViewport; bytes: Buffer }[];
+  imageUrl?: string;
   success: boolean;
   text: string;
 }
@@ -407,13 +347,7 @@ export class CodexAppServerClient {
         success: reply.success,
         contentItems: [
           { type: 'inputText', text: reply.text },
-          ...(reply.screenshots ?? []).flatMap(({ viewport, bytes }) => [
-            { type: 'inputText' as const, text: `${viewport} (${PREVIEW_WIDTHS[viewport]} px)` },
-            {
-              type: 'inputImage' as const,
-              imageUrl: 'data:image/jpeg;base64,' + bytes.toString('base64'),
-            },
-          ]),
+          ...(reply.imageUrl ? [{ type: 'inputImage' as const, imageUrl: reply.imageUrl }] : []),
         ],
       } satisfies DynamicToolCallResponse;
     });
@@ -511,30 +445,10 @@ export class CodexAppServerClient {
         this.courseTools.requestCourseAction({ action: call.data.tool, input: input.data }),
       );
     }
-    if (call.data.namespace === 'question_browser') {
-      switch (call.data.tool) {
-        case 'screenshot': {
-          const request = ScreenshotArguments.safeParse(call.data.arguments);
-          if (!request.success) return invalidArguments(request.error);
-          return await replyWithError(() =>
-            this.courseTools.browserTool('screenshot', [], request.data.viewport),
-          );
-        }
-        case 'snapshot':
-        case 'interact': {
-          const tool = call.data.tool;
-          const request = (tool === 'interact' ? BrowserArguments : z.strictObject({})).safeParse(
-            call.data.arguments,
-          );
-          if (!request.success) return invalidArguments(request.error);
-          return await replyWithError(() =>
-            this.courseTools.browserTool(
-              tool,
-              'actions' in request.data ? request.data.actions : [],
-            ),
-          );
-        }
-      }
+    if (call.data.namespace === 'question_browser' && call.data.tool === 'run') {
+      const input = BrowserArguments.safeParse(call.data.arguments);
+      if (!input.success) return invalidArguments(input.error);
+      return await replyWithError(() => this.courseTools.browserTool(input.data.code));
     }
     if (call.data.namespace !== null) {
       throw new Error(`Unknown tool: ${call.data.namespace}.${call.data.tool}`);
@@ -693,7 +607,9 @@ export class CodexAppServerClient {
                 name: 'question_browser',
                 description:
                   'Inspect and interact with the synced question opened by preview_question.',
-                tools: browserTools,
+                tools: [
+                  { type: 'function', name: 'run', ...(await this.courseTools.browserSpec()) },
+                ],
               },
               ...courseActionTools(config.actions),
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
@@ -969,34 +885,11 @@ const migrateAssessmentAllowAccessTool = {
   inputSchema: toolInputSchema(AllowAccessMigrationArguments),
 } satisfies DynamicToolSpec;
 
-const browserTools = [
-  {
-    type: 'function',
-    name: 'snapshot',
-    description: 'Inspect the current question, controls and browser errors.',
-    inputSchema: toolInputSchema(z.strictObject({})),
-  },
-  {
-    type: 'function',
-    name: 'interact',
-    description:
-      'Interact with the current question in order using exact accessible role/name or a CSS selector. Select by option value. Returns an updated snapshot. Earlier actions can succeed even if a later one fails.',
-    inputSchema: toolInputSchema(BrowserArguments),
-  },
-  {
-    type: 'function',
-    name: 'screenshot',
-    description:
-      'Capture the same full question at standard (900px, default), compact (600px), wide (1200px), or all three widths. Use all for visual review, diagrams and tables.',
-    inputSchema: toolInputSchema(ScreenshotArguments),
-  },
-] satisfies DynamicToolSpec[];
-
 const previewQuestionTool = {
   type: 'function',
   name: 'preview_question',
   description:
-    'Open a synced question in a fresh browser page. Returns sync status, HTML diagnostics, controls and snapshot. Replaces the current page. Save and sync edits with request_changes first.',
+    'Open a synced question in a fresh browser page. Returns sync and HTML diagnostics. Use question_browser.run to inspect the active tab. Replaces the current page. Save and sync edits with request_changes first.',
   inputSchema: toolInputSchema(PreviewQuestionArguments),
 } satisfies DynamicToolSpec;
 

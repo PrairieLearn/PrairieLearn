@@ -15,6 +15,7 @@ import { SandboxTurn } from './turn.js';
 
 /** `history` lists thread items newest first, as thread/items/list returns them. */
 const unusedCourseTools: CourseTools = {
+  browserSpec: async () => ({ description: 'Cloudflare browser', inputSchema: { type: 'object' } }),
   browserTool: async () => ({ success: false, text: 'Not used in this test' }),
   listCourseDatasets: async (): Promise<ToolReply> => ({
     success: false,
@@ -514,10 +515,7 @@ describe('course agent turns', () => {
       browserTool: vi.fn(async () => ({
         success: true,
         text: 'Captured a screenshot.',
-        screenshots: (['compact', 'standard', 'wide'] as const).map((viewport) => ({
-          viewport,
-          bytes: Buffer.from(viewport),
-        })),
+        imageUrl: 'data:image/jpeg;base64,Y29tcGFjdA==',
       })),
       previewQuestion: vi.fn(async ({ question }: { question: string }) => ({
         success: true,
@@ -537,7 +535,7 @@ describe('course agent turns', () => {
         {
           type: 'namespace',
           name: 'question_browser',
-          tools: [{ name: 'snapshot' }, { name: 'interact' }, { name: 'screenshot' }],
+          tools: [{ name: 'run' }],
         },
         { name: 'offer_page' },
         { name: 'offer_reload' },
@@ -567,14 +565,9 @@ describe('course agent turns', () => {
     call(13, 'get_course_data', { filters: [] });
     call(14, 'preview_question', { question: 'addVectors' });
     call(15, 'preview_question', { question: '   ' });
-    call(16, 'screenshot', { viewport: 'all' }, 'question_browser');
-    call(18, 'screenshot', { viewport: 'phone' }, 'question_browser');
-    call(
-      17,
-      'interact',
-      { actions: [{ type: 'navigate', url: 'https://example.com' }] },
-      'question_browser',
-    );
+    call(16, 'run', { code: 'async () => 42' }, 'question_browser');
+    call(17, 'run', { code: '' }, 'question_browser');
+    call(18, 'run', { code: 42 }, 'question_browser');
     const replies = () => commands.filter((command) => 'result' in command);
     await vi.waitFor(() => expect(replies()).toHaveLength(9));
     expect(courseTools.listCourseDatasets).toHaveBeenCalledOnce();
@@ -606,16 +599,11 @@ describe('course agent turns', () => {
       success: true,
       contentItems: [
         { type: 'inputText', text: 'Captured a screenshot.' },
-        { type: 'inputText', text: 'compact (600 px)' },
         { type: 'inputImage', imageUrl: 'data:image/jpeg;base64,Y29tcGFjdA==' },
-        { type: 'inputText', text: 'standard (900 px)' },
-        { type: 'inputImage', imageUrl: 'data:image/jpeg;base64,c3RhbmRhcmQ=' },
-        { type: 'inputText', text: 'wide (1200 px)' },
-        { type: 'inputImage', imageUrl: 'data:image/jpeg;base64,d2lkZQ==' },
       ],
     });
     expect(byId[17]).toMatchObject({ success: false });
-    expect(courseTools.browserTool).toHaveBeenCalledExactlyOnceWith('screenshot', [], 'all');
+    expect(courseTools.browserTool).toHaveBeenCalledExactlyOnceWith('async () => 42');
     expect(byId[18]).toMatchObject({ success: false });
     expect(byId[15]).toMatchObject({ success: false });
     expect(byId[12]).toEqual({
@@ -874,7 +862,7 @@ describe('course agent turns', () => {
           {
             type: 'namespace',
             name: 'question_browser',
-            tools: [{ name: 'snapshot' }, { name: 'interact' }, { name: 'screenshot' }],
+            tools: [{ name: 'run' }],
           },
           {
             name: 'offer_page',

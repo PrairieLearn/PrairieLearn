@@ -92,27 +92,8 @@ export function isAllowedCoursePreviewPath(courseId: string, method: string, pat
   if (!pathname.startsWith('/') || pathname.startsWith('//') || pathname.includes('\\')) {
     return false;
   }
-  const prefix = `/pl/course/${courseId}/course_agent/tools/`;
-  if (!pathname.startsWith(prefix)) return false;
-  const relative = pathname.slice(prefix.length);
-
-  if (/^question\/\d+\/preview\/?$/.test(relative)) {
-    return method === 'GET' || method === 'POST';
-  }
-  if (method !== 'GET' && method !== 'HEAD') return false;
-
-  return (
-    /^question\/\d+\/preview\/variant\/\d+\/submission\/\d+$/.test(relative) ||
-    /^question\/\d+\/(?:clientFilesCourse|clientFilesQuestion|generatedFilesQuestion|file|preview\/file|text|preview\/text)\/.+$/.test(
-      relative,
-    ) ||
-    /^question\/\d+\/submission\/\d+\/file\/.+$/.test(relative) ||
-    /^clientFilesCourse\/.+$/.test(relative) ||
-    /^(?:sharedElements\/course\/\d+\/)?(?:cacheableElements\/[^/]+|elements)\/.+$/.test(
-      relative,
-    ) ||
-    /^(?:cacheableElementExtensions\/[^/]+|elementExtensions)\/.+$/.test(relative)
-  );
+  const prefix = `/pl/course/${courseId}/course_agent/tools/preview/`;
+  return pathname.startsWith(prefix) && ['GET', 'HEAD', 'POST'].includes(method);
 }
 
 /** Strip upstream cookies and rewrite same-origin redirects onto `http://preview.internal`. */

@@ -443,64 +443,6 @@ export class CourseSandbox extends DurableObject<Env> {
     );
   }
 
-  /** Whether `relativePath` in the course checkout differs from the synced baseline. */
-  async hasUnsavedPathChanges(
-    source: CourseSource,
-    relativePath: string,
-    syncedCommitHash?: string,
-  ): Promise<boolean> {
-    const course = `${SESSION}/course`;
-    const git = async (...args: string[]) => {
-      const result = await this.exec(
-        ['git', '--literal-pathspecs', '-c', 'safe.directory=*', '-C', course, ...args],
-        AGENT_USER,
-      );
-      return new TextDecoder().decode(result.stdout);
-    };
-    let baseCommit: string | null = null;
-    if (source.type === 'local') {
-      baseCommit = (await git('rev-parse', '--verify', `${LOCAL_SAVED_REF}^{commit}`)).trim();
-    } else if (syncedCommitHash && /^[0-9a-f]{40}$/.test(syncedCommitHash)) {
-      const hasCommit = await git(
-        'rev-parse',
-        '--verify',
-        '--quiet',
-        `${syncedCommitHash}^{commit}`,
-      )
-        .then(() => true)
-        .catch(() => false);
-      if (hasCommit) {
-        baseCommit = syncedCommitHash;
-      } else {
-        const fetched = await git('fetch', '--depth', '1', 'origin', syncedCommitHash)
-          .then(() => true)
-          .catch(() => false);
-        if (fetched) baseCommit = syncedCommitHash;
-      }
-    }
-    baseCommit ??=
-      source.type === 'local' ? LOCAL_SAVED_REF : await githubReviewBase(git, source.branch);
-    const tracked = await git(
-      'diff',
-      '--relative',
-      '--name-only',
-      '-z',
-      baseCommit,
-      '--',
-      relativePath,
-    );
-    if (tracked.split('\0').some(Boolean)) return true;
-    const untracked = await git(
-      'ls-files',
-      '--others',
-      '--exclude-standard',
-      '-z',
-      '--',
-      relativePath,
-    );
-    return untracked.split('\0').some(Boolean);
-  }
-
   /**
    * Unpack the local snapshot, or restore or clone the repository, into a freshly prepared
    * workspace. Without a course ID, which an older PrairieLearn does not send, the repository is

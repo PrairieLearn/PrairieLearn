@@ -41,12 +41,13 @@ import {
 } from '@prairielearn/course-agent-types';
 
 import {
+  PREVIEW_ORIGIN,
   buildPlTargetUrl,
   isAllowedCoursePreviewPath,
   parsePreviewPath,
   sanitizePreviewResponse,
 } from '../browser/preview-requests.js';
-import { QuestionBrowser } from '../browser/question-browser.js';
+import { QuestionPreviewSession } from '../browser/question-browser.js';
 import { feedbackReporter, logEvent, reportError } from '../monitoring.js';
 import {
   type AgentFeedback,
@@ -93,7 +94,6 @@ import { getCourseData, listCourseDatasets } from './course-data.js';
 import { buildInstructions, describePageLocation } from './instructions.js';
 import { resolveNavigation } from './navigation.js';
 import { authHeaders } from './prairielearn.js';
-import { previewQuestion } from './question-preview.js';
 import { generateTitle } from './title.js';
 
 // PrairieLearn proxies chat sockets through a load balancer that closes connections after 60 s
@@ -364,7 +364,7 @@ type ConversationRecord = RecordData &
   );
 
 interface ActiveTurn {
-  browser: QuestionBrowser;
+  browser: QuestionPreviewSession;
   /** Authorizes this turn's model requests; requests made outside a turn are refused. */
   executionId: string;
   requestId: string;
@@ -1102,15 +1102,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   }
 
   /** Proxies question preview requests for this course during an active turn. */
-  async proxyPreviewRequest(
-    request: {
-      method: string;
-      pathAndSearch: string;
-      contentType: string | null;
-      body: ArrayBuffer | null;
-    },
-    executionId: string,
-  ): Promise<Response> {
+  async proxyPreviewRequest(request: Request, executionId: string): Promise<Response> {
     if (
       this.active?.executionId !== executionId ||
       this.active.finishing ||
@@ -1123,17 +1115,27 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     if (!context.courseId) {
       return new Response('Forbidden', { status: 403 });
     }
-    const parsed = parsePreviewPath(request.pathAndSearch);
+    const url = new URL(request.url);
+    if (url.origin !== PREVIEW_ORIGIN) return new Response('Forbidden', { status: 403 });
+    const parsed = parsePreviewPath(url.pathname + url.search);
     if (!parsed || !isAllowedCoursePreviewPath(context.courseId, request.method, parsed.pathname)) {
       return new Response('Forbidden', { status: 403 });
     }
     const target = buildPlTargetUrl(context.plUrl, parsed.pathname, parsed.search);
     const headers: Record<string, string> = { ...authHeaders(context) };
-    if (request.contentType) headers['Content-Type'] = request.contentType;
+    const contentType = request.headers.get('content-type');
+    if (contentType) headers['Content-Type'] = contentType;
+    let body: ArrayBuffer | undefined;
+    if (request.method === 'POST') {
+      body = await request.arrayBuffer();
+      if (body.byteLength > 5 * 1024 * 1024) {
+        return new Response('Payload Too Large', { status: 413 });
+      }
+    }
     const response = await fetch(target, {
       method: request.method,
       headers,
-      body: request.method === 'POST' ? request.body : undefined,
+      body,
       redirect: 'manual',
       signal: AbortSignal.timeout(30_000),
     });
@@ -1304,22 +1306,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
         migrateAssessmentAllowAccess: (request) =>
           migrateAssessmentAllowAccess({ ...this.prairieLearnContext(), request }),
-        previewQuestion: ({ question }) => {
-          const browser = this.questionBrowser;
-          return browser.run(() =>
-            previewQuestion({
-              context: this.prairieLearnContext(),
-              sandbox: this.sandbox,
-              source: this.record.config,
-              question,
-              open: (url, prefix) => browser.open(url, prefix),
-            }),
-          );
-        },
-        browserTool: (tool, actions, viewport) => {
-          const browser = this.questionBrowser;
-          return browser.run(() => browser.execute(tool, actions, viewport));
-        },
+        previewQuestion: ({ question }) => this.questionBrowser.open(question),
+        browserTool: (code) => this.questionBrowser.execute(code),
+        browserSpec: () => this.questionBrowser.spec(),
         requestCourseAction: (request) => this.requestCourseAction(request),
       },
       (target) => resolveNavigation(this.prairieLearnContext(), target),
@@ -1405,7 +1394,12 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       log,
     });
     const active: ActiveTurn = {
-      browser: new QuestionBrowser(this.env, this.name, executionId),
+      browser: new QuestionPreviewSession(
+        this.env,
+        this.ctx.storage,
+        this.prairieLearnContext(),
+        executionId,
+      ),
       executionId,
       requestId: options.requestId,
       startedAt,

@@ -651,7 +651,6 @@ export const QuestionPreviewResponseSchema = z.object({
   title: z.string().nullable(),
   previewPath: z.string().startsWith('/pl/'),
   assetsPrefix: z.string().startsWith('/').optional(),
-  commitHash: z.string().nullable().optional(),
   syncErrors: z.string().nullable(),
   syncWarnings: z.string().nullable(),
   diagnostics: z.array(QuestionPreviewDiagnosticSchema),

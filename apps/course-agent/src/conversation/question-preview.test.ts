@@ -9,9 +9,8 @@ import {
   parsePreviewPath,
   sanitizePreviewResponse,
 } from '../browser/preview-requests.js';
-import type { CourseSandbox } from '../sandbox/sandbox.js';
 
-import { previewQuestion } from './question-preview.js';
+import { resolveQuestionPreview } from './question-preview.js';
 
 describe('question preview helpers', () => {
   it('normalizes question directory paths including bare questions/', () => {
@@ -21,11 +20,13 @@ describe('question preview helpers', () => {
   });
 
   it('rejects scheme-relative and backslash paths to prevent SSRF', () => {
-    expect(parsePreviewPath('/pl/course/1/course_agent/tools/question/4/preview?x=1')?.href).toBe(
-      'http://preview.internal/pl/course/1/course_agent/tools/question/4/preview?x=1',
-    );
     expect(
-      parsePreviewPath('///evil.example.com/pl/course/1/course_agent/tools/question/4/preview'),
+      parsePreviewPath('/pl/course/1/course_agent/tools/preview/question/4/preview?x=1')?.href,
+    ).toBe('http://preview.internal/pl/course/1/course_agent/tools/preview/question/4/preview?x=1');
+    expect(
+      parsePreviewPath(
+        '///evil.example.com/pl/course/1/course_agent/tools/preview/question/4/preview',
+      ),
     ).toBeNull();
     expect(parsePreviewPath('//evil.example.com/assets/app.js')).toBeNull();
     expect(parsePreviewPath('/\\evil.example.com/assets/app.js')).toBeNull();
@@ -50,42 +51,42 @@ describe('question preview helpers', () => {
       isAllowedCoursePreviewPath(
         '10',
         'GET',
-        '/pl/course/10/course_agent/tools/question/4/preview',
+        '/pl/course/10/course_agent/tools/preview/question/4/preview',
       ),
     ).toBe(true);
     expect(
       isAllowedCoursePreviewPath(
         '10',
         'POST',
-        '/pl/course/10/course_agent/tools/question/4/preview/',
+        '/pl/course/10/course_agent/tools/preview/question/4/preview/',
       ),
     ).toBe(true);
     expect(
       isAllowedCoursePreviewPath(
         '10',
         'GET',
-        '/pl/course/10/course_agent/tools/question/4/clientFilesQuestion/diagram.png',
+        '/pl/course/10/course_agent/tools/preview/question/4/clientFilesQuestion/diagram.png',
       ),
     ).toBe(true);
     expect(
       isAllowedCoursePreviewPath(
         '10',
         'GET',
-        '/pl/course/10/course_agent/tools/clientFilesCourse/shared.png',
+        '/pl/course/10/course_agent/tools/preview/clientFilesCourse/shared.png',
       ),
     ).toBe(true);
     expect(
       isAllowedCoursePreviewPath(
         '10',
         'GET',
-        '/pl/course/10/course_agent/tools/sharedElements/course/2/elements/el/el.js',
+        '/pl/course/10/course_agent/tools/preview/sharedElements/course/2/elements/el/el.js',
       ),
     ).toBe(true);
     expect(
       isAllowedCoursePreviewPath(
         '10',
         'GET',
-        '/pl/course/99/course_agent/tools/question/4/preview',
+        '/pl/course/99/course_agent/tools/preview/question/4/preview',
       ),
     ).toBe(false);
     expect(
@@ -102,7 +103,7 @@ describe('question preview helpers', () => {
       new Response(null, {
         status: 302,
         headers: {
-          Location: '/pl/course/1/course_agent/tools/question/4/preview?variant_id=8',
+          Location: '/pl/course/1/course_agent/tools/preview/question/4/preview?variant_id=8',
           'Set-Cookie': 'pl2_session=secret',
         },
       }),
@@ -110,7 +111,7 @@ describe('question preview helpers', () => {
     );
     expect(sanitized.headers.get('Set-Cookie')).toBeNull();
     expect(sanitized.headers.get('Location')).toBe(
-      'http://preview.internal/pl/course/1/course_agent/tools/question/4/preview?variant_id=8',
+      'http://preview.internal/pl/course/1/course_agent/tools/preview/question/4/preview?variant_id=8',
     );
 
     const external = sanitizePreviewResponse(
@@ -123,79 +124,28 @@ describe('question preview helpers', () => {
     expect(external.headers.get('Location')).toBe('https://evil.example/phish');
   });
 
-  it('opens a preview, passes synced commit hash, and distinguishes old PL servers', async () => {
-    const commitHash = 'b'.repeat(40);
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(
-        Response.json({
-          questionId: '42',
-          qid: 'addVectors',
-          title: 'Add two vectors',
-          previewPath: '/pl/course/1/course_agent/tools/question/42/preview',
-          assetsPrefix: '/custom-assets',
-          commitHash,
-          syncErrors: null,
-          syncWarnings: 'Unused tag',
-          diagnostics: [
-            {
-              line: 5,
-              column: 3,
-              severity: 'warning',
-              message: 'Use pl-figure instead of img.',
-            },
-          ],
-        }),
-      )
-      .mockResolvedValueOnce(Response.json({ message: 'Not found.' }, { status: 404 }));
-
-    const open = vi.fn(async () => 'Rendered snapshot');
-    const hasUnsavedPathChanges = vi.fn(async () => true);
-    const sandbox = { hasUnsavedPathChanges } as unknown as DurableObjectStub<CourseSandbox>;
-    const context = {
-      plUrl: 'https://pl.test',
-      serviceToken: 'tok',
-      conversationId: 'conv-1',
-      courseId: '1',
-    };
-    const source = { type: 'github' as const, repository: 'Org/course', branch: 'main' };
-
+  it('reports the synced version without claiming the sandbox matches it', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({
+        questionId: '42',
+        qid: 'addVectors',
+        title: 'Add vectors',
+        previewPath: '/pl/course/1/course_agent/tools/preview/question/42/preview',
+        syncErrors: null,
+        syncWarnings: 'warning',
+        diagnostics: [{ line: 1, column: 2, severity: 'error', message: 'invalid' }],
+      }),
+    );
     try {
-      const reply = await previewQuestion({
-        context,
-        sandbox,
-        source,
-        question: 'questions/addVectors/',
-        open,
-      });
-
-      expect(reply.success).toBe(true);
-      expect(hasUnsavedPathChanges).toHaveBeenCalledWith(
-        source,
+      const preview = await resolveQuestionPreview(
+        { courseId: '1', plUrl: 'https://pl.test', serviceToken: 'test', conversationId: 'id' },
         'questions/addVectors',
-        commitHash,
       );
-      expect(reply.text).toContain('Rendered snapshot');
-      expect(open).toHaveBeenCalledWith(
-        'http://preview.internal/pl/course/1/course_agent/tools/question/42/preview',
-        '/custom-assets',
-      );
-      expect(reply.text).toContain('has unsaved edits in your checkout');
-      expect(reply.text).toContain('line 5:3 [warning] Use pl-figure instead of img.');
-
-      const oldServer = await previewQuestion({
-        context,
-        sandbox,
-        source,
-        question: 'addVectors',
-        open,
-      });
-      expect(oldServer).toEqual({
-        success: false,
-        text: 'Question previews are not available on this PrairieLearn server yet.',
-      });
+      expect(preview.text).toContain('version synced to PrairieLearn');
+      expect(preview.text).toContain('warning');
+      expect(preview.text).toContain('invalid');
     } finally {
-      fetchSpy.mockRestore();
+      spy.mockRestore();
     }
   });
 });

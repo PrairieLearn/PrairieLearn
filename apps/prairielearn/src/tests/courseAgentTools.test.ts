@@ -643,7 +643,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal(previewMeta.qid, 'addNumbers');
     assert.equal(
       previewMeta.previewPath,
-      `/pl/course/1/course_agent/tools/question/${previewMeta.questionId}/preview`,
+      `/pl/course/1/course_agent/tools/preview/question/${previewMeta.questionId}/preview`,
     );
 
     const previewUrl = `${locals.siteUrl}${previewMeta.previewPath}`;
@@ -687,6 +687,18 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.isNotNull(variantMatch);
     const variantId = variantMatch[1];
 
+    const invalid = await fetch(previewUrl, {
+      method: 'POST',
+      headers: owner,
+      body: new URLSearchParams({ __action: 'grade', __variant_id: 'invalid' }),
+    });
+    assert.equal(invalid.status, 400);
+    const studentFile = await fetch(
+      `${toolsUrl}/preview/question/${previewMeta.questionId}/generatedFilesQuestion/variant/${studentVariantId}/image.png`,
+      { headers: owner },
+    );
+    assert.equal(studentFile.status, 403);
+
     const gradeRes = await fetch(previewUrl, {
       method: 'POST',
       headers: {
@@ -721,7 +733,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal(graphMetaRes.status, 200);
     const graphMeta = await graphMetaRes.json();
     const fileRes = await fetch(
-      `${toolsUrl}/question/${graphMeta.questionId}/clientFilesQuestion/graph.png`,
+      `${toolsUrl}/preview/question/${graphMeta.questionId}/clientFilesQuestion/graph.png`,
       { headers: owner },
     );
     assert.equal(fileRes.status, 200);

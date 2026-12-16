@@ -18,68 +18,6 @@ const isCourseData = (call: ToolCall) =>
 /** Reading its skills is how the agent checks how this kind of work is done. */
 const usesSkills = (call: ToolCall) => call.kind === 'command' && call.command.includes(SKILLS_DIR);
 
-const InteractionSchema = z.object({
-  actions: z
-    .array(
-      z.object({
-        type: z.enum(['click', 'fill', 'select', 'press']),
-        target: z.object({ name: z.string().optional() }),
-        key: z.string().optional(),
-      }),
-    )
-    .min(1),
-});
-
-function browserActions(text: string): Action[] {
-  try {
-    return InteractionSchema.parse(JSON.parse(text)).actions.map(
-      ({ type, target, key }): Action => {
-        const name = target.name ? ['“' + target.name + '”'] : null;
-        switch (type) {
-          case 'fill':
-            return {
-              verb: type,
-              subject: name ?? ['an input'],
-              tally: { noun: 'input' },
-              showsArguments: true,
-            };
-          case 'click':
-            return {
-              verb: type,
-              subject: name ?? ['a control'],
-              tally: { noun: 'control' },
-              showsArguments: true,
-            };
-          case 'select':
-            return {
-              verb: type,
-              subject: ['an option'],
-              tally: { noun: 'option' },
-              showsArguments: true,
-            };
-          case 'press':
-            return {
-              verb: type,
-              subject: [key ?? 'a key'],
-              tally: { noun: 'key' },
-              showsArguments: true,
-            };
-        }
-      },
-    );
-  } catch {
-    // The arguments may be incomplete while streaming, or clipped in history.
-    return [
-      {
-        verb: 'interact with',
-        subject: ['the question'],
-        tally: { words: 'the question' },
-        showsArguments: true,
-      },
-    ];
-  }
-}
-
 const PreviewArgumentsSchema = z.object({ question: z.string().min(1) });
 
 /** Each verb a step can take, as staff read it while the step runs and once it is done. */
@@ -98,12 +36,6 @@ const VERBS = {
   call: ['Calling', 'Called'],
   check: ['Checking', 'Checked'],
   preview: ['Previewing', 'Previewed'],
-  inspect: ['Inspecting', 'Inspected'],
-  capture: ['Capturing', 'Captured'],
-  fill: ['Filling', 'Filled'],
-  click: ['Clicking', 'Clicked'],
-  select: ['Selecting', 'Selected'],
-  press: ['Pressing', 'Pressed'],
   'interact with': ['Interacting with', 'Interacted with'],
   'look up': ['Looking up', 'Looked up'],
   summarize: ['Summarizing', 'Summarized'],
@@ -286,28 +218,14 @@ function classify(call: ToolCall): Action[] {
         return [{ verb: 'look up', subject: [words], tally: { words } }];
       }
       if (call.server === 'question_browser') {
-        if (call.tool === 'interact') return browserActions(call.arguments.text);
-        if (call.tool === 'snapshot') {
-          return [
-            {
-              verb: 'inspect',
-              subject: ['the question'],
-              tally: { words: 'the question' },
-              showsArguments: true,
-            },
-          ];
-        }
-        if (call.tool === 'screenshot') {
-          const all = /"viewport"\s*:\s*"all"/.test(call.arguments.text);
-          return [
-            {
-              verb: all ? 'check' : 'capture',
-              subject: all ? ['question layout at 3 screen sizes'] : ['a screenshot'],
-              tally: all ? { words: 'question layout at 3 screen sizes' } : { noun: 'screenshot' },
-              showsArguments: true,
-            },
-          ];
-        }
+        return [
+          {
+            verb: 'interact with',
+            subject: ['the question'],
+            tally: { words: 'the question' },
+            showsArguments: true,
+          },
+        ];
       }
       if (call.server === null && call.tool === 'preview_question') {
         let question: string | undefined;
@@ -769,24 +687,6 @@ function toolCallDetails(call: ToolCall) {
         </>
       );
     case 'tool': {
-      if (
-        call.server === 'question_browser' &&
-        call.tool === 'interact' &&
-        call.status === 'completed'
-      ) {
-        const actions = browserActions(call.arguments.text);
-        if (actions.length < 2) return null;
-        return (
-          <ol className="small mb-0">
-            {actions.map((action, i) => (
-              // oxlint-disable-next-line react/no-array-index-key
-              <li key={i}>
-                <ClauseLabel clauses={[action]} wordFor={(verb) => VERBS[verb][1]} />
-              </li>
-            ))}
-          </ol>
-        );
-      }
       const args = argumentsAddDetail(call);
       if (!args && !call.output && !call.error) return null;
       return (

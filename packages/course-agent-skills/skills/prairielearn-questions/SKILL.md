@@ -23,8 +23,8 @@ The staff request decides what the question asks. The course's existing question
    - nothing gives away the answer or how to get it, unless the request asks for that.
 6. When the question is already synced in PrairieLearn (such as an existing question you are debugging or reviewing, or a new/edited question after `request_changes` saves and syncs it), verify the live preview with `preview_question`:
    - check any HTML lint diagnostics or sync errors/warnings returned by `preview_question`;
-   - use the returned snapshot to locate controls by exact role and name or CSS selector. Use `question_browser.interact` to enter answers and click **Save & Grade**. Test a wrong and a correct answer and try **New variant**;
-   - check the updated snapshot for feedback and browser errors. Use `question_browser.snapshot` to refresh it and `question_browser.screenshot` to inspect MathJax, figures, and layout. Use `viewport: "all"` for diagrams, tables, and responsive layout reviews. A snapshot is enough for grading checks.
+   - use `question_browser.run` to inspect the active tab, enter answers, and click **Save & Grade**. Read the resulting feedback after navigation. Test a wrong and a correct answer and try **New variant**;
+   - capture screenshots when checking figures, MathJax, or layout. For responsive reviews, compare the same variant at 600, 900, and 1200 CSS pixels. Reading the page text is usually enough for grading checks.
    - finish testing one question before opening another. Reopen the preview in a new turn.
 7. In your summary, name each course pattern you deliberately didn't follow and why, for example "the existing questions put the input inside the question panel, which hides the correct answer after grading, so this one puts it outside". Offer to fix the pattern in other questions instead of fixing it unasked.
 

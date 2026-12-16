@@ -1,6 +1,9 @@
 import { Buffer } from 'node:buffer';
 
-import type { Route } from 'playwright-core';
+import { connect } from '@cloudflare/playwright';
+import type { Browser } from 'agents/browser';
+import type { Browser as LocalBrowser, Route } from 'playwright-core';
+import { z } from 'zod';
 
 import { PREVIEW_ORIGIN } from './preview-requests.js';
 
@@ -45,4 +48,36 @@ export async function routeLocal(route: Route, outbound: Fetcher) {
     headers,
     body: Buffer.from(await response.arrayBuffer()),
   });
+}
+
+// Miniflare has no outboundByHost. Keep Playwright attached to intercept
+// requests while Cloudflare's browserTool drives the same tab via CDP.
+export async function attachLocalRouting(browser: Browser, binding: BrowserRun, outbound: Fetcher) {
+  const { sessionId } = await browser.resolve();
+  const local: LocalBrowser = await connect(binding, sessionId);
+  try {
+    const context = await local.newContext({
+      serviceWorkers: 'block',
+      acceptDownloads: false,
+      viewport: { width: 900, height: 800 },
+    });
+    await context.routeWebSocket('**/*', (socket) => socket.close());
+    await context.route('**/*', (route) => routeLocal(route, outbound));
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    const { targetInfo } = z
+      .object({ targetInfo: z.object({ targetId: z.string() }) })
+      .parse(await cdp.send('Target.getTargetInfo'));
+    await cdp.detach();
+    const session = browser.session();
+    try {
+      await session.attachToTarget({ targetId: targetInfo.targetId });
+    } finally {
+      await session.close();
+    }
+    return local;
+  } catch (error) {
+    await local.close();
+    throw error;
+  }
 }

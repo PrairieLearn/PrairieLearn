@@ -249,7 +249,10 @@ export function toolCallFromItem(
           phase === 'completed' && item.success === false ? 'failed' : status(phase, item.status),
         server: item.namespace,
         tool: item.tool,
-        arguments: clip(json(item.arguments), keep(ARGUMENT_CHARS)),
+        arguments: clip(
+          item.namespace === 'question_browser' ? '{}' : json(item.arguments),
+          keep(ARGUMENT_CHARS),
+        ),
         output: output ? clip(output, keep(OUTPUT_CHARS)) : null,
         error: null,
       };

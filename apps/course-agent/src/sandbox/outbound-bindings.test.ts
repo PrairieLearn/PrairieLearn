@@ -156,26 +156,27 @@ it('fetches static assets without credentials and forwards preview routes to Con
 
     const previewRes = await outbound.fetch(
       new Request(
-        'http://preview.internal/pl/course/1/course_agent/tools/question/5/preview?variant_id=9',
+        'http://preview.internal/pl/course/1/course_agent/tools/preview/question/5/preview?variant_id=9',
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Authorization: 'untrusted',
+          },
           body: '__action=grade&ans=42',
         },
       ),
     );
     expect(previewRes.status).toBe(200);
     expect(proxyPreviewRequest).toHaveBeenCalledOnce();
-    const [forwarded, execId] = proxyPreviewRequest.mock.calls[0] as unknown as [
-      { method: string; pathAndSearch: string; contentType: string | null; body: ArrayBuffer },
-      string,
-    ];
+    const [forwarded, execId] = proxyPreviewRequest.mock.calls[0] as unknown as [Request, string];
     expect(execId).toBe('e');
+    expect(forwarded.headers.get('authorization')).toBeNull();
     expect(forwarded.method).toBe('POST');
-    expect(forwarded.pathAndSearch).toBe(
-      '/pl/course/1/course_agent/tools/question/5/preview?variant_id=9',
+    expect(forwarded.url).toBe(
+      'http://preview.internal/pl/course/1/course_agent/tools/preview/question/5/preview?variant_id=9',
     );
-    expect(new TextDecoder().decode(forwarded.body)).toBe('__action=grade&ans=42');
+    expect(await forwarded.text()).toBe('__action=grade&ans=42');
   } finally {
     fetchSpy.mockRestore();
   }

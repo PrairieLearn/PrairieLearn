@@ -18,6 +18,7 @@
     "PL_SERVICE_URL": "http://localhost:3000"
   },
   "browser": { "binding": "BROWSER" },
+  "worker_loaders": [{ "binding": "LOADER" }],
   "version_metadata": {
     "binding": "VERSION_METADATA"
   },
@@ -138,6 +139,7 @@
         }
       ],
       "browser": { "binding": "BROWSER" },
+      "worker_loaders": [{ "binding": "LOADER" }],
       "version_metadata": {
         "binding": "VERSION_METADATA"
       }
@@ -203,6 +205,7 @@
         }
       ],
       "browser": { "binding": "BROWSER" },
+      "worker_loaders": [{ "binding": "LOADER" }],
       "version_metadata": {
         "binding": "VERSION_METADATA"
       }

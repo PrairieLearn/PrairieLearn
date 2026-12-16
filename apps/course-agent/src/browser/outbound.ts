@@ -8,8 +8,6 @@ import {
   sanitizePreviewResponse,
 } from './preview-requests.js';
 
-const MAX_PREVIEW_POST_BYTES = 5 * 1024 * 1024;
-
 /** Routes preview.internal static assets without credentials and preview pages through Conversation. */
 export class CourseAgentPreviewOutbound extends WorkerEntrypoint<
   Env,
@@ -28,24 +26,15 @@ export class CourseAgentPreviewOutbound extends WorkerEntrypoint<
       });
       return sanitizePreviewResponse(response, this.env.PL_SERVICE_URL);
     }
-    if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'POST') {
-      return new Response('Forbidden', { status: 403 });
-    }
-    let body: ArrayBuffer | null = null;
-    if (request.method === 'POST') {
-      body = await request.arrayBuffer();
-      if (body.byteLength > MAX_PREVIEW_POST_BYTES) {
-        return new Response('Payload Too Large', { status: 413 });
-      }
-    }
     const conversation = this.env.Conversation.getByName(this.ctx.props.conversationId);
+    // The incoming request can carry a non-serializable AbortSignal. Forward only
+    // the body and its encoding, never browser credentials or the request signal.
+    const contentType = request.headers.get('Content-Type');
     return conversation.proxyPreviewRequest(
-      {
-        method: request.method,
-        pathAndSearch: url.pathname + url.search,
-        contentType: request.headers.get('Content-Type'),
-        body,
-      },
+      new Request(request, {
+        signal: null,
+        headers: contentType ? { 'Content-Type': contentType } : {},
+      }),
       this.ctx.props.executionId,
     );
   }

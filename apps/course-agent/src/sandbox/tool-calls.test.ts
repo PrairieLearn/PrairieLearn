@@ -7,14 +7,14 @@ describe('tool call history parts', () => {
     const item = {
       type: 'dynamicToolCall',
       namespace: 'question_browser',
-      tool: 'snapshot',
+      tool: 'run',
       status: 'completed',
       arguments: {},
       success: true,
       contentItems: [{ type: 'inputText', text: 'Question contents' }],
     };
     expect(toolCallFromItem('completed', item)).toMatchObject({
-      tool: 'snapshot',
+      tool: 'run',
       output: null,
     });
     expect(
@@ -26,13 +26,13 @@ describe('tool call history parts', () => {
     ).toMatchObject({ status: 'failed', output: { text: 'Session expired' } });
   });
 
-  it('keeps only the screenshot request in chat history', () => {
+  it('keeps browser code and screenshots out of chat history', () => {
     const call = toolCallFromItem('completed', {
       type: 'dynamicToolCall',
       namespace: 'question_browser',
-      tool: 'screenshot',
+      tool: 'run',
       status: 'completed',
-      arguments: { viewport: 'all' },
+      arguments: { code: 'async () => 42' },
       success: true,
       contentItems: [
         { type: 'inputText', text: 'compact (600 px)' },
@@ -43,9 +43,9 @@ describe('tool call history parts', () => {
       v: 1,
       kind: 'tool',
       server: 'question_browser',
-      tool: 'screenshot',
+      tool: 'run',
       status: 'completed',
-      arguments: { text: JSON.stringify({ viewport: 'all' }, null, 2), omitted: 0 },
+      arguments: { text: '{}', omitted: 0 },
       output: null,
       error: null,
     });

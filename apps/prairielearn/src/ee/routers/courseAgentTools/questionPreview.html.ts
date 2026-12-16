@@ -1,8 +1,9 @@
-import { html, unsafeHtml } from '@prairielearn/html';
+import { html } from '@prairielearn/html';
 
 import { BaseHeadContents } from '../../../components/HeadContents.js';
 import { QuestionContainer } from '../../../components/QuestionContainer.js';
-import { assetPath, compiledScriptTag, nodeModulesAssetPath } from '../../../lib/assets.js';
+import { QuestionPreviewScripts } from '../../../components/QuestionPreviewScripts.js';
+import { compiledScriptTag } from '../../../lib/assets.js';
 import type { UntypedResLocals } from '../../../lib/res-locals.types.js';
 
 export function CourseAgentQuestionPreview({ resLocals }: { resLocals: UntypedResLocals }) {
@@ -15,27 +16,7 @@ export function CourseAgentQuestionPreview({ resLocals }: { resLocals: UntypedRe
           pageTitle: 'Question Preview',
           pageNote: resLocals.question.qid ?? undefined,
         })}
-        ${compiledScriptTag('application.ts')}
-        <meta
-          name="mathjax-fonts-path"
-          content="${nodeModulesAssetPath('@mathjax/mathjax-newcm-font')}"
-        />
-        ${compiledScriptTag('question.ts')}
-        <script defer src="${nodeModulesAssetPath('mathjax/tex-svg.js')}"></script>
-        <script>
-          document.urlPrefix = '${resLocals.urlPrefix}';
-        </script>
-        ${
-          resLocals.question.type !== 'Freeform'
-            ? html`
-                <script src="${nodeModulesAssetPath('lodash/lodash.min.js')}"></script>
-                <script src="${assetPath('javascripts/require.js')}"></script>
-                <script src="${assetPath('localscripts/question.js')}"></script>
-                <script src="${assetPath('localscripts/questionCalculation.js')}"></script>
-              `
-            : ''
-        }
-        ${unsafeHtml(resLocals.extraHeadersHtml)}
+        ${compiledScriptTag('application.ts')} ${QuestionPreviewScripts({ resLocals })}
       </head>
       <body>
         <main id="content" class="container-fluid p-3">
