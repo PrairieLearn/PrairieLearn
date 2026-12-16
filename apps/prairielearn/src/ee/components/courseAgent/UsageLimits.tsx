@@ -9,8 +9,6 @@ import { OverlayTrigger } from '@prairielearn/ui';
 import { useTRPC } from '../../../trpc/course/context.js';
 import type { CourseAgentBillingStatus } from '../../lib/course-agent/subscriptions.js';
 
-import { formatMultiplier } from './UpgradePlanModal.js';
-
 type UsageLimitWindow = 'session' | 'week';
 
 interface UsageLimitEntry {
@@ -191,16 +189,11 @@ export function UsageLimitIndicator({
   if (!primary) return null;
 
   const subscription = billing?.subscription ?? null;
-  const canOpenPlanModal = Boolean(billing?.canUpgrade && onOpenUpgrade);
+  const canOpenPlanModal = Boolean(billing?.canChangePlan && onOpenUpgrade);
   const hasInteractiveActions = Boolean(
     billing && (canOpenPlanModal || (billing.canManageSubscription && onManagePlan)),
   );
-  const planBadgeText = billing
-    ? billing.currentMultiplier > 1
-      ? `${billing.currentPlanName} · ${formatMultiplier(billing.currentMultiplier)}`
-      : billing.currentPlanName
-    : null;
-
+  const planBadgeText = billing?.currentPlanName;
   const popoverHeader = (
     <div className="d-flex align-items-center justify-content-between gap-2">
       <span>Scout usage</span>
@@ -287,7 +280,7 @@ export function UsageLimitIndicator({
                 onOpenUpgrade();
               }}
             >
-              Upgrade plan
+              {subscription ? 'Change plan' : 'Upgrade plan'}
             </Button>
           )}
           {billing.canManageSubscription && onManagePlan && (

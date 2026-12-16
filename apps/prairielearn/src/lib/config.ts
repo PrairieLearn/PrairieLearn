@@ -676,7 +676,6 @@ export const ConfigSchema = z.object({
         sessionLimitDollars: z.number().positive(),
         weeklyLimitDollars: z.number().positive(),
         stripeProductId: z.string().min(1).optional(),
-        highlight: z.boolean().optional(),
       }),
     )
     .min(1)

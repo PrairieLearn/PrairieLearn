@@ -12,10 +12,6 @@ import { useTRPC as useUserTRPC } from '../../../trpc/user/context.js';
 import type { CourseAgentBillingError } from '../../../trpc/user/course-agent-billing.js';
 import { formatStripePrice } from '../../lib/billing/stripe.shared.js';
 
-export function formatMultiplier(multiplier: number): string {
-  return `${multiplier}×`;
-}
-
 function formatPriceAmount(unitAmountCents: number): string {
   return unitAmountCents % 100 === 0
     ? `$${unitAmountCents / 100}`
@@ -118,6 +114,7 @@ export function UpgradePlanModal({
 
   const subscription = billing?.subscription ?? null;
   const activePlanId = subscription?.planId ?? 'free';
+  const currentIndex = billing?.plans.findIndex((p) => p.id === activePlanId) ?? -1;
   const columnCount = Math.min(3, 1 + (billing?.plans.length ?? 0));
 
   const startPlanChange = (planId: string) => {
@@ -147,12 +144,12 @@ export function UpgradePlanModal({
       onHide={onHide}
     >
       <Modal.Header closeButton>
-        <Modal.Title id="scout-upgrade-modal-title">Upgrade Scout</Modal.Title>
+        <Modal.Title id="scout-upgrade-modal-title">
+          {subscription ? 'Change Scout plan' : 'Upgrade Scout'}
+        </Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        <p className="text-body-secondary mb-3">
-          Choose a plan for higher Scout usage limits across all your courses.
-        </p>
+        <p className="text-body-secondary mb-3">Your Scout plan applies across all your courses.</p>
 
         {subscription?.status === 'past_due' && (
           <Alert variant="warning" className="d-flex flex-wrap align-items-center gap-2">
@@ -166,6 +163,16 @@ export function UpgradePlanModal({
           </Alert>
         )}
 
+        {billing?.scheduledPlanName && subscription?.currentPeriodEnd && (
+          <Alert variant="info">
+            Your {subscription.planName} plan changes to {billing.scheduledPlanName} on{' '}
+            {formatDateFriendly(subscription.currentPeriodEnd, timezone, {
+              dateOnly: true,
+              includeTz: false,
+            })}
+            .
+          </Alert>
+        )}
         {subscription?.cancelAtPeriodEnd && subscription.currentPeriodEnd && (
           <Alert variant="info" className="d-flex flex-wrap align-items-center gap-2">
             <span className="flex-grow-1">
@@ -219,15 +226,15 @@ export function UpgradePlanModal({
                   <div className="fs-4 fw-semibold mb-2">
                     $0 <span className="fs-6 fw-normal text-body-secondary">/ month</span>
                   </div>
-                  <p className="small text-body-secondary mb-3">Standard usage limits</p>
+                  <p className="small text-body-secondary mb-3">For occasional use</p>
                   <ul className="list-unstyled small d-flex flex-column gap-2 mb-4 flex-grow-1">
                     <li>
                       <i className="bi bi-check2 text-success me-2" aria-hidden="true" />
-                      5-hour and weekly usage windows
+                      Limited Scout usage
                     </li>
                     <li>
                       <i className="bi bi-check2 text-success me-2" aria-hidden="true" />
-                      Shared across all your courses
+                      Shared across courses
                     </li>
                   </ul>
                   <Button variant="outline-secondary" size="sm" className="w-100" disabled>
@@ -237,31 +244,19 @@ export function UpgradePlanModal({
               </div>
             </div>
 
-            {billing.plans.map((plan) => {
+            {billing.plans.map((plan, index) => {
               const isCurrent = activePlanId === plan.id;
               const currentPrice = isCurrent ? subscription : null;
-              const isUpgrade = !subscription || plan.multiplier > subscription.multiplier;
+              const isUpgrade = index > currentIndex;
+              const highestTier = index > 0 && index === billing.plans.length - 1;
               const isPending = isRedirecting && pendingPlanId === plan.id;
               return (
                 <div key={plan.id} className="col">
-                  <div
-                    className={clsx(
-                      'card h-100',
-                      (isCurrent || (!subscription && plan.highlight)) && 'border-primary',
-                    )}
-                  >
+                  <div className={clsx('card h-100', isCurrent && 'border-primary')}>
                     <div className="card-body d-flex flex-column">
                       <div className="d-flex align-items-center justify-content-between gap-2 mb-1">
                         <h3 className="h5 mb-0">{plan.name}</h3>
-                        {isCurrent ? (
-                          <Badge bg="primary">Current</Badge>
-                        ) : (
-                          plan.highlight && (
-                            <Badge bg="primary-subtle" text="primary-emphasis">
-                              Popular
-                            </Badge>
-                          )
-                        )}
+                        {isCurrent && <Badge bg="primary">Current</Badge>}
                       </div>
                       <div className="fs-4 fw-semibold mb-2">
                         {formatPriceAmount(currentPrice?.unitAmountCents ?? plan.unitAmountCents)}{' '}
@@ -270,16 +265,16 @@ export function UpgradePlanModal({
                         </span>
                       </div>
                       <p className="small text-body-secondary mb-3">
-                        {formatMultiplier(plan.multiplier)} higher usage limits
+                        {highestTier ? 'For intensive projects' : 'For regular use'}
                       </p>
                       <ul className="list-unstyled small d-flex flex-column gap-2 mb-4 flex-grow-1">
                         <li>
                           <i className="bi bi-check2 text-success me-2" aria-hidden="true" />
-                          {formatMultiplier(plan.multiplier)} 5-hour and weekly limits
+                          {highestTier ? 'Highest Scout usage limits' : 'Expanded Scout usage'}
                         </li>
                         <li>
                           <i className="bi bi-check2 text-success me-2" aria-hidden="true" />
-                          Usage resets immediately on upgrade
+                          {index === 0 ? 'Longer work sessions' : 'More room each week'}
                         </li>
                         <li>
                           <i className="bi bi-check2 text-success me-2" aria-hidden="true" />
@@ -290,11 +285,11 @@ export function UpgradePlanModal({
                         <Button variant="outline-secondary" size="sm" className="w-100" disabled>
                           Current plan
                         </Button>
-                      ) : isUpgrade ? (
+                      ) : (
                         <Button
-                          variant={plan.highlight ? 'primary' : 'outline-primary'}
+                          variant={isUpgrade ? 'primary' : 'outline-primary'}
                           size="sm"
-                          disabled={isRedirecting}
+                          disabled={isRedirecting || !billing.canChangePlan}
                           className="w-100"
                           onClick={() => startPlanChange(plan.id)}
                         >
@@ -306,11 +301,7 @@ export function UpgradePlanModal({
                               aria-hidden="true"
                             />
                           )}
-                          Upgrade to {plan.name}
-                        </Button>
-                      ) : (
-                        <Button variant="outline-secondary" size="sm" className="w-100" disabled>
-                          Available after current plan ends
+                          {isUpgrade ? 'Upgrade' : 'Switch'} to {plan.name}
                         </Button>
                       )}
                     </div>
@@ -323,7 +314,9 @@ export function UpgradePlanModal({
       </Modal.Body>
       <Modal.Footer className="d-flex flex-wrap align-items-center justify-content-between gap-2">
         <span className="small text-body-secondary">
-          Billed through Stripe. Unused time is prorated when you upgrade.
+          {subscription
+            ? 'Upgrades are prorated and reset usage immediately. Downgrades start at renewal.'
+            : 'Billed monthly through Stripe. Upgrading resets your usage immediately.'}
         </span>
         {billing?.canManageSubscription && (
           <Button

@@ -47,7 +47,6 @@ const TEST_PLANS = [
     sessionLimitDollars: 10,
     weeklyLimitDollars: 50,
     stripeProductId: PRO_PRODUCT_ID,
-    highlight: true,
   },
   {
     id: 'max',
@@ -55,7 +54,6 @@ const TEST_PLANS = [
     sessionLimitDollars: 40,
     weeklyLimitDollars: 200,
     stripeProductId: MAX_PRODUCT_ID,
-    highlight: false,
   },
 ];
 
@@ -212,6 +210,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         },
       },
       invoices: { list: vi.fn().mockResolvedValue({ data: [] }) },
+      subscriptionSchedules: { retrieve: vi.fn() },
       subscriptions: {
         list: vi.fn().mockReturnValue([]),
         retrieve: vi.fn(),
@@ -543,7 +542,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
       async () => {
         const mockStripe = stubStripeClient();
 
-        // Free user sees Free + Pro (5x) + Max (20x) plans with live Stripe prices.
+        // The catalog exposes prices without publishing the configured limits.
         const local = await trpcClient.courseAgentBilling.status.query();
         expect(local.billing.plans).toEqual([]);
         expect(stripeLib.getDefaultPriceForStripeProduct).not.toHaveBeenCalled();
@@ -553,9 +552,9 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         const initial = await trpcClient.courseAgentBilling.catalog.query();
         expect(initial.billing.currentPlanId).toBe('free');
         expect(initial.billing.canUpgrade).toBe(true);
-        expect(initial.billing.plans.map((p) => [p.id, p.multiplier, p.unitAmountCents])).toEqual([
-          ['pro', 5, 2000],
-          ['max', 20, 10000],
+        expect(initial.billing.plans.map((p) => [p.id, p.unitAmountCents])).toEqual([
+          ['pro', 2000],
+          ['max', 10000],
         ]);
 
         // Two tabs opening Checkout should share one session at the current price.
@@ -702,6 +701,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
             features: expect.objectContaining({
               subscription_update: expect.objectContaining({
                 enabled: true,
+                schedule_at_period_end: { conditions: [{ type: 'decreasing_item_amount' }] },
                 products: [
                   { product: MAX_PRODUCT_ID, prices: [MAX_PRICE_ID] },
                   { product: PRO_PRODUCT_ID, prices: [PRO_PRICE_ID] },
@@ -723,7 +723,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           }),
         );
 
-        // Once on Max, downgrading mid-cycle to Pro is rejected and canUpgrade is false.
+        // Max has no upgrade, but can switch to Pro at the next renewal.
         const maxSub = makeStripeSubscription({
           id: 'sub_trpc_1',
           customerId: 'cus_created_test',
@@ -751,20 +751,55 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect(maxStatus.billing.canUpgrade).toBe(false);
         expect(maxStatus.billing.canManageSubscription).toBe(true);
 
-        await expect(
-          trpcClient.courseAgentBilling.createPortalSession.mutate({
-            targetPlanId: 'pro',
-            returnPath: '/pl/settings',
+        expect(maxStatus.billing.canChangePlan).toBe(true);
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce(maxSub);
+        await trpcClient.courseAgentBilling.createPortalSession.mutate({
+          targetPlanId: 'pro',
+          returnPath: '/pl/settings',
+        });
+        expect(mockStripe.billingPortal.sessions.create).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            flow_data: expect.objectContaining({
+              subscription_update_confirm: expect.objectContaining({
+                items: [{ id: 'si_sub_trpc_1', price: 'price_new_pro', quantity: 1 }],
+              }),
+              after_completion: {
+                type: 'redirect',
+                redirect: { return_url: expect.stringContaining('manage=1') },
+              },
+            }),
           }),
-        ).rejects.toThrow(/Downgrades are not available mid-cycle/);
+        );
+        expect((await trpcClient.courseAgentBilling.status.query()).billing.currentPlanId).toBe(
+          'max',
+        );
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce({
+          ...maxSub,
+          schedule: 'sub_sched_test',
+        });
+        mockStripe.subscriptionSchedules.retrieve.mockResolvedValueOnce({
+          current_phase: { end_date: 1800000000 },
+          phases: [
+            {
+              start_date: 1800000000,
+              items: [{ price: makeStripePrice(PRO_PRICE_ID, PRO_PRODUCT_ID, 2000) }],
+            },
+          ],
+        });
+        expect((await trpcClient.courseAgentBilling.details.query()).billing).toMatchObject({
+          currentPlanId: 'max',
+          scheduledPlanName: 'Pro',
+          canChangePlan: false,
+          canManageSubscription: true,
+        });
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce({
+          ...maxSub,
+          cancel_at_period_end: true,
+        });
         await expect(
-          trpcClient.courseAgentBilling.createCheckout.mutate({
-            planId: 'pro',
-            returnPath: '/pl/settings',
-          }),
-        ).rejects.toThrow(/Downgrades are not available mid-cycle/);
+          trpcClient.courseAgentBilling.createPortalSession.mutate({ targetPlanId: 'pro' }),
+        ).rejects.toThrow(/Refresh/);
 
-        // General Manage subscription portal disables plan switching so downgrades require canceling.
         mockStripe.billingPortal.configurations.create.mockClear();
         const generalPortal = await trpcClient.courseAgentBilling.createPortalSession.mutate({
           returnPath: '/pl/settings',
@@ -789,7 +824,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
             mockStripe.subscriptions.retrieve.mockResolvedValueOnce(maxSub);
             const subStatus = await trpcClient.courseAgentBilling.details.query();
             expect(subStatus.billing.currentPlanId).toBe('max');
-            expect(subStatus.billing.hasLowerPaidPlan).toBe(true);
+            expect(subStatus.billing.canChangePlan).toBe(false);
             expect(subStatus.billing.canUpgrade).toBe(false);
             expect(subStatus.billing.canManageSubscription).toBe(true);
 

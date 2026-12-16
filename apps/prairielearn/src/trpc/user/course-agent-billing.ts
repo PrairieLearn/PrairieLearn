@@ -31,8 +31,6 @@ export interface CourseAgentBillingError {
 const BillingPlanOptionSchema = z.object({
   id: z.string(),
   name: z.string(),
-  multiplier: z.number(),
-  highlight: z.boolean(),
   unitAmountCents: z.number(),
   interval: z.string(),
 });
@@ -41,12 +39,10 @@ const BillingStatusOutputSchema = z.object({
   billing: z.object({
     currentPlanId: z.string(),
     currentPlanName: z.string(),
-    currentMultiplier: z.number(),
     subscription: z
       .object({
         planId: z.string(),
         planName: z.string(),
-        multiplier: z.number(),
         status: z.string(),
         currentPeriodEnd: z.date().nullable(),
         cancelAtPeriodEnd: z.boolean(),
@@ -57,7 +53,8 @@ const BillingStatusOutputSchema = z.object({
     plans: z.array(BillingPlanOptionSchema),
     canManageSubscription: z.boolean(),
     canUpgrade: z.boolean(),
-    hasLowerPaidPlan: z.boolean(),
+    canChangePlan: z.boolean(),
+    scheduledPlanName: z.string().nullable(),
   }),
   limits: z.array(CourseAgentUsageLimitSchema),
 });

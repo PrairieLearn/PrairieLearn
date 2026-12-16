@@ -34,8 +34,6 @@ type CourseAgentPlanConfig = (typeof config.courseAgentPlans)[number];
 interface CourseAgentBillingPlanOption {
   id: string;
   name: string;
-  multiplier: number;
-  highlight: boolean;
   unitAmountCents: number;
   interval: string;
 }
@@ -43,11 +41,9 @@ interface CourseAgentBillingPlanOption {
 export interface CourseAgentBillingStatus {
   currentPlanId: string;
   currentPlanName: string;
-  currentMultiplier: number;
   subscription: {
     planId: string;
     planName: string;
-    multiplier: number;
     status: string;
     currentPeriodEnd: Date | null;
     cancelAtPeriodEnd: boolean;
@@ -57,7 +53,8 @@ export interface CourseAgentBillingStatus {
   plans: CourseAgentBillingPlanOption[];
   canManageSubscription: boolean;
   canUpgrade: boolean;
-  hasLowerPaidPlan: boolean;
+  canChangePlan: boolean;
+  scheduledPlanName: string | null;
 }
 
 function courseAgentSubscriptionsConfigured(): boolean {
@@ -87,10 +84,6 @@ function findCourseAgentPlanByStripeProductId(
 
 export function getCourseAgentPlan(planId: string | null) {
   return config.courseAgentPlans.find((plan) => plan.id === planId) ?? config.courseAgentPlans[0];
-}
-
-function multiplier(plan: CourseAgentPlanConfig) {
-  return plan.sessionLimitDollars / config.courseAgentPlans[0].sessionLimitDollars;
 }
 
 /** Keeps return redirects strictly inside PrairieLearn paths. */
@@ -361,8 +354,6 @@ async function getAvailableCourseAgentPlans() {
     plans.map(async (plan) => ({
       id: plan.id,
       name: plan.name,
-      multiplier: multiplier(plan),
-      highlight: plan.highlight ?? false,
       ...(await getRecurringPriceForProduct(plan.stripeProductId)),
     })),
   );
@@ -384,6 +375,21 @@ async function findStripeScoutSubscription(customer: string) {
     }
   }
   return null;
+}
+
+async function getScheduledPlanName(schedule: string | Stripe.SubscriptionSchedule) {
+  const { phases, current_phase } = await getStripeClient().subscriptionSchedules.retrieve(
+    typeof schedule === 'string' ? schedule : schedule.id,
+    { expand: ['phases.items.price'] },
+  );
+  const price = phases.find((phase) => phase.start_date === current_phase?.end_date)?.items[0]
+    ?.price;
+  if (!price || typeof price === 'string' || price.deleted) return null;
+  const product = price.product;
+  return (
+    findCourseAgentPlanByStripeProductId(typeof product === 'string' ? product : product.id)
+      ?.name ?? null
+  );
 }
 
 /** Ordinary Scout use only reads the local grant. Billing screens opt into Stripe details. */
@@ -422,19 +428,25 @@ export async function getCourseAgentBillingStatus({
     (!subscription.access_ends_at || subscription.access_ends_at.getTime() > Date.now())
       ? subscribedPlan
       : getCourseAgentPlan(null);
+  const scheduledPlanName = remote?.schedule ? await getScheduledPlanName(remote.schedule) : null;
   const periodEnd = remote ? extractSubscriptionItemDetails(remote)?.currentPeriodEnd : null;
   const price = remote?.items.data.at(0)?.price;
   const paymentIssue =
     subscription && subscription.status !== 'active' && subscription.status !== 'trialing';
+  const changesAllowed =
+    enabled &&
+    !paymentIssue &&
+    !remote?.schedule &&
+    !remote?.cancel_at &&
+    !remote?.cancel_at_period_end &&
+    !subscription?.access_ends_at;
   return {
     currentPlanId: plan.id,
     currentPlanName: plan.name,
-    currentMultiplier: multiplier(plan),
     subscription: subscription
       ? {
           planId: subscribedPlan.id,
           planName: subscribedPlan.name,
-          multiplier: multiplier(subscribedPlan),
           status: subscription.status,
           currentPeriodEnd: paymentIssue
             ? null
@@ -452,13 +464,12 @@ export async function getCourseAgentBillingStatus({
         }
       : null,
     plans,
-    hasLowerPaidPlan: config.courseAgentPlans.some(
-      (p) => p.stripeProductId && p.sessionLimitDollars < plan.sessionLimitDollars,
-    ),
+    scheduledPlanName,
+    canChangePlan:
+      changesAllowed && config.courseAgentPlans.some((p) => p.stripeProductId && p.id !== plan.id),
     canManageSubscription: Boolean(config.stripeSecretKey && subscription),
     canUpgrade:
-      enabled &&
-      !paymentIssue &&
+      changesAllowed &&
       config.courseAgentPlans.some((p) => p.sessionLimitDollars > plan.sessionLimitDollars),
   };
 }
@@ -580,11 +591,11 @@ async function getOrCreateCourseAgentPortalConfigurationId(
       product,
       prices: Array.from(prices).sort(),
     }));
-  const plansKey =
-    products.length > 0
-      ? products.map((p) => `${p.product}:${p.prices.join('|')}`).join(',')
-      : 'manage_only';
-  const cacheKey = `v2:stripe:course_agent_portal_config:${plansKey}`;
+  // Keep Stripe's saved immediate-only configurations out of the lookup.
+  const plansKey = products.length
+    ? 'scheduled:' + products.map((p) => `${p.product}:${p.prices.join('|')}`).join(',')
+    : 'manage_only';
+  const cacheKey = `v3:stripe:course_agent_portal_config:${plansKey}`;
 
   const cached = await cache.get<string>(cacheKey);
   if (cached) return cached;
@@ -618,6 +629,7 @@ async function getOrCreateCourseAgentPortalConfigurationId(
               enabled: true,
               default_allowed_updates: ['price'],
               proration_behavior: 'always_invoice',
+              schedule_at_period_end: { conditions: [{ type: 'decreasing_item_amount' }] },
               products,
             }
           : { enabled: false },
@@ -677,12 +689,10 @@ export async function createCourseAgentPortalSession({
       throw new HttpStatusError(400, 'Unknown Scout plan.');
     }
     const currentPlan = getCourseAgentPlan(activeSub.plan_id);
-    if (targetPlan.sessionLimitDollars <= currentPlan.sessionLimitDollars) {
-      throw new HttpStatusError(
-        400,
-        'Downgrades are not available mid-cycle. Cancel your current plan and re-subscribe after it ends.',
-      );
+    if (targetPlan.id === currentPlan.id) {
+      throw new HttpStatusError(400, 'This is already your Scout plan.');
     }
+    const downgrade = targetPlan.sessionLimitDollars < currentPlan.sessionLimitDollars;
     const [stripeSub, targetPrice] = await Promise.all([
       stripe.subscriptions.retrieve(activeSub.stripe_subscription_id),
       getRecurringPriceForProduct(targetPlan.stripeProductId),
@@ -694,6 +704,9 @@ export async function createCourseAgentPortalSession({
     const productId =
       typeof item.price.product === 'string' ? item.price.product : item.price.product.id;
     if (
+      stripeSub.schedule ||
+      stripeSub.cancel_at ||
+      stripeSub.cancel_at_period_end ||
       productId !== currentPlan.stripeProductId ||
       stripeSub.status !== activeSub.status ||
       getStripeCustomerId(stripeSub.customer) !== freshUser.stripe_customer_id
@@ -703,7 +716,15 @@ export async function createCourseAgentPortalSession({
         'Your subscription changed. Refresh your settings before upgrading.',
       );
     }
-    // Include only the current and target higher-tier plan so Stripe never exposes lower tiers.
+    // Stripe schedules by amount, so a grandfathered price must still agree with the tier order.
+    const currentPrice = recurringPrice(item.price);
+    if (
+      downgrade
+        ? targetPrice.unitAmountCents >= currentPrice.unitAmountCents
+        : targetPrice.unitAmountCents <= currentPrice.unitAmountCents
+    ) {
+      throw new HttpStatusError(400, 'This plan change is unavailable at your current price.');
+    }
     const configurationId = await getOrCreateCourseAgentPortalConfigurationId([
       { productId, priceId: item.price.id },
       { productId: targetPlan.stripeProductId, priceId: targetPrice.priceId },
@@ -721,7 +742,7 @@ export async function createCourseAgentPortalSession({
         },
         after_completion: {
           type: 'redirect',
-          redirect: { return_url: syncReturnUrl },
+          redirect: { return_url: downgrade ? syncReturnUrl + '&manage=1' : syncReturnUrl },
         },
       },
     });

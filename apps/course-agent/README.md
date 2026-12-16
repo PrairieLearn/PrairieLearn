@@ -134,11 +134,12 @@ stateDiagram-v2
     Free --> Pro: Checkout confirms Pro
     Free --> Max: Checkout confirms Max
     Pro --> Max: Portal confirms upgrade
+    Max --> Pro: Scheduled change takes effect at renewal
     Pro --> Free: Access ends
     Max --> Free: Access ends
 ```
 
-Stripe owns prices, Checkout, proration, renewals, payment retries and cancellation. Scheduling cancellation turns off renewal. The user keeps the same limits until Stripe ends access. To switch from Max to Pro, cancel and purchase Pro after Max ends.
+Stripe owns prices, Checkout, proration, renewals, payment retries and cancellation. Scheduling cancellation turns off renewal. The user keeps the same limits until Stripe ends access. Users can choose Max to Pro in the Stripe portal during the paid period. Stripe schedules the lower price for renewal. PrairieLearn reads the pending change from Stripe for display and keeps Max until the subscription product changes. Upgrades take effect immediately with Stripe proration. Monthly USD prices must increase with the configured tiers because Stripe uses the price difference to schedule downgrades.
 
 PrairieLearn refreshes the subscription from Stripe on a billing return or webhook and verifies the customer. It stores the Stripe subscription ID, user, last granted plan, Stripe status, usage reset time and any scheduled access cutoff. The cutoff protects against a late cancellation webhook and clears if Stripe removes the cancellation. Chat checks local data. Settings reads billing dates and the current price from Stripe. Only the upgrade dialog needs the price catalog. Settings and Checkout recover subscriptions missed during deployment. A daily job refreshes open subscriptions and discovers missing purchases even while sales are paused. Returning from the billing portal also refreshes access. If a cancellation reversal is missed, the saved cutoff applies until Settings, a webhook, or reconciliation confirms the change.
 

@@ -1329,9 +1329,6 @@
           "stripeProductId": {
             "type": "string",
             "minLength": 1
-          },
-          "highlight": {
-            "type": "boolean"
           }
         },
         "required": ["id", "name", "sessionLimitDollars", "weeklyLimitDollars"],

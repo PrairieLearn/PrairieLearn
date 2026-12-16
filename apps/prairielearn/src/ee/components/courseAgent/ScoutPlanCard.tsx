@@ -9,7 +9,6 @@ import type { CourseAgentBillingError } from '../../../trpc/user/course-agent-bi
 
 import {
   UpgradePlanModal,
-  formatMultiplier,
   formatRecurringPrice,
   useScoutBilling,
   useScoutPortalMutation,
@@ -76,8 +75,7 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
         <div className="card-body">
           {showUpgradedBanner && billing && (
             <Alert variant="success" dismissible onClose={() => setShowUpgradedBanner(false)}>
-              You are now on Scout {billing.currentPlanName} (
-              {formatMultiplier(billing.currentMultiplier)} limits).
+              You are now on Scout {billing.currentPlanName}.
             </Alert>
           )}
 
@@ -102,11 +100,7 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
               <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
                 <div>
                   <div className="d-flex align-items-center gap-2">
-                    <span className="fw-semibold fs-5">
-                      {billing.currentPlanName}
-                      {billing.currentMultiplier > 1 &&
-                        ` (${formatMultiplier(billing.currentMultiplier)} limits)`}
-                    </span>
+                    <span className="fw-semibold fs-5">{billing.currentPlanName}</span>
                     {subscription && (
                       <SubscriptionStatusBadge
                         status={subscription.status}
@@ -128,24 +122,18 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
                         )}
                         {subscription.currentPeriodEnd &&
                           (subscription.cancelAtPeriodEnd
-                            ? `Ends ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })} · You can choose a different plan after it ends`
-                            : `Renews ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })}`)}
+                            ? `Ends ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })}`
+                            : `${billing.scheduledPlanName ? 'Changes to ' + billing.scheduledPlanName + ' on' : 'Renews'} ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })}`)}
                       </>
                     ) : (
                       'Standard usage limits across all your courses'
                     )}
                   </div>
-                  {subscription && !subscription.cancelAtPeriodEnd && billing.hasLowerPaidPlan && (
-                    <div className="small text-body-secondary mt-1">
-                      To switch to a lower plan, cancel your subscription and re-subscribe after
-                      your current period ends.
-                    </div>
-                  )}
                 </div>
                 <div className="d-flex flex-wrap gap-2">
-                  {billing.canUpgrade && (
+                  {billing.canChangePlan && (
                     <Button variant="primary" size="sm" onClick={() => setShowUpgradeModal(true)}>
-                      Upgrade plan
+                      {subscription ? 'Change plan' : 'Upgrade plan'}
                     </Button>
                   )}
                   {billing.canManageSubscription && (

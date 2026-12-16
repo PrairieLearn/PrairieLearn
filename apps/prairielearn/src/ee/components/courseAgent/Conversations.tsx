@@ -66,7 +66,6 @@ import { ScoutIcon } from './ScoutIcon.js';
 import { ToolCalls } from './ToolCalls.js';
 import {
   UpgradePlanModal,
-  formatMultiplier,
   getCurrentReturnPath,
   useScoutBilling,
   useScoutPortalMutation,
@@ -249,7 +248,7 @@ function ConversationPicker({
     portalMutation.reset();
     portalMutation.mutate({ returnPath: getCurrentReturnPath() });
   };
-  const canOpenPlanModal = Boolean(billing?.canUpgrade);
+  const canOpenPlanModal = Boolean(billing?.canChangePlan);
 
   const headerActions = (
     <>
@@ -372,8 +371,7 @@ function ConversationPicker({
           dismissible
           onClose={() => setShowUpgradedBanner(false)}
         >
-          You are now on Scout {billing.currentPlanName} (
-          {formatMultiplier(billing.currentMultiplier)} limits).
+          You are now on Scout {billing.currentPlanName}.
         </Alert>
       )}
       {selectedId && active ? (
