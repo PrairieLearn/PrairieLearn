@@ -1568,6 +1568,7 @@ export const RubricItemSchema = z.object({
   id: IdSchema,
   is_group: z.boolean(),
   key_binding: z.string().nullable(),
+  key_binding_is_custom: z.boolean(),
   number: z.number(),
   parent_id: IdSchema.nullable(),
   points: z.number(),

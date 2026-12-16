@@ -597,7 +597,8 @@ input.form-check-input:disabled {
     inset 0 0 0 9999px var(--bs-table-bg-state, var(--bs-table-bg-type, var(--bs-table-accent-bg)));
 }
 
-/* The group name's placeholder reads as a hint, not as a name typed in. */
+/* Placeholders in the rubric editor read as hints, not as values typed in. */
+.rubric-key-input::placeholder,
 .rubric-group-name-input::placeholder {
   color: var(--bs-tertiary-color);
   font-style: italic;
