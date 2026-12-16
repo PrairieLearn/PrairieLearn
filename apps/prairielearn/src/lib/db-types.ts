@@ -776,6 +776,7 @@ export const CourseAgentUsageReportSchema = z.object({
 export type CourseAgentUsageReport = z.infer<typeof CourseAgentUsageReportSchema>;
 
 export const CourseAgentSubscriptionSchema = z.object({
+  access_ends_at: DateFromISOString.nullable(),
   created_at: DateFromISOString,
   id: IdSchema,
   plan_id: z.string(),

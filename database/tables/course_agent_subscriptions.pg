@@ -1,4 +1,5 @@
 columns
+    access_ends_at: timestamp with time zone
     created_at: timestamp with time zone not null default now()
     id: bigint not null default nextval('course_agent_subscriptions_id_seq'::regclass)
     plan_id: text not null

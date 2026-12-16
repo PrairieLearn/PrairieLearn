@@ -45,10 +45,12 @@ const CourseAgentUserWindowCostsSchema = z.object({
 
 export async function selectCourseAgentUserWindowCosts({
   user_id,
+  now,
   session_since,
   week_since,
 }: {
   user_id: string;
+  now: Date;
   session_since: Date;
   week_since: Date;
 }) {
@@ -56,6 +58,7 @@ export async function selectCourseAgentUserWindowCosts({
     sql.select_user_window_costs,
     {
       user_id,
+      now,
       session_since,
       week_since,
       active_statuses: [...ACTIVE_COURSE_AGENT_SUBSCRIPTION_STATUSES],

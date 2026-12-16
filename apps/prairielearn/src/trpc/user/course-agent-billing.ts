@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { HttpStatusError } from '@prairielearn/error';
 
 import {
-  courseAgentSubscriptionsConfigured,
   courseAgentSubscriptionsEnabled,
   createCourseAgentCheckoutSession,
   createCourseAgentPortalSession,
@@ -163,14 +162,6 @@ const createPortalSession = billingProcedure
       });
       if (!enabled) {
         throw new TRPCError({ code: 'FORBIDDEN', message: 'Scout subscriptions are not enabled.' });
-      }
-    } else if (!courseAgentSubscriptionsConfigured()) {
-      const existingSub = await selectOptionalLiveCourseAgentSubscriptionForUser(ctx.authn_user.id);
-      if (!existingSub) {
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: 'Scout billing is not configured.',
-        });
       }
     }
     try {

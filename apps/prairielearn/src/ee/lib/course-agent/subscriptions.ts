@@ -60,7 +60,7 @@ export interface CourseAgentBillingStatus {
   hasLowerPaidPlan: boolean;
 }
 
-export function courseAgentSubscriptionsConfigured(): boolean {
+function courseAgentSubscriptionsConfigured(): boolean {
   return Boolean(isEnterprise() && config.stripeSecretKey && config.courseAgentPlans.length > 1);
 }
 
@@ -153,6 +153,25 @@ function isCourseAgentStripeSubscription(
   );
 }
 
+async function recoverPaidPlan(subscription: string) {
+  const { data } = await getStripeClient().invoices.list({
+    subscription,
+    status: 'paid',
+    limit: 1,
+  });
+  const invoice = data.at(0);
+  if (!invoice?.status_transitions.paid_at) return null;
+  for (const line of invoice.lines.data) {
+    const productId = line.pricing?.price_details?.product;
+    if (!productId || line.amount < 0 || line.parent?.type !== 'subscription_item_details') {
+      continue;
+    }
+    const plan = findCourseAgentPlanByStripeProductId(productId);
+    if (plan) return { plan, paidAt: new Date(invoice.status_transitions.paid_at * 1000) };
+  }
+  return null;
+}
+
 // Stripe can deliver old snapshots after newer webhooks or the browser return.
 // Serialize the read as well as the write so a slower request cannot undo a newer one.
 export async function syncStripeCourseAgentSubscription({
@@ -194,6 +213,13 @@ export async function syncStripeCourseAgentSubscription({
       return null;
     }
     const matchedPlan = findCourseAgentPlanByStripeProductId(itemDetails.stripeProductId);
+    // If we missed the original purchase, the current price may be an unpaid
+    // upgrade. Only a paid invoice can establish a previous grant in that case.
+    const recovered =
+      subscription.status === 'past_due' &&
+      (!existingByStripeId || existingByStripeId.plan_id === 'free')
+        ? await recoverPaidPlan(subscription.id)
+        : null;
     const saved = await runInTransactionAsync(async () => {
       const owner = await selectAndLockUser(resolvedUserId);
       if (owner.stripe_customer_id !== customerId) {
@@ -206,15 +232,22 @@ export async function syncStripeCourseAgentSubscription({
       if (confirmed && !matchedPlan) {
         throw new Error('Unknown Stripe product for Scout subscription');
       }
-      const plan = confirmed && matchedPlan ? matchedPlan : previous;
+      const plan = confirmed && matchedPlan ? matchedPlan : (recovered?.plan ?? previous);
       const usageResetAt =
-        plan.sessionLimitDollars > previous.sessionLimitDollars ? new Date() : null;
+        plan.sessionLimitDollars > previous.sessionLimitDollars
+          ? (recovered?.paidAt ?? new Date())
+          : null;
 
       return await upsertCourseAgentSubscription({
         user_id: resolvedUserId,
         stripe_subscription_id: subscription.id,
         plan_id: plan.id,
         status: EnumCourseAgentSubscriptionStatusSchema.parse(subscription.status),
+        access_ends_at: subscription.cancel_at
+          ? new Date(subscription.cancel_at * 1000)
+          : subscription.cancel_at_period_end
+            ? itemDetails.currentPeriodEnd
+            : null,
         usage_reset_at: usageResetAt,
         agent_user_id: agentUserId,
       });
@@ -377,7 +410,9 @@ export async function getCourseAgentBillingStatus({
   const plans = view === 'catalog' && enabled ? await getAvailableCourseAgentPlans() : [];
   const subscribedPlan = getCourseAgentPlan(subscription?.plan_id ?? null);
   const plan =
-    subscription && isCourseAgentSubscriptionActive(subscription.status)
+    subscription &&
+    isCourseAgentSubscriptionActive(subscription.status) &&
+    (!subscription.access_ends_at || subscription.access_ends_at.getTime() > Date.now())
       ? subscribedPlan
       : getCourseAgentPlan(null);
   const periodEnd = remote ? extractSubscriptionItemDetails(remote)?.currentPeriodEnd : null;
@@ -612,6 +647,9 @@ export async function createCourseAgentPortalSession({
     throw new HttpStatusError(400, 'No billing account found for this user.');
   }
 
+  if (!config.stripeSecretKey || (!activeSub && !targetPlanId)) {
+    throw new HttpStatusError(403, 'No Scout subscription to manage.');
+  }
   const stripe = getStripeClient();
 
   if (targetPlanId) {

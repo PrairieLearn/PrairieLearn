@@ -57,6 +57,7 @@ export async function selectCourseAgentUsageLimits(user_id: string, now = new Da
   const session = fixedWindow(nowMs, SESSION_WINDOW_MS);
   const week = fixedWindow(nowMs, WEEK_WINDOW_MS, MONDAY_UTC_ANCHOR_MS);
   const costs = await selectCourseAgentUserWindowCosts({
+    now,
     user_id,
     session_since: session.since,
     week_since: week.since,

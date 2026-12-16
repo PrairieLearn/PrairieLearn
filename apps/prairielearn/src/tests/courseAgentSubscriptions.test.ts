@@ -153,6 +153,18 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
     ]);
   });
 
+  test('validates ratios against the effective Free limits during migration', () => {
+    const plans = [
+      TEST_PLANS[0],
+      { ...TEST_PLANS[1], sessionLimitDollars: 4, weeklyLimitDollars: 10 },
+    ];
+    expect(
+      RuntimeConfigSchema.parse({ courseAgentPlans: plans, courseAgentWeeklyLimitDollars: 5 })
+        .courseAgentPlans[0].weeklyLimitDollars,
+    ).toBe(5);
+    expect(RuntimeConfigSchema.safeParse({ courseAgentPlans: plans }).success).toBe(false);
+  });
+
   beforeAll(async () => {
     await withConfig(
       {
@@ -199,6 +211,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           }),
         },
       },
+      invoices: { list: vi.fn().mockResolvedValue({ data: [] }) },
       subscriptions: {
         list: vi.fn().mockReturnValue([]),
         retrieve: vi.fn(),
@@ -306,6 +319,12 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect(
           await reportUsage(conversation.agent_conversation_id, usageReport(16_000_000)),
         ).toEqual({ status: 'allowed' });
+        expect((await selectCourseAgentUsageLimits(user.id))[0].used).toBeCloseTo(0.2, 5);
+
+        // The terminal webhook may be delayed past a scheduled cancellation.
+        await sync({ ...maxSub, cancel_at: Math.floor(Date.now() / 1000) - 1 });
+        expect((await selectCourseAgentUsageLimits(user.id))[1].used).toBeCloseTo(0.8, 5);
+        await sync(maxSub);
         expect((await selectCourseAgentUsageLimits(user.id))[0].used).toBeCloseTo(0.2, 5);
 
         // Downgrading Max (20x) -> Pro (5x) must NOT reset usage ($8 / $10 = 80%).
@@ -461,10 +480,10 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect(scheduledCancelRes.status).toBe(204);
         const canceling = await selectOptionalLiveCourseAgentSubscriptionForUser(user.id);
         assert.isNotNull(canceling);
-        expect(canceling).toEqual(active);
+        expect(canceling.access_ends_at).toEqual(new Date(cancelAtUnix * 1000));
         expect(
           await queryRows(sql.subscription_audit_events, { user_id: user.id }, AuditEventSchema),
-        ).toHaveLength(1);
+        ).toHaveLength(2);
 
         // Deletion webhook marks subscription canceled.
         const canceled = makeStripeSubscription({
@@ -576,6 +595,9 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         await expect(
           trpcClient.courseAgentBilling.createPortalSession.mutate({ targetPlanId: 'max' }),
         ).rejects.toThrow(/Refresh/);
+        await expect(trpcClient.courseAgentBilling.createPortalSession.mutate({})).rejects.toThrow(
+          /No Scout subscription/,
+        );
         expect(secondTab).toEqual(checkout);
         expect(sessions.create).toHaveBeenCalledTimes(1);
         expect([...open.keys()]).toEqual(['cs_other', 'cs_test_123']);
@@ -803,6 +825,29 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect((await trpcClient.courseAgentBilling.status.query()).billing.currentPlanId).toBe(
           'free',
         );
+        const late = { ...maxSub, id: 'sub_missed', status: 'past_due' };
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce(late);
+        mockStripe.invoices.list.mockResolvedValueOnce({
+          data: [
+            {
+              status_transitions: { paid_at: 1710000000 },
+              lines: {
+                data: [
+                  {
+                    amount: 2000,
+                    parent: { type: 'subscription_item_details' },
+                    pricing: { price_details: { product: PRO_PRODUCT_ID } },
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        await syncStripeCourseAgentSubscription({ subscriptionId: late.id });
+        expect(await selectOptionalLiveCourseAgentSubscriptionForUser('1')).toMatchObject({
+          plan_id: 'pro',
+          usage_reset_at: new Date(1710000000000),
+        });
       },
     );
   });

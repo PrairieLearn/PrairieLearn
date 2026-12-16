@@ -52,6 +52,7 @@ export async function upsertCourseAgentSubscription({
   stripe_subscription_id,
   plan_id,
   status,
+  access_ends_at,
   usage_reset_at,
   agent_user_id = null,
 }: {
@@ -59,12 +60,18 @@ export async function upsertCourseAgentSubscription({
   stripe_subscription_id: string;
   plan_id: string;
   status: CourseAgentSubscription['status'];
+  access_ends_at: Date | null;
   usage_reset_at: Date | null;
   agent_user_id?: string | null;
 }): Promise<CourseAgentSubscription> {
   const existing = await selectOptionalCourseAgentSubscriptionByStripeId(stripe_subscription_id);
 
-  if (existing?.plan_id === plan_id && existing.status === status && !usage_reset_at) {
+  if (
+    existing?.plan_id === plan_id &&
+    existing.status === status &&
+    existing.access_ends_at?.getTime() === access_ends_at?.getTime() &&
+    !usage_reset_at
+  ) {
     return existing;
   }
 
@@ -75,6 +82,7 @@ export async function upsertCourseAgentSubscription({
       stripe_subscription_id,
       plan_id,
       status,
+      access_ends_at,
       usage_reset_at,
     },
     CourseAgentSubscriptionSchema,

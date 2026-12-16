@@ -1288,6 +1288,14 @@
       "default": 1,
       "type": "number"
     },
+    "courseAgentSessionLimitDollars": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "courseAgentWeeklyLimitDollars": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
     "courseAgentPlans": {
       "default": [
         {

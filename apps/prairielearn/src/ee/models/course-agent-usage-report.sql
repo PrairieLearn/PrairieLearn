@@ -40,6 +40,10 @@ SELECT
       course_agent_subscriptions
     WHERE
       user_id = $user_id
+      AND (
+        access_ends_at IS NULL
+        OR access_ends_at > $now
+      )
       AND status = ANY (
         $active_statuses::enum_course_agent_subscription_status[]
       )

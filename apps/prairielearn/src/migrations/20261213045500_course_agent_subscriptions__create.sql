@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS course_agent_subscriptions (
   stripe_subscription_id text NOT NULL,
   plan_id text NOT NULL,
   status enum_course_agent_subscription_status NOT NULL,
+  access_ends_at timestamptz,
   usage_reset_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),

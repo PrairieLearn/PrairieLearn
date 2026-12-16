@@ -30,6 +30,7 @@ INSERT INTO
     stripe_subscription_id,
     plan_id,
     status,
+    access_ends_at,
     usage_reset_at,
     updated_at
   )
@@ -39,6 +40,7 @@ VALUES
     $stripe_subscription_id,
     $plan_id,
     $status,
+    $access_ends_at,
     $usage_reset_at,
     now()
   )
@@ -46,6 +48,7 @@ ON CONFLICT (stripe_subscription_id) DO UPDATE
 SET
   plan_id = EXCLUDED.plan_id,
   status = EXCLUDED.status,
+  access_ends_at = EXCLUDED.access_ends_at,
   usage_reset_at = COALESCE(
     EXCLUDED.usage_reset_at,
     course_agent_subscriptions.usage_reset_at
