@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert, QueryClientProviderDebug } from '@prairielearn/trpc/react';
+import { NuqsAdapter } from '@prairielearn/ui';
 
 import { FriendlyDate } from '../../../components/FriendlyDate.js';
 import { ScoutPlanCard } from '../../../ee/components/courseAgent/ScoutPlanCard.js';
@@ -34,6 +35,7 @@ interface UserSettingsPageProps {
   /** Null when the user can't connect agents. */
   agentConnections: AgentConnections | null;
   showScoutPlan: boolean;
+  search: string;
   timezone: string;
   isExamMode: boolean;
   csrfToken: string;
@@ -50,6 +52,7 @@ export function UserSettingsPage({
   newAccessTokens,
   agentConnections,
   showScoutPlan,
+  search,
   timezone,
   isExamMode,
   csrfToken,
@@ -73,7 +76,11 @@ export function UserSettingsPage({
 
         <UserSettingsCard initialEnableSingleKeyShortcuts={initialEnableSingleKeyShortcuts} />
 
-        {showScoutPlan && <ScoutPlanCard timezone={timezone} />}
+        {showScoutPlan && (
+          <NuqsAdapter search={search}>
+            <ScoutPlanCard timezone={timezone} />
+          </NuqsAdapter>
+        )}
 
         <PersonalAccessTokensCard
           accessTokens={accessTokens}

@@ -23,6 +23,8 @@ import { requireAuthenticatedUser, t } from './init.js';
 
 export interface CourseAgentBillingError {
   Status: never;
+  Details: never;
+  Catalog: never;
   CreateCheckout: never;
   CreatePortalSession: never;
 }
@@ -41,7 +43,6 @@ const BillingStatusOutputSchema = z.object({
     currentPlanId: z.string(),
     currentPlanName: z.string(),
     currentMultiplier: z.number(),
-    hasOverride: z.boolean(),
     subscription: z
       .object({
         planId: z.string(),
@@ -92,28 +93,25 @@ function rethrowBillingError(err: unknown): never {
   throw err;
 }
 
-// The authenticated user owns their Scout subscription, so no course resource permission applies.
-// oxlint-disable-next-line @prairielearn/require-trpc-permission-middleware
-const status = billingProcedure.output(BillingStatusOutputSchema).query(async ({ ctx }) => {
-  const [enabled, existingSub] = await Promise.all([
-    courseAgentSubscriptionsEnabled({
-      institution_id: ctx.authn_user.institution_id,
-      user_id: ctx.authn_user.id,
-    }),
-    selectOptionalActiveCourseAgentSubscriptionForUser(ctx.authn_user.id),
-  ]);
-  if (!enabled && !existingSub) {
-    throw new TRPCError({ code: 'FORBIDDEN', message: 'Scout subscriptions are not enabled.' });
-  }
-  const [billing, limits] = await Promise.all([
-    getCourseAgentBillingStatus(ctx.authn_user.id),
-    selectCourseAgentUsageLimits(ctx.authn_user.id),
-  ]);
-  return {
-    billing: enabled ? billing : { ...billing, canUpgrade: false, plans: [] },
-    limits,
-  };
-});
+function billingStatus(view: 'status' | 'details' | 'catalog') {
+  // The authenticated user owns their subscription, so no course permission applies.
+  // oxlint-disable-next-line @prairielearn/require-trpc-permission-middleware
+  return billingProcedure.output(BillingStatusOutputSchema).query(async ({ ctx }) => {
+    const user_id = ctx.authn_user.id;
+    const [enabled, subscription] = await Promise.all([
+      courseAgentSubscriptionsEnabled({ institution_id: ctx.authn_user.institution_id, user_id }),
+      selectOptionalActiveCourseAgentSubscriptionForUser(user_id),
+    ]);
+    if (!enabled && !subscription) {
+      throw new TRPCError({ code: 'FORBIDDEN', message: 'Scout subscriptions are not enabled.' });
+    }
+    const [billing, limits] = await Promise.all([
+      getCourseAgentBillingStatus({ subscription, enabled, view }),
+      view === 'details' ? selectCourseAgentUsageLimits(user_id) : [],
+    ]);
+    return { billing, limits };
+  });
+}
 
 // oxlint-disable-next-line @prairielearn/require-trpc-permission-middleware
 const createCheckout = billingProcedure
@@ -186,7 +184,9 @@ const createPortalSession = billingProcedure
   });
 
 export const courseAgentBillingRouter = t.router({
-  status,
+  status: billingStatus('status'),
+  details: billingStatus('details'),
+  catalog: billingStatus('catalog'),
   createCheckout,
   createPortalSession,
 });

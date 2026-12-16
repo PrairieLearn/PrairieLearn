@@ -112,13 +112,36 @@ The Worker calls PrairieLearn's API at the origin in `PL_SERVICE_URL` to resolve
 
 ## Usage limits
 
-The Worker meters the agent's model requests and web searches and reports them to PrairieLearn at `POST /pl/api/course-agent/conversations/{id}/usage`, which answers whether the agent may continue. PrairieLearn prices token usage with `costPerMillionTokens` and each web search command at `courseAgentWebSearchCallCostDollars`, records each report once in `course_agent_usage_reports`, and limits each user's spending across courses and conversations to `courseAgentSessionLimitDollars` per fixed five-hour UTC window and `courseAgentWeeklyLimitDollars` per week (resetting Monday at 00:00 UTC).
+The Worker meters the agent's model requests and web searches and reports them to PrairieLearn at `POST /pl/api/course-agent/conversations/{id}/usage`, which answers whether the agent may continue. PrairieLearn prices token usage with `costPerMillionTokens` and each web search command at `courseAgentWebSearchCallCostDollars`, records each report once in `course_agent_usage_reports`, and limits each user's spending across courses and conversations using the limits in `courseAgentPlans`. The first entry is Free (default $2 per fixed five-hour UTC window and $10 per week, resetting Monday at 00:00 UTC). Each subsequent entry specifies a unique Stripe product and higher session and weekly limits in the same proportion.
 
 A model or search request waits for PrairieLearn only when its last decision is more than 60 seconds old, which in practice means once per turn. Unsent usage is reported 30 seconds after it is recorded, which also keeps the decision fresh, and again when the turn ends; if PrairieLearn is unreachable, the report is retried with backoff. Each report carries an ID the Worker mints, so a retried report is not counted twice. If PrairieLearn is unreachable or rejects a report, a model request that needs a decision fails with a 503 that Codex retries, resending the same report, and a rejection is reported to Sentry. A provider request whose final usage never arrives, because its stream dropped or the turn was stopped, is charged an estimate from its size and how long it was generating, since OpenAI reports no usage for a cut-off stream. While ad-hoc testing on 2026-12-02 did not show charges on OpenAI's spend dashboard for cut-off Responses API streams, OpenAI does not guarantee that behavior (and streaming APIs generally bill input and generated tokens up to disconnect), so we still charge an estimate rather than relying on cut-off streams being unbilled—and charging them keeps Stop from yielding output outside the usage limits. A request running when the Durable Object restarts goes unrecorded. The model outbound refuses non-streaming and background requests, non-default service tiers and stored prompts, which would bill differently from the recorded usage, and at most four provider requests run at once.
 
 The limit is soft: it applies once a report shows it was reached, so spending can exceed it by up to about 30 seconds of usage. Reaching it stops the turn, and a message sent while limited is refused before it starts a sandbox or generates a title; Resume asks PrairieLearn whether the limit still applies, and once it no longer does, clears it and sends any refused messages to the agent. If PrairieLearn cannot be reached, Resume fails and the limit stays.
 
 Deploy PrairieLearn with the usage route before a Worker that reports to it. The model in `OPENAI_MODEL` needs a price in PrairieLearn's `costPerMillionTokens`, or its reports are rejected and turns fail. A conversation keeps the model it started with, so keep a model's price for as long as conversations started on it are in use.
+
+### Scout access state machine
+
+The states are the limits PrairieLearn enforces. Pro and Max illustrate a deployment with two paid products. The default configuration has only Free.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Free
+    Free --> Pro: Checkout confirms Pro
+    Free --> Max: Checkout confirms Max
+    Pro --> Max: Portal confirms upgrade
+    Pro --> Free: Access ends
+    Max --> Free: Access ends
+```
+
+Stripe owns prices, Checkout, proration, renewals, payment retries and cancellation. Scheduling cancellation turns off renewal. The user keeps the same limits until Stripe ends access. To switch from Max to Pro, cancel and purchase Pro after Max ends.
+
+PrairieLearn refreshes the subscription from Stripe on a billing return or webhook and verifies the customer. It stores the Stripe subscription ID, user, last granted plan, Stripe status and usage reset time. Chat checks local data. Settings reads billing dates and the current price from Stripe. Only the upgrade dialog needs the price catalog.
+
+- `active` or `trialing` grants the configured product's tier. A higher grant resets both meters once. A renewal or repeated event leaves usage intact.
+- `past_due` keeps the last grant (Free if the first payment failed). The user can manage payment in Stripe. Upgrades are blocked until payment recovers.
+- `incomplete`, `incomplete_expired`, `paused`, `unpaid` and `canceled` grant no paid access. Free limits apply to usage since the latest upgrade within each window, even after cancellation.
+- Exhausting either window blocks Scout without changing the tier. Usage can resume once both windows have room or a confirmed upgrade resets them.
 
 ## Attachment retention
 

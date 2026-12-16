@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { useState } from 'react';
+import { useQueryState } from 'nuqs';
+import { useEffect, useState } from 'react';
 import { Alert, Badge, Button, Modal, Spinner } from 'react-bootstrap';
 
 import { formatDateFriendly } from '@prairielearn/formatter';
@@ -10,7 +11,6 @@ import { AppErrorAlert } from '@prairielearn/trpc/react';
 import { useTRPC as useUserTRPC } from '../../../trpc/user/context.js';
 import type { CourseAgentBillingError } from '../../../trpc/user/course-agent-billing.js';
 import { formatStripePrice } from '../../lib/billing/stripe.shared.js';
-import type { CourseAgentBillingStatus } from '../../lib/course-agent/subscriptions.js';
 
 export function formatMultiplier(multiplier: number): string {
   return `${multiplier}×`;
@@ -26,19 +26,14 @@ export function formatRecurringPrice(unitAmountCents: number, interval: string):
   return `${formatPriceAmount(unitAmountCents)} / ${interval}`;
 }
 
-/** Checks whether `?scout_upgraded=1` is present in the browser URL. */
-export function hasScoutUpgradedParam(): boolean {
-  if (typeof window === 'undefined') return false;
-  return new URLSearchParams(window.location.search).get('scout_upgraded') === '1';
-}
-
-/** Removes `?scout_upgraded=1` from the browser URL without reloading. */
-export function clearScoutUpgradedParam(): void {
-  if (typeof window === 'undefined') return;
-  const url = new URL(window.location.href);
-  if (!url.searchParams.has('scout_upgraded')) return;
-  url.searchParams.delete('scout_upgraded');
-  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+export function useScoutUpgradeBanner() {
+  const [upgraded, setUpgraded] = useQueryState('scout_upgraded');
+  const [visible, setVisible] = useState(upgraded === '1');
+  // Consume the redirect once while leaving the confirmation visible until dismissed.
+  useEffect(() => {
+    if (upgraded === '1') void setUpgraded(null);
+  }, [upgraded, setUpgraded]);
+  return [visible, setVisible] as const;
 }
 
 export function getCurrentReturnPath(): string {
@@ -46,10 +41,19 @@ export function getCurrentReturnPath(): string {
   return `${window.location.pathname}${window.location.search}`;
 }
 
-export function useScoutBilling({ enabled = true }: { enabled?: boolean } = {}) {
+export function useScoutBilling({
+  enabled,
+  details = false,
+}: {
+  enabled: boolean;
+  details?: boolean;
+}) {
   const userTrpc = useUserTRPC();
   return useQuery({
-    ...userTrpc.courseAgentBilling.status.queryOptions(),
+    ...(details
+      ? userTrpc.courseAgentBilling.details
+      : userTrpc.courseAgentBilling.status
+    ).queryOptions(),
     enabled,
   });
 }
@@ -67,17 +71,21 @@ export function useScoutPortalMutation() {
 export function UpgradePlanModal({
   show,
   onHide,
-  billing,
   returnPath,
   timezone,
 }: {
   show: boolean;
   onHide: () => void;
-  billing: CourseAgentBillingStatus | null;
   returnPath: string;
   timezone: string;
 }) {
   const userTrpc = useUserTRPC();
+  const details = useQuery({
+    ...userTrpc.courseAgentBilling.catalog.queryOptions(),
+    enabled: show,
+  });
+  const billing = details.data?.billing;
+  const detailsError = getAppError<CourseAgentBillingError['Catalog']>(details.error);
   const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
 
   const createCheckout = useMutation({
@@ -166,16 +174,8 @@ export function UpgradePlanModal({
                 dateOnly: true,
                 includeTz: false,
               })}
-              . You can renew it anytime before then.
+              .
             </span>
-            <Button
-              size="sm"
-              variant="outline-primary"
-              disabled={isRedirecting}
-              onClick={openPortal}
-            >
-              Renew plan
-            </Button>
           </Alert>
         )}
 
@@ -194,7 +194,9 @@ export function UpgradePlanModal({
           />
         )}
 
-        {!billing ? (
+        {detailsError ? (
+          <AppErrorAlert error={detailsError} render={{ UNKNOWN: ({ message }) => message }} />
+        ) : !billing ? (
           <div className="d-flex justify-content-center py-4">
             <Spinner animation="border" size="sm" role="status">
               <span className="visually-hidden">Loading plans</span>

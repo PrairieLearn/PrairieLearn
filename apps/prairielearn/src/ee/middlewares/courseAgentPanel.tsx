@@ -5,6 +5,7 @@ import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 import { getCourseTrpcUrl, getUserTrpcUrl } from '../../lib/client/url.js';
 import { config } from '../../lib/config.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
+import { getUrl } from '../../lib/url.js';
 import { CourseAgentPanel } from '../components/courseAgent/CourseAgentPanel.js';
 import { ScoutIcon } from '../components/courseAgent/ScoutIcon.js';
 import { courseAgentEnabled } from '../lib/course-agent/access.js';
@@ -49,6 +50,7 @@ export default typedAsyncHandler<'course'>(async (req, res, next) => {
     desktop: renderHtml(
       <Hydrate className="d-flex">
         <CourseAgentPanel
+          search={getUrl(req).search}
           courseId={courseId}
           courseShortName={res.locals.course.short_name}
           authnUserId={authnUserId}

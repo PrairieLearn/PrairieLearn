@@ -659,32 +659,46 @@ export const ConfigSchema = z.object({
    * Accounts for both input and output tokens.
    */
   aiQuestionGenerationRateLimitDollars: z.number().default(1),
-  /**
-   * The course agent's spending limits in US dollars, applied per user across courses and
-   * conversations. The session limit covers fixed five-hour UTC windows and the weekly limit
-   * covers seven-day windows resetting Monday at 00:00 UTC. Turn the agent off with its feature
-   * flag rather than a zero limit.
-   */
-  courseAgentSessionLimitDollars: z.number().positive().default(2),
-  courseAgentWeeklyLimitDollars: z.number().positive().default(10),
-  /**
-   * Paid subscription plans for Scout, in display order. Each plan scales the base session and
-   * weekly limits by `multiplier` (unless explicit dollar limits are set) and reads its monthly
-   * price from the Stripe product's default price.
-   */
+  /** Scout spending limits in USD per user, from Free to the highest paid tier. */
   courseAgentPlans: z
     .array(
       z.object({
         id: z.string().min(1),
         name: z.string().min(1),
-        multiplier: z.number().positive(),
-        stripeProductId: z.string().min(1),
-        highlight: z.boolean().default(false),
-        sessionLimitDollars: z.number().positive().optional(),
-        weeklyLimitDollars: z.number().positive().optional(),
+        sessionLimitDollars: z.number().positive(),
+        weeklyLimitDollars: z.number().positive(),
+        stripeProductId: z.string().min(1).optional(),
+        highlight: z.boolean().optional(),
       }),
     )
-    .default([]),
+    .min(1)
+    .refine(
+      (plans) =>
+        plans.at(0)?.id === 'free' &&
+        !plans[0].stripeProductId &&
+        plans.slice(1).every((plan) => plan.stripeProductId),
+      'Only the first plan (free) must omit stripeProductId',
+    )
+    .refine(
+      (plans) =>
+        new Set(plans.map((p) => p.id)).size === plans.length &&
+        new Set(plans.map((p) => p.stripeProductId)).size === plans.length,
+      'Scout plan IDs and products must be unique',
+    )
+    .refine(
+      (plans) =>
+        plans.every(
+          (plan, i) =>
+            i === 0 ||
+            (plan.sessionLimitDollars > plans[i - 1].sessionLimitDollars &&
+              Math.abs(
+                plan.sessionLimitDollars / plans[0].sessionLimitDollars -
+                  plan.weeklyLimitDollars / plans[0].weeklyLimitDollars,
+              ) < 1e-9),
+        ),
+      'Scout tiers must increase both limits by the same factor',
+    )
+    .default([{ id: 'free', name: 'Free', sessionLimitDollars: 2, weeklyLimitDollars: 10 }]),
   /** What the course agent is charged for each web search command, in US dollars. */
   courseAgentWebSearchCallCostDollars: z.number().default(0.01),
   /**

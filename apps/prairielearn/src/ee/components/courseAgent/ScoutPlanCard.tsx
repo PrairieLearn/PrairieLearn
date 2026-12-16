@@ -9,12 +9,11 @@ import type { CourseAgentBillingError } from '../../../trpc/user/course-agent-bi
 
 import {
   UpgradePlanModal,
-  clearScoutUpgradedParam,
   formatMultiplier,
   formatRecurringPrice,
-  hasScoutUpgradedParam,
   useScoutBilling,
   useScoutPortalMutation,
+  useScoutUpgradeBanner,
 } from './UpgradePlanModal.js';
 import { formatResetInterval, summarizeUsageLimits } from './UsageLimits.js';
 
@@ -44,18 +43,11 @@ function SubscriptionStatusBadge({
 }
 
 export function ScoutPlanCard({ timezone }: { timezone: string }) {
-  const billingQuery = useScoutBilling({ enabled: true });
+  const billingQuery = useScoutBilling({ enabled: true, details: true });
   const portalMutation = useScoutPortalMutation();
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
-  const [showUpgradedBanner, setShowUpgradedBanner] = useState(hasScoutUpgradedParam);
+  const [showUpgradedBanner, setShowUpgradedBanner] = useScoutUpgradeBanner();
   const [now, setNow] = useState(Date.now);
-
-  // Strip the one-time redirect query param so refreshing does not show the banner again.
-  useEffect(() => {
-    if (showUpgradedBanner) {
-      clearScoutUpgradedParam();
-    }
-  }, [showUpgradedBanner]);
 
   // Keep reset countdowns current while the settings page stays open.
   useEffect(() => {
@@ -63,7 +55,7 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
     return () => window.clearInterval(timer);
   }, []);
 
-  const statusError = getAppError<CourseAgentBillingError['Status']>(billingQuery.error);
+  const statusError = getAppError<CourseAgentBillingError['Details']>(billingQuery.error);
   const portalError = getAppError<CourseAgentBillingError['CreatePortalSession']>(
     portalMutation.error,
   );
@@ -136,8 +128,6 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
                             ? `Ends ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })} · You can choose a different plan after it ends`
                             : `Renews ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })}`)}
                       </>
-                    ) : billing.hasOverride ? (
-                      `Custom limit active (${formatMultiplier(billing.currentMultiplier)} standard limits)`
                     ) : (
                       'Standard usage limits across all your courses'
                     )}
@@ -209,7 +199,6 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
 
       <UpgradePlanModal
         show={showUpgradeModal}
-        billing={billing}
         returnPath="/pl/settings"
         timezone={timezone}
         onHide={() => setShowUpgradeModal(false)}

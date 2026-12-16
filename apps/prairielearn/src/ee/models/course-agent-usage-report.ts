@@ -5,6 +5,8 @@ import { execute, loadSqlEquiv, queryRow } from '@prairielearn/postgres';
 
 import type { CourseAgentConversation } from '../../lib/db-types.js';
 
+import { ACTIVE_COURSE_AGENT_SUBSCRIPTION_STATUSES } from './course-agent-subscription.js';
+
 const sql = loadSqlEquiv(import.meta.url);
 
 /** A retried report has the same ID, so it is recorded once. */
@@ -36,6 +38,7 @@ export async function insertCourseAgentUsageReport({
 }
 
 const CourseAgentUserWindowCostsSchema = z.object({
+  plan_id: z.string().nullable(),
   session_cost: z.number(),
   week_cost: z.number(),
 });
@@ -51,7 +54,12 @@ export async function selectCourseAgentUserWindowCosts({
 }) {
   return await queryRow(
     sql.select_user_window_costs,
-    { user_id, session_since, week_since },
+    {
+      user_id,
+      session_since,
+      week_since,
+      active_statuses: [...ACTIVE_COURSE_AGENT_SUBSCRIPTION_STATUSES],
+    },
     CourseAgentUserWindowCostsSchema,
   );
 }

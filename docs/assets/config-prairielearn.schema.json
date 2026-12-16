@@ -1288,18 +1288,16 @@
       "default": 1,
       "type": "number"
     },
-    "courseAgentSessionLimitDollars": {
-      "default": 2,
-      "type": "number",
-      "exclusiveMinimum": 0
-    },
-    "courseAgentWeeklyLimitDollars": {
-      "default": 10,
-      "type": "number",
-      "exclusiveMinimum": 0
-    },
     "courseAgentPlans": {
-      "default": [],
+      "default": [
+        {
+          "id": "free",
+          "name": "Free",
+          "sessionLimitDollars": 2,
+          "weeklyLimitDollars": 10
+        }
+      ],
+      "minItems": 1,
       "type": "array",
       "items": {
         "type": "object",
@@ -1312,7 +1310,11 @@
             "type": "string",
             "minLength": 1
           },
-          "multiplier": {
+          "sessionLimitDollars": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "weeklyLimitDollars": {
             "type": "number",
             "exclusiveMinimum": 0
           },
@@ -1321,19 +1323,10 @@
             "minLength": 1
           },
           "highlight": {
-            "default": false,
             "type": "boolean"
-          },
-          "sessionLimitDollars": {
-            "type": "number",
-            "exclusiveMinimum": 0
-          },
-          "weeklyLimitDollars": {
-            "type": "number",
-            "exclusiveMinimum": 0
           }
         },
-        "required": ["id", "name", "multiplier", "stripeProductId"],
+        "required": ["id", "name", "sessionLimitDollars", "weeklyLimitDollars"],
         "additionalProperties": false
       }
     },

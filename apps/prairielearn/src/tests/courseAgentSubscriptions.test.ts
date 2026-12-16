@@ -19,10 +19,6 @@ import {
 } from '../ee/lib/course-agent/subscriptions.js';
 import { selectCourseAgentUsageLimits } from '../ee/lib/course-agent/usage.js';
 import { insertCourseAgentConversation } from '../ee/models/course-agent-conversation.js';
-import {
-  deleteCourseAgentLimitOverride,
-  upsertCourseAgentLimitOverride,
-} from '../ee/models/course-agent-limit-override.js';
 import { selectOptionalActiveCourseAgentSubscriptionForUser } from '../ee/models/course-agent-subscription.js';
 import { getUserTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
@@ -43,17 +39,20 @@ const PRO_PRICE_ID = 'price_scout_pro_monthly';
 const MAX_PRICE_ID = 'price_scout_max_monthly';
 
 const TEST_PLANS = [
+  { id: 'free', name: 'Free', sessionLimitDollars: 2, weeklyLimitDollars: 10 },
   {
     id: 'pro',
     name: 'Pro',
-    multiplier: 5,
+    sessionLimitDollars: 10,
+    weeklyLimitDollars: 50,
     stripeProductId: PRO_PRODUCT_ID,
     highlight: true,
   },
   {
     id: 'max',
     name: 'Max',
-    multiplier: 20,
+    sessionLimitDollars: 40,
+    weeklyLimitDollars: 200,
     stripeProductId: MAX_PRODUCT_ID,
     highlight: false,
   },
@@ -67,7 +66,7 @@ function makeStripePrice(id: string, productId: string, unitAmount: number): Str
     currency: 'usd',
     unit_amount: unitAmount,
     product: productId,
-    recurring: { interval: 'month' },
+    recurring: { interval: 'month', interval_count: 1 },
   } as unknown as Stripe.Price;
 }
 
@@ -112,11 +111,7 @@ function makeStripeSubscription({
           id: `si_${id}`,
           object: 'subscription_item',
           current_period_end: currentPeriodEndUnix,
-          price: {
-            id: priceId,
-            object: 'price',
-            product: productId,
-          },
+          price: makeStripePrice(priceId, productId, productId === PRO_PRODUCT_ID ? 2000 : 10000),
         },
       ],
     },
@@ -174,7 +169,6 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
     const proPrice = makeStripePrice(PRO_PRICE_ID, PRO_PRODUCT_ID, 2000);
     const maxPrice = makeStripePrice(MAX_PRICE_ID, MAX_PRODUCT_ID, 10000);
     const mockClient = {
-      prices: { retrieve: vi.fn() },
       checkout: {
         sessions: {
           list: vi.fn().mockReturnValue([]),
@@ -218,7 +212,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
     return mockClient;
   }
 
-  test('scales limits by plan, resets on strict upgrade, and supports manual overrides', async () => {
+  test('resets usage only for confirmed upgrades and preserves the grant during payment recovery', async () => {
     const user = await getOrCreateUser({
       uid: 'scout-sub-usage@example.com',
       name: 'Scout Usage User',
@@ -235,12 +229,11 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
     await withConfig(
       {
         courseAgentServiceToken: [SERVICE_TOKEN],
-        courseAgentSessionLimitDollars: 2,
-        courseAgentWeeklyLimitDollars: 10,
         courseAgentPlans: TEST_PLANS,
       },
       async () => {
         const stripe = stubStripeClient();
+        await execute(sql.set_stripe_customer, { uid: user.id, cid: 'cus_usage_1' });
         async function sync(subscription: Stripe.Subscription) {
           stripe.subscriptions.retrieve.mockResolvedValueOnce(subscription);
           await syncStripeCourseAgentSubscription({ subscriptionId: subscription.id });
@@ -289,6 +282,11 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           priceId: MAX_PRICE_ID,
           status: 'active',
         });
+        await sync({ ...maxSub, status: 'past_due' });
+        expect((await selectOptionalActiveCourseAgentSubscriptionForUser(user.id))?.plan_id).toBe(
+          'pro',
+        );
+        expect((await selectCourseAgentUsageLimits(user.id))[0].used).toBeCloseTo(0.5, 5);
         await sync(maxSub);
         const afterMaxUpgrade = await selectCourseAgentUsageLimits(user.id);
         expect(afterMaxUpgrade[0].used).toBe(0);
@@ -307,33 +305,14 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         await sync({ ...proSub, status: 'past_due' });
         expect((await selectCourseAgentUsageLimits(user.id))[0].used).toBeCloseTo(0.8, 5);
 
+        await sync(proSub);
+        expect((await selectCourseAgentUsageLimits(user.id))[0].used).toBeCloseTo(0.8, 5);
         await sync({ ...proSub, status: 'canceled' });
+        expect((await selectCourseAgentUsageLimits(user.id))[1].used).toBeCloseTo(0.8, 5);
         expect(await selectOptionalActiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
         expect(await reportUsage(conversation.agent_conversation_id, usageReport())).toMatchObject({
           status: 'limited',
         });
-
-        // A manual limit override raises limits independently of Stripe subscriptions.
-        await upsertCourseAgentLimitOverride({
-          user_id: user.id,
-          multiplier: 10,
-          reason: 'Beta tester',
-        });
-        expect(await reportUsage(conversation.agent_conversation_id, usageReport())).toEqual({
-          status: 'allowed',
-        });
-
-        // Expired overrides stop applying.
-        await upsertCourseAgentLimitOverride({
-          user_id: user.id,
-          multiplier: 10,
-          reason: 'Expired',
-          expires_at: new Date(Date.now() - 60_000),
-        });
-        expect(await reportUsage(conversation.agent_conversation_id, usageReport())).toMatchObject({
-          status: 'limited',
-        });
-        await deleteCourseAgentLimitOverride(user.id);
       },
     );
   });
@@ -356,6 +335,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
       async () => {
         const stripe = stubStripeClient();
 
+        await execute(sql.set_stripe_customer, { uid: user.id, cid: 'cus_webhook_1' });
         const sendWebhook = async (
           event: {
             id: string;
@@ -398,6 +378,23 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           },
         });
         expect(unrelatedRes.status).toBe(204);
+        expect(await selectOptionalActiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
+
+        const foreign = await sendWebhook({
+          id: 'evt_foreign',
+          object: 'event',
+          type: 'customer.subscription.created',
+          data: {
+            object: makeStripeSubscription({
+              id: 'sub_foreign',
+              userId: user.id,
+              customerId: 'cus_foreign',
+              productId: PRO_PRODUCT_ID,
+              priceId: PRO_PRICE_ID,
+            }),
+          },
+        });
+        expect(foreign.status).toBe(204);
         expect(await selectOptionalActiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
 
         // Scout subscription webhook creates row and audit event.
@@ -453,8 +450,10 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect(scheduledCancelRes.status).toBe(204);
         const canceling = await selectOptionalActiveCourseAgentSubscriptionForUser(user.id);
         assert.isNotNull(canceling);
-        expect(canceling.cancel_at_period_end).toBe(true);
-        expect(canceling.current_period_end).toEqual(new Date(cancelAtUnix * 1000));
+        expect(canceling).toEqual(active);
+        expect(
+          await queryRows(sql.subscription_audit_events, { user_id: user.id }, AuditEventSchema),
+        ).toHaveLength(1);
 
         // Deletion webhook marks subscription canceled.
         const canceled = makeStripeSubscription({
@@ -515,7 +514,13 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         const mockStripe = stubStripeClient();
 
         // Free user sees Free + Pro (5x) + Max (20x) plans with live Stripe prices.
-        const initial = await trpcClient.courseAgentBilling.status.query();
+        const local = await trpcClient.courseAgentBilling.status.query();
+        expect(local.billing.plans).toEqual([]);
+        expect(stripeLib.getDefaultPriceForStripeProduct).not.toHaveBeenCalled();
+        const settings = await trpcClient.courseAgentBilling.details.query();
+        expect(settings.billing.plans).toEqual([]);
+        expect(stripeLib.getDefaultPriceForStripeProduct).not.toHaveBeenCalled();
+        const initial = await trpcClient.courseAgentBilling.catalog.query();
         expect(initial.billing.currentPlanId).toBe('free');
         expect(initial.billing.canUpgrade).toBe(true);
         expect(initial.billing.plans.map((p) => [p.id, p.multiplier, p.unitAmountCents])).toEqual([
@@ -557,6 +562,9 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
             returnPath: 'https://evil.example/phish',
           });
         const [checkout, secondTab] = await Promise.all([startCheckout(), startCheckout()]);
+        await expect(
+          trpcClient.courseAgentBilling.createPortalSession.mutate({ targetPlanId: 'max' }),
+        ).rejects.toThrow(/Refresh/);
         expect(secondTab).toEqual(checkout);
         expect(sessions.create).toHaveBeenCalledTimes(1);
         expect([...open.keys()]).toEqual(['cs_other', 'cs_test_123']);
@@ -628,10 +636,14 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         vi.mocked(stripeLib.getDefaultPriceForStripeProduct).mockImplementation(async (id) =>
           id === PRO_PRODUCT_ID ? newPrice : makeStripePrice(MAX_PRICE_ID, MAX_PRODUCT_ID, 10000),
         );
-        mockStripe.prices.retrieve.mockResolvedValue(
-          makeStripePrice(PRO_PRICE_ID, PRO_PRODUCT_ID, 2000),
-        );
-        const repriced = await trpcClient.courseAgentBilling.status.query();
+        const localPro = await trpcClient.courseAgentBilling.status.query();
+        expect(localPro.billing.currentPlanId).toBe('pro');
+        expect(mockStripe.subscriptions.retrieve).toHaveBeenCalledTimes(1);
+        const cancelAt = 1800000000;
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce({ ...proSub, cancel_at: cancelAt });
+        const repriced = await trpcClient.courseAgentBilling.catalog.query();
+        expect(repriced.billing.subscription?.currentPeriodEnd).toEqual(new Date(cancelAt * 1000));
+        expect(repriced.billing.subscription?.cancelAtPeriodEnd).toBe(true);
         expect(repriced.billing.subscription?.unitAmountCents).toBe(2000);
         expect(repriced.billing.plans[0].unitAmountCents).toBe(3000);
 
@@ -722,7 +734,11 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         await withConfig(
           { features: { ...config.features, 'course-agent-subscriptions': false } },
           async () => {
-            const subStatus = await trpcClient.courseAgentBilling.status.query();
+            vi.mocked(stripeLib.getDefaultPriceForStripeProduct).mockRejectedValue(
+              new Error('Unavailable catalog'),
+            );
+            mockStripe.subscriptions.retrieve.mockResolvedValueOnce(maxSub);
+            const subStatus = await trpcClient.courseAgentBilling.details.query();
             expect(subStatus.billing.currentPlanId).toBe('max');
             expect(subStatus.billing.canUpgrade).toBe(false);
             expect(subStatus.billing.canManageSubscription).toBe(true);

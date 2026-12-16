@@ -6,15 +6,14 @@ import { doWithLock } from '@prairielearn/named-locks';
 import { runInTransactionAsync } from '@prairielearn/postgres';
 
 import { config } from '../../../lib/config.js';
-import type {
-  CourseAgentLimitOverride,
-  CourseAgentSubscription,
-  User,
+import {
+  type CourseAgentSubscription,
+  EnumCourseAgentSubscriptionStatusSchema,
+  type User,
 } from '../../../lib/db-types.js';
 import { features } from '../../../lib/features/index.js';
 import { isEnterprise } from '../../../lib/license.js';
 import { selectAndLockUser, selectUserById } from '../../../models/user.js';
-import { selectOptionalActiveCourseAgentLimitOverride } from '../../models/course-agent-limit-override.js';
 import {
   isCourseAgentSubscriptionActive,
   selectOptionalActiveCourseAgentSubscriptionForUser,
@@ -29,9 +28,8 @@ import {
 } from '../billing/stripe.js';
 
 export const COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE = 'course_agent_subscription';
-const FREE_COURSE_AGENT_PLAN_ID = 'free';
 
-export type CourseAgentPlanConfig = (typeof config.courseAgentPlans)[number];
+type CourseAgentPlanConfig = (typeof config.courseAgentPlans)[number];
 
 interface CourseAgentBillingPlanOption {
   id: string;
@@ -46,7 +44,6 @@ export interface CourseAgentBillingStatus {
   currentPlanId: string;
   currentPlanName: string;
   currentMultiplier: number;
-  hasOverride: boolean;
   subscription: {
     planId: string;
     planName: string;
@@ -63,7 +60,7 @@ export interface CourseAgentBillingStatus {
 }
 
 export function courseAgentSubscriptionsConfigured(): boolean {
-  return Boolean(isEnterprise() && config.stripeSecretKey && config.courseAgentPlans.length > 0);
+  return Boolean(isEnterprise() && config.stripeSecretKey && config.courseAgentPlans.length > 1);
 }
 
 export async function courseAgentSubscriptionsEnabled({
@@ -87,76 +84,12 @@ function findCourseAgentPlanByStripeProductId(
   return config.courseAgentPlans.find((plan) => plan.stripeProductId === stripeProductId) ?? null;
 }
 
-function resolveSubscriptionPlan(
-  subscription: Pick<CourseAgentSubscription, 'stripe_product_id' | 'plan_id'>,
-): CourseAgentPlanConfig | null {
-  return (
-    findCourseAgentPlanByStripeProductId(subscription.stripe_product_id) ??
-    findCourseAgentPlanById(subscription.plan_id)
-  );
+export function getCourseAgentPlan(planId: string | null) {
+  return config.courseAgentPlans.find((plan) => plan.id === planId) ?? config.courseAgentPlans[0];
 }
 
-function getPlanDollarLimits(plan: CourseAgentPlanConfig | null) {
-  if (!plan) {
-    return {
-      multiplier: 1,
-      sessionLimitDollars: config.courseAgentSessionLimitDollars,
-      weeklyLimitDollars: config.courseAgentWeeklyLimitDollars,
-    };
-  }
-  return {
-    multiplier: plan.multiplier,
-    sessionLimitDollars:
-      plan.sessionLimitDollars ?? config.courseAgentSessionLimitDollars * plan.multiplier,
-    weeklyLimitDollars:
-      plan.weeklyLimitDollars ?? config.courseAgentWeeklyLimitDollars * plan.multiplier,
-  };
-}
-
-export async function resolveUserCourseAgentLimits(
-  user_id: string,
-  now = new Date(Date.now()),
-): Promise<{
-  sessionLimitDollars: number;
-  weeklyLimitDollars: number;
-  multiplier: number;
-  usageResetAt: Date | null;
-  subscription: CourseAgentSubscription | null;
-  plan: CourseAgentPlanConfig | null;
-  override: CourseAgentLimitOverride | null;
-}> {
-  const [subscription, override] = await Promise.all([
-    selectOptionalActiveCourseAgentSubscriptionForUser(user_id),
-    selectOptionalActiveCourseAgentLimitOverride(user_id, now),
-  ]);
-  const plan = subscription ? resolveSubscriptionPlan(subscription) : null;
-  const subLimits = getPlanDollarLimits(plan);
-
-  const multiplier = override
-    ? Math.max(subLimits.multiplier, override.multiplier)
-    : subLimits.multiplier;
-  const sessionLimitDollars = override
-    ? Math.max(
-        subLimits.sessionLimitDollars,
-        config.courseAgentSessionLimitDollars * override.multiplier,
-      )
-    : subLimits.sessionLimitDollars;
-  const weeklyLimitDollars = override
-    ? Math.max(
-        subLimits.weeklyLimitDollars,
-        config.courseAgentWeeklyLimitDollars * override.multiplier,
-      )
-    : subLimits.weeklyLimitDollars;
-
-  return {
-    sessionLimitDollars,
-    weeklyLimitDollars,
-    multiplier,
-    usageResetAt: subscription?.usage_reset_at ?? null,
-    subscription,
-    plan,
-    override,
-  };
+function multiplier(plan: CourseAgentPlanConfig) {
+  return plan.sessionLimitDollars / config.courseAgentPlans[0].sessionLimitDollars;
 }
 
 /** Keeps return redirects strictly inside PrairieLearn paths. */
@@ -246,48 +179,41 @@ export async function syncStripeCourseAgentSubscription({
     }
 
     const customerId = getStripeCustomerId(subscription.customer);
-    const resolvedUserId =
-      existingByStripeId?.user_id ||
-      subscription.metadata.prairielearn_user_id ||
-      (await selectOptionalUserIdByStripeCustomerId(customerId));
-    if (user && (resolvedUserId !== user.id || customerId !== user.stripe_customer_id)) {
-      throw new HttpStatusError(400, 'Invalid subscription.');
+    const resolvedUserId = await selectOptionalUserIdByStripeCustomerId(customerId);
+    // Another installation can share the Stripe account and use the same numeric user IDs.
+    if (
+      !resolvedUserId ||
+      (existingByStripeId && existingByStripeId.user_id !== resolvedUserId) ||
+      (subscription.metadata.prairielearn_user_id &&
+        subscription.metadata.prairielearn_user_id !== resolvedUserId) ||
+      (agentUserId && agentUserId !== resolvedUserId) ||
+      (user && (user.id !== resolvedUserId || user.stripe_customer_id !== customerId))
+    ) {
+      if (user) throw new HttpStatusError(400, 'Invalid subscription.');
+      return null;
     }
-    if (!resolvedUserId) return null;
-
     const matchedPlan = findCourseAgentPlanByStripeProductId(itemDetails.stripeProductId);
-    const planId = matchedPlan?.id ?? existingByStripeId?.plan_id ?? itemDetails.stripeProductId;
-
     return await runInTransactionAsync(async () => {
-      await selectAndLockUser(resolvedUserId);
-
-      const previousActive =
-        await selectOptionalActiveCourseAgentSubscriptionForUser(resolvedUserId);
-      const previousMultiplier = previousActive
-        ? (resolveSubscriptionPlan(previousActive)?.multiplier ?? 1)
-        : 1;
-      const isActive = isCourseAgentSubscriptionActive(subscription.status);
-      const nextMultiplier = isActive ? (matchedPlan?.multiplier ?? 1) : 1;
-
-      // Reset current window usage only on a strict tier increase.
-      const usageResetAt = isActive && nextMultiplier > previousMultiplier ? new Date() : null;
-
-      // Stripe Billing Portal cancels at period end by setting cancel_at while leaving cancel_at_period_end false.
-      const cancelAtUnix =
-        typeof subscription.cancel_at === 'number' ? subscription.cancel_at : null;
-      const cancelAtPeriodEnd = subscription.cancel_at_period_end || cancelAtUnix !== null;
-      const effectivePeriodEnd =
-        cancelAtUnix !== null ? new Date(cancelAtUnix * 1000) : itemDetails.currentPeriodEnd;
+      const owner = await selectAndLockUser(resolvedUserId);
+      if (owner.stripe_customer_id !== customerId) {
+        throw new HttpStatusError(400, 'Stripe customer does not match the subscription owner.');
+      }
+      // The price on a past-due invoice can be an attempted upgrade. Keep the last
+      // granted tier until payment succeeds, including Free for a first payment.
+      const previous = getCourseAgentPlan(existingByStripeId?.plan_id ?? null);
+      const confirmed = subscription.status === 'active' || subscription.status === 'trialing';
+      if (confirmed && !matchedPlan) {
+        throw new Error('Unknown Stripe product for Scout subscription');
+      }
+      const plan = confirmed && matchedPlan ? matchedPlan : previous;
+      const usageResetAt =
+        plan.sessionLimitDollars > previous.sessionLimitDollars ? new Date() : null;
 
       return await upsertCourseAgentSubscription({
         user_id: resolvedUserId,
         stripe_subscription_id: subscription.id,
-        stripe_product_id: itemDetails.stripeProductId,
-        stripe_price_id: itemDetails.stripePriceId,
-        plan_id: planId,
-        status: subscription.status,
-        current_period_end: effectivePeriodEnd,
-        cancel_at_period_end: cancelAtPeriodEnd,
+        plan_id: plan.id,
+        status: EnumCourseAgentSubscriptionStatusSchema.parse(subscription.status),
         usage_reset_at: usageResetAt,
         agent_user_id: agentUserId,
       });
@@ -354,7 +280,10 @@ async function syncSubscriptionReturn({
   });
 
   return {
-    upgraded: saved !== null && isCourseAgentSubscriptionActive(saved.status),
+    upgraded:
+      saved !== null &&
+      saved.status !== 'past_due' &&
+      isCourseAgentSubscriptionActive(saved.status),
     subscription: saved,
   };
 }
@@ -368,7 +297,8 @@ function recurringPrice(price: Stripe.Price) {
     price.billing_scheme !== 'per_unit' ||
     price.unit_amount == null ||
     price.currency !== 'usd' ||
-    !price.recurring
+    price.recurring?.interval !== 'month' ||
+    price.recurring.interval_count !== 1
   ) {
     throw new Error(`Invalid recurring USD price ${price.id}`);
   }
@@ -380,66 +310,70 @@ function recurringPrice(price: Stripe.Price) {
 }
 
 async function getAvailableCourseAgentPlans() {
-  if (!courseAgentSubscriptionsConfigured()) return [];
+  const plans = config.courseAgentPlans.filter(
+    (plan): plan is CourseAgentPlanConfig & { stripeProductId: string } =>
+      Boolean(plan.stripeProductId),
+  );
   return await Promise.all(
-    config.courseAgentPlans.map(async (plan) => {
-      const price = await getRecurringPriceForProduct(plan.stripeProductId);
-      return {
-        id: plan.id,
-        name: plan.name,
-        multiplier: plan.multiplier,
-        highlight: plan.highlight,
-        ...price,
-      };
-    }),
+    plans.map(async (plan) => ({
+      id: plan.id,
+      name: plan.name,
+      multiplier: multiplier(plan),
+      highlight: plan.highlight ?? false,
+      ...(await getRecurringPriceForProduct(plan.stripeProductId)),
+    })),
   );
 }
 
-export async function getCourseAgentBillingStatus(
-  user_id: string,
-): Promise<CourseAgentBillingStatus> {
-  const [resolved, plans, user] = await Promise.all([
-    resolveUserCourseAgentLimits(user_id),
-    getAvailableCourseAgentPlans(),
-    selectUserById(user_id),
+/** Ordinary Scout use only reads the local grant. Billing screens opt into Stripe details. */
+export async function getCourseAgentBillingStatus({
+  subscription,
+  enabled,
+  view,
+}: {
+  subscription: CourseAgentSubscription | null;
+  enabled: boolean;
+  view: 'status' | 'details' | 'catalog';
+}): Promise<CourseAgentBillingStatus> {
+  const plan = getCourseAgentPlan(subscription?.plan_id ?? null);
+  const [plans, remote] = await Promise.all([
+    view === 'catalog' && enabled ? getAvailableCourseAgentPlans() : [],
+    view !== 'status' && subscription && config.stripeSecretKey
+      ? getStripeClient().subscriptions.retrieve(subscription.stripe_subscription_id)
+      : null,
   ]);
-
-  const activePlan = resolved.plan;
-  // Existing subscriptions keep their Stripe price when the catalog is repriced.
-  const priceId = resolved.subscription?.stripe_price_id;
-  const subscriptionPrice =
-    priceId && config.stripeSecretKey
-      ? (plans.find((plan) => plan.priceId === priceId) ??
-        recurringPrice(await getStripeClient().prices.retrieve(priceId)))
-      : null;
-  const currentPlanId = activePlan?.id ?? FREE_COURSE_AGENT_PLAN_ID;
-  const currentPlanName = activePlan?.name ?? 'Free';
-  const subMultiplier = activePlan?.multiplier ?? 1;
-  const hasHigherPlan = plans.some((plan) => plan.multiplier > subMultiplier);
-
+  const periodEnd = remote ? extractSubscriptionItemDetails(remote)?.currentPeriodEnd : null;
+  const price = remote?.items.data.at(0)?.price;
+  const paymentIssue = subscription?.status === 'past_due';
   return {
-    currentPlanId,
-    currentPlanName,
-    currentMultiplier: resolved.multiplier,
-    hasOverride: resolved.override !== null && resolved.override.multiplier > subMultiplier,
-    subscription: resolved.subscription
+    currentPlanId: plan.id,
+    currentPlanName: plan.name,
+    currentMultiplier: multiplier(plan),
+    subscription: subscription
       ? {
-          planId: activePlan?.id ?? resolved.subscription.plan_id,
-          planName: activePlan?.name ?? resolved.subscription.plan_id,
-          multiplier: subMultiplier,
-          status: resolved.subscription.status,
-          currentPeriodEnd: resolved.subscription.current_period_end,
-          cancelAtPeriodEnd: resolved.subscription.cancel_at_period_end,
-          unitAmountCents: subscriptionPrice?.unitAmountCents ?? null,
-          interval: subscriptionPrice?.interval ?? null,
+          planId: plan.id,
+          planName: plan.name,
+          multiplier: multiplier(plan),
+          status: subscription.status,
+          currentPeriodEnd: remote?.cancel_at
+            ? new Date(remote.cancel_at * 1000)
+            : (periodEnd ?? null),
+          cancelAtPeriodEnd: Boolean(remote?.cancel_at_period_end || remote?.cancel_at),
+          unitAmountCents: paymentIssue ? null : (price?.unit_amount ?? null),
+          interval:
+            paymentIssue || !price?.recurring
+              ? null
+              : price.recurring.interval_count === 1
+                ? price.recurring.interval
+                : `${price.recurring.interval_count} ${price.recurring.interval}s`,
         }
       : null,
     plans,
-    canManageSubscription: Boolean(
-      config.stripeSecretKey &&
-      (resolved.subscription !== null || user.stripe_customer_id !== null),
-    ),
-    canUpgrade: hasHigherPlan,
+    canManageSubscription: Boolean(config.stripeSecretKey && subscription),
+    canUpgrade:
+      enabled &&
+      !paymentIssue &&
+      config.courseAgentPlans.some((p) => p.sessionLimitDollars > plan.sessionLimitDollars),
   };
 }
 
@@ -455,10 +389,11 @@ export async function createCourseAgentCheckoutSession({
   returnPath?: string;
 }): Promise<{ url: string }> {
   const plan = findCourseAgentPlanById(planId);
-  if (!plan) {
+  if (!plan?.stripeProductId) {
     throw new HttpStatusError(400, 'Unknown Scout plan.');
   }
 
+  const productId = plan.stripeProductId;
   return await doWithLock(`scout:checkout:${user.id}`, { timeout: 10000 }, async () => {
     const existingActive = await selectOptionalActiveCourseAgentSubscriptionForUser(user.id);
     if (existingActive) {
@@ -472,7 +407,7 @@ export async function createCourseAgentCheckoutSession({
 
     const [customerId, price] = await Promise.all([
       getOrCreateStripeCustomerId(user.id, { name: user.name }),
-      getRecurringPriceForProduct(plan.stripeProductId),
+      getRecurringPriceForProduct(productId),
     ]);
     const safeReturnPath = sanitizeCourseAgentReturnPath(returnPath);
     const metadata = {
@@ -632,13 +567,19 @@ export async function createCourseAgentPortalSession({
 
   const stripe = getStripeClient();
 
-  if (targetPlanId && activeSub) {
+  if (targetPlanId) {
+    if (!activeSub || activeSub.status === 'past_due') {
+      throw new HttpStatusError(
+        400,
+        'Refresh the page to check your subscription and available upgrades.',
+      );
+    }
     const targetPlan = findCourseAgentPlanById(targetPlanId);
-    if (!targetPlan) {
+    if (!targetPlan?.stripeProductId) {
       throw new HttpStatusError(400, 'Unknown Scout plan.');
     }
-    const currentMultiplier = resolveSubscriptionPlan(activeSub)?.multiplier ?? 1;
-    if (targetPlan.multiplier <= currentMultiplier) {
+    const currentPlan = getCourseAgentPlan(activeSub.plan_id);
+    if (targetPlan.sessionLimitDollars <= currentPlan.sessionLimitDollars) {
       throw new HttpStatusError(
         400,
         'Downgrades are not available mid-cycle. Cancel your current plan and re-subscribe after it ends.',
@@ -652,9 +593,21 @@ export async function createCourseAgentPortalSession({
     if (!item) {
       throw new Error(`Stripe subscription ${activeSub.stripe_subscription_id} has no items.`);
     }
+    const productId =
+      typeof item.price.product === 'string' ? item.price.product : item.price.product.id;
+    if (
+      productId !== currentPlan.stripeProductId ||
+      stripeSub.status !== activeSub.status ||
+      getStripeCustomerId(stripeSub.customer) !== freshUser.stripe_customer_id
+    ) {
+      throw new HttpStatusError(
+        400,
+        'Your subscription changed. Refresh your settings before upgrading.',
+      );
+    }
     // Include only the current and target higher-tier plan so Stripe never exposes lower tiers.
     const configurationId = await getOrCreateCourseAgentPortalConfigurationId([
-      { productId: activeSub.stripe_product_id, priceId: activeSub.stripe_price_id },
+      { productId, priceId: item.price.id },
       { productId: targetPlan.stripeProductId, priceId: targetPrice.priceId },
     ]);
     const syncReturnUrl = `${host}/pl/course_agent/billing/return?subscription_id=${encodeURIComponent(activeSub.stripe_subscription_id)}&return_to=${encodeURIComponent(safeReturnPath)}`;

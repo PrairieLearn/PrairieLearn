@@ -27,6 +27,7 @@ import { AccessTokenSchema, InstitutionSchema, UserSchema } from '../../lib/db-t
 import { ipToMode } from '../../lib/exam-mode.js';
 import { features } from '../../lib/features/index.js';
 import { isEnterprise } from '../../lib/license.js';
+import { getUrl } from '../../lib/url.js';
 import { selectUserSettings } from '../../models/user-settings.js';
 
 import { UserSettingsPage } from './components/UserSettingsPage.js';
@@ -112,6 +113,7 @@ router.get(
           <>
             <Hydrate>
               <UserSettingsPage
+                search={getUrl(req).search}
                 user={{
                   uid: authn_user.uid,
                   name: authn_user.name,

@@ -5,7 +5,11 @@ import { insertAuditEvent } from '../../models/audit-event.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
-const ACTIVE_COURSE_AGENT_SUBSCRIPTION_STATUSES = ['active', 'trialing', 'past_due'] as const;
+export const ACTIVE_COURSE_AGENT_SUBSCRIPTION_STATUSES = [
+  'active',
+  'trialing',
+  'past_due',
+] as const;
 
 export function isCourseAgentSubscriptionActive(status: string): boolean {
   return (ACTIVE_COURSE_AGENT_SUBSCRIPTION_STATUSES as readonly string[]).includes(status);
@@ -38,39 +42,31 @@ export async function selectOptionalActiveCourseAgentSubscriptionForUser(
 export async function upsertCourseAgentSubscription({
   user_id,
   stripe_subscription_id,
-  stripe_product_id,
-  stripe_price_id,
   plan_id,
   status,
-  current_period_end,
-  cancel_at_period_end,
   usage_reset_at,
   agent_user_id = null,
 }: {
   user_id: string;
   stripe_subscription_id: string;
-  stripe_product_id: string;
-  stripe_price_id: string;
   plan_id: string;
-  status: string;
-  current_period_end: Date | null;
-  cancel_at_period_end: boolean;
+  status: CourseAgentSubscription['status'];
   usage_reset_at: Date | null;
   agent_user_id?: string | null;
 }): Promise<CourseAgentSubscription> {
   const existing = await selectOptionalCourseAgentSubscriptionByStripeId(stripe_subscription_id);
+
+  if (existing?.plan_id === plan_id && existing.status === status && !usage_reset_at) {
+    return existing;
+  }
 
   const saved = await queryRow(
     sql.upsert_subscription,
     {
       user_id,
       stripe_subscription_id,
-      stripe_product_id,
-      stripe_price_id,
       plan_id,
       status,
-      current_period_end,
-      cancel_at_period_end,
       usage_reset_at,
     },
     CourseAgentSubscriptionSchema,

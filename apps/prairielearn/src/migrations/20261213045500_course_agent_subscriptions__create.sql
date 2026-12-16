@@ -1,13 +1,20 @@
+CREATE TYPE enum_course_agent_subscription_status AS ENUM(
+  'incomplete',
+  'incomplete_expired',
+  'trialing',
+  'active',
+  'past_due',
+  'unpaid',
+  'canceled',
+  'paused'
+);
+
 CREATE TABLE IF NOT EXISTS course_agent_subscriptions (
   id bigserial PRIMARY KEY,
   user_id bigint NOT NULL REFERENCES users ON UPDATE CASCADE ON DELETE CASCADE,
   stripe_subscription_id text NOT NULL,
-  stripe_product_id text NOT NULL,
-  stripe_price_id text NOT NULL,
   plan_id text NOT NULL,
-  status text NOT NULL,
-  current_period_end timestamptz,
-  cancel_at_period_end boolean NOT NULL DEFAULT false,
+  status enum_course_agent_subscription_status NOT NULL,
   usage_reset_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -16,11 +23,6 @@ CREATE TABLE IF NOT EXISTS course_agent_subscriptions (
 
 CREATE INDEX IF NOT EXISTS course_agent_subscriptions_user_id_idx ON course_agent_subscriptions (user_id);
 
-CREATE TABLE IF NOT EXISTS course_agent_limit_overrides (
-  user_id bigint PRIMARY KEY REFERENCES users ON UPDATE CASCADE ON DELETE CASCADE,
-  multiplier double precision NOT NULL CHECK (multiplier > 0),
-  reason text NOT NULL DEFAULT '',
-  expires_at timestamptz,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
+CREATE UNIQUE INDEX course_agent_subscriptions_live_user_key ON course_agent_subscriptions (user_id)
+WHERE
+  status NOT IN ('canceled', 'incomplete_expired');

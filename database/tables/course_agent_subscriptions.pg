@@ -1,12 +1,8 @@
 columns
-    cancel_at_period_end: boolean not null default false
     created_at: timestamp with time zone not null default now()
-    current_period_end: timestamp with time zone
     id: bigint not null default nextval('course_agent_subscriptions_id_seq'::regclass)
     plan_id: text not null
-    status: text not null
-    stripe_price_id: text not null
-    stripe_product_id: text not null
+    status: enum_course_agent_subscription_status not null
     stripe_subscription_id: text not null
     updated_at: timestamp with time zone not null default now()
     usage_reset_at: timestamp with time zone
@@ -14,6 +10,7 @@ columns
 
 indexes
     course_agent_subscriptions_pkey: PRIMARY KEY (id) USING btree (id)
+    course_agent_subscriptions_live_user_key: UNIQUE USING btree (user_id) WHERE status <> ALL (ARRAY['canceled'::enum_course_agent_subscription_status, 'incomplete_expired'::enum_course_agent_subscription_status])
     course_agent_subscriptions_stripe_subscription_id_key: UNIQUE (stripe_subscription_id) USING btree (stripe_subscription_id)
     course_agent_subscriptions_user_id_idx: USING btree (user_id)
 

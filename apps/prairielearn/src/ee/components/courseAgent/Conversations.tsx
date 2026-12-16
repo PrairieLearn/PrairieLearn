@@ -66,12 +66,11 @@ import { ScoutIcon } from './ScoutIcon.js';
 import { ToolCalls } from './ToolCalls.js';
 import {
   UpgradePlanModal,
-  clearScoutUpgradedParam,
   formatMultiplier,
   getCurrentReturnPath,
-  hasScoutUpgradedParam,
   useScoutBilling,
   useScoutPortalMutation,
+  useScoutUpgradeBanner,
 } from './UpgradePlanModal.js';
 import { UsageLimitIndicator, formatResetInterval, useUsageLimits } from './UsageLimits.js';
 import { UserMessage } from './UserMessage.js';
@@ -165,7 +164,8 @@ function ConversationPicker({
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  const usageLimits = useUsageLimits({ enabled: active });
+  // The final usage report can arrive after the turn-end notification.
+  const usageLimits = useUsageLimits({ enabled: active, refetchInterval: active ? 30_000 : false });
   const billingQuery = useScoutBilling({ enabled: active && billingEnabled });
   const billing = billingQuery.data?.billing ?? null;
   const portalMutation = useScoutPortalMutation();
@@ -173,16 +173,7 @@ function ConversationPicker({
     portalMutation.error,
   );
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
-  const [showUpgradedBanner, setShowUpgradedBanner] = useState(
-    () => billingEnabled && hasScoutUpgradedParam(),
-  );
-
-  // Strip the one-time redirect param and refresh limits after returning from checkout.
-  useEffect(() => {
-    if (!showUpgradedBanner) return;
-    clearScoutUpgradedParam();
-    void queryClient.invalidateQueries({ queryKey: trpc.courseAgent.limits.queryKey() });
-  }, [showUpgradedBanner, queryClient, trpc]);
+  const [showUpgradedBanner, setShowUpgradedBanner] = useScoutUpgradeBanner();
   const storageKey = `course-agent:${authnUserId}:${courseId}:conversation`;
   const [pickedId, setPickedId] = useState(() => {
     const storedId = typeof window === 'undefined' ? null : sessionStorage.getItem(storageKey);
@@ -472,7 +463,6 @@ function ConversationPicker({
       {billingEnabled && (
         <UpgradePlanModal
           show={showUpgradeModal}
-          billing={billing}
           returnPath={getCurrentReturnPath()}
           timezone={timezone}
           onHide={() => setShowUpgradeModal(false)}

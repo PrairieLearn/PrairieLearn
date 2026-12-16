@@ -11,7 +11,7 @@ import {
   selectCourseAgentUserWindowCosts,
 } from '../../models/course-agent-usage-report.js';
 
-import { resolveUserCourseAgentLimits } from './subscriptions.js';
+import { getCourseAgentPlan } from './subscriptions.js';
 
 const SESSION_WINDOW_MS = 5 * 60 * 60 * 1000;
 const WEEK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -56,19 +56,12 @@ export async function selectCourseAgentUsageLimits(user_id: string, now = new Da
   const nowMs = now.getTime();
   const session = fixedWindow(nowMs, SESSION_WINDOW_MS);
   const week = fixedWindow(nowMs, WEEK_WINDOW_MS, MONDAY_UTC_ANCHOR_MS);
-  const { sessionLimitDollars, weeklyLimitDollars, usageResetAt } =
-    await resolveUserCourseAgentLimits(user_id, now);
-  const sessionSince = usageResetAt
-    ? new Date(Math.max(session.since.getTime(), usageResetAt.getTime()))
-    : session.since;
-  const weekSince = usageResetAt
-    ? new Date(Math.max(week.since.getTime(), usageResetAt.getTime()))
-    : week.since;
   const costs = await selectCourseAgentUserWindowCosts({
     user_id,
-    session_since: sessionSince,
-    week_since: weekSince,
+    session_since: session.since,
+    week_since: week.since,
   });
+  const { sessionLimitDollars, weeklyLimitDollars } = getCourseAgentPlan(costs.plan_id);
   return [
     {
       window: 'session' as const,
