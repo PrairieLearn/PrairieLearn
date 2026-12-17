@@ -149,6 +149,7 @@ export async function openCourseDatasetRows({
     throw toQueryError(err);
   }
   return {
+    includesStudentData: !!readableCourseInstanceIds?.length,
     notes,
     /** Aborts once the query has run too long, including time spent reading its rows. */
     timeout,

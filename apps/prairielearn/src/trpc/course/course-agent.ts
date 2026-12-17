@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
@@ -8,7 +10,7 @@ import {
 import { run } from '@prairielearn/run';
 import { IdSchema } from '@prairielearn/zod';
 
-import { courseAgentEnabled } from '../../ee/lib/course-agent/access.js';
+import { courseAgentEnabled, scoutScope } from '../../ee/lib/course-agent/access.js';
 import { getReview, postReviewDecision } from '../../ee/lib/course-agent/apply-changes.js';
 import {
   createCourseAgentConversation,
@@ -41,7 +43,7 @@ import { config } from '../../lib/config.js';
 import { EnumCourseAgentApprovalModeSchema } from '../../lib/db-types.js';
 import { parseGithubRepository } from '../../lib/github-utils.js';
 
-import { requireCoursePermissionOwn, t } from './init.js';
+import { requireCoursePermissionPreviewOrCourseInstancePermissionView, t } from './init.js';
 
 const requireCourseAgent = t.middleware(async (opts) => {
   if (!(await courseAgentEnabled(opts.ctx.locals))) {
@@ -50,21 +52,35 @@ const requireCourseAgent = t.middleware(async (opts) => {
       message: 'Scout is not available in this course.',
     });
   }
-  return opts.next();
+  const { locals, authz_data } = opts.ctx;
+  const scope = scoutScope(authz_data);
+  async function getConversation(id: string) {
+    const conversation = await selectOptionalCourseAgentConversation({
+      id,
+      course_id: locals.course.id,
+      user_id: locals.authn_user.id,
+    });
+    if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
+    if (!isDeepStrictEqual(conversation.access_scope, scope)) {
+      throw new TRPCError({
+        code: 'FORBIDDEN',
+        message: 'Your Scout permissions changed. Start a new chat.',
+      });
+    }
+    return conversation;
+  }
+  return opts.next({ ctx: { scope, getConversation } });
 });
 
-const courseAgentProcedure = t.procedure.use(requireCoursePermissionOwn).use(requireCourseAgent);
+const courseAgentProcedure = t.procedure
+  .use(requireCoursePermissionPreviewOrCourseInstancePermissionView)
+  .use(requireCourseAgent);
 
 export const courseAgentRouter = t.router({
   getReview: courseAgentProcedure
     .input(z.object({ conversationId: IdSchema, reviewId: z.uuid() }))
     .query(async ({ ctx, input }) => {
-      const conversation = await selectOptionalCourseAgentConversation({
-        id: input.conversationId,
-        course_id: ctx.course.id,
-        user_id: ctx.locals.authn_user.id,
-      });
-      if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
+      const conversation = await ctx.getConversation(input.conversationId);
       return getReview(ctx.course, conversation, input.reviewId);
     }),
   postReviewDecision: courseAgentProcedure
@@ -84,12 +100,7 @@ export const courseAgentRouter = t.router({
       ]),
     )
     .mutation(async ({ ctx, input }) => {
-      const conversation = await selectOptionalCourseAgentConversation({
-        id: input.conversationId,
-        course_id: ctx.course.id,
-        user_id: ctx.locals.authn_user.id,
-      });
-      if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
+      const conversation = await ctx.getConversation(input.conversationId);
       return postReviewDecision({ ...input, conversation });
     }),
   list: courseAgentProcedure.query(async ({ ctx }) => {
@@ -97,19 +108,16 @@ export const courseAgentRouter = t.router({
       course_id: ctx.course.id,
       user_id: ctx.locals.authn_user.id,
     });
-    return z.array(StaffCourseAgentConversationSchema).parse(conversations);
+    return z
+      .array(StaffCourseAgentConversationSchema)
+      .parse(conversations.filter((c) => isDeepStrictEqual(c.access_scope, ctx.scope)));
   }),
 
   usage: courseAgentProcedure
     .input(z.object({ conversationId: IdSchema }))
     .output(CourseAgentConversationUsageSchema)
     .query(async ({ ctx, input }) => {
-      const conversation = await selectOptionalCourseAgentConversation({
-        id: input.conversationId,
-        course_id: ctx.course.id,
-        user_id: ctx.locals.authn_user.id,
-      });
-      if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
+      const conversation = await ctx.getConversation(input.conversationId);
       return selectCourseAgentConversationUsage(conversation.id);
     }),
 
@@ -121,12 +129,7 @@ export const courseAgentRouter = t.router({
     .input(z.object({ conversationId: IdSchema }))
     .output(z.strictObject({ recovered: z.literal(true) }))
     .mutation(async ({ ctx, input }) => {
-      const conversation = await selectOptionalCourseAgentConversation({
-        id: input.conversationId,
-        course_id: ctx.course.id,
-        user_id: ctx.locals.authn_user.id,
-      });
-      if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
+      const conversation = await ctx.getConversation(input.conversationId);
       return resumeCourseAgentConversation(conversation.agent_conversation_id);
     }),
 
@@ -149,13 +152,14 @@ export const courseAgentRouter = t.router({
         }),
     )
     .mutation(async ({ ctx, input }) => {
+      const { scope } = ctx;
+      const approvalMode = scope.source === 'edit' ? input.approvalMode : 'approval_required';
+      const pages = buildPageCatalog({ course: ctx.course, authz_data: ctx.authz_data });
       const agentConversationId = await run(async () => {
-        if (config.devMode && !config.fileEditorUseGit) {
-          return createLocalCourseAgentConversation(
-            ctx.course.path,
-            buildPageCatalog({ course: ctx.course, authz_data: ctx.authz_data }),
-            input.approvalMode,
-          );
+        if (scope.source !== 'edit' || (config.devMode && !config.fileEditorUseGit)) {
+          return createLocalCourseAgentConversation(ctx.course.path, pages, approvalMode, {
+            source: scope.source,
+          });
         } else {
           const repository = parseGithubRepository(ctx.course.repository ?? '');
           if (!repository || !ctx.course.branch) {
@@ -176,8 +180,9 @@ export const courseAgentRouter = t.router({
           }
           return createCourseAgentConversation({
             ...binding.data,
-            pages: buildPageCatalog({ course: ctx.course, authz_data: ctx.authz_data }),
-            approvalMode: input.approvalMode,
+            pages,
+            approvalMode,
+            workspace: { source: scope.source },
           });
         }
       });
@@ -185,6 +190,7 @@ export const courseAgentRouter = t.router({
         course_id: ctx.course.id,
         user_id: ctx.locals.authn_user.id,
         agent_conversation_id: agentConversationId,
+        access_scope: scope,
         title: formatCourseAgentConversationTitle(input.text || input.filenames.join(', ')),
       });
       return StaffCourseAgentConversationSchema.parse(conversation);
@@ -192,8 +198,9 @@ export const courseAgentRouter = t.router({
 
   /** The mode a new conversation starts in: the one the user last chose in this course. */
   defaultApprovalMode: courseAgentProcedure
-    .output(EnumCourseAgentApprovalModeSchema)
+    .output(EnumCourseAgentApprovalModeSchema.nullable())
     .query(async ({ ctx }) => {
+      if (ctx.scope.source !== 'edit') return null;
       const settings = await selectCourseAgentUserSettings({
         user_id: ctx.locals.authn_user.id,
         course_id: ctx.course.id,
@@ -211,13 +218,9 @@ export const courseAgentRouter = t.router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
+      if (ctx.scope.source !== 'edit') throw new TRPCError({ code: 'FORBIDDEN' });
       if (input.conversationId) {
-        const conversation = await selectOptionalCourseAgentConversation({
-          id: input.conversationId,
-          course_id: ctx.course.id,
-          user_id: ctx.locals.authn_user.id,
-        });
-        if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
+        const conversation = await ctx.getConversation(input.conversationId);
         await setCourseAgentApprovalMode(conversation.agent_conversation_id, input.approvalMode);
       }
       await updateCourseAgentUserDefaultApprovalMode({
@@ -232,12 +235,7 @@ export const courseAgentRouter = t.router({
   setTitle: courseAgentProcedure
     .input(z.object({ conversationId: IdSchema, title: z.string().trim().min(1).max(200) }))
     .mutation(async ({ ctx, input }) => {
-      const conversation = await selectOptionalCourseAgentConversation({
-        id: input.conversationId,
-        course_id: ctx.course.id,
-        user_id: ctx.locals.authn_user.id,
-      });
-      if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
+      const conversation = await ctx.getConversation(input.conversationId);
       const updated = await updateCourseAgentConversationTitle({
         conversation,
         title: input.title,
@@ -247,6 +245,7 @@ export const courseAgentRouter = t.router({
 });
 
 export interface CourseAgentError {
+  Access: never;
   List: never;
   Usage: never;
   Limits: never;

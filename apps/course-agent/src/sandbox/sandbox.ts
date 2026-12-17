@@ -18,6 +18,7 @@ import {
   MAX_REVIEW_FILE_BYTES,
   type ReviewSnapshot,
   ReviewSnapshotSchema,
+  type ScoutWorkspace,
 } from '@prairielearn/course-agent-types';
 
 import {
@@ -122,9 +123,10 @@ async function githubReviewBase(git: (...args: string[]) => Promise<string>, bra
   }
 }
 
-export type CourseSource =
+export type CourseSource = { workspace?: ScoutWorkspace } & (
   | { type: 'github'; repository: string; branch: string }
-  | { type: 'local'; archiveKey: string; directory: string };
+  | { type: 'local'; archiveKey: string; directory: string }
+);
 
 /** How a new sandbox got its course files, and how long each step took. */
 type CourseFilesSource =
@@ -427,7 +429,8 @@ export class CourseSandbox extends DurableObject<Env> {
 
   /** Keep the parent root-owned so the agent cannot rename or replace course/home directories. */
   private async lockSession() {
-    await this.exec(['chown', 'root:root', SESSION]);
+    await this.exec(['chown', 'root:root', '/workspace', SESSION]);
+    await this.exec(['chmod', '0755', '/workspace', SESSION]);
   }
 
   /**
@@ -459,6 +462,13 @@ export class CourseSandbox extends DurableObject<Env> {
       await this.exec(['mkdir', '-p', repoDir], AGENT_USER);
       await this.exec(['tar', '-xzf', '/tmp/course-source.tar.gz', '-C', repoDir], AGENT_USER);
       await this.exec(['rm', '/tmp/course-source.tar.gz']);
+      if (config.workspace && config.workspace.source !== 'edit') {
+        // The agent runs as uid 1000. Protect both the files and the parent directory against replacement.
+        await this.exec(['chown', '-R', 'root:root', repoDir]);
+        await this.exec(['chmod', '-R', 'a+rX,a-w', repoDir]);
+        await this.lockSession();
+        return { source: 'local' };
+      }
       await this.exec(['git', 'init', '--initial-branch=local', repoDir], AGENT_USER);
       // Local Git must track exact bytes for both the baseline and later reviews.
       await files.writeFile(
@@ -676,6 +686,9 @@ export class CourseSandbox extends DurableObject<Env> {
    * and only those should go back to the agent unreported.
    */
   async captureReview(source: CourseSource): Promise<ReviewSnapshot | { unsupported: string }> {
+    if (source.workspace && source.workspace.source !== 'edit') {
+      return { unsupported: 'Course Editor access required.' };
+    }
     try {
       return await this.snapshotChanges(source);
     } catch (error) {

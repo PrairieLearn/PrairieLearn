@@ -26,10 +26,9 @@ import { FileDeleteEditor, FileUploadEditor, MultiEditor } from '../../../lib/ed
 import { parseGithubRepository } from '../../../lib/github-utils.js';
 import { type ServerJobExecutor, getOptionalJobSequence } from '../../../lib/server-jobs.js';
 import type { JobSequenceWithTokens } from '../../../lib/server-jobs.types.js';
-import { selectUserById } from '../../../models/user.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
 
-import { buildCourseAgentOwnerAuthz, courseAgentEnabled } from './access.js';
+import { currentScoutAccess } from './access.js';
 import { resolveCourseAction } from './actions/index.js';
 import { decideCourseAgentReview, getCourseAgentReview } from './client.js';
 import { ReviewConflictSchema, checkReviewConflicts } from './review-conflicts.js';
@@ -180,21 +179,12 @@ export async function applyReviewedChanges(
     throw new HttpStatusError(409, 'These changes are not approved.');
   }
   const { snapshot } = review;
-  const user = await selectUserById(conversation.user_id);
-  const owner = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
-  if (
-    !owner ||
-    !(await courseAgentEnabled({
-      course: owner.course,
-      institution: owner.institution,
-      authn_user: user,
-      authn_is_administrator: false,
-      authz_data: owner.authz_data,
-    }))
-  ) {
-    return refused('You can no longer use Scout in this course.');
+
+  const owner = await currentScoutAccess(conversation);
+  if (owner?.scope.source !== 'edit') {
+    return refused('Your Scout permissions no longer allow saving changes from this chat.');
   }
-  const { course, authz_data } = owner;
+  const { course, authz_data, user } = owner;
   try {
     verifyReviewBinding(course, snapshot);
   } catch (error) {

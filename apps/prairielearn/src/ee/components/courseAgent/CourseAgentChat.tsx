@@ -10,6 +10,7 @@ import { Conversations } from './Conversations.js';
 
 export function CourseAgentChat({
   courseId,
+  courseInstanceId,
   courseShortName,
   authnUserId,
   trpcCsrfToken,
@@ -19,6 +20,7 @@ export function CourseAgentChat({
   onClose,
 }: {
   courseId: string;
+  courseInstanceId?: string;
   courseShortName: string | null;
   authnUserId: string;
   trpcCsrfToken: string;
@@ -29,13 +31,14 @@ export function CourseAgentChat({
 }) {
   const [queryClient] = useState(() => new QueryClient());
   const [trpcClient] = useState(() =>
-    createCourseTrpcClient({ courseId, csrfToken: trpcCsrfToken }),
+    createCourseTrpcClient({ courseId, courseInstanceId, csrfToken: trpcCsrfToken }),
   );
   return (
     <QueryClientProviderDebug client={queryClient}>
       <TRPCProvider trpcClient={trpcClient} queryClient={queryClient}>
         <Conversations
           courseId={courseId}
+          courseInstanceId={courseInstanceId}
           courseShortName={courseShortName}
           authnUserId={authnUserId}
           chatCsrfToken={chatCsrfToken}

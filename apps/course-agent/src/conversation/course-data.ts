@@ -154,11 +154,13 @@ export async function listCourseDatasets(context: PrairieLearnContext): Promise<
  */
 export async function getCourseData({
   sandbox,
+  onStudentData,
   request,
   ...context
 }: PrairieLearnContext & {
   sandbox: DurableObjectStub<CourseSandbox>;
   request: CourseDataRequest;
+  onStudentData?: () => void;
 }): Promise<ToolReply> {
   if (!context.courseId) return UNAVAILABLE;
   const { dataset, ...query } = request;
@@ -179,6 +181,8 @@ export async function getCourseData({
     return { success: false, text: `${response.status}: ${await errorMessage(response)}` };
   }
 
+  // A new grant can arrive mid-turn. Disable search before exposing any returned data.
+  if (response.headers.get('X-Scout-Student-Data') === '1') onStudentData?.();
   // Notes PrairieLearn writes about the rows, such as course instances it left out. The rows go to
   // a file, so the notes are passed on in the reply. Read before saving, so rows are never saved
   // without them.

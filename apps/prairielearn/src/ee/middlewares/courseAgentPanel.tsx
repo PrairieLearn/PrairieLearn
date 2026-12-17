@@ -30,6 +30,7 @@ export default typedAsyncHandler<'course'>(async (req, res, next) => {
   }
 
   const courseId = res.locals.course.id;
+  const courseInstanceId = req.params.course_instance_id;
   const authnUserId = res.locals.authn_user.id;
   // Bind both CSRF tokens to the authenticated user, including while emulating another user.
   const csrfToken = (url: string) =>
@@ -40,10 +41,15 @@ export default typedAsyncHandler<'course'>(async (req, res, next) => {
       <Hydrate className="d-flex">
         <CourseAgentPanel
           courseId={courseId}
+          courseInstanceId={courseInstanceId}
           courseShortName={res.locals.course.short_name}
           authnUserId={authnUserId}
-          trpcCsrfToken={csrfToken(getCourseTrpcUrl(courseId))}
-          chatCsrfToken={csrfToken(`/pl/course/${courseId}/course_agent`)}
+          trpcCsrfToken={csrfToken(getCourseTrpcUrl(courseId, courseInstanceId))}
+          chatCsrfToken={csrfToken(
+            courseInstanceId
+              ? `/pl/course_instance/${courseInstanceId}/instructor/course_agent`
+              : `/pl/course/${courseId}/course_agent`,
+          )}
           initialOpen={initialOpen}
           showConversationStats={config.devMode}
         />

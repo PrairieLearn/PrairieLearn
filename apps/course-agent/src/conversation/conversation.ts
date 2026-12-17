@@ -10,6 +10,7 @@ import { type UIMessage, createUIMessageStreamResponse, parseJsonEventStream } f
 import { z } from 'zod';
 
 import {
+  AdmissionDecisionSchema,
   type AppliedChanges,
   AppliedChangesSchema,
   ApplyChangesResponseSchema,
@@ -26,14 +27,15 @@ import {
   type ReviewDecision,
   type ReviewPart,
   type ReviewSnapshot,
+  type ScoutPermissions,
   type ServiceReview,
   SteerInputSchema,
   type Usage,
-  UsageDecisionSchema,
   type UsageReport,
   UsageSchema,
   UserMessageMetadataSchema,
   addUsage,
+  canAutoApproveAction,
   emptyUsage,
   isEmptyUsage,
   reviewTag,
@@ -81,7 +83,7 @@ import {
   summarizeReview,
   turnMarker,
 } from './catch-up.js';
-import { fetchCourseActionCatalog, runCourseAction } from './course-actions.js';
+import { checkCourseAction, fetchCourseActionCatalog, runCourseAction } from './course-actions.js';
 import { getCourseData, listCourseDatasets } from './course-data.js';
 import { buildInstructions, describePageLocation } from './instructions.js';
 import { resolveNavigation } from './navigation.js';
@@ -309,6 +311,7 @@ function reviewOutcome(review: ReviewRecord): ReviewOutcome | null {
 
 interface RecordData {
   config: CourseSource & { model: string };
+  webDisabled?: boolean;
   courseContext: z.infer<typeof CourseContextSchema> | null;
   nativeThreadId: string | null;
   checkpoint: DirectoryBackupRecord | null;
@@ -423,6 +426,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
   /** Shared by concurrent callers so that only one report is in flight. */
   private reporting: Promise<boolean> | null = null;
   /** When PrairieLearn last allowed inference; in memory, so a restarted object checks first. */
+  private permissions: ScoutPermissions | null = null;
   private allowedAt: number | null = null;
 
   /**
@@ -868,7 +872,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return false;
     }
     const decision = response.ok
-      ? UsageDecisionSchema.safeParse(await response.json().catch(() => null))
+      ? AdmissionDecisionSchema.safeParse(await response.json().catch(() => null))
       : null;
     if (!decision?.success) {
       // A rejected report is a configuration or deployment fault, such as a rotated token, an
@@ -889,7 +893,24 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           ? data.retryAt
           : this.metering.limitedUntil,
     });
-    this.allowedAt = decision.data.status === 'allowed' ? Date.now() : null;
+    this.allowedAt = data.status === 'allowed' ? Date.now() : null;
+    if (this.record.config.workspace) {
+      this.permissions = data.permissions ?? null;
+      if (!this.permissions) {
+        this.allowedAt = null;
+        for (const connection of this.getConnections()) {
+          connection.close(1008, 'Scout permissions changed');
+        }
+        if (this.active && !this.active.finishing && !this.active.stop) {
+          void this.stopLive().catch((error: unknown) => this.reportError(error));
+        }
+      } else if (
+        this.permissions.studentDataEditor.length ||
+        this.permissions.studentDataViewer.length
+      ) {
+        this.disableWeb();
+      }
+    }
     return true;
   }
 
@@ -912,6 +933,19 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     });
   }
 
+  private disableWeb() {
+    // Checkpoints and messages outlive grants, so this is never reset.
+    if (!this.record.webDisabled) this.setRecord({ ...this.record, webDisabled: true });
+  }
+
+  private async refreshPermissions() {
+    if (!this.record.config.workspace) return undefined;
+    if (!(await this.reportUsage()) || !this.permissions) {
+      throw new Error('Scout could not verify access. Reload the page and start a new chat.');
+    }
+    return JSON.stringify({ ...this.permissions, webSearch: !this.record.webDisabled });
+  }
+
   private get approvalMode() {
     return this.record.approvalMode ?? 'approval_required';
   }
@@ -922,6 +956,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    */
   private async admit(executionId: string): Promise<Admission> {
     const reached = await this.checkUsageLimit();
+    if (this.record.config.workspace && !this.permissions) return 'stopped';
     if (this.metering.limitedUntil) {
       this.interruptForUsageLimit();
       return 'limited';
@@ -1062,10 +1097,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     operations: number,
     executionId: string,
   ): Promise<Response> {
-    if (this.active?.executionId !== executionId) {
+    if (this.record.webDisabled || this.active?.executionId !== executionId) {
       return new Response('Forbidden', { status: 403 });
     }
     const admission = await this.admit(executionId);
+    if (this.record.webDisabled) return new Response('Forbidden', { status: 403 });
     const usage = { ...emptyUsage(), webSearchCalls: operations };
     const request = admission === 'allowed' ? this.startProviderRequest(() => usage) : null;
     if (!request) {
@@ -1120,14 +1156,12 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const sent = message ? [...unsent.filter((entry) => entry !== message), message] : [];
     const attachments = sent.flatMap(attachmentsOf);
     const checkedSandboxId = this.record.sandboxId;
-    const [running, images] = await Promise.all([
+    const [running, images, permissions] = await Promise.all([
       checkedSandboxId === null || this.env.CourseSandbox.getByName(checkedSandboxId).isRunning(),
       this.findImages(attachments),
-      // Check the usage limit before a message boots a sandbox or generates a title. The first
-      // model request then finds the decision fresh. If PrairieLearn is unreachable, that request
-      // reports the failure instead. Continuations are checked before they are scheduled, and
-      // one that races a new limit is stopped by its first model request.
-      continuation || this.checkUsageLimit(),
+      this.refreshPermissions(),
+      // Legacy conversations still use the cached billing decision.
+      this.record.config.workspace || continuation || this.checkUsageLimit(),
     ]);
     const lost = !running;
     const review = this.record.review;
@@ -1193,6 +1227,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       )
       .join('\n\n');
     const input: TurnInput = {
+      permissions,
       ...(reviewResultDelivery && !reviewResultDelivery.withMessage
         ? {
             tag: reviewTag(reviewResultDelivery.review.id),
@@ -1245,7 +1280,12 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       {
         listCourseDatasets: () => listCourseDatasets(this.prairieLearnContext()),
         getCourseData: (request) =>
-          getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
+          getCourseData({
+            ...this.prairieLearnContext(),
+            sandbox: this.sandbox,
+            request,
+            onStudentData: () => this.disableWeb(),
+          }),
         migrateAssessmentAllowAccess: (request) =>
           migrateAssessmentAllowAccess({ ...this.prairieLearnContext(), request }),
         requestCourseAction: (request) => this.requestCourseAction(request),
@@ -1260,7 +1300,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       messageId: crypto.randomUUID(),
       input,
       startup,
-      onReview: () => this.captureReview(source),
+      onReview:
+        source.workspace && source.workspace.source !== 'edit'
+          ? undefined
+          : () => this.captureReview(source),
       prepare: async () => {
         await this.scheduleDeadline('turn');
         if (startup) {
@@ -1375,6 +1418,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    */
   @callable()
   async steer(body: unknown) {
+    const permissions = await this.refreshPermissions();
     const steer = SteerInputSchema.parse(body);
     const native = this.native;
     // A review awaiting its result refuses input here as it does between turns.
@@ -1387,6 +1431,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return false;
     }
     const input = {
+      permissions,
       tag: steerTag(steer.id),
       text: steer.text,
       ...(steer.location ? { page: describePageLocation(steer.location) } : {}),
@@ -1624,6 +1669,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * the result arrives in a later turn, so no native request waits on an instructor.
    */
   private async captureReview(source: CourseSource) {
+    await this.refreshPermissions();
     if (this.record.review) return REVIEW_PENDING;
     const turn = this.active;
     let snapshot: ReviewSnapshot;
@@ -2059,13 +2105,17 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * later turn, so no native request waits on an instructor.
    */
   private async requestCourseAction({ action, input }: CourseActionRequest): Promise<ToolReply> {
-    if (this.record.review) return REVIEW_PENDING;
     const turn = this.active;
-    if (!turn || turn.stop || turn.finishing || !this.native?.streaming) {
+    if (this.record.config.workspace) {
+      const refusal = await checkCourseAction(this.prairieLearnContext(), action, input);
+      if (refusal) return { success: false, text: refusal };
+    }
+    if (this.record.review) return REVIEW_PENDING;
+    if (!turn || turn !== this.active || turn.stop || turn.finishing || !this.native?.streaming) {
       return { success: false, text: 'The turn ended before the action was requested.' };
     }
     const id = crypto.randomUUID();
-    const autoApproved = this.approvalMode === 'always_approve';
+    const autoApproved = this.approvalMode === 'always_approve' && canAutoApproveAction(action);
     this.ctx.storage.kv.put(reviewKey(id), {
       kind: 'action',
       action,

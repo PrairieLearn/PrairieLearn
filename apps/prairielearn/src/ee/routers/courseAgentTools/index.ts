@@ -11,14 +11,19 @@ import { IdSchema, parseRequestBody, parseRequestParams } from '@prairielearn/zo
 
 import { CoursePageAuthzDataSchema } from '../../../lib/authz-data-lib.js';
 import type { Course, User } from '../../../lib/db-types.js';
-import { buildCourseAgentOwnerAuthz, courseAgentEnabled } from '../../lib/course-agent/access.js';
-import { courseActionCatalog, runCourseAction } from '../../lib/course-agent/actions/index.js';
+import type { currentScoutAccess } from '../../lib/course-agent/access.js';
+import {
+  courseActionCatalog,
+  resolveCourseAction,
+  runCourseAction,
+} from '../../lib/course-agent/actions/index.js';
 import { parseAndMigrateAllowAccess } from '../../lib/course-agent/allow-access-migration.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
 import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js';
 
 interface CourseAgentToolsLocals {
   authn_user: User;
+  scoutAccess: NonNullable<Awaited<ReturnType<typeof currentScoutAccess>>>;
   course: Course;
   authz_data: z.infer<typeof CoursePageAuthzDataSchema>;
 }
@@ -36,31 +41,16 @@ function toolsAsyncHandler(
 }
 
 const router = Router({ mergeParams: true });
-
 const SCHEMA = courseDataSchema();
 const ACTIONS_CATALOG = courseActionCatalog();
 
-const CourseParamsSchema = z.object({ course_id: IdSchema });
 const ActionParamsSchema = z.object({ course_id: IdSchema, action: z.string().min(1) });
 const RunActionBodySchema = z.object({ input: z.unknown() });
 
-/** Whether sync accepts an `allowAccess` rule date. The converter throws on some it rejects. */
 router.use(
-  toolsAsyncHandler(async (req, res, next) => {
-    const { course_id } = parseRequestParams(req, CourseParamsSchema);
-    const owner = await buildCourseAgentOwnerAuthz({ user: res.locals.authn_user, course_id });
-    if (
-      !owner ||
-      !(await courseAgentEnabled({
-        course: owner.course,
-        institution: owner.institution,
-        authn_user: res.locals.authn_user,
-        authn_is_administrator: false,
-        authz_data: owner.authz_data,
-      }))
-    ) {
-      throw new HttpStatusError(403, 'The course agent is not enabled for this course and user.');
-    }
+  toolsAsyncHandler(async (_req, res, next) => {
+    const owner = res.locals.scoutAccess;
+
     res.locals.course = owner.course;
     res.locals.authz_data = CoursePageAuthzDataSchema.parse(owner.authz_data);
     next();
@@ -75,6 +65,9 @@ router.get('/list_course_datasets', (_req, res) => {
 router.post(
   '/migrate_assessment_allow_access',
   toolsAsyncHandler(async (req, res) => {
+    if (!res.locals.authz_data.has_course_permission_edit) {
+      throw new HttpStatusError(403, 'Course Editor access required.');
+    }
     res.json(parseAndMigrateAllowAccess(req.body));
   }),
 );
@@ -83,7 +76,7 @@ router.post(
 router.post(
   '/get_course_data/:dataset',
   toolsAsyncHandler(async (req, res) => {
-    const { notes, rows, timeout, close } = await openCourseDatasetRows({
+    const { notes, rows, timeout, close, includesStudentData } = await openCourseDatasetRows({
       course: res.locals.course,
       authzData: res.locals.authz_data,
       dataset: req.params.dataset,
@@ -93,6 +86,7 @@ router.post(
       // The course agent shows these to the model with the rows, which go to a file on their own.
       res.set('X-Course-Data-Notes', encodeURIComponent(JSON.stringify(notes)));
     }
+    if (includesStudentData) res.set('X-Scout-Student-Data', '1');
     res.type('application/x-ndjson');
     try {
       await pipeline(
@@ -117,8 +111,21 @@ router.get('/actions', (_req, res) => {
   res.json(ACTIONS_CATALOG);
 });
 
+// Check the same input and target before offering a review and again on execution.
+router.post(
+  '/actions/:action/check',
+  toolsAsyncHandler(async (req, res) => {
+    const { course_id, action } = parseRequestParams(req, ActionParamsSchema);
+    const { input } = parseRequestBody(req, RunActionBodySchema);
+    const tool = resolveCourseAction(action);
+    if (!tool) throw new HttpStatusError(404, 'Unknown course action.');
+    await tool.check(res.locals.authn_user, course_id, input, res.locals.scoutAccess.administrator);
+    res.sendStatus(204);
+  }),
+);
+
 // PrairieLearn keeps no approval state: the course agent service runs an action only once the
-// instructor has approved it, or chose to approve every action in the conversation.
+// instructor has approved it.
 router.post(
   '/actions/:action',
   toolsAsyncHandler(async (req, res) => {
@@ -127,6 +134,7 @@ router.post(
     res.json(
       await runCourseAction(action, {
         user: res.locals.authn_user,
+        administrator: res.locals.scoutAccess.administrator,
         course_id,
         input,
       }),

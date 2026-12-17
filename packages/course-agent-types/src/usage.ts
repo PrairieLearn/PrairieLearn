@@ -39,6 +39,19 @@ export const UsageDecisionSchema = z.discriminatedUnion('status', [
 ]);
 export type UsageDecision = z.infer<typeof UsageDecisionSchema>;
 
+// Older deployments only return a billing decision. A null permission context
+// means the workspace is no longer compatible with the user's live grants.
+export const ScoutPermissionsSchema = z.object({
+  courseRole: z.enum(['None', 'Previewer', 'Viewer', 'Editor', 'Owner']),
+  studentDataEditor: z.array(z.string()),
+  studentDataViewer: z.array(z.string()),
+});
+export type ScoutPermissions = z.infer<typeof ScoutPermissionsSchema>;
+export const AdmissionDecisionSchema = UsageDecisionSchema.and(
+  z.object({ permissions: ScoutPermissionsSchema.nullable().optional() }),
+);
+export type AdmissionDecision = z.infer<typeof AdmissionDecisionSchema>;
+
 export function emptyUsage(): Usage {
   return {
     inputTokens: 0,

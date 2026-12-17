@@ -4,6 +4,7 @@ import {
   COURSE_DATA_MAX_IN_VALUES,
   CourseDataQuerySchema,
   courseDataQuerySchema,
+  describeToolPermissions,
 } from '@prairielearn/course-agent-types';
 import { loadSqlEquiv } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
@@ -602,7 +603,7 @@ export function courseDataSchema() {
     Object.entries(COURSE_DATA_DATASETS).map(([name, dataset]) => [
       name,
       {
-        description: dataset.description,
+        description: describeToolPermissions(dataset.description, dataset.access),
         schema: z.toJSONSchema(dataset.schema),
       },
     ]),

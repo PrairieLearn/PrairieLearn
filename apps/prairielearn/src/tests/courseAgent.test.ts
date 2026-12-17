@@ -29,11 +29,15 @@ import {
 } from '../ee/models/course-agent-conversation.js';
 import { selectCourseAgentConversationUsage } from '../ee/models/course-agent-usage-report.js';
 import { updateCourseAgentUserDefaultApprovalMode } from '../ee/models/course-agent-user-settings.js';
+import { getCourseTrpcUrl } from '../lib/client/url.js';
 import { config } from '../lib/config.js';
 import type { User } from '../lib/db-types.js';
 import { TEST_COURSE_PATH } from '../lib/paths.js';
+import { selectCourseInstanceByShortName } from '../models/course-instances.js';
 import {
+  insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
+  updateCourseInstancePermissionsRole,
   updateCoursePermissionsRole,
 } from '../models/course-permissions.js';
 import { selectCourseById, updateCourseColumn } from '../models/course.js';
@@ -48,12 +52,13 @@ const sql = loadSqlEquiv(import.meta.url);
 const siteUrl = `http://localhost:${config.serverPort}`;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-function createClient(user: User) {
+function createClient(user: User, courseInstanceId?: string) {
   return createCourseTrpcClient({
     courseId: '1',
+    courseInstanceId,
     urlBase: siteUrl,
     csrfToken: generatePrefixCsrfToken(
-      { url: '/pl/course/1/trpc', authn_user_id: user.id },
+      { url: getCourseTrpcUrl('1', courseInstanceId), authn_user_id: user.id },
       config.secretKey,
     ),
   });
@@ -64,6 +69,7 @@ function createConversation(user: User) {
     course_id: '1',
     user_id: user.id,
     agent_conversation_id: crypto.randomUUID(),
+    access_scope: { source: 'edit', administrator: false },
     title: 'Test conversation',
   });
 }
@@ -74,10 +80,12 @@ function historyUrl(conversationId: string) {
 
 describe('Course agent access and conversation privacy', () => {
   let serviceConversationId = crypto.randomUUID();
+  let workspaceHeader: string | undefined;
   const serviceRequests: { path: string; body: unknown; authorization: string | undefined }[] = [];
   const service = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
+    workspaceHeader = request.headers['x-pl-workspace']?.toString();
     const bytes = Buffer.concat(chunks);
     const body = bytes.toString();
     serviceRequests.push({
@@ -98,7 +106,11 @@ describe('Course agent access and conversation privacy', () => {
     response.setHeader('Content-Type', 'application/json');
     const creating = request.url === '/conversations' || request.url === '/conversations/local';
     response.statusCode = creating ? 201 : 200;
-    response.end(JSON.stringify(creating ? { id: serviceConversationId } : { recovered: true }));
+    response.end(
+      JSON.stringify(
+        creating ? { id: serviceConversationId, workspaceVersion: 1 } : { recovered: true },
+      ),
+    );
   });
   let owner: User;
   let otherOwner: User;
@@ -323,7 +335,7 @@ describe('Course agent access and conversation privacy', () => {
     );
   });
 
-  test('rejects API and history access for non-owners', async () => {
+  test('keeps the same editable workspace when an Owner becomes an Editor', async () => {
     const conversation = await createConversation(owner);
     await updateCoursePermissionsRole({
       course_id: '1',
@@ -332,17 +344,127 @@ describe('Course agent access and conversation privacy', () => {
       authn_user_id: '1',
     });
     await withUser(owner, async () => {
-      await expect(createClient(owner).courseAgent.list.query()).rejects.toMatchObject({
-        data: { code: 'FORBIDDEN' },
-      });
-      expect((await fetch(historyUrl(conversation.id))).status).toBe(403);
-      await expect(
-        createClient(owner).courseAgent.resume.mutate({ conversationId: conversation.id }),
-      ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      const list = await createClient(owner).courseAgent.list.query();
+      expect(list.map((c) => c.id)).toContain(conversation.id);
+      expect((await fetch(historyUrl(conversation.id))).status).toBe(200);
+      expect(
+        await (await report(conversation.agent_conversation_id, usageReport())).json(),
+      ).toMatchObject({ permissions: { courseRole: 'Editor' } });
     });
   });
 
-  test('does not count administrator access as course ownership', async () => {
+  test('data-only staff keep their chat and receive updated permissions on downgrade', async () => {
+    const user = await getOrCreateUser({
+      uid: 'analyst@example.com',
+      name: 'Analyst',
+      uin: 'analyst',
+    });
+    const course = await selectCourseById('1');
+    const instance = await selectCourseInstanceByShortName({ course, shortName: 'Sp15' });
+    await insertCoursePermissionsByUserUid({
+      course_id: course.id,
+      uid: user.uid,
+      course_role: 'None',
+      authn_user_id: '1',
+    });
+    const permissions = {
+      course_id: course.id,
+      course_instance_id: instance.id,
+      user_id: user.id,
+      authn_user_id: '1',
+    };
+    await insertCourseInstancePermissions({
+      ...permissions,
+      course_instance_role: 'Student Data Editor',
+    });
+    const other = await selectCourseInstanceByShortName({ course, shortName: 'public' });
+    await insertCourseInstancePermissions({
+      ...permissions,
+      course_instance_id: other.id,
+      course_instance_role: 'Student Data Viewer',
+    });
+    await withUser(user, async () => {
+      const client = createClient(user, instance.id);
+      const conversation = await client.courseAgent.create.mutate({
+        text: 'Analyze scores',
+        approvalMode: 'approval_required',
+      });
+      expect(JSON.parse(workspaceHeader!)).toEqual({
+        source: 'none',
+      });
+      const url = `${siteUrl}/pl/course_instance/${instance.id}/instructor/course_agent/conversations/${conversation.id}/get-messages`;
+      const check = async () => (await report(serviceConversationId, usageReport())).json();
+      expect(await check()).toMatchObject({
+        permissions: { studentDataEditor: ['Sp15'], studentDataViewer: ['public'] },
+      });
+      expect((await fetch(url)).status).toBe(200);
+      await updateCourseInstancePermissionsRole({
+        ...permissions,
+        course_instance_role: 'Student Data Viewer',
+      });
+      expect(await check()).toMatchObject({
+        permissions: { studentDataEditor: [], studentDataViewer: ['Sp15', 'public'] },
+      });
+      expect((await fetch(url)).status).toBe(200);
+      expect((await client.courseAgent.list.query()).map((c) => c.id)).toContain(conversation.id);
+    });
+  });
+
+  test.each(['Viewer', 'Previewer'] as const)(
+    'gives a %s only their authorized files and denies automatic approval',
+    async (course_role) => {
+      await updateCoursePermissionsRole({
+        course_id: '1',
+        user_id: owner.id,
+        course_role,
+        authn_user_id: '1',
+      });
+      await withUser(owner, async () => {
+        const client = createClient(owner);
+        const conversation = await client.courseAgent.create.mutate({
+          text: 'Explore this course',
+          approvalMode: 'always_approve',
+        });
+        expect(JSON.parse(workspaceHeader!)).toEqual({
+          source: course_role === 'Viewer' ? 'read' : 'none',
+        });
+        await expect(
+          client.courseAgent.setApprovalMode.mutate({
+            conversationId: conversation.id,
+            approvalMode: 'always_approve',
+          }),
+        ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+        expect(serviceRequests).toHaveLength(1);
+        const entries: string[] = [];
+        await tar.list({
+          input: serviceRequests[0].body as Buffer,
+          onEntry: (entry) => entries.push(entry.path),
+        });
+        expect(entries.some((entry) => entry.endsWith('infoCourse.json'))).toBe(
+          course_role === 'Viewer',
+        );
+        expect(entries.some((entry) => entry.includes('/.git/'))).toBe(false);
+        const files = entries.filter((entry) => entry !== './');
+        expect(files.length > 0).toBe(course_role === 'Viewer');
+        const check = async () => (await report(serviceConversationId, usageReport())).json();
+        expect(await check()).toMatchObject({ permissions: { courseRole: course_role } });
+        await updateCoursePermissionsRole({
+          course_id: '1',
+          user_id: owner.id,
+          course_role: 'Editor',
+          authn_user_id: '1',
+        });
+        expect(await check()).toMatchObject({ permissions: null });
+        expect(await (await report(serviceConversationId, usageReport(100))).json()).toMatchObject({
+          permissions: null,
+        });
+        expect((await selectCourseAgentConversationUsage(conversation.id)).output_tokens).toBe(100);
+        expect((await fetch(historyUrl(conversation.id))).status).toBe(403);
+      });
+    },
+  );
+
+  test('grants administrators course editing without implicit student data', async () => {
     const admin = await getOrCreateUser({
       uid: 'agent-admin@example.com',
       name: 'Agent Admin',
@@ -350,8 +472,12 @@ describe('Course agent access and conversation privacy', () => {
     });
     await execute(sql.insert_administrator, { user_id: admin.id });
     await withUser(admin, async () => {
-      await expect(createClient(admin).courseAgent.list.query()).rejects.toMatchObject({
-        data: { code: 'FORBIDDEN' },
+      await createClient(admin).courseAgent.create.mutate({
+        text: 'Update this course',
+        approvalMode: 'approval_required',
+      });
+      expect(await (await report(serviceConversationId, usageReport())).json()).toMatchObject({
+        permissions: { courseRole: 'Owner', studentDataEditor: [], studentDataViewer: [] },
       });
       await insertCoursePermissionsByUserUid({
         course_id: '1',
@@ -473,6 +599,7 @@ describe('Course agent access and conversation privacy', () => {
         body: {
           repository: 'PrairieLearn/test-course',
           branch: 'pilot-edits',
+          workspace: { source: 'edit' },
           pages: expect.arrayContaining([expect.objectContaining({ key: 'assessment.settings' })]),
           approvalMode: 'always_approve',
         },

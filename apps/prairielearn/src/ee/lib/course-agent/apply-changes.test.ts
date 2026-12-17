@@ -83,6 +83,7 @@ beforeAll(async () => {
     course_id: '1',
     user_id: user.id,
     agent_conversation_id: crypto.randomUUID(),
+    access_scope: { source: 'edit', administrator: false },
     title: 'Update question',
   });
 });
@@ -178,11 +179,43 @@ it.each(modes)(
   },
 );
 
-it('refuses to save for an owner who can no longer use the course agent, leaving it pending', async () => {
+it.each(['Editor', 'Viewer'] as const)(
+  'enforces %s permissions for a newly scoped save',
+  async (role) => {
+    const original = conversation;
+    await updateCoursePermissionsRole({
+      course_id: '1',
+      user_id: user.id,
+      course_role: role,
+      authn_user_id: '1',
+    });
+    try {
+      conversation = await insertCourseAgentConversation({
+        course_id: '1',
+        user_id: user.id,
+        title: 'Change files',
+        agent_conversation_id: crypto.randomUUID(),
+        access_scope: { source: role === 'Editor' ? 'edit' : 'read', administrator: false },
+      });
+      expect((await apply()).status).toBe(role === 'Editor' ? 'started' : 'refused');
+      expect(prepareJob).toHaveBeenCalledTimes(role === 'Editor' ? 1 : 0);
+    } finally {
+      conversation = original;
+      await updateCoursePermissionsRole({
+        course_id: '1',
+        user_id: user.id,
+        course_role: 'Owner',
+        authn_user_id: '1',
+      });
+    }
+  },
+);
+
+it('refuses an editable workspace after losing course editing access', async () => {
   await updateCoursePermissionsRole({
     course_id: '1',
     user_id: user.id,
-    course_role: 'Editor',
+    course_role: 'Viewer',
     authn_user_id: '1',
   });
   try {

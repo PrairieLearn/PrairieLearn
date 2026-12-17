@@ -814,6 +814,10 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       idempotentHint: true,
     });
     const deleteExtensionTool = tools.find((tool) => tool.name === 'delete_publishing_extension');
+    assert.include(
+      deleteExtensionTool?.description,
+      'Requires Editor access to the course and Student Data Editor access to the target instance.',
+    );
     assert.deepInclude(deleteExtensionTool?.annotations, {
       readOnlyHint: false,
       destructiveHint: true,

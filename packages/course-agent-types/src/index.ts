@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import type { ScoutPermissions } from './usage.js';
+
 export * from './usage.js';
 
 /*
@@ -103,10 +105,42 @@ export const ApprovalModeSchema = z.enum(['approval_required', 'always_approve']
 
 export type ApprovalMode = z.infer<typeof ApprovalModeSchema>;
 
+// Every student-data mutation requires a separate decision, including future actions.
+export function canAutoApproveAction(name: string) {
+  return name === 'close_issues' || name === 'reopen_issues';
+}
+
+type CourseToolRole = Exclude<ScoutPermissions['courseRole'], 'None'>;
+type InstanceToolRole = 'Student Data Viewer' | 'Student Data Editor';
+
+export type ActionPermissions =
+  | { courseRole: CourseToolRole; courseInstanceRole?: never }
+  | { courseInstanceRole: InstanceToolRole; courseRole?: CourseToolRole };
+
+export type ToolPermissions = ActionPermissions | 'unrestricted' | 'dataset';
+
+export function describeToolPermissions(description: string, permissions: ToolPermissions) {
+  if (permissions === 'unrestricted') return description;
+  if (permissions === 'dataset') {
+    return description + ' Access depends on the dataset and course instance.';
+  }
+  const requirements = [
+    permissions.courseRole && permissions.courseRole + ' access to the course',
+    permissions.courseInstanceRole &&
+      permissions.courseInstanceRole + ' access to the target instance',
+  ].filter(Boolean);
+  return description + ' Requires ' + requirements.join(' and ') + '.';
+}
+
+// Only the course checkout is fixed at creation. Student permissions arrive with each turn.
+export const ScoutWorkspaceSchema = z.object({ source: z.enum(['edit', 'read', 'none']) });
+export type ScoutWorkspace = z.infer<typeof ScoutWorkspaceSchema>;
+
 export const CreateConversationInput = z.object({
   repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
   branch: z.string().min(1).max(1024),
   // Optional so the Worker can deploy before PrairieLearn starts sending them.
+  workspace: ScoutWorkspaceSchema.optional(),
   pages: PageCatalogSchema.optional(),
   approvalMode: ApprovalModeSchema.optional(),
 });

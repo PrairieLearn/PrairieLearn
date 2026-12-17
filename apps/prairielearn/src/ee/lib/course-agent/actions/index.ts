@@ -59,7 +59,12 @@ export function courseActionCatalog(): CourseActionCatalog {
 /** Runs an action as `user`, in a transaction, so a run that fails changes nothing. */
 export async function runCourseAction(
   name: string,
-  { user, course_id, input }: { user: User; course_id: string; input: unknown },
+  {
+    user,
+    course_id,
+    input,
+    administrator = false,
+  }: { administrator?: boolean; user: User; course_id: string; input: unknown },
 ) {
   const action = resolveCourseAction(name);
   if (!action) {
@@ -68,5 +73,5 @@ export async function runCourseAction(
       `Unknown action "${name}". Actions: ${Object.keys(COURSE_AGENT_ACTIONS).join(', ')}.`,
     );
   }
-  return await runInTransactionAsync(() => action.run(user, course_id, input));
+  return await runInTransactionAsync(() => action.run(user, course_id, input, administrator));
 }

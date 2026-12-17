@@ -59,6 +59,31 @@ export async function fetchCourseActionCatalog(
   }
 }
 
+export async function checkCourseAction(
+  context: PrairieLearnContext,
+  action: string,
+  input: Record<string, unknown>,
+) {
+  if (!context.courseId) return UNAVAILABLE;
+  const response = await fetch(
+    new URL(
+      `/pl/course/${context.courseId}/course_agent/tools/actions/${encodeURIComponent(action)}/check`,
+      context.plUrl,
+    ),
+    {
+      method: 'POST',
+      headers: { ...authHeaders(context), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input }),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
+    },
+  );
+  if (response.status === 204) return null;
+  return response.status === 403 || response.status === 400 || response.status === 404
+    ? (await errorMessage(response)) || UNAVAILABLE
+    : UNAVAILABLE;
+}
+
 /**
  * Runs an approved action through `POST /pl/course/:course_id/course_agent/tools/actions/:action`,
  * as the conversation's owner. PrairieLearn runs it in a transaction, so a 3xx/4xx refusal changed

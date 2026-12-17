@@ -170,7 +170,7 @@ describe('course agent turns', () => {
     pending.native.beginTurn('assistant');
     await pending.native.connect();
     await pending.native.thread({ ...thread, threadId: 'thread' });
-    await pending.native.run(delivery, () => {});
+    await pending.native.run({ ...delivery, permissions: 'current permissions' }, () => {});
     expect(pending.commands.filter((command) => command.method === 'turn/start')).toEqual([
       {
         id: expect.any(Number),
@@ -178,6 +178,9 @@ describe('course agent turns', () => {
         params: {
           threadId: 'thread',
           clientUserMessageId: 'review:1',
+          additionalContext: {
+            prairielearn_permissions: { kind: 'application', value: 'current permissions' },
+          },
           input: [{ type: 'text', text: 'The review finished.', text_elements: [] }],
         },
       },
@@ -512,9 +515,10 @@ describe('course agent turns', () => {
     await native.thread(thread);
     expect(commands.find((command) => command.method === 'thread/start')?.params).toMatchObject({
       dynamicTools: [
+        { name: 'request_changes', description: expect.stringContaining('Requires Editor access') },
+        { name: 'migrate_assessment_allow_access' },
         { name: 'list_course_datasets' },
         { name: 'get_course_data' },
-        { name: 'migrate_assessment_allow_access' },
         { name: 'offer_page' },
         { name: 'offer_reload' },
         { name: 'report_feedback' },
@@ -541,8 +545,9 @@ describe('course agent turns', () => {
     });
     call(12, 'get_course_data', { dataset: 'missing', select: ['id'] });
     call(13, 'get_course_data', { filters: [] });
+    call(14, 'request_changes', {});
     const replies = () => commands.filter((command) => 'result' in command);
-    await vi.waitFor(() => expect(replies()).toHaveLength(4));
+    await vi.waitFor(() => expect(replies()).toHaveLength(5));
     expect(courseTools.listCourseDatasets).toHaveBeenCalledOnce();
     expect(courseTools.getCourseData).toHaveBeenCalledWith({
       dataset: 'submissions',
@@ -563,6 +568,10 @@ describe('course agent turns', () => {
       contentItems: [{ type: 'inputText', text: '404: Unknown dataset "missing"' }],
     });
     expect(byId[13]).toMatchObject({ success: false });
+    expect(byId[14]).toMatchObject({
+      success: false,
+      contentItems: [{ text: expect.stringContaining('Editor access') }],
+    });
     expect(courseTools.getCourseData).toHaveBeenCalledTimes(2);
   });
 
@@ -807,9 +816,13 @@ describe('course agent turns', () => {
     expect(start).toMatchObject({
       params: {
         dynamicTools: [
+          {
+            name: 'request_changes',
+            description: expect.stringContaining('Requires Editor access'),
+          },
+          { name: 'migrate_assessment_allow_access' },
           { name: 'list_course_datasets' },
           { name: 'get_course_data' },
-          { name: 'migrate_assessment_allow_access' },
           {
             name: 'offer_page',
             inputSchema: {

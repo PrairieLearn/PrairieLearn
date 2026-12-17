@@ -71,6 +71,7 @@ const NEW_CONVERSATION = 'new';
 /** The conversation picker plus the selected conversation's chat. */
 export function Conversations({
   courseId,
+  courseInstanceId,
   courseShortName,
   authnUserId,
   chatCsrfToken,
@@ -79,6 +80,7 @@ export function Conversations({
   onClose,
 }: {
   courseId: string;
+  courseInstanceId?: string;
   courseShortName: string | null;
   authnUserId: string;
   chatCsrfToken: string;
@@ -110,6 +112,7 @@ export function Conversations({
       conversations={conversations.data}
       listError={conversations.isError ? listError : null}
       courseId={courseId}
+      courseInstanceId={courseInstanceId}
       courseShortName={courseShortName}
       authnUserId={authnUserId}
       chatCsrfToken={chatCsrfToken}
@@ -125,6 +128,7 @@ function ConversationPicker({
   listError,
   showConversationStats,
   courseId,
+  courseInstanceId,
   courseShortName,
   authnUserId,
   chatCsrfToken,
@@ -134,6 +138,7 @@ function ConversationPicker({
   conversations: StaffCourseAgentConversation[];
   listError: ReturnType<typeof getAppError<CourseAgentError['List']>>;
   courseId: string;
+  courseInstanceId?: string;
   courseShortName: string | null;
   authnUserId: string;
   chatCsrfToken: string;
@@ -166,8 +171,8 @@ function ConversationPicker({
   const starter = useStarterPrompt(setDraft);
   // The mode a new conversation starts in: the one this user last chose in this course.
   const defaultApprovalModeKey = trpc.courseAgent.defaultApprovalMode.queryKey();
-  const newApprovalMode =
-    useQuery(trpc.courseAgent.defaultApprovalMode.queryOptions()).data ?? 'approval_required';
+  const mode = useQuery(trpc.courseAgent.defaultApprovalMode.queryOptions()).data;
+  const newApprovalMode = mode ?? 'approval_required';
   const rememberApprovalMode = (mode: EnumCourseAgentApprovalMode) =>
     queryClient.setQueryData(defaultApprovalModeKey, mode);
   const saveDefaultApprovalMode = useMutation({
@@ -319,6 +324,7 @@ function ConversationPicker({
         <Chat
           key={selectedId}
           courseId={courseId}
+          courseInstanceId={courseInstanceId}
           courseShortName={courseShortName}
           conversationId={selectedId}
           showConversationStats={showConversationStats}
@@ -328,6 +334,7 @@ function ConversationPicker({
               ? { text: create.variables.text, attachments: initialAttachments }
               : undefined
           }
+          canEdit={!!mode}
           initialApprovalMode={
             create.data?.id === selectedId ? create.variables?.approvalMode : undefined
           }
@@ -358,7 +365,7 @@ function ConversationPicker({
             disabled={create.isPending}
             pending={create.isPending}
             attachments={drafts.attachments}
-            approvalMode={newApprovalMode}
+            approvalMode={mode ?? null}
             onApprovalModeChange={(mode) => {
               rememberApprovalMode(mode);
               saveDefaultApprovalMode.mutate({ approvalMode: mode });
@@ -549,21 +556,25 @@ function ActivityStatus({
 
 function Chat({
   courseId,
+  courseInstanceId,
   courseShortName,
   conversationId,
   chatCsrfToken,
   initialMessage,
+  canEdit,
   initialApprovalMode,
   onInitialMessageSent,
   showConversationStats,
   onApprovalModeChosen,
 }: {
   courseId: string;
+  courseInstanceId?: string;
   courseShortName: string | null;
   conversationId: string;
   showConversationStats: boolean;
   chatCsrfToken: string;
   initialMessage: { text: string; attachments: DraftAttachment[] } | undefined;
+  canEdit: boolean;
   initialApprovalMode: EnumCourseAgentApprovalMode | undefined;
   /** The instructor chose a mode, which their next new conversation starts in. */
   onApprovalModeChosen: (mode: EnumCourseAgentApprovalMode) => void;
@@ -571,6 +582,9 @@ function Chat({
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
+  const chatBase = courseInstanceId
+    ? `pl/course_instance/${courseInstanceId}/instructor/course_agent`
+    : `pl/course/${courseId}/course_agent`;
   const setTitle = useMutation({
     ...trpc.courseAgent.setTitle.mutationOptions(),
     onSuccess: async (updated) => {
@@ -633,7 +647,7 @@ function Chat({
   const [historyRendered, setHistoryRendered] = useState(false);
   const agent = useAgent<ConversationState>({
     agent: 'Conversation',
-    basePath: `pl/course/${courseId}/course_agent/conversations/${conversationId}`,
+    basePath: `${chatBase}/conversations/${conversationId}`,
     query: { csrfToken: chatCsrfToken },
     onStateUpdate: (state) => {
       setLifecycle(state);
@@ -760,7 +774,7 @@ function Chat({
   // Wait for initial history before allowing messages to be sent.
   const connected = agent.readyState === 1 && historyReady;
 
-  const uploadsUrl = `/pl/course/${courseId}/course_agent/conversations/${conversationId}/uploads`;
+  const uploadsUrl = `/${chatBase}/conversations/${conversationId}/uploads`;
   const { setStatus, setAttachments } = drafts;
   const { reset: resetDeny, mutateAsync: denyAsync } = deny;
   const offline = lifecycle?.status === 'offline';
@@ -1080,7 +1094,7 @@ function Chat({
         }
         sendWhileRunning={canSteer && !tooLongToSteer}
         attachments={drafts.attachments}
-        approvalMode={approvalMode}
+        approvalMode={canEdit ? approvalMode : null}
         stopDisabled={!connected || !canStop}
         onApprovalModeChange={changeApprovalMode}
         onAttach={drafts.add}

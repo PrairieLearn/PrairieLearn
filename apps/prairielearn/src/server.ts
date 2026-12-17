@@ -852,7 +852,10 @@ export async function initExpress(): Promise<Express> {
       (await import('./ee/routers/courseAgentFile.js')).default,
     );
     app.use(
-      '/pl/course/:course_id(\\d+)/course_agent',
+      [
+        '/pl/course/:course_id(\\d+)/course_agent',
+        '/pl/course_instance/:course_instance_id(\\d+)/instructor/course_agent',
+      ],
       (await import('./ee/routers/courseAgentChat.js')).default,
     );
     const courseAgentPanel = (await import('./ee/middlewares/courseAgentPanel.js')).default;

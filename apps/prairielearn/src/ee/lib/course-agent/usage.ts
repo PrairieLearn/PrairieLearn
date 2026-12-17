@@ -1,15 +1,23 @@
 import { z } from 'zod';
 
-import type { UsageDecision, UsageReport } from '@prairielearn/course-agent-types';
+import type {
+  AdmissionDecision,
+  ScoutPermissions,
+  UsageReport,
+} from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 
 import { calculateResponseCost } from '../../../lib/ai-util.js';
+import { CoursePageAuthzDataSchema } from '../../../lib/authz-data-lib.js';
 import { config } from '../../../lib/config.js';
+import { selectCourseInstancesWithStaffAccess } from '../../../models/course-instances.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
 import {
   insertCourseAgentUsageReport,
   selectCourseAgentUserWindowCosts,
 } from '../../models/course-agent-usage-report.js';
+
+import { currentScoutAccess } from './access.js';
 
 const SESSION_WINDOW_MS = 5 * 60 * 60 * 1000;
 const WEEK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -82,7 +90,7 @@ export async function selectCourseAgentUsageLimits(user_id: string, now = new Da
 export async function recordCourseAgentUsageReport(
   agentId: string,
   report: UsageReport,
-): Promise<UsageDecision> {
+): Promise<AdmissionDecision> {
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
   const cost = priceUsage(report);
@@ -93,7 +101,31 @@ export async function recordCourseAgentUsageReport(
   }
   const limits = await selectCourseAgentUsageLimits(conversation.user_id, now);
   const resets = limits.flatMap(({ used, resetsAt }) => (used >= 1 ? [resetsAt.getTime()] : []));
-  if (resets.length === 0) return { status: 'allowed' };
+  // Always account for completed work, even if the next request must be refused.
+  const access = await currentScoutAccess(conversation);
+  let permissions: ScoutPermissions | null = null;
+  if (access) {
+    const instances = await selectCourseInstancesWithStaffAccess({
+      course: access.course,
+      authzData: CoursePageAuthzDataSchema.parse(access.authz_data),
+    });
+    permissions = {
+      courseRole: access.authz_data.course_role,
+      studentDataEditor: [],
+      studentDataViewer: [],
+    };
+    for (const ci of instances) {
+      if (ci.has_course_instance_permission_edit) {
+        permissions.studentDataEditor.push(ci.short_name);
+      } else if (ci.has_course_instance_permission_view) {
+        permissions.studentDataViewer.push(ci.short_name);
+      }
+    }
+    // Keep the injected context stable when the database returns the same grants in a different order.
+    permissions.studentDataEditor.sort();
+    permissions.studentDataViewer.sort();
+  }
+  if (resets.length === 0) return { status: 'allowed', permissions };
   // Both limits can be reached at once; the agent can continue only after the later reset.
-  return { status: 'limited', retryAt: new Date(Math.max(...resets)).toISOString() };
+  return { status: 'limited', permissions, retryAt: new Date(Math.max(...resets)).toISOString() };
 }

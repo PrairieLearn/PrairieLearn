@@ -13,6 +13,8 @@ import {
   type PageCatalog,
   type PlanPart,
   type ToolCall,
+  type ToolPermissions,
+  describeToolPermissions,
 } from '@prairielearn/course-agent-types';
 
 import type { InitializeParams } from '../../generated/types/InitializeParams.js';
@@ -229,6 +231,7 @@ export interface TurnInput {
    * drops that page until it changes: https://github.com/openai/codex/issues/38269
    */
   page?: string;
+  permissions?: string;
   /** Text to prepend given the thread's latest tag (undefined for a thread started this turn). */
   catchUp?: (latestTag: string | null | undefined) => string | null;
 }
@@ -447,11 +450,13 @@ export class CodexAppServerClient {
         );
       }
       case requestChangesTool.name: {
-        // The tool is offered only when reviews are handled, so this call is a protocol error.
-        if (!this.onReview) throw new Error('Review handling is not configured');
+        if (!this.onReview) {
+          return { success: false, text: 'File changes require Editor access to the course.' };
+        }
         const request = RequestChangesArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
-        return await this.onReview({ ...call.data, arguments: request.data });
+        const review = this.onReview;
+        return await replyWithError(() => review({ ...call.data, arguments: request.data }));
       }
       case 'offer_page':
         return await this.offerPage(call.data.callId, call.data.arguments);
@@ -563,14 +568,16 @@ export class CodexAppServerClient {
           {
             ...settings,
             dynamicTools: [
-              ...(this.onReview ? [requestChangesTool] : []),
-              listCourseDatasetsTool,
-              courseDataTool,
-              migrateAssessmentAllowAccessTool,
+              withPermissions(requestChangesTool, { courseRole: 'Editor' }),
+              withPermissions(migrateAssessmentAllowAccessTool, { courseRole: 'Editor' }),
+              withPermissions(listCourseDatasetsTool, 'dataset'),
+              withPermissions(courseDataTool, 'dataset'),
               ...courseActionTools(config.actions),
-              ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
-              offerReloadTool,
-              reportFeedbackTool,
+              ...(config.pages.length
+                ? [withPermissions(navigateTool(config.pages), { courseRole: 'Previewer' })]
+                : []),
+              withPermissions(offerReloadTool, 'unrestricted'),
+              withPermissions(reportFeedbackTool, 'unrestricted'),
             ],
           } satisfies ThreadStartParams,
           ThreadResult,
@@ -601,9 +608,7 @@ export class CodexAppServerClient {
           { type: 'text', text: input.text, text_elements: [] },
           ...(input.images ?? []).map((path) => ({ type: 'localImage' as const, path })),
         ],
-        ...(input.page
-          ? { additionalContext: { prairielearn_page: { kind: 'untrusted', value: input.page } } }
-          : {}),
+        additionalContext: turnContext(input),
       } satisfies TurnStartParams,
       TurnResult,
     );
@@ -617,7 +622,10 @@ export class CodexAppServerClient {
    * the turn ends first, Codex discards it. Rejects if Codex refuses it, as it does once the turn
    * has ended.
    */
-  async steer(input: Pick<TurnInput, 'text' | 'tag' | 'page'>, marker: UIMessageChunk) {
+  async steer(
+    input: Pick<TurnInput, 'text' | 'tag' | 'page' | 'permissions'>,
+    marker: UIMessageChunk,
+  ) {
     if (!this.turnId) throw new Error('No native turn to add the message to');
     this.undeliveredSteers.set(input.tag, marker);
     try {
@@ -628,9 +636,7 @@ export class CodexAppServerClient {
           expectedTurnId: this.turnId,
           clientUserMessageId: input.tag,
           input: [{ type: 'text', text: input.text, text_elements: [] }],
-          ...(input.page
-            ? { additionalContext: { prairielearn_page: { kind: 'untrusted', value: input.page } } }
-            : {}),
+          additionalContext: turnContext(input),
         } satisfies TurnSteerParams,
         SteerResult,
       );
@@ -815,6 +821,20 @@ function toolInputSchema(schema: z.ZodType) {
   // Zod types its output with a non-enumerable `~standard` property that serialization drops.
   const { $schema: _schema, ...inputSchema } = z.toJSONSchema(schema);
   return inputSchema as JsonValue;
+}
+
+function turnContext(input: Pick<TurnInput, 'page' | 'permissions'>) {
+  if (!input.page && !input.permissions) return undefined;
+  return {
+    ...(input.page ? { prairielearn_page: { kind: 'untrusted' as const, value: input.page } } : {}),
+    ...(input.permissions
+      ? { prairielearn_permissions: { kind: 'application' as const, value: input.permissions } }
+      : {}),
+  };
+}
+
+function withPermissions(tool: DynamicToolSpec, permissions: ToolPermissions): DynamicToolSpec {
+  return { ...tool, description: describeToolPermissions(tool.description, permissions) };
 }
 
 const listCourseDatasetsTool = {

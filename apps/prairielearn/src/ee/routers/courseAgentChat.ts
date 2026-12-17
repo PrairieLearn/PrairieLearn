@@ -1,4 +1,5 @@
 import type { IncomingMessage } from 'node:http';
+import { isDeepStrictEqual } from 'node:util';
 
 import { type Express, type Request, type Response, Router } from 'express';
 import { createProxyMiddleware } from 'http-proxy-middleware';
@@ -14,15 +15,16 @@ import { extractPageContext } from '../../lib/client/page-context.js';
 import { config } from '../../lib/config.js';
 import { createUpgradeResponse } from '../../lib/http-upgrade.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
-import { courseAgentEnabled } from '../lib/course-agent/access.js';
+import { courseAgentEnabled, scoutScope } from '../lib/course-agent/access.js';
 import { buildCourseAgentServiceRequest } from '../lib/course-agent/client.js';
 import { selectOptionalCourseAgentConversation } from '../models/course-agent-conversation.js';
 
 /** Matches the live-chat URL, with optional query parameters. */
-const CHAT_UPGRADE_PATH = /^\/pl\/course\/\d+\/course_agent\/conversations\/\d+(?:\?|$)/;
+const CHAT_UPGRADE_PATH =
+  /^\/pl\/(?:course\/\d+|course_instance\/\d+\/instructor)\/course_agent\/conversations\/\d+(?:\?|$)/;
 
 const router = Router({ mergeParams: true });
-const ParamsSchema = z.object({ course_id: IdSchema, conversation_id: IdSchema });
+const ParamsSchema = z.object({ conversation_id: IdSchema });
 const ChatQuerySchema = z.object({ csrfToken: z.string().optional() });
 const UploadParamsSchema = z.object({ upload_id: z.uuid() });
 
@@ -90,16 +92,21 @@ async function prepareConversationProxyRequest(
   if (!(await courseAgentEnabled(res.locals))) {
     throw new HttpStatusError(403, 'Scout is not available in this course.');
   }
-  const { authn_user, course } = extractPageContext(res.locals, {
+  const { authn_user, course, authz_data } = extractPageContext(res.locals, {
     pageType: 'course',
     accessType: 'instructor',
   });
   const conversation = await selectOptionalCourseAgentConversation({
     id: params.conversation_id,
-    course_id: params.course_id,
+    course_id: course.id,
     user_id: authn_user.id,
   });
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
+
+  const scope = scoutScope(authz_data);
+  if (!isDeepStrictEqual(scope, conversation.access_scope)) {
+    throw new HttpStatusError(403, 'Your Scout permissions changed. Start a new chat.');
+  }
 
   // Translate the PL conversation ID to its Cloudflare UUID.
   // Keep the path relative to preserve any configured service URL prefix.
