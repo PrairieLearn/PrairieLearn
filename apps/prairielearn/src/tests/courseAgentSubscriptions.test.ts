@@ -391,6 +391,10 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         const stripe = stubStripeClient();
 
         await execute(sql.set_stripe_customer, { uid: user.id, cid: 'cus_webhook_1' });
+        const subscriptions = new Map<string, Stripe.Subscription>();
+        stripe.subscriptions.retrieve.mockImplementation(async (id: string) =>
+          subscriptions.get(id),
+        );
         const sendWebhook = async (
           event: {
             id: string;
@@ -400,7 +404,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           },
           current = event.data.object,
         ) => {
-          stripe.subscriptions.retrieve.mockResolvedValueOnce(current);
+          subscriptions.set(current.id, current);
           const payload = JSON.stringify(event);
           const signature = stripeHelper.webhooks.generateTestHeaderString({
             payload,
@@ -515,7 +519,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           await queryRows(sql.subscription_audit_events, { user_id: user.id }, AuditEventSchema),
         ).toHaveLength(2);
 
-        // Deletion webhook marks subscription canceled.
+        // The replacement webhook can arrive before Stripe delivers the cancellation.
         const canceled = makeStripeSubscription({
           id: 'sub_webhook_1',
           customerId: 'cus_webhook_1',
@@ -524,6 +528,27 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           priceId: PRO_PRICE_ID,
           status: 'canceled',
         });
+        const replacement = makeStripeSubscription({
+          id: 'sub_webhook_2',
+          customerId: 'cus_webhook_1',
+          userId: user.id,
+          productId: MAX_PRODUCT_ID,
+          priceId: MAX_PRICE_ID,
+        });
+        subscriptions.set(canceled.id, canceled);
+        const replacements = await Promise.all(
+          Array.from({ length: 8 }, () =>
+            sendWebhook({
+              id: 'evt_replacement',
+              object: 'event',
+              type: 'customer.subscription.created',
+              data: { object: replacement },
+            }),
+          ),
+        );
+        for (const response of replacements) expect(response.status).toBe(204);
+        const granted = await selectOptionalLiveCourseAgentSubscriptionForUser(user.id);
+        expect(granted).toMatchObject({ stripe_subscription_id: replacement.id, plan_id: 'max' });
         const deletedRes = await sendWebhook({
           id: 'evt_deleted',
           object: 'event',
@@ -531,7 +556,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           data: { object: canceled },
         });
         expect(deletedRes.status).toBe(204);
-        expect(await selectOptionalLiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
+        expect(await selectOptionalLiveCourseAgentSubscriptionForUser(user.id)).toEqual(granted);
 
         const lateUpdate = await sendWebhook(
           {
@@ -543,6 +568,17 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           canceled,
         );
         expect(lateUpdate.status).toBe(204);
+        expect(
+          await queryRows(sql.subscription_audit_events, { user_id: user.id }, AuditEventSchema),
+        ).toHaveLength(4);
+        expect(await selectOptionalLiveCourseAgentSubscriptionForUser(user.id)).toEqual(granted);
+
+        await sendWebhook({
+          id: 'evt_replacement_deleted',
+          object: 'event',
+          type: 'customer.subscription.deleted',
+          data: { object: { ...replacement, status: 'canceled' } },
+        });
         expect(await selectOptionalLiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
       },
     );
@@ -850,7 +886,18 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect(mockStripe.subscriptions.update).not.toHaveBeenCalled();
         expect(mockStripe.subscriptionSchedules.release).not.toHaveBeenCalled();
 
-        mockStripe.billingPortal.configurations.create.mockClear();
+        const configurations = mockStripe.billingPortal.configurations;
+        const saved: Stripe.BillingPortal.ConfigurationCreateParams[] = [];
+        configurations.list.mockImplementation(async () => ({
+          data: saved.map((entry) => ({ ...entry, id: 'bpc_manage' })),
+        }));
+        configurations.create.mockImplementation(
+          async (params: Stripe.BillingPortal.ConfigurationCreateParams) => {
+            saved.push(params);
+            return { id: 'bpc_manage' };
+          },
+        );
+        configurations.create.mockClear();
         mockStripe.subscriptions.retrieve.mockResolvedValueOnce(scheduledMax);
         await trpcClient.courseAgentBilling.createPortalSession.mutate({ targetPlanId: 'free' });
         expect(mockStripe.billingPortal.sessions.create).toHaveBeenLastCalledWith(
@@ -876,10 +923,13 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           trpcClient.courseAgentBilling.createPortalSession.mutate({ targetPlanId: 'free' }),
         ).rejects.toThrow(/Refresh/);
 
-        const generalPortal = await trpcClient.courseAgentBilling.createPortalSession.mutate({
-          returnPath: '/pl/settings',
-        });
-        expect(generalPortal.url).toBe('https://billing.stripe.com/p/session/bps_test_123');
+        const openPortal = () =>
+          trpcClient.courseAgentBilling.createPortalSession.mutate({ returnPath: '/pl/settings' });
+        const portals = await Promise.all([openPortal(), openPortal()]);
+        for (const portal of portals) {
+          expect(portal.url).toBe('https://billing.stripe.com/p/session/bps_test_123');
+        }
+        expect(configurations.create).toHaveBeenCalledTimes(1);
         expect(mockStripe.billingPortal.configurations.create).toHaveBeenCalledWith(
           expect.objectContaining({
             features: expect.objectContaining({

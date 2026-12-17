@@ -182,7 +182,7 @@ export async function syncStripeCourseAgentSubscription({
   user?: User;
   context: Parameters<typeof upsertCourseAgentSubscription>[0]['context'];
   agentUserId?: string | null;
-}) {
+}): Promise<{ saved: CourseAgentSubscription; remote: Stripe.Subscription } | null> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const existingByStripeId =
       await selectOptionalCourseAgentSubscriptionByStripeId(subscriptionId);
@@ -212,6 +212,21 @@ export async function syncStripeCourseAgentSubscription({
     ) {
       if (user) throw new HttpStatusError(400, 'Invalid subscription.');
       return null;
+    }
+    // A replacement can arrive before the previous cancellation webhook.
+    // Refresh the known row before claiming the user's single live subscription slot.
+    if (!existingByStripeId && !isTerminal(subscription.status)) {
+      const previous = await selectOptionalLiveCourseAgentSubscriptionForUser(resolvedUserId);
+      if (previous && previous.stripe_subscription_id !== subscriptionId) {
+        const refreshed = await syncStripeCourseAgentSubscription({
+          subscriptionId: previous.stripe_subscription_id,
+          context,
+          agentUserId,
+        });
+        if (!refreshed || !isTerminal(refreshed.saved.status)) {
+          throw new Error('Stripe has conflicting live Scout subscriptions for the same user.');
+        }
+      }
     }
     const matchedPlan = findCourseAgentPlanByStripeProductId(itemDetails.stripeProductId);
     // If we missed the original purchase, the current price may be an unpaid
@@ -643,6 +658,20 @@ async function getOrCreateCourseAgentPortalConfigurationId(
   const cached = await cache.get<string>(cacheKey);
   if (cached) return cached;
 
+  // Multiple app servers can miss the same shared configuration at once.
+  return await doWithLock(cacheKey, { timeout: 10000 }, async () => {
+    const existingId = await cache.get<string>(cacheKey);
+    if (existingId) return existingId;
+    const id = await findOrCreatePortalConfiguration(products, plansKey);
+    cache.set(cacheKey, id, 1000 * 60 * 60);
+    return id;
+  });
+}
+
+async function findOrCreatePortalConfiguration(
+  products: { product: string; prices: string[] }[],
+  plansKey: string,
+) {
   const stripe = getStripeClient();
   const existing = await stripe.billingPortal.configurations.list({ active: true, limit: 100 });
   const matched = existing.data.find(
@@ -651,7 +680,6 @@ async function getOrCreateCourseAgentPortalConfigurationId(
       entry.metadata.prairielearn_plans_key === plansKey,
   );
   if (matched) {
-    cache.set(cacheKey, matched.id, 1000 * 60 * 60);
     return matched.id;
   }
 
@@ -682,7 +710,6 @@ async function getOrCreateCourseAgentPortalConfigurationId(
       prairielearn_plans_key: plansKey,
     },
   });
-  cache.set(cacheKey, created.id, 1000 * 60 * 60);
   return created.id;
 }
 
