@@ -1,0 +1,43 @@
+import { useEffect, useRef } from 'react';
+
+import { ScoutIcon } from './ScoutIcon.js';
+
+export function AnimatedScout({ draftLength }: { draftLength: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  // Only the welcome screen tracks the pointer. Move the SVG layers without re-rendering chat.
+  useEffect(() => {
+    const node = ref.current!;
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    function reset() {
+      node.style.removeProperty('--look-x');
+      node.style.removeProperty('--look-y');
+    }
+    function follow(event: PointerEvent) {
+      if (motion.matches || event.pointerType === 'touch') return;
+      const rect = node.getBoundingClientRect();
+      node.style.setProperty(
+        '--look-x',
+        String(Math.tanh((event.clientX - rect.left - rect.width / 2) / 200)),
+      );
+      node.style.setProperty(
+        '--look-y',
+        String(Math.tanh((event.clientY - rect.top - rect.height / 2) / 175)),
+      );
+    }
+    window.addEventListener('pointermove', follow, { passive: true });
+    document.addEventListener('pointerleave', reset);
+    motion.addEventListener('change', reset);
+    return () => {
+      window.removeEventListener('pointermove', follow);
+      document.removeEventListener('pointerleave', reset);
+      motion.removeEventListener('change', reset);
+    };
+  }, []);
+
+  return (
+    <div ref={ref} className="course-agent-welcome-icon mx-auto mb-2" aria-hidden="true">
+      <ScoutIcon size={96} draftLength={draftLength} />
+    </div>
+  );
+}
