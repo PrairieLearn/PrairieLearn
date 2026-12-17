@@ -16,7 +16,10 @@ export async function run() {
   // Refresh known rows first to retire canceled predecessors before importing replacements.
   async function refresh(subscriptionId: string) {
     try {
-      await syncStripeCourseAgentSubscription({ subscriptionId });
+      await syncStripeCourseAgentSubscription({
+        context: { source: 'reconciliation' },
+        subscriptionId,
+      });
     } catch (err) {
       failures.push(err);
     }

@@ -21,13 +21,7 @@ const windowLabel = {
   week: 'Weekly limit',
 } as const;
 
-function SubscriptionStatusBadge({
-  status,
-  cancelAtPeriodEnd,
-}: {
-  status: string;
-  cancelAtPeriodEnd: boolean;
-}) {
+function SubscriptionStatusBadge({ status }: { status: string }) {
   if (status === 'past_due' || status === 'unpaid') {
     return (
       <Badge bg="warning" text="dark">
@@ -38,10 +32,7 @@ function SubscriptionStatusBadge({
   if (status === 'paused' || status === 'incomplete') {
     return <Badge bg="secondary">{status === 'paused' ? 'Paused' : 'Incomplete'}</Badge>;
   }
-  if (cancelAtPeriodEnd) {
-    return <Badge bg="secondary">Cancels at period end</Badge>;
-  }
-  return <Badge bg="success">Active</Badge>;
+  return null;
 }
 
 export function ScoutPlanCard({ timezone }: { timezone: string }) {
@@ -101,12 +92,7 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
                 <div>
                   <div className="d-flex align-items-center gap-2">
                     <span className="fw-semibold fs-5">{billing.currentPlanName}</span>
-                    {subscription && (
-                      <SubscriptionStatusBadge
-                        status={subscription.status}
-                        cancelAtPeriodEnd={subscription.cancelAtPeriodEnd}
-                      />
-                    )}
+                    {subscription && <SubscriptionStatusBadge status={subscription.status} />}
                   </div>
                   <div className="small text-body-secondary mt-1">
                     {subscription ? (
@@ -122,8 +108,8 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
                         )}
                         {subscription.currentPeriodEnd &&
                           (subscription.cancelAtPeriodEnd
-                            ? `Ends ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })}`
-                            : `${billing.scheduledPlanName ? 'Changes to ' + billing.scheduledPlanName + ' on' : 'Renews'} ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })}`)}
+                            ? `Switches to Free on ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })}`
+                            : `${billing.scheduledPlanName ? 'Switches to ' + billing.scheduledPlanName + ' on' : 'Renews'} ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })}`)}
                       </>
                     ) : (
                       'Standard usage limits across all your courses'
@@ -146,7 +132,9 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
                       {portalMutation.isPending && (
                         <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
                       )}
-                      Manage subscription
+                      {subscription?.status === 'past_due' || subscription?.status === 'unpaid'
+                        ? 'Update payment'
+                        : 'Manage subscription'}
                     </Button>
                   )}
                 </div>

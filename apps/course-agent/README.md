@@ -120,7 +120,7 @@ The limit is soft: it applies once a report shows it was reached, so spending ca
 
 Deploy PrairieLearn with the usage route before a Worker that reports to it. The model in `OPENAI_MODEL` needs a price in PrairieLearn's `costPerMillionTokens`, or its reports are rejected and turns fail. A conversation keeps the model it started with, so keep a model's price for as long as conversations started on it are in use.
 
-For deployments with custom limits, move `courseAgentSessionLimitDollars` and `courseAgentWeeklyLimitDollars` into the Free entry as `sessionLimitDollars` and `weeklyLimitDollars`. The old keys take precedence during migration. Deploy the billing routes and webhook handler everywhere before enabling paid plans.
+Existing deployments can keep `courseAgentSessionLimitDollars` and `courseAgentWeeklyLimitDollars`. They override the corresponding Free limits before tier validation. Migrate those values into the Free entry in a follow-up deployment. Deploy the billing routes and webhook handler everywhere before enabling paid plans.
 
 Turning off the feature flag stops issuing new Checkout and upgrade links. Already issued links can still complete. For a hard sales pause, disable the flag, expire all open Stripe Checkout sessions with `prairielearn_type=course_agent_subscription` for this deployment, and verify there are none left. Honor any payments that completed during the pause. Keep the plan configuration, grant reader, webhooks, and reconciliation job running. For a rollback, deploy a build that retains those components and the subscription table. A pre-billing build cannot enforce paid limits or honor meter resets. If a full rollback is unavoidable, suspend billing in Stripe and reconcile affected accounts before resuming sales.
 
@@ -139,11 +139,41 @@ stateDiagram-v2
     Max --> Free: Access ends
 ```
 
-Stripe owns prices, Checkout, proration, renewals, payment retries and cancellation. Scheduling cancellation turns off renewal. The user keeps the same limits until Stripe ends access. Users can choose Max to Pro in the Stripe portal during the paid period. Stripe schedules the lower price for renewal. PrairieLearn reads the pending change from Stripe for display and keeps Max until the subscription product changes. Upgrades take effect immediately with Stripe proration. Monthly USD prices must increase with the configured tiers because Stripe uses the price difference to schedule downgrades.
+### What Stripe manages
 
-PrairieLearn refreshes the subscription from Stripe on a billing return or webhook and verifies the customer. It stores the Stripe subscription ID, user, last granted plan, Stripe status, usage reset time and any scheduled access cutoff. The cutoff protects against a late cancellation webhook and clears if Stripe removes the cancellation. Chat checks local data. Settings reads billing dates and the current price from Stripe. Only the upgrade dialog needs the price catalog. Settings and Checkout recover subscriptions missed during deployment. A daily job refreshes open subscriptions and discovers missing purchases even while sales are paused. Returning from the billing portal also refreshes access. If a cancellation reversal is missed, the saved cutoff applies until Settings, a webhook, or reconciliation confirms the change.
+Stripe owns prices, invoices, Checkout, proration, payment retries, cancellation and the renewal schedule. PL maps products to plan IDs. Monthly USD prices must increase with the configured tiers because Stripe uses the price difference to schedule downgrades.
 
-- `active` or `trialing` grants the configured product's tier. A higher grant resets both meters once. A renewal or repeated event leaves usage intact.
+| Choice                             | Effective date                            | Usage               |
+| ---------------------------------- | ----------------------------------------- | ------------------- |
+| Free to Pro or Max                 | When Stripe confirms payment              | Reset both windows  |
+| Pro to Max                         | When Stripe confirms the prorated upgrade | Reset both windows  |
+| Max to Pro                         | Next renewal                              | Carry usage forward |
+| Any paid tier to Free              | End of the paid period                    | Carry usage forward |
+| Replace or undo a scheduled change | Original renewal date                     | No reset            |
+
+Settings and the plan picker read the next phase and date from Stripe. Selecting Free cancels renewal. Selecting **Keep** restores renewal on the current plan. To upgrade a plan scheduled to end, first explicitly keep it. Abandoning an upgrade must never silently restore renewal.
+
+Stripe Checkout and the customer portal confirm purchases and initial paid plan changes. The portal restricts changes to scheduled subscriptions, so PL also offers a confirmation for cancellation, reversal and replacing a pending change. PL checks the selection against a fresh Stripe snapshot before editing the schedule. For example, a Max user can choose Pro, then Free, then Pro. Only the final confirmed choice takes effect. If attaching a schedule to a cancellation succeeds but changing the next phase fails, the schedule still ends in cancellation. Refresh settings after an interrupted request to see what Stripe accepted.
+
+### What PrairieLearn manages
+
+Scout needs the user's plan on every limit check. One local query selects the eligible grant and sums usage reports across courses for both fixed windows. We store neither window totals nor a future plan. An upgrade sets `usage_reset_at` once. Each sum starts at the later of the window boundary and the most recent reset, even after cancellation. A downgrade can leave someone over the lower limit.
+
+PL stores the user, Stripe subscription ID, last granted plan, Stripe status, reset timestamp and scheduled access cutoff. Free requires no subscription row. The cutoff prevents a delayed cancellation webhook from extending paid access. A missed reversal can temporarily remove paid access, and a missed downgrade can temporarily leave higher limits in place.
+
+### How changes reach PL
+
+- **Signed webhooks** trigger normal synchronization. Subscribe to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` and `invoice.paid`. The last event covers payments that settle after activation.
+- **Billing returns and settings** refresh access without waiting for webhook delivery. Normal chat and usage checks never contact Stripe.
+- **Daily reconciliation** refreshes known open subscriptions and discovers missed purchases, even during a sales pause. This repairs missed events for people who never revisit settings.
+
+Each path reads current state from Stripe and verifies ownership. If another sync writes while the Stripe request is in flight, PL discards the stale result and retries. A changed grant and its audit event commit together. The audit context records the sync source and, for webhooks, the Stripe event ID and type. Replays with no state change write nothing.
+
+### Payment recovery
+
+Configure retries, recovery emails and cancellation after exhausted retries in Stripe. A policy that leaves subscriptions past due indefinitely also extends Scout access indefinitely. Verify the payment recovery link and retry policy before launch.
+
+- An `active` subscription needs a paid invoice to increase access. A `trialing` subscription grants the configured trial tier. A higher grant resets both meters once. A renewal or repeated event leaves usage intact.
 - `past_due` keeps the last grant (Free if the first payment failed, or the last paid invoice’s tier if the original webhook was missed). The user can manage payment in Stripe. Upgrades are blocked until payment recovers.
 - `incomplete`, `incomplete_expired`, `paused`, `unpaid` and `canceled` grant no paid access. Unpaid users can still open the billing portal. Free limits apply to usage since the latest upgrade within each window, even after cancellation.
 - Exhausting either window blocks Scout without changing the tier. Usage can resume once both windows have room or a confirmed upgrade resets them.

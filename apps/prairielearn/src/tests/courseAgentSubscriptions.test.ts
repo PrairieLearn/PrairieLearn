@@ -10,11 +10,14 @@ import {
 } from '@prairielearn/course-agent-types';
 import { execute, loadSqlEquiv, queryRows } from '@prairielearn/postgres';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
+import { withResolvers } from '@prairielearn/utils';
 
 import { run as reconcileSubscriptions } from '../ee/cron/reconcileCourseAgentSubscriptions.js';
 import * as stripeLib from '../ee/lib/billing/stripe.js';
 import {
   COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE,
+  changeScoutRenewal,
+  getCourseAgentBillingStatus,
   sanitizeCourseAgentReturnPath,
   syncStripeCourseAgentSubscription,
 } from '../ee/lib/course-agent/subscriptions.js';
@@ -98,6 +101,7 @@ function makeStripeSubscription({
   return {
     id,
     object: 'subscription',
+    latest_invoice: { status: 'paid' },
     customer: customerId,
     status,
     cancel_at: cancelAtUnix,
@@ -210,8 +214,14 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         },
       },
       invoices: { list: vi.fn().mockResolvedValue({ data: [] }) },
-      subscriptionSchedules: { retrieve: vi.fn() },
+      subscriptionSchedules: {
+        retrieve: vi.fn(),
+        update: vi.fn(),
+        release: vi.fn(),
+        create: vi.fn(),
+      },
       subscriptions: {
+        update: vi.fn(),
         list: vi.fn().mockReturnValue([]),
         retrieve: vi.fn(),
       },
@@ -259,7 +269,10 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         await execute(sql.set_stripe_customer, { uid: user.id, cid: 'cus_usage_1' });
         async function sync(subscription: Stripe.Subscription) {
           stripe.subscriptions.retrieve.mockResolvedValueOnce(subscription);
-          await syncStripeCourseAgentSubscription({ subscriptionId: subscription.id });
+          await syncStripeCourseAgentSubscription({
+            context: { source: 'reconciliation' },
+            subscriptionId: subscription.id,
+          });
         }
         // gpt-6-luna output costs $0.50 per million tokens, so 4M tokens = $2 (100% of Free 5h limit).
         expect(
@@ -275,6 +288,8 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           priceId: PRO_PRICE_ID,
           status: 'active',
         });
+        await sync({ ...proSub, latest_invoice: { status: 'open' } as Stripe.Invoice });
+        expect((await selectCourseAgentUsageLimits(user.id))[0].used).toBe(1);
         await sync(proSub);
 
         expect(await reportUsage(conversation.agent_conversation_id, usageReport())).toEqual({
@@ -310,7 +325,22 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
           'pro',
         );
         expect((await selectCourseAgentUsageLimits(user.id))[0].used).toBeCloseTo(0.5, 5);
+        // An older response arrives after another worker has granted Max.
+        const started = withResolvers<boolean>();
+        const response = withResolvers<Stripe.Subscription>();
+        stripe.subscriptions.retrieve.mockImplementationOnce(() => {
+          started.resolve(true);
+          return response.promise;
+        });
+        const stale = syncStripeCourseAgentSubscription({
+          subscriptionId: proSub.id,
+          context: { source: 'reconciliation' },
+        });
+        await started.promise;
         await sync(maxSub);
+        stripe.subscriptions.retrieve.mockResolvedValueOnce(maxSub);
+        response.resolve(proSub);
+        expect((await stale)?.saved.plan_id).toBe('max');
         const afterMaxUpgrade = await selectCourseAgentUsageLimits(user.id);
         expect(afterMaxUpgrade[0].used).toBe(0);
 
@@ -341,6 +371,120 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect(await selectOptionalLiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
         expect(await reportUsage(conversation.agent_conversation_id, usageReport())).toMatchObject({
           status: 'limited',
+        });
+      },
+    );
+  });
+
+  test('replaces a pending renewal without changing access or losing the old selection on failure', async () => {
+    const user = await getOrCreateUser({
+      uid: 'scout-renewal@example.com',
+      name: 'Scout Renewal',
+      uin: 'scout-renewal',
+      email: 'scout-renewal@example.com',
+    });
+    const customerId = 'cus_renewal';
+    await execute(sql.set_stripe_customer, { uid: user.id, cid: customerId });
+    await withConfig(
+      { stripeSecretKey: 'sk_test_fake', courseAgentPlans: TEST_PLANS },
+      async () => {
+        const stripe = stubStripeClient();
+        const end = Math.floor(Date.now() / 1000) + 86400;
+        const max = {
+          ...makeStripeSubscription({
+            id: 'sub_renew',
+            customerId,
+            userId: user.id,
+            productId: MAX_PRODUCT_ID,
+            priceId: MAX_PRICE_ID,
+            currentPeriodEndUnix: end,
+          }),
+          discounts: ['di_existing'],
+        };
+        const canceled = { ...max, cancel_at: end, cancel_at_period_end: true };
+        const schedule = {
+          id: 'sched_renew',
+          subscription: max.id,
+          status: 'active',
+          end_behavior: 'cancel',
+          current_phase: { start_date: end - 1000, end_date: end },
+          phases: [
+            {
+              start_date: end - 1000,
+              end_date: end,
+              items: [{ price: MAX_PRICE_ID, discounts: [] }],
+              discounts: [{ discount: 'di_existing' }],
+              add_invoice_items: [],
+            },
+          ],
+        };
+        stripe.subscriptions.retrieve.mockResolvedValue(canceled);
+        const synced = await syncStripeCourseAgentSubscription({
+          subscriptionId: max.id,
+          context: { source: 'reconciliation' },
+        });
+        assert.isNotNull(synced);
+        const status = async () =>
+          getCourseAgentBillingStatus({
+            subscription: synced.saved,
+            customerId,
+            enabled: true,
+            view: 'catalog',
+          });
+        const changeVersion = (await status()).changeVersion;
+        assert.isNotNull(changeVersion);
+        const input = {
+          user: { ...user, stripe_customer_id: customerId },
+          targetPlanId: 'pro',
+          version: changeVersion,
+          amount: 2000,
+        };
+        stripe.subscriptionSchedules.create.mockResolvedValue(schedule);
+        stripe.subscriptionSchedules.update.mockRejectedValueOnce(new Error('network failure'));
+        await expect(changeScoutRenewal(input)).rejects.toThrow('network failure');
+        expect(stripe.subscriptions.update).not.toHaveBeenCalled();
+        expect(stripe.subscriptionSchedules.release).not.toHaveBeenCalled();
+        stripe.subscriptions.retrieve.mockResolvedValue({ ...canceled, schedule: schedule.id });
+        stripe.subscriptionSchedules.retrieve.mockResolvedValue(schedule);
+        await expect(changeScoutRenewal(input)).rejects.toThrow(/changed/);
+        const fresh = await status();
+        assert.isNotNull(fresh.changeVersion);
+        stripe.subscriptionSchedules.update.mockImplementationOnce(() => {
+          stripe.subscriptions.retrieve.mockResolvedValue({ ...max, schedule: schedule.id });
+          stripe.subscriptionSchedules.retrieve.mockResolvedValue({
+            ...schedule,
+            end_behavior: 'release',
+            phases: [
+              ...schedule.phases,
+              {
+                start_date: end,
+                items: [{ price: makeStripePrice(PRO_PRICE_ID, PRO_PRODUCT_ID, 2000) }],
+              },
+            ],
+          });
+        });
+        await changeScoutRenewal({ ...input, version: fresh.changeVersion });
+        expect(stripe.subscriptionSchedules.update).toHaveBeenLastCalledWith(
+          schedule.id,
+          expect.objectContaining({
+            end_behavior: 'release',
+            proration_behavior: 'none',
+            phases: [
+              expect.objectContaining({ discounts: [{ discount: 'di_existing' }], end_date: end }),
+              expect.objectContaining({ items: [{ price: PRO_PRICE_ID, quantity: 1 }] }),
+            ],
+          }),
+        );
+        expect(await status()).toMatchObject({ currentPlanId: 'max', scheduledPlanId: 'pro' });
+        expect(await selectOptionalLiveCourseAgentSubscriptionForUser(user.id)).toMatchObject({
+          plan_id: 'max',
+          access_ends_at: null,
+          usage_reset_at: synced.saved.usage_reset_at,
+        });
+        stripe.subscriptions.retrieve.mockResolvedValueOnce({ ...max, status: 'canceled' });
+        await syncStripeCourseAgentSubscription({
+          subscriptionId: max.id,
+          context: { source: 'reconciliation' },
         });
       },
     );
@@ -456,6 +600,11 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         );
         expect(auditEvents).toHaveLength(1);
         expect(auditEvents[0].action).toBe('insert');
+        expect(auditEvents[0].context).toMatchObject({
+          source: 'stripe_webhook',
+          stripe_event_id: 'evt_created',
+          stripe_event_type: 'customer.subscription.created',
+        });
 
         // Billing Portal sets cancel_at without setting cancel_at_period_end.
         const cancelAtUnix = Math.floor(Date.UTC(2027, 0, 12) / 1000);
@@ -650,7 +799,10 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         });
         const predecessor = { ...proSub, id: 'sub_expiring', status: 'incomplete' };
         mockStripe.subscriptions.retrieve.mockResolvedValueOnce(predecessor);
-        await syncStripeCourseAgentSubscription({ subscriptionId: predecessor.id });
+        await syncStripeCourseAgentSubscription({
+          context: { source: 'reconciliation' },
+          subscriptionId: predecessor.id,
+        });
         mockStripe.subscriptions.retrieve
           .mockResolvedValueOnce({ ...predecessor, status: 'incomplete_expired' })
           .mockResolvedValueOnce(proSub);
@@ -789,7 +941,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect((await trpcClient.courseAgentBilling.details.query()).billing).toMatchObject({
           currentPlanId: 'max',
           scheduledPlanName: 'Pro',
-          canChangePlan: false,
+          canChangePlan: true,
           canManageSubscription: true,
         });
         mockStripe.subscriptions.retrieve.mockResolvedValueOnce({
@@ -824,7 +976,8 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
             mockStripe.subscriptions.retrieve.mockResolvedValueOnce(maxSub);
             const subStatus = await trpcClient.courseAgentBilling.details.query();
             expect(subStatus.billing.currentPlanId).toBe('max');
-            expect(subStatus.billing.canChangePlan).toBe(false);
+            // Switching to Free must still work during a sales pause.
+            expect(subStatus.billing.canChangePlan).toBe(true);
             expect(subStatus.billing.canUpgrade).toBe(false);
             expect(subStatus.billing.canManageSubscription).toBe(true);
 
@@ -899,7 +1052,10 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         });
         mockStripe.subscriptions.retrieve.mockResolvedValueOnce(late);
         mockStripe.invoices.list.mockResolvedValueOnce(paidInvoice(MAX_PRODUCT_ID, 1720000000));
-        await syncStripeCourseAgentSubscription({ subscriptionId: late.id });
+        await syncStripeCourseAgentSubscription({
+          context: { source: 'reconciliation' },
+          subscriptionId: late.id,
+        });
         expect(await selectOptionalLiveCourseAgentSubscriptionForUser('1')).toMatchObject({
           plan_id: 'max',
           usage_reset_at: new Date(1720000000000),

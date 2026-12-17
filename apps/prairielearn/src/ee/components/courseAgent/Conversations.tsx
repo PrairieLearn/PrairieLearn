@@ -424,17 +424,14 @@ function ConversationPicker({
             pending={create.isPending}
             attachments={drafts.attachments}
             approvalMode={newApprovalMode}
-            banner={
+            footer={
               limitReached ? (
-                <UsageLimitComposerBanner
+                <UsageLimitComposerFooter
                   remainingMs={limitRemainingMs}
                   canUpgrade={Boolean(billing?.canUpgrade)}
                   onOpenUpgrade={openUpgradeModal}
                 />
-              ) : undefined
-            }
-            footer={
-              !limitReached && billing?.canUpgrade && billing.subscription === null ? (
+              ) : billing?.canUpgrade && billing.subscription === null ? (
                 <FreePlanComposerFooter onOpenUpgrade={openUpgradeModal} />
               ) : undefined
             }
@@ -1212,21 +1209,17 @@ function Chat({
               ? 'This message is too long to send while Scout works. Shorten it, or send it once Scout finishes.'
               : undefined
         }
-        banner={
+        footer={
           chatLimitReached && !showsBlockedUsageNotice ? (
-            <UsageLimitComposerBanner
+            <UsageLimitComposerFooter
               remainingMs={chatLimitRemainingMs}
               canUpgrade={Boolean(billing?.canUpgrade)}
               onOpenUpgrade={onOpenUpgrade}
             />
-          ) : undefined
-        }
-        footer={
-          !chatLimitReached &&
-          !showsBlockedUsageNotice &&
-          billing?.canUpgrade &&
-          billing.subscription === null &&
-          onOpenUpgrade ? (
+          ) : !showsBlockedUsageNotice &&
+            billing?.canUpgrade &&
+            billing.subscription === null &&
+            onOpenUpgrade ? (
             <FreePlanComposerFooter onOpenUpgrade={onOpenUpgrade} />
           ) : undefined
         }
@@ -1257,7 +1250,7 @@ function Chat({
   );
 }
 
-function UsageLimitComposerBanner({
+function UsageLimitComposerFooter({
   remainingMs,
   canUpgrade,
   onOpenUpgrade,
@@ -1268,14 +1261,21 @@ function UsageLimitComposerBanner({
 }) {
   return (
     <div
-      className="d-flex flex-wrap align-items-center justify-content-between gap-2 rounded-3 border border-warning-subtle bg-warning-subtle text-warning-emphasis px-3 py-2 mb-2 small"
+      className="d-flex flex-wrap align-items-center justify-content-between gap-1 mt-2 px-1 course-agent-usage-note text-body-secondary"
       role="status"
     >
       <span>
-        You&apos;ve reached your Scout usage limit. Resets in {formatResetInterval(remainingMs)}.
+        <i className="bi bi-clock text-warning-emphasis me-1" aria-hidden="true" />
+        Limit reached · Resets in {formatResetInterval(remainingMs)}.
       </span>
       {canUpgrade && onOpenUpgrade && (
-        <Button type="button" variant="primary" size="sm" onClick={onOpenUpgrade}>
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="p-0 course-agent-usage-note text-decoration-none fw-medium"
+          onClick={onOpenUpgrade}
+        >
           Upgrade plan
         </Button>
       )}
@@ -1310,7 +1310,6 @@ function Composer({
   sendLabel = 'Send',
   pending = false,
   notice,
-  banner,
   footer,
   sendWhileRunning = false,
   attachments,
@@ -1333,7 +1332,6 @@ function Composer({
   pending?: boolean;
   /** Why the message can't be sent yet. */
   notice?: string;
-  banner?: ReactNode;
   footer?: ReactNode;
   /** Show Send beside Stop: the agent takes messages while it works. */
   sendWhileRunning?: boolean;
@@ -1360,7 +1358,6 @@ function Composer({
 
   return (
     <Form className={clsx('border-top px-3 pt-3', footer ? 'pb-2' : 'pb-3')} onSubmit={submit}>
-      {banner}
       <div
         ref={ref}
         className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}

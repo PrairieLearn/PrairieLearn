@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { useQueryState } from 'nuqs';
 import { useEffect, useState } from 'react';
@@ -110,30 +110,138 @@ export function UpgradePlanModal({
   const portalError = getAppError<CourseAgentBillingError['CreatePortalSession']>(
     createPortalSession.error,
   );
-  const isRedirecting = createCheckout.isPending || createPortalSession.isPending;
+  const queryClient = useQueryClient();
+  const [selection, setSelection] = useState<{
+    id: string;
+    name: string;
+    amount: number;
+    version: string;
+    date: string;
+    current: string;
+  } | null>(null);
+  const renewal = useMutation({
+    ...userTrpc.courseAgentBilling.changeRenewal.mutationOptions(),
+    onSuccess: () => {
+      setSelection(null);
+      onHide();
+    },
+    onSettled: () => queryClient.invalidateQueries(userTrpc.courseAgentBilling.pathFilter()),
+  });
+  const renewalError = getAppError<CourseAgentBillingError['ChangeRenewal']>(renewal.error);
+  const busy = createCheckout.isPending || createPortalSession.isPending || renewal.isPending;
+  const subscription = billing?.subscription;
+  const current = billing?.currentPlanId ?? 'free';
+  const next = billing?.scheduledPlanId ?? current;
+  const date = subscription?.currentPeriodEnd
+    ? formatDateFriendly(subscription.currentPeriodEnd, timezone, {
+        dateOnly: true,
+        includeTz: false,
+      })
+    : null;
+  const plans = [
+    { id: 'free', name: 'Free', unitAmountCents: 0, interval: 'month' },
+    ...(billing?.plans ?? []),
+  ];
+  // If new sales are disabled, the catalog is empty but cancellation is still available.
+  if (subscription && !billing.plans.length && subscription.unitAmountCents != null) {
+    plans.push({
+      id: current,
+      name: subscription.planName,
+      unitAmountCents: subscription.unitAmountCents,
+      interval: 'month',
+    });
+  }
+  const currentIndex = plans.findIndex((plan) => plan.id === current);
 
-  const subscription = billing?.subscription ?? null;
-  const activePlanId = subscription?.planId ?? 'free';
-  const currentIndex = billing?.plans.findIndex((p) => p.id === activePlanId) ?? -1;
-  const columnCount = Math.min(3, 1 + (billing?.plans.length ?? 0));
-
-  const startPlanChange = (planId: string) => {
+  function choose(plan: (typeof plans)[number], amount: number) {
     createCheckout.reset();
     createPortalSession.reset();
-    setPendingPlanId(planId);
-    if (subscription) {
-      createPortalSession.mutate({ returnPath, targetPlanId: planId });
+    renewal.reset();
+    setPendingPlanId(plan.id);
+    if (!subscription) {
+      createCheckout.mutate({ planId: plan.id, returnPath });
+    } else if (plan.id === 'free' || next !== current) {
+      if (date && billing.changeVersion) {
+        setSelection({
+          id: plan.id,
+          name: plan.name,
+          amount,
+          version: billing.changeVersion,
+          date,
+          current: subscription.planName,
+        });
+      }
     } else {
-      createCheckout.mutate({ planId, returnPath });
+      createPortalSession.mutate({ returnPath, targetPlanId: plan.id });
     }
-  };
+  }
 
-  const openPortal = () => {
-    createCheckout.reset();
-    createPortalSession.reset();
-    setPendingPlanId('portal');
-    createPortalSession.mutate({ returnPath });
-  };
+  if (selection && show) {
+    return (
+      <Modal
+        aria-labelledby="scout-confirm"
+        show
+        centered
+        onHide={() => {
+          if (!renewal.isPending) setSelection(null);
+        }}
+      >
+        <Modal.Header closeButton={!renewal.isPending}>
+          <Modal.Title id="scout-confirm">Confirm plan change</Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+          {renewalError && (
+            <AppErrorAlert error={renewalError} render={{ UNKNOWN: ({ message }) => message }} />
+          )}
+          {selection.id === 'free' ? (
+            <p>
+              Cancel your subscription and switch to Free on {selection.date}. You keep{' '}
+              {selection.current} until then and won’t be charged again for this subscription.
+            </p>
+          ) : selection.id === current ? (
+            <p>
+              Keep {selection.name} and renew on {selection.date}. This replaces your scheduled
+              change.
+            </p>
+          ) : (
+            <p>
+              Your {selection.current} plan stays active until {selection.date}, when you’ll switch
+              to {selection.name}. This replaces your scheduled change.
+            </p>
+          )}
+          <div className="d-flex justify-content-between border rounded p-3">
+            <strong>Scout {selection.name}</strong>
+            <span>{formatPriceAmount(selection.amount)} / month</span>
+          </div>
+        </Modal.Body>
+        <Modal.Footer>
+          <Button
+            variant="outline-secondary"
+            disabled={renewal.isPending}
+            onClick={() => {
+              setSelection(null);
+              renewal.reset();
+            }}
+          >
+            Back
+          </Button>
+          <Button
+            disabled={busy || !!renewalError}
+            onClick={() =>
+              renewal.mutate({
+                targetPlanId: selection.id,
+                amount: selection.amount,
+                version: selection.version,
+              })
+            }
+          >
+            {renewal.isPending && <Spinner size="sm" className="me-2" aria-hidden="true" />}
+            {selection.id === 'free' ? 'Confirm cancellation' : 'Confirm'}
+          </Button>
+        </Modal.Footer>
+      </Modal>
+    );
+  }
 
   return (
     <Modal
@@ -149,41 +257,13 @@ export function UpgradePlanModal({
         </Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        <p className="text-body-secondary mb-3">Your Scout plan applies across all your courses.</p>
-
-        {subscription?.status === 'past_due' && (
-          <Alert variant="warning" className="d-flex flex-wrap align-items-center gap-2">
-            <span className="flex-grow-1">
-              Your last payment could not be processed. Update your payment method to keep your{' '}
-              {subscription.planName} limits.
-            </span>
-            <Button size="sm" variant="outline-dark" disabled={isRedirecting} onClick={openPortal}>
-              Update payment method
-            </Button>
-          </Alert>
+        {subscription && !billing.canChangePlan && (
+          <Alert variant="warning">Manage your subscription to review your billing status.</Alert>
         )}
-
-        {billing?.scheduledPlanName && subscription?.currentPeriodEnd && (
-          <Alert variant="info">
-            Your {subscription.planName} plan changes to {billing.scheduledPlanName} on{' '}
-            {formatDateFriendly(subscription.currentPeriodEnd, timezone, {
-              dateOnly: true,
-              includeTz: false,
-            })}
-            .
-          </Alert>
-        )}
-        {subscription?.cancelAtPeriodEnd && subscription.currentPeriodEnd && (
-          <Alert variant="info" className="d-flex flex-wrap align-items-center gap-2">
-            <span className="flex-grow-1">
-              Your {subscription.planName} plan ends on{' '}
-              {formatDateFriendly(subscription.currentPeriodEnd, timezone, {
-                dateOnly: true,
-                includeTz: false,
-              })}
-              .
-            </span>
-          </Alert>
+        {billing?.scheduledPlanName && date && (
+          <p>
+            Your plan switches to {billing.scheduledPlanName} on {date}.
+          </p>
         )}
 
         {checkoutError && (
@@ -213,43 +293,17 @@ export function UpgradePlanModal({
           <div
             className={clsx(
               'row g-3 row-cols-1',
-              columnCount === 2 ? 'row-cols-md-2' : 'row-cols-md-3',
+              plans.length === 2 ? 'row-cols-md-2' : 'row-cols-md-3',
             )}
           >
-            <div className="col">
-              <div className="card h-100">
-                <div className="card-body d-flex flex-column">
-                  <div className="d-flex align-items-center justify-content-between gap-2 mb-1">
-                    <h3 className="h5 mb-0">Free</h3>
-                    {activePlanId === 'free' && <Badge bg="secondary">Current</Badge>}
-                  </div>
-                  <div className="fs-4 fw-semibold mb-2">
-                    $0 <span className="fs-6 fw-normal text-body-secondary">/ month</span>
-                  </div>
-                  <p className="small text-body-secondary mb-3">For occasional use</p>
-                  <ul className="list-unstyled small d-flex flex-column gap-2 mb-4 flex-grow-1">
-                    <li>
-                      <i className="bi bi-check2 text-success me-2" aria-hidden="true" />
-                      Limited Scout usage
-                    </li>
-                    <li>
-                      <i className="bi bi-check2 text-success me-2" aria-hidden="true" />
-                      Shared across courses
-                    </li>
-                  </ul>
-                  <Button variant="outline-secondary" size="sm" className="w-100" disabled>
-                    {activePlanId === 'free' ? 'Current plan' : 'Included with PrairieLearn'}
-                  </Button>
-                </div>
-              </div>
-            </div>
-
-            {billing.plans.map((plan, index) => {
-              const isCurrent = activePlanId === plan.id;
-              const currentPrice = isCurrent ? subscription : null;
-              const isUpgrade = index > currentIndex;
-              const highestTier = index > 0 && index === billing.plans.length - 1;
-              const isPending = isRedirecting && pendingPlanId === plan.id;
+            {plans.map((plan, index) => {
+              const isCurrent = current === plan.id;
+              const isScheduled = next === plan.id || (isCurrent && billing.plans.length === 0);
+              const upgrade = index > currentIndex;
+              const amount = isCurrent
+                ? (subscription?.unitAmountCents ?? plan.unitAmountCents)
+                : plan.unitAmountCents;
+              const blockedUpgrade = upgrade && next !== current;
               return (
                 <div key={plan.id} className="col">
                   <div className={clsx('card h-100', isCurrent && 'border-primary')}>
@@ -259,51 +313,46 @@ export function UpgradePlanModal({
                         {isCurrent && <Badge bg="primary">Current</Badge>}
                       </div>
                       <div className="fs-4 fw-semibold mb-2">
-                        {formatPriceAmount(currentPrice?.unitAmountCents ?? plan.unitAmountCents)}{' '}
-                        <span className="fs-6 fw-normal text-body-secondary">
-                          / {currentPrice?.interval ?? plan.interval}
-                        </span>
+                        {formatPriceAmount(amount)}{' '}
+                        <span className="fs-6 fw-normal text-body-secondary">/ month</span>
                       </div>
-                      <p className="small text-body-secondary mb-3">
-                        {highestTier ? 'For intensive projects' : 'For regular use'}
+                      <p className="small text-body-secondary flex-grow-1">
+                        {index === 0
+                          ? 'Standard usage limits'
+                          : index > 1 && index === plans.length - 1
+                            ? 'Maximum five-hour and weekly limits'
+                            : 'Higher five-hour and weekly limits'}
                       </p>
-                      <ul className="list-unstyled small d-flex flex-column gap-2 mb-4 flex-grow-1">
-                        <li>
-                          <i className="bi bi-check2 text-success me-2" aria-hidden="true" />
-                          {highestTier ? 'Highest Scout usage limits' : 'Expanded Scout usage'}
-                        </li>
-                        <li>
-                          <i className="bi bi-check2 text-success me-2" aria-hidden="true" />
-                          {index === 0 ? 'Longer work sessions' : 'More room each week'}
-                        </li>
-                        <li>
-                          <i className="bi bi-check2 text-success me-2" aria-hidden="true" />
-                          Cancel anytime
-                        </li>
-                      </ul>
-                      {isCurrent ? (
-                        <Button variant="outline-secondary" size="sm" className="w-100" disabled>
-                          Current plan
-                        </Button>
-                      ) : (
-                        <Button
-                          variant={isUpgrade ? 'primary' : 'outline-primary'}
-                          size="sm"
-                          disabled={isRedirecting || !billing.canChangePlan}
-                          className="w-100"
-                          onClick={() => startPlanChange(plan.id)}
-                        >
-                          {isPending && (
-                            <Spinner
-                              animation="border"
-                              size="sm"
-                              className="me-2"
-                              aria-hidden="true"
-                            />
-                          )}
-                          {isUpgrade ? 'Upgrade' : 'Switch'} to {plan.name}
-                        </Button>
-                      )}
+                      <Button
+                        size="sm"
+                        variant={
+                          isScheduled
+                            ? 'outline-secondary'
+                            : upgrade
+                              ? 'primary'
+                              : 'outline-primary'
+                        }
+                        disabled={
+                          isScheduled ||
+                          busy ||
+                          blockedUpgrade ||
+                          !billing.canChangePlan ||
+                          details.isFetching ||
+                          Boolean(subscription && !date)
+                        }
+                        onClick={() => choose(plan, amount)}
+                      >
+                        {busy && pendingPlanId === plan.id && (
+                          <Spinner size="sm" className="me-2" aria-hidden="true" />
+                        )}
+                        {isScheduled
+                          ? isCurrent
+                            ? 'Current plan'
+                            : 'Scheduled'
+                          : isCurrent
+                            ? 'Keep ' + plan.name
+                            : (upgrade ? 'Upgrade to ' : 'Switch to ') + plan.name}
+                      </Button>
                     </div>
                   </div>
                 </div>
@@ -315,19 +364,18 @@ export function UpgradePlanModal({
       <Modal.Footer className="d-flex flex-wrap align-items-center justify-content-between gap-2">
         <span className="small text-body-secondary">
           {subscription
-            ? 'Upgrades are prorated and reset usage immediately. Downgrades start at renewal.'
-            : 'Billed monthly through Stripe. Upgrading resets your usage immediately.'}
+            ? next !== current && currentIndex < plans.length - 1
+              ? 'Choose Keep ' + subscription.planName + ' before upgrading.'
+              : 'Upgrades are prorated and reset usage immediately. Downgrades start at renewal.'
+            : 'Upgrading resets your usage immediately.'}
         </span>
         {billing?.canManageSubscription && (
           <Button
-            variant="outline-secondary"
             size="sm"
-            disabled={isRedirecting}
-            onClick={openPortal}
+            variant="outline-secondary"
+            disabled={busy}
+            onClick={() => createPortalSession.mutate({ returnPath })}
           >
-            {isRedirecting && pendingPlanId === 'portal' && (
-              <Spinner animation="border" size="sm" className="me-2" aria-hidden="true" />
-            )}
             Manage subscription
           </Button>
         )}

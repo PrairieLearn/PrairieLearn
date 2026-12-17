@@ -48,24 +48,36 @@ export async function selectOptionalLiveCourseAgentSubscriptionForUser(
  * Callers should run this inside a transaction after locking the user row.
  */
 export async function upsertCourseAgentSubscription({
+  existing,
   user_id,
   stripe_subscription_id,
   plan_id,
   status,
   access_ends_at,
   usage_reset_at,
+  context,
   agent_user_id = null,
 }: {
   user_id: string;
+  existing: CourseAgentSubscription | null;
   stripe_subscription_id: string;
   plan_id: string;
   status: CourseAgentSubscription['status'];
   access_ends_at: Date | null;
   usage_reset_at: Date | null;
+  context: {
+    source:
+      | 'stripe_webhook'
+      | 'billing_return'
+      | 'billing_refresh'
+      | 'reconciliation'
+      | 'checkout_preflight'
+      | 'plan_change';
+    stripe_event_id?: string;
+    stripe_event_type?: string;
+  };
   agent_user_id?: string | null;
 }): Promise<CourseAgentSubscription> {
-  const existing = await selectOptionalCourseAgentSubscriptionByStripeId(stripe_subscription_id);
-
   if (
     existing?.plan_id === plan_id &&
     existing.status === status &&
@@ -98,6 +110,7 @@ export async function upsertCourseAgentSubscription({
     agentAuthnUserId: agent_user_id,
     oldRow: existing,
     newRow: saved,
+    context,
   });
 
   return saved;
