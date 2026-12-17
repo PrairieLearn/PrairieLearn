@@ -26,6 +26,9 @@ apt-get update -qq
 if ! apt-cache show postgresql-18-pgvector > /dev/null 2>&1; then
     /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
 fi
+# start_postgres.sh initializes its own cluster in /var/postgres.
+mkdir -p /etc/postgresql-common/createcluster.d
+echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.d/prairielearn.conf
 apt-get install -y -qq graphviz libgraphviz-dev postgresql-18 postgresql-18-pgvector
 
 # Make PostgreSQL binaries available system-wide (needed by start_postgres.sh
