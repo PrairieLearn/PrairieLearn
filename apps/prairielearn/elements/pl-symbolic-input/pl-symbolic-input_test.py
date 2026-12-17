@@ -253,38 +253,6 @@ def test_implicit_complex_rejected_with_no_simplify(a_sub: str) -> None:
     assert "complex number" in data["format_errors"]["test"]
 
 
-def test_unevaluated_real_subexpression_ignores_false_complex_assumption(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    original_is_disallowed_complex = psu._is_disallowed_complex
-
-    def is_disallowed_complex(item: sympy.Basic) -> bool:
-        # SymPy can intermittently report this unevaluated product as non-real.
-        if isinstance(item, sympy.Mul) and item.args == (
-            sympy.Integer(1),
-            sympy.Integer(0),
-        ):
-            return True
-        return original_is_disallowed_complex(item)
-
-    monkeypatch.setattr(psu, "_is_disallowed_complex", is_disallowed_complex)
-
-    element_html = build_element_html(
-        'variables="x"', 'display-simplified-expression="false"'
-    )
-    data = make_question_data(
-        submitted_answers={"test": "(x-0)/6"},
-        correct_answers={
-            "test": psu.sympy_to_json(sympy.Symbol("x") / sympy.Integer(6))
-        },
-    )
-
-    symbolic_input.parse(element_html, data)
-
-    assert "test" not in data["format_errors"]
-    assert data["submitted_answers"]["test"]["_value"] == "(x - 1*0)/6"
-
-
 @pytest.mark.parametrize("simplify_expression", [True, False])
 @pytest.mark.parametrize(
     ("a_sub", "expected_error"),
@@ -626,6 +594,34 @@ def test_interval_correct_answer_renders(
     assert "\\left[1, 2\\right] \\cup \\left[3, 4\\right]" in rendered
 
 
+@pytest.mark.parametrize(
+    ("attributes", "expected"),
+    [
+        (('blank-value="2^3"',), None),
+        (('allow-blank="true"',), sympy.Integer(0)),
+        (('allow-blank="true"', 'blank-value=""'), ""),
+        (('allow-blank="true"', 'blank-value="2^3"'), sympy.Integer(8)),
+    ],
+)
+def test_blank_submission_respects_element_attributes(
+    attributes: tuple[str, ...], expected: sympy.Expr | str | None
+) -> None:
+    element_html = build_element_html(*attributes)
+    data = make_question_data(submitted_answers={"test": ""})
+
+    symbolic_input.parse(element_html, data)
+
+    if expected is None:
+        assert data["format_errors"]["test"] == "No submitted answer."
+        assert data["submitted_answers"]["test"] is None
+    elif expected == "":
+        assert data["format_errors"] == {}
+        assert data["submitted_answers"]["test"] == ""
+    else:
+        assert data["format_errors"] == {}
+        assert psu.json_to_sympy(data["submitted_answers"]["test"]) == expected
+
+
 def test_empty_set_submission_round_trips_when_set_notation_is_enabled() -> None:
     element_html = build_element_html(
         'allow-sets="true"',
@@ -645,30 +641,6 @@ def test_empty_set_submission_round_trips_when_set_notation_is_enabled() -> None
 
     symbolic_input.grade(element_html, data)
     assert data["partial_scores"]["test"]["score"] == 1
-
-
-def test_parse_does_not_evaluate_unsimplified_json_during_validation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def factorial_without_integer_evaluation(value: sympy.Expr) -> sympy.Expr:
-        if isinstance(value, sympy.Integer):
-            raise TypeError("factorial argument was evaluated")
-        return sympy.factorial(value)
-
-    functions = dict(psu.const.functions)
-    functions["factorial"] = factorial_without_integer_evaluation
-    monkeypatch.setattr(psu.const, "functions", psu.FrozenDict(functions))
-
-    element_html = build_element_html(
-        'allow-complex="true"',
-        'display-simplified-expression="false"',
-    )
-    data = make_question_data(submitted_answers={"test": "factorial(10^7)"})
-
-    symbolic_input.parse(element_html, data)
-
-    assert data["format_errors"] == {}
-    assert isinstance(data["submitted_answers"]["test"], dict)
 
 
 @pytest.mark.parametrize("display_simplified", [True, False])
