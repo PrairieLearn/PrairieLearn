@@ -23,7 +23,6 @@ import {
   type InputRequestPart,
   InputRequestPartSchema,
   MAX_STEER_CHARS,
-  type ReviewPart,
   ReviewPartSchema,
   SteerPartSchema,
   type ToolCall,
@@ -855,15 +854,9 @@ function Chat({
   const lastShown = lastShownPart(latest);
   // The text itself shows the agent at work while it streams, as in Codex.
   const writing = lastShown?.type === 'text' && lastShown.state === 'streaming';
-  // The agent writes its closing message after requesting a review or input, so the request's card
-  // waits for the turn to end rather than moving down as that text arrives. A review being
-  // delivered is already decided and stays shown.
+  // The agent writes its closing message after requesting input, so an input request card waits
+  // for the turn to end rather than moving down as that text arrives.
   const turnRunning = canStop;
-  // Under auto-approve the agent continues once the review is decided, so its card shows at once.
-  const hiddenReviewId =
-    turnRunning && review.data?.status !== 'decided' && approvalMode !== 'always_approve'
-      ? (lifecycle.reviewId ?? null)
-      : null;
   // A message staff sent while the agent worked answers what the agent asked before it.
   const latestPartTypes = latest?.role === 'assistant' ? latest.parts.map(({ type }) => type) : [];
   const inputRequestOpen =
@@ -970,7 +963,6 @@ function Chat({
               conversationId={conversationId}
               uploadsUrl={uploadsUrl}
               autoApprovingReviewId={autoApprovingReviewId}
-              hiddenReviewId={hiddenReviewId}
               turnRunning={turnRunning && index === messages.length - 1}
               linkTransform={linkTransform}
               answered={index < lastUserIndex}
@@ -986,8 +978,8 @@ function Chat({
           {/* Stop can end the stream before history records the review, which would otherwise
               leave the conversation waiting on a review with no card to decide it. */}
           {historyReady &&
+            !turnRunning &&
             lifecycle?.reviewId &&
-            lifecycle.reviewId !== hiddenReviewId &&
             !reviewInHistory(messages, lifecycle.reviewId) && (
               <ReviewCard
                 conversationId={conversationId}
@@ -1280,7 +1272,6 @@ function Message({
   uploadsUrl,
   autoApprovingReviewId,
   onAlwaysApprove,
-  hiddenReviewId,
   turnRunning,
   linkTransform,
   answered,
@@ -1303,9 +1294,7 @@ function Message({
   /** A review the agent service is approving automatically. */
   autoApprovingReviewId: string | null;
   onAlwaysApprove: () => void;
-  /** A review requested by the running turn, whose card waits for the turn to end. */
-  hiddenReviewId: string | null;
-  /** The agent's turn that writes this message is running, so its input requests wait too. */
+  /** The agent's turn that writes this message is running, so its input requests wait to appear. */
   turnRunning: boolean;
   linkTransform: UrlTransform;
 }) {
@@ -1318,34 +1307,24 @@ function Message({
       </div>
     );
   }
-  // Reviews and input requests end the agent's turn, so their cards go at the end of that turn:
-  // before the marker of the turn that continues this message (a review result's delivery), or at
-  // the end of the message.
-  type Card =
-    | ({ kind: 'review' } & ReviewPart)
-    | { kind: 'input'; key: string; request: InputRequestPart; answered?: boolean };
-  const renderCard = (card: Card) =>
-    card.kind === 'review' ? (
-      // One key per review, so the card keeps its state when the marker arrives.
-      <ReviewCard
-        key={`review-${card.reviewId}`}
-        conversationId={conversationId}
-        reviewId={card.reviewId}
-        action={card.action}
-        autoApproving={autoApprovingReviewId === card.reviewId}
-        onAlwaysApprove={onAlwaysApprove}
-      />
-    ) : (
-      <InputRequestCard
-        key={card.key}
-        part={card.request}
-        answered={answered || card.answered === true}
-        canAnswer={canAnswer}
-        onAnswer={onAnswer}
-      />
-    );
+  // Input requests end the agent's turn, so their cards wait until the turn ends (or before a
+  // steer or delivery marker). Review cards render inline where the agent requested them.
+  interface PendingInput {
+    key: string;
+    request: InputRequestPart;
+    answered?: boolean;
+  }
+  const renderInputCard = (card: PendingInput) => (
+    <InputRequestCard
+      key={card.key}
+      part={card.request}
+      answered={answered || card.answered === true}
+      canAnswer={canAnswer}
+      onAnswer={onAnswer}
+    />
+  );
   const rendered: ReactNode[] = [];
-  let cards: Card[] = [];
+  let pendingInputs: PendingInput[] = [];
   // The agent's steps fold into one line between the things it writes. Reasoning is not shown, so
   // it does not split them.
   let steps: { key: string; index: number; calls: ToolCall[] } | null = null;
@@ -1398,34 +1377,46 @@ function Message({
       endSteps();
       rendered.push(<ReloadCard key={key} />);
     } else if (part.type === 'data-review') {
-      const { reviewId, action } = ReviewPartSchema.parse(part.data);
-      if (reviewId !== hiddenReviewId) cards.push({ kind: 'review', reviewId, action });
+      const reviewPart = ReviewPartSchema.safeParse(part.data).data;
+      if (!reviewPart) continue;
+      endSteps();
+      rendered.push(
+        // One key per review, so the card keeps its state across rerenders.
+        <ReviewCard
+          key={`review-${reviewPart.reviewId}`}
+          conversationId={conversationId}
+          reviewId={reviewPart.reviewId}
+          action={reviewPart.action}
+          autoApproving={autoApprovingReviewId === reviewPart.reviewId}
+          onAlwaysApprove={onAlwaysApprove}
+        />,
+      );
     } else if (part.type === 'data-input-request') {
       const request = InputRequestPartSchema.safeParse(part.data).data;
-      if (request) cards.push({ kind: 'input', key, request });
+      if (request) pendingInputs.push({ key, request });
     } else if (part.type === 'data-steer') {
       const steer = SteerPartSchema.safeParse(part.data).data;
       if (!steer) continue;
       endSteps();
       // It answers what the agent asked before it, so those cards go above it as answered.
       rendered.push(
-        ...cards.map((card) =>
-          renderCard(card.kind === 'input' ? { ...card, answered: true } : card),
-        ),
+        ...pendingInputs.map((card) => renderInputCard({ ...card, answered: true })),
         // Spaced like a message of its own, which is how staff sent it.
         <div key={key} className="d-flex flex-column my-2">
           <UserMessage text={steer.text} />
         </div>,
       );
-      cards = [];
+      pendingInputs = [];
     } else if (part.type === 'data-turn') {
       endSteps();
-      rendered.push(...cards.map(renderCard));
-      cards = [];
+      rendered.push(...pendingInputs.map(renderInputCard));
+      pendingInputs = [];
     }
   }
   endSteps(live);
-  rendered.push(...cards.filter((card) => card.kind === 'review' || !turnRunning).map(renderCard));
+  if (!turnRunning) {
+    rendered.push(...pendingInputs.map(renderInputCard));
+  }
   // A just-started reply has no visible parts yet and would otherwise add an empty gap.
   if (rendered.length === 0) return null;
   return (
