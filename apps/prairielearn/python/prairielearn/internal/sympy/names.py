@@ -1,9 +1,10 @@
 """Symbolic names and evaluation namespaces."""
 
 import string
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType as FrozenDict
+from typing import Any
 
 import sympy
 
@@ -29,6 +30,8 @@ def build_locals_for_eval(
     allow_trig_functions: bool = True,
     custom_functions: Iterable[str] | None = None,
     assumptions: AssumptionsDictT | None = None,
+    additional_variables: Mapping[str, sympy.Basic | complex] | None = None,
+    additional_functions: Mapping[str, Callable[..., Any]] | None = None,
 ) -> LocalsForEval:
     """Validate question configuration and build the evaluation namespace.
 
@@ -89,6 +92,11 @@ def build_locals_for_eval(
 
     if allow_sets:
         locals_for_eval["functions"].update(const.set_functions)
+
+    if additional_variables is not None:
+        locals_for_eval["variables"].update(additional_variables)
+    if additional_functions is not None:
+        locals_for_eval["functions"].update(additional_functions)
 
     for name, raw_name in name_validation.normalized_variables.items():
         var_assumptions = (assumptions and assumptions.get(raw_name)) or {}
