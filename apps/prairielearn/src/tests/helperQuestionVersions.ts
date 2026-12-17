@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { loadSqlEquiv, queryRows, queryScalar } from '@prairielearn/postgres';
+import { execute, loadSqlEquiv, queryRows, queryScalar } from '@prairielearn/postgres';
 
 import { QuestionVersionSchema, QuestionVersionSettingSchema } from '../lib/db-types.js';
 
@@ -14,6 +14,7 @@ export async function selectQuestionVersions(questionId: string) {
       question_version: QuestionVersionSchema,
       settings: QuestionVersionSettingSchema.nullable(),
       created_at: z.string(),
+      before_date: z.string(),
       superseded_at: z.string().nullable(),
     }),
   );
@@ -21,4 +22,8 @@ export async function selectQuestionVersions(questionId: string) {
 
 export async function selectChunkCreationDate(chunkId: string) {
   return await queryScalar(sql.select_chunk_creation_date, { chunk_id: chunkId }, z.string());
+}
+
+export async function deleteQuestionVersionSettings(questionVersionId: string) {
+  await execute(sql.delete_settings, { question_version_id: questionVersionId });
 }

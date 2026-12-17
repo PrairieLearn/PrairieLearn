@@ -49,7 +49,7 @@ export function countStudents(input: StudentsInput) {
 
 /**
  * The course instance's enrollments for the students the input names; refused if any is not
- * there. With `withUserOnly`, also refuses enrollments with `user_id === null` (invited/rejected).
+ * there. With `withUserOnly`, also refuses enrollments with `user_id === null` (invitations to people who never joined).
  * Although the DB and `authz-data.ts` support publishing extensions on invited enrollments, the
  * Publishing page inner-joins `users` when adding and listing extensions, so `withUserOnly` keeps
  * the agent from creating extensions that are hidden from the Publishing page UI.
