@@ -20,17 +20,20 @@ if [ -f "$SETUP_DONE_MARKER" ]; then
     exit 0
 fi
 
+apt-get update -qq
+# The default remote environment ships with PostgreSQL 16. Enable the
+# PostgreSQL Apt repository if Ubuntu doesn't provide the version we use.
+if ! apt-cache show postgresql-18-pgvector > /dev/null 2>&1; then
+    /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+fi
+apt-get install -y -qq graphviz libgraphviz-dev postgresql-18 postgresql-18-pgvector
+
 # Make PostgreSQL binaries available system-wide (needed by start_postgres.sh
 # which runs commands as the postgres user via su).
 # TODO: Once start_postgres.sh is updated to use `gosu`, we can remove this.
-# The default Claude Code environment is still on PostgreSQL 16, which shouldn't cause issues for now.
-for bin in /usr/lib/postgresql/16/bin/*; do
+for bin in /usr/lib/postgresql/18/bin/*; do
     ln -sf "$bin" /usr/local/bin/
 done
-
-apt-get update -qq
-# We need graphviz for the python dependencies.
-apt-get install -y -qq graphviz libgraphviz-dev postgresql-16-pgvector
 
 # Load nvm
 . /opt/nvm/nvm.sh

@@ -4,6 +4,8 @@ This page documents the basic steps to use Docker Compose to run PrairieLearn. I
 
 ## Getting started
 
+The Compose configuration stores PostgreSQL data in a named volume at `/var/postgres`. Before switching an existing deployment to the PostgreSQL 18 image, back up your data and [upgrade the cluster](https://www.postgresql.org/docs/18/upgrading.html). PostgreSQL 18 cannot open a data directory created by an earlier major version.
+
 Follow the steps to [install PrairieLearn with local source code](../dev-guide/installingLocal.md). Then run this command in the root folder:
 
 ```sh
