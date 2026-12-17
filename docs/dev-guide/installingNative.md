@@ -15,8 +15,6 @@ This page describes the procedure to install and run PrairieLearn fully natively
   - [d2](https://d2lang.com)
   - [pgvector](https://github.com/pgvector/pgvector)
 
-If you already have an older PostgreSQL cluster, [upgrade it](https://www.postgresql.org/docs/18/upgrading.html) or start a fresh PostgreSQL 18 cluster. Make sure PostgreSQL 18 is the server listening on port 5432.
-
 Most of these prerequisites can be installed using the package manager of your OS:
 
 === "Ubuntu (including WSL2)"
@@ -78,10 +76,9 @@ Most of these prerequisites can be installed using the package manager of your O
     curl -fsSL https://d2lang.com/install.sh | sh -s --
     ```
 
-    Check the server version and enable the pgvector extension:
+    The pgvector Postgres extension can be enabled with the following script:
 
     ```sh
-    sudo -u postgres psql -p 5432 postgres -c "SHOW server_version;"
     sudo -u postgres psql postgres -c "CREATE EXTENSION IF NOT EXISTS vector;"
     ```
 
@@ -102,18 +99,11 @@ Most of these prerequisites can be installed using the package manager of your O
     brew install texlive
     ```
 
-    Start PostgreSQL and add its binaries to your path. Add the `export` line to your shell profile (for example, `~/.zshrc`) for future sessions.
+    You may want to start up the `postgresql` server on boot, and add binaries to your path:
 
     ```sh
     brew services start postgresql@18
-    export PATH="$(brew --prefix postgresql@18)/bin:$PATH"
-    psql -p 5432 postgres -c "SHOW server_version;"
-    ```
-
-    Homebrew initializes the database with your macOS username as the superuser. If the `postgres` role doesn't already exist, create it for PrairieLearn:
-
-    ```sh
-    createuser --superuser postgres
+    brew link postgresql@18
     ```
 
     Install pnpm:
@@ -151,7 +141,13 @@ Most of these prerequisites can be installed using the package manager of your O
   make e2e-deps
   ```
 
-On macOS, omit `sudo -u postgres` from the following commands.
+- Make sure the `postgres` database user exists and is a superuser (these might error if the user already exists):
+
+  ```sh
+  sudo -u postgres createdb postgres
+  sudo -u postgres psql postgres -c "CREATE USER postgres;"
+  sudo -u postgres psql postgres -c "ALTER USER postgres WITH SUPERUSER;"
+  ```
 
 - Ensure that your local `postgres` installation allows for local connections to bypass password authentication. First find the authentication configuration file with the command:
 
