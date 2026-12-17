@@ -178,6 +178,13 @@ Configure retries, recovery emails and cancellation after exhausted retries in S
 - `incomplete`, `incomplete_expired`, `paused`, `unpaid` and `canceled` grant no paid access. Unpaid users can still open the billing portal. Free limits apply to usage since the latest upgrade within each window, even after cancellation.
 - Exhausting either window blocks Scout without changing the tier. Usage can resume once both windows have room or a confirmed upgrade resets them.
 
+### Verify a deployment in Stripe test mode
+
+1. Reach the Free limit and complete Pro Checkout. Confirm both meters reset. Use Scout again and confirm the prorated Max upgrade resets both meters a second time.
+2. With some Max usage, schedule Pro, switch to Free, then switch back to Pro. Reload settings after each confirmation. Only the next plan should change. Advance a Stripe test clock past renewal and verify Pro limits apply.
+3. On a separate subscription, fail a renewal. Follow the recovery email link and check that it opens the correct payment update page. Recover the payment and verify the same tier resumes without resetting usage. Repeat without paying and verify Free limits apply once Stripe cancels the subscription.
+4. Resend a signed event from before the last change. Check that the current grant and reset timestamp stay unchanged.
+
 ## Attachment retention
 
 Attachments and their thumbnails are stored in the checkpoint bucket under `uploads/`. A bucket lifecycle rule deletes them 30 days after upload, whether or not the conversation is still in use, and R2 removes an expired object within about a day. The conversation keeps the message, but a sandbox started after that no longer has the file.
