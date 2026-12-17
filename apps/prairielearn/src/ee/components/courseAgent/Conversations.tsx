@@ -39,7 +39,6 @@ import type { StaffCourseAgentConversation } from '../../../lib/client/safe-db-t
 import type { EnumCourseAgentApprovalMode } from '../../../lib/db-types.js';
 import { useTRPC } from '../../../trpc/course/context.js';
 import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
-import type { CourseAgentBillingError } from '../../../trpc/user/course-agent-billing.js';
 import type { CourseAgentBillingStatus } from '../../lib/course-agent/subscriptions.js';
 import { TextPart } from '../ai/ChatParts.js';
 
@@ -68,10 +67,15 @@ import {
   UpgradePlanModal,
   getCurrentReturnPath,
   useScoutBilling,
-  useScoutPortalMutation,
   useScoutUpgradeBanner,
 } from './UpgradePlanModal.js';
-import { UsageLimitIndicator, formatResetInterval, useUsageLimits } from './UsageLimits.js';
+import {
+  UsageLimitIndicator,
+  formatResetInterval,
+  summarizeUsageLimits,
+  usageWindowLabel,
+  useUsageLimits,
+} from './UsageLimits.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
 import { currentPageLocation } from './pageLocation.js';
@@ -167,12 +171,9 @@ function ConversationPicker({
   const usageLimits = useUsageLimits({ enabled: active, refetchInterval: active ? 30_000 : false });
   const billingQuery = useScoutBilling({ enabled: active && billingEnabled });
   const billing = billingQuery.data?.billing ?? null;
-  const portalMutation = useScoutPortalMutation();
-  const portalError = getAppError<CourseAgentBillingError['CreatePortalSession']>(
-    portalMutation.error,
-  );
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [showUpgradedBanner, setShowUpgradedBanner] = useScoutUpgradeBanner();
+  const openUpgradeModal = billing?.canChangePlan ? () => setShowUpgradeModal(true) : undefined;
   const storageKey = `course-agent:${authnUserId}:${courseId}:conversation`;
   const [pickedId, setPickedId] = useState(() => {
     const storedId = typeof window === 'undefined' ? null : sessionStorage.getItem(storageKey);
@@ -225,6 +226,12 @@ function ConversationPicker({
   const limitRemainingMs =
     usageLimits.reachedUntil != null ? Math.max(0, usageLimits.reachedUntil - usageLimits.now) : 0;
   const limitReached = limitRemainingMs > 0;
+  const { primary: primaryLimit } = summarizeUsageLimits(
+    usageLimits.query.data ?? [],
+    usageLimits.now,
+  );
+  const reachedLimitLabel =
+    primaryLimit?.status === 'reached' ? usageWindowLabel[primaryLimit.window] : undefined;
 
   const submitNew = (event?: SyntheticEvent) => {
     event?.preventDefault();
@@ -242,13 +249,6 @@ function ConversationPicker({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyTooltipShown, setHistoryTooltipShown] = useState(false);
   const historyToggleRef = useRef<HTMLButtonElement>(null);
-
-  const openUpgradeModal = () => setShowUpgradeModal(true);
-  const openManagePlan = () => {
-    portalMutation.reset();
-    portalMutation.mutate({ returnPath: getCurrentReturnPath() });
-  };
-  const canOpenPlanModal = Boolean(billing?.canChangePlan);
 
   const headerActions = (
     <>
@@ -356,14 +356,6 @@ function ConversationPicker({
           render={{ UNKNOWN: ({ message }) => message }}
         />
       )}
-      {portalError && (
-        <AppErrorAlert
-          className="m-3 mb-0"
-          error={portalError}
-          render={{ UNKNOWN: ({ message }) => message }}
-          onDismiss={() => portalMutation.reset()}
-        />
-      )}
       {showUpgradedBanner && billing && (
         <Alert
           variant="success"
@@ -385,7 +377,6 @@ function ConversationPicker({
           chatCsrfToken={chatCsrfToken}
           usageLimits={usageLimits}
           billing={billing}
-          managingPlan={portalMutation.isPending}
           initialMessage={
             create.data?.id === selectedId && create.variables
               ? { text: create.variables.text, attachments: initialAttachments }
@@ -394,8 +385,7 @@ function ConversationPicker({
           initialApprovalMode={
             create.data?.id === selectedId ? create.variables?.approvalMode : undefined
           }
-          onOpenUpgrade={canOpenPlanModal ? openUpgradeModal : undefined}
-          onManagePlan={billing?.canManageSubscription ? openManagePlan : undefined}
+          onOpenUpgrade={openUpgradeModal}
           onApprovalModeChosen={rememberApprovalMode}
           onInitialMessageSent={create.reset}
         />
@@ -428,11 +418,10 @@ function ConversationPicker({
               limitReached ? (
                 <UsageLimitComposerFooter
                   remainingMs={limitRemainingMs}
+                  limitLabel={reachedLimitLabel}
                   canUpgrade={Boolean(billing?.canUpgrade)}
                   onOpenUpgrade={openUpgradeModal}
                 />
-              ) : billing?.canUpgrade && billing.subscription === null ? (
-                <FreePlanComposerFooter onOpenUpgrade={openUpgradeModal} />
               ) : undefined
             }
             onApprovalModeChange={(mode) => {
@@ -448,16 +437,14 @@ function ConversationPicker({
               usage={usageLimits}
               billing={billing}
               timezone={timezone}
-              managingPlan={portalMutation.isPending}
-              onOpenUpgrade={canOpenPlanModal ? openUpgradeModal : undefined}
-              onManagePlan={billing?.canManageSubscription ? openManagePlan : undefined}
+              onOpenUpgrade={openUpgradeModal}
             />
           </Composer>
         </FileDropArea>
       ) : null}
       {billingEnabled && (
         <UpgradePlanModal
-          show={showUpgradeModal}
+          show={showUpgradeModal && Boolean(billing?.canChangePlan)}
           returnPath={getCurrentReturnPath()}
           timezone={timezone}
           onHide={() => setShowUpgradeModal(false)}
@@ -648,9 +635,7 @@ function Chat({
   chatCsrfToken,
   usageLimits,
   billing,
-  managingPlan,
   onOpenUpgrade,
-  onManagePlan,
   initialMessage,
   initialApprovalMode,
   onInitialMessageSent,
@@ -665,9 +650,7 @@ function Chat({
   chatCsrfToken: string;
   usageLimits: ReturnType<typeof useUsageLimits>;
   billing: CourseAgentBillingStatus | null;
-  managingPlan: boolean;
   onOpenUpgrade: (() => void) | undefined;
-  onManagePlan: (() => void) | undefined;
   initialMessage: { text: string; attachments: DraftAttachment[] } | undefined;
   initialApprovalMode: EnumCourseAgentApprovalMode | undefined;
   /** The instructor chose a mode, which their next new conversation starts in. */
@@ -1057,6 +1040,12 @@ function Chat({
   const chatLimitRemainingMs =
     usageLimits.reachedUntil != null ? Math.max(0, usageLimits.reachedUntil - usageLimits.now) : 0;
   const chatLimitReached = chatLimitRemainingMs > 0;
+  const { primary: chatPrimaryLimit } = summarizeUsageLimits(
+    usageLimits.query.data ?? [],
+    usageLimits.now,
+  );
+  const chatReachedLimitLabel =
+    chatPrimaryLimit?.status === 'reached' ? usageWindowLabel[chatPrimaryLimit.window] : undefined;
   const showsBlockedUsageNotice =
     lifecycle?.status === 'blocked' && lifecycle.reason === 'usage_limit';
 
@@ -1213,14 +1202,10 @@ function Chat({
           chatLimitReached && !showsBlockedUsageNotice ? (
             <UsageLimitComposerFooter
               remainingMs={chatLimitRemainingMs}
+              limitLabel={chatReachedLimitLabel}
               canUpgrade={Boolean(billing?.canUpgrade)}
               onOpenUpgrade={onOpenUpgrade}
             />
-          ) : !showsBlockedUsageNotice &&
-            billing?.canUpgrade &&
-            billing.subscription === null &&
-            onOpenUpgrade ? (
-            <FreePlanComposerFooter onOpenUpgrade={onOpenUpgrade} />
           ) : undefined
         }
         sendWhileRunning={canSteer && !tooLongToSteer}
@@ -1234,17 +1219,15 @@ function Chat({
         onSubmit={submit}
         onStop={responseActive || canStop ? () => void stop() : undefined}
       >
-        {showConversationStats && (
-          <ConversationStats state={lifecycle} conversationId={conversationId} />
-        )}
         <UsageLimitIndicator
           usage={usageLimits}
           billing={billing}
           timezone={timezone}
-          managingPlan={managingPlan}
           onOpenUpgrade={onOpenUpgrade}
-          onManagePlan={onManagePlan}
         />
+        {showConversationStats && (
+          <ConversationStats state={lifecycle} conversationId={conversationId} />
+        )}
       </Composer>
     </FileDropArea>
   );
@@ -1252,12 +1235,14 @@ function Chat({
 
 function UsageLimitComposerFooter({
   remainingMs,
+  limitLabel,
   canUpgrade,
   onOpenUpgrade,
 }: {
   remainingMs: number;
+  limitLabel?: string;
   canUpgrade: boolean;
-  onOpenUpgrade: (() => void) | undefined;
+  onOpenUpgrade?: () => void;
 }) {
   return (
     <div
@@ -1266,7 +1251,7 @@ function UsageLimitComposerFooter({
     >
       <span>
         <i className="bi bi-clock text-warning-emphasis me-1" aria-hidden="true" />
-        Limit reached · Resets in {formatResetInterval(remainingMs)}.
+        {limitLabel ?? 'Limit'} reached · Resets in {formatResetInterval(remainingMs)}
       </span>
       {canUpgrade && onOpenUpgrade && (
         <Button
@@ -1279,23 +1264,6 @@ function UsageLimitComposerFooter({
           Upgrade plan
         </Button>
       )}
-    </div>
-  );
-}
-
-function FreePlanComposerFooter({ onOpenUpgrade }: { onOpenUpgrade: () => void }) {
-  return (
-    <div className="d-flex align-items-center justify-content-between mt-2 px-1 course-agent-usage-note text-body-secondary">
-      <span>Free plan</span>
-      <Button
-        type="button"
-        variant="link"
-        size="sm"
-        className="p-0 course-agent-usage-note text-decoration-none fw-medium"
-        onClick={onOpenUpgrade}
-      >
-        Upgrade for higher limits
-      </Button>
     </div>
   );
 }

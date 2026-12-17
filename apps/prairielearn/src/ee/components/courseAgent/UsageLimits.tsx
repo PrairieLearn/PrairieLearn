@@ -1,13 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { useEffect, useState } from 'react';
-import { Badge, Button, ProgressBar, Spinner } from 'react-bootstrap';
+import { Badge, Button, ProgressBar } from 'react-bootstrap';
 
 import { formatDateFriendly, formatInterval } from '@prairielearn/formatter';
 import { OverlayTrigger } from '@prairielearn/ui';
 
 import { useTRPC } from '../../../trpc/course/context.js';
 import type { CourseAgentBillingStatus } from '../../lib/course-agent/subscriptions.js';
+
+const SCOUT_SETTINGS_URL = '/pl/settings#scout-plan';
 
 type UsageLimitWindow = 'session' | 'week';
 
@@ -33,7 +35,7 @@ const RING_RADIUS = 7.5;
 const RING_STROKE_WIDTH = 2.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-const windowLabel: Record<UsageLimitWindow, string> = {
+export const usageWindowLabel: Record<UsageLimitWindow, string> = {
   session: '5-hour limit',
   week: 'Weekly limit',
 };
@@ -73,12 +75,12 @@ export function summarizeUsageLimits(limits: readonly UsageLimitEntry[], now: nu
 
 function formatUsageAriaLabel(summary: UsageLimitSummary) {
   if (summary.status === 'reached') {
-    return `Scout usage: ${windowLabel[summary.window]} reached, resets in ${formatResetInterval(summary.remainingMs)}`;
+    return `Scout usage: ${usageWindowLabel[summary.window]} reached, resets in ${formatResetInterval(summary.remainingMs)}`;
   }
   if (summary.effectiveUsed === 0) {
     return 'Scout usage: 0% used';
   }
-  return `Scout usage: ${windowLabel[summary.window]} ${summary.percentText} used`;
+  return `Scout usage: ${usageWindowLabel[summary.window]} ${summary.percentText} used`;
 }
 
 /**
@@ -170,16 +172,12 @@ export function UsageLimitIndicator({
   usage: { query, now },
   billing,
   timezone,
-  managingPlan = false,
   onOpenUpgrade,
-  onManagePlan,
 }: {
   usage: ReturnType<typeof useUsageLimits>;
   billing?: CourseAgentBillingStatus | null;
   timezone?: string;
-  managingPlan?: boolean;
   onOpenUpgrade?: () => void;
-  onManagePlan?: () => void;
 }) {
   const [popoverOpen, setPopoverOpen] = useState(false);
 
@@ -189,11 +187,32 @@ export function UsageLimitIndicator({
   if (!primary) return null;
 
   const subscription = billing?.subscription ?? null;
-  const canOpenPlanModal = Boolean(billing?.canChangePlan && onOpenUpgrade);
-  const hasInteractiveActions = Boolean(
-    billing && (canOpenPlanModal || (billing.canManageSubscription && onManagePlan)),
-  );
+  const hasInteractiveActions = Boolean(billing?.canChangePlan || billing?.canManageSubscription);
   const planBadgeText = billing?.currentPlanName;
+  const paymentIssuePlanName =
+    subscription?.status === 'past_due' || subscription?.status === 'unpaid'
+      ? subscription.planName
+      : null;
+  const periodEndDate =
+    subscription?.currentPeriodEnd && timezone
+      ? formatDateFriendly(subscription.currentPeriodEnd, timezone, {
+          dateOnly: true,
+          includeTz: false,
+        })
+      : null;
+  const pendingChangeText = periodEndDate
+    ? subscription?.cancelAtPeriodEnd
+      ? `Ends ${periodEndDate} · moves to ${billing?.scheduledPlanName ?? 'Free'}`
+      : billing?.scheduledPlanName
+        ? `Switches to ${billing.scheduledPlanName} on ${periodEndDate}`
+        : null
+    : null;
+  const hasFooter = Boolean(
+    paymentIssuePlanName || pendingChangeText || (hasInteractiveActions && billing),
+  );
+  const showInlineUpgrade = Boolean(
+    billing?.canUpgrade && onOpenUpgrade && (!subscription || primary.status === 'reached'),
+  );
   const popoverHeader = (
     <div className="d-flex align-items-center justify-content-between gap-2">
       <span>Scout usage</span>
@@ -215,7 +234,7 @@ export function UsageLimitIndicator({
         {windows.map((entry) => (
           <div key={entry.window}>
             <div className="d-flex align-items-baseline justify-content-between gap-2 mb-1 small">
-              <span className="fw-medium">{windowLabel[entry.window]}</span>
+              <span className="fw-medium">{usageWindowLabel[entry.window]}</span>
               <span
                 className={clsx(
                   'course-agent-status-time',
@@ -239,69 +258,58 @@ export function UsageLimitIndicator({
                     : 'primary'
               }
               className="course-agent-usage-bar"
-              aria-label={`${windowLabel[entry.window]}: ${entry.percentText} used`}
+              aria-label={`${usageWindowLabel[entry.window]}: ${entry.percentText} used`}
             />
-            <div className="course-agent-usage-note text-body-secondary mt-1">
-              {entry.remainingMs > 0 && entry.effectiveUsed > 0
-                ? `Resets in ${formatResetInterval(entry.remainingMs)}`
-                : 'No usage in this window'}
-            </div>
+            {entry.remainingMs > 0 && entry.effectiveUsed > 0 && (
+              <div className="course-agent-usage-note text-body-secondary mt-1">
+                Resets in {formatResetInterval(entry.remainingMs)}
+              </div>
+            )}
           </div>
         ))}
       </div>
-      {(subscription?.status === 'past_due' || subscription?.status === 'unpaid') && (
-        <div className="course-agent-usage-note text-warning-emphasis mt-3">
-          Payment issue on your {subscription.planName} plan.
-        </div>
-      )}
-      {subscription?.cancelAtPeriodEnd && subscription.currentPeriodEnd && timezone && (
-        <div className="course-agent-usage-note text-body-secondary mt-2">
-          Ends{' '}
-          {formatDateFriendly(subscription.currentPeriodEnd, timezone, {
-            dateOnly: true,
-            includeTz: false,
-          })}
-          .
-        </div>
-      )}
-      <div className="course-agent-usage-note text-body-secondary border-top pt-2 mt-3">
-        Usage is shared across all your courses.
-      </div>
-      {hasInteractiveActions && billing && (
-        <div className="d-flex align-items-center gap-2 mt-2">
-          {canOpenPlanModal && onOpenUpgrade && (
-            <Button
-              type="button"
-              variant={subscription ? 'outline-primary' : 'primary'}
-              size="sm"
-              className={clsx(!subscription && 'w-100')}
-              onClick={() => {
-                setPopoverOpen(false);
-                onOpenUpgrade();
-              }}
-            >
-              {subscription ? 'Change plan' : 'Upgrade plan'}
-            </Button>
+      {hasFooter && (
+        <div className="border-top pt-3 mt-3">
+          {paymentIssuePlanName && (
+            <div className="course-agent-usage-note text-warning-emphasis mb-2">
+              Payment issue on your {paymentIssuePlanName} plan.
+            </div>
           )}
-          {billing.canManageSubscription && onManagePlan && (
-            <Button
-              type="button"
-              variant={canOpenPlanModal ? 'link' : 'outline-secondary'}
-              size="sm"
-              className={clsx(canOpenPlanModal ? 'p-0 text-decoration-none ms-auto' : 'w-100')}
-              disabled={managingPlan}
-              onClick={() => {
-                setPopoverOpen(false);
-                onManagePlan();
-              }}
-            >
-              {managingPlan && (
-                <Spinner animation="border" size="sm" className="me-1" aria-hidden="true" />
+          {pendingChangeText && (
+            <div className="course-agent-usage-note text-warning-emphasis mb-2">
+              {pendingChangeText}
+            </div>
+          )}
+          {hasInteractiveActions && billing && (
+            <>
+              {showInlineUpgrade && onOpenUpgrade ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  className="w-100"
+                  size="sm"
+                  onClick={() => {
+                    setPopoverOpen(false);
+                    onOpenUpgrade();
+                  }}
+                >
+                  Upgrade plan
+                </Button>
+              ) : (
+                <Button
+                  href={SCOUT_SETTINGS_URL}
+                  target="_blank"
+                  rel="noopener"
+                  variant={billing.canChangePlan ? 'outline-primary' : 'outline-secondary'}
+                  className="w-100"
+                  size="sm"
+                  onClick={() => setPopoverOpen(false)}
+                >
+                  {billing.canChangePlan ? 'Manage plan' : 'Billing settings'}{' '}
+                  <i className="bi bi-box-arrow-up-right ms-1" aria-hidden="true" />
+                </Button>
               )}
-              {subscription?.status === 'past_due' || subscription?.status === 'unpaid'
-                ? 'Update payment'
-                : 'Manage plan'}
-            </Button>
+            </>
           )}
         </div>
       )}
@@ -360,7 +368,7 @@ export function UsageLimits({
         const entry = summarizeUsageLimit(limit, now);
         return (
           <li key={entry.window}>
-            {windowLabel[entry.window]}: {entry.percentText} used
+            {usageWindowLabel[entry.window]}: {entry.percentText} used
             {entry.remainingMs > 0 &&
               entry.effectiveUsed > 0 &&
               `, resets in ${formatResetInterval(entry.remainingMs)}`}

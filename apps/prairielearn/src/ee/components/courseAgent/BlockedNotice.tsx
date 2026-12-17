@@ -4,7 +4,12 @@ import type { ConversationState } from '@prairielearn/course-agent-types';
 
 import type { CourseAgentBillingStatus } from '../../lib/course-agent/subscriptions.js';
 
-import { UsageLimits, formatResetInterval, useUsageLimits } from './UsageLimits.js';
+import {
+  formatResetInterval,
+  summarizeUsageLimits,
+  usageWindowLabel,
+  useUsageLimits,
+} from './UsageLimits.js';
 
 const blockedMessage = {
   startup_failed:
@@ -69,24 +74,31 @@ function UsageLimitNotice({
   const until = usage.reachedUntil === undefined ? Date.parse(state.retryAt) : usage.reachedUntil;
   const remaining = until === null ? 0 : Math.max(0, until - usage.now);
   const canUpgrade = Boolean(remaining > 0 && billing?.canUpgrade && onOpenUpgrade);
+  const { primary } = summarizeUsageLimits(usage.query.data ?? [], usage.now);
+  const reachedLabel =
+    primary?.status === 'reached' ? usageWindowLabel[primary.window] : 'Scout usage limit';
+
   return (
     <Alert variant="warning">
-      <p>
-        {remaining > 0
-          ? canUpgrade
-            ? `You've reached your Scout usage limit. You can continue in ${formatResetInterval(remaining)}, or upgrade for higher limits.`
-            : `You've reached your Scout usage limit. You can continue in ${formatResetInterval(remaining)}.`
-          : 'Your Scout usage limit has reset.'}
-      </p>
-      <UsageLimits usage={usage} className="mb-2" />
-      <div className="d-flex flex-wrap align-items-center gap-2">
-        {canUpgrade && onOpenUpgrade && (
-          <Button variant="primary" size="sm" onClick={onOpenUpgrade}>
-            Upgrade plan
-          </Button>
-        )}
-        <ResumeButton disabled={disabled || remaining > 0} onResume={onResume} />
-      </div>
+      {remaining > 0 ? (
+        <>
+          <div className="fw-semibold mb-1">{reachedLabel} reached</div>
+          <p className={canUpgrade ? 'mb-2' : 'mb-0'}>
+            Resets in {formatResetInterval(remaining)}.
+            {canUpgrade && ' Upgrade your plan to continue now with higher limits.'}
+          </p>
+          {canUpgrade && onOpenUpgrade && (
+            <Button type="button" variant="primary" size="sm" onClick={onOpenUpgrade}>
+              Upgrade plan
+            </Button>
+          )}
+        </>
+      ) : (
+        <>
+          <p className="mb-2">Your Scout usage limit has reset.</p>
+          <ResumeButton disabled={disabled} onResume={onResume} />
+        </>
+      )}
     </Alert>
   );
 }
