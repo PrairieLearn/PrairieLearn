@@ -60,8 +60,8 @@ export async function courseAgentEnabled({ course, institution, authz_data: auth
   });
 }
 
-/** Checkpoints include data, scripts, native history and tool definitions. Never reuse one
- * across permission sets, even when the user still has access to Scout. */
+// Instance permissions are checked on each operation. The checkout and administrator
+// mode are fixed for the lifetime of a workspace.
 export async function scoutAccess(
   course: Course,
   authzData: PageAuthzData,
@@ -81,7 +81,7 @@ export async function scoutAccess(
     .filter((ci) => ci.has_course_instance_permission_view)
     .map((ci) => ({ id: ci.id, name: ci.short_name, edit: ci.has_course_instance_permission_edit }))
     .sort((a, b) => a.id.localeCompare(b.id));
-  const workspace: ScoutWorkspace = {
+  const workspace = {
     source: authzData.has_course_permission_edit
       ? 'edit'
       : authzData.has_course_permission_view
@@ -89,12 +89,8 @@ export async function scoutAccess(
         : 'none',
     preview: authzData.has_course_permission_preview,
     studentData: instances.some((ci) => ci.edit) ? 'edit' : instances.length ? 'read' : 'none',
-  };
-  const scope = {
-    administrator,
-    role: authzData.course_role,
-    instances: Object.fromEntries(instances.map((ci) => [ci.id, ci.edit])),
-  };
+  } as const satisfies ScoutWorkspace & { preview: boolean; studentData: 'edit' | 'read' | 'none' };
+  const scope = { administrator, source: workspace.source };
   return { workspace, scope, instances };
 }
 

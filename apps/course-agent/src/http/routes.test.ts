@@ -33,7 +33,7 @@ describe('private course agent service', () => {
         body: JSON.stringify({
           repository: 'org/course',
           branch: 'master',
-          workspace: { source: 'read', preview: true, studentData: 'none' },
+          workspace: { source: 'read' },
         }),
       },
       { PL_SERVICE_TOKEN: 'token' } as Env,

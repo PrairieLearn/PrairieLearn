@@ -14,6 +14,8 @@ import {
   type PageCatalog,
   type PlanPart,
   type ToolCall,
+  type ToolPermissions,
+  describeToolPermissions,
 } from '@prairielearn/course-agent-types';
 
 import type { InitializeParams } from '../../generated/types/InitializeParams.js';
@@ -232,6 +234,7 @@ export interface TurnInput {
    * drops that page until it changes: https://github.com/openai/codex/issues/38269
    */
   page?: string;
+  permissions?: string;
   /** Text to prepend given the thread's latest tag (undefined for a thread started this turn). */
   catchUp?: (latestTag: string | null | undefined) => string | null;
 }
@@ -455,11 +458,13 @@ export class CodexAppServerClient {
         );
       }
       case requestChangesTool.name: {
-        // The tool is offered only when reviews are handled, so this call is a protocol error.
-        if (!this.onReview) throw new Error('Review handling is not configured');
+        if (!this.onReview) {
+          return { success: false, text: 'File changes require Editor access to the course.' };
+        }
         const request = RequestChangesArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
-        return await this.onReview({ ...call.data, arguments: request.data });
+        const review = this.onReview;
+        return await replyWithError(() => review({ ...call.data, arguments: request.data }));
       }
       case 'offer_page':
         return await this.offerPage(call.data.callId, call.data.arguments);
@@ -571,7 +576,8 @@ export class CodexAppServerClient {
           {
             ...settings,
             dynamicTools: [
-              ...(this.onReview ? [requestChangesTool, migrateAssessmentAllowAccessTool] : []),
+              requestChangesTool,
+              migrateAssessmentAllowAccessTool,
               listCourseDatasetsTool,
               courseDataTool,
               ...courseActionTools(config.actions),
@@ -609,9 +615,7 @@ export class CodexAppServerClient {
           { type: 'text', text: input.text, text_elements: [] },
           ...(input.images ?? []).map((path) => ({ type: 'localImage' as const, path })),
         ],
-        ...(input.page
-          ? { additionalContext: { prairielearn_page: { kind: 'untrusted', value: input.page } } }
-          : {}),
+        additionalContext: turnContext(input),
       } satisfies TurnStartParams,
       TurnResult,
     );
@@ -625,7 +629,10 @@ export class CodexAppServerClient {
    * the turn ends first, Codex discards it. Rejects if Codex refuses it, as it does once the turn
    * has ended.
    */
-  async steer(input: Pick<TurnInput, 'text' | 'tag' | 'page'>, marker: UIMessageChunk) {
+  async steer(
+    input: Pick<TurnInput, 'text' | 'tag' | 'page' | 'permissions'>,
+    marker: UIMessageChunk,
+  ) {
     if (!this.turnId) throw new Error('No native turn to add the message to');
     this.undeliveredSteers.set(input.tag, marker);
     try {
@@ -636,9 +643,7 @@ export class CodexAppServerClient {
           expectedTurnId: this.turnId,
           clientUserMessageId: input.tag,
           input: [{ type: 'text', text: input.text, text_elements: [] }],
-          ...(input.page
-            ? { additionalContext: { prairielearn_page: { kind: 'untrusted', value: input.page } } }
-            : {}),
+          additionalContext: turnContext(input),
         } satisfies TurnSteerParams,
         SteerResult,
       );
@@ -825,37 +830,57 @@ function toolInputSchema(schema: z.ZodType) {
   return inputSchema as JsonValue;
 }
 
-const shareFileTool = {
+function turnContext(input: Pick<TurnInput, 'page' | 'permissions'>) {
+  if (!input.page && !input.permissions) return undefined;
+  return {
+    ...(input.page ? { prairielearn_page: { kind: 'untrusted' as const, value: input.page } } : {}),
+    ...(input.permissions
+      ? { prairielearn_permissions: { kind: 'application' as const, value: input.permissions } }
+      : {}),
+  };
+}
+
+function defineTool<const T extends Extract<DynamicToolSpec, { type: 'function' }>>(
+  permissions: ToolPermissions,
+  tool: T,
+) {
+  return { ...tool, description: describeToolPermissions(tool.description, permissions) };
+}
+
+const shareFileTool = defineTool('unrestricted', {
   type: 'function',
   name: 'share_file',
   description:
     'Give the current user a private download of one file from /workspace/session/artifacts. Pass its filename only and include the returned Markdown link in your reply.',
   inputSchema: toolInputSchema(ShareFileArguments),
-} satisfies DynamicToolSpec;
+});
 
-const listCourseDatasetsTool = {
+const listCourseDatasetsTool = defineTool('dataset', {
   type: 'function',
   name: 'list_course_datasets',
   description:
     "List the datasets of this course's PrairieLearn data that get_course_data can download, with each column's type and meaning.",
   inputSchema: toolInputSchema(ListCourseDatasetsArguments),
-} satisfies DynamicToolSpec;
+});
 
-const courseDataTool = {
+const courseDataTool = defineTool('dataset', {
   type: 'function',
   name: 'get_course_data',
   description:
     "Download the selected columns of one dataset of this course's PrairieLearn data as a JSONL file in the sandbox, optionally filtered, sorted, and limited. To narrow results to a course instance, assessment, or question, filter by course_instance_short_name, assessment_tid, or qid, the directory names in the course files; there is no need to look up IDs first. The reply gives the file's path and row count, and says if the file does not hold every matching row.",
   inputSchema: toolInputSchema(CourseDataArguments),
-} satisfies DynamicToolSpec;
+});
 
-const migrateAssessmentAllowAccessTool = {
-  type: 'function',
-  name: 'migrate_assessment_allow_access',
-  description:
-    "Convert an assessment's legacy allowAccess rules to accessControl with PrairieLearn's converter, as its \"Migrate to modern format\" button does, rather than by hand. Returns the accessControl list to put in place of allowAccess, with the converter's notes, or the reasons it can't convert. To move an assessment to another term, convert first, then move all of its dates.",
-  inputSchema: toolInputSchema(AllowAccessMigrationArguments),
-} satisfies DynamicToolSpec;
+const migrateAssessmentAllowAccessTool = defineTool(
+  { courseRole: 'Editor' },
+  {
+    type: 'function',
+    name: 'migrate_assessment_allow_access',
+    description:
+      "Convert an assessment's legacy allowAccess rules to accessControl with PrairieLearn's converter, as its \"Migrate to modern format\" button does, rather than by hand. Returns the accessControl list to put in place of allowAccess, with the converter's notes, or the reasons it can't convert. To move an assessment to another term, convert first, then move all of its dates.",
+    inputSchema: toolInputSchema(AllowAccessMigrationArguments),
+  },
+);
 
 /**
  * Registers each PrairieLearn course action as a deferred function tool in the `course_actions`
@@ -887,13 +912,16 @@ function courseActionTools(actions?: CourseActionCatalog['actions'] | null): Dyn
   ];
 }
 
-const requestChangesTool = {
-  type: 'function',
-  name: 'request_changes',
-  description:
-    'Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself.',
-  inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
-} satisfies DynamicToolSpec;
+const requestChangesTool = defineTool(
+  { courseRole: 'Editor' },
+  {
+    type: 'function',
+    name: 'request_changes',
+    description:
+      'Submit the current course edits to be saved and synced (waiting for instructor review unless set to always approve). Make this your last tool call of the turn, without describing the changes first; then summarize them for staff in your final message. Once approved, PrairieLearn saves them (pushing to Git when configured) and syncs the course. The result arrives in a later message; do not push yourself.',
+    inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+  },
+);
 
 /** The model learns which pages exist from this tool, so the catalog is not repeated in instructions. */
 function navigateTool(pages: PageCatalog): DynamicToolSpec {
@@ -903,46 +931,49 @@ function navigateTool(pages: PageCatalog): DynamicToolSpec {
   });
   // PrairieLearn defines the params, so a page that takes a new kind of name needs no change here.
   const params = new Map(pages.flatMap((page) => page.params).map((p) => [p.name, p.description]));
-  return {
-    type: 'function',
-    name: 'offer_page',
-    description: [
-      'Show the instructor a button that opens a PrairieLearn page in place of the one they are viewing. Nothing changes until they click it. Pages, with the params each takes:',
-      ...lines,
-    ].join('\n'),
-    inputSchema: {
-      type: 'object',
-      properties: {
-        page: { type: 'string', enum: pages.map((page) => page.key) },
-        params: {
-          type: 'object',
-          properties: Object.fromEntries(
-            [...params].map(([name, description]) => [name, { type: 'string', description }]),
-          ),
-          additionalProperties: false,
+  return defineTool(
+    { courseRole: 'Previewer' },
+    {
+      type: 'function',
+      name: 'offer_page',
+      description: [
+        'Show the instructor a button that opens a PrairieLearn page in place of the one they are viewing. Nothing changes until they click it. Pages, with the params each takes:',
+        ...lines,
+      ].join('\n'),
+      inputSchema: {
+        type: 'object',
+        properties: {
+          page: { type: 'string', enum: pages.map((page) => page.key) },
+          params: {
+            type: 'object',
+            properties: Object.fromEntries(
+              [...params].map(([name, description]) => [name, { type: 'string', description }]),
+            ),
+            additionalProperties: false,
+          },
         },
+        required: ['page'],
+        additionalProperties: false,
       },
-      required: ['page'],
-      additionalProperties: false,
     },
-  };
+  );
 }
 
-const offerReloadTool = {
+const offerReloadTool = defineTool('unrestricted', {
   type: 'function',
   name: 'offer_reload',
   description:
     'Show the instructor a button that reloads the PrairieLearn page they are viewing, for example so it shows changes that were saved and synced. Nothing changes until they click it.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
-} satisfies DynamicToolSpec;
+});
 
-const reportFeedbackTool = {
+const reportFeedbackTool = defineTool('unrestricted', {
   type: 'function',
   name: 'report_feedback',
   description:
     "Report a problem with PrairieLearn or your own tools to the PrairieLearn developers (not course staff): something you or staff needed that was missing, a tool that failed or returned something wrong, confusing or misleading documentation, or an idea. Call it yourself when one gets in your way, even if you then work around it, and when staff ask you to pass feedback on. Report each problem once. Skip it for your own mistakes, problems in the course's own files, or work that went fine; never use it to log progress or to test it. Never include student information, names of people, or secrets. The developers do not reply, so still tell staff what you could not do.",
   inputSchema: toolInputSchema(ReportFeedbackArguments),
-} satisfies DynamicToolSpec;
+});
 
 /** Models often send empty or null values for the params a page does not take. */
 function withoutEmptyParams(args: unknown) {

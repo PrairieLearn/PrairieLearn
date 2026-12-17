@@ -731,8 +731,7 @@ export const CourseAgentConversationSchema = z.object({
   access_scope: z
     .object({
       administrator: z.boolean(),
-      instances: z.record(IdSchema, z.boolean()),
-      role: EnumCourseRoleSchema,
+      source: z.enum(['none', 'read', 'edit']),
     })
     .nullable(),
   agent_conversation_id: z.string(),

@@ -55,6 +55,7 @@ vi.mock('@cloudflare/ai-chat', () => ({
 
     schedule = vi.fn(async () => ({}));
     stash = vi.fn();
+    getConnections = vi.fn(() => []);
     persistMessages = vi.fn(async (messages: UIMessage[]) => {
       this.messages = structuredClone(messages);
     });
@@ -296,20 +297,49 @@ it('refuses a revoked workspace before starting any sandbox turn', async () => {
       directory: '.',
       archiveKey: 'source',
       model: 'test',
-      workspace: { source: 'read', preview: true, studentData: 'read' },
+      workspace: { source: 'read' },
     },
   });
   await conversation.persistMessages([
     { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Analyze the exam' }] },
   ]);
   stubFetch({
-    usage: async () => decision(),
+    usage: async () => Response.json({ status: 'allowed', permissions: null }),
     model: async () => new Response(null, { status: 403 }),
   });
   await expect(conversation.onChatMessage(undefined, { requestId: 'denied' })).rejects.toThrow(
     'verify access',
   );
   expect(SandboxTurn).not.toHaveBeenCalled();
+});
+
+it('interrupts an active turn on a revoked usage decision and still acknowledges billed work', async () => {
+  const { conversation } = fixture();
+  await conversation.onStart();
+  conversation['setRecord']({
+    ...conversation['record'],
+    config: { ...conversation['record'].config, workspace: { source: 'edit' } },
+  });
+  await conversation.persistMessages([
+    { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Update this assessment' }] },
+  ]);
+  let revoked = false;
+  const { reports } = stubFetch({
+    usage: async () =>
+      Response.json({
+        status: 'allowed',
+        permissions: revoked ? null : { courseRole: 'Editor', instances: [] },
+      }),
+  });
+  await conversation.onChatMessage(undefined, { requestId: 'initial' });
+  const execution = vi.mocked(SandboxTurn).mock.instances[0];
+  revoked = true;
+  conversation['recordUsage'](reportedUsage);
+  await conversation.flushUsage();
+  expect(execution.stop).toHaveBeenCalledOnce();
+  expect(reports().at(-1)?.usage).toEqual(reportedUsage);
+  expect(conversation['metering'].pending).toBeNull();
+  await sdk.completeResponse('initial');
 });
 
 it('starts a data-only thread without source review or external searches', async () => {
@@ -322,21 +352,32 @@ it('starts a data-only thread without source review or external searches', async
       directory: '.',
       archiveKey: 'source',
       model: 'test',
-      workspace: { source: 'none', preview: false, studentData: 'read' },
+      workspace: { source: 'none' },
     },
   });
   await conversation.persistMessages([
     { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Analyze the exam' }] },
   ]);
   stubFetch({
-    usage: async () => decision(),
+    usage: async () =>
+      Response.json({
+        status: 'allowed',
+        permissions: {
+          courseRole: 'None',
+          instances: [{ name: 'Fa26', role: 'Student Data Viewer' }],
+        },
+      }),
     model: async () => new Response(null, { status: 204 }),
   });
   await conversation.onChatMessage(undefined, { requestId: 'initial' });
   const options = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
   expect(options.onReview).toBeUndefined();
-  expect(options.thread.instructions).toContain('no course checkout');
-  expect(options.thread.instructions).not.toContain('request_changes');
+  expect(options.thread.instructions).not.toContain('Fa26');
+  expect(JSON.parse(options.input.permissions!)).toEqual({
+    courseRole: 'None',
+    instances: [{ name: 'Fa26', role: 'Student Data Viewer' }],
+    webSearch: false,
+  });
   await options.prepare();
   expect(
     (
@@ -349,6 +390,24 @@ it('starts a data-only thread without source review or external searches', async
   ).toBe(403);
   sdk.finishTurn();
   await sdk.completeResponse('initial');
+  stubFetch({
+    usage: async () =>
+      Response.json({ status: 'allowed', permissions: { courseRole: 'Previewer', instances: [] } }),
+  });
+  await conversation.persistMessages([
+    ...conversation.messages,
+    { id: 'next', role: 'user', parts: [{ type: 'text', text: 'What can I do now?' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'next' });
+  const next = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
+  expect(next.thread.instructions).toBe(options.thread.instructions);
+  expect(JSON.parse(next.input.permissions!)).toEqual({
+    courseRole: 'Previewer',
+    instances: [],
+    webSearch: false,
+  });
+  sdk.finishTurn();
+  await sdk.completeResponse('next');
 });
 
 it('keeps when a turn started from starting the sandbox until the turn ends', async () => {

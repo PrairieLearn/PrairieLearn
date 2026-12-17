@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
-import type { UsageDecision, UsageReport } from '@prairielearn/course-agent-types';
+import type {
+  AdmissionDecision,
+  ScoutPermissions,
+  UsageReport,
+} from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 
 import { calculateResponseCost } from '../../../lib/ai-util.js';
@@ -10,6 +14,8 @@ import {
   insertCourseAgentUsageReport,
   selectCourseAgentUserWindowCosts,
 } from '../../models/course-agent-usage-report.js';
+
+import { currentScoutAccess } from './access.js';
 
 const SESSION_WINDOW_MS = 5 * 60 * 60 * 1000;
 const WEEK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -82,7 +88,7 @@ export async function selectCourseAgentUsageLimits(user_id: string, now = new Da
 export async function recordCourseAgentUsageReport(
   agentId: string,
   report: UsageReport,
-): Promise<UsageDecision> {
+): Promise<AdmissionDecision> {
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
   const cost = priceUsage(report);
@@ -93,7 +99,18 @@ export async function recordCourseAgentUsageReport(
   }
   const limits = await selectCourseAgentUsageLimits(conversation.user_id, now);
   const resets = limits.flatMap(({ used, resetsAt }) => (used >= 1 ? [resetsAt.getTime()] : []));
-  if (resets.length === 0) return { status: 'allowed' };
+  // Always account for completed work, even if the next request must be refused.
+  const access = await currentScoutAccess(conversation);
+  const permissions: ScoutPermissions | null = access
+    ? {
+        courseRole: access.authz_data.course_role,
+        instances: access.instances.map(({ name, edit }) => ({
+          name,
+          role: edit ? 'Student Data Editor' : 'Student Data Viewer',
+        })),
+      }
+    : null;
+  if (resets.length === 0) return { status: 'allowed', permissions };
   // Both limits can be reached at once; the agent can continue only after the later reset.
-  return { status: 'limited', retryAt: new Date(Math.max(...resets)).toISOString() };
+  return { status: 'limited', permissions, retryAt: new Date(Math.max(...resets)).toISOString() };
 }

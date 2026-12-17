@@ -83,7 +83,7 @@ beforeAll(async () => {
     course_id: '1',
     user_id: user.id,
     agent_conversation_id: crypto.randomUUID(),
-    access_scope: { role: 'Owner', administrator: false, instances: {} },
+    access_scope: { source: 'edit', administrator: false },
     title: 'Update question',
   });
 });
@@ -195,7 +195,7 @@ it.each(['Editor', 'Viewer'] as const)(
         user_id: user.id,
         title: 'Change files',
         agent_conversation_id: crypto.randomUUID(),
-        access_scope: { role, administrator: false, instances: {} },
+        access_scope: { source: role === 'Editor' ? 'edit' : 'read', administrator: false },
       });
       expect((await apply()).status).toBe(role === 'Editor' ? 'started' : 'refused');
       expect(prepareJob).toHaveBeenCalledTimes(role === 'Editor' ? 1 : 0);
@@ -211,11 +211,11 @@ it.each(['Editor', 'Viewer'] as const)(
   },
 );
 
-it('refuses an older workspace after a course role change', async () => {
+it('refuses an editable workspace after losing course editing access', async () => {
   await updateCoursePermissionsRole({
     course_id: '1',
     user_id: user.id,
-    course_role: 'Editor',
+    course_role: 'Viewer',
     authn_user_id: '1',
   });
   try {

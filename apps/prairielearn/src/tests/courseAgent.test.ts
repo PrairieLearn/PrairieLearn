@@ -69,7 +69,7 @@ function createConversation(user: User) {
     course_id: '1',
     user_id: user.id,
     agent_conversation_id: crypto.randomUUID(),
-    access_scope: { role: 'Owner', administrator: false, instances: {} },
+    access_scope: { source: 'edit', administrator: false },
     title: 'Test conversation',
   });
 }
@@ -335,7 +335,7 @@ describe('Course agent access and conversation privacy', () => {
     );
   });
 
-  test('allows a new Editor workspace but denies access to the previous Owner workspace', async () => {
+  test('keeps the same editable workspace when an Owner becomes an Editor', async () => {
     const conversation = await createConversation(owner);
     await updateCoursePermissionsRole({
       course_id: '1',
@@ -344,18 +344,17 @@ describe('Course agent access and conversation privacy', () => {
       authn_user_id: '1',
     });
     await withUser(owner, async () => {
-      expect((await createClient(owner).courseAgent.list.query()).conversations).toEqual([]);
-      expect((await createClient(owner).courseAgent.list.query()).access.workspace.source).toBe(
-        'edit',
-      );
-      expect((await fetch(historyUrl(conversation.id))).status).toBe(403);
-      await expect(
-        createClient(owner).courseAgent.resume.mutate({ conversationId: conversation.id }),
-      ).rejects.toMatchObject({ data: { code: 'FORBIDDEN' } });
+      const list = await createClient(owner).courseAgent.list.query();
+      expect(list.conversations.map((c) => c.id)).toContain(conversation.id);
+      expect(list.access.workspace.source).toBe('edit');
+      expect((await fetch(historyUrl(conversation.id))).status).toBe(200);
+      expect(
+        await (await report(conversation.agent_conversation_id, usageReport())).json(),
+      ).toMatchObject({ permissions: { courseRole: 'Editor' } });
     });
   });
 
-  test('data-only staff lose the previous chat and checkpoint on a permission change', async () => {
+  test('data-only staff keep their chat and receive updated permissions on downgrade', async () => {
     const user = await getOrCreateUser({
       uid: 'analyst@example.com',
       name: 'Analyst',
@@ -387,8 +386,6 @@ describe('Course agent access and conversation privacy', () => {
       });
       expect(JSON.parse(workspaceHeader!)).toEqual({
         source: 'none',
-        studentData: 'edit',
-        preview: false,
       });
       const url =
         siteUrl +
@@ -397,19 +394,22 @@ describe('Course agent access and conversation privacy', () => {
         '/instructor/course_agent/conversations/' +
         conversation.id +
         '/get-messages';
-      const check = () =>
-        fetch(siteUrl + '/pl/api/course-agent/conversations/' + serviceConversationId + '/access', {
-          headers: { Authorization: 'Bearer test-token' },
-        });
-      expect((await check()).status).toBe(204);
+      const check = async () => (await report(serviceConversationId, usageReport())).json();
+      expect(await check()).toMatchObject({
+        permissions: { instances: [{ name: 'Sp15', role: 'Student Data Editor' }] },
+      });
       expect((await fetch(url)).status).toBe(200);
       await updateCourseInstancePermissionsRole({
         ...permissions,
         course_instance_role: 'Student Data Viewer',
       });
-      expect((await check()).status).toBe(403);
-      expect((await fetch(url)).status).toBe(403);
-      expect((await client.courseAgent.list.query()).conversations).toEqual([]);
+      expect(await check()).toMatchObject({
+        permissions: { instances: [{ name: 'Sp15', role: 'Student Data Viewer' }] },
+      });
+      expect((await fetch(url)).status).toBe(200);
+      expect((await client.courseAgent.list.query()).conversations.map((c) => c.id)).toContain(
+        conversation.id,
+      );
       expect((await client.courseAgent.list.query()).access.workspace.studentData).toBe('read');
     });
   });
@@ -431,8 +431,6 @@ describe('Course agent access and conversation privacy', () => {
         });
         expect(JSON.parse(workspaceHeader!)).toEqual({
           source: course_role === 'Viewer' ? 'read' : 'none',
-          studentData: 'none',
-          preview: true,
         });
         await expect(
           client.courseAgent.setApprovalMode.mutate({
@@ -452,19 +450,19 @@ describe('Course agent access and conversation privacy', () => {
         expect(entries.some((entry) => entry.includes('/.git/'))).toBe(false);
         const files = entries.filter((entry) => entry !== './');
         expect(files.length > 0).toBe(course_role === 'Viewer');
-        const check = () =>
-          fetch(
-            siteUrl + '/pl/api/course-agent/conversations/' + serviceConversationId + '/access',
-            { headers: { Authorization: 'Bearer test-token' } },
-          );
-        expect((await check()).status).toBe(204);
+        const check = async () => (await report(serviceConversationId, usageReport())).json();
+        expect(await check()).toMatchObject({ permissions: { courseRole: course_role } });
         await updateCoursePermissionsRole({
           course_id: '1',
           user_id: owner.id,
           course_role: 'Editor',
           authn_user_id: '1',
         });
-        expect((await check()).status).toBe(403);
+        expect(await check()).toMatchObject({ permissions: null });
+        expect(await (await report(serviceConversationId, usageReport(100))).json()).toMatchObject({
+          permissions: null,
+        });
+        expect((await selectCourseAgentConversationUsage(conversation.id)).output_tokens).toBe(100);
         expect((await fetch(historyUrl(conversation.id))).status).toBe(403);
       });
     },
@@ -603,7 +601,7 @@ describe('Course agent access and conversation privacy', () => {
         body: {
           repository: 'PrairieLearn/test-course',
           branch: 'pilot-edits',
-          workspace: { source: 'edit', studentData: 'none', preview: true },
+          workspace: { source: 'edit' },
           pages: expect.arrayContaining([expect.objectContaining({ key: 'assessment.settings' })]),
           approvalMode: 'always_approve',
         },

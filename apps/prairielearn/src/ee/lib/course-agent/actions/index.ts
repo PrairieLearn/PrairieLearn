@@ -4,7 +4,6 @@ import type { CourseActionCatalog } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import { runInTransactionAsync } from '@prairielearn/postgres';
 
-import { type PageAuthzData, hasRole } from '../../../../lib/authz-data-lib.js';
 import type { User } from '../../../../lib/db-types.js';
 
 import type { CourseAction } from './action.js';
@@ -43,25 +42,16 @@ export function resolveCourseAction(name: string): CourseAction | null {
 }
 
 /** The action list endpoint's response. */
-export function courseActionCatalog(
-  authz?: PageAuthzData,
-  editStudents = true,
-): CourseActionCatalog {
+export function courseActionCatalog(): CourseActionCatalog {
   return {
     actions: Object.fromEntries(
-      Object.entries(COURSE_AGENT_ACTIONS)
-        .filter(
-          ([, a]) =>
-            (!authz || !a.courseRole || hasRole(authz, [a.courseRole])) &&
-            (!a.courseInstanceRole || editStudents),
-        )
-        .map(([name, action]) => [
-          name,
-          {
-            description: action.description,
-            input: z.toJSONSchema(action.input),
-          },
-        ]),
+      Object.entries(COURSE_AGENT_ACTIONS).map(([name, action]) => [
+        name,
+        {
+          description: action.description,
+          input: z.toJSONSchema(action.input),
+        },
+      ]),
     ),
   };
 }

@@ -12,7 +12,11 @@ import { IdSchema, parseRequestBody, parseRequestParams } from '@prairielearn/zo
 import { CoursePageAuthzDataSchema } from '../../../lib/authz-data-lib.js';
 import type { Course, User } from '../../../lib/db-types.js';
 import type { currentScoutAccess } from '../../lib/course-agent/access.js';
-import { courseActionCatalog, runCourseAction } from '../../lib/course-agent/actions/index.js';
+import {
+  courseActionCatalog,
+  resolveCourseAction,
+  runCourseAction,
+} from '../../lib/course-agent/actions/index.js';
 import { parseAndMigrateAllowAccess } from '../../lib/course-agent/allow-access-migration.js';
 import { openCourseDatasetRows } from '../../lib/course-agent/course-data.js';
 import { courseDataSchema } from '../../lib/course-agent/course-data/datasets.js';
@@ -84,6 +88,7 @@ router.post(
       // The course agent shows these to the model with the rows, which go to a file on their own.
       res.set('X-Course-Data-Notes', encodeURIComponent(JSON.stringify(notes)));
     }
+    if (res.locals.scoutAccess.instances.length) res.set('X-Scout-Student-Data', '1');
     res.type('application/x-ndjson');
     try {
       await pipeline(
@@ -107,12 +112,20 @@ router.post(
 router.get(
   '/actions',
   toolsAsyncHandler(async (_req, res) => {
-    res.json(
-      courseActionCatalog(
-        res.locals.authz_data,
-        res.locals.scoutAccess.workspace.studentData === 'edit',
-      ),
-    );
+    res.json(courseActionCatalog());
+  }),
+);
+
+// Check the same input and target before offering a review and again on execution.
+router.post(
+  '/actions/:action/check',
+  toolsAsyncHandler(async (req, res) => {
+    const { course_id, action } = parseRequestParams(req, ActionParamsSchema);
+    const { input } = parseRequestBody(req, RunActionBodySchema);
+    const tool = resolveCourseAction(action);
+    if (!tool) throw new HttpStatusError(404, 'Unknown course action.');
+    await tool.check(res.locals.authn_user, course_id, input, res.locals.scoutAccess.administrator);
+    res.sendStatus(204);
   }),
 );
 

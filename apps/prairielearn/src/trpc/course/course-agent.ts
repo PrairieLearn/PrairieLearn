@@ -157,17 +157,12 @@ export const courseAgentRouter = t.router({
     .mutation(async ({ ctx, input }) => {
       const { workspace, scope } = ctx.access;
       const approvalMode = workspace.source === 'edit' ? input.approvalMode : 'approval_required';
-      const pages = workspace.preview
-        ? buildPageCatalog({ course: ctx.course, authz_data: ctx.authz_data })
-        : [];
+      const pages = buildPageCatalog({ course: ctx.course, authz_data: ctx.authz_data });
       const agentConversationId = await run(async () => {
         if (workspace.source !== 'edit' || (config.devMode && !config.fileEditorUseGit)) {
-          return createLocalCourseAgentConversation(
-            ctx.course.path,
-            pages,
-            approvalMode,
-            workspace,
-          );
+          return createLocalCourseAgentConversation(ctx.course.path, pages, approvalMode, {
+            source: workspace.source,
+          });
         } else {
           const repository = parseGithubRepository(ctx.course.repository ?? '');
           if (!repository || !ctx.course.branch) {
@@ -190,7 +185,7 @@ export const courseAgentRouter = t.router({
             ...binding.data,
             pages,
             approvalMode,
-            workspace,
+            workspace: { source: workspace.source },
           });
         }
       });

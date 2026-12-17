@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import type { ScoutPermissions } from './usage.js';
+
 export * from './usage.js';
 
 /*
@@ -112,11 +114,30 @@ export const ArtifactFilenameSchema = z
   .string()
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,119}\.(?:csv|txt|md|json|pdf|png|jpg|xlsx)$/);
 
-export const ScoutWorkspaceSchema = z.object({
-  source: z.enum(['edit', 'read', 'none']),
-  studentData: z.enum(['edit', 'read', 'none']),
-  preview: z.boolean(),
-});
+type CourseToolRole = Exclude<ScoutPermissions['courseRole'], 'None'>;
+type InstanceToolRole = ScoutPermissions['instances'][number]['role'];
+
+export type ActionPermissions =
+  | { courseRole: CourseToolRole; courseInstanceRole?: never }
+  | { courseInstanceRole: InstanceToolRole; courseRole?: CourseToolRole };
+
+export type ToolPermissions = ActionPermissions | 'unrestricted' | 'dataset';
+
+export function describeToolPermissions(description: string, permissions: ToolPermissions) {
+  if (permissions === 'unrestricted') return description;
+  if (permissions === 'dataset') {
+    return description + ' Access depends on the dataset and course instance.';
+  }
+  const requirements = [
+    permissions.courseRole && permissions.courseRole + ' access to the course',
+    permissions.courseInstanceRole &&
+      permissions.courseInstanceRole + ' access to the target instance',
+  ].filter(Boolean);
+  return description + ' Requires ' + requirements.join(' and ') + '.';
+}
+
+// Only the course checkout is fixed at creation. Student permissions arrive with each turn.
+export const ScoutWorkspaceSchema = z.object({ source: z.enum(['edit', 'read', 'none']) });
 export type ScoutWorkspace = z.infer<typeof ScoutWorkspaceSchema>;
 
 export const CreateConversationInput = z.object({

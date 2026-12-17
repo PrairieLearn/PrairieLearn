@@ -223,7 +223,7 @@ it('exports regular reports but rejects links and paths outside the artifacts di
         type: 'local',
         directory: '.',
         archiveKey: 'source',
-        workspace: { source: 'read', studentData: 'none', preview: true },
+        workspace: { source: 'read' },
       }),
     ).resolves.toHaveProperty('unsupported');
   } finally {

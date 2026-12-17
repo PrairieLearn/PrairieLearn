@@ -1,6 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 
+import { type ActionPermissions, describeToolPermissions } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 
 import {
@@ -75,8 +76,8 @@ interface CourseActionDefinition<Schema extends z.ZodObject, Context extends Cou
  * parses it against `input`, checks authorization, and dispatches to the underlying definition.
  */
 export interface CourseAction {
-  courseRole?: CourseRole;
-  courseInstanceRole?: InstructorCourseInstanceRole;
+  permissions: ActionPermissions;
+  check: (user: User, course_id: string, input: unknown, administrator: boolean) => Promise<void>;
   title: string;
   description: string;
   annotations: CourseActionAnnotations;
@@ -109,6 +110,7 @@ export function count(n: number, noun: string) {
 }
 
 function build<Schema extends z.ZodObject, Context extends CourseActionContext>(
+  permissions: ActionPermissions,
   definition: CourseActionDefinition<Schema, Context>,
   /** Finds where the action runs, with the user's roles there, and refuses if they lack the role. */
   locate: (
@@ -118,9 +120,19 @@ function build<Schema extends z.ZodObject, Context extends CourseActionContext>(
     administrator: boolean,
   ) => Promise<Context>,
 ): CourseAction {
+  async function authorize(user: User, course_id: string, raw: unknown, administrator: boolean) {
+    const parsed = definition.input.safeParse(raw);
+    if (!parsed.success) throw new HttpStatusError(400, z.prettifyError(parsed.error));
+    const ctx = await locate(user, course_id, parsed.data, administrator);
+    return { ctx, input: parsed.data };
+  }
   return {
+    permissions,
+    check: async (user, course_id, raw, administrator) => {
+      await authorize(user, course_id, raw, administrator);
+    },
     title: definition.title,
-    description: definition.description,
+    description: describeToolPermissions(definition.description, permissions),
     annotations: definition.annotations,
     input: definition.input,
     describe: (raw) => {
@@ -128,11 +140,7 @@ function build<Schema extends z.ZodObject, Context extends CourseActionContext>(
       return parsed.success ? definition.describe(parsed.data) : null;
     },
     run: async (user, course_id, raw, administrator = false) => {
-      const parsed = definition.input.safeParse(raw);
-      // Zod's message says what is allowed, so the caller can correct its request.
-      if (!parsed.success) throw new HttpStatusError(400, z.prettifyError(parsed.error));
-      const ctx = await locate(user, course_id, parsed.data, administrator);
-      return await definition.run({ ctx, input: parsed.data });
+      return await definition.run(await authorize(user, course_id, raw, administrator));
     },
   };
 }
@@ -144,15 +152,12 @@ export function courseAction<Schema extends z.ZodObject>({
 }: CourseActionDefinition<Schema, CourseActionContext> & {
   courseRole: CourseRole;
 }): CourseAction {
-  return {
-    courseRole,
-    ...build(definition, async (user, course_id, _input, administrator) => {
-      const owner = await buildCourseAgentOwnerAuthz({ user, course_id, administrator });
-      if (!owner) throw new HttpStatusError(403, NO_COURSE_ACCESS);
-      if (!hasRole(owner.authz_data, [courseRole])) throw missingRole(courseRole, 'to the course');
-      return { course: owner.course, user, authz_data: owner.authz_data };
-    }),
-  };
+  return build({ courseRole }, definition, async (user, course_id, _input, administrator) => {
+    const owner = await buildCourseAgentOwnerAuthz({ user, course_id, administrator });
+    if (!owner) throw new HttpStatusError(403, NO_COURSE_ACCESS);
+    if (!hasRole(owner.authz_data, [courseRole])) throw missingRole(courseRole, 'to the course');
+    return { course: owner.course, user, authz_data: owner.authz_data };
+  });
 }
 
 /** The input that says which course instance an action is in, named as the course files name it. */
@@ -251,10 +256,10 @@ export function courseInstanceAction<
   ...definition
 }: CourseActionDefinition<Schema, CourseInstanceActionContext> &
   CourseInstanceRoles): CourseAction {
-  return {
-    courseRole,
-    courseInstanceRole,
-    ...build(definition, (user, course_id, input, administrator) =>
+  return build(
+    { courseRole, courseInstanceRole },
+    definition,
+    (user, course_id, input, administrator) =>
       locateCourseInstance(
         user,
         course_id,
@@ -265,8 +270,7 @@ export function courseInstanceAction<
           courseRole,
         },
       ),
-    ),
-  };
+  );
 }
 
 /**
@@ -280,10 +284,10 @@ export function assessmentAction<
   courseRole,
   ...definition
 }: CourseActionDefinition<Schema, AssessmentActionContext> & CourseInstanceRoles): CourseAction {
-  return {
-    courseRole,
-    courseInstanceRole,
-    ...build(definition, async (user, course_id, input, administrator) => {
+  return build(
+    { courseRole, courseInstanceRole },
+    definition,
+    async (user, course_id, input, administrator) => {
       const shortName = String(input.course_instance_short_name);
       const tid = String(input.assessment_tid);
       const ctx = await locateCourseInstance(user, course_id, shortName, administrator, {
@@ -301,6 +305,6 @@ export function assessmentAction<
         );
       }
       return { ...ctx, assessment };
-    }),
-  };
+    },
+  );
 }

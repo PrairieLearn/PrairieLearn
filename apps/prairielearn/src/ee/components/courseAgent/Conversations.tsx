@@ -25,7 +25,6 @@ import {
   MAX_STEER_CHARS,
   type ReviewPart,
   ReviewPartSchema,
-  type ScoutWorkspace,
   SteerPartSchema,
   type ToolCall,
   ToolCallSchema,
@@ -40,6 +39,7 @@ import type { StaffCourseAgentConversation } from '../../../lib/client/safe-db-t
 import type { EnumCourseAgentApprovalMode } from '../../../lib/db-types.js';
 import { useTRPC } from '../../../trpc/course/context.js';
 import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
+import type { scoutAccess } from '../../lib/course-agent/access.js';
 import { TextPart } from '../ai/ChatParts.js';
 
 import { ApprovalModePicker } from './ApprovalModePicker.js';
@@ -66,6 +66,8 @@ import { ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
 import { currentPageLocation } from './pageLocation.js';
+
+type ScoutWorkspace = Awaited<ReturnType<typeof scoutAccess>>['workspace'];
 
 const NEW_CONVERSATION = 'new';
 
@@ -143,7 +145,7 @@ function ConversationPicker({
   active,
   onClose,
 }: {
-  access: { workspace: ScoutWorkspace; instances: { id: string; name: string; edit: boolean }[] };
+  access: Awaited<ReturnType<typeof scoutAccess>>;
   conversations: StaffCourseAgentConversation[];
   courseId: string;
   courseInstanceId?: string;
@@ -159,15 +161,17 @@ function ConversationPicker({
   const { workspace, instances } = access;
   const editable = workspace.source === 'edit';
   const storageKey = `course-agent:${authnUserId}:${courseId}:conversation`;
+  const [storedId] = useState(() =>
+    typeof window === 'undefined' ? null : sessionStorage.getItem(storageKey),
+  );
   const [pickedId, setPickedId] = useState(() => {
-    const storedId = typeof window === 'undefined' ? null : sessionStorage.getItem(storageKey);
     if (
       storedId !== null &&
       (storedId === NEW_CONVERSATION || conversations.some((c) => c.id === storedId))
     ) {
       return storedId;
     }
-    return conversations[0]?.id ?? NEW_CONVERSATION;
+    return storedId === null ? (conversations[0]?.id ?? NEW_CONVERSATION) : NEW_CONVERSATION;
   });
   // Remember the default selection too, so another tab's new chats don't change this tab's choice.
   useEffect(() => {
@@ -343,7 +347,9 @@ function ConversationPicker({
               : 'Scout has no access to course source files.'}
         </p>
         {instances.length === 0 ? (
-          <p className="mb-0">No student data access.</p>
+          <p className="mb-0">
+            No current student data access. Earlier downloads may remain in this chat.
+          </p>
         ) : (
           <>
             <p className="mb-1">
@@ -362,6 +368,14 @@ function ConversationPicker({
           </>
         )}
       </details>
+      {storedId &&
+        storedId !== NEW_CONVERSATION &&
+        !selectedId &&
+        !conversations.some((c) => c.id === storedId) && (
+          <Alert variant="info" className="m-3" dismissible>
+            Your previous chat is unavailable with your current permissions. Start a new chat below.
+          </Alert>
+        )}
       {selectedId && active ? (
         <Chat
           key={selectedId}

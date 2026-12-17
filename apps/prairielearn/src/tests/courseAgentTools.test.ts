@@ -25,6 +25,7 @@ import {
   deleteCourseInstancePermissions,
   insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
+  updateCourseInstancePermissionsRole,
 } from '../models/course-permissions.js';
 import {
   generateAndEnrollUsers,
@@ -94,7 +95,7 @@ async function conversationHeaders(user_id: string, administrator = false) {
   });
   const access_scope = context
     ? (await scoutAccess(context.course, context.authz_data, administrator)).scope
-    : { role: 'None' as const, instances: {}, administrator: false };
+    : { source: 'none' as const, administrator: false };
   const { agent_conversation_id } = await insertCourseAgentConversation({
     course_id: '1',
     user_id,
@@ -569,7 +570,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     ]);
   });
 
-  test('only advertises authorized datasets and actions and rejects unauthorized direct requests', async () => {
+  test('filters datasets and checks the stable action catalog before review and execution', async () => {
     const base = locals.baseUrl + '/course/1/course_agent/tools';
     const preview = await staffHeaders('preview-scout@example.com', 'Previewer');
     const viewer = await staffHeaders('viewer-scout@example.com', 'Viewer');
@@ -594,28 +595,41 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal((await post(dataUrl + '/issues', preview, { select: ['id'] })).status, 403);
     assert.equal((await post(dataUrl + '/questions', analyst, { select: ['id'] })).status, 403);
     assert.isNotEmpty(await getRows(dataUrl + '/submissions', analyst, { select: ['id'] }));
-    assert.deepEqual((await get('actions', analyst)).actions, {});
-    assert.deepEqual((await get('actions', viewer)).actions, {});
     const actions = (await get('actions', editor)).actions;
-    assert.property(actions, 'add_students_to_label');
-    assert.notProperty(actions, 'create_publishing_extension');
-    assert.notProperty(actions, 'close_issues');
+    assert.deepEqual((await get('actions', analyst)).actions, actions);
+    assert.deepEqual((await get('actions', viewer)).actions, actions);
+    assert.include(
+      actions.create_publishing_extension.description,
+      'Requires Editor access to the course and Student Data Editor access to the target instance.',
+    );
+    const label = {
+      input: {
+        course_instance_short_name: 'Sp15',
+        label_name: 'Test',
+        uids: ['student@example.com'],
+      },
+    };
+    const path = base + '/actions/add_students_to_label/check';
+    assert.equal((await post(path, analyst, label)).status, 403);
+    assert.equal((await post(path, editor, label)).status, 204);
+    assert.equal(
+      (await post(base + '/actions/close_issues/check', viewer, { input: { issue_ids: ['1'] } }))
+        .status,
+      403,
+    );
     assert.equal(
       (await post(base + '/actions/close_issues', viewer, { input: { issue_ids: ['1'] } })).status,
       403,
     );
-    assert.equal(
-      (
-        await post(base + '/actions/add_students_to_label', analyst, {
-          input: {
-            course_instance_short_name: 'Sp15',
-            label_name: 'Test',
-            uids: ['student@example.com'],
-          },
-        })
-      ).status,
-      403,
-    );
+    await updateCourseInstancePermissionsRole({
+      course_id: '1',
+      user_id: dataEditor.id,
+      course_instance_id: sp15Id,
+      course_instance_role: 'Student Data Viewer',
+      authn_user_id: '1',
+    });
+    assert.equal((await post(base + '/actions/add_students_to_label', editor, label)).status, 403);
+    assert.isNotEmpty(await getRows(dataUrl + '/submissions', editor, { select: ['id'] }));
   });
 
   test('a removed student data role applies to the next read', async function () {
