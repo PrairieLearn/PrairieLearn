@@ -3,6 +3,7 @@ import { type MessageConnection, ParameterStructures } from 'vscode-jsonrpc/brow
 import { z } from 'zod';
 
 import {
+  ArtifactFilenameSchema,
   COURSE_DIR,
   type CourseActionCatalog,
   CourseDataQuerySchema,
@@ -102,6 +103,7 @@ const DynamicToolCall = z.object({
   tool: z.string(),
   arguments: z.unknown(),
 });
+const ShareFileArguments = z.strictObject({ filename: ArtifactFilenameSchema });
 const RequestChangesArguments = z.strictObject({});
 const ListCourseDatasetsArguments = z.strictObject({});
 const CourseDataArguments = CourseDataQuerySchema.extend({
@@ -182,6 +184,7 @@ export interface CourseActionRequest {
 
 /** Serves the course data and action tools; replies go to the model. */
 export interface CourseTools {
+  shareFile(filename: string): Promise<ToolReply>;
   listCourseDatasets(): Promise<ToolReply>;
   getCourseData(request: CourseDataRequest): Promise<ToolReply>;
   migrateAssessmentAllowAccess(request: AllowAccessMigrationRequest): Promise<ToolReply>;
@@ -429,6 +432,11 @@ export class CodexAppServerClient {
       throw new Error(`Unknown tool: ${call.data.namespace}.${call.data.tool}`);
     }
     switch (call.data.tool) {
+      case shareFileTool.name: {
+        const request = ShareFileArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() => this.courseTools.shareFile(request.data.filename));
+      }
       case listCourseDatasetsTool.name: {
         const request = ListCourseDatasetsArguments.safeParse(call.data.arguments);
         if (!request.success) return invalidArguments(request.error);
@@ -563,13 +571,13 @@ export class CodexAppServerClient {
           {
             ...settings,
             dynamicTools: [
-              ...(this.onReview ? [requestChangesTool] : []),
+              ...(this.onReview ? [requestChangesTool, migrateAssessmentAllowAccessTool] : []),
               listCourseDatasetsTool,
               courseDataTool,
-              migrateAssessmentAllowAccessTool,
               ...courseActionTools(config.actions),
               ...(config.pages.length > 0 ? [navigateTool(config.pages)] : []),
               offerReloadTool,
+              shareFileTool,
               reportFeedbackTool,
             ],
           } satisfies ThreadStartParams,
@@ -816,6 +824,14 @@ function toolInputSchema(schema: z.ZodType) {
   const { $schema: _schema, ...inputSchema } = z.toJSONSchema(schema);
   return inputSchema as JsonValue;
 }
+
+const shareFileTool = {
+  type: 'function',
+  name: 'share_file',
+  description:
+    'Give the current user a private download of one file from /workspace/session/artifacts. Pass its filename only and include the returned Markdown link in your reply.',
+  inputSchema: toolInputSchema(ShareFileArguments),
+} satisfies DynamicToolSpec;
 
 const listCourseDatasetsTool = {
   type: 'function',

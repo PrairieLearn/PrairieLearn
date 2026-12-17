@@ -14,6 +14,13 @@ describe('courseFileLinkTransform', () => {
     );
   });
 
+  it('only links artifacts through this conversation', () => {
+    const link = courseFileLinkTransform('7', '/chat/1/uploads');
+    const id = crypto.randomUUID();
+    expect(link('scout-file:' + id)).toBe('/chat/1/uploads/' + id);
+    expect(link('scout-file:../other')).toBe('');
+  });
+
   it('leaves other links alone', () => {
     expect(transform('https://docs.prairielearn.com/')).toBe('https://docs.prairielearn.com/');
     expect(transform('/workspace/session/courses/other')).toBe('/workspace/session/courses/other');

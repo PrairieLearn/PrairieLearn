@@ -86,6 +86,7 @@ function saveOpenState(open: boolean) {
 
 export function CourseAgentPanel({
   courseId,
+  courseInstanceId,
   courseShortName,
   authnUserId,
   trpcCsrfToken,
@@ -94,6 +95,7 @@ export function CourseAgentPanel({
   showConversationStats,
 }: {
   courseId: string;
+  courseInstanceId?: string;
   courseShortName: string | null;
   authnUserId: string;
   trpcCsrfToken: string;
@@ -197,6 +199,7 @@ export function CourseAgentPanel({
         {hasEverOpened && hydrated ? (
           <LazyCourseAgentChat
             courseId={courseId}
+            courseInstanceId={courseInstanceId}
             courseShortName={courseShortName}
             authnUserId={authnUserId}
             trpcCsrfToken={trpcCsrfToken}

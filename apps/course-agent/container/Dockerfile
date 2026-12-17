@@ -17,7 +17,7 @@ ARG CACHEBUST=2026-09-15-14-09-16
 # offline sandbox, stalling every command that writes a commit or reflog (about 28 s per clone).
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates ripgrep jq procps zstd tini poppler-utils e2fsprogs \
-    python3 python-is-python3 python3-pandas python3-numpy tzdata \
+    python3 python-is-python3 python3-pandas python3-numpy python3-matplotlib tzdata \
   && rm -rf /var/lib/apt/lists/* \
   && git config --system user.name "PrairieLearn" \
   && git config --system user.email "course-agent@prairielearn.com" \

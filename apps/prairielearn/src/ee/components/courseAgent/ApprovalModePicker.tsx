@@ -20,7 +20,7 @@ const APPROVAL_MODES: Record<
   },
   always_approve: {
     label: 'Always approve',
-    description: 'Save course changes and run actions without asking',
+    description: 'Save course files and update issues without asking',
     icon: 'bi-shield-exclamation',
   },
 };

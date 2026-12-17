@@ -1,12 +1,19 @@
 -- BLOCK insert_course_agent_conversation
 INSERT INTO
-  course_agent_conversations (course_id, user_id, agent_conversation_id, title)
+  course_agent_conversations (
+    course_id,
+    user_id,
+    agent_conversation_id,
+    title,
+    access_scope
+  )
 VALUES
   (
     $course_id,
     $user_id,
     $agent_conversation_id,
-    $title
+    $title,
+    $access_scope
   )
 RETURNING
   *;

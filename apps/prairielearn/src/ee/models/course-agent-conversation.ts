@@ -17,16 +17,18 @@ export async function insertCourseAgentConversation({
   course_id,
   user_id,
   agent_conversation_id,
+  access_scope,
   title,
 }: {
   course_id: string;
   user_id: string;
   agent_conversation_id: string;
+  access_scope: NonNullable<CourseAgentConversation['access_scope']>;
   title: string;
 }) {
   return await queryRow(
     sql.insert_course_agent_conversation,
-    { course_id, user_id, agent_conversation_id, title },
+    { course_id, user_id, agent_conversation_id, access_scope, title },
     CourseAgentConversationSchema,
   );
 }

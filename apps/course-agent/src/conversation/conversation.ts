@@ -34,6 +34,7 @@ import {
   UsageSchema,
   UserMessageMetadataSchema,
   addUsage,
+  canAutoApproveAction,
   emptyUsage,
   isEmptyUsage,
   reviewTag,
@@ -679,6 +680,12 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       await this.cancelSchedule(schedule.id);
       return;
     }
+    try {
+      await this.checkAccess();
+    } catch {
+      for (const connection of connections) connection.close(1008, 'Scout permissions changed');
+      return;
+    }
     for (const connection of connections) {
       connection.send(JSON.stringify({ type: 'course_agent_keepalive' }));
     }
@@ -912,6 +919,14 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     });
   }
 
+  private async checkAccess() {
+    if (!this.record.config.workspace) return;
+    const response = await this.fetchPlWebserver('access');
+    if (response.status !== 204) {
+      throw new Error('Scout could not verify access. Reload the page and start a new chat.');
+    }
+  }
+
   private get approvalMode() {
     return this.record.approvalMode ?? 'approval_required';
   }
@@ -921,6 +936,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * last decision is stale.
    */
   private async admit(executionId: string): Promise<Admission> {
+    await this.checkAccess();
     const reached = await this.checkUsageLimit();
     if (this.metering.limitedUntil) {
       this.interruptForUsageLimit();
@@ -1062,7 +1078,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     operations: number,
     executionId: string,
   ): Promise<Response> {
-    if (this.active?.executionId !== executionId) {
+    if (
+      (this.record.config.workspace && this.record.config.workspace.studentData !== 'none') ||
+      this.active?.executionId !== executionId
+    ) {
       return new Response('Forbidden', { status: 403 });
     }
     const admission = await this.admit(executionId);
@@ -1123,6 +1142,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const [running, images] = await Promise.all([
       checkedSandboxId === null || this.env.CourseSandbox.getByName(checkedSandboxId).isRunning(),
       this.findImages(attachments),
+      this.checkAccess(),
       // Check the usage limit before a message boots a sandbox or generates a title. The first
       // model request then finds the decision fresh. If PrairieLearn is unreachable, that request
       // reports the failure instead. Continuations are checked before they are scheduled, and
@@ -1243,6 +1263,23 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const native = (this.native ??= new CodexAppServerClient(
       this.sandbox,
       {
+        shareFile: async (filename) => {
+          await this.checkAccess();
+          const bytes = await this.sandbox.readArtifact(filename);
+          if (!(await this.reserveUpload(bytes.byteLength))) {
+            return { success: false, text: 'This chat has reached its attachment limit.' };
+          }
+          const id = crypto.randomUUID();
+          try {
+            await this.env.CHECKPOINTS.put(uploadKey(this.name, id), bytes, {
+              customMetadata: { filename },
+            });
+          } catch (error) {
+            await this.releaseUpload(bytes.byteLength);
+            throw error;
+          }
+          return { success: true, text: `[${filename}](scout-file:${id})` };
+        },
         listCourseDatasets: () => listCourseDatasets(this.prairieLearnContext()),
         getCourseData: (request) =>
           getCourseData({ ...this.prairieLearnContext(), sandbox: this.sandbox, request }),
@@ -1260,7 +1297,10 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       messageId: crypto.randomUUID(),
       input,
       startup,
-      onReview: () => this.captureReview(source),
+      onReview:
+        source.workspace && source.workspace.source !== 'edit'
+          ? undefined
+          : () => this.captureReview(source),
       prepare: async () => {
         await this.scheduleDeadline('turn');
         if (startup) {
@@ -1297,7 +1337,11 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         }),
       thread: {
         model: this.record.config.model,
-        instructions: buildInstructions(this.record.courseContext ?? undefined, source.type),
+        instructions: buildInstructions(
+          this.record.courseContext ?? undefined,
+          source.type,
+          source.workspace,
+        ),
         threadId: this.record.nativeThreadId,
         pages: this.record.pages ?? [],
       },
@@ -1352,6 +1396,20 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
         this.block('runtime_failed');
       });
     };
+    // A stream can stay open without another model call. Stop it if an instance grant is revoked.
+    if (this.record.config.workspace) {
+      const check = async () => {
+        try {
+          await this.checkAccess();
+        } catch {
+          if (this.active === active) abort();
+          return;
+        }
+        if (this.active === active) timer = setTimeout(() => void check(), 10000);
+      };
+      let timer = setTimeout(() => void check(), 10000);
+      void active.released.promise.then(() => clearTimeout(timer));
+    }
     options.abortSignal?.addEventListener('abort', abort, { once: true });
     if (options.abortSignal?.aborted) abort();
     // SDK Stop can finish its response before the container stops. Keep cleanup alive.
@@ -1375,6 +1433,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    */
   @callable()
   async steer(body: unknown) {
+    await this.checkAccess();
     const steer = SteerInputSchema.parse(body);
     const native = this.native;
     // A review awaiting its result refuses input here as it does between turns.
@@ -2065,7 +2124,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return { success: false, text: 'The turn ended before the action was requested.' };
     }
     const id = crypto.randomUUID();
-    const autoApproved = this.approvalMode === 'always_approve';
+    const autoApproved = this.approvalMode === 'always_approve' && canAutoApproveAction(action);
     this.ctx.storage.kv.put(reviewKey(id), {
       kind: 'action',
       action,

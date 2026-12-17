@@ -1,6 +1,6 @@
 import { defaultUrlTransform } from 'react-markdown';
 
-import { COURSE_DIR } from '@prairielearn/course-agent-types';
+import { COURSE_DIR, UUID_PATTERN } from '@prairielearn/course-agent-types';
 
 import { encodePathNoNormalize } from '../../../lib/uri-util.shared.js';
 
@@ -11,8 +11,12 @@ const LINE_SUFFIX = /(?::\d+){1,2}$/;
  * The agent links to course files by their absolute paths in its sandbox, which mean nothing in
  * the browser. Send them to PrairieLearn, which opens each file's page in the course.
  */
-export function courseFileLinkTransform(courseId: string) {
+export function courseFileLinkTransform(courseId: string, uploadsUrl?: string) {
   return (url: string) => {
+    if (url.startsWith('scout-file:')) {
+      const id = url.slice('scout-file:'.length);
+      return uploadsUrl && UUID_PATTERN.test(id) ? `${uploadsUrl}/${id}` : '';
+    }
     let target = url;
     try {
       target = decodeURIComponent(url);

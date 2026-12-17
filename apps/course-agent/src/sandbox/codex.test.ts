@@ -15,6 +15,7 @@ import { SandboxTurn } from './turn.js';
 
 /** `history` lists thread items newest first, as thread/items/list returns them. */
 const unusedCourseTools: CourseTools = {
+  shareFile: async () => ({ success: true, text: 'Shared' }),
   listCourseDatasets: async (): Promise<ToolReply> => ({
     success: false,
     text: 'Not used in this test',
@@ -514,9 +515,9 @@ describe('course agent turns', () => {
       dynamicTools: [
         { name: 'list_course_datasets' },
         { name: 'get_course_data' },
-        { name: 'migrate_assessment_allow_access' },
         { name: 'offer_page' },
         { name: 'offer_reload' },
+        { name: 'share_file' },
         { name: 'report_feedback' },
       ],
     });
@@ -809,7 +810,6 @@ describe('course agent turns', () => {
         dynamicTools: [
           { name: 'list_course_datasets' },
           { name: 'get_course_data' },
-          { name: 'migrate_assessment_allow_access' },
           {
             name: 'offer_page',
             inputSchema: {
@@ -820,6 +820,7 @@ describe('course agent turns', () => {
             },
           },
           { name: 'offer_reload' },
+          { name: 'share_file' },
           { name: 'report_feedback' },
         ],
       },

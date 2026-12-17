@@ -728,6 +728,13 @@ export const ClientFingerprintSchema = z.object({
 export type ClientFingerprint = z.infer<typeof ClientFingerprintSchema>;
 
 export const CourseAgentConversationSchema = z.object({
+  access_scope: z
+    .object({
+      administrator: z.boolean(),
+      instances: z.record(IdSchema, z.boolean()),
+      role: EnumCourseRoleSchema,
+    })
+    .nullable(),
   agent_conversation_id: z.string(),
   course_id: IdSchema,
   created_at: DateFromISOString,

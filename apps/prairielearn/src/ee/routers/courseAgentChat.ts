@@ -1,10 +1,11 @@
 import type { IncomingMessage } from 'node:http';
+import { isDeepStrictEqual } from 'node:util';
 
 import { type Express, type Request, type Response, Router } from 'express';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { z } from 'zod';
 
-import { INLINE_IMAGE_TYPES } from '@prairielearn/course-agent-types';
+import { ArtifactFilenameSchema, INLINE_IMAGE_TYPES } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import { logger } from '@prairielearn/logger';
 import { checkSignedTokenPrefix } from '@prairielearn/signed-token';
@@ -14,15 +15,16 @@ import { extractPageContext } from '../../lib/client/page-context.js';
 import { config } from '../../lib/config.js';
 import { createUpgradeResponse } from '../../lib/http-upgrade.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
-import { courseAgentEnabled } from '../lib/course-agent/access.js';
+import { courseAgentEnabled, scoutAccess } from '../lib/course-agent/access.js';
 import { buildCourseAgentServiceRequest } from '../lib/course-agent/client.js';
 import { selectOptionalCourseAgentConversation } from '../models/course-agent-conversation.js';
 
 /** Matches the live-chat URL, with optional query parameters. */
-const CHAT_UPGRADE_PATH = /^\/pl\/course\/\d+\/course_agent\/conversations\/\d+(?:\?|$)/;
+const CHAT_UPGRADE_PATH =
+  /^\/pl\/(?:course\/\d+|course_instance\/\d+\/instructor)\/course_agent\/conversations\/\d+(?:\?|$)/;
 
 const router = Router({ mergeParams: true });
-const ParamsSchema = z.object({ course_id: IdSchema, conversation_id: IdSchema });
+const ParamsSchema = z.object({ conversation_id: IdSchema });
 const ChatQuerySchema = z.object({ csrfToken: z.string().optional() });
 const UploadParamsSchema = z.object({ upload_id: z.uuid() });
 
@@ -64,7 +66,13 @@ const uploadProxy = createProxy((response) => {
   const type = response.headers['content-type'];
   const image = type !== undefined && INLINE_IMAGE_TYPES.includes(type);
   response.headers['content-type'] = image ? type : 'application/octet-stream';
-  response.headers['content-disposition'] = image ? 'inline' : 'attachment';
+  const filename = ArtifactFilenameSchema.safeParse(response.headers['x-scout-filename']);
+  delete response.headers['x-scout-filename'];
+  response.headers['content-disposition'] = image
+    ? 'inline'
+    : filename.success
+      ? `attachment; filename="${filename.data}"`
+      : 'attachment';
   response.headers['content-security-policy'] =
     "default-src 'none'; frame-ancestors 'none'; sandbox";
   response.headers['x-content-type-options'] = 'nosniff';
@@ -90,16 +98,21 @@ async function prepareConversationProxyRequest(
   if (!(await courseAgentEnabled(res.locals))) {
     throw new HttpStatusError(403, 'Scout is not available in this course.');
   }
-  const { authn_user, course } = extractPageContext(res.locals, {
+  const { authn_user, course, authz_data } = extractPageContext(res.locals, {
     pageType: 'course',
     accessType: 'instructor',
   });
   const conversation = await selectOptionalCourseAgentConversation({
     id: params.conversation_id,
-    course_id: params.course_id,
+    course_id: course.id,
     user_id: authn_user.id,
   });
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
+
+  const { scope } = await scoutAccess(res.locals.course, authz_data);
+  if (!isDeepStrictEqual(scope, conversation.access_scope)) {
+    throw new HttpStatusError(403, 'Your Scout permissions changed. Start a new chat.');
+  }
 
   // Translate the PL conversation ID to its Cloudflare UUID.
   // Keep the path relative to preserve any configured service URL prefix.

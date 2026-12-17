@@ -6,11 +6,13 @@ import { z } from 'zod';
 
 import { ApplyChangesInput, UsageReportSchema } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
-import { IdSchema, parseRequest } from '@prairielearn/zod';
+import { IdSchema, parseRequest, parseRequestParams } from '@prairielearn/zod';
 
 import { config } from '../../lib/config.js';
+import { currentScoutAccess } from '../lib/course-agent/access.js';
 import { applyReviewedChanges, getAppliedChanges } from '../lib/course-agent/apply-changes.js';
 import { recordCourseAgentUsageReport } from '../lib/course-agent/usage.js';
+import { selectOptionalCourseAgentConversationByAgentId } from '../models/course-agent-conversation.js';
 
 /** Requests from the course agent service, which authenticates with its service token. */
 const router = Router();
@@ -25,6 +27,19 @@ router.use((req, _res, next) => {
   if (!authorized) throw new HttpStatusError(401, 'Unauthorized');
   next();
 });
+
+const AccessParamsSchema = z.strictObject({ agentId: z.uuid() });
+router.get(
+  '/conversations/:agentId/access',
+  asyncHandler(async (req, res) => {
+    const { agentId } = parseRequestParams(req, AccessParamsSchema);
+    const conversation = await selectOptionalCourseAgentConversationByAgentId(agentId);
+    if (!conversation || !(await currentScoutAccess(conversation))) {
+      throw new HttpStatusError(403, 'Scout permissions changed.');
+    }
+    res.sendStatus(204);
+  }),
+);
 
 const UsageRequestSchemas = {
   params: z.strictObject({ agentId: z.uuid() }),

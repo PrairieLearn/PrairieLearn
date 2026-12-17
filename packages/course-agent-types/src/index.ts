@@ -103,10 +103,27 @@ export const ApprovalModeSchema = z.enum(['approval_required', 'always_approve']
 
 export type ApprovalMode = z.infer<typeof ApprovalModeSchema>;
 
+// Every student-data mutation requires a separate decision, including future actions.
+export function canAutoApproveAction(name: string) {
+  return name === 'close_issues' || name === 'reopen_issues';
+}
+
+export const ArtifactFilenameSchema = z
+  .string()
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,119}\.(?:csv|txt|md|json|pdf|png|jpg|xlsx)$/);
+
+export const ScoutWorkspaceSchema = z.object({
+  source: z.enum(['edit', 'read', 'none']),
+  studentData: z.enum(['edit', 'read', 'none']),
+  preview: z.boolean(),
+});
+export type ScoutWorkspace = z.infer<typeof ScoutWorkspaceSchema>;
+
 export const CreateConversationInput = z.object({
   repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
   branch: z.string().min(1).max(1024),
   // Optional so the Worker can deploy before PrairieLearn starts sending them.
+  workspace: ScoutWorkspaceSchema.optional(),
   pages: PageCatalogSchema.optional(),
   approvalMode: ApprovalModeSchema.optional(),
 });

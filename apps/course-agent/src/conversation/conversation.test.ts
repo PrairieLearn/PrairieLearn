@@ -286,6 +286,71 @@ function freezeTime() {
 
 const reportedUsage = { ...emptyUsage(), inputTokens: 10_000, outputTokens: 2_000 };
 
+it('refuses a revoked workspace before starting any sandbox turn', async () => {
+  const { conversation } = fixture();
+  await conversation.onStart();
+  conversation['setRecord']({
+    ...conversation['record'],
+    config: {
+      type: 'local',
+      directory: '.',
+      archiveKey: 'source',
+      model: 'test',
+      workspace: { source: 'read', preview: true, studentData: 'read' },
+    },
+  });
+  await conversation.persistMessages([
+    { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Analyze the exam' }] },
+  ]);
+  stubFetch({
+    usage: async () => decision(),
+    model: async () => new Response(null, { status: 403 }),
+  });
+  await expect(conversation.onChatMessage(undefined, { requestId: 'denied' })).rejects.toThrow(
+    'verify access',
+  );
+  expect(SandboxTurn).not.toHaveBeenCalled();
+});
+
+it('starts a data-only thread without source review or external searches', async () => {
+  const { conversation, sandbox } = fixture();
+  await conversation.onStart();
+  conversation['setRecord']({
+    ...conversation['record'],
+    config: {
+      type: 'local',
+      directory: '.',
+      archiveKey: 'source',
+      model: 'test',
+      workspace: { source: 'none', preview: false, studentData: 'read' },
+    },
+  });
+  await conversation.persistMessages([
+    { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Analyze the exam' }] },
+  ]);
+  stubFetch({
+    usage: async () => decision(),
+    model: async () => new Response(null, { status: 204 }),
+  });
+  await conversation.onChatMessage(undefined, { requestId: 'initial' });
+  const options = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
+  expect(options.onReview).toBeUndefined();
+  expect(options.thread.instructions).toContain('no course checkout');
+  expect(options.thread.instructions).not.toContain('request_changes');
+  await options.prepare();
+  expect(
+    (
+      await conversation.proxySearchRequest(
+        '{}',
+        1,
+        sandbox.authorizeModel.mock.calls[0][0].executionId,
+      )
+    ).status,
+  ).toBe(403);
+  sdk.finishTurn();
+  await sdk.completeResponse('initial');
+});
+
 it('keeps when a turn started from starting the sandbox until the turn ends', async () => {
   freezeTime();
   stubFetch({ usage: async () => decision() });
@@ -985,6 +1050,8 @@ async function actionConversation(run: () => Promise<Response>) {
   return {
     ...state,
     request: () => conversation['requestCourseAction'](labelRequest),
+    issue: () =>
+      conversation['requestCourseAction']({ action: 'close_issues', input: { issue_ids: ['1'] } }),
     reviewParts: () =>
       emit.mock.calls.flatMap(([chunk]) =>
         chunk.type === 'data-review' ? [ReviewPartSchema.parse(chunk.data)] : [],
@@ -1053,11 +1120,29 @@ it('asks the instructor for an action, runs it once approved, and delivers what 
   });
 });
 
+it('requires a separate decision for student data even with automatic file approval', async () => {
+  const { conversation, runs } = await actionConversation(async () =>
+    Response.json({ summary: labelSummary }),
+  );
+  conversation.setApprovalMode('always_approve');
+  await conversation['requestCourseAction'](labelRequest);
+  expect(runs()).toEqual([]);
+  expect(conversation.getReview(conversation.state.reviewId!)).toMatchObject({
+    kind: 'action',
+    autoApproved: false,
+    running: false,
+  });
+});
+
 it('under Always approve, runs an action at once and replies with what happened', async () => {
   let answer = async () => Response.json({ summary: labelSummary });
-  const { conversation, request, reviewParts, resultMarkers, runs } = await actionConversation(() =>
-    answer(),
-  );
+  const {
+    conversation,
+    issue: request,
+    reviewParts,
+    resultMarkers,
+    runs,
+  } = await actionConversation(() => answer());
   conversation.setApprovalMode('always_approve');
 
   expect(await request()).toEqual({ success: true, text: labelSummary });
@@ -1088,9 +1173,12 @@ it('under Always approve, runs an action at once and replies with what happened'
 
 it('under Always approve, shows the card before the action runs, and delivers its outcome after Stop', async () => {
   const answer = Promise.withResolvers<Response>();
-  const { conversation, request, reviewParts, runs } = await actionConversation(
-    () => answer.promise,
-  );
+  const {
+    conversation,
+    issue: request,
+    reviewParts,
+    runs,
+  } = await actionConversation(() => answer.promise);
   conversation.setApprovalMode('always_approve');
   const reply = request();
   await vi.waitFor(() => expect(runs()).toHaveLength(1));
@@ -1129,9 +1217,13 @@ it('under Always approve, shows the card before the action runs, and delivers it
 
 it('records an interrupted action as unknown when the object restarts while it runs', async () => {
   const answer = Promise.withResolvers<Response>();
-  const { conversation, request, reviewParts, runs, saved } = await actionConversation(
-    () => answer.promise,
-  );
+  const {
+    conversation,
+    issue: request,
+    reviewParts,
+    runs,
+    saved,
+  } = await actionConversation(() => answer.promise);
   conversation.setApprovalMode('always_approve');
   void request();
   await vi.waitFor(() => expect(runs()).toHaveLength(1));

@@ -14,10 +14,13 @@ import { z } from 'zod';
 
 import { SKILLS_TAR_GZ_BASE64 } from '@prairielearn/course-agent-skills/archive';
 import {
+  ArtifactFilenameSchema,
+  MAX_ATTACHMENT_BYTES,
   MAX_REVIEW_BYTES,
   MAX_REVIEW_FILE_BYTES,
   type ReviewSnapshot,
   ReviewSnapshotSchema,
+  type ScoutWorkspace,
 } from '@prairielearn/course-agent-types';
 
 import {
@@ -122,9 +125,10 @@ async function githubReviewBase(git: (...args: string[]) => Promise<string>, bra
   }
 }
 
-export type CourseSource =
+export type CourseSource = { workspace?: ScoutWorkspace } & (
   | { type: 'github'; repository: string; branch: string }
-  | { type: 'local'; archiveKey: string; directory: string };
+  | { type: 'local'; archiveKey: string; directory: string }
+);
 
 /** How a new sandbox got its course files, and how long each step took. */
 type CourseFilesSource =
@@ -388,8 +392,19 @@ export class CourseSandbox extends DurableObject<Env> {
         CODEX_CONFIG,
         `${SESSION}/home/.codex/config.toml`,
       ]);
-      // The agent may also have deleted its course data directory.
-      await this.exec(['mkdir', '-p', COURSE_DATA], AGENT_USER);
+      // Older backups predate scratch and artifact directories.
+      await this.exec([
+        'install',
+        '-d',
+        '-o',
+        '1000',
+        '-g',
+        '1000',
+        COURSE_DATA,
+        `${SESSION}/artifacts`,
+        `${SESSION}/scratch`,
+      ]);
+      // Checkpoints preserve uid/gid and modes, including the root-owned read-only course.
       // addCourseFiles() locks a fresh workspace once its files are in place.
       await this.lockSession();
     } else {
@@ -405,8 +420,12 @@ export class CourseSandbox extends DurableObject<Env> {
         ['install', '-D', '-m', '0644', CODEX_CONFIG, `${SESSION}/home/.codex/config.toml`],
         AGENT_USER,
       );
-      await this.exec(['mkdir', '-p', COURSE_DATA], AGENT_USER);
+      await this.exec(
+        ['mkdir', '-p', COURSE_DATA, `${SESSION}/artifacts`, `${SESSION}/scratch`],
+        AGENT_USER,
+      );
     }
+
     // Codex loads skills from /etc/codex/skills (its admin scope): read-only for the agent and
     // outside the checkpointed workspace, so each sandbox gets this Worker deploy's skills.
     await this.exec(['sh', '-c', 'rm -rf /etc/codex/skills && mkdir -p /etc/codex/skills']);
@@ -427,7 +446,8 @@ export class CourseSandbox extends DurableObject<Env> {
 
   /** Keep the parent root-owned so the agent cannot rename or replace course/home directories. */
   private async lockSession() {
-    await this.exec(['chown', 'root:root', SESSION]);
+    await this.exec(['chown', 'root:root', '/workspace', SESSION]);
+    await this.exec(['chmod', '0755', '/workspace', SESSION]);
   }
 
   /**
@@ -459,6 +479,13 @@ export class CourseSandbox extends DurableObject<Env> {
       await this.exec(['mkdir', '-p', repoDir], AGENT_USER);
       await this.exec(['tar', '-xzf', '/tmp/course-source.tar.gz', '-C', repoDir], AGENT_USER);
       await this.exec(['rm', '/tmp/course-source.tar.gz']);
+      if (config.workspace && config.workspace.source !== 'edit') {
+        // The agent runs as uid 1000. Protect both the files and the parent directory against replacement.
+        await this.exec(['chown', '-R', 'root:root', repoDir]);
+        await this.exec(['chmod', '-R', 'a+rX,a-w', repoDir]);
+        await this.lockSession();
+        return { source: 'local' };
+      }
       await this.exec(['git', 'init', '--initial-branch=local', repoDir], AGENT_USER);
       // Local Git must track exact bytes for both the baseline and later reviews.
       await files.writeFile(
@@ -676,6 +703,9 @@ export class CourseSandbox extends DurableObject<Env> {
    * and only those should go back to the agent unreported.
    */
   async captureReview(source: CourseSource): Promise<ReviewSnapshot | { unsupported: string }> {
+    if (source.workspace && source.workspace.source !== 'edit') {
+      return { unsupported: 'Course Editor access required.' };
+    }
     try {
       return await this.snapshotChanges(source);
     } catch (error) {
@@ -979,6 +1009,35 @@ export class CourseSandbox extends DurableObject<Env> {
       dir: SESSION,
       exclude: ['home/.cache', '**/node_modules', 'home/.codex/auth.json'],
     });
+  }
+
+  /** Open both the directory and file without following links. The agent controls their contents. */
+  async readArtifact(filename: string) {
+    ArtifactFilenameSchema.parse(filename);
+    const result = await this.exec(
+      [
+        'python3',
+        '-I',
+        '-S',
+        '-c',
+        `
+import os, stat, sys
+directory = os.open(sys.argv[1], os.O_DIRECTORY | os.O_NOFOLLOW)
+fd = os.open(sys.argv[2], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+if not stat.S_ISREG(os.fstat(fd).st_mode):
+    raise ValueError("Expected a regular file")
+sys.stdout.buffer.write(os.fdopen(fd, "rb").read(int(sys.argv[3]) + 1))
+`,
+        `${SESSION}/artifacts`,
+        filename,
+        String(MAX_ATTACHMENT_BYTES),
+      ],
+      AGENT_USER,
+    );
+    if (!result.stdout.byteLength || result.stdout.byteLength > MAX_ATTACHMENT_BYTES) {
+      throw new Error('Choose a nonempty file up to 20 MiB.');
+    }
+    return result.stdout;
   }
 
   /** Saves downloaded course data outside the course checkout; returns the file path. */

@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
+import { buildCourseAgentOwnerAuthz, scoutAccess } from '../ee/lib/course-agent/access.js';
 import {
   COURSE_DATA_DATASETS,
   isStudentData,
@@ -34,6 +35,7 @@ import {
   addLabelToEnrollments,
   selectStudentLabelsInCourseInstance,
 } from '../models/student-label.js';
+import { selectUserById } from '../models/user.js';
 
 import * as helperExam from './helperExam.js';
 import type { TestExamQuestion } from './helperExam.js';
@@ -84,11 +86,20 @@ async function getRows(url: string, headers: Record<string, string>, body: unkno
 }
 
 /** Headers for the course agent service acting in a new conversation of this user. */
-async function conversationHeaders(user_id: string) {
+async function conversationHeaders(user_id: string, administrator = false) {
+  const context = await buildCourseAgentOwnerAuthz({
+    user: await selectUserById(user_id),
+    course_id: '1',
+    administrator,
+  });
+  const access_scope = context
+    ? (await scoutAccess(context.course, context.authz_data, administrator)).scope
+    : { role: 'None' as const, instances: {}, administrator: false };
   const { agent_conversation_id } = await insertCourseAgentConversation({
     course_id: '1',
     user_id,
     agent_conversation_id: crypto.randomUUID(),
+    access_scope,
     title: 'Test',
   });
   return {
@@ -99,7 +110,7 @@ async function conversationHeaders(user_id: string) {
 
 async function insertStaff(
   uid: string,
-  course_role: 'Owner' | 'Editor',
+  course_role: 'Owner' | 'Editor' | 'Viewer' | 'Previewer' | 'None',
   /** Course instances where the user gets Student Data Viewer. */
   studentDataCourseInstanceIds: string[] = [],
 ) {
@@ -457,7 +468,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       ),
       403,
     );
-    assert.equal(await status(editor), 403);
+    assert.equal(await status(editor), 200);
     assert.equal(
       await status({ ...owner, 'X-Course-Agent-Conversation': crypto.randomUUID() }),
       403,
@@ -475,7 +486,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
   });
 
-  test('administrator access never applies, but institution administrators are owners', async function () {
+  test('active administrators have course ownership and institution administrators retain data access', async function () {
     const body = { select: ['id'] };
     const adminUser = await getOrCreateUser({
       uid: 'admin@example.com',
@@ -484,8 +495,8 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       email: 'admin@example.com',
     });
     await execute(sql.insert_administrator, { user_id: adminUser.id });
-    const admin = await conversationHeaders(adminUser.id);
-    assert.equal((await post(`${dataUrl}/questions`, admin, body)).status, 403);
+    const admin = await conversationHeaders(adminUser.id, true);
+    assert.equal((await post(`${dataUrl}/questions`, admin, body)).status, 200);
 
     const institutionAdmin = await getOrCreateUser({
       uid: 'institution-admin@example.com',
@@ -556,6 +567,55 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.deepEqual(await getRows(`${dataUrl}/issues`, publicOnly, sp15Issues), [
       { user_id: null, variant_id: null },
     ]);
+  });
+
+  test('only advertises authorized datasets and actions and rejects unauthorized direct requests', async () => {
+    const base = locals.baseUrl + '/course/1/course_agent/tools';
+    const preview = await staffHeaders('preview-scout@example.com', 'Previewer');
+    const viewer = await staffHeaders('viewer-scout@example.com', 'Viewer');
+    const analyst = await staffHeaders('analyst@example.com', 'None', [sp15Id]);
+    const dataEditor = await insertStaff('data-editor@example.com', 'None');
+    await insertCourseInstancePermissions({
+      course_id: '1',
+      user_id: dataEditor.id,
+      course_instance_id: sp15Id,
+      course_instance_role: 'Student Data Editor',
+      authn_user_id: '1',
+    });
+    const editor = await conversationHeaders(dataEditor.id);
+    const get = async (path: string, headers: Record<string, string>) =>
+      (await fetch(base + '/' + path, { headers })).json();
+    assert.containsAllKeys((await get('list_course_datasets', preview)).datasets, [
+      'questions',
+      'assessments',
+    ]);
+    assert.notProperty((await get('list_course_datasets', preview)).datasets, 'issues');
+    assert.property((await get('list_course_datasets', viewer)).datasets, 'issues');
+    assert.equal((await post(dataUrl + '/issues', preview, { select: ['id'] })).status, 403);
+    assert.equal((await post(dataUrl + '/questions', analyst, { select: ['id'] })).status, 403);
+    assert.isNotEmpty(await getRows(dataUrl + '/submissions', analyst, { select: ['id'] }));
+    assert.deepEqual((await get('actions', analyst)).actions, {});
+    assert.deepEqual((await get('actions', viewer)).actions, {});
+    const actions = (await get('actions', editor)).actions;
+    assert.property(actions, 'add_students_to_label');
+    assert.notProperty(actions, 'create_publishing_extension');
+    assert.notProperty(actions, 'close_issues');
+    assert.equal(
+      (await post(base + '/actions/close_issues', viewer, { input: { issue_ids: ['1'] } })).status,
+      403,
+    );
+    assert.equal(
+      (
+        await post(base + '/actions/add_students_to_label', analyst, {
+          input: {
+            course_instance_short_name: 'Sp15',
+            label_name: 'Test',
+            uids: ['student@example.com'],
+          },
+        })
+      ).status,
+      403,
+    );
   });
 
   test('a removed student data role applies to the next read', async function () {

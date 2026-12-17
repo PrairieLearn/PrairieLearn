@@ -8,7 +8,12 @@ import {
 import { loadSqlEquiv } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import type { CourseRole, InstructorCourseInstanceRole } from '../../../../lib/authz-data-lib.js';
+import {
+  type CourseRole,
+  type InstructorCourseInstanceRole,
+  type PageAuthzData,
+  hasRole,
+} from '../../../../lib/authz-data-lib.js';
 import {
   EnumAssessmentTypeSchema,
   EnumEnrollmentStatusSchema,
@@ -597,15 +602,21 @@ function describeCourseDatasets(schema: z.infer<typeof CourseDataSchemaShape>) {
 }
 
 /** The dataset list endpoint's response. */
-export function courseDataSchema() {
+export function courseDataSchema(authz?: PageAuthzData, studentData = true) {
   const datasets = Object.fromEntries(
-    Object.entries(COURSE_DATA_DATASETS).map(([name, dataset]) => [
-      name,
-      {
-        description: dataset.description,
-        schema: z.toJSONSchema(dataset.schema),
-      },
-    ]),
+    Object.entries(COURSE_DATA_DATASETS)
+      .filter(
+        ([, dataset]) =>
+          !authz ||
+          (dataset.access.courseRole ? hasRole(authz, [dataset.access.courseRole]) : studentData),
+      )
+      .map(([name, dataset]) => [
+        name,
+        {
+          description: dataset.description,
+          schema: z.toJSONSchema(dataset.schema),
+        },
+      ]),
   );
   const description = describeCourseDatasets(
     CourseDataSchemaShape.parse({ version: COURSE_DATA_VERSION, datasets }),

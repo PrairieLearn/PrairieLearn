@@ -53,6 +53,7 @@ export default asyncHandler(async (req, res, next) => {
       res.status(agent.status).send({ message: agent.error });
       return;
     }
+    res.locals.scoutAccess = agent.access;
     res.locals.authn_user = agent.user;
     res.locals.authn_is_administrator = agent.is_administrator;
     res.locals.is_administrator = agent.is_administrator;

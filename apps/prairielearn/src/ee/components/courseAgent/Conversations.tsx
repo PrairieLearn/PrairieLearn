@@ -25,6 +25,7 @@ import {
   MAX_STEER_CHARS,
   type ReviewPart,
   ReviewPartSchema,
+  type ScoutWorkspace,
   SteerPartSchema,
   type ToolCall,
   ToolCallSchema,
@@ -71,6 +72,7 @@ const NEW_CONVERSATION = 'new';
 /** The conversation picker plus the selected conversation's chat. */
 export function Conversations({
   courseId,
+  courseInstanceId,
   courseShortName,
   authnUserId,
   chatCsrfToken,
@@ -79,6 +81,7 @@ export function Conversations({
   onClose,
 }: {
   courseId: string;
+  courseInstanceId?: string;
   courseShortName: string | null;
   authnUserId: string;
   chatCsrfToken: string;
@@ -87,13 +90,19 @@ export function Conversations({
   onClose: () => void;
 }) {
   const trpc = useTRPC();
-  const conversations = useQuery(trpc.courseAgent.list.queryOptions());
-  const listError = getAppError<CourseAgentError['List']>(conversations.error);
-  if (!conversations.data) {
+  // Refresh the workspace and its chat history together when permissions change.
+  const list = useQuery(
+    trpc.courseAgent.list.queryOptions(undefined, {
+      refetchInterval: active ? 30000 : false,
+      retry: false,
+    }),
+  );
+  const listError = getAppError<CourseAgentError['List']>(list.error);
+  if (!list.data || list.isError) {
     return (
       <div className="d-flex flex-column flex-grow-1 overflow-hidden">
         <CourseAgentHeader onClose={onClose} />
-        {conversations.isPending ? (
+        {list.isPending ? (
           <Loading />
         ) : (
           <AppErrorAlert
@@ -107,9 +116,11 @@ export function Conversations({
   }
   return (
     <ConversationPicker
-      conversations={conversations.data}
-      listError={conversations.isError ? listError : null}
+      key={JSON.stringify(list.data.access.scope)}
+      access={list.data.access}
+      conversations={list.data.conversations}
       courseId={courseId}
+      courseInstanceId={courseInstanceId}
       courseShortName={courseShortName}
       authnUserId={authnUserId}
       chatCsrfToken={chatCsrfToken}
@@ -121,19 +132,21 @@ export function Conversations({
 }
 
 function ConversationPicker({
+  access,
   conversations,
-  listError,
   showConversationStats,
   courseId,
+  courseInstanceId,
   courseShortName,
   authnUserId,
   chatCsrfToken,
   active,
   onClose,
 }: {
+  access: { workspace: ScoutWorkspace; instances: { id: string; name: string; edit: boolean }[] };
   conversations: StaffCourseAgentConversation[];
-  listError: ReturnType<typeof getAppError<CourseAgentError['List']>>;
   courseId: string;
+  courseInstanceId?: string;
   courseShortName: string | null;
   authnUserId: string;
   chatCsrfToken: string;
@@ -143,6 +156,8 @@ function ConversationPicker({
 }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
+  const { workspace, instances } = access;
+  const editable = workspace.source === 'edit';
   const storageKey = `course-agent:${authnUserId}:${courseId}:conversation`;
   const [pickedId, setPickedId] = useState(() => {
     const storedId = typeof window === 'undefined' ? null : sessionStorage.getItem(storageKey);
@@ -180,10 +195,11 @@ function ConversationPicker({
   const create = useMutation({
     ...trpc.courseAgent.create.mutationOptions(),
     onSuccess: (conversation) => {
-      queryClient.setQueryData(trpc.courseAgent.list.queryKey(), (current) => [
-        conversation,
-        ...(current ?? []),
-      ]);
+      queryClient.setQueryData(
+        trpc.courseAgent.list.queryKey(),
+        (current) =>
+          current && { ...current, conversations: [conversation, ...current.conversations] },
+      );
       setPickedId(conversation.id);
       // The new conversation's chat now owns the attachments and their previews.
       drafts.setAttachments([]);
@@ -308,17 +324,50 @@ function ConversationPicker({
         actions={headerActions}
         onClose={onClose}
       />
-      {listError && (
-        <AppErrorAlert
-          className="m-3"
-          error={listError}
-          render={{ UNKNOWN: ({ message }) => message }}
-        />
-      )}
+      <details className="small px-3 py-2 border-bottom text-body-secondary">
+        <summary>
+          {editable
+            ? 'Can edit course files'
+            : workspace.source === 'read'
+              ? 'Read-only course files'
+              : workspace.preview
+                ? 'Course preview'
+                : 'Data analysis'}
+          {instances.length > 0 && ' · Student data'}
+        </summary>
+        <p className="mt-2 mb-1">
+          {editable
+            ? 'Scout can propose and save course changes.'
+            : workspace.source === 'read'
+              ? 'Scout can inspect files and suggest edits in chat. It cannot save changes.'
+              : 'Scout has no access to course source files.'}
+        </p>
+        {instances.length === 0 ? (
+          <p className="mb-0">No student data access.</p>
+        ) : (
+          <>
+            <p className="mb-1">
+              Web search is off.{' '}
+              {workspace.studentData === 'edit'
+                ? 'Scout will ask before changing student records.'
+                : 'Scout can analyze student records without changing them.'}
+            </p>
+            <ul className="mb-0 overflow-auto" style={{ maxHeight: '8rem' }}>
+              {instances.map((ci) => (
+                <li key={ci.id}>
+                  {ci.name} · {ci.edit ? 'Can edit student data' : 'Can view student data'}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </details>
       {selectedId && active ? (
         <Chat
           key={selectedId}
+          workspace={workspace}
           courseId={courseId}
+          courseInstanceId={courseInstanceId}
           courseShortName={courseShortName}
           conversationId={selectedId}
           showConversationStats={showConversationStats}
@@ -346,7 +395,11 @@ function ConversationPicker({
                 <PendingStatus label="Starting sandbox…" />
               </div>
             ) : (
-              <EmptyConversation courseShortName={courseShortName} onStart={starter.start} />
+              <EmptyConversation
+                workspace={workspace}
+                courseShortName={courseShortName}
+                onStart={starter.start}
+              />
             )}
             {create.isError && (
               <AppErrorAlert error={createError} render={{ UNKNOWN: ({ message }) => message }} />
@@ -358,7 +411,7 @@ function ConversationPicker({
             disabled={create.isPending}
             pending={create.isPending}
             attachments={drafts.attachments}
-            approvalMode={newApprovalMode}
+            approvalMode={editable ? newApprovalMode : null}
             onApprovalModeChange={(mode) => {
               rememberApprovalMode(mode);
               saveDefaultApprovalMode.mutate({ approvalMode: mode });
@@ -375,12 +428,44 @@ function ConversationPicker({
 }
 
 /** Requests staff can send as they are, for those who are not sure what to ask. */
-const STARTER_PROMPTS = [
-  { icon: 'bi-pencil-square', text: 'Help me write a new question' },
-  { icon: 'bi-file-earmark-pdf', text: 'Turn a PDF into a PrairieLearn assessment' },
-  { icon: 'bi-bar-chart', text: 'Find questions students struggled with on my last exam' },
-  { icon: 'bi-calendar-plus', text: 'Set up next semester from my current course instance' },
-];
+function starterPrompts({ source, preview, studentData }: ScoutWorkspace) {
+  const suggestions = [];
+  if (source === 'edit') {
+    suggestions.push(
+      { icon: 'bi-pencil-square', text: 'Help me write a new question' },
+      { icon: 'bi-file-earmark-pdf', text: 'Turn a PDF into a PrairieLearn assessment' },
+    );
+  }
+  if (source === 'read') {
+    suggestions.push(
+      { icon: 'bi-file-code', text: 'Explain how this question is graded' },
+      { icon: 'bi-search', text: 'Audit the course for deprecated elements' },
+    );
+  }
+  if (studentData !== 'none') {
+    suggestions.push(
+      { icon: 'bi-bar-chart', text: 'Find questions students struggled with on my last exam' },
+      { icon: 'bi-filetype-csv', text: 'Create a CSV of assessment scores by student ID' },
+    );
+  }
+  if (preview) {
+    suggestions.push(
+      { icon: 'bi-list-check', text: 'Summarize the topics covered by my assessments' },
+      { icon: 'bi-collection', text: 'Find questions for a review session' },
+    );
+  }
+  if (studentData === 'edit') {
+    suggestions.push({
+      icon: 'bi-clock',
+      text: 'Help me adjust a student’s assessment time limit',
+    });
+  }
+  suggestions.push(
+    { icon: 'bi-graph-up', text: 'Plot the distribution of exam scores' },
+    { icon: 'bi-table', text: 'Compare submission counts by assessment' },
+  );
+  return suggestions.slice(0, 4);
+}
 
 /**
  * A starter fills the message box instead of sending, so staff can change it first. Focus and a
@@ -403,10 +488,12 @@ function useStarterPrompt(setDraft: (draft: string) => void) {
 }
 
 function EmptyConversation({
+  workspace,
   courseShortName,
   onStart,
 }: {
   courseShortName: string | null;
+  workspace: ScoutWorkspace;
   onStart: (text: string) => void;
 }) {
   return (
@@ -425,7 +512,7 @@ function EmptyConversation({
         </p>
       </div>
       <div className="course-agent-starters">
-        {STARTER_PROMPTS.map(({ icon, text }) => (
+        {starterPrompts(workspace).map(({ icon, text }) => (
           <StarterPromptButton key={text} icon={icon} text={text} onStart={onStart} />
         ))}
       </div>
@@ -548,7 +635,9 @@ function ActivityStatus({
 }
 
 function Chat({
+  workspace,
   courseId,
+  courseInstanceId,
   courseShortName,
   conversationId,
   chatCsrfToken,
@@ -559,16 +648,22 @@ function Chat({
   onApprovalModeChosen,
 }: {
   courseId: string;
+  courseInstanceId?: string;
   courseShortName: string | null;
   conversationId: string;
   showConversationStats: boolean;
   chatCsrfToken: string;
   initialMessage: { text: string; attachments: DraftAttachment[] } | undefined;
+  workspace: ScoutWorkspace;
   initialApprovalMode: EnumCourseAgentApprovalMode | undefined;
   /** The instructor chose a mode, which their next new conversation starts in. */
   onApprovalModeChosen: (mode: EnumCourseAgentApprovalMode) => void;
   onInitialMessageSent: () => void;
 }) {
+  const chatBase = courseInstanceId
+    ? `pl/course_instance/${courseInstanceId}/instructor/course_agent`
+    : `pl/course/${courseId}/course_agent`;
+
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const setTitle = useMutation({
@@ -576,10 +671,17 @@ function Chat({
     onSuccess: async (updated) => {
       // A list fetch that started before the save would otherwise restore the old title.
       await queryClient.cancelQueries({ queryKey: trpc.courseAgent.list.queryKey() });
-      queryClient.setQueryData(trpc.courseAgent.list.queryKey(), (current) =>
-        current?.map((conversation) =>
-          conversation.id === updated.id ? { ...conversation, title: updated.title } : conversation,
-        ),
+      queryClient.setQueryData(
+        trpc.courseAgent.list.queryKey(),
+        (current) =>
+          current && {
+            ...current,
+            conversations: current.conversations.map((conversation) =>
+              conversation.id === updated.id
+                ? { ...conversation, title: updated.title }
+                : conversation,
+            ),
+          },
       );
     },
     // The next state update retries the save.
@@ -633,7 +735,7 @@ function Chat({
   const [historyRendered, setHistoryRendered] = useState(false);
   const agent = useAgent<ConversationState>({
     agent: 'Conversation',
-    basePath: `pl/course/${courseId}/course_agent/conversations/${conversationId}`,
+    basePath: `${chatBase}/conversations/${conversationId}`,
     query: { csrfToken: chatCsrfToken },
     onStateUpdate: (state) => {
       setLifecycle(state);
@@ -642,7 +744,7 @@ function Chat({
       // The agent service generates the title; the owner's browser saves it to the list.
       const savedTitle = queryClient
         .getQueryData(trpc.courseAgent.list.queryKey())
-        ?.find((conversation) => conversation.id === conversationId)?.title;
+        ?.conversations.find((conversation) => conversation.id === conversationId)?.title;
       if (state.title && state.title !== savedTitle && state.title !== savingTitleRef.current) {
         savingTitleRef.current = state.title;
         setTitle.mutate({ conversationId, title: state.title });
@@ -760,7 +862,7 @@ function Chat({
   // Wait for initial history before allowing messages to be sent.
   const connected = agent.readyState === 1 && historyReady;
 
-  const uploadsUrl = `/pl/course/${courseId}/course_agent/conversations/${conversationId}/uploads`;
+  const uploadsUrl = `/${chatBase}/conversations/${conversationId}/uploads`;
   const { setStatus, setAttachments } = drafts;
   const { reset: resetDeny, mutateAsync: denyAsync } = deny;
   const offline = lifecycle?.status === 'offline';
@@ -888,7 +990,10 @@ function Chat({
   }
   const stickToBottom = useStickToBottom();
   // A stable transform lets memoized Markdown blocks skip re-rendering.
-  const linkTransform = useMemo(() => courseFileLinkTransform(courseId), [courseId]);
+  const linkTransform = useMemo(
+    () => courseFileLinkTransform(courseId, uploadsUrl),
+    [courseId, uploadsUrl],
+  );
 
   const canSend = connected && readyToSend && !responseActive && !sending;
   // Files reach the agent when a turn starts, so a message with files waits for the next one.
@@ -958,7 +1063,11 @@ function Chat({
             <Loading />
           )}
           {historyReady && !showInitialText && !sending && messages.length === 0 && (
-            <EmptyConversation courseShortName={courseShortName} onStart={starter.start} />
+            <EmptyConversation
+              workspace={workspace}
+              courseShortName={courseShortName}
+              onStart={starter.start}
+            />
           )}
           {messages.map((message, index) => (
             <Message
@@ -1080,7 +1189,7 @@ function Chat({
         }
         sendWhileRunning={canSteer && !tooLongToSteer}
         attachments={drafts.attachments}
-        approvalMode={approvalMode}
+        approvalMode={workspace.source === 'edit' ? approvalMode : null}
         stopDisabled={!connected || !canStop}
         onApprovalModeChange={changeApprovalMode}
         onAttach={drafts.add}

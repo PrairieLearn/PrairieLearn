@@ -3,7 +3,11 @@ import clsx from 'clsx';
 import { type ReactNode, Suspense, lazy, useState } from 'react';
 import { Alert, Button, Modal, Spinner } from 'react-bootstrap';
 
-import type { CourseActionResult, RequestChangesResult } from '@prairielearn/course-agent-types';
+import {
+  type CourseActionResult,
+  type RequestChangesResult,
+  canAutoApproveAction,
+} from '@prairielearn/course-agent-types';
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert } from '@prairielearn/trpc/react';
 
@@ -141,7 +145,9 @@ export function ReviewCard({
             entering={sawUndecided}
             disabled={decision.isPending}
             onDecision={decide}
-            onApproveAlways={() => setConfirmingAlways(true)}
+            onApproveAlways={
+              canAutoApproveAction(name) ? () => setConfirmingAlways(true) : undefined
+            }
           >
             {notices}
           </ActionReview>
@@ -243,7 +249,7 @@ function ActionReview({
   /** Notices about the request. */
   children: ReactNode;
   onDecision: (decision: 'approved' | 'denied') => void;
-  onApproveAlways: () => void;
+  onApproveAlways?: () => void;
 }) {
   const code = <code>{name}</code>;
   // The exact input stays available after the decision, so an uncertain outcome can be checked.
@@ -364,7 +370,7 @@ interface DecisionButtonsProps {
   canApprove: boolean;
   size?: 'sm';
   onDecision: (decision: 'approved' | 'denied') => void;
-  onApproveAlways: () => void;
+  onApproveAlways?: () => void;
 }
 
 function DecisionButtons({
@@ -384,14 +390,16 @@ function DecisionButtons({
       >
         Deny
       </Button>
-      <Button
-        variant="outline-primary"
-        size={size}
-        disabled={disabled || !canApprove}
-        onClick={onApproveAlways}
-      >
-        Always approve
-      </Button>
+      {onApproveAlways && (
+        <Button
+          variant="outline-primary"
+          size={size}
+          disabled={disabled || !canApprove}
+          onClick={onApproveAlways}
+        >
+          Always approve
+        </Button>
+      )}
       <Button size={size} disabled={disabled || !canApprove} onClick={() => onDecision('approved')}>
         Approve
       </Button>

@@ -12,6 +12,7 @@ import {
   type ApprovalMode,
   type PageCatalog,
   type ReviewDecision,
+  type ScoutWorkspace,
   ServiceReviewSchema,
 } from '@prairielearn/course-agent-types';
 import * as error from '@prairielearn/error';
@@ -33,10 +34,12 @@ export function buildCourseAgentServiceRequest(path: string) {
   };
 }
 
-const CreatedConversationSchema = z.object({ id: z.uuid() });
+// An older Worker can accept a workspace header but silently ignore its restrictions.
+const CreatedConversationSchema = z.object({ id: z.uuid(), workspaceVersion: z.literal(1) });
 
 /** Creates a conversation in Cloudflare and returns its service-generated ID; no agent turn runs yet. */
 export async function createCourseAgentConversation(binding: {
+  workspace: ScoutWorkspace;
   repository: string;
   branch: string;
   pages: PageCatalog;
@@ -50,44 +53,65 @@ export async function createLocalCourseAgentConversation(
   coursePath: string,
   pages: PageCatalog,
   approvalMode: ApprovalMode,
+  workspace: ScoutWorkspace,
 ): Promise<string> {
-  assert(config.devMode, 'Local course agent initialization is only available in development');
+  assert(
+    workspace.source !== 'edit' || config.devMode,
+    'Local course agent initialization is only available in development',
+  );
   const temporary = await temporaryDirectory({ unsafeCleanup: true });
   try {
-    const sourcePath = await realpath(coursePath);
     const repository = path.join(temporary.path, 'repository');
     const archive = path.join(temporary.path, 'source.tar.gz');
     await mkdir(repository);
-    const history = await execa(
-      'git',
-      ['rev-parse', '--show-prefix', '--symbolic-full-name', '--verify', 'HEAD'],
-      { cwd: sourcePath, reject: false },
-    );
     let directory = '.';
-    if (history.exitCode === 0) {
-      const [prefix, ref] = history.stdout.split('\n');
-      directory = prefix || '.';
-      await execa('git', ['init', '--initial-branch=local'], { cwd: repository });
-      // Keep the directory prefix so Git can filter the history without a second rewrite.
-      await execa('git', ['fast-export', `--refspec=${ref}:refs/heads/local`, 'HEAD', '--', '.'], {
-        cwd: sourcePath,
-        buffer: false,
-      }).pipe('git', ['fast-import', '--quiet'], { cwd: repository });
-      await execa('git', ['reset', '--mixed'], { cwd: repository });
+    if (workspace.source === 'edit') {
+      const sourcePath = await realpath(coursePath);
+      const history = await execa(
+        'git',
+        ['rev-parse', '--show-prefix', '--symbolic-full-name', '--verify', 'HEAD'],
+        { cwd: sourcePath, reject: false },
+      );
+
+      if (history.exitCode === 0) {
+        const [prefix, ref] = history.stdout.split('\n');
+        directory = prefix || '.';
+        await execa('git', ['init', '--initial-branch=local'], { cwd: repository });
+        // Keep the directory prefix so Git can filter the history without a second rewrite.
+        await execa(
+          'git',
+          ['fast-export', `--refspec=${ref}:refs/heads/local`, 'HEAD', '--', '.'],
+          {
+            cwd: sourcePath,
+            buffer: false,
+          },
+        ).pipe('git', ['fast-import', '--quiet'], { cwd: repository });
+        await execa('git', ['reset', '--mixed'], { cwd: repository });
+      }
+      await cp(sourcePath, path.join(repository, directory), {
+        recursive: true,
+        verbatimSymlinks: true,
+        filter: (entry) =>
+          !path
+            .relative(sourcePath, entry)
+            .split(path.sep)
+            .some((part) => ['.git', 'node_modules', '.venv', '__pycache__'].includes(part)),
+      });
     }
-    await cp(sourcePath, path.join(repository, directory), {
-      recursive: true,
-      verbatimSymlinks: true,
-      filter: (entry) =>
-        !path
-          .relative(sourcePath, entry)
-          .split(path.sep)
-          .some((part) => ['.git', 'node_modules', '.venv', '__pycache__'].includes(part)),
-    });
+    // Viewers receive the deployed course files without history, symlinks or a Git remote.
+    // Preview and data-only sessions start with an empty directory.
+    const viewer = workspace.source === 'read';
     await tar.create(
       {
         file: archive,
-        cwd: repository,
+        cwd: viewer ? coursePath : repository,
+        filter: (entry, stat) =>
+          !viewer ||
+          ('isFile' in stat &&
+            (stat.isFile() || stat.isDirectory()) &&
+            !entry
+              .split('/')
+              .some((part) => ['.git', 'node_modules', '.venv', '__pycache__'].includes(part))),
         gzip: true,
       },
       ['.'],
@@ -99,6 +123,7 @@ export async function createLocalCourseAgentConversation(
       // The body is the archive, so the catalog travels in a header.
       'X-PL-Pages': encodeURIComponent(JSON.stringify(pages)),
       'X-PL-Approval-Mode': approvalMode,
+      'X-PL-Workspace': JSON.stringify(workspace),
     });
   } finally {
     await temporary.cleanup();

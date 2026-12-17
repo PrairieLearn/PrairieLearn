@@ -3,11 +3,13 @@ import { Hono } from 'hono';
 
 import {
   ApprovalModeSchema,
+  ArtifactFilenameSchema,
   CreateConversationInput,
   MAX_ATTACHMENT_BYTES,
   MAX_THUMBNAIL_BYTES,
   PageCatalogSchema,
   ReviewDecisionInput,
+  ScoutWorkspaceSchema,
   SetApprovalModeInput,
   UUID_PATTERN,
 } from '@prairielearn/course-agent-types';
@@ -67,13 +69,23 @@ app.post('/conversations/local', async (c) => {
   if (!pages.success) return c.text('Invalid page catalog', 400);
   const approvalMode = ApprovalModeSchema.optional().safeParse(c.req.header('X-PL-Approval-Mode'));
   if (!approvalMode.success) return c.text('Invalid approval mode', 400);
+  let workspace;
+  try {
+    const header = c.req.header('X-PL-Workspace');
+    workspace = header ? ScoutWorkspaceSchema.parse(JSON.parse(header)) : undefined;
+  } catch {
+    return c.text('Invalid Scout workspace', 400);
+  }
+  if (workspace && workspace.source !== 'edit' && directory !== '.') {
+    return c.text('Invalid workspace directory', 400);
+  }
   const id = crypto.randomUUID();
   const archiveKey = `local-sources/${id}.tar.gz`;
   await c.env.CHECKPOINTS.put(archiveKey, c.req.raw.body);
   try {
     const conversation = await getAgentByName(c.env.Conversation, id);
     await conversation.initialize(
-      { type: 'local', archiveKey, directory },
+      { type: 'local', archiveKey, directory, workspace },
       pages.data,
       approvalMode.data,
     );
@@ -81,17 +93,19 @@ app.post('/conversations/local', async (c) => {
     await c.env.CHECKPOINTS.delete(archiveKey);
     throw error;
   }
-  return c.json({ id }, 201);
+  return c.json({ id, workspaceVersion: 1 }, 201);
 });
 
 app.post('/conversations', async (c) => {
   const input = CreateConversationInput.safeParse(await c.req.json().catch(() => null));
-  if (!input.success) return c.text('Invalid request', 400);
+  if (!input.success || (input.data.workspace && input.data.workspace.source !== 'edit')) {
+    return c.text('Invalid request', 400);
+  }
   const id = crypto.randomUUID();
   const conversation = await getAgentByName(c.env.Conversation, id);
   const { pages, approvalMode, ...source } = input.data;
   await conversation.initialize({ type: 'github', ...source }, pages, approvalMode);
-  return c.json({ id }, 201);
+  return c.json({ id, workspaceVersion: 1 }, 201);
 });
 
 const conversations = new Hono<{ Bindings: Env }>();
@@ -140,15 +154,17 @@ conversations.post('/:id/uploads', async (c) => {
     await conversation.releaseUpload(size);
     throw error;
   }
-  return c.json({ id }, 201);
+  return c.json({ id, workspaceVersion: 1 }, 201);
 });
 
 conversations.get('/:id/uploads/:uploadId', async (c) => {
   const upload = await c.env.CHECKPOINTS.get(uploadKey(c.req.param('id'), c.req.param('uploadId')));
   if (!upload) return c.notFound();
+  const filename = ArtifactFilenameSchema.safeParse(upload.customMetadata?.filename);
   return new Response(upload.body, {
     headers: {
       'Content-Type': 'application/octet-stream',
+      ...(filename.success ? { 'X-Scout-Filename': filename.data } : {}),
       'Content-Length': String(upload.size),
     },
   });

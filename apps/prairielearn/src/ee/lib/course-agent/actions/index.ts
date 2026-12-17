@@ -4,6 +4,7 @@ import type { CourseActionCatalog } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 import { runInTransactionAsync } from '@prairielearn/postgres';
 
+import { type PageAuthzData, hasRole } from '../../../../lib/authz-data-lib.js';
 import type { User } from '../../../../lib/db-types.js';
 
 import type { CourseAction } from './action.js';
@@ -42,16 +43,25 @@ export function resolveCourseAction(name: string): CourseAction | null {
 }
 
 /** The action list endpoint's response. */
-export function courseActionCatalog(): CourseActionCatalog {
+export function courseActionCatalog(
+  authz?: PageAuthzData,
+  editStudents = true,
+): CourseActionCatalog {
   return {
     actions: Object.fromEntries(
-      Object.entries(COURSE_AGENT_ACTIONS).map(([name, action]) => [
-        name,
-        {
-          description: action.description,
-          input: z.toJSONSchema(action.input),
-        },
-      ]),
+      Object.entries(COURSE_AGENT_ACTIONS)
+        .filter(
+          ([, a]) =>
+            (!authz || !a.courseRole || hasRole(authz, [a.courseRole])) &&
+            (!a.courseInstanceRole || editStudents),
+        )
+        .map(([name, action]) => [
+          name,
+          {
+            description: action.description,
+            input: z.toJSONSchema(action.input),
+          },
+        ]),
     ),
   };
 }
@@ -59,7 +69,12 @@ export function courseActionCatalog(): CourseActionCatalog {
 /** Runs an action as `user`, in a transaction, so a run that fails changes nothing. */
 export async function runCourseAction(
   name: string,
-  { user, course_id, input }: { user: User; course_id: string; input: unknown },
+  {
+    user,
+    course_id,
+    input,
+    administrator = false,
+  }: { administrator?: boolean; user: User; course_id: string; input: unknown },
 ) {
   const action = resolveCourseAction(name);
   if (!action) {
@@ -68,5 +83,5 @@ export async function runCourseAction(
       `Unknown action "${name}". Actions: ${Object.keys(COURSE_AGENT_ACTIONS).join(', ')}.`,
     );
   }
-  return await runInTransactionAsync(() => action.run(user, course_id, input));
+  return await runInTransactionAsync(() => action.run(user, course_id, input, administrator));
 }

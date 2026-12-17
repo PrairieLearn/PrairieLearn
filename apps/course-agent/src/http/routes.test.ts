@@ -24,6 +24,23 @@ describe('private course agent service', () => {
     expect(getAgentByName).not.toHaveBeenCalled();
   });
 
+  it('rejects GitHub provisioning for a read-only workspace', async () => {
+    const response = await app.request(
+      '/conversations',
+      {
+        method: 'POST',
+        headers: { Authorization: 'Bearer token', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          repository: 'org/course',
+          branch: 'master',
+          workspace: { source: 'read', preview: true, studentData: 'none' },
+        }),
+      },
+      { PL_SERVICE_TOKEN: 'token' } as Env,
+    );
+    expect(response.status).toBe(400);
+  });
+
   it('accepts the previous token during rotation', async () => {
     const response = await app.request(
       '/conversations/local',

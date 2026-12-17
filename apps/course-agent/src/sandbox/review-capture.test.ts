@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -44,7 +44,13 @@ function createSandbox(course: string) {
       output: async () => {
         const result = await execa(
           args[0],
-          args.slice(1).map((arg) => arg.replace('/workspace/session/course', course)),
+          args
+            .slice(1)
+            .map((arg) =>
+              arg
+                .replace('/workspace/session/course', course)
+                .replace('/workspace/session/artifacts', course),
+            ),
           {
             encoding: 'buffer',
             reject: false,
@@ -198,6 +204,28 @@ it('finds the base in a shallow clone after a fetch, and explains when history w
     await expect(sandbox.captureReview({ ...source, branch: 'missing' })).rejects.toThrow(
       'Sandbox command failed',
     );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it('exports regular reports but rejects links and paths outside the artifacts directory', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'pl-artifacts-'));
+  try {
+    const sandbox = createSandbox(directory);
+    await writeFile(path.join(directory, 'scores.csv'), 'score\n80\n');
+    await symlink('scores.csv', path.join(directory, 'link.csv'));
+    expect(Buffer.from(await sandbox.readArtifact('scores.csv')).toString()).toBe('score\n80\n');
+    await expect(sandbox.readArtifact('link.csv')).rejects.toThrow();
+    await expect(sandbox.readArtifact('../scores.csv')).rejects.toThrow();
+    await expect(
+      sandbox.captureReview({
+        type: 'local',
+        directory: '.',
+        archiveKey: 'source',
+        workspace: { source: 'read', studentData: 'none', preview: true },
+      }),
+    ).resolves.toHaveProperty('unsupported');
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
