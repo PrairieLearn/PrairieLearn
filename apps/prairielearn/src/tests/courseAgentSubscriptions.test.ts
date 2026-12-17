@@ -16,8 +16,6 @@ import { run as reconcileSubscriptions } from '../ee/cron/reconcileCourseAgentSu
 import * as stripeLib from '../ee/lib/billing/stripe.js';
 import {
   COURSE_AGENT_SUBSCRIPTION_METADATA_TYPE,
-  changeScoutRenewal,
-  getCourseAgentBillingStatus,
   sanitizeCourseAgentReturnPath,
   syncStripeCourseAgentSubscription,
 } from '../ee/lib/course-agent/subscriptions.js';
@@ -216,9 +214,7 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
       invoices: { list: vi.fn().mockResolvedValue({ data: [] }) },
       subscriptionSchedules: {
         retrieve: vi.fn(),
-        update: vi.fn(),
         release: vi.fn(),
-        create: vi.fn(),
       },
       subscriptions: {
         update: vi.fn(),
@@ -371,120 +367,6 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect(await selectOptionalLiveCourseAgentSubscriptionForUser(user.id)).toBeNull();
         expect(await reportUsage(conversation.agent_conversation_id, usageReport())).toMatchObject({
           status: 'limited',
-        });
-      },
-    );
-  });
-
-  test('replaces a pending renewal without changing access or losing the old selection on failure', async () => {
-    const user = await getOrCreateUser({
-      uid: 'scout-renewal@example.com',
-      name: 'Scout Renewal',
-      uin: 'scout-renewal',
-      email: 'scout-renewal@example.com',
-    });
-    const customerId = 'cus_renewal';
-    await execute(sql.set_stripe_customer, { uid: user.id, cid: customerId });
-    await withConfig(
-      { stripeSecretKey: 'sk_test_fake', courseAgentPlans: TEST_PLANS },
-      async () => {
-        const stripe = stubStripeClient();
-        const end = Math.floor(Date.now() / 1000) + 86400;
-        const max = {
-          ...makeStripeSubscription({
-            id: 'sub_renew',
-            customerId,
-            userId: user.id,
-            productId: MAX_PRODUCT_ID,
-            priceId: MAX_PRICE_ID,
-            currentPeriodEndUnix: end,
-          }),
-          discounts: ['di_existing'],
-        };
-        const canceled = { ...max, cancel_at: end, cancel_at_period_end: true };
-        const schedule = {
-          id: 'sched_renew',
-          subscription: max.id,
-          status: 'active',
-          end_behavior: 'cancel',
-          current_phase: { start_date: end - 1000, end_date: end },
-          phases: [
-            {
-              start_date: end - 1000,
-              end_date: end,
-              items: [{ price: MAX_PRICE_ID, discounts: [] }],
-              discounts: [{ discount: 'di_existing' }],
-              add_invoice_items: [],
-            },
-          ],
-        };
-        stripe.subscriptions.retrieve.mockResolvedValue(canceled);
-        const synced = await syncStripeCourseAgentSubscription({
-          subscriptionId: max.id,
-          context: { source: 'reconciliation' },
-        });
-        assert.isNotNull(synced);
-        const status = async () =>
-          getCourseAgentBillingStatus({
-            subscription: synced.saved,
-            customerId,
-            enabled: true,
-            view: 'catalog',
-          });
-        const changeVersion = (await status()).changeVersion;
-        assert.isNotNull(changeVersion);
-        const input = {
-          user: { ...user, stripe_customer_id: customerId },
-          targetPlanId: 'pro',
-          version: changeVersion,
-          amount: 2000,
-        };
-        stripe.subscriptionSchedules.create.mockResolvedValue(schedule);
-        stripe.subscriptionSchedules.update.mockRejectedValueOnce(new Error('network failure'));
-        await expect(changeScoutRenewal(input)).rejects.toThrow('network failure');
-        expect(stripe.subscriptions.update).not.toHaveBeenCalled();
-        expect(stripe.subscriptionSchedules.release).not.toHaveBeenCalled();
-        stripe.subscriptions.retrieve.mockResolvedValue({ ...canceled, schedule: schedule.id });
-        stripe.subscriptionSchedules.retrieve.mockResolvedValue(schedule);
-        await expect(changeScoutRenewal(input)).rejects.toThrow(/changed/);
-        const fresh = await status();
-        assert.isNotNull(fresh.changeVersion);
-        stripe.subscriptionSchedules.update.mockImplementationOnce(() => {
-          stripe.subscriptions.retrieve.mockResolvedValue({ ...max, schedule: schedule.id });
-          stripe.subscriptionSchedules.retrieve.mockResolvedValue({
-            ...schedule,
-            end_behavior: 'release',
-            phases: [
-              ...schedule.phases,
-              {
-                start_date: end,
-                items: [{ price: makeStripePrice(PRO_PRICE_ID, PRO_PRODUCT_ID, 2000) }],
-              },
-            ],
-          });
-        });
-        await changeScoutRenewal({ ...input, version: fresh.changeVersion });
-        expect(stripe.subscriptionSchedules.update).toHaveBeenLastCalledWith(
-          schedule.id,
-          expect.objectContaining({
-            end_behavior: 'release',
-            proration_behavior: 'none',
-            phases: [
-              expect.objectContaining({ discounts: [{ discount: 'di_existing' }], end_date: end }),
-              expect.objectContaining({ items: [{ price: PRO_PRICE_ID, quantity: 1 }] }),
-            ],
-          }),
-        );
-        expect(await status()).toMatchObject({ currentPlanId: 'max', scheduledPlanId: 'pro' });
-        expect(await selectOptionalLiveCourseAgentSubscriptionForUser(user.id)).toMatchObject({
-          plan_id: 'max',
-          access_ends_at: null,
-          usage_reset_at: synced.saved.usage_reset_at,
-        });
-        stripe.subscriptions.retrieve.mockResolvedValueOnce({ ...max, status: 'canceled' });
-        await syncStripeCourseAgentSubscription({
-          subscriptionId: max.id,
-          context: { source: 'reconciliation' },
         });
       },
     );
@@ -842,7 +724,11 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
 
         // Once subscribed to Pro, requesting Max uses Billing Portal subscription_update_confirm
         // instead of creating a duplicate Checkout subscription.
-        mockStripe.subscriptions.retrieve.mockResolvedValueOnce(proSub);
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce({
+          ...proSub,
+          cancel_at: cancelAt,
+          cancel_at_period_end: true,
+        });
         const upgradePortal = await trpcClient.courseAgentBilling.createPortalSession.mutate({
           targetPlanId: 'max',
           returnPath: '/pl/course/1/course_admin',
@@ -925,11 +811,8 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
         expect((await trpcClient.courseAgentBilling.status.query()).billing.currentPlanId).toBe(
           'max',
         );
-        mockStripe.subscriptions.retrieve.mockResolvedValueOnce({
-          ...maxSub,
-          schedule: 'sub_sched_test',
-        });
-        mockStripe.subscriptionSchedules.retrieve.mockResolvedValueOnce({
+        const scheduledMax = { ...maxSub, schedule: 'sub_sched_test' };
+        const downgrade = {
           current_phase: { end_date: 1800000000 },
           phases: [
             {
@@ -937,22 +820,62 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
               items: [{ price: makeStripePrice(PRO_PRICE_ID, PRO_PRODUCT_ID, 2000) }],
             },
           ],
-        });
+        };
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce(scheduledMax);
+        mockStripe.subscriptionSchedules.retrieve.mockResolvedValueOnce(downgrade);
         expect((await trpcClient.courseAgentBilling.details.query()).billing).toMatchObject({
           currentPlanId: 'max',
           scheduledPlanName: 'Pro',
           canChangePlan: true,
           canManageSubscription: true,
         });
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce(scheduledMax);
+        mockStripe.subscriptionSchedules.retrieve.mockResolvedValueOnce(downgrade);
+        await trpcClient.courseAgentBilling.createPortalSession.mutate({ targetPlanId: 'max' });
+        expect(mockStripe.billingPortal.sessions.create).toHaveBeenLastCalledWith({
+          customer: 'cus_created_test',
+          configuration: 'bpc_test_123',
+          return_url: expect.stringContaining('&manage=1'),
+        });
         mockStripe.subscriptions.retrieve.mockResolvedValueOnce({
           ...maxSub,
           cancel_at_period_end: true,
         });
-        await expect(
-          trpcClient.courseAgentBilling.createPortalSession.mutate({ targetPlanId: 'pro' }),
-        ).rejects.toThrow(/Refresh/);
+        await trpcClient.courseAgentBilling.createPortalSession.mutate({ targetPlanId: 'pro' });
+        expect(mockStripe.billingPortal.sessions.create).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            flow_data: expect.objectContaining({ type: 'subscription_update_confirm' }),
+          }),
+        );
+        expect(mockStripe.subscriptions.update).not.toHaveBeenCalled();
+        expect(mockStripe.subscriptionSchedules.release).not.toHaveBeenCalled();
 
         mockStripe.billingPortal.configurations.create.mockClear();
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce(scheduledMax);
+        await trpcClient.courseAgentBilling.createPortalSession.mutate({ targetPlanId: 'free' });
+        expect(mockStripe.billingPortal.sessions.create).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            customer: 'cus_created_test',
+            flow_data: expect.objectContaining({
+              type: 'subscription_cancel',
+              subscription_cancel: { subscription: maxSub.id },
+              after_completion: {
+                type: 'redirect',
+                redirect: { return_url: expect.stringContaining('&manage=1') },
+              },
+            }),
+          }),
+        );
+        expect(mockStripe.subscriptionSchedules.release).not.toHaveBeenCalled();
+        expect(mockStripe.subscriptions.update).not.toHaveBeenCalled();
+        mockStripe.subscriptions.retrieve.mockResolvedValueOnce({
+          ...maxSub,
+          customer: 'cus_other',
+        });
+        await expect(
+          trpcClient.courseAgentBilling.createPortalSession.mutate({ targetPlanId: 'free' }),
+        ).rejects.toThrow(/Refresh/);
+
         const generalPortal = await trpcClient.courseAgentBilling.createPortalSession.mutate({
           returnPath: '/pl/settings',
         });
@@ -980,6 +903,18 @@ describe('Course agent subscriptions', { timeout: 60_000, concurrent: false }, (
             expect(subStatus.billing.canChangePlan).toBe(true);
             expect(subStatus.billing.canUpgrade).toBe(false);
             expect(subStatus.billing.canManageSubscription).toBe(true);
+            mockStripe.subscriptions.retrieve.mockResolvedValueOnce(maxSub);
+            await trpcClient.courseAgentBilling.createPortalSession.mutate({
+              targetPlanId: 'free',
+            });
+            expect(mockStripe.billingPortal.sessions.create).toHaveBeenLastCalledWith(
+              expect.objectContaining({
+                flow_data: expect.objectContaining({ type: 'subscription_cancel' }),
+              }),
+            );
+            await expect(
+              trpcClient.courseAgentBilling.createPortalSession.mutate({ targetPlanId: 'pro' }),
+            ).rejects.toThrow(/not enabled/);
 
             mockStripe.subscriptions.retrieve.mockResolvedValueOnce({
               ...maxSub,

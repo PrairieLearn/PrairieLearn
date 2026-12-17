@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
 import type Stripe from 'stripe';
@@ -59,7 +58,6 @@ export interface CourseAgentBillingStatus {
   canChangePlan: boolean;
   scheduledPlanName: string | null;
   scheduledPlanId: string | null;
-  changeVersion: string | null;
 }
 
 function courseAgentSubscriptionsConfigured(): boolean {
@@ -424,25 +422,8 @@ async function readRenewal(remote: Stripe.Subscription) {
       : product
         ? findCourseAgentPlanByStripeProductId(typeof product === 'string' ? product : product.id)
         : null;
-  // Don't let a confirmation in an older tab overwrite a newer selection or renewal.
-  const version = createHash('sha256')
-    .update(
-      JSON.stringify([
-        remote.id,
-        remote.status,
-        remote.items.data[0].price.id,
-        extractSubscriptionItemDetails(remote)?.currentPeriodEnd,
-        remote.cancel_at,
-        remote.cancel_at_period_end,
-        schedule?.id,
-        schedule?.end_behavior,
-        schedule?.current_phase,
-        remote.discounts,
-        typeof price === 'string' ? price : price?.id,
-      ]),
-    )
-    .digest('hex');
-  return { schedule, scheduledPlan, version };
+  const nextPriceId = typeof price === 'string' ? price : price?.id;
+  return { schedule, scheduledPlan, nextPriceId };
 }
 
 /** Ordinary Scout use only reads the local grant. Billing screens opt into Stripe details. */
@@ -524,13 +505,11 @@ export async function getCourseAgentBillingStatus({
     plans,
     scheduledPlanName: renewal?.scheduledPlan?.name ?? null,
     scheduledPlanId: renewal?.scheduledPlan?.id ?? null,
-    changeVersion: renewal?.version ?? null,
     canChangePlan: changesAllowed,
     canManageSubscription: Boolean(config.stripeSecretKey && subscription),
     canUpgrade:
       enabled &&
       changesAllowed &&
-      !subscription?.access_ends_at &&
       config.courseAgentPlans.some((p) => p.sessionLimitDollars > plan.sessionLimitDollars),
   };
 }
@@ -741,6 +720,29 @@ export async function createCourseAgentPortalSession({
   }
   const stripe = getStripeClient();
 
+  const manageReturnUrl = `${host}/pl/course_agent/billing/return?subscription_id=${encodeURIComponent(activeSub.stripe_subscription_id)}&manage=1&return_to=${encodeURIComponent(safeReturnPath)}`;
+
+  if (targetPlanId === 'free') {
+    const remote = await stripe.subscriptions.retrieve(activeSub.stripe_subscription_id);
+    if (
+      getStripeCustomerId(remote.customer) !== freshUser.stripe_customer_id ||
+      isTerminal(remote.status)
+    ) {
+      throw new HttpStatusError(400, 'Refresh your settings to review your subscription.');
+    }
+    const session = await stripe.billingPortal.sessions.create({
+      customer: freshUser.stripe_customer_id,
+      configuration: await getOrCreateCourseAgentPortalConfigurationId(),
+      return_url: manageReturnUrl,
+      flow_data: {
+        type: 'subscription_cancel',
+        subscription_cancel: { subscription: remote.id },
+        after_completion: { type: 'redirect', redirect: { return_url: manageReturnUrl } },
+      },
+    });
+    return { url: session.url };
+  }
+
   if (targetPlanId) {
     if (!['active', 'trialing'].includes(activeSub.status)) {
       throw new HttpStatusError(
@@ -753,9 +755,6 @@ export async function createCourseAgentPortalSession({
       throw new HttpStatusError(400, 'Unknown Scout plan.');
     }
     const currentPlan = getCourseAgentPlan(activeSub.plan_id);
-    if (targetPlan.id === currentPlan.id) {
-      throw new HttpStatusError(400, 'This is already your Scout plan.');
-    }
     const downgrade = targetPlan.sessionLimitDollars < currentPlan.sessionLimitDollars;
     const [stripeSub, targetPrice] = await Promise.all([
       stripe.subscriptions.retrieve(activeSub.stripe_subscription_id),
@@ -770,8 +769,6 @@ export async function createCourseAgentPortalSession({
     if (
       stripeSub.pending_update ||
       stripeSub.items.data.length !== 1 ||
-      stripeSub.cancel_at ||
-      stripeSub.cancel_at_period_end ||
       productId !== currentPlan.stripeProductId ||
       stripeSub.status !== activeSub.status ||
       getStripeCustomerId(stripeSub.customer) !== freshUser.stripe_customer_id
@@ -781,12 +778,32 @@ export async function createCourseAgentPortalSession({
         'Your subscription changed. Refresh your settings before upgrading.',
       );
     }
+    // Stripe exposes "Cancel change" in the full portal only when scheduled
+    // updates are enabled. A confirmation link to the current price is invalid.
+    if (targetPlan.id === currentPlan.id) {
+      const { scheduledPlan, nextPriceId } = await readRenewal(stripeSub);
+      if (!scheduledPlan?.stripeProductId || !nextPriceId) {
+        throw new HttpStatusError(400, 'This is already your Scout plan.');
+      }
+      const configuration = await getOrCreateCourseAgentPortalConfigurationId([
+        { productId, priceId: item.price.id },
+        { productId: scheduledPlan.stripeProductId, priceId: nextPriceId },
+      ]);
+      const session = await stripe.billingPortal.sessions.create({
+        customer: freshUser.stripe_customer_id,
+        configuration,
+        return_url: manageReturnUrl,
+      });
+      return { url: session.url };
+    }
     if (stripeSub.schedule) {
       // After a downgrade takes effect Stripe can retain the final phase for
       // another month. It has no future changes, but blocks portal upgrades.
       await doWithLock(`scout:renewal:${user.id}`, { timeout: 10000 }, async () => {
         const { schedule } = await readRenewal(stripeSub);
         if (
+          stripeSub.cancel_at ||
+          stripeSub.cancel_at_period_end ||
           schedule?.status !== 'active' ||
           schedule.subscription !== stripeSub.id ||
           schedule.end_behavior !== 'release' ||
@@ -833,9 +850,6 @@ export async function createCourseAgentPortalSession({
     return { url: session.url };
   }
 
-  // Refresh scheduled cancellations and reversals even if the webhook is delayed.
-  const manageReturnUrl = `${host}/pl/course_agent/billing/return?subscription_id=${encodeURIComponent(activeSub.stripe_subscription_id)}&manage=1&return_to=${encodeURIComponent(safeReturnPath)}`;
-  // Plan changes start in the Scout picker, where we can show the current selection.
   const configurationId = await getOrCreateCourseAgentPortalConfigurationId();
   const session = await stripe.billingPortal.sessions.create({
     customer: freshUser.stripe_customer_id,
@@ -843,148 +857,4 @@ export async function createCourseAgentPortalSession({
     return_url: manageReturnUrl,
   });
   return { url: session.url };
-}
-
-// Stripe's portal can start a downgrade but cannot replace a pending one. Only
-// edit the next renewal here. Stripe still handles all immediate purchases.
-export async function changeScoutRenewal({
-  user,
-  targetPlanId,
-  version,
-  amount,
-}: {
-  user: User;
-  targetPlanId: string;
-  version: string;
-  amount: number;
-}) {
-  const stripe = getStripeClient();
-  const conflict = () =>
-    new HttpStatusError(400, 'Your subscription changed. Reopen the plan picker to review it.');
-  const subscriptionId = await doWithLock(
-    `scout:renewal:${user.id}`,
-    { timeout: 10000 },
-    async () => {
-      const local = await selectOptionalLiveCourseAgentSubscriptionForUser(user.id);
-      if (!local) throw conflict();
-      const remote = await stripe.subscriptions.retrieve(local.stripe_subscription_id);
-      const item = remote.items.data[0];
-      const current = findCourseAgentPlanById(local.plan_id);
-      const target = findCourseAgentPlanById(targetPlanId);
-      const details = extractSubscriptionItemDetails(remote);
-      if (
-        !current ||
-        !target ||
-        !details?.currentPeriodEnd ||
-        details.currentPeriodEnd.getTime() <= Date.now() ||
-        remote.items.data.length !== 1 ||
-        (item.quantity ?? 1) !== 1 ||
-        (remote.status !== 'active' && remote.status !== 'trialing') ||
-        remote.pending_update ||
-        remote.status !== local.status ||
-        current.stripeProductId !== details.stripeProductId ||
-        !user.stripe_customer_id ||
-        getStripeCustomerId(remote.customer) !== user.stripe_customer_id ||
-        (remote.metadata.prairielearn_user_id &&
-          remote.metadata.prairielearn_user_id !== user.id) ||
-        target.sessionLimitDollars > current.sessionLimitDollars ||
-        (remote.cancel_at && remote.cancel_at * 1000 !== details.currentPeriodEnd.getTime())
-      ) {
-        throw conflict();
-      }
-
-      const renewal = await readRenewal(remote);
-      const next = renewal.scheduledPlan ?? current;
-      if (renewal.version !== version || next.id === target.id) throw conflict();
-      let schedule = renewal.schedule;
-      const periodEnd = details.currentPeriodEnd.getTime() / 1000;
-      if (
-        schedule &&
-        (schedule.status !== 'active' ||
-          schedule.subscription !== remote.id ||
-          schedule.current_phase?.end_date !== periodEnd ||
-          schedule.phases.filter((phase) => phase.start_date >= periodEnd).length > 1 ||
-          (!renewal.scheduledPlan &&
-            schedule.phases.some((phase) => phase.start_date >= periodEnd)))
-      ) {
-        throw conflict();
-      }
-
-      if (target.id === current.id) {
-        if (amount !== item.price.unit_amount) throw conflict();
-        if (schedule) await stripe.subscriptionSchedules.release(schedule.id);
-        else await stripe.subscriptions.update(remote.id, { cancel_at_period_end: false });
-      } else if (!schedule && target.id === 'free') {
-        await stripe.subscriptions.update(remote.id, { cancel_at_period_end: true });
-      } else {
-        const price = target.stripeProductId
-          ? await getRecurringPriceForProduct(target.stripeProductId)
-          : null;
-        if (
-          price &&
-          (price.unitAmountCents !== amount ||
-            price.unitAmountCents >= recurringPrice(item.price).unitAmountCents)
-        ) {
-          throw conflict();
-        }
-
-        // Migrating an existing cancellation preserves its cutoff. Never undo
-        // cancellation first: failure of the second call must not restart billing.
-        if (!schedule) {
-          if (!remote.cancel_at_period_end) throw conflict();
-          schedule = await stripe.subscriptionSchedules.create({ from_subscription: remote.id });
-          if (schedule.end_behavior !== 'cancel') throw conflict();
-        }
-        const phase = schedule.current_phase;
-        const active = schedule.phases.find((p) => p.start_date === phase?.start_date);
-        if (
-          !phase ||
-          phase.end_date !== periodEnd ||
-          !active ||
-          active.items.length !== 1 ||
-          active.add_invoice_items.length ||
-          active.items[0].discounts.length ||
-          active.items[0].tax_rates?.length ||
-          active.default_tax_rates?.length ||
-          active.automatic_tax?.enabled ||
-          active.trial_end ||
-          active.default_payment_method ||
-          active.transfer_data ||
-          active.application_fee_percent ||
-          active.on_behalf_of ||
-          active.billing_thresholds
-        ) {
-          throw conflict();
-        }
-        // Reuse existing discounts so a schedule edit cannot restart a coupon's duration.
-        const discounts = remote.discounts.map((d) => ({
-          discount: typeof d === 'string' ? d : d.id,
-        }));
-        if (active.discounts.length && !discounts.length) throw conflict();
-        await stripe.subscriptionSchedules.update(schedule.id, {
-          end_behavior: price ? 'release' : 'cancel',
-          proration_behavior: 'none',
-          phases: [
-            {
-              start_date: phase.start_date,
-              end_date: periodEnd,
-              discounts,
-              items: [{ price: item.price.id, quantity: 1 }],
-            },
-            ...(price ? [{ discounts, items: [{ price: price.priceId, quantity: 1 }] }] : []),
-          ],
-        });
-      }
-      return remote.id;
-    },
-  );
-  const synced = await syncStripeCourseAgentSubscription({
-    subscriptionId,
-    user,
-    agentUserId: user.id,
-    context: { source: 'plan_change' },
-  });
-  if (!synced) throw conflict();
-  const renewal = await readRenewal(synced.remote);
-  if ((renewal.scheduledPlan?.id ?? synced.saved.plan_id) !== targetPlanId) throw conflict();
 }

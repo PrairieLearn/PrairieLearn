@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { HttpStatusError } from '@prairielearn/error';
 
 import {
-  changeScoutRenewal,
   courseAgentSubscriptionsEnabled,
   createCourseAgentCheckoutSession,
   createCourseAgentPortalSession,
@@ -27,7 +26,6 @@ export interface CourseAgentBillingError {
   Catalog: never;
   CreateCheckout: never;
   CreatePortalSession: never;
-  ChangeRenewal: never;
 }
 
 const BillingPlanOptionSchema = z.object({
@@ -58,7 +56,6 @@ const BillingStatusOutputSchema = z.object({
     canChangePlan: z.boolean(),
     scheduledPlanName: z.string().nullable(),
     scheduledPlanId: z.string().nullable(),
-    changeVersion: z.string().nullable(),
   }),
   limits: z.array(CourseAgentUsageLimitSchema),
 });
@@ -156,7 +153,7 @@ const createPortalSession = billingProcedure
   )
   .output(z.object({ url: z.string() }))
   .mutation(async ({ ctx, input }) => {
-    if (input.targetPlanId) {
+    if (input.targetPlanId && input.targetPlanId !== 'free') {
       const enabled = await courseAgentSubscriptionsEnabled({
         institution_id: ctx.authn_user.institution_id,
         user_id: ctx.authn_user.id,
@@ -177,35 +174,7 @@ const createPortalSession = billingProcedure
     }
   });
 
-// oxlint-disable-next-line @prairielearn/require-trpc-permission-middleware
-const changeRenewal = billingProcedure
-  .input(
-    z.object({
-      targetPlanId: z.string().min(1),
-      version: z.string().length(64),
-      amount: z.number().int().nonnegative(),
-    }),
-  )
-  .mutation(async ({ ctx, input }) => {
-    const user = ctx.authn_user;
-    if (
-      input.targetPlanId !== 'free' &&
-      !(await courseAgentSubscriptionsEnabled({
-        user_id: user.id,
-        institution_id: user.institution_id,
-      }))
-    ) {
-      throw new TRPCError({ code: 'FORBIDDEN', message: 'Scout subscriptions are not enabled.' });
-    }
-    try {
-      await changeScoutRenewal({ user, ...input });
-    } catch (err) {
-      rethrowBillingError(err);
-    }
-  });
-
 export const courseAgentBillingRouter = t.router({
-  changeRenewal,
   status: billingStatus('status'),
   details: billingStatus('details'),
   catalog: billingStatus('catalog'),

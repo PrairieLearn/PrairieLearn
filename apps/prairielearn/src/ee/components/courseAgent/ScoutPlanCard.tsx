@@ -94,8 +94,8 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
                     <span className="fw-semibold fs-5">{billing.currentPlanName}</span>
                     {subscription && <SubscriptionStatusBadge status={subscription.status} />}
                   </div>
-                  <div className="small text-body-secondary mt-1">
-                    {subscription ? (
+                  <div className="small text-body-secondary">
+                    {subscription && (
                       <>
                         {subscription.unitAmountCents != null && subscription.interval && (
                           <>
@@ -111,8 +111,6 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
                             ? `Switches to Free on ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })}`
                             : `${billing.scheduledPlanName ? 'Switches to ' + billing.scheduledPlanName + ' on' : 'Renews'} ${formatDateFriendly(subscription.currentPeriodEnd, timezone, { dateOnly: true, includeTz: false })}`)}
                       </>
-                    ) : (
-                      'Standard usage limits across all your courses'
                     )}
                   </div>
                 </div>
@@ -141,7 +139,7 @@ export function ScoutPlanCard({ timezone }: { timezone: string }) {
               </div>
 
               {windows.length > 0 && (
-                <div className="row g-3 mt-0">
+                <div className="row gx-3 gy-2 mt-0">
                   {windows.map((entry) => (
                     <div key={entry.window} className="col-12 col-md-6">
                       <div className="d-flex align-items-baseline justify-content-between gap-2 mb-1 small">

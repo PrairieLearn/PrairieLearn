@@ -151,13 +151,13 @@ Stripe owns prices, invoices, Checkout, proration, payment retries, cancellation
 | Any paid tier to Free              | End of the paid period                    | Carry usage forward |
 | Replace or undo a scheduled change | Original renewal date                     | No reset            |
 
-Settings and the plan picker read the next phase and date from Stripe. Selecting Free cancels renewal. Selecting **Keep** restores renewal on the current plan. To upgrade a plan scheduled to end, first explicitly keep it. Abandoning an upgrade must never silently restore renewal.
+Settings and the plan picker read the next phase and date from Stripe. New subscribers use Checkout. For existing subscriptions, PL opens Stripe's hosted confirmation for the selected price or cancellation (Free). Selecting the current plan with a pending change opens the portal to undo it. PL never clears a cancellation before an upgrade. Leaving the confirmation without paying preserves the cancellation.
 
-Stripe Checkout and the customer portal confirm purchases and initial paid plan changes. The portal restricts changes to scheduled subscriptions, so PL also offers a confirmation for cancellation, reversal and replacing a pending change. PL checks the selection against a fresh Stripe snapshot before editing the schedule. For example, a Max user can choose Pro, then Free, then Pro. Only the final confirmed choice takes effect. If attaching a schedule to a cancellation succeeds but changing the next phase fails, the schedule still ends in cancellation. Refresh settings after an interrupted request to see what Stripe accepted.
+A Max user can schedule Pro, select Free, then select Pro again. Stripe replaces the previous choice on confirmation. Max stays active until renewal. After a downgrade takes effect, Stripe can retain a final schedule phase that blocks upgrades. PL releases only a completed transition with no future phase or cancellation before opening the upgrade flow.
 
 ### What PrairieLearn manages
 
-Scout needs the user's plan on every limit check. One local query selects the eligible grant and sums usage reports across courses for both fixed windows. We store neither window totals nor a future plan. An upgrade sets `usage_reset_at` once. Each sum starts at the later of the window boundary and the most recent reset, even after cancellation. A downgrade can leave someone over the lower limit.
+Scout needs the user's plan on every limit check. One local query selects the eligible grant and sums usage reports across courses for both fixed windows. We store neither window totals nor a future plan. An upgrade sets `usage_reset_at` once. Each sum starts at the later of the window boundary and the most recent reset, even after cancellation. After a downgrade, meters cap at 100% and new requests wait until both windows have capacity.
 
 PL stores the user, Stripe subscription ID, last granted plan, Stripe status, reset timestamp and scheduled access cutoff. Free requires no subscription row. The cutoff prevents a delayed cancellation webhook from extending paid access. A missed reversal can temporarily remove paid access, and a missed downgrade can temporarily leave higher limits in place.
 
