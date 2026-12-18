@@ -7,6 +7,13 @@ export interface ResLocalsDate {
   true_req_date: Date;
 }
 
+/** Preserves the emulated clock while accounting for time spent processing this request. */
+export function getCurrentRequestDate(
+  locals: Pick<ResLocalsDate, 'req_date' | 'true_req_date'>,
+): Date {
+  return new Date(Date.now() + locals.req_date.getTime() - locals.true_req_date.getTime());
+}
+
 export default function (req: Request, res: Response, next: NextFunction) {
   res.locals.req_date = new Date();
   res.locals.true_req_date = res.locals.req_date;

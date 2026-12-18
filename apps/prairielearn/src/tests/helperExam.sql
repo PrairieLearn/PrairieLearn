@@ -27,9 +27,9 @@ WITH
   ),
   created_session AS (
     INSERT INTO
-      pt_sessions (date)
+      pt_sessions (date, lockdown_browser_enabled)
     VALUES
-      ($access_start)
+      ($access_start, $lockdown_browser)
     RETURNING
       *
   ),

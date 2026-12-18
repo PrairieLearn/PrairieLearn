@@ -1,12 +1,12 @@
-import { type Response } from 'express';
-
+import type { CourseInstancePageAuthzData } from '../../../lib/authz-data-lib.js';
 import {
+  type Course,
   type CourseInstance,
   CourseInstanceSchema,
   type Institution,
   InstitutionSchema,
-  QuestionSchema,
-  UserSchema,
+  type Question,
+  type User,
 } from '../../../lib/db-types.js';
 import { features } from '../../../lib/features/index.js';
 import {
@@ -20,7 +20,12 @@ import { type PlanFeatureName, planGrantsMatchPlanFeatures } from './plans-types
 
 type ResLocals = Record<string, any>;
 
-function userHasRole(authz_data: any) {
+type AuthenticatedCourseRoles = Pick<
+  CourseInstancePageAuthzData,
+  'authn_course_role' | 'authn_course_instance_role'
+>;
+
+function userHasRole(authz_data: AuthenticatedCourseRoles) {
   // We won't check plan grants if the user has a specific role in the course
   // or course instance. We always grant instructor-like users access to all
   // features.
@@ -83,12 +88,21 @@ export async function checkPlanGrants({
   return planGrantsMatchPlanFeatures(planGrantNames, requiredPlans);
 }
 
-export async function checkPlanGrantsForQuestion(res: Response) {
-  if (userHasRole(res.locals.authz_data)) {
+export async function checkPlanGrantsForQuestion(
+  locals: {
+    authz_data: AuthenticatedCourseRoles;
+    institution: Institution;
+    course: Course;
+    course_instance: CourseInstance;
+    authn_user: User;
+    user: User;
+  },
+  question: Question,
+) {
+  if (userHasRole(locals.authz_data)) {
     return true;
   }
 
-  const question = QuestionSchema.parse(res.locals.question);
   const requiredFeatures: PlanFeatureName[] = [];
   if (question.external_grading_image != null) {
     requiredFeatures.push('external-grading');
@@ -104,22 +118,15 @@ export async function checkPlanGrantsForQuestion(res: Response) {
 
   // For the time being, put this behind a feature flag so that we can land
   // this change before we've created plan grants for all existing institutions.
-  const shouldCheck = await features.enabledFromLocals(
-    'enforce-plan-grants-for-questions',
-    res.locals,
-  );
+  const shouldCheck = await features.enabledFromLocals('enforce-plan-grants-for-questions', locals);
   if (!shouldCheck) {
     return true;
   }
 
-  const institution = InstitutionSchema.parse(res.locals.institution);
-  const course_instance = CourseInstanceSchema.parse(res.locals.course_instance);
-  const user = UserSchema.parse(res.locals.user);
-
   const planGrants = await getPlanGrantsForPartialContexts({
-    institution_id: institution.id,
-    course_instance_id: course_instance.id,
-    user_id: user.id,
+    institution_id: locals.institution.id,
+    course_instance_id: locals.course_instance.id,
+    user_id: locals.user.id,
   });
 
   return planGrantsMatchFeatures(planGrants, requiredFeatures);

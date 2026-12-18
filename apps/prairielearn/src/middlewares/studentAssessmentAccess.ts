@@ -102,6 +102,26 @@ export default asyncHandler(async (req, res, next) => {
   next();
 });
 
+export function hasCorrectAssessmentPassword(
+  req: Request,
+  password: string | null | undefined,
+): boolean {
+  if (!password) {
+    // No password is required.
+    return true;
+  }
+
+  if (req.cookies.pl2_assessmentpw == null) {
+    // The user has not entered a password yet.
+    return false;
+  }
+
+  const pwData = getCheckedSignedTokenData(req.cookies.pl2_assessmentpw, config.secretKey, {
+    maxAge: 24 * 60 * 60 * 1000,
+  });
+  return pwData?.password === password;
+}
+
 /**
  * Checks if the given request has the correct password. If not, redirects to
  * a password input page.
@@ -110,32 +130,10 @@ export default asyncHandler(async (req, res, next) => {
  * function returns `false`, the caller should not continue with the request.
  */
 export function checkPasswordOrRedirect(req: Request, res: Response): boolean {
-  if (!res.locals.authz_result?.password) {
-    // No password is required.
-    return true;
-  }
+  if (hasCorrectAssessmentPassword(req, res.locals.authz_result?.password)) return true;
 
-  if (req.cookies.pl2_assessmentpw == null) {
-    // The user has not entered a password yet.
-    badPassword(req, res);
-    return false;
-  }
-
-  const pwData = getCheckedSignedTokenData(req.cookies.pl2_assessmentpw, config.secretKey, {
-    maxAge: 24 * 60 * 60 * 1000,
-  });
-  if (pwData == null || pwData.password !== res.locals.authz_result.password) {
-    // The password is incorrect or the cookie is expired.
-    badPassword(req, res);
-    return false;
-  }
-
-  // The password is correct and not expired!
-  return true;
-}
-
-function badPassword(req: Request, res: Response) {
   logger.verbose(`invalid password attempt for ${res.locals.user.uid}`);
   setCookie(res, ['pl_pw_origUrl', 'pl2_pw_original_url'], req.originalUrl);
   res.redirect('/pl/password');
+  return false;
 }
