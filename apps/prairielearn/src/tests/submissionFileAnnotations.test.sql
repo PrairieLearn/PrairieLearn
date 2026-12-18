@@ -12,10 +12,10 @@ WITH
         variant_seed
       )
     SELECT
-      iq.id,
+      iq.id AS instance_question_id,
       q.course_id,
       1,
-      q.id,
+      q.id AS question_id,
       1,
       1,
       'annotation-test'
