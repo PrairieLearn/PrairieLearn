@@ -1,3 +1,5 @@
+import { executeScripts, parseHTMLElement } from '@prairielearn/browser-utils';
+
 const INSTANCE_QUESTION_GRADING_PANEL_UPDATE_EVENT = 'instance-question-grading-panel-update';
 
 export interface InstanceQuestionGradingPanelUpdate<T> {
@@ -5,40 +7,47 @@ export interface InstanceQuestionGradingPanelUpdate<T> {
   preserveValues: boolean;
 }
 
-interface DocumentWithPendingGradingPanelUpdate extends Document {
-  prairieLearnPendingGradingPanelUpdate?: InstanceQuestionGradingPanelUpdate<unknown>;
+interface DocumentWithGradingPanelUpdate extends Document {
+  prairieLearnLatestGradingPanelUpdate?: InstanceQuestionGradingPanelUpdate<unknown>;
 }
 
-/**
- * Sends data between the independently hydrated rubric/AI controls and grading panel.
- *
- * A pending value closes a small hydration race: an AI job can complete before the grading
- * panel has subscribed to the event. The active subscriber consumes the value synchronously, so
- * it is only retained when no grading panel is ready yet.
- */
+export function replaceSubmissionPanel({
+  submissionId,
+  submissionPanel,
+}: {
+  submissionId?: string;
+  submissionPanel?: string;
+}) {
+  if (!submissionId || !submissionPanel) return;
+  const previous = document.getElementById(`submission-${submissionId}`);
+  if (!previous) return;
+  const panel = parseHTMLElement<HTMLElement>(document, submissionPanel);
+  previous.replaceWith(panel);
+  executeScripts(panel);
+  return panel;
+}
+
+// An AI job or rubric edit can finish before every grading-page island has hydrated.
+// Retain the latest update so each subscriber receives it when it mounts.
 export function dispatchInstanceQuestionGradingPanelUpdate<T>(
   detail: InstanceQuestionGradingPanelUpdate<T>,
 ): void {
-  const target = document as DocumentWithPendingGradingPanelUpdate;
-  target.prairieLearnPendingGradingPanelUpdate = detail;
+  const target = document as DocumentWithGradingPanelUpdate;
+  target.prairieLearnLatestGradingPanelUpdate = detail;
   document.dispatchEvent(new CustomEvent(INSTANCE_QUESTION_GRADING_PANEL_UPDATE_EVENT, { detail }));
 }
 
 export function subscribeToInstanceQuestionGradingPanelUpdates<T>(
   callback: (detail: InstanceQuestionGradingPanelUpdate<T>) => void,
 ): () => void {
-  const target = document as DocumentWithPendingGradingPanelUpdate;
+  const target = document as DocumentWithGradingPanelUpdate;
   const handleUpdate = (event: Event) => {
-    delete target.prairieLearnPendingGradingPanelUpdate;
     callback((event as CustomEvent<InstanceQuestionGradingPanelUpdate<T>>).detail);
   };
 
   document.addEventListener(INSTANCE_QUESTION_GRADING_PANEL_UPDATE_EVENT, handleUpdate);
-  const pendingUpdate = target.prairieLearnPendingGradingPanelUpdate;
-  if (pendingUpdate) {
-    delete target.prairieLearnPendingGradingPanelUpdate;
-    callback(pendingUpdate as InstanceQuestionGradingPanelUpdate<T>);
-  }
+  const latest = target.prairieLearnLatestGradingPanelUpdate;
+  if (latest) callback(latest as InstanceQuestionGradingPanelUpdate<T>);
 
   return () =>
     document.removeEventListener(INSTANCE_QUESTION_GRADING_PANEL_UPDATE_EVENT, handleUpdate);

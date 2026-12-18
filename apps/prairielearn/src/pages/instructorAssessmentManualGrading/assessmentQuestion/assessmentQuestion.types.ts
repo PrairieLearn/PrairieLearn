@@ -13,6 +13,7 @@ import {
 export const InstanceQuestionRowSchema = z.object({
   instance_question: StaffInstanceQuestionSchema,
   assessment_open: z.boolean(),
+  has_unpublished_changes: z.boolean(),
   uid: z.string().nullable(),
   uid_list: z.array(z.string()),
   user: StaffUserSchema.nullable(),
@@ -39,6 +40,17 @@ export type InstanceQuestionRowWithAIGradingStats = z.infer<
   typeof InstanceQuestionRowWithAIGradingStatsSchema
 >;
 
-// Grading status values for filtering
-export const GRADING_STATUS_VALUES = ['Requires grading', 'Graded'] as const;
+export const GRADING_STATUS_VALUES = [
+  'Requires grading',
+  'Grading in progress',
+  'Graded',
+  'Graded, changes pending',
+] as const;
 export type GradingStatusValue = (typeof GRADING_STATUS_VALUES)[number];
+
+export function getGradingStatus(row: InstanceQuestionRowWithAIGradingStats): GradingStatusValue {
+  if (row.instance_question.requires_manual_grading) {
+    return row.has_unpublished_changes ? 'Grading in progress' : 'Requires grading';
+  }
+  return row.has_unpublished_changes ? 'Graded, changes pending' : 'Graded';
+}

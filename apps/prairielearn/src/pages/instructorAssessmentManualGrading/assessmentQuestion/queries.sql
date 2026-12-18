@@ -29,7 +29,9 @@ WITH
       iq.assessment_question_id = $assessment_question_id
     ORDER BY
       iq.id ASC,
-      s.date DESC
+      v.date DESC,
+      s.date DESC,
+      s.id DESC
   ),
   rubric_items_agg AS MATERIALIZED (
     SELECT
@@ -86,6 +88,17 @@ WITH
 SELECT
   to_jsonb(iq.*) AS instance_question,
   ai.open AS assessment_open,
+  $include_draft_status
+  AND EXISTS (
+    SELECT
+      1
+    FROM
+      latest_submissions AS ls
+      JOIN manual_grading_drafts AS d ON d.submission_id = ls.submission_id
+    WHERE
+      ls.instance_question_id = iq.id
+      AND d.grade IS NOT NULL
+  ) AS has_unpublished_changes,
   COALESCE(u.uid, array_to_string(gul.uid_list, ', ')) AS uid,
   COALESCE(gul.uid_list, ARRAY[u.uid]) AS uid_list,
   to_jsonb(u.*) AS user,

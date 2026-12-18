@@ -21,7 +21,10 @@ import { getStudentEnrollmentUrl } from '../../../../lib/client/url.js';
 import type { AssessmentQuestion, InstanceQuestionGroup } from '../../../../lib/db-types.js';
 import { formatPoints } from '../../../../lib/format.js';
 import type { JobItemStatus } from '../../../../lib/serverJobProgressSocket.shared.js';
-import type { InstanceQuestionRowWithAIGradingStats as InstanceQuestionRow } from '../assessmentQuestion.types.js';
+import {
+  type InstanceQuestionRowWithAIGradingStats as InstanceQuestionRow,
+  getGradingStatus,
+} from '../assessmentQuestion.types.js';
 import { GradingStatusCell } from '../components/GradingStatusCell.js';
 
 import { PointsWithEditButton, ScoreWithEditButton, generateAiGraderName } from './columnUtils.js';
@@ -225,27 +228,23 @@ export function createColumns({
         ]
       : []),
 
-    columnHelper.accessor((row) => row.instance_question.requires_manual_grading, {
+    columnHelper.accessor(getGradingStatus, {
       id: 'requires_manual_grading',
       header: 'Grading status',
+      size: 220,
       minSize: aiGradingMode ? 220 : 100,
-      cell: (info) => {
-        return (
-          <GradingStatusCell
-            aiGradingMode={aiGradingMode}
-            instanceQuestionId={info.row.original.instance_question.id}
-            requiresGrading={info.getValue()}
-            displayedStatuses={displayedStatuses}
-          />
-        );
-      },
-      filterFn: (row, _columnId, filter: MultiSelectFilterValue) => {
-        const requiresGrading = row.original.instance_question.requires_manual_grading;
-        const status = requiresGrading ? 'Requires grading' : 'Graded';
-        return applyMultiSelectFilter(filter, (values) => values.includes(status));
-      },
+      cell: (info) => (
+        <GradingStatusCell
+          status={info.getValue()}
+          aiGradingStatus={
+            aiGradingMode ? displayedStatuses[info.row.original.instance_question.id] : undefined
+          }
+        />
+      ),
+      filterFn: (row, columnId, filter: MultiSelectFilterValue) =>
+        applyMultiSelectFilter(filter, (values) => values.includes(row.getValue<string>(columnId))),
       meta: {
-        autoSize: true,
+        wrapText: true,
       },
     }),
 

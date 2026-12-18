@@ -23,7 +23,8 @@ WHERE
   v.instance_question_id = $instance_question_id
 ORDER BY
   v.date DESC,
-  s.date DESC
+  s.date DESC,
+  s.id DESC
 LIMIT
   1;
 

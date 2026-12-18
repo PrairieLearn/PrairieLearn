@@ -1,6 +1,7 @@
-import { executeScripts, parseHTMLElement } from '@prairielearn/browser-utils';
-
-import { dispatchInstanceQuestionGradingPanelUpdate } from '../../../../lib/client/manual-grading-events.js';
+import {
+  dispatchInstanceQuestionGradingPanelUpdate,
+  replaceSubmissionPanel,
+} from '../../../../lib/client/manual-grading-events.js';
 import { mathjaxTypeset } from '../../../../lib/client/mathjax.js';
 import { getManualGradingInstanceQuestionRubricPanelsUrl } from '../../../../lib/client/url.js';
 import type { InstanceQuestionGradingPanelProps } from '../components/InstanceQuestionGradingPanel.types.js';
@@ -72,20 +73,9 @@ export async function reloadGradingPanel({
   );
   const promptSlot = swapSlot('.js-ai-grading-prompt-slot', data.aiGradingPrompt ?? '');
 
-  const typesetTargets: HTMLElement[] = [explanationSlot, promptSlot].filter(
-    (el): el is HTMLElement => el != null,
+  const submission = replaceSubmissionPanel(data);
+  await mathjaxTypeset(
+    [explanationSlot, promptSlot, submission].filter((el): el is HTMLElement => el != null),
   );
-
-  if (data.submissionPanel && data.submissionId) {
-    const oldSubmission = document.getElementById(`submission-${data.submissionId}`);
-    if (oldSubmission) {
-      const newSubmission = parseHTMLElement<HTMLElement>(document, data.submissionPanel);
-      oldSubmission.replaceWith(newSubmission);
-      executeScripts(newSubmission);
-      typesetTargets.push(newSubmission);
-    }
-  }
-
-  await mathjaxTypeset(typesetTargets);
   return true;
 }

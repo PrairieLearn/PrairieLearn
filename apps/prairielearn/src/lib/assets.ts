@@ -8,7 +8,7 @@ import express, { type ErrorRequestHandler, Router } from 'express';
 
 import * as compiledAssets from '@prairielearn/compiled-assets';
 import { HttpStatusError } from '@prairielearn/error';
-import { type HtmlSafeString } from '@prairielearn/html';
+import { type HtmlSafeString, html } from '@prairielearn/html';
 import { run } from '@prairielearn/run';
 
 import staticNodeModules from '../middlewares/staticNodeModules.js';
@@ -363,4 +363,15 @@ export function compiledStylesheetTag(sourceFile: string): HtmlSafeString {
 
 export function compiledStylesheetPath(sourceFile: string): string {
   return compiledAssets.compiledStylesheetPath(sourceFile);
+}
+
+export function mathjaxTags() {
+  return html`
+    <meta
+      name="mathjax-fonts-path"
+      content="${nodeModulesAssetPath('@mathjax/mathjax-newcm-font')}"
+    />
+    ${compiledScriptTag('mathjaxSetup.ts')}
+    <script defer src="${nodeModulesAssetPath('mathjax/tex-svg.js')}"></script>
+  `;
 }

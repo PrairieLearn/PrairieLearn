@@ -1,3 +1,5 @@
+import type { ManualGradeDraft, ManualGradingState } from '../../../../lib/manual-grading-draft.js';
+
 export type ManualGradingContext = 'conflicting' | 'existing' | 'main';
 
 export interface GradingPanelRubricData {
@@ -16,6 +18,7 @@ export interface GradingPanelRubricData {
 }
 
 export interface InstanceQuestionGradingPanelProps {
+  draft?: ManualGradingState;
   context: ManualGradingContext;
   disabled: boolean;
   aiGradingMode: boolean;
@@ -61,16 +64,8 @@ export interface InstanceQuestionGradingPanelProps {
   csrfToken: string;
 }
 
-export interface GradingFormState {
-  adjustmentPercentage: string;
-  adjustmentPoints: string;
-  autoEditing: boolean;
-  autoPercentage: string;
-  autoPoints: string;
+export interface GradingFormState extends Omit<ManualGradeDraft, 'selectedRubricItemIds'> {
   closeIssueIds: Set<string>;
-  feedback: string;
-  manualPercentage: string;
-  manualPoints: string;
   selectedGroupId: string | null;
   selectedRubricItemIds: Set<string>;
   showAdjustment: boolean;
