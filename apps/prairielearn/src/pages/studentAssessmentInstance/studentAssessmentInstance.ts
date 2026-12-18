@@ -1,10 +1,14 @@
 import { type Request, type Response, Router } from 'express';
 import asyncHandler from 'express-async-handler';
+import { z } from 'zod';
 
+import { EncodedData } from '@prairielearn/browser-utils';
 import { HttpStatusError } from '@prairielearn/error';
+import { html } from '@prairielearn/html';
 import { loadSqlEquiv, queryRows } from '@prairielearn/postgres';
-import { IdSchema } from '@prairielearn/zod';
+import { IdSchema, parseRequestParams } from '@prairielearn/zod';
 
+import { PageLayout } from '../../components/PageLayout.js';
 import {
   crossLockpoint,
   gradeAssessmentInstance,
@@ -12,6 +16,7 @@ import {
   updateAssessmentInstance,
 } from '../../lib/assessment.js';
 import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
+import { compiledScriptTag } from '../../lib/assets.js';
 import { SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS } from '../../lib/client/submission-grace-period.js';
 import type { File } from '../../lib/db-types.js';
 import { deleteFile, uploadFile } from '../../lib/file-store.js';
@@ -25,10 +30,19 @@ import {
 import { canUserAssignGroupRoles } from '../../lib/groups.shared.js';
 import { idsEqual } from '../../lib/id.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
-import { isSubmissionGracePeriodEnabled } from '../../lib/submission-grace-period-context.js';
+import { createSubmissionGracePeriodClientConfig } from '../../lib/submission-grace-period-client.js';
+import {
+  isSubmissionGracePeriodEnabled,
+  resolveSubmissionGracePeriodDeadline,
+  selectOptionalSubmissionGracePeriodInstance,
+} from '../../lib/submission-grace-period-context.js';
 import clientFingerprint, { getClientFingerprintId } from '../../middlewares/clientFingerprint.js';
+import { generateCsrfToken } from '../../middlewares/csrfToken.js';
 import logPageView from '../../middlewares/logPageView.js';
-import selectAndAuthzAssessmentInstance from '../../middlewares/selectAndAuthzAssessmentInstance.js';
+import selectAndAuthzAssessmentInstance, {
+  type ResLocalsAssessmentInstance,
+  selectOptionalAuthorizedAssessmentInstance,
+} from '../../middlewares/selectAndAuthzAssessmentInstance.js';
 import studentAssessmentAccess from '../../middlewares/studentAssessmentAccess.js';
 import { selectAssessmentInstanceById } from '../../models/assessment-instance.js';
 import { computeNextAllowedGradingTimeMs } from '../../models/instance-question.js';
@@ -39,9 +53,100 @@ import { InstanceQuestionRowSchema } from './studentAssessmentInstance.types.js'
 
 const router = Router({ mergeParams: true });
 const sql = loadSqlEquiv(import.meta.url);
+const ParamsSchema = z.object({ assessment_instance_id: IdSchema });
 
-router.use(selectAndAuthzAssessmentInstance);
-router.use(studentAssessmentAccess);
+function canUseOrdinaryExamOverview({
+  assessment,
+  assessment_instance,
+  assessment_instance_remaining_ms,
+  authz_result,
+}: ResLocalsAssessmentInstance) {
+  if (assessment.type !== 'Exam' || !assessment_instance.open || !authz_result.authorized_edit) {
+    return true;
+  }
+  if (assessment_instance_remaining_ms !== null && assessment_instance_remaining_ms <= 0) {
+    return false;
+  }
+  return authz_result.active || authz_result.show_closed_assessment;
+}
+
+router.get(
+  '/',
+  typedAsyncHandler<'course-instance'>(async (req, res, next) => {
+    const params = parseRequestParams(req, ParamsSchema);
+    const instance = await selectOptionalAuthorizedAssessmentInstance(req, res);
+    const showOrdinaryOverview = () => {
+      if (!instance) throw new HttpStatusError(403, 'Access denied');
+      Object.assign(res.locals, instance);
+      next();
+    };
+    if (
+      (instance && canUseOrdinaryExamOverview(instance)) ||
+      !(await isSubmissionGracePeriodEnabled(res.locals))
+    ) {
+      return showOrdinaryOverview();
+    }
+    // After a PrairieTest reservation ends, ordinary access can no longer find it.
+    const current =
+      instance ??
+      (await selectOptionalSubmissionGracePeriodInstance({
+        assessmentInstanceId: params.assessment_instance_id,
+        courseId: res.locals.course.id,
+        courseInstanceId: res.locals.course_instance.id,
+        userId: res.locals.user.id,
+      }));
+    if (current?.assessment.type !== 'Exam' || !current.assessment_instance.open) {
+      return showOrdinaryOverview();
+    }
+    const expiry = await resolveSubmissionGracePeriodDeadline({
+      assessmentId: current.assessment.id,
+      assessmentInstance: current.assessment_instance,
+      userId: res.locals.user.id,
+      uid: res.locals.user.uid,
+      asOf: res.locals.req_date,
+    });
+    if (!expiry || expiry.deadline > res.locals.req_date) return showOrdinaryOverview();
+
+    res.send(
+      PageLayout({
+        resLocals: res.locals,
+        pageTitle: 'Exam saving period',
+        navContext: { type: 'plain', page: 'assessment_instance' },
+        options: { enableNavbar: false, showFooter: false },
+        headContent: html`
+          ${compiledScriptTag('submissionGraceOverviewClient.ts')}
+          ${EncodedData(
+            {
+              overviewUrl: req.baseUrl,
+              csrfToken: generateCsrfToken({
+                url: `${req.baseUrl}/submission_grace_period`,
+                authnUserId: res.locals.authn_user.id,
+              }),
+            },
+            'submission-grace-overview-data',
+          )}
+        `,
+        content: html`
+          <div class="card mx-auto mt-5" style="max-width: 42rem;">
+            <div class="card-body p-4 text-center">
+              <h1 class="h3" id="submission-grace-heading">Exam time limit expired</h1>
+              <p id="submission-grace-message" role="status">Checking your saving period…</p>
+              <div
+                class="display-6 mb-3"
+                id="submission-grace-countdown"
+                role="timer"
+                aria-label="Saving time remaining"
+              ></div>
+              <button type="button" class="btn btn-primary d-none" id="submission-grace-retry">
+                Try again
+              </button>
+            </div>
+          </div>
+        `,
+      }),
+    );
+  }),
+);
 
 async function ensureUpToDate(locals: ResLocalsForPage<'assessment-instance'>) {
   const updated = await updateAssessmentInstance(
@@ -130,6 +235,8 @@ async function processDeleteFile(req: Request, res: Response) {
 
 router.post(
   '/',
+  selectAndAuthzAssessmentInstance,
+  studentAssessmentAccess,
   asyncHandler(async function (req, res, next) {
     if (
       !res.locals.authz_result.authorized_edit &&
@@ -252,6 +359,7 @@ router.post(
 
 router.get(
   '/',
+  studentAssessmentAccess,
   // Only track fingerprint changes alongside page views.
   clientFingerprint,
   logPageView('studentAssessmentInstance'),
@@ -297,12 +405,14 @@ router.get(
     res.locals.assessment_text_templated = assessment_text_templated;
 
     const showTimeLimitExpiredModal = req.query.timeLimitExpired === 'true';
+    const submissionGrace = await createSubmissionGracePeriodClientConfig(res.locals);
 
     if (!res.locals.assessment.team_work) {
       res.send(
         StudentAssessmentInstance({
           instance_question_rows,
           showTimeLimitExpiredModal,
+          submissionGrace,
           userCanDeleteAssessmentInstance: canDeleteAssessmentInstance(res.locals),
           resLocals: res.locals,
         }),
@@ -336,6 +446,7 @@ router.get(
       StudentAssessmentInstance({
         instance_question_rows,
         showTimeLimitExpiredModal,
+        submissionGrace,
         groupConfig,
         groupInfo,
         userCanAssignRoles,

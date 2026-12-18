@@ -20,6 +20,7 @@ import { reportIssueFromForm } from '../../lib/issues.js';
 import { getAndRenderVariant, renderPanelsForSubmission } from '../../lib/question-render.js';
 import { processSubmission } from '../../lib/question-submission.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
+import { createSubmissionGracePeriodClientConfig } from '../../lib/submission-grace-period-client.js';
 import { isSubmissionGracePeriodEnabled } from '../../lib/submission-grace-period-context.js';
 import { isAcceptingSubmissionGracePeriodSaves } from '../../lib/submission-grace-period.js';
 import { getCanonicalHost } from '../../lib/url.js';
@@ -423,6 +424,7 @@ router.get(
     const lastGrader = res.locals.instance_question.last_grader
       ? await selectUserById(res.locals.instance_question.last_grader)
       : null;
+    const submissionGrace = await createSubmissionGracePeriodClientConfig(res.locals);
     res.send(
       StudentInstanceQuestion({
         independentScrolling,
@@ -433,6 +435,7 @@ router.get(
         lastGrader,
         questionCopyTargets,
         enabledTools,
+        submissionGrace,
       }),
     );
   }),

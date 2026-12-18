@@ -682,6 +682,11 @@ describe('Submission grace period server', { concurrent: false }, () => {
       });
       expect(ordinary.status).toBe(403);
       const grace = gracePeriodClient(fixture, at(1_000), { mode: 'Public' });
+      expect(await successJson(grace.status())).toMatchObject({
+        phase: 'grace_period',
+        source: 'prairietest',
+        canSave: true,
+      });
       await successJson(grace.save(saveInput(fixture)));
       expect((await latestSubmission(fixture)).mode).toBe('Exam');
       expect(

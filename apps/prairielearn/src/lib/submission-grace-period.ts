@@ -16,6 +16,7 @@ import { closeAssessmentInstance, gradeAssessmentInstance } from './assessment.j
 import {
   SUBMISSION_GRACE_PERIOD_CLIENT_DURATION_MS,
   SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS,
+  type TimedSubmissionGracePeriodStatus,
 } from './client/submission-grace-period.js';
 import {
   AssessmentInstanceSchema,
@@ -59,19 +60,20 @@ export async function requireSubmissionGracePeriodAccess(
   locals: ResLocalsForPage<'course-instance'>,
   assessmentInstanceId: string,
   action: 'status',
-): Promise<SubmissionGracePeriodContext & { canSave: boolean }>;
+): Promise<(SubmissionGracePeriodContext & { canSave: boolean }) | { deadline: null }>;
 export async function requireSubmissionGracePeriodAccess(
   req: Request,
   locals: ResLocalsForPage<'course-instance'>,
   assessmentInstanceId: string,
   action: 'finish',
-): Promise<SubmissionGracePeriodContext>;
+): Promise<SubmissionGracePeriodContext | { deadline: null }>;
 export async function requireSubmissionGracePeriodAccess(
   req: Request,
   locals: ResLocalsForPage<'course-instance'>,
   assessmentInstanceId: string,
   action: 'status' | 'save' | 'finish',
 ): Promise<
+  | { deadline: null }
   | SubmissionGracePeriodContext
   | (SubmissionGracePeriodContext & { canSave: boolean })
   | (SubmissionGracePeriodContext & SubmissionGracePeriodSaveAccess)
@@ -86,6 +88,13 @@ export async function requireSubmissionGracePeriodAccess(
   );
   if (!gracePeriod) {
     throw new HttpStatusError(403, 'This exam saving period is no longer available');
+  }
+  if (gracePeriod.deadline === null) {
+    if (action === 'save') throw new HttpStatusError(403, 'The exam deadline has changed');
+    if (!hasCorrectAssessmentPassword(req, gracePeriod.password)) {
+      throw new HttpStatusError(403, 'The current assessment password is required');
+    }
+    return { deadline: null };
   }
   if (action === 'save') {
     if (!gracePeriod.saveAccess) {
@@ -133,7 +142,7 @@ export async function isAcceptingSubmissionGracePeriodSaves(
     locals.assessment_instance.id,
     req.ip,
   );
-  if (!gracePeriod?.saveAccess) return false;
+  if (!gracePeriod || gracePeriod.deadline === null || !gracePeriod.saveAccess) return false;
   return (
     locals.req_date.getTime() <
     gracePeriod.deadline.getTime() + SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS
@@ -285,7 +294,7 @@ export async function saveSubmissionDuringGracePeriod({
 export function getSubmissionGracePeriodStatus(
   context: SubmissionGracePeriodContext & { canSave: boolean },
   now: Date,
-) {
+): TimedSubmissionGracePeriodStatus {
   const clientEnd = context.deadline.getTime() + SUBMISSION_GRACE_PERIOD_CLIENT_DURATION_MS;
   const serverEnd = context.deadline.getTime() + SUBMISSION_GRACE_PERIOD_SERVER_DURATION_MS;
   return {
@@ -296,14 +305,14 @@ export function getSubmissionGracePeriodStatus(
     source: context.source,
     canSave: context.canSave,
     phase: !context.assessmentInstance.open
-      ? ('finished' as const)
+      ? 'finished'
       : now < context.deadline
-        ? ('active' as const)
+        ? 'active'
         : now.getTime() < clientEnd
-          ? ('grace_period' as const)
+          ? 'grace_period'
           : context.source === 'prairietest'
-            ? ('expired' as const)
-            : ('finishing' as const),
+            ? 'expired'
+            : 'finishing',
   };
 }
 
