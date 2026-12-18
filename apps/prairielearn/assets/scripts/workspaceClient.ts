@@ -134,7 +134,7 @@ onDocumentReady(function () {
   socket.emit('startWorkspace');
 
   let lastVisibleTime = Date.now();
-  setInterval(() => {
+  const heartbeat = setInterval(() => {
     if (document.visibilityState === 'visible') {
       lastVisibleTime = Date.now();
     }
@@ -144,6 +144,21 @@ onDocumentReady(function () {
       socket.emit('heartbeat');
     }
   }, heartbeatIntervalSec * 1000);
+
+  document.addEventListener('pl:workspace-exam-expired', () => {
+    clearInterval(heartbeat);
+    socket.disconnect();
+    for (const view of [workspaceFrame, loadingFrame, stoppedFrame, failedFrame]) view.remove();
+    stateBadge.textContent = 'expired';
+    setMessage('Your exam time has ended.');
+    for (const action of ['reboot', 'reset']) {
+      document.querySelector<HTMLButtonElement>(`#${action}`)!.disabled = true;
+      document.querySelector<HTMLButtonElement>(
+        `#${action}Modal button[name="__action"]`,
+      )!.disabled = true;
+      window.bootstrap.Modal.getInstance(`#${action}Modal`)?.hide();
+    }
+  });
 
   document.addEventListener('visibilitychange', () => {
     // Every time we switch to or from this page, record that it was visible.

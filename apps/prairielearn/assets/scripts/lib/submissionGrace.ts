@@ -41,7 +41,10 @@ export function initializeSubmissionGrace(
     return remaining;
   };
 
-  const expire = async () => {
+  const expire = async ({
+    workspaceVariantId,
+    hasWorkspaceFiles,
+  }: { workspaceVariantId?: string; hasWorkspaceFiles?: boolean } = {}) => {
     const form = document.querySelector<HTMLFormElement>('form.question-form');
     // Capture before making the question inert; element handlers contribute to this snapshot.
     form?.dispatchEvent(new Event('pl-question-prepare-submission'));
@@ -60,16 +63,20 @@ export function initializeSubmissionGrace(
       initialStatus && initialStatus.phase !== 'untimed' ? initialStatus.deadline : config.deadline;
     let clientEnd =
       serverClock.toClientTime(saveDeadline) + SUBMISSION_GRACE_PERIOD_CLIENT_DURATION_MS;
-    if (!dirty) {
+    const workspaceOnly = !!hasWorkspaceFiles && !dirty;
+    if (!dirty && !workspaceOnly) {
       redirect();
       return;
     }
     const formData: Record<string, string | string[]> = {};
-    for (const key of new Set(snapshot.keys())) {
-      const values = snapshot.getAll(key).map((value) => value.toString());
-      formData[key] = values.length === 1 ? values[0] : values;
+    if (snapshot) {
+      for (const key of new Set(snapshot.keys())) {
+        const values = snapshot.getAll(key).map((value) => value.toString());
+        formData[key] = values.length === 1 ? values[0] : values;
+      }
     }
     const variantId =
+      workspaceVariantId ??
       question?.dataset.variantId ??
       (typeof formData.__variant_id === 'string' ? formData.__variant_id : undefined);
     const modalElement = parseHTMLElement<HTMLDivElement>(
@@ -81,9 +88,19 @@ export function initializeSubmissionGrace(
         form: false,
         body: html`
           <p>
-            You have unsaved answers. Save your work as it was when your time expired, or discard
-            it.
+            ${
+              workspaceOnly
+                ? 'Do you want to submit the latest files saved in your workspace for grading?'
+                : hasWorkspaceFiles
+                  ? 'Save the answers you had on this tab when time ran out and the latest files saved in your workspace, or discard your changes.'
+                  : 'You have unsaved answers. Save your work as it was when your time expired, or discard it.'
+            }
           </p>
+          ${
+            hasWorkspaceFiles
+              ? html`<p>Unsaved changes in the workspace editor are not included.</p>`
+              : ''
+          }
           <div class="alert alert-danger" role="alert" data-grace-error hidden></div>
           <p class="mb-0">
             Time to choose:
@@ -208,8 +225,9 @@ export function initializeSubmissionGrace(
             checkButton.hidden = true;
             saveButton.hidden = false;
             errorMessage.hidden = false;
-            errorMessage.textContent =
-              "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor.";
+            errorMessage.textContent = workspaceOnly
+              ? "The saving period has ended. We couldn't confirm that your workspace files were submitted. Please contact your instructor or proctor."
+              : "The saving period has ended. We couldn't confirm that your answers were saved. Your answers are still on this tab. Please contact your instructor or proctor.";
           }
           return;
         }
@@ -221,8 +239,9 @@ export function initializeSubmissionGrace(
       checkButton.hidden = false;
       checkButton.disabled = false;
       errorMessage.hidden = false;
-      errorMessage.textContent =
-        "We couldn't confirm the saving period. Your answers are still on this tab. Check again or contact your instructor or proctor.";
+      errorMessage.textContent = workspaceOnly
+        ? "We couldn't confirm the saving period. Check again or contact your instructor or proctor."
+        : "We couldn't confirm the saving period. Your answers are still on this tab. Check again or contact your instructor or proctor.";
     };
     checkButton.addEventListener('click', () => void finishSavingPeriod());
     saveButton.disabled = !variantId;
@@ -259,7 +278,7 @@ export function initializeSubmissionGrace(
           deadline: saveDeadline,
           variantId,
           saveId,
-          formData: JSON.stringify(formData),
+          formData: JSON.stringify(workspaceOnly ? null : formData),
         });
         await waitForSubmissionGracePeriodSave(
           save.then(() => {
@@ -277,8 +296,9 @@ export function initializeSubmissionGrace(
         discardButton.disabled = false;
         discardButton.textContent = 'Continue';
         saveButton.textContent = 'Try again';
-        errorMessage.textContent =
-          "We couldn't confirm that your answers were saved. Your answers are still on this tab. Please try again.";
+        errorMessage.textContent = workspaceOnly
+          ? "We couldn't confirm that your workspace files were submitted. Please try again."
+          : "We couldn't confirm that your answers were saved. Your answers are still on this tab. Please try again.";
         errorMessage.hidden = false;
         tick();
       }

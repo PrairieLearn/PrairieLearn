@@ -48,3 +48,19 @@ export async function selectOptionalSubmissionIdByGracePeriodSaveUuid(params: {
     IdSchema,
   );
 }
+
+export async function selectOptionalLatestSubmissionRawAnswer({
+  variant_id,
+}: {
+  variant_id: string;
+}) {
+  return await queryOptionalRow(
+    sql.select_latest_submission_raw_answer,
+    { variant_id },
+    SubmissionSchema.pick({ id: true, raw_submitted_answer: true }),
+  );
+}
+
+export async function selectOptionalLatestSubmissionId({ variant_id }: { variant_id: string }) {
+  return await queryScalar(sql.select_latest_submission_id, { variant_id }, IdSchema.nullable());
+}

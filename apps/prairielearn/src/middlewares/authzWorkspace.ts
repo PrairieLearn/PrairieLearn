@@ -5,10 +5,12 @@ import { HttpStatusError } from '@prairielearn/error';
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
+import { getStudentAssessmentInstanceUrl } from '../lib/client/submission-grace-period.js';
 import { type Course, type Question, UserSchema } from '../lib/db-types.js';
 import { getModeForRequest } from '../lib/exam-mode.js';
 import { features } from '../lib/features/index.js';
 import { isEnterprise } from '../lib/license.js';
+import { isSubmissionGracePeriodEnabled } from '../lib/submission-grace-period-context.js';
 import { selectCourseById } from '../models/course.js';
 import { selectQuestionById } from '../models/question.js';
 import { selectAndAuthzVariant, selectUserOwnsVariant } from '../models/variant.js';
@@ -134,6 +136,27 @@ export default function authzWorkspace(
       if (result.instance_question_id) {
         req.params.instance_question_id = result.instance_question_id;
         await selectAndAuthzInstanceQuestion(req, res);
+        if (
+          req.method === 'GET' &&
+          req.path === '/' &&
+          req.baseUrl === `/pl/workspace/${res.locals.workspace_id}` &&
+          res.locals.assessment.type === 'Exam' &&
+          res.locals.authz_result.authorized_edit &&
+          res.locals.assessment_instance_time_limit_expired &&
+          (await isSubmissionGracePeriodEnabled({
+            course: res.locals.course,
+            course_instance: res.locals.course_instance,
+            user: res.locals.user,
+          }))
+        ) {
+          res.redirect(
+            getStudentAssessmentInstanceUrl({
+              courseInstanceId: res.locals.course_instance.id,
+              assessmentInstanceId: res.locals.assessment_instance.id,
+            }),
+          );
+          return;
+        }
         if (!checkStudentAssessmentAccess(req, res)) {
           // We've already sent a response, just bail.
           return;

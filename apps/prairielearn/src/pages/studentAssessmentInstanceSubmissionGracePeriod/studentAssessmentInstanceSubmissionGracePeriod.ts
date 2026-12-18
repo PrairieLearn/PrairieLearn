@@ -32,7 +32,8 @@ const PostRequestSchemas = {
       variantId: IdSchema,
       saveId: z.uuid(),
       formData: JsonFromStringSchema.pipe(
-        z.record(z.string(), z.union([z.string(), z.array(z.string())])),
+        // A workspace tab has no question form. Preserve the latest submitted form answer.
+        z.record(z.string(), z.union([z.string(), z.array(z.string())])).nullable(),
       ),
     }),
     z.object({ __action: z.literal('finish') }),

@@ -26,3 +26,24 @@ WHERE
   AND s.variant_id = $variant_id
   AND s.auth_user_id = $auth_user_id
   AND s.grace_period_save_uuid = $grace_period_save_uuid;
+
+-- BLOCK select_latest_submission_raw_answer
+SELECT
+  id,
+  raw_submitted_answer
+FROM
+  submissions
+WHERE
+  variant_id = $variant_id
+ORDER BY
+  id DESC
+LIMIT
+  1;
+
+-- BLOCK select_latest_submission_id
+SELECT
+  max(id)
+FROM
+  submissions
+WHERE
+  variant_id = $variant_id;
