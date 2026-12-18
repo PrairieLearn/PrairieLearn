@@ -1,0 +1,50 @@
+# Private conversion service for a locally running PrairieLearn. See
+# apps/prairielearn/src/lib/submission-file-annotations/docx-conversion.md for deployment requirements.
+services:
+  docx-converter:
+    image: gotenberg/gotenberg:9.12.0@sha256:656d0a5d892ae228756cbbcddb7d17065ced9d2de7d030c91f72bcb77bb73fcf
+    networks:
+      - conversion
+    mem_limit: 1g
+    cpus: 1.5
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    command:
+      - gotenberg
+      - --api-body-limit=22MB
+      - --api-timeout=45s
+      - --api-disable-download-from
+      - --webhook-disable
+      - --chromium-disable-routes
+      - --pdf-disable-routes
+      - --pdf-disable-stages
+      - --libreoffice-enable-macros=false
+      - --libreoffice-deny-private-ips
+      - --libreoffice-deny-public-ips
+      - --libreoffice-max-memory=512MB
+      - --libreoffice-max-queue-size=4
+      - --libreoffice-restart-after=1
+
+  # A proxy exposes the one conversion route to the host. The parser itself
+  # has no interface on a network with outbound access.
+  ingress:
+    image: haproxy:3.2-alpine@sha256:7c37838c41c055e5105217cd118c26274a698c00d4a68c0b26271277f25c6b61
+    depends_on: [docx-converter]
+    networks: [default, conversion]
+    ports:
+      - '127.0.0.1:3047:3047'
+    cap_drop: [ALL]
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ./scripts/docx-converter-haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+
+networks:
+  conversion:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated

@@ -2,8 +2,11 @@ import { countBy } from 'es-toolkit';
 import { z } from 'zod';
 
 export const INITIAL_SUBMISSION_FILE_COUNT = 10;
+export const MAX_PDF_PREVIEW_INPUT_BYTES = 20 * 1024 * 1024;
+
 export const SubmissionAnnotationKindSchema = z.enum(['pdf', 'docx', 'image', 'html', 'code']);
 export type SubmissionAnnotationKind = z.infer<typeof SubmissionAnnotationKindSchema>;
+export const SourceSha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 const submissionFileSchema = z.object({
   name: z.string(),
   contents: z.string(),
@@ -26,14 +29,18 @@ export function getSubmissionFilesByName(submittedAnswer: unknown) {
   return files;
 }
 
-function isAnnotationImageMimeType(mime: string | null | undefined) {
+export function isAnnotationImageMimeType(mime: string | null | undefined) {
   return /^image\/(?:jpeg|a?png|gif|webp)$/.test(mime ?? '');
 }
 
-function submissionCodeLanguage(name: string) {
+export function submissionCodeLanguage(name: string) {
   if (/\.py$/i.test(name)) return 'python';
   if (/\.html?$/i.test(name)) return 'html';
   return null;
+}
+
+export function usesPassageAnnotations(kind: SubmissionAnnotationKind): kind is 'html' | 'code' {
+  return kind === 'html' || kind === 'code';
 }
 
 export function getSubmissionAnnotationKind({
@@ -80,4 +87,14 @@ export function withSubmissionFileLabels<
     if (counts[file.label.toLowerCase()] > 1) file.label = file.fileName;
   }
   return labeled;
+}
+
+export function usesAnnotationPdfPreview(
+  kind: SubmissionAnnotationKind | null,
+): kind is 'docx' | 'image' {
+  return kind === 'docx' || kind === 'image';
+}
+
+export function annotationPdfFileName(name: string, kind: 'pdf' | 'docx' | 'image') {
+  return kind === 'pdf' ? name : `${name.replace(/\.[^./]+$/, '')}.pdf`;
 }
