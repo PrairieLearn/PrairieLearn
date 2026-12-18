@@ -80,7 +80,7 @@ export function ReviewCard({
       { onSuccess: onAlwaysApprove },
     );
   const actionsDisabled = !pending || decision.isPending;
-  const canApprove = !!pending?.diff.files;
+  const canApprove = !!pending?.canEdit && !!pending.diff.files;
   const decided = data?.status === 'decided' && data.kind === 'changes' ? data : null;
   const approving = decision.isPending && decision.variables.decision === 'approved';
   // Approved changes are being saved, which shows in place of the choices.
@@ -112,6 +112,9 @@ export function ReviewCard({
         <Button size="sm" variant="outline-secondary" onClick={() => void review.refetch()}>
           Reload {noun}
         </Button>
+      )}
+      {pending && !pending.canEdit && (
+        <p className="mb-0">Applying course changes requires Editor access.</p>
       )}
       {pending?.diff.error && (
         <Alert variant="danger" className="mb-0 w-100">
@@ -162,7 +165,8 @@ export function ReviewCard({
   // Wait until the review loads before rendering file-change controls, since a fallback card
   // created from lifecycle.reviewId does not yet know whether the review is changes or an action.
   const showActions = !!pending && !autoApproving && !saving;
-  const hasNotices = review.isError || !!pending?.diff.error || !!failure;
+  const hasNotices =
+    (pending && !pending.canEdit) || review.isError || !!pending?.diff.error || !!failure;
   return (
     <div className="card bg-body-tertiary">
       {showActions ? (
