@@ -547,3 +547,20 @@ def test_render_initial_error_box_uses_parent_tol(
     assert rendered_items[0]["drawErrorBox"] is True
     assert math.isclose(rendered_items[0]["widthErrorBox"], 10.0)
     assert math.isclose(rendered_items[0]["heightErrorBox"], 10.0)
+
+
+def test_prepare_default_point_error_box_matches_point_position() -> None:
+    element_html = """<pl-drawing answers-name="test" gradable="true" tol="5">
+        <pl-drawing-answer draw-error-box="true">
+            <pl-point></pl-point>
+        </pl-drawing-answer>
+    </pl-drawing>"""
+    data = make_question_data()
+
+    pl_drawing.prepare(element_html, data)
+
+    point = data["correct_answers"]["test"][0]
+    assert math.isclose(point["left"], 20.0)
+    assert math.isclose(point["top"], 20.0)
+    assert math.isclose(point["XcenterErrorBox"], point["left"])
+    assert math.isclose(point["YcenterErrorBox"], point["top"])

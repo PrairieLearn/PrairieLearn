@@ -1304,8 +1304,8 @@ class Point(BaseElement):
     def generate(el: HtmlElement, data: dict) -> dict:
         color = pl.get_color_attrib(el, "color", "black")
         # Error box for grading
-        x1 = pl.get_float_attrib(el, "x1", 40)
-        y1 = pl.get_float_attrib(el, "y1", 40)
+        x1 = pl.get_float_attrib(el, "x1", 20)
+        y1 = pl.get_float_attrib(el, "y1", 20)
 
         if "draw-error-box" in el.attrib:
             obj_draw = el.attrib["draw-error-box"] == "true"
@@ -1316,8 +1316,8 @@ class Point(BaseElement):
         pc, hbox, wbox, _, _ = get_error_box(x1, y1, 0, tol, 0, 0)
 
         return {
-            "left": pl.get_float_attrib(el, "x1", 20),
-            "top": pl.get_float_attrib(el, "y1", 20),
+            "left": x1,
+            "top": y1,
             "radius": pl.get_float_attrib(el, "radius", drawing_defaults["point-size"]),
             "objectDrawErrorBox": obj_draw,
             "XcenterErrorBox": pc[0] if pc is not None else pc,
