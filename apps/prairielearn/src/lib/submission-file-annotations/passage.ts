@@ -87,7 +87,7 @@ export const RichTextContentSchema = z
   }, 'Invalid rich-text presentation.');
 export type RichTextContent = z.infer<typeof RichTextContentSchema>;
 
-const PassageAnnotationSchema = z.strictObject({
+export const PassageAnnotationSchema = z.strictObject({
   id: AnnotationIdSchema,
   start: offset,
   end: offset,
@@ -99,14 +99,19 @@ const PassageAnnotationSchema = z.strictObject({
     .max(MAX_RICH_TEXT_COMMENT)
     .refine((value) => !value.includes('\0') && !/\p{Surrogate}/u.test(value)),
 });
-const RichTextAnnotationDocumentSchema = z.strictObject({
+export const RichTextAnnotationDocumentSchema = z.strictObject({
   // Both rich text and code use the existing offset-based annotation document format.
   kind: z.literal('html'),
   version: z.literal(1),
   sourceSha256: SourceSha256Schema,
   annotations: z.array(PassageAnnotationSchema).max(MAX_RICH_TEXT_ANNOTATIONS),
 });
-type TextAnchor = Pick<z.infer<typeof PassageAnnotationSchema>, 'start' | 'end' | 'quote'>;
+export type RichTextAnnotationDocument = z.infer<typeof RichTextAnnotationDocumentSchema>;
+export type TextAnchor = Pick<z.infer<typeof PassageAnnotationSchema>, 'start' | 'end' | 'quote'>;
+
+export function createRichTextDocument(sourceSha256: string): RichTextAnnotationDocument {
+  return { kind: 'html', version: 1, sourceSha256, annotations: [] };
+}
 
 function splitsSurrogate(text: string, index: number) {
   const code = text.charCodeAt(index);

@@ -9,6 +9,7 @@ import { prepareRichText } from '../prepare-rich-text.js';
 import {
   MAX_PDF_PREVIEW_INPUT_BYTES,
   type SubmissionAnnotationKind,
+  type SubmissionFileAnnotationVersion,
   annotationPdfFileName,
   getSubmissionAnnotationKind,
   getSubmissionFilesByName,
@@ -28,6 +29,22 @@ function sha256(bytes: Uint8Array) {
 function decodeFile(contents: string) {
   const bytes = Buffer.from(contents, 'base64');
   return { bytes, sourceSha256: sha256(bytes) };
+}
+
+export function matchAnnotationSources(
+  submittedAnswer: unknown,
+  drafts: SubmissionFileAnnotationVersion[],
+) {
+  const files = getSubmissionFilesByName(submittedAnswer);
+  // A replaced file can leave multiple drafts with the same name. Decode its current bytes once.
+  const decoded = new Map<string, ReturnType<typeof decodeFile>>();
+  return drafts.flatMap((version) => {
+    const file = files.get(version.fileName);
+    if (!file || getSubmissionAnnotationKind(file) !== version.kind) return [];
+    const source = decoded.get(file.name) ?? decodeFile(file.contents);
+    decoded.set(file.name, source);
+    return source.sourceSha256 === version.sourceSha256 ? [{ bytes: source.bytes, version }] : [];
+  });
 }
 
 export function decodeAnnotationSource(files: unknown, fileName: string) {
