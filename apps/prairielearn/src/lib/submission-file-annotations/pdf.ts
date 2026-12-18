@@ -157,6 +157,7 @@ const documentSchema = z
     }
   });
 
+export type Annotation = z.infer<typeof PdfAnnotationSchema>;
 export type PageGeometry = z.infer<typeof pageGeometrySchema>;
 export type AnnotationDocument = z.infer<typeof documentSchema>;
 
@@ -212,4 +213,19 @@ export function parseDocument(
     }
   }
   return document;
+}
+
+function assertPage(document: AnnotationDocument, pageNumber: number): void {
+  if (
+    !Number.isInteger(pageNumber) ||
+    pageNumber < 1 ||
+    pageNumber > document.document.pages.length
+  ) {
+    throw new RangeError(`Page ${pageNumber} is outside this document.`);
+  }
+}
+
+export function getPageAnnotations(document: AnnotationDocument, pageNumber: number): Annotation[] {
+  assertPage(document, pageNumber);
+  return document.annotations[String(pageNumber)] ?? [];
 }

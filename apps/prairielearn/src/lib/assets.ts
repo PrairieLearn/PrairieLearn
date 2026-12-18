@@ -280,6 +280,14 @@ export function nodeModulesAssetPath(assetPath: string): string {
   return `${assetsPrefix}/node_modules/${hash}/${assetPath}`;
 }
 
+/** Serve the worker and support files from the same PDF.js version used by the annotator. */
+export function pdfAnnotationAssets() {
+  return {
+    workerSrc: nodeModulesAssetPath('pdfjs-dist/build/pdf.worker.min.mjs'),
+    assetsUrl: nodeModulesAssetPath('pdfjs-dist/'),
+  };
+}
+
 /**
  * Returns the path a given core element asset should be loaded from.
  * Will include a hash of the `/elements` directory in the URL to allow for

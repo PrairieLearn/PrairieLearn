@@ -126,3 +126,10 @@ export async function mathjaxTypeset(elements?: Element[]) {
   await mathjaxPromise;
   return window.MathJax.typesetPromise(elements);
 }
+
+/** Render a single formula for use outside the page's DOM, e.g. on a canvas. */
+export async function mathjaxTexToSvg(tex: string, display: boolean) {
+  await mathjaxPromise;
+  const container: HTMLElement = await window.MathJax.tex2svgPromise(tex, { display });
+  return container.querySelector('svg');
+}

@@ -40,6 +40,7 @@ const AUTO_DETECTED_BUT_ALSO_IMPORTED = [
   'he',
   'marked',
   'pagedjs',
+  'pdfjs-dist',
   'qrcode-svg',
   'socket.io-client',
   'ace-builds',

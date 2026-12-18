@@ -26,7 +26,7 @@ export async function listPublishedSubmissionFileAnnotations(
     sql.select_published_files,
     {
       submission_ids: submissionIds,
-      supported_kinds: SubmissionAnnotationKindSchema.options,
+      supported_kinds: SubmissionAnnotationKindSchema.exclude(['code', 'html']).options,
       variant_id: null,
       historical_grading_job_id: null,
       instance_question_id: history?.instanceQuestionId ?? null,
@@ -45,6 +45,10 @@ export async function listPublishedSubmissionFileAnnotations(
   );
 }
 
+export type PublishedSubmissionFileAnnotation = Awaited<
+  ReturnType<typeof listPublishedSubmissionFileAnnotations>
+>[number];
+
 type FileScope = {
   instanceQuestionId: string;
   submissionId: string;
@@ -54,7 +58,7 @@ type FileScope = {
 function fileParams(scope: FileScope) {
   return {
     submission_ids: [scope.submissionId],
-    supported_kinds: SubmissionAnnotationKindSchema.options,
+    supported_kinds: SubmissionAnnotationKindSchema.exclude(['code', 'html']).options,
     instance_question_id: scope.instanceQuestionId,
     revision_id: scope.revisionId,
     variant_id: scope.view === 'student' ? scope.variantId : null,

@@ -24,6 +24,7 @@ import {
   type SubmissionWithDetails,
 } from '../components/SubmissionPanel.js';
 import { computeNextAllowedGradingTimeMs } from '../models/instance-question.js';
+import { listPublishedSubmissionFileAnnotations } from '../models/submission-file-annotation-revision.js';
 import { selectAndAuthzVariant, selectVariantsByInstanceQuestion } from '../models/variant.js';
 import * as questionServers from '../question-servers/index.js';
 
@@ -779,6 +780,7 @@ export async function renderPanelsForSubmission({
   renderScorePanels,
   groupRolePermissions,
   authz_result,
+  includePublishedFileFeedback = false,
   manualGradingFiles,
 }: {
   unsafe_submission_id: string;
@@ -795,6 +797,7 @@ export async function renderPanelsForSubmission({
   renderScorePanels: boolean;
   groupRolePermissions: { can_view: boolean; can_submit: boolean } | null;
   authz_result?: { active: boolean };
+  includePublishedFileFeedback?: boolean;
   manualGradingFiles?: { historyEnabled: boolean };
 }): Promise<SubmissionPanels> {
   const submissionInfo = await sqldb.queryOptionalRow(
@@ -908,6 +911,15 @@ export async function renderPanelsForSubmission({
         submission: {
           ...submission,
           feedback_manual,
+          historical_file_annotations:
+            manualGradingFiles?.historyEnabled && instance_question
+              ? await listPublishedSubmissionFileAnnotations([submission.id], {
+                  instanceQuestionId: instance_question.id,
+                })
+              : undefined,
+          published_file_annotations: includePublishedFileFeedback
+            ? await listPublishedSubmissionFileAnnotations([submission.id])
+            : undefined,
           grading_job,
           user_uid,
           submission_number: submission_index,

@@ -142,7 +142,27 @@ SELECT
             'score',
             NULLIF(gj.score, 'NaN')
           )
-        END
+        END,
+        'files',
+        ARRAY(
+          SELECT
+            jsonb_build_object(
+              'id',
+              r.id,
+              'fileName',
+              r.file_name,
+              'kind',
+              r.kind
+            )
+          FROM
+            submission_file_annotation_revisions AS r
+          WHERE
+            r.grading_job_id = gj.id
+            AND r.kind = ANY ($supported_kinds::text[])
+          ORDER BY
+            r.file_name,
+            r.kind
+        )
       )
     FROM
       grading_jobs AS gj

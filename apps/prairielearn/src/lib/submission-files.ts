@@ -80,7 +80,7 @@ export function getSubmissionAnnotationKind({
 }
 
 // Rich-text answers use a course-defined filename as their storage key.
-function getSubmissionFileLabel(fileName: string, kind: SubmissionAnnotationKind | null) {
+export function getSubmissionFileLabel(fileName: string, kind: SubmissionAnnotationKind | null) {
   if (kind !== 'html') return fileName;
 
   const label = fileName

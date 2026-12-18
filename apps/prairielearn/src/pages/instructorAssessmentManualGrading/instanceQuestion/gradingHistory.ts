@@ -5,7 +5,10 @@ import { markdownToHtml } from '@prairielearn/markdown';
 
 import { NotebookPreviewModal } from '../../../components/NotebookPreviewModal.js';
 import { PageLayout } from '../../../components/PageLayout.js';
-import { SubmissionFileDownloads } from '../../../components/SubmissionFiles.js';
+import {
+  SubmissionFileDownloads,
+  getAnnotationLinks,
+} from '../../../components/SubmissionFiles.js';
 import { mathjaxTags } from '../../../lib/assets.js';
 import { features } from '../../../lib/features/index.js';
 import { typedAsyncHandler } from '../../../lib/res-locals.js';
@@ -85,6 +88,10 @@ export const gradingHistory = typedAsyncHandler<'instructor-instance-question'>(
     }
     const { course_instance, instance_question, question, urlPrefix } = res.locals;
     const attempts = await listManualGradingHistory({ instanceQuestionId: instance_question.id });
+    const canViewAnnotations = await features.enabledFromLocals(
+      'submission-file-annotations',
+      res.locals,
+    );
     const date = (value: Date) => formatDateYMDHM(value, course_instance.display_timezone);
     res.set('Cache-Control', 'private, no-store');
     res.send(
@@ -139,7 +146,30 @@ export const gradingHistory = typedAsyncHandler<'instructor-instance-question'>(
                                 ${publication.graderName} · ${date(publication.gradedAt)}
                               </span>
                             </summary>
-                            <div class="mt-2">${publicationDetails(publication)}</div>
+                            <div class="mt-2">
+                              ${publicationDetails(publication)}
+                              ${
+                                canViewAnnotations && publication.files.length
+                                  ? html`
+                                      <h4 class="h6 mt-3">Annotated files</h4>
+                                      <ul class="list-unstyled mb-0">
+                                        ${getAnnotationLinks(publication.files, {
+                                          instanceQuestionUrl: req.baseUrl,
+                                          submissionId,
+                                          gradingJobId: publication.gradingJobId,
+                                        }).map(
+                                          ({ label, href }) =>
+                                            html`<li>
+                                              <a class="text-break" href="${href}"
+                                                >View annotations on ${label}</a
+                                              >
+                                            </li>`,
+                                        )}
+                                      </ul>
+                                    `
+                                  : ''
+                              }
+                            </div>
                           </details>`,
                       )
                     : html`<p class="card-body mb-0 text-body-secondary">
