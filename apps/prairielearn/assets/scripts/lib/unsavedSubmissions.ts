@@ -12,13 +12,16 @@ export function initializeUnsavedSubmissions(
   config: InstanceQuestionTrpcClientOptions & { uuid: string; discardUrl: string },
 ): () => void {
   const client = createInstanceQuestionTrpcClient(config);
+  const container = form.closest('.question-container')!;
   let capturing = false;
   let lastAnswer: string | undefined;
   let attemptedCapture = false;
+  let pendingSubmission: Event | undefined;
   let navigation: BeforeUnloadEvent | undefined;
 
   const capture = async () => {
-    if (capturing) return;
+    // Save can clear the draft while this page is still waiting for the response.
+    if (capturing || (pendingSubmission && !pendingSubmission.defaultPrevented)) return;
     const fields = getQuestionFormData(form);
     if (!attemptedCapture && !isQuestionFormDirty(form, fields)) return;
     const formData = Object.fromEntries(
@@ -52,6 +55,20 @@ export function initializeUnsavedSubmissions(
   };
   const intervalId = window.setInterval(() => void capture(), 30_000);
 
+  const handleSubmit = (event: SubmitEvent) => {
+    if (event.isTrusted) pendingSubmission = event;
+  };
+  // Legacy Calculation questions submit through jQuery, bypassing native submit events.
+  const handleClick = (event: MouseEvent) => {
+    if (!event.isTrusted || !form.querySelector('input.postData')) return;
+    if (!(event.target instanceof Element)) return;
+    if (event.target.closest('button.question-save, button.question-grade')) {
+      pendingSubmission = event;
+    }
+  };
+  const resetSubmission = () => {
+    pendingSubmission = undefined;
+  };
   const handleBeforeUnload = (event: BeforeUnloadEvent) => {
     navigation = event;
   };
@@ -65,17 +82,26 @@ export function initializeUnsavedSubmissions(
     );
   };
   const handlePageShow = () => {
+    resetSubmission();
     navigation = undefined;
     lastAnswer = undefined;
     attemptedCapture = false;
   };
 
+  form.addEventListener('submit', handleSubmit, true);
+  form.addEventListener('click', handleClick, true);
+  container.addEventListener('input', resetSubmission);
+  container.addEventListener('change', resetSubmission);
   window.addEventListener('beforeunload', handleBeforeUnload);
   window.addEventListener('pagehide', handlePageHide);
   window.addEventListener('pageshow', handlePageShow);
 
   return () => {
     window.clearInterval(intervalId);
+    form.removeEventListener('submit', handleSubmit, true);
+    form.removeEventListener('click', handleClick, true);
+    container.removeEventListener('input', resetSubmission);
+    container.removeEventListener('change', resetSubmission);
     window.removeEventListener('beforeunload', handleBeforeUnload);
     window.removeEventListener('pagehide', handlePageHide);
     window.removeEventListener('pageshow', handlePageShow);
