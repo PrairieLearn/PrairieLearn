@@ -3,7 +3,6 @@ import { z } from 'zod';
 import {
   execute,
   loadSqlEquiv,
-  queryRow,
   queryRows,
   queryScalar,
   runInTransactionAsync,
@@ -53,16 +52,6 @@ export async function insertDefaultInstanceQuestionGroups({
       });
     }
   });
-}
-
-export async function selectInstanceQuestionGroup(instance_question_group_id: string) {
-  return await queryRow(
-    sql.select_instance_question_group,
-    {
-      instance_question_group_id,
-    },
-    InstanceQuestionGroupSchema,
-  );
 }
 
 export async function updateAiInstanceQuestionGroup({

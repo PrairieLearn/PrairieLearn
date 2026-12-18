@@ -1,3 +1,4 @@
+import type { ManualGradeDraft } from '../../../../lib/manual-grading-draft.js';
 import type {
   GradingFormState,
   InstanceQuestionGradingPanelProps,
@@ -12,7 +13,7 @@ export function pointsValue(points: number): string {
 }
 
 export function percentageValue(points: number, maxPoints: number): string {
-  return pointsValue((points * 100) / maxPoints);
+  return maxPoints ? pointsValue((points * 100) / maxPoints) : '0';
 }
 
 /**
@@ -24,6 +25,18 @@ export function createFormState(
   data: InstanceQuestionGradingPanelProps,
   current?: GradingFormState,
 ): GradingFormState {
+  const draft = data.draft?.grade;
+  if (!current && draft) {
+    current = {
+      ...draft,
+      selectedRubricItemIds: new Set(draft.selectedRubricItemIds),
+      showAdjustment: draft.adjustmentPoints !== '',
+      closeIssueIds: new Set(),
+      selectedGroupId: data.selectedInstanceQuestionGroupId,
+      skipGradedSubmissions: data.skipGradedSubmissions,
+      showSubmissionsAssignedToMeOnly: data.showSubmissionsAssignedToMeOnly,
+    };
+  }
   const maxRubricPoints = data.rubricData?.replaceAutoPoints
     ? data.assessmentQuestion.maxPoints
     : data.assessmentQuestion.maxManualPoints || data.assessmentQuestion.maxPoints;
@@ -50,13 +63,15 @@ export function createFormState(
     adjustmentPercentage,
     adjustmentPoints,
     autoEditing: current?.autoEditing ?? false,
-    autoPercentage:
-      current?.autoPercentage ??
-      percentageValue(
-        data.instanceQuestion.autoPoints,
-        data.assessmentQuestion.maxAutoPoints || data.assessmentQuestion.maxPoints,
-      ),
-    autoPoints: current?.autoPoints ?? pointsValue(data.instanceQuestion.autoPoints),
+    autoPercentage: current?.autoEditing
+      ? current.autoPercentage
+      : percentageValue(
+          data.instanceQuestion.autoPoints,
+          data.assessmentQuestion.maxAutoPoints || data.assessmentQuestion.maxPoints,
+        ),
+    autoPoints: current?.autoEditing
+      ? current.autoPoints
+      : pointsValue(data.instanceQuestion.autoPoints),
     closeIssueIds: current?.closeIssueIds ?? new Set(),
     feedback: current?.feedback ?? data.submission.feedback,
     manualPercentage:
@@ -106,5 +121,19 @@ export function syncRubricScore(
       data.assessmentQuestion.maxManualPoints || data.assessmentQuestion.maxPoints,
     ),
     manualPoints: pointsValue(manualPoints),
+  };
+}
+
+export function draftFromForm(state: GradingFormState): ManualGradeDraft {
+  return {
+    adjustmentPercentage: state.adjustmentPercentage,
+    adjustmentPoints: state.adjustmentPoints,
+    autoEditing: state.autoEditing,
+    autoPercentage: state.autoPercentage,
+    autoPoints: state.autoPoints,
+    manualPercentage: state.manualPercentage,
+    manualPoints: state.manualPoints,
+    selectedRubricItemIds: [...state.selectedRubricItemIds],
+    feedback: state.feedback,
   };
 }

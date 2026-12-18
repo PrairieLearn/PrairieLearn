@@ -1,21 +1,38 @@
-import { QueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { QueryClient, useMutation } from '@tanstack/react-query';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import Alert from 'react-bootstrap/Alert';
 import Form from 'react-bootstrap/Form';
 
 import { QueryClientProviderDebug } from '@prairielearn/trpc/react';
 
 import { subscribeToInstanceQuestionGradingPanelUpdates } from '../../../../lib/client/manual-grading-events.js';
 import { mathjaxTypeset } from '../../../../lib/client/mathjax.js';
+import { createAssessmentQuestionTrpcClient } from '../../../../trpc/assessmentQuestion/client.js';
+import { type DraftStatus, GradingDraftQueue } from '../utils/gradingDraftQueue.js';
 import {
   createFormState,
+  draftFromForm,
   percentageValue,
   pointsValue,
   roundPoints,
   syncRubricScore,
 } from '../utils/gradingPanelState.js';
 
+import { GradingDraftStatus } from './GradingDraftStatus.js';
 import { GradingPoints, TotalPoints } from './GradingPoints.js';
 import { InstanceQuestionGradingActions } from './InstanceQuestionGradingActions.js';
+import {
+  InstanceQuestionGradingConflictModal,
+  type InstanceQuestionGradingConflictModalProps,
+} from './InstanceQuestionGradingConflictModal.js';
 import type {
   GradingFormState,
   InstanceQuestionGradingPanelProps,
@@ -42,13 +59,60 @@ function isEditableShortcutTarget(target: HTMLElement): boolean {
   );
 }
 
+interface GradingPageProps {
+  data: InstanceQuestionGradingPanelProps;
+  draftClient?: Parameters<typeof createAssessmentQuestionTrpcClient>[0];
+  conflict?: InstanceQuestionGradingConflictModalProps;
+}
+
 function InstanceQuestionGradingPanelInner({
   data: initialData,
+  client,
 }: {
   data: InstanceQuestionGradingPanelProps;
+  client?: ReturnType<typeof createAssessmentQuestionTrpcClient>;
 }) {
   const [data, setData] = useState(initialData);
   const [formState, setFormState] = useState(() => createFormState(initialData));
+  const [status, setStatus] = useState<DraftStatus>({
+    changed: !!initialData.draft?.grade,
+    stale: !!initialData.draft?.stale,
+    saving: false,
+  });
+  const createQueue = useCallback(
+    (panel: InstanceQuestionGradingPanelProps, state: GradingFormState) => {
+      if (!client || !panel.draft) return;
+      const submissionId = panel.submission.id;
+      return new GradingDraftQueue(
+        panel.draft,
+        draftFromForm(state),
+        (draft) => client.manualGradingDrafts.save.mutate({ submissionId, draft }),
+        setStatus,
+      );
+    },
+    [client],
+  );
+  const [queue, setQueue] = useState(() => createQueue(initialData, formState));
+  const currentQueue = useEffectEvent(() => queue);
+  // Warn when navigating away with an unsaved draft.
+  useLayoutEffect(() => {
+    if (!queue) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (queue.unsaved) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', beforeUnload);
+      queue.dispose();
+    };
+  }, [queue]);
+
+  function editGrade(update: (current: GradingFormState) => GradingFormState, immediate = false) {
+    const next = syncRubricScore(data, update(formState));
+    setFormState(next);
+    queue?.edit(draftFromForm(next), immediate);
+  }
+
   const preferPercentage = useSyncExternalStore(
     subscribeToScoreDisplay,
     getScoreDisplaySnapshot,
@@ -59,6 +123,89 @@ function InstanceQuestionGradingPanelInner({
   const formRef = useRef<HTMLFormElement>(null);
   const gradeButtonRef = useRef<HTMLButtonElement>(null);
   const nextButtonRef = useRef<HTMLButtonElement>(null);
+
+  const [submissionChanged, setSubmissionChanged] = useState(false);
+  const gradeMutation = useMutation({
+    mutationFn: async (body: URLSearchParams) => {
+      await queue?.flush();
+      if (queue) body.set('draft_version', JSON.stringify(queue.currentVersion));
+      const res = await fetch(window.location.href, {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+        body,
+      });
+      if (res.redirected) {
+        window.location.assign(res.url);
+        return;
+      }
+      const result: { redirectUrl: string } | { error: string } | { message: string } =
+        await res.json();
+      if (res.ok && 'redirectUrl' in result) {
+        window.location.assign(result.redirectUrl);
+      } else {
+        throw new Error(
+          'message' in result
+            ? result.message
+            : 'error' in result
+              ? result.error
+              : 'Could not submit this grade.',
+        );
+      }
+    },
+  });
+  const discard = useMutation({
+    mutationFn: async () => {
+      if (!client || !queue) return;
+      await queue.discard((expected) =>
+        client.manualGradingDrafts.discard.mutate({
+          submissionId: data.submission.id,
+          expected,
+        }),
+      );
+      window.location.reload();
+    },
+  });
+  const navigation = useMutation({
+    mutationFn: async (submitter: HTMLButtonElement) => {
+      await queue?.flush();
+      const form = formRef.current!;
+      const action = document.createElement('input');
+      action.type = 'hidden';
+      action.name = submitter.name;
+      action.value = submitter.value;
+      form.append(action);
+      form.submit();
+      action.remove();
+    },
+  });
+  const busy = discard.isPending || navigation.isPending || gradeMutation.isPending;
+
+  const gradeDisabled =
+    busy || status.stale || Boolean(data.draft?.published && !status.changed) || submissionChanged;
+
+  // Navigation saves the draft without submitting the grade.
+  function submitGrade(event: React.SubmitEvent<HTMLFormElement>) {
+    if (busy) {
+      event.preventDefault();
+      return;
+    }
+    const submitter = event.nativeEvent.submitter;
+    if (!(submitter instanceof HTMLButtonElement)) return;
+    if (submitter.value !== 'add_manual_grade') {
+      if (queue) {
+        event.preventDefault();
+        navigation.mutate(submitter);
+      }
+      return;
+    }
+    if (!queue) return;
+    const formData = new FormData(event.currentTarget, submitter);
+    event.preventDefault();
+    if (gradeDisabled) return;
+    const body = new URLSearchParams();
+    formData.forEach((value, key) => body.append(key, value.toString()));
+    gradeMutation.mutate(body);
+  }
 
   const maxPoints = data.assessmentQuestion.maxPoints;
   const usePercentage = maxPoints > 0 && preferPercentage;
@@ -80,13 +227,6 @@ function InstanceQuestionGradingPanelInner({
     ? new Set(data.aiGradingInfo.selectedRubricItemIds)
     : null;
 
-  const updateFormState = useCallback(
-    (update: (current: GradingFormState) => GradingFormState) => {
-      setFormState((current) => syncRubricScore(data, update(current)));
-    },
-    [data],
-  );
-
   const adjustFeedbackHeight = useCallback(() => {
     const element = feedbackRef.current;
     if (!element) return;
@@ -107,6 +247,26 @@ function InstanceQuestionGradingPanelInner({
     if (data.context !== 'main') return;
     return subscribeToInstanceQuestionGradingPanelUpdates<InstanceQuestionGradingPanelProps>(
       ({ gradingPanelProps, preserveValues }) => {
+        const activeQueue = currentQueue();
+        if (activeQueue && gradingPanelProps.submission.id !== data.submission.id) {
+          setSubmissionChanged(true);
+          return;
+        }
+        if (activeQueue) {
+          if (activeQueue.unsaved) {
+            setStatus((current) => ({
+              ...current,
+              error: new Error('The grading page changed. Reload before continuing.'),
+            }));
+            return;
+          }
+          setQueue(createQueue(gradingPanelProps, createFormState(gradingPanelProps)));
+          setStatus({
+            changed: !!gradingPanelProps.draft?.grade,
+            stale: !!gradingPanelProps.draft?.stale,
+            saving: false,
+          });
+        }
         // Keep the refreshed modifiedAt even when preserving unsaved values. Saving rubric
         // settings can recompute the instance question, so restoring the old timestamp would make
         // the next grade conflict with the grader's own rubric update.
@@ -116,11 +276,16 @@ function InstanceQuestionGradingPanelInner({
           csrfToken: current.csrfToken,
         }));
         setFormState((current) =>
-          createFormState(gradingPanelProps, preserveValues ? current : undefined),
+          createFormState(
+            gradingPanelProps,
+            preserveValues && gradingPanelProps.submission.id === data.submission.id
+              ? current
+              : undefined,
+          ),
         );
       },
     );
-  }, [data.context]);
+  }, [data.context, data.submission.id, createQueue]);
 
   useEffect(() => {
     // Rubric descriptions and grader guidelines can contain math, including after an island update.
@@ -135,7 +300,7 @@ function InstanceQuestionGradingPanelInner({
   useEffect(() => {
     // Single-key shortcuts are scoped to the main panel so hidden conflict panels cannot react to
     // the same keystroke. Text-entry controls and modified key combinations retain native behavior.
-    if (data.context !== 'main' || !data.enableSingleKeyShortcuts) return;
+    if (busy || data.context !== 'main' || !data.enableSingleKeyShortcuts) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -173,25 +338,24 @@ function InstanceQuestionGradingPanelInner({
         return;
       }
 
-      const rubricItem = data.rubricData?.items.find(
-        (item) => item.keyBinding?.toLowerCase() === key,
-      );
-      if (rubricItem) {
-        updateFormState((current) => {
-          const selectedRubricItemIds = new Set(current.selectedRubricItemIds);
-          const id = rubricItem.id;
-          if (selectedRubricItemIds.has(id)) {
-            selectedRubricItemIds.delete(id);
-          } else {
-            selectedRubricItemIds.add(id);
-          }
-          return { ...current, selectedRubricItemIds };
-        });
-      }
+      formRef.current
+        ?.querySelector<HTMLInputElement>(
+          `input.js-selectable-rubric-item:enabled[data-key-binding="${CSS.escape(key)}" i]`,
+        )
+        ?.click();
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [data, editShortcuts, formState.showAdjustment, showNextShortcut, updateFormState]);
+  }, [busy, data, editShortcuts, formState.showAdjustment, showNextShortcut]);
+
+  function changeRubricItem(id: string, selected: boolean) {
+    editGrade((current) => {
+      const selectedRubricItemIds = new Set(current.selectedRubricItemIds);
+      if (selected) selectedRubricItemIds.add(id);
+      else selectedRubricItemIds.delete(id);
+      return { ...current, selectedRubricItemIds };
+    }, true);
+  }
 
   const rubricInput = data.rubricData ? (
     <RubricInput
@@ -209,30 +373,20 @@ function InstanceQuestionGradingPanelInner({
       showAdjustment={formState.showAdjustment}
       showEditRubricButton={data.context === 'main'}
       usePercentage={usePercentage}
-      onRubricItemChange={(id, selected) =>
-        updateFormState((current) => {
-          const selectedRubricItemIds = new Set(current.selectedRubricItemIds);
-          if (selected) {
-            selectedRubricItemIds.add(id);
-          } else {
-            selectedRubricItemIds.delete(id);
-          }
-          return { ...current, selectedRubricItemIds };
-        })
-      }
+      onRubricItemChange={changeRubricItem}
       onShowAdjustment={() => {
         setFormState((current) => ({ ...current, showAdjustment: true }));
         requestAnimationFrame(() => adjustmentInputRef.current?.focus());
       }}
       onAdjustmentPointsChange={(value) =>
-        updateFormState((current) => ({
+        editGrade((current) => ({
           ...current,
           adjustmentPercentage: value ? percentageValue(Number(value), maxRubricPoints) : '',
           adjustmentPoints: value,
         }))
       }
       onAdjustmentPercentageChange={(value) =>
-        updateFormState((current) => ({
+        editGrade((current) => ({
           ...current,
           adjustmentPercentage: value,
           adjustmentPoints: value ? pointsValue((Number(value) * maxRubricPoints) / 100) : '',
@@ -242,12 +396,32 @@ function InstanceQuestionGradingPanelInner({
   ) : null;
 
   return (
-    <form ref={formRef} name="manual-grading-form" method="POST">
+    <form
+      ref={formRef}
+      id={`manual-grading-${data.context}`}
+      name="manual-grading-form"
+      method="POST"
+      aria-busy={busy}
+      inert={busy}
+      onSubmit={submitGrade}
+    >
       <input type="hidden" name="__csrf_token" value={data.csrfToken} />
       <input type="hidden" name="modified_at" value={data.instanceQuestion.modifiedAt} />
       <input type="hidden" name="submission_id" value={data.submission.id} />
-
       <ul className="list-group list-group-flush">
+        {submissionChanged && (
+          <li className="list-group-item">
+            <Alert variant="warning" className="mb-0">
+              A newer submission is available. Finish your edits, then reload the page before
+              grading.
+            </Alert>
+          </li>
+        )}
+        {navigation.isError && (
+          <li className="list-group-item">
+            <Alert variant="danger">{navigation.error.message}</Alert>
+          </li>
+        )}
         {maxPoints > 0 && (
           <li className="list-group-item d-flex justify-content-center">
             <span>Points</span>
@@ -343,7 +517,7 @@ function InstanceQuestionGradingPanelInner({
             usePercentage={usePercentage}
             onEnableEditing={() => {}}
             onPointsChange={(value) =>
-              setFormState((current) => ({
+              editGrade((current) => ({
                 ...current,
                 manualPercentage: value
                   ? percentageValue(
@@ -355,7 +529,7 @@ function InstanceQuestionGradingPanelInner({
               }))
             }
             onPercentageChange={(value) =>
-              setFormState((current) => ({
+              editGrade((current) => ({
                 ...current,
                 manualPercentage: value,
                 manualPoints: value
@@ -390,7 +564,7 @@ function InstanceQuestionGradingPanelInner({
                   setFormState((current) => ({ ...current, autoEditing: true }))
                 }
                 onPointsChange={(value) =>
-                  updateFormState((current) => ({
+                  editGrade((current) => ({
                     ...current,
                     autoPercentage: value
                       ? percentageValue(
@@ -402,7 +576,7 @@ function InstanceQuestionGradingPanelInner({
                   }))
                 }
                 onPercentageChange={(value) =>
-                  updateFormState((current) => ({
+                  editGrade((current) => ({
                     ...current,
                     autoPercentage: value,
                     autoPoints: value
@@ -447,7 +621,7 @@ function InstanceQuestionGradingPanelInner({
             value={formState.feedback}
             style={{ minHeight: '1em' }}
             onChange={(event) =>
-              setFormState((current) => ({ ...current, feedback: event.target.value }))
+              editGrade((current) => ({ ...current, feedback: event.target.value }))
             }
           />
           <Form.Text id={`submission-feedback-help-${data.context}`} muted>
@@ -483,7 +657,15 @@ function InstanceQuestionGradingPanelInner({
           </li>
         )}
 
+        {gradeMutation.isError && (
+          <li className="list-group-item">
+            <Alert variant="danger" className="mb-0">
+              {gradeMutation.error.message}
+            </Alert>
+          </li>
+        )}
         <InstanceQuestionGradingActions
+          gradeDisabled={gradeDisabled}
           aiGradingMode={data.aiGradingMode}
           context={data.context}
           disabled={data.disabled}
@@ -506,21 +688,49 @@ function InstanceQuestionGradingPanelInner({
             setFormState((current) => ({ ...current, skipGradedSubmissions: value }))
           }
         />
+        {queue && (
+          <GradingDraftStatus
+            data={data}
+            status={status}
+            queue={queue}
+            discardError={discard.error}
+            onDiscard={() => discard.mutate()}
+            onRetry={() => queue.flush()}
+          />
+        )}
       </ul>
     </form>
   );
 }
 
-export function InstanceQuestionGradingPanel({
-  data,
-}: {
-  data: InstanceQuestionGradingPanelProps;
-}) {
-  const [queryClient] = useState(() => new QueryClient());
+const noopSubscribe = () => () => {};
 
+function GradingPage({ data, draftClient, conflict }: GradingPageProps) {
+  // Wait for hydration before mounting the conflict dialog outside the grading panel.
+  const hydrated = useSyncExternalStore(
+    noopSubscribe,
+    () => true,
+    () => false,
+  );
+  const [client] = useState(() => draftClient && createAssessmentQuestionTrpcClient(draftClient));
+  return (
+    <>
+      <InstanceQuestionGradingPanelInner data={data} client={client} />
+      {hydrated && conflict && (
+        <InstanceQuestionGradingConflictModal
+          {...conflict}
+          renderPanel={(panel) => <InstanceQuestionGradingPanelInner data={panel} />}
+        />
+      )}
+    </>
+  );
+}
+
+export function InstanceQuestionGradingPanel(props: GradingPageProps) {
+  const [queryClient] = useState(() => new QueryClient());
   return (
     <QueryClientProviderDebug client={queryClient}>
-      <InstanceQuestionGradingPanelInner data={data} />
+      <GradingPage {...props} />
     </QueryClientProviderDebug>
   );
 }

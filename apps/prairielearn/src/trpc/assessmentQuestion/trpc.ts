@@ -3,10 +3,12 @@ import { createExpressMiddleware } from '@trpc/server/adapters/express';
 import { handleTrpcError } from '../../lib/trpc.js';
 
 import { createContext, t } from './init.js';
+import { manualGradingDraftsRouter } from './manual-grading-drafts.js';
 import { manualGradingRouter } from './manual-grading.js';
 
 const assessmentQuestionRouter = t.router({
   manualGrading: manualGradingRouter,
+  manualGradingDrafts: manualGradingDraftsRouter,
 });
 
 export type AssessmentQuestionRouter = typeof assessmentQuestionRouter;

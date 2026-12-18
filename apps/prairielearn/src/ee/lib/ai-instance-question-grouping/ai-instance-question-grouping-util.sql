@@ -23,14 +23,6 @@ SELECT
       assessment_question_id = $assessment_question_id
   );
 
--- BLOCK select_instance_question_group
-SELECT
-  *
-FROM
-  instance_question_groups
-WHERE
-  id = $instance_question_group_id;
-
 -- BLOCK select_instance_question_groups
 SELECT
   *

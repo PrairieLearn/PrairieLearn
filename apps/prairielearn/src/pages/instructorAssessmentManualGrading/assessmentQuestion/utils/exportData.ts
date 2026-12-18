@@ -9,7 +9,10 @@ import type {
 } from '../../../../lib/client/safe-db-types.js';
 import type { RubricItem } from '../../../../lib/db-types.js';
 import type { RubricData } from '../../../../lib/manualGrading.types.js';
-import type { InstanceQuestionRowWithAIGradingStats } from '../assessmentQuestion.types.js';
+import {
+  type InstanceQuestionRowWithAIGradingStats,
+  getGradingStatus,
+} from '../assessmentQuestion.types.js';
 
 interface ExportOptions {
   assessment: Pick<StaffAssessment, 'team_work'>;
@@ -174,7 +177,7 @@ export function getManualGradingCsvData(
           { name: 'UIN', value: row.user?.uin ?? '' },
           { name: 'Email', value: row.user?.email ?? '' },
         ]),
-    { name: 'Grading Status', value: data.requires_manual_grading ? 'Requires grading' : 'Graded' },
+    { name: 'Grading Status', value: getGradingStatus(row) },
     { name: 'Assigned Grader Name', value: data.assigned_grader?.name ?? '' },
     { name: 'Assigned Grader UID', value: data.assigned_grader?.uid ?? '' },
     { name: 'Assigned Grader UIN', value: data.assigned_grader?.uin ?? '' },

@@ -1,0 +1,30 @@
+{
+  "uuid": "dd7f23df-4780-407c-972c-0acedb6abc06",
+  "type": "Homework",
+  "title": "Annotated answers",
+  "set": "Homework",
+  "number": "21",
+  "accessControl": [
+    {
+      "dateControl": {
+        "release": {
+          "date": "2000-01-01T00:00:00"
+        }
+      }
+    }
+  ],
+  "zones": [
+    {
+      "questions": [
+        {
+          "id": "manualGrade/wordUpload",
+          "manualPoints": 4
+        },
+        {
+          "id": "manualGrade/writtenExplanation",
+          "manualPoints": 4
+        }
+      ]
+    }
+  ]
+}

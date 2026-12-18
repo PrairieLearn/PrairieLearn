@@ -17,6 +17,7 @@ export function InstanceQuestionGradingActions({
   disabled,
   editShortcuts,
   gradeButtonRef,
+  gradeDisabled,
   graders,
   nextButtonRef,
   selectedGroupId,
@@ -32,6 +33,7 @@ export function InstanceQuestionGradingActions({
   disabled: boolean;
   editShortcuts: boolean;
   gradeButtonRef: RefObject<HTMLButtonElement | null>;
+  gradeDisabled: boolean;
   graders: InstanceQuestionGradingPanelProps['graders'];
   nextButtonRef: RefObject<HTMLButtonElement | null>;
   selectedGroupId: string | null;
@@ -45,6 +47,7 @@ export function InstanceQuestionGradingActions({
   const gradeButton = (
     <Button
       ref={gradeButtonRef}
+      disabled={gradeDisabled}
       id={context === 'main' && !selectedGroupId ? 'grade-button' : undefined}
       type="submit"
       name="__action"
@@ -114,6 +117,7 @@ export function InstanceQuestionGradingActions({
                     type="submit"
                     name="__action"
                     value="add_manual_grade"
+                    disabled={gradeDisabled}
                   >
                     This instance question
                   </Dropdown.Item>

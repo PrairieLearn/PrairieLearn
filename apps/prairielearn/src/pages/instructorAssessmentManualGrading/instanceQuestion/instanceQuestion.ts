@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { type Request, Router } from 'express';
 import asyncHandler from 'express-async-handler';
 import { z } from 'zod';
 
@@ -7,7 +7,12 @@ import { flash } from '@prairielearn/flash';
 import * as sqldb from '@prairielearn/postgres';
 import { run } from '@prairielearn/run';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
-import { DateFromISOString, IdSchema, parseRequestBody } from '@prairielearn/zod';
+import {
+  DateFromISOString,
+  IdSchema,
+  JsonFromStringSchema,
+  parseRequestBody,
+} from '@prairielearn/zod';
 
 import { AIGradingExplanation, AIGradingPrompt } from '../../../components/QuestionContainer.js';
 import { getAvailableAiGradingProviders } from '../../../ee/lib/ai-grading/ai-grading-credentials.js';
@@ -19,7 +24,6 @@ import {
 } from '../../../ee/lib/ai-grading/ai-grading-util.js';
 import {
   selectAssessmentQuestionHasInstanceQuestionGroups,
-  selectInstanceQuestionGroup,
   selectInstanceQuestionGroups,
   updateManualInstanceQuestionGroup,
 } from '../../../ee/lib/ai-instance-question-grouping/ai-instance-question-grouping-util.js';
@@ -33,6 +37,7 @@ import { features } from '../../../lib/features/index.js';
 import { generateJobSequenceToken } from '../../../lib/generateJobSequenceToken.js';
 import { idsEqual } from '../../../lib/id.js';
 import { reportIssueFromForm } from '../../../lib/issues.js';
+import { GradingVersionSchema } from '../../../lib/manual-grading-draft.js';
 import * as manualGrading from '../../../lib/manualGrading.js';
 import { getAndRenderVariant, renderPanelsForSubmission } from '../../../lib/question-render.js';
 import type { ResLocalsInstanceQuestionRender } from '../../../lib/question-render.types.js';
@@ -40,10 +45,15 @@ import { type ResLocalsForPage, typedAsyncHandler } from '../../../lib/res-local
 import { getOngoingJobSequenceIds } from '../../../lib/server-jobs.js';
 import { createAuthzMiddleware } from '../../../middlewares/authzHelper.js';
 import { selectCourseInstanceGraderStaff } from '../../../models/course-instances.js';
+import {
+  ManualGradingConflict,
+  selectManualGradingState,
+} from '../../../models/manual-grading-draft.js';
 import { selectUserSettings } from '../../../models/user-settings.js';
 import { selectUserById } from '../../../models/user.js';
 import { selectAndAuthzVariant } from '../../../models/variant.js';
 
+import { gradingHistory } from './gradingHistory.js';
 import {
   type GradingJobData,
   GradingJobDataSchema,
@@ -64,8 +74,25 @@ async function computeUseInstanceQuestionGroups(resLocals: Record<string, any>):
   });
 }
 
-async function prepareLocalsForRender(
-  query: Record<string, any>,
+function manualGradingPanelOptions(locals: ResLocalsForPage<'instructor-instance-question'>) {
+  return {
+    course: locals.course,
+    question: locals.question,
+    instance_question: locals.instance_question,
+    user: locals.user,
+    authn_user: locals.authn_user,
+    urlPrefix: locals.urlPrefix,
+    questionContext: 'manual_grading',
+    questionRenderContext: 'manual_grading',
+    authorizedEdit: false,
+    renderScorePanels: false,
+    groupRolePermissions: null,
+  } as const;
+}
+
+/** Use the same grading state for the full page and rubric or AI grading refreshes. */
+async function prepareGradingPanel(
+  session: Request['session'],
   resLocals: ResLocalsForPage<'instructor-instance-question'> & ResLocalsInstanceQuestionRender,
 ) {
   // Even though getAndRenderVariant will select variants for the instance question, if the
@@ -86,35 +113,20 @@ async function prepareLocalsForRender(
     questionRenderContext: 'manual_grading',
   });
 
-  let conflict_grading_job: GradingJobData | null = null;
-  if (query.conflict_grading_job_id) {
-    conflict_grading_job = await sqldb.queryOptionalRow(
-      sql.select_grading_job_data,
-      {
-        grading_job_id: IdSchema.parse(query.conflict_grading_job_id),
-        instance_question_id: resLocals.instance_question.id, // for authz
-      },
-      GradingJobDataSchema,
-    );
-    if (conflict_grading_job != null) {
-      await manualGrading.populateManualGradingData(conflict_grading_job);
-    }
-  }
-
+  const submission = resLocals.submission!;
+  const canEdit = resLocals.authz_data.has_course_instance_permission_edit;
   const graders = await selectCourseInstanceGraderStaff({
     courseInstance: resLocals.course_instance,
   });
-  return { resLocals, conflict_grading_job, graders };
-}
+  const historyEnabled = await features.enabledFromLocals('manual-grading-drafts', resLocals);
+  const draft =
+    canEdit && historyEnabled
+      ? await selectManualGradingState({
+          submissionId: submission.id,
+          assessmentQuestionId: resLocals.assessment_question.id,
+        })
+      : undefined;
 
-/**
- * Loads the data shared by the main instance-question page render and the
- * `/grading_rubric_panels` partial render: feature-flag state, submission
- * grouping context, AI grading info, and the latest human grader.
- */
-async function loadSharedInstanceQuestionData(
-  resLocals: ResLocalsForPage<'instructor-instance-question'> & ResLocalsInstanceQuestionRender,
-) {
   const aiGradingEnabled = await features.enabledFromLocals('ai-grading', resLocals);
   const aiSubmissionGroupingEnabled = await features.enabledFromLocals(
     'ai-submission-grouping',
@@ -122,16 +134,12 @@ async function loadSharedInstanceQuestionData(
   );
   const aiGradingMode = aiGradingEnabled && resLocals.assessment_question.ai_grading_mode;
 
-  const instance_question = resLocals.instance_question;
-  const instanceQuestionGroup = await run(async () => {
-    if (!aiSubmissionGroupingEnabled) return null;
-    if (instance_question.manual_instance_question_group_id) {
-      return await selectInstanceQuestionGroup(instance_question.manual_instance_question_group_id);
-    } else if (instance_question.ai_instance_question_group_id) {
-      return await selectInstanceQuestionGroup(instance_question.ai_instance_question_group_id);
-    }
-    return null;
-  });
+  const aiGradingInfo = aiGradingEnabled
+    ? ((await buildAiGradingInfo({
+        submission_id: submission.id,
+        submissionHtmls: resLocals.submissionHtmls,
+      })) ?? undefined)
+    : undefined;
 
   const instanceQuestionGroups = aiSubmissionGroupingEnabled
     ? await selectInstanceQuestionGroups({
@@ -147,15 +155,43 @@ async function loadSharedInstanceQuestionData(
       )
     : null;
 
-  return {
-    aiGradingEnabled,
-    aiSubmissionGroupingEnabled,
+  const userSettings = await selectUserSettings({ user_id: resLocals.authn_user.id });
+  const gradingPanelProps = buildInstanceQuestionGradingPanelProps({
+    resLocals,
+    context: 'main',
+    graders,
+    draft,
+    aiGradingInfo,
     aiGradingMode,
-    instanceQuestionGroup,
     instanceQuestionGroups,
-    lastHumanGraderName: lastHumanGraderRow?.grader_name ?? null,
+    selectedInstanceQuestionGroupId: aiSubmissionGroupingEnabled
+      ? (resLocals.instance_question.manual_instance_question_group_id ??
+        resLocals.instance_question.ai_instance_question_group_id)
+      : null,
+    skipGradedSubmissions: session.skip_graded_submissions ?? true,
+    showSubmissionsAssignedToMeOnly: session.show_submissions_assigned_to_me_only ?? true,
+    gradedByHumanName: lastHumanGraderRow?.grader_name ?? null,
+    enableSingleKeyShortcuts: userSettings.enable_single_key_shortcuts,
+  });
+  return {
+    gradingPanelProps,
+    historyEnabled,
+    aiGradingEnabled,
+    aiGradingInfo,
+    aiGradingStats: aiGradingMode
+      ? await calculateAiGradingStats(resLocals.assessment_question)
+      : null,
   };
 }
+
+router.get(
+  '/grading_history',
+  createAuthzMiddleware({
+    oneOfPermissions: ['has_course_instance_permission_view'],
+    unauthorizedUsers: 'block',
+  }),
+  gradingHistory,
+);
 
 router.get(
   '/',
@@ -175,19 +211,23 @@ router.get(
         ? await selectUserById(res.locals.instance_question.last_grader)
         : null;
 
-      const shared = await loadSharedInstanceQuestionData(res.locals);
-      const localsForRender = await prepareLocalsForRender(req.query, res.locals);
-
-      const aiGradingInfo = shared.aiGradingEnabled
-        ? ((await buildAiGradingInfo({
-            submission_id: res.locals.submission!.id,
-            submissionHtmls: localsForRender.resLocals.submissionHtmls,
-          })) ?? undefined)
-        : undefined;
-
-      req.session.skip_graded_submissions = req.session.skip_graded_submissions ?? true;
-      req.session.show_submissions_assigned_to_me_only =
-        req.session.show_submissions_assigned_to_me_only ?? true;
+      req.session.skip_graded_submissions ??= true;
+      req.session.show_submissions_assigned_to_me_only ??= true;
+      const grading = await prepareGradingPanel(req.session, res.locals);
+      let conflict_grading_job: GradingJobData | null = null;
+      if (req.query.conflict_grading_job_id) {
+        conflict_grading_job = await sqldb.queryOptionalRow(
+          sql.select_grading_job_data,
+          {
+            grading_job_id: IdSchema.parse(req.query.conflict_grading_job_id),
+            instance_question_id: res.locals.instance_question.id, // for authz
+          },
+          GradingJobDataSchema,
+        );
+        if (conflict_grading_job != null) {
+          await manualGrading.populateManualGradingData(conflict_grading_job);
+        }
+      }
 
       const submissionCredits = await sqldb.queryScalars(
         sql.select_submission_credit_values,
@@ -195,20 +235,20 @@ router.get(
         z.number(),
       );
 
-      const instanceQuestionAiGradeProps = await run(async () => {
-        if (!shared.aiGradingMode) return null;
+      const trpcCsrfToken = generatePrefixCsrfToken(
+        {
+          url: getAssessmentQuestionTrpcUrl({
+            courseInstanceId: res.locals.course_instance.id,
+            assessmentId: res.locals.assessment.id,
+            assessmentQuestionId: res.locals.assessment_question.id,
+          }),
+          authn_user_id: res.locals.authn_user.id,
+        },
+        config.secretKey,
+      );
 
-        const trpcCsrfToken = generatePrefixCsrfToken(
-          {
-            url: getAssessmentQuestionTrpcUrl({
-              courseInstanceId: res.locals.course_instance.id,
-              assessmentId: res.locals.assessment.id,
-              assessmentQuestionId: res.locals.assessment_question.id,
-            }),
-            authn_user_id: res.locals.authn_user.id,
-          },
-          config.secretKey,
-        );
+      const instanceQuestionAiGradeProps = await run(async () => {
+        if (!grading.gradingPanelProps.aiGradingMode) return null;
 
         const ongoingJobSequenceIds = await getOngoingJobSequenceIds({
           assessment_question_id: res.locals.assessment_question.id,
@@ -252,27 +292,16 @@ router.get(
         };
       });
 
-      const userSettings = await selectUserSettings({ user_id: res.locals.authn_user.id });
-
       res.send(
         InstanceQuestionPage({
-          ...localsForRender,
+          ...grading,
+          resLocals: res.locals,
+          conflict_grading_job,
+          trpcCsrfToken,
           assignedGrader,
           lastGrader,
-          lastHumanGraderName: shared.lastHumanGraderName,
-          selectedInstanceQuestionGroup: shared.instanceQuestionGroup,
-          instanceQuestionGroups: shared.instanceQuestionGroups,
-          aiGradingEnabled: shared.aiGradingEnabled,
-          aiGradingMode: shared.aiGradingMode,
-          aiGradingInfo,
-          aiGradingStats: shared.aiGradingMode
-            ? await calculateAiGradingStats(res.locals.assessment_question)
-            : null,
-          skipGradedSubmissions: req.session.skip_graded_submissions,
-          showSubmissionsAssignedToMeOnly: req.session.show_submissions_assigned_to_me_only,
           submissionCredits,
           instanceQuestionAiGradeProps,
-          enable_single_key_shortcuts: userSettings.enable_single_key_shortcuts,
         }),
       );
     },
@@ -317,22 +346,9 @@ router.get(
     });
 
     const panels = await renderPanelsForSubmission({
+      ...manualGradingPanelOptions(res.locals),
       unsafe_submission_id: req.params.unsafe_submission_id,
-      course: res.locals.course,
-      question: res.locals.question,
-      instance_question: res.locals.instance_question,
       variant,
-      user: res.locals.user,
-      authn_user: res.locals.authn_user,
-      urlPrefix: res.locals.urlPrefix,
-      questionContext: 'manual_grading',
-      questionRenderContext: 'manual_grading',
-      // This is only used by score panels, which are not rendered in this context.
-      authorizedEdit: false,
-      // The score panels never need to be live-updated in this context.
-      renderScorePanels: false,
-      // Group role permissions are not used in this context.
-      groupRolePermissions: null,
     });
     res.json(panels);
   }),
@@ -343,53 +359,16 @@ router.get(
   typedAsyncHandler<'instructor-instance-question', ResLocalsInstanceQuestionRender>(
     async (req, res) => {
       try {
-        const shared = await loadSharedInstanceQuestionData(res.locals);
-        const locals = await prepareLocalsForRender({}, res.locals);
-        const rubric_data = await manualGrading.selectRubricData({
-          assessment_question: res.locals.assessment_question,
-        });
+        const { gradingPanelProps, aiGradingInfo, aiGradingStats } = await prepareGradingPanel(
+          req.session,
+          res.locals,
+        );
 
-        // `prepareLocalsForRender` guarantees a submission exists.
-        const submission = res.locals.submission!;
+        const submissionId = gradingPanelProps.submission.id;
         const panels = await renderPanelsForSubmission({
-          unsafe_submission_id: submission.id,
-          course: res.locals.course,
-          question: res.locals.question,
-          instance_question: res.locals.instance_question,
+          ...manualGradingPanelOptions(res.locals),
+          unsafe_submission_id: submissionId,
           variant: res.locals.variant,
-          user: res.locals.user,
-          authn_user: res.locals.authn_user,
-          urlPrefix: res.locals.urlPrefix,
-          questionContext: 'manual_grading',
-          questionRenderContext: 'manual_grading',
-          authorizedEdit: false,
-          renderScorePanels: false,
-          groupRolePermissions: null,
-        });
-
-        const aiGradingInfo = shared.aiGradingEnabled
-          ? ((await buildAiGradingInfo({
-              submission_id: submission.id,
-              submissionHtmls: res.locals.submissionHtmls,
-            })) ?? undefined)
-          : undefined;
-
-        const userSettings = await selectUserSettings({ user_id: res.locals.authn_user.id });
-
-        const gradingPanelProps = buildInstanceQuestionGradingPanelProps({
-          resLocals: locals.resLocals,
-          context: 'main',
-          graders: locals.graders,
-          aiGradingInfo,
-          aiGradingMode: shared.aiGradingMode,
-          selectedInstanceQuestionGroup: shared.instanceQuestionGroup,
-          showInstanceQuestionGroup:
-            shared.instanceQuestionGroups.length > 0 && shared.aiGradingMode,
-          instanceQuestionGroups: shared.instanceQuestionGroups,
-          skipGradedSubmissions: req.session.skip_graded_submissions ?? true,
-          showSubmissionsAssignedToMeOnly: req.session.show_submissions_assigned_to_me_only ?? true,
-          gradedByHumanName: shared.lastHumanGraderName,
-          enableSingleKeyShortcuts: userSettings.enable_single_key_shortcuts,
         });
 
         const aiGradingExplanation = aiGradingInfo
@@ -409,12 +388,10 @@ router.get(
           gradingPanelProps,
           aiGradingExplanation,
           aiGradingPrompt,
-          rubric_data,
+          rubric_data: res.locals.rubric_data ?? null,
           submissionPanel: panels.submissionPanel,
-          submissionId: submission.id,
-          aiGradingStats: shared.aiGradingMode
-            ? await calculateAiGradingStats(res.locals.assessment_question)
-            : null,
+          submissionId,
+          aiGradingStats,
         });
       } catch (err) {
         res.status(500).send({ err: String(err) });
@@ -433,6 +410,7 @@ const PostBodySchema = z.union([
     ]),
     submission_id: IdSchema,
     modified_at: DateFromISOString,
+    draft_version: JsonFromStringSchema.pipe(GradingVersionSchema).optional(),
     rubric_item_selected_manual: IdSchema.or(z.array(IdSchema))
       .nullish()
       .transform((val) =>
@@ -517,8 +495,23 @@ router.post(
             adjust_points: body.score_manual_adjust_points || null,
           }
         : undefined;
-      const { modified_at_conflict, grading_job_id } =
-        await manualGrading.updateInstanceQuestionScore({
+      const wantsJson = req.accepts(['html', 'json']) === 'json';
+      const redirectAfterGrade = (url: string) => {
+        if (wantsJson) res.json({ redirectUrl: url });
+        else res.redirect(url);
+      };
+      let result;
+      try {
+        const draftEnabled = await features.enabledFromLocals('manual-grading-drafts', res.locals);
+        if (draftEnabled !== Boolean(body.draft_version)) {
+          throw new ManualGradingConflict('The grading settings changed. Reload before grading.');
+        }
+        result = await manualGrading.updateInstanceQuestionScore({
+          draft: body.draft_version && {
+            expected: body.draft_version,
+            assessmentQuestionId: res.locals.assessment_question.id,
+            usePercentage: !!body.use_score_perc,
+          },
           assessment: res.locals.assessment,
           instance_question_id: res.locals.instance_question.id,
           submission_id: body.submission_id,
@@ -533,9 +526,23 @@ router.post(
           },
           authn_user_id: res.locals.authn_user.id,
         });
+      } catch (err) {
+        if (err instanceof ManualGradingConflict) {
+          if (!wantsJson) throw new error.HttpStatusError(409, err.message);
+          res.status(409).json({ message: err.message });
+          return;
+        }
+        if (wantsJson && err instanceof error.HttpStatusError && err.status === 409) {
+          res.status(409).json({ message: err.message });
+          return;
+        }
+        throw err;
+      }
 
-      if (modified_at_conflict) {
-        return res.redirect(req.baseUrl + `?conflict_grading_job_id=${grading_job_id}`);
+      if (result.modified_at_conflict) {
+        return redirectAfterGrade(
+          req.baseUrl + `?conflict_grading_job_id=${result.grading_job_id}`,
+        );
       }
       // Only close issues if the submission was successfully graded
       if (body.unsafe_issue_ids_close.length > 0) {
@@ -548,7 +555,7 @@ router.post(
 
       const use_instance_question_groups = await computeUseInstanceQuestionGroups(res.locals);
 
-      res.redirect(
+      redirectAfterGrade(
         await manualGrading.nextInstanceQuestionUrl({
           urlPrefix: res.locals.urlPrefix,
           assessment_id: res.locals.assessment.id,

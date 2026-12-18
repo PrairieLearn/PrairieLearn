@@ -11,6 +11,12 @@ import { run } from '@prairielearn/run';
 import { IdSchema } from '@prairielearn/zod';
 
 import { selectInstanceQuestionGroups } from '../ee/lib/ai-instance-question-grouping/ai-instance-question-grouping-util.js';
+import {
+  ManualGradingConflict,
+  lockManualGradingDraft,
+  writeManualGradingDraft,
+} from '../models/manual-grading-draft.js';
+import { insertManualGradingPublication } from '../models/manual-grading-publication.js';
 
 import { updateAssessmentInstanceGrade } from './assessment-grading.js';
 import {
@@ -23,6 +29,7 @@ import {
 } from './db-types.js';
 import { idsEqual } from './id.js';
 import * as ltiOutcomes from './ltiOutcomes.js';
+import type { GradingVersion, ManualGradeDraft } from './manual-grading-draft.js';
 import {
   type AppliedRubricItem,
   AppliedRubricItemSchema,
@@ -512,6 +519,35 @@ const InstanceQuestionScoreInputSchema = z.object({
 });
 export type InstanceQuestionScoreInput = z.infer<typeof InstanceQuestionScoreInputSchema>;
 
+function scoreFromDraft(
+  grade: ManualGradeDraft,
+  rubricId: string | null,
+  usePercentage: boolean,
+): InstanceQuestionScoreInput {
+  const manual = usePercentage ? grade.manualPercentage : grade.manualPoints;
+  const automatic = usePercentage ? grade.autoPercentage : grade.autoPoints;
+  if ((!rubricId && !manual.trim()) || (grade.autoEditing && !automatic.trim())) {
+    throw new ManualGradingConflict('Finish entering the score before submitting the grade.');
+  }
+  const score: InstanceQuestionScoreInput = { feedback: { manual: grade.feedback } };
+  if (grade.autoEditing) {
+    if (usePercentage) score.auto_score_perc = Number(automatic);
+    else score.auto_points = Number(automatic);
+  }
+  if (rubricId) {
+    score.manual_rubric_data = {
+      rubric_id: rubricId,
+      applied_rubric_items: grade.selectedRubricItemIds.map((id) => ({ rubric_item_id: id })),
+      adjust_points: Number(grade.adjustmentPoints || 0),
+    };
+  } else if (usePercentage) {
+    score.manual_score_perc = Number(manual);
+  } else {
+    score.manual_points = Number(manual);
+  }
+  return score;
+}
+
 /**
  * Manually updates the score of an instance question.
  * @param params
@@ -522,6 +558,7 @@ export type InstanceQuestionScoreInput = z.infer<typeof InstanceQuestionScoreInp
  * @param params.score - The score values to be used for update.
  * @param params.authn_user_id - The user_id of the logged in user.
  * @param params.is_ai_graded - Whether the score update is the result of AI grading or manual grading
+ * @param params.draft - The version reviewed in the individual grading panel, when drafts are enabled.
  * @returns The ID of the grading job created, if any, and a flag indicating if the score was not updated due to a modified_at conflict.
  */
 export async function updateInstanceQuestionScore({
@@ -532,6 +569,7 @@ export async function updateInstanceQuestionScore({
   score,
   authn_user_id,
   is_ai_graded = false,
+  draft,
 }: {
   assessment: Assessment;
   instance_question_id: string;
@@ -540,8 +578,19 @@ export async function updateInstanceQuestionScore({
   score: InstanceQuestionScoreInput;
   authn_user_id: string;
   is_ai_graded?: boolean;
+  draft?: { assessmentQuestionId: string; expected: GradingVersion; usePercentage: boolean };
 }): Promise<{ grading_job_id: string | null; modified_at_conflict: boolean }> {
   return sqldb.runInTransactionAsync(async () => {
+    if (draft) {
+      await sqldb.queryScalar(
+        sql.lock_rubric_for_publication,
+        {
+          assessment_question_id: draft.assessmentQuestionId,
+          assessment_id: assessment.id,
+        },
+        IdSchema,
+      );
+    }
     const current_submission = await sqldb.queryRow(
       sql.select_submission_for_score_update,
       {
@@ -553,6 +602,32 @@ export async function updateInstanceQuestionScore({
       SubmissionForScoreUpdateSchema,
     );
 
+    if (draft) {
+      if (!submission_id || current_submission.modified_at_conflict) {
+        throw new ManualGradingConflict('The grade changed. Reload to review the current grade.');
+      }
+      // Keep the normal assessment-instance lock order. Recheck the shared draft
+      // and latest attempt under the submission lock before creating a grading job.
+      const state = await lockManualGradingDraft(
+        {
+          submissionId: submission_id,
+          assessmentQuestionId: draft.assessmentQuestionId,
+        },
+        draft.expected,
+      );
+      if (state.stale) {
+        throw new ManualGradingConflict('Review the changed grade or rubric before grading.');
+      }
+      if (state.grade) {
+        score = scoreFromDraft(
+          state.grade,
+          current_submission.manual_rubric_id,
+          draft.usePercentage,
+        );
+      } else if (state.published) {
+        throw new ManualGradingConflict('This grade has already been submitted.');
+      }
+    }
     score = InstanceQuestionScoreInputSchema.parse(score);
 
     let new_points: number | null = null;
@@ -674,6 +749,10 @@ export async function updateInstanceQuestionScore({
           : 0;
     }
 
+    if (draft && new_score_perc == null) {
+      throw new ManualGradingConflict('Enter a score before submitting the grade.');
+    }
+
     let grading_job_id: string | null = null;
 
     // if we were originally provided a submission_id or we have feedback or partial scores, create a
@@ -732,6 +811,16 @@ export async function updateInstanceQuestionScore({
         max_auto_points: current_submission.max_auto_points,
         is_ai_graded,
       });
+
+      if (draft && grading_job_id && submission_id) {
+        await insertManualGradingPublication({ gradingJobId: grading_job_id });
+        await writeManualGradingDraft({
+          submissionId: submission_id,
+          userId: authn_user_id,
+          baseVersion: draft.expected.baseVersion,
+          grade: null,
+        });
+      }
 
       await updateAssessmentInstanceGrade({
         assessment_instance_id: current_submission.assessment_instance_id,

@@ -2,12 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Modal, Overlay, Popover } from 'react-bootstrap';
 import { z } from 'zod';
 
-import { downloadAsJSON, executeScripts, parseHTMLElement } from '@prairielearn/browser-utils';
+import { downloadAsJSON } from '@prairielearn/browser-utils';
 import { run } from '@prairielearn/run';
 
 import type { AiGradingGeneralStats } from '../ee/lib/ai-grading/types.js';
 import { b64EncodeUnicode } from '../lib/base64-util.js';
-import { dispatchInstanceQuestionGradingPanelUpdate } from '../lib/client/manual-grading-events.js';
+import {
+  dispatchInstanceQuestionGradingPanelUpdate,
+  replaceSubmissionPanel,
+} from '../lib/client/manual-grading-events.js';
 import { mathjaxTypeset } from '../lib/client/mathjax.js';
 import type { StaffAssessmentQuestion } from '../lib/client/safe-db-types.js';
 import type { RubricItem } from '../lib/db-types.js';
@@ -475,15 +478,8 @@ export function RubricSettings({
       if (contentType.includes('application/json')) {
         const data = await res.json();
 
-        if (data.submissionPanel && data.submissionId) {
-          const oldSubmission = document.getElementById(`submission-${data.submissionId}`);
-          if (oldSubmission) {
-            const newSubmission = parseHTMLElement(document, data.submissionPanel);
-            oldSubmission.replaceWith(newSubmission);
-            executeScripts(newSubmission);
-            await mathjaxTypeset([newSubmission]);
-          }
-        }
+        const submission = replaceSubmissionPanel(data);
+        if (submission) await mathjaxTypeset([submission]);
 
         if (data.gradingPanelProps) {
           // TODO: The instance-question grading panel is a separate React island. Keep this event
