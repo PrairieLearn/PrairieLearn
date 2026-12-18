@@ -25,8 +25,12 @@
   margin-bottom: 0.5rem;
 }
 
-.course-agent-panel {
+/* Measure the space left inside the panel after the keyboard insets change. */
+.course-agent-conversations {
   container: scout / size;
+}
+
+.course-agent-panel {
   position: fixed;
   top: 0;
   right: 0;

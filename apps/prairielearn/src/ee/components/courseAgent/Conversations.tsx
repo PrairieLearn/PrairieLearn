@@ -306,7 +306,7 @@ function ConversationPicker({
 
   const createError = getAppError<CourseAgentError['Create']>(create.error);
   return (
-    <div className="d-flex flex-column flex-grow-1 overflow-hidden">
+    <div className="course-agent-conversations d-flex flex-column flex-grow-1 overflow-hidden">
       <CourseAgentHeader
         title={selectedConversation?.title}
         actions={headerActions}
