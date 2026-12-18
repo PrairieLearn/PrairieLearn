@@ -196,6 +196,19 @@ export function CourseAgentPanel({
     };
   }, [mobile, mobileOpen, changeOpen]);
 
+  // Let menus and dialogs handle Escape before dismissing the mobile panel.
+  useEffect(() => {
+    if (!mobile || !mobileOpen) return;
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest('#course-agent-panel')) {
+        closePanel();
+      }
+    }
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [mobile, mobileOpen, closePanel]);
+
   // Keep covered content out of the tab order while leaving navigation accessible.
   useEffect(() => {
     if (!mobile || !mobileOpen) return;
@@ -218,9 +231,6 @@ export function CourseAgentPanel({
       inert={!open}
       aria-hidden={!open}
       className={clsx('course-agent-panel', animate && 'course-agent-panel-animate')}
-      onKeyDown={(event) => {
-        if (mobile && event.key === 'Escape' && !event.defaultPrevented) closePanel();
-      }}
     >
       {/* Keep the boundary mounted so the first open avoids Suspense's fallback delay. */}
       <Suspense fallback={<ChatLoading onClose={closePanel} />}>
