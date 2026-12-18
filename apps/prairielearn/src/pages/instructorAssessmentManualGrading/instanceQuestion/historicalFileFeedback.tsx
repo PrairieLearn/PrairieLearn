@@ -7,8 +7,13 @@ import { HttpStatusError } from '@prairielearn/error';
 import { html } from '@prairielearn/html';
 import { IdSchema, parseRequestParams } from '@prairielearn/zod';
 
-import { publishedPdfSource } from '../../../components/submission-file-annotations/published-feedback.js';
+import { PageLayout } from '../../../components/PageLayout.js';
+import {
+  publishedFileFeedback,
+  publishedPdfSource,
+} from '../../../components/submission-file-annotations/published-feedback.js';
 import { mathjaxTags } from '../../../lib/assets.js';
+import { getAssessmentManualGradingUrl } from '../../../lib/client/url.js';
 import { features } from '../../../lib/features/index.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../../lib/res-locals.js';
 import { sendAnnotationPdf } from '../../../lib/send-annotation-pdf.js';
@@ -58,27 +63,49 @@ router.get(
     const params = parseRequestParams(req, ParamsSchema);
     const scope = await historicalFileScope(res.locals, params);
     const file = await selectOptionalPublishedFileAnnotation(scope);
-    if (!file || file.presentation) throw new HttpStatusError(404, 'Feedback not found');
+    if (!file) throw new HttpStatusError(404, 'Feedback not found');
 
     res.set('Cache-Control', 'private, no-store');
     const pdfUrl = `${req.baseUrl}/pdf`;
-    // The retained PDF and the marks are separate. Flatten this revision in the
-    // browser so the native PDF viewer opens the annotated copy.
-    const source = publishedPdfSource(pdfUrl, file.document);
+    if (!file.presentation) {
+      // The retained PDF and the marks are separate. Flatten this revision in the
+      // browser so the native PDF viewer opens the annotated copy.
+      const source = publishedPdfSource(pdfUrl, file.document);
+      res.send(
+        html`<!doctype html>
+          <html lang="en">
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1" />
+              <title>${source.name}</title>
+              ${mathjaxTags()} ${compiledScriptModuleTag('esm-bundles/historicalAnnotationPdf.ts')}
+            </head>
+            <body>
+              <main role="status">Preparing marked-up PDF…</main>
+              ${EncodedData(source, 'annotated-pdf')}
+            </body>
+          </html>`.toString(),
+      );
+      return;
+    }
+
+    const gradingUrl = getAssessmentManualGradingUrl({
+      courseInstanceId: res.locals.course_instance.id,
+      assessmentId: res.locals.assessment.id,
+    });
+    const historyUrl = `${gradingUrl}/instance_question/${scope.instanceQuestionId}/grading_history`;
     res.send(
-      html`<!doctype html>
-        <html lang="en">
-          <head>
-            <meta charset="utf-8" />
-            <meta name="viewport" content="width=device-width, initial-scale=1" />
-            <title>${source.name}</title>
-            ${mathjaxTags()} ${compiledScriptModuleTag('esm-bundles/historicalAnnotationPdf.ts')}
-          </head>
-          <body>
-            <main role="status">Preparing marked-up PDF…</main>
-            ${EncodedData(source, 'annotated-pdf')}
-          </body>
-        </html>`.toString(),
+      PageLayout({
+        resLocals: { ...res.locals, instance_question_info: undefined },
+        navContext: { type: 'instructor', page: 'assessment', subPage: 'manual_grading' },
+        ...publishedFileFeedback({
+          file,
+          pdfUrl,
+          backLink: (
+            <a href={`${historyUrl}#publication-${scope.gradingJobId}`}>Back to grading history</a>
+          ),
+        }),
+      }),
     );
   }),
 );

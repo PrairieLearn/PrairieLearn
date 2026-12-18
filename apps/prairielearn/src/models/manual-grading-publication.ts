@@ -102,7 +102,7 @@ export async function listManualGradingHistory({
     sql.list_history,
     {
       instance_question_id: instanceQuestionId,
-      supported_kinds: SubmissionAnnotationKindSchema.exclude(['code', 'html']).options,
+      supported_kinds: SubmissionAnnotationKindSchema.options,
     },
     SubmissionHistorySchema,
   );
