@@ -179,6 +179,23 @@ test.describe('pl-symbolic-input formula editor', () => {
     });
   });
 
+  test('does not group the preceding term when typing a multiplication', async ({ page }) => {
+    const formulaEditor = page.locator('.pl-symbolic-input:has(input[name="x-latex"]) math-field');
+    await expect(formulaEditor).toBeVisible();
+
+    for (const key of 'cos(x)*') await formulaEditor.press(key);
+    await expect(page.locator('input[name="x-latex"]')).toHaveValue(
+      '\\operatorname{\\mathrm{cos}}\\left(x\\right)\\cdot',
+    );
+
+    // Backspacing past the "·" should only remove the ")", not the whole preceding term.
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await expect(page.locator('input[name="x-latex"]')).toHaveValue(
+      '\\operatorname{\\mathrm{cos}}\\left(x\\right.',
+    );
+  });
+
   test('keeps preceding content outside natural log when configured', async ({ page }) => {
     const formulaEditor = page.locator(
       '.pl-symbolic-input:has(input[name="lnx-latex"]) math-field',
@@ -215,8 +232,27 @@ test.describe('pl-symbolic-input unicode multiplication keys', () => {
       }, key);
       await page.keyboard.press('y');
 
-      await expect(page.locator('input[name="x-latex"]')).toHaveValue(/^\{2\}\\cdot y$/);
+      await expect(page.locator('input[name="x-latex"]')).toHaveValue(/^2\\cdot y$/);
       await expect(page.locator('input[name="x"]')).toHaveValue('2 * y');
+    }
+  });
+
+  test('wraps a selection in parentheses for unicode multiplication keys', async ({ page }) => {
+    const formulaEditor = page.locator('.pl-symbolic-input:has(input[name="x-latex"]) math-field');
+    await expect(formulaEditor).toBeVisible();
+
+    for (const key of ['•', '∙', '∗']) {
+      await fillFormulaEditor(formulaEditor, 'x+y');
+      await formulaEditor.press('ControlOrMeta+A');
+      await formulaEditor.evaluate((el, key) => {
+        el.shadowRoot
+          ?.querySelector('[part="keyboard-sink"]')
+          ?.dispatchEvent(
+            new KeyboardEvent('keydown', { key, bubbles: true, composed: true, cancelable: true }),
+          );
+      }, key);
+
+      await expect(page.locator('input[name="x-latex"]')).toHaveValue('\\left(x+y\\right)\\cdot');
     }
   });
 });
