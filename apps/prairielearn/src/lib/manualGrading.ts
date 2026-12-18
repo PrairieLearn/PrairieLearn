@@ -17,6 +17,7 @@ import {
   writeManualGradingDraft,
 } from '../models/manual-grading-draft.js';
 import { insertManualGradingPublication } from '../models/manual-grading-publication.js';
+import { publishSubmissionFileAnnotations } from '../models/submission-file-annotation.js';
 
 import { updateAssessmentInstanceGrade } from './assessment-grading.js';
 import {
@@ -42,6 +43,7 @@ import {
   SubmissionForScoreUpdateSchema,
 } from './manualGrading.types.js';
 import { safeMustacheRender } from './mustache.js';
+import type { SubmissionFileAnnotationVersion } from './submission-files.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
@@ -559,6 +561,7 @@ function scoreFromDraft(
  * @param params.authn_user_id - The user_id of the logged in user.
  * @param params.is_ai_graded - Whether the score update is the result of AI grading or manual grading
  * @param params.draft - The version reviewed in the individual grading panel, when drafts are enabled.
+ * @param params.fileAnnotationVersions - Reviewed draft versions to publish, only supplied by the individual manual grading form.
  * @returns The ID of the grading job created, if any, and a flag indicating if the score was not updated due to a modified_at conflict.
  */
 export async function updateInstanceQuestionScore({
@@ -569,6 +572,7 @@ export async function updateInstanceQuestionScore({
   score,
   authn_user_id,
   is_ai_graded = false,
+  fileAnnotationVersions,
   draft,
 }: {
   assessment: Assessment;
@@ -578,6 +582,7 @@ export async function updateInstanceQuestionScore({
   score: InstanceQuestionScoreInput;
   authn_user_id: string;
   is_ai_graded?: boolean;
+  fileAnnotationVersions?: SubmissionFileAnnotationVersion[];
   draft?: { assessmentQuestionId: string; expected: GradingVersion; usePercentage: boolean };
 }): Promise<{ grading_job_id: string | null; modified_at_conflict: boolean }> {
   return sqldb.runInTransactionAsync(async () => {
@@ -615,6 +620,11 @@ export async function updateInstanceQuestionScore({
         },
         draft.expected,
       );
+      if (state.includesFileChanges && !fileAnnotationVersions) {
+        throw new ManualGradingConflict(
+          'Enable file annotations to review these changes before submitting the grade.',
+        );
+      }
       if (state.stale) {
         throw new ManualGradingConflict('Review the changed grade or rubric before grading.');
       }
@@ -792,6 +802,20 @@ export async function updateInstanceQuestionScore({
           correct: new_auto_score_perc == null ? null : new_auto_score_perc > 50,
           is_ai_graded,
         });
+        // Updating the submission holds its row lock through publication. A draft save
+        // takes a shared lock on the same row, so its revision cannot race this check.
+        if (fileAnnotationVersions) {
+          await publishSubmissionFileAnnotations({
+            submissionId: current_submission.submission_id,
+            gradingJobId: grading_job_id,
+            expectedVersions: fileAnnotationVersions,
+            appliedRubricItemIds: new Set(
+              score.manual_rubric_data?.applied_rubric_items
+                ?.filter((item) => (item.score ?? 1) !== 0)
+                .map((item) => item.rubric_item_id),
+            ),
+          });
+        }
       }
     }
 

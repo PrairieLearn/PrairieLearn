@@ -43,12 +43,18 @@ import { getAndRenderVariant, renderPanelsForSubmission } from '../../../lib/que
 import type { ResLocalsInstanceQuestionRender } from '../../../lib/question-render.types.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../../lib/res-locals.js';
 import { getOngoingJobSequenceIds } from '../../../lib/server-jobs.js';
+import {
+  SubmissionFileAnnotationVersionSchema,
+  withSubmissionFileLabels,
+} from '../../../lib/submission-files.js';
+import { getUrl } from '../../../lib/url.js';
 import { createAuthzMiddleware } from '../../../middlewares/authzHelper.js';
 import { selectCourseInstanceGraderStaff } from '../../../models/course-instances.js';
 import {
   ManualGradingConflict,
   selectManualGradingState,
 } from '../../../models/manual-grading-draft.js';
+import { FileAnnotationGradeConflict } from '../../../models/submission-file-annotation.js';
 import { selectUserSettings } from '../../../models/user-settings.js';
 import { selectUserById } from '../../../models/user.js';
 import { selectAndAuthzVariant } from '../../../models/variant.js';
@@ -60,6 +66,7 @@ import {
   InstanceQuestion as InstanceQuestionPage,
   buildInstanceQuestionGradingPanelProps,
 } from './instanceQuestion.html.js';
+import { type FileAnnotationGradeReview, getFileAnnotationUrl } from './instanceQuestion.shared.js';
 
 const router = Router();
 const sql = sqldb.loadSqlEquiv(import.meta.url);
@@ -430,6 +437,12 @@ const PostBodySchema = z.union([
     submission_id: IdSchema,
     modified_at: DateFromISOString,
     draft_version: JsonFromStringSchema.pipe(GradingVersionSchema).optional(),
+    file_annotations: JsonFromStringSchema.pipe(
+      z.object({
+        submissionId: IdSchema,
+        versions: z.array(SubmissionFileAnnotationVersionSchema),
+      }),
+    ).optional(),
     rubric_item_selected_manual: IdSchema.or(z.array(IdSchema))
       .nullish()
       .transform((val) =>
@@ -514,6 +527,18 @@ router.post(
             adjust_points: body.score_manual_adjust_points || null,
           }
         : undefined;
+      const fileAnnotationVersions = await run(async () => {
+        if (!(await features.enabledFromLocals('submission-file-annotations', res.locals))) return;
+        const reviewed = body.file_annotations;
+        // A rubric-panel refresh can select a newer submission while the file panel is still open.
+        if (reviewed && reviewed.submissionId !== body.submission_id) {
+          throw new error.HttpStatusError(
+            409,
+            'The submission changed. Return to the grading page to review its files before grading.',
+          );
+        }
+        return reviewed?.versions ?? [];
+      });
       const wantsJson = req.accepts(['html', 'json']) === 'json';
       const redirectAfterGrade = (url: string) => {
         if (wantsJson) res.json({ redirectUrl: url });
@@ -526,6 +551,7 @@ router.post(
           throw new ManualGradingConflict('The grading settings changed. Reload before grading.');
         }
         result = await manualGrading.updateInstanceQuestionScore({
+          fileAnnotationVersions,
           draft: body.draft_version && {
             expected: body.draft_version,
             assessmentQuestionId: res.locals.assessment_question.id,
@@ -555,7 +581,23 @@ router.post(
           res.status(409).json({ message: err.message });
           return;
         }
-        throw err;
+        if (!(err instanceof FileAnnotationGradeConflict)) throw err;
+        if (!wantsJson) throw new error.HttpStatusError(409, err.message);
+        const location = {
+          gradingUrl: req.baseUrl,
+          submissionId: body.submission_id,
+          search: getUrl(req).search,
+        };
+        const review: FileAnnotationGradeReview = {
+          submissionId: body.submission_id,
+          versions: err.versions,
+          files: withSubmissionFileLabels(err.versions).map(({ fileName, label }) => ({
+            name: label,
+            url: getFileAnnotationUrl(location, fileName),
+          })),
+        };
+        res.status(409).json({ review });
+        return;
       }
 
       if (result.modified_at_conflict) {

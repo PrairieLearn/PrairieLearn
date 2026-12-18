@@ -15,6 +15,10 @@ FOR UPDATE OF
 -- BLOCK select_state
 SELECT
   d.grade,
+  COALESCE(
+    (d.grade ->> 'includesFileChanges')::boolean,
+    FALSE
+  ) AS includes_file_changes,
   COALESCE(d.revision, 0) AS revision,
   d.base_version,
   md5(
@@ -112,3 +116,78 @@ SET
   updated_at = CURRENT_TIMESTAMP
 RETURNING
   revision;
+
+-- BLOCK restore_file_annotations
+-- Pick the publication before joining its files. An empty release supersedes
+-- earlier annotations, just as it does in the student viewer.
+WITH
+  current_release AS (
+    SELECT
+      p.grading_job_id
+    FROM
+      grading_jobs AS gj
+      JOIN submission_file_annotation_publications AS p ON p.grading_job_id = gj.id
+    WHERE
+      gj.submission_id = $submission_id
+      AND gj.deleted_at IS NULL
+    ORDER BY
+      gj.id DESC
+    LIMIT
+      1
+  ),
+  published AS (
+    SELECT
+      r.id,
+      r.kind,
+      r.file_name,
+      r.document,
+      COALESCE(
+        derived.source_sha256,
+        r.document #>> '{document,fingerprint}'
+      ) AS source_sha256
+    FROM
+      current_release AS p
+      JOIN submission_file_annotation_revisions AS r ON r.grading_job_id = p.grading_job_id
+      LEFT JOIN submission_file_annotation_renditions AS derived ON derived.id = r.rendition_id
+  ),
+  restored AS (
+    SELECT
+      d.id,
+      p.id AS published_revision_id,
+      -- Keep the revision counter even when the file has never been published.
+      COALESCE(
+        p.document,
+        jsonb_set(
+          d.document - 'imageRotation',
+          '{annotations}',
+          CASE
+            WHEN d.kind IN ('html', 'code') THEN '[]'::jsonb
+            ELSE '{}'::jsonb
+          END
+        )
+      ) AS document
+    FROM
+      submission_file_annotations AS d
+      LEFT JOIN published AS p USING (file_name, kind, source_sha256)
+    WHERE
+      d.submission_id = $submission_id
+      AND d.kind = ANY ($supported_kinds::text[])
+  )
+UPDATE submission_file_annotations AS d
+SET
+  document = restored.document,
+  revision = d.revision + 1,
+  updated_at = CURRENT_TIMESTAMP,
+  updated_by = $user_id
+FROM
+  restored
+WHERE
+  d.id = restored.id
+  AND d.document IS DISTINCT FROM restored.document
+RETURNING
+  d.id,
+  d.file_name,
+  d.kind,
+  d.source_sha256,
+  d.revision,
+  restored.published_revision_id;

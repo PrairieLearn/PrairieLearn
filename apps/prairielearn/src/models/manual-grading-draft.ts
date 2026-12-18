@@ -4,17 +4,22 @@ import {
   loadSqlEquiv,
   queryOptionalRow,
   queryOptionalScalar,
+  queryRows,
   queryScalar,
   runInTransactionAsync,
 } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
+import { SubmissionFileAnnotationSchema } from '../lib/db-types.js';
 import {
   type GradingVersion,
   type ManualGradeDraft,
   ManualGradeDraftSchema,
   type ManualGradingState,
 } from '../lib/manual-grading-draft.js';
+import { SubmissionAnnotationKindSchema } from '../lib/submission-files.js';
+
+import { insertAuditEvent } from './audit-event.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -29,12 +34,15 @@ function scopeParams(scope: DraftScope) {
 
 export class ManualGradingConflict extends Error {}
 
-export async function selectManualGradingState(scope: DraftScope): Promise<ManualGradingState> {
+export async function selectManualGradingState(
+  scope: DraftScope,
+): Promise<ManualGradingState & { includesFileChanges: boolean }> {
   const row = await queryOptionalRow(
     sql.select_state,
     scopeParams(scope),
     z.object({
       grade: ManualGradeDraftSchema.nullable(),
+      includes_file_changes: z.boolean(),
       revision: z.number(),
       current_version: z.string(),
       base_version: z.string().nullable(),
@@ -49,6 +57,7 @@ export async function selectManualGradingState(scope: DraftScope): Promise<Manua
   }
   return {
     grade: row.grade,
+    includesFileChanges: row.includes_file_changes,
     revision: row.revision,
     baseVersion: row.current_version,
     published: row.published,
@@ -76,11 +85,13 @@ export async function writeManualGradingDraft({
   userId,
   baseVersion,
   grade,
+  includesFileChanges = false,
 }: {
   submissionId: string;
   userId: string;
   baseVersion: string;
   grade: ManualGradeDraft | null;
+  includesFileChanges?: boolean;
 }) {
   return await queryScalar(
     sql.write_draft,
@@ -88,7 +99,7 @@ export async function writeManualGradingDraft({
       submission_id: submissionId,
       user_id: userId,
       base_version: baseVersion,
-      grade: grade === null ? null : JSON.stringify(grade),
+      grade: grade === null ? null : JSON.stringify({ ...grade, includesFileChanges }),
     },
     z.number(),
   );
@@ -97,13 +108,60 @@ export async function writeManualGradingDraft({
 export async function discardManualGradingDraft({
   expected,
   userId,
+  authnUserId,
+  canAnnotate,
   ...scope
 }: DraftScope & {
   expected: GradingVersion;
   userId: string;
+  authnUserId: string;
+  canAnnotate: boolean;
 }) {
   return await runInTransactionAsync(async () => {
     const state = await lockManualGradingDraft(scope, expected);
+    if (state.includesFileChanges && !canAnnotate) {
+      throw new ManualGradingConflict(
+        'Enable file annotations to review these changes before discarding.',
+      );
+    }
+    const files = state.includesFileChanges
+      ? await queryRows(
+          sql.restore_file_annotations,
+          {
+            submission_id: scope.submissionId,
+            user_id: userId,
+            supported_kinds: SubmissionAnnotationKindSchema.options,
+          },
+          SubmissionFileAnnotationSchema.pick({
+            id: true,
+            file_name: true,
+            kind: true,
+            source_sha256: true,
+            revision: true,
+          }).extend({ published_revision_id: IdSchema.nullable() }),
+        )
+      : [];
+    for (const { id, revision, published_revision_id, ...file } of files) {
+      const key = { submission_id: scope.submissionId, ...file };
+      await insertAuditEvent({
+        tableName: 'submission_file_annotations',
+        action: 'update',
+        actionDetail: 'document',
+        rowId: id,
+        agentUserId: userId,
+        agentAuthnUserId: authnUserId,
+        assessmentQuestionId: scope.assessmentQuestionId,
+        oldRow: { ...key, revision: revision - 1 },
+        newRow: { ...key, revision },
+        context: {
+          submission_id: scope.submissionId,
+          file_name: file.file_name,
+          discarded: true,
+          published_revision_id,
+        },
+      });
+    }
+
     const draftRevision = await writeManualGradingDraft({
       submissionId: scope.submissionId,
       userId,

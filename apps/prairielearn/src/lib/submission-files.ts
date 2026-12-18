@@ -3,10 +3,26 @@ import { z } from 'zod';
 
 export const INITIAL_SUBMISSION_FILE_COUNT = 10;
 export const MAX_PDF_PREVIEW_INPUT_BYTES = 20 * 1024 * 1024;
-
+export const MAX_SUBMISSION_ANNOTATION_BYTES = 5_000_000;
 export const SubmissionAnnotationKindSchema = z.enum(['pdf', 'docx', 'image', 'html', 'code']);
 export type SubmissionAnnotationKind = z.infer<typeof SubmissionAnnotationKindSchema>;
 export const SourceSha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
+export const SubmissionFileAnnotationVersionSchema = z.object({
+  fileName: z.string().min(1).max(1024),
+  sourceSha256: SourceSha256Schema,
+  kind: SubmissionAnnotationKindSchema,
+  revision: z.number().int().positive(),
+  hasAnnotations: z.boolean().optional(),
+  referencedRubricItemIds: z.array(z.string()).optional(),
+});
+export type SubmissionFileAnnotationVersion = z.infer<typeof SubmissionFileAnnotationVersionSchema>;
+
+type AnnotationFile = Pick<SubmissionFileAnnotationVersion, 'kind' | 'fileName'>;
+
+export function getAnnotationFileKey({ kind, fileName }: AnnotationFile) {
+  return `${kind}:${fileName}`;
+}
+
 const submissionFileSchema = z.object({
   name: z.string(),
   contents: z.string(),

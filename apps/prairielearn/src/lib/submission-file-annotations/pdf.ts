@@ -50,7 +50,7 @@ function addIssue(context: z.RefinementCtx, path: string[], message: string) {
 
 const ANNOTATION_SCALE = { min: 0.01, max: 100 } as const;
 /** Annotations use the PDF.js scale-1 viewport: PDF points, top-left origin. */
-const PdfAnnotationSchema = z
+export const PdfAnnotationSchema = z
   .strictObject({
     id: AnnotationIdSchema,
     kind: z.enum(annotationKinds),
@@ -119,7 +119,7 @@ const pageGeometrySchema = z.strictObject({
   ),
 });
 
-const ImageRotationSchema = z.literal([0, 90, 180, 270]);
+export const ImageRotationSchema = z.literal([0, 90, 180, 270]);
 
 const documentSchema = z
   .strictObject({
@@ -157,8 +157,8 @@ const documentSchema = z
     }
   });
 
-type PageGeometry = z.infer<typeof pageGeometrySchema>;
-type AnnotationDocument = z.infer<typeof documentSchema>;
+export type PageGeometry = z.infer<typeof pageGeometrySchema>;
+export type AnnotationDocument = z.infer<typeof documentSchema>;
 
 export function createDocument(
   fingerprint: string,
