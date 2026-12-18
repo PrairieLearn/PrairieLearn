@@ -171,6 +171,8 @@ async function insertSubmission({
           instance_question_id: variant.instance_question_id,
           assessment_instance_id: variant.assessment_instance_id,
           delta,
+          user_id,
+          broken,
           status: gradable ? 'saved' : 'invalid',
           requires_manual_grading: (variant.max_manual_points ?? 0) > 0,
         },
