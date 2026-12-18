@@ -52,7 +52,8 @@ overrides:
   # jsdom pins Undici exactly; require a patched release.
   'jsdom>undici': '^8.12.3'
 
-  # Our pinned Wrangler depends on a Miniflare release that pins vulnerable ws 8.21.0.
+  # Miniflare pins vulnerable ws 8.21.0. Remove this override when we unpin Wrangler:
+  # https://github.com/cloudflare/workers-sdk/issues/17249
   'miniflare@5.20261117.0-beta>ws': ^8.23.0
 
   # Cheerio's selector engines require css-what 6. The selector fixes landed in 8.1.0.
