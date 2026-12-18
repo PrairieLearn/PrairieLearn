@@ -43,7 +43,7 @@ export function SubmissionFileGradingPanel({
           <span className="text-body-secondary">({files.length})</span>
         )}
       </h2>
-      {files.some((file) => file.kind === 'html' || file.kind === 'code') && (
+      {files.some((file) => file.kind) && (
         <div className="card-body py-2 small text-body-secondary">
           Grading a submission includes saved annotations in the feedback. Group grading leaves file
           feedback unchanged.
@@ -106,10 +106,9 @@ function FileList({
       )}
       <ul ref={listRef} id={listId} className="list-group list-group-flush" aria-label={title}>
         {visible.map(({ fileName, label, url, kind }) => {
-          const supported = kind === 'html' || kind === 'code';
           const action = kind === 'code' ? 'Review' : 'Annotate';
           const link =
-            editor && supported
+            editor && kind
               ? {
                   href: getFileAnnotationUrl(editor, fileName),
                   'data-annotation-editor-link': getAnnotationFileKey({ kind, fileName }),
@@ -140,7 +139,7 @@ function FileList({
                     {action}
                   </a>
                 )}
-                {supported && !editor && (
+                {kind && !editor && (
                   <span className="small text-body-secondary">
                     Student data editor permission is required to {action.toLowerCase()}.
                   </span>

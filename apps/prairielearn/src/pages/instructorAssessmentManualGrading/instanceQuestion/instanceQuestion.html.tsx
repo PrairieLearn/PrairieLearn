@@ -21,6 +21,7 @@ import {
   compiledScriptTag,
   compiledStylesheetTag,
   nodeModulesAssetPath,
+  pdfAnnotationAssets,
 } from '../../../lib/assets.js';
 import { StaffAssessmentQuestionSchema } from '../../../lib/client/safe-db-types.js';
 import { getAssessmentManualGradingUrl } from '../../../lib/client/url.js';
@@ -253,9 +254,7 @@ export function InstanceQuestion({
     submittedFiles.length > INITIAL_SUBMISSION_FILE_COUNT ? hydrateHtml : renderHtml;
   const editorFiles = gradingPanelProps.disabled
     ? []
-    : submittedFiles.filter(
-        (file): file is EditorFile => file.kind === 'code' || file.kind === 'html',
-      );
+    : submittedFiles.filter((file): file is EditorFile => file.kind !== null);
 
   return PageLayout({
     resLocals: {
@@ -561,6 +560,7 @@ export function InstanceQuestion({
                             courseInstanceId: resLocals.course_instance.id,
                             assessmentId: resLocals.assessment.id,
                             userId: resLocals.authn_user.id,
+                            pdfAssets: pdfAnnotationAssets(),
                             enableSingleKeyShortcuts,
                           }
                         : undefined

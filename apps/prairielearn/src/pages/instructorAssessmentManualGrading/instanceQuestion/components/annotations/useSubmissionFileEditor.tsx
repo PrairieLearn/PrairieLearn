@@ -9,6 +9,7 @@ import {
   type FileAnnotationSummary,
   type SubmissionFileAnnotationVersion,
   getAnnotationFileKey,
+  usesPassageAnnotations,
 } from '../../../../../lib/submission-files.js';
 import type { createAssessmentQuestionTrpcClient } from '../../../../../trpc/assessmentQuestion/client.js';
 import { TRPCProvider } from '../../../../../trpc/assessmentQuestion/context.js';
@@ -16,6 +17,7 @@ import type { FileAnnotationGradeReview } from '../../instanceQuestion.shared.js
 import { saveWithGrade } from '../../utils/gradingDraftQueue.js';
 import { withFileAnnotations } from '../../utils/gradingPanelState.js';
 
+import { DocumentReview } from './DocumentReview.js';
 import { PassageReview } from './PassageReview.js';
 import type { EditorViewProps, FileDraftSession, SubmissionFileEditorProps } from './types.js';
 import { useEditorNavigation } from './useEditorNavigation.js';
@@ -39,7 +41,11 @@ const OpenFile = memo(function OpenFile({
     <QueryClientProviderDebug client={queryClient}>
       <TRPCProvider trpcClient={trpcClient} queryClient={queryClient}>
         <div className="submission-file-annotation-editor" inert={leaving}>
-          <PassageReview {...props} />
+          {usesPassageAnnotations(props.file.kind) ? (
+            <PassageReview {...props} />
+          ) : (
+            <DocumentReview {...props} />
+          )}
         </div>
       </TRPCProvider>
     </QueryClientProviderDebug>

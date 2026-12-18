@@ -57,6 +57,7 @@ type RuntimeConfigKey =
   | 'authUin'
   | 'authEmail'
   | 'features'
+  | 'docxConversionUrl'
   | 'githubClientToken'
   | 'newsFeedUrl'
   | 'supportSlackUrl'

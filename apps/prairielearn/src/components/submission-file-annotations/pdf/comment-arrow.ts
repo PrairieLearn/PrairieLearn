@@ -1,6 +1,6 @@
 import type { PageGeometry } from '../../../lib/submission-file-annotations/pdf.js';
 
-import { type PagePoint, SIDE_MARGIN } from './page-layout.js';
+import { type PagePoint, SIDE_MARGIN, limitPoint } from './page-layout.js';
 
 export const COMMENT_ARROW_STYLE = {
   stroke: '#966e14',
@@ -10,6 +10,17 @@ export const COMMENT_ARROW_STYLE = {
   pointerWidth: 7,
   lineCap: 'round' as const,
 };
+
+export function draggedCommentTip(
+  start: PagePoint,
+  end: PagePoint,
+  scale: number,
+  page: Pick<PageGeometry, 'width' | 'height'>,
+) {
+  if (Math.hypot(start.x - end.x, start.y - end.y) * scale < 5) return undefined;
+  const tip = limitPoint(start, page);
+  return { x: tip.x - end.x, y: tip.y - end.y };
+}
 
 /** Attach the box on the far side of the release point so it leaves the marked spot visible. */
 export function arrowCommentOffset(

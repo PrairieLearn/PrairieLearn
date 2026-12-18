@@ -8,7 +8,12 @@ import type { EditorFile, EditorViewProps, OpenDraft } from './types.js';
 
 const MAX_CONCURRENT_LOADS = 4;
 
-export function useReviewFiles(props: EditorViewProps, files: EditorFile[], nearby: Set<number>) {
+export function useReviewFiles(
+  props: EditorViewProps,
+  files: EditorFile[],
+  nearby: Set<number>,
+  opening?: (file: EditorFile) => boolean,
+) {
   const { file, submissionId, initialRubricItemId } = props;
   const trpc = useTRPC();
   const options = useMemo(
@@ -25,14 +30,18 @@ export function useReviewFiles(props: EditorViewProps, files: EditorFile[], near
   const draftsRef = useRef(new Map<string, OpenDraft>());
   const queryClient = useQueryClient();
   const queries = useQueries({ queries: options });
-  const ready = queries[files.indexOf(file)].isSuccess;
+  const ready = queries[files.indexOf(file)].isSuccess && !opening?.(file);
 
-  // When a slot opens, skip files that have scrolled away and prioritize the requested file.
+  // Reserve the slot through PDF.js setup as well as the draft request. When a slot
+  // opens, skip files that have scrolled away and prioritize the requested file.
   useEffect(() => {
+    const preparing = opening
+      ? queries.filter((query, i) => query.isSuccess && opening(files[i])).length
+      : 0;
     for (const i of nearby) {
       const query = queries[i];
       if (!query.isPending || query.fetchStatus !== 'idle') continue;
-      if (queryClient.isFetching() >= MAX_CONCURRENT_LOADS) break;
+      if (queryClient.isFetching() + preparing >= MAX_CONCURRENT_LOADS) break;
       void query.refetch();
     }
   });

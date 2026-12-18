@@ -1,7 +1,13 @@
-import { basename } from 'node:path';
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { basename, join } from 'node:path';
+import { buffer } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 
 import type { Locator, Page } from '@playwright/test';
+import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
 
 import { dangerousFullSystemAuthz } from '../../lib/authz-data-lib.js';
 import type { CourseInstance } from '../../lib/db-types.js';
@@ -87,6 +93,13 @@ async function submitWorksheet(student: Page, graph?: string) {
   );
 }
 
+async function expectMarkedWorksheet(bytes: Uint8Array) {
+  const marked = await PDFDocument.load(bytes);
+  expect(marked.getPageCount()).toBe(1);
+  const images = marked.getPage(0).node.Resources()?.lookupMaybe(PDFName.of('XObject'), PDFDict);
+  expect(images?.keys()).toHaveLength(1);
+}
+
 async function saveComment(page: Page, text: string) {
   await Promise.all([
     waitForAnnotationSave(page, text),
@@ -150,6 +163,183 @@ async function openForGrading(
     `/pl/course_instance/${courseInstance.id}/instructor/assessment/${assessment.id}/manual_grading/instance_question/${instanceQuestionId}`,
   );
 }
+
+// The worker calls this HTTP service just as it would the configured Word converter.
+const wordTest = test.extend<{
+  wordConverter: { url: string; original: Buffer; pdf: Buffer; calls: string[] };
+}>({
+  // oxlint-disable-next-line no-empty-pattern
+  wordConverter: async ({}, use) => {
+    const original = await readFile(worksheetFile);
+    const preview = await PDFDocument.create();
+    preview.addPage().drawText('Converted Word worksheet');
+    const pdf = Buffer.from(await preview.save());
+    const calls: string[] = [];
+    const server = createServer(async (req, res) => {
+      calls.push(`${req.method} ${req.url}`);
+      if (!(await buffer(req)).includes(original)) {
+        res.writeHead(422).end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/pdf' }).end(pdf);
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      await use({ original, pdf, calls, url });
+    } finally {
+      await server[Symbol.asyncDispose]();
+    }
+  },
+  configOverrides: async ({ wordConverter }, use) => {
+    await use({ docxConversionUrl: wordConverter.url });
+  },
+});
+
+wordTest(
+  'grades a Word worksheet and graph separately after reviewing changes from another tab',
+  async ({
+    browser,
+    student,
+    page,
+    baseURL,
+    courseInstance,
+    enableFeatureFlag,
+    testCoursePath,
+    wordConverter,
+  }) => {
+    await enableFeatureFlag('submission-file-annotations');
+    const classmate = await browser.newPage({ baseURL });
+    try {
+      await submitWorksheet(
+        student,
+        join(testCoursePath, 'questions/positionTimeGraph/clientFilesQuestion/graph.png'),
+      );
+      await openForGrading(student, page, courseInstance);
+      await signInStudent(classmate, baseURL, courseInstance, 'classmate');
+
+      // Leave the grade form open while another tab changes the annotations.
+      const grading = await page.context().newPage();
+      const gradingUrl = page.url();
+      await grading.goto(gradingUrl);
+      await grading.getByRole('spinbutton', { name: /Manual points/i }).fill('3');
+      await page.getByRole('link', { name: 'Annotate graph.png' }).click();
+
+      const pages = page.getByTestId('annotation-page');
+      const graph = pages.last().getByTestId('annotation-paper');
+      const worksheet = pages.first().getByTestId('annotation-paper');
+      const thumbnail = (name: string) =>
+        page.getByRole('button', { name: `Go to page 1 of ${name}` });
+      await expect(graph).toBeInViewport();
+      await expect(worksheet.getByTestId('pdf-text-layer')).toContainText(
+        'Converted Word worksheet',
+      );
+
+      // The stroke starts on the last worksheet page and ends below the document divider.
+      const [stroke] = await Promise.all([
+        waitForAnnotationSave(page, '"pen"'),
+        worksheet.dragTo(graph, {
+          sourcePosition: { x: 60, y: await worksheet.evaluate((el) => el.clientHeight - 30) },
+          targetPosition: { x: 100, y: 40 },
+        }),
+      ]);
+      const { fileName, changes } = stroke.request().postDataJSON().json;
+      expect(fileName).toBe('worksheet.docx');
+      expect(changes.upsert).toMatchObject([{ page: 1 }]);
+      const { y, points } = changes.upsert[0].annotation;
+      const original = await PDFDocument.load(wordConverter.pdf);
+      expect(y + points.at(-1)).toBeLessThanOrEqual(original.getPage(0).getHeight());
+
+      await page.getByRole('button', { name: 'Text (T)', exact: true }).click();
+      const note = page
+        .getByRole('group', { name: 'Annotation note' })
+        .getByRole('textbox', { name: 'Comment', exact: true });
+      await thumbnail('worksheet.docx').click();
+      await expect(worksheet).toBeInViewport();
+      await worksheet.click({ position: { x: 80, y: 60 } });
+      const comment = 'Explain the change using $x^2$.';
+      await note.fill(comment);
+      await saveComment(page, comment);
+      await thumbnail('graph.png').click();
+      await expect(graph).toBeInViewport();
+      await graph.click({ position: { x: 80, y: 60 } });
+      await note.fill('Label the axes.');
+      await saveComment(page, 'Label the axes.');
+
+      const grade = grading.getByRole('button', gradeButton);
+      await grade.click();
+      await expect(
+        grading.getByRole('heading', { name: 'Review changed annotations' }),
+      ).toBeVisible();
+      await expect(grade).toBeDisabled();
+      const feedback = student.getByRole('link', { name: 'View marked-up PDF: worksheet.docx' });
+      await student.reload();
+      await expect(feedback).toHaveCount(0);
+      await expect(grading.getByRole('spinbutton', { name: /Manual points/i })).toHaveValue('3');
+      await grading.getByRole('checkbox', { name: 'I have reviewed these file changes' }).check();
+      await grade.click();
+      await expect(grading).not.toHaveURL(gradingUrl);
+      await student.reload();
+      await feedback.click();
+      const firstPage = student.getByRole('region', { name: 'Feedback on page 1' });
+      await expect(firstPage).toContainText('Explain the change');
+      await expect(firstPage.getByAltText('x^2', { exact: true })).toBeVisible();
+
+      const word = student.getByRole('link', { name: 'Download original Word file' });
+      expect(await (await student.request.get((await word.getAttribute('href'))!)).body()).toEqual(
+        wordConverter.original,
+      );
+      const viewerUrl = student.url();
+      const download = student.waitForEvent('download');
+      await student.getByRole('button', { name: 'Download marked-up PDF' }).click();
+      await expectMarkedWorksheet(await readFile(await (await download).path()));
+      expect(wordConverter.calls).toEqual(['POST /forms/libreoffice/convert']);
+      for (const url of [viewerUrl, viewerUrl + '/pdf']) {
+        expect([403, 404]).toContain((await classmate.request.get(url)).status());
+      }
+      await student.getByRole('link', { name: 'Back to submission feedback' }).click();
+      await student.getByRole('link', { name: 'View marked-up PDF: graph.png' }).click();
+      await expect(firstPage).toContainText('Label the axes.');
+
+      await page.goto(new URL(gradingUrl).pathname);
+      const files = page
+        .getByTestId('submission-block')
+        .getByRole('region', { name: 'Grading annotations' });
+      await expect(files).toHaveCount(0);
+      await enableFeatureFlag('manual-grading-drafts');
+      await page.context().addCookies([
+        {
+          name: 'pl2_requested_course_instance_role',
+          value: encodeURIComponent('Student Data Viewer'),
+          url: baseURL,
+        },
+      ]);
+      await page.reload();
+      await expect(page.getByRole('link', { name: 'Annotate graph.png' })).toHaveCount(0);
+      const graphButton = files.getByRole('button', { name: 'View annotations on graph.png' });
+      await expect(graphButton).toBeHidden();
+      await files.getByText('Grading annotations (2)').click();
+      await expect(graphButton).toBeVisible();
+      const [history] = await Promise.all([
+        page.waitForEvent('popup'),
+        files.getByRole('button', { name: 'View annotations on worksheet.docx' }).click(),
+      ]);
+      const pdf = history.getByLabel('worksheet-annotated.pdf');
+      await expect(pdf).toHaveAttribute('type', 'application/pdf');
+      const bytes = await pdf.evaluate(async (element: HTMLObjectElement) => {
+        const response = await fetch(element.data);
+        return Array.from(new Uint8Array(await response.arrayBuffer()));
+      });
+      await expectMarkedWorksheet(Uint8Array.from(bytes));
+      await history.close();
+      await page.getByRole('link', { name: 'View grading history' }).click();
+      await expect(page.getByText(/This grade has an incomplete record/)).toBeVisible();
+    } finally {
+      await classmate.close();
+    }
+  },
+);
 
 test('saves a manual grade across reloads and navigation without file annotation', async ({
   student,

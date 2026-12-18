@@ -21,6 +21,18 @@ export interface LoadedPdf {
   pages: PageGeometry[];
 }
 
+export interface PdfPageLocation {
+  fileName: string;
+  page: number;
+}
+
+export interface PdfSection {
+  fileName: string;
+  loaded?: LoadedPdf;
+  document?: AnnotationDocument;
+  error?: boolean;
+}
+
 export async function openAnnotatedPdf(
   { url, name, pdfAssets, expectedSha256, savedDocument }: PdfFileSource,
   signal: AbortSignal,
