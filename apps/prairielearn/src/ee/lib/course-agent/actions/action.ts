@@ -1,6 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 
+import type { ToolPermissions } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 
 import {
@@ -75,6 +76,7 @@ interface CourseActionDefinition<Schema extends z.ZodObject, Context extends Cou
  * parses it against `input`, checks authorization, and dispatches to the underlying definition.
  */
 export interface CourseAction {
+  permissions: ToolPermissions;
   title: string;
   description: string;
   annotations: CourseActionAnnotations;
@@ -109,13 +111,8 @@ function build<Schema extends z.ZodObject, Context extends CourseActionContext>(
 ): CourseAction {
   return {
     title: definition.title,
-    description:
-      definition.description +
-      ' Requires ' +
-      [roles.courseRole, 'courseInstanceRole' in roles && roles.courseInstanceRole]
-        .filter(Boolean)
-        .join(' and ') +
-      '.',
+    description: definition.description,
+    permissions: roles,
     annotations: definition.annotations,
     input: definition.input,
     describe: (raw) => {

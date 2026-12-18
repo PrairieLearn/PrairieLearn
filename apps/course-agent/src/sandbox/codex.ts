@@ -13,6 +13,7 @@ import {
   type PageCatalog,
   type PlanPart,
   type ToolCall,
+  describeWithPermissions,
 } from '@prairielearn/course-agent-types';
 
 import type { InitializeParams } from '../../generated/types/InitializeParams.js';
@@ -872,7 +873,7 @@ function courseActionTools(actions?: CourseActionCatalog['actions'] | null): Dyn
         return {
           type: 'function',
           name,
-          description: action.description,
+          description: describeWithPermissions(action),
           inputSchema: inputSchema as JsonValue,
           deferLoading: true,
         };

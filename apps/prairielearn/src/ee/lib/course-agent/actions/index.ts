@@ -49,6 +49,7 @@ export function courseActionCatalog(): CourseActionCatalog {
         name,
         {
           description: action.description,
+          permissions: action.permissions,
           input: z.toJSONSchema(action.input),
         },
       ]),
