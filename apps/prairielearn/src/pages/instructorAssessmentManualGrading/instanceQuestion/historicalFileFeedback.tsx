@@ -75,7 +75,7 @@ router.get(
             ${mathjaxTags()} ${compiledScriptModuleTag('esm-bundles/historicalAnnotationPdf.ts')}
           </head>
           <body>
-            <main role="status">Preparing marked-up PDF…</main>
+            <main aria-live="polite">Preparing marked-up PDF…</main>
             ${EncodedData(source, 'annotated-pdf')}
           </body>
         </html>`.toString(),
