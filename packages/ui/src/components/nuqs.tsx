@@ -4,49 +4,14 @@ import type {
   SortingState,
 } from '@tanstack/react-table';
 import { createParser, parseAsArrayOf, parseAsString } from 'nuqs';
-import {
-  type unstable_AdapterInterface,
-  unstable_createAdapterProvider,
-} from 'nuqs/adapters/custom';
 import { NuqsAdapter as NuqsReactAdapter } from 'nuqs/adapters/react';
-import { createContext, use } from 'react';
 
 import type { MultiSelectFilterValue } from './MultiSelectColumnFilter.js';
 import type { NumericColumnFilterValue } from './NumericInputColumnFilter.js';
 
-const AdapterContext = createContext('');
-
-function useExpressAdapterContext(): unstable_AdapterInterface {
-  const context = use(AdapterContext);
-
-  return {
-    searchParams: new URLSearchParams(context),
-    // This will never be called on the server, so it can be a no-op.
-    updateUrl: () => {},
-  };
-}
-
-const NuqsExpressAdapter = unstable_createAdapterProvider(useExpressAdapterContext);
-
-/**
- * `nuqs` needs to be aware of the current state of the URL search parameters
- * during both server-side and client-side rendering. To make this work with
- * our server-side rendering setup, we use a custom adapter that should be
- * provided with the value of `new URL(...).search` on the server side. On the
- * client, we use `NuqsReactAdapter`, which will read directly from `location.search`.
- */
+/** Use the request's query string for both the server render and the first client render. */
 export function NuqsAdapter({ children, search }: { children: React.ReactNode; search: string }) {
-  if (typeof location === 'undefined') {
-    // We're rendering on the server.
-    return (
-      <AdapterContext value={search}>
-        <NuqsExpressAdapter>{children}</NuqsExpressAdapter>
-      </AdapterContext>
-    );
-  }
-
-  // We're rendering on the client.
-  return <NuqsReactAdapter>{children}</NuqsReactAdapter>;
+  return <NuqsReactAdapter serverSearch={search}>{children}</NuqsReactAdapter>;
 }
 
 /**
