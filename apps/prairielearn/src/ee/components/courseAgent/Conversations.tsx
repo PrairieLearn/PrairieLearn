@@ -450,10 +450,6 @@ function EmptyConversation({
             </span>
             <span className="course-agent-starter-text">{text}</span>
             <span className="course-agent-starter-label">{label}</span>
-            <i
-              className="course-agent-starter-label bi bi-arrow-down-left ms-auto text-body-secondary"
-              aria-hidden="true"
-            />
           </Button>
         ))}
       </div>
