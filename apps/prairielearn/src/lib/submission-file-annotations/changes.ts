@@ -30,7 +30,7 @@ export const AnnotationChangesSchema = z.strictObject({
 export type AnnotationChanges = z.infer<typeof AnnotationChangesSchema>;
 type Entry = AnnotationChanges['upsert'][number];
 
-function hasAnnotationChanges(changes: AnnotationChanges) {
+export function hasAnnotationChanges(changes: AnnotationChanges) {
   return (
     changes.upsert.length > 0 || changes.remove.length > 0 || changes.imageRotation !== undefined
   );

@@ -1,6 +1,47 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import clsx from 'clsx';
+import { type ComponentProps, type ReactNode, useEffect, useId, useState } from 'react';
+import CloseButton from 'react-bootstrap/CloseButton';
 
 import { type Formula, parseComment, renderFormula } from './comment-math.js';
+
+export function CommentInput({
+  codeTitle,
+  onClose,
+  children,
+  ...props
+}: ComponentProps<'textarea'> & { codeTitle?: string; onClose: () => void }) {
+  const id = useId();
+  const hintId = `${id}-hint`;
+  return (
+    <>
+      <div className="d-flex align-items-center justify-content-between gap-2 mb-2">
+        {codeTitle ? (
+          <h3 className="h6 mb-0">{codeTitle}</h3>
+        ) : (
+          <label className="h6 mb-0" htmlFor={id}>
+            Comment
+          </label>
+        )}
+        <CloseButton aria-label="Close annotation" onClick={onClose} />
+      </div>
+      {children}
+      <textarea
+        {...props}
+        id={id}
+        className="annotation-comment-input form-control form-control-sm bg-body-tertiary"
+        rows={2}
+        placeholder="Write a comment"
+        aria-label={codeTitle ? 'Comment' : undefined}
+        aria-describedby={codeTitle ? undefined : hintId}
+      />
+      {!codeTitle && (
+        <div id={hintId} className="form-text mathjax_ignore">
+          Use $…$ for inline math or $$…$$ for display math.
+        </div>
+      )}
+    </>
+  );
+}
 
 function Equation({ source, tex, display }: Formula) {
   const [result, setResult] = useState<Awaited<ReturnType<typeof renderFormula>>>(null);
@@ -22,7 +63,15 @@ function Equation({ source, tex, display }: Formula) {
   );
 }
 
-export function CommentText({ text, inlineCode = false }: { text: string; inlineCode?: boolean }) {
+export function CommentText({
+  text,
+  preview = false,
+  inlineCode = false,
+}: {
+  text: string;
+  preview?: boolean;
+  inlineCode?: boolean;
+}) {
   const parts: ReactNode[] = [];
   let start = 0;
 
@@ -51,9 +100,18 @@ export function CommentText({ text, inlineCode = false }: { text: string; inline
     }
   }
   appendText(text.length);
+  if (preview && parts.length === 1) return null;
   // Keep page-wide MathJax runs from reinterpreting prices in the plain text.
   return (
-    <span className="mathjax_ignore" style={{ whiteSpace: 'pre-wrap' }}>
+    <span
+      className={clsx(
+        'mathjax_ignore',
+        preview && 'd-block mt-2 border-start ps-2 text-break overflow-auto',
+      )}
+      role={preview ? 'group' : undefined}
+      aria-label={preview ? 'Comment preview' : undefined}
+      style={{ whiteSpace: 'pre-wrap' }}
+    >
       {parts}
     </span>
   );
