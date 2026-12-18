@@ -5,6 +5,7 @@ import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 
 import { RubricGradingItemSchema, RubricItemSchema } from '../lib/db-types.js';
 import { safeMustacheRender } from '../lib/mustache.js';
+import { SubmissionAnnotationKindSchema } from '../lib/submission-files.js';
 
 const sql = loadSqlEquiv(import.meta.url);
 
@@ -77,6 +78,9 @@ const PublicationSchema = z.object({
       score: z.number().nullable(),
     })
     .nullable(),
+  files: z.array(
+    z.object({ id: IdSchema, fileName: z.string(), kind: SubmissionAnnotationKindSchema }),
+  ),
 });
 export type ManualGradePublication = z.infer<typeof PublicationSchema>;
 
@@ -98,6 +102,7 @@ export async function listManualGradingHistory({
     sql.list_history,
     {
       instance_question_id: instanceQuestionId,
+      supported_kinds: SubmissionAnnotationKindSchema.exclude(['code', 'html']).options,
     },
     SubmissionHistorySchema,
   );

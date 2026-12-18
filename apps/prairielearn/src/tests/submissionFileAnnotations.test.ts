@@ -555,6 +555,7 @@ describe('submission file annotation grading', () => {
         {
           gradingJobId: second.grading_job_id,
           grade: { points: 4, feedback: 'Full credit.', rubric: { items: [{ applied: false }] } },
+          files: [{ fileName }],
         },
         {
           gradingJobId: first.grading_job_id,
@@ -563,8 +564,60 @@ describe('submission file annotation grading', () => {
             feedback: draftGrade.feedback,
             rubric: { items: [{ applied: true, description: 'Justify step two' }] },
           },
+          files: [{ fileName }],
         },
       ]);
+      const [recent, earlier] = previous.publications;
+      const attempts = [replacement.submissionId, submissionId];
+      const history = (id: string) =>
+        listPublishedSubmissionFileAnnotations(attempts, { instanceQuestionId: id });
+      expect(await history(instanceQuestionId)).toEqual([
+        {
+          submission_id: submissionId,
+          grading_job_id: second.grading_job_id,
+          id: recent.files[0].id,
+          file_name: fileName,
+          kind: 'pdf',
+        },
+      ]);
+      expect(await history(fixture.instance_question_id)).toEqual([]);
+
+      const scope = {
+        view: 'history' as const,
+        instanceQuestionId,
+        submissionId,
+        gradingJobId: earlier.gradingJobId,
+        revisionId: earlier.files[0].id,
+      };
+      expect((await selectOptionalPublishedFileAnnotation(scope))?.document).toEqual({
+        ...empty,
+        annotations: { 1: [note] },
+      });
+      expect((await selectOptionalPublishedFileAnnotationPdf(scope))?.pdf).toEqual(pdfBytes);
+      for (const mismatch of [
+        { gradingJobId: recent.gradingJobId },
+        { instanceQuestionId: fixture.instance_question_id },
+        { submissionId: replacement.submissionId },
+      ]) {
+        expect(await selectOptionalPublishedFileAnnotation({ ...scope, ...mismatch })).toBeNull();
+        expect(
+          await selectOptionalPublishedFileAnnotationPdf({ ...scope, ...mismatch }),
+        ).toBeNull();
+      }
+      const older = sub.student(scope.revisionId);
+      expect(await selectOptionalPublishedFileAnnotation(older)).toBeNull();
+      expect(await selectOptionalPublishedFileAnnotationPdf(older)).toBeNull();
+      const current = sub.student(recent.files[0].id);
+      expect((await selectOptionalPublishedFileAnnotation(current))?.document).toEqual(updated);
+      for (const mismatch of [
+        { variantId: fixture.variant_id },
+        { instanceQuestionId: fixture.instance_question_id },
+        { submissionId: replacement.submissionId },
+      ]) {
+        expect(
+          await selectOptionalPublishedFileAnnotationPdf({ ...current, ...mismatch }),
+        ).toBeNull();
+      }
     });
 
     test('a student data viewer cannot read, save, or discard grader drafts', async () => {

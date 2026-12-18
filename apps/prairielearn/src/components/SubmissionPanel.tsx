@@ -22,12 +22,18 @@ import type {
   RubricData,
   RubricGradingData,
 } from '../lib/manualGrading.types.js';
+import {
+  type SubmissionAnnotationKind,
+  usesPassageAnnotations,
+  withSubmissionFileLabels,
+} from '../lib/submission-files.js';
 import { gradingJobStatus } from '../models/grading-job.js';
+import type { PublishedSubmissionFileAnnotation } from '../models/submission-file-annotation-revision.js';
 
 import { AiGradingHtmlPreview } from './AiGradingHtmlPreview.js';
 import { Modal } from './Modal.js';
 import type { QuestionContext, QuestionRenderContext } from './QuestionContainer.types.js';
-import { SubmissionFileDownloads } from './SubmissionFiles.js';
+import { AnnotatedSubmissionFiles, SubmissionFileDownloads } from './SubmissionFiles.js';
 
 const detailedSubmissionColumns = {
   feedback: true,
@@ -73,6 +79,8 @@ export const SubmissionDetailedSchema = SubmissionSchema.pick({
 export type SubmissionSummary = z.infer<typeof SubmissionBasicSchema> & {
   submission_number: number;
   rubric_grading?: RubricGradingData | null;
+  historical_file_annotations?: PublishedSubmissionFileAnnotation[];
+  published_file_annotations?: { id: string; file_name: string; kind: SubmissionAnnotationKind }[];
 };
 
 /**
@@ -120,6 +128,15 @@ export function SubmissionPanel({
     submission.date!,
     course_instance?.display_timezone || course.display_timezone,
   );
+  const annotatedFiles = withSubmissionFileLabels(
+    (submission.published_file_annotations ?? []).map(({ id, file_name, kind }) => ({
+      id,
+      fileName: file_name,
+      kind,
+    })),
+  );
+  const historicalFiles =
+    questionContext === 'manual_grading' ? submission.historical_file_annotations : undefined;
   const isLatestSubmission = submission.submission_number === submissionCount;
   expanded = expanded || isLatestSubmission;
 
@@ -142,7 +159,7 @@ export function SubmissionPanel({
       id="submission-${submission.id}"
     >
       ${
-        submission.feedback_manual || submission.rubric_grading
+        submission.feedback_manual || submission.rubric_grading || annotatedFiles.length
           ? html`
               <div class="card mb-4 grading-block border-info">
                 <div
@@ -230,6 +247,22 @@ export function SubmissionPanel({
                               ${unsafeHtml(markdownToHtml(submission.feedback_manual))}
                             </div>
                           `
+                        : ''
+                    }
+                    ${
+                      annotatedFiles.length
+                        ? html` <ul class="list-unstyled mb-0">
+                            ${annotatedFiles.map(
+                              (file) =>
+                                html` <li>
+                                  <a
+                                    href="${renderUrlPrefix}/variant/${variant_id}/submission/${submission.id}/file_feedback/${file.id}"
+                                    >${usesPassageAnnotations(file.kind) ? 'View annotated answer' : 'View marked-up PDF'}:
+                                    ${file.label}</a
+                                  >
+                                </li>`,
+                            )}
+                          </ul>`
                         : ''
                     }
                   </div>
@@ -334,7 +367,16 @@ export function SubmissionPanel({
                 : ''
             }
             ${
-              previousFiles?.names.length && previousFiles.historyEnabled
+              historicalFiles?.length
+                ? AnnotatedSubmissionFiles({
+                    files: historicalFiles,
+                    instanceQuestionUrl: renderUrlPrefix,
+                  })
+                : ''
+            }
+            ${
+              historicalFiles?.length ||
+              (previousFiles?.names.length && previousFiles.historyEnabled)
                 ? html`<a
                     class="d-inline-block mt-2"
                     href="${renderUrlPrefix}/grading_history#attempt-${submission.id}"
