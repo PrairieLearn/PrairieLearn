@@ -19,6 +19,9 @@ columns
     json_comment: jsonb
     json_external_grading_comment: jsonb
     json_workspace_comment: jsonb
+    linked_source_course_uuid: uuid
+    linked_source_question_id: bigint
+    linked_source_question_uuid: uuid
     number: integer
     options: jsonb
     partial_credit: boolean default true
@@ -47,15 +50,21 @@ columns
 
 indexes
     questions_pkey: PRIMARY KEY (id) USING btree (id)
+    questions_course_id_linked_source_key: UNIQUE USING btree (course_id, linked_source_course_uuid, linked_source_question_uuid) WHERE linked_source_course_uuid IS NOT NULL AND deleted_at IS NULL AND sync_errors IS NULL
     questions_course_id_uuid_key: UNIQUE USING btree (course_id, uuid)
     questions_copied_from_question_id_idx: USING btree (copied_from_question_id) WHERE copied_from_question_id IS NOT NULL
     questions_course_id_publicly_shared_idx: USING btree (course_id) WHERE deleted_at IS NULL AND (share_publicly = true OR share_source_publicly = true)
+    questions_linked_source_question_id_idx: USING btree (linked_source_question_id) WHERE linked_source_question_id IS NOT NULL
     questions_template_directory_idx: USING btree (template_directory)
     questions_topic_id_idx: USING btree (topic_id)
+
+check constraints
+    questions_linked_source_check: CHECK (linked_source_course_uuid IS NULL AND linked_source_question_uuid IS NULL AND linked_source_question_id IS NULL OR linked_source_course_uuid IS NOT NULL AND linked_source_question_uuid IS NOT NULL AND linked_source_question_id IS DISTINCT FROM id)
 
 foreign-key constraints
     questions_copied_from_question_id_fkey: FOREIGN KEY (copied_from_question_id) REFERENCES questions(id) ON UPDATE CASCADE ON DELETE SET NULL
     questions_course_id_fkey: FOREIGN KEY (course_id) REFERENCES courses(id) ON UPDATE CASCADE ON DELETE CASCADE
+    questions_linked_source_question_id_fkey: FOREIGN KEY (linked_source_question_id) REFERENCES questions(id) ON UPDATE CASCADE ON DELETE SET NULL
     questions_sync_job_sequence_id_fkey: FOREIGN KEY (sync_job_sequence_id) REFERENCES job_sequences(id) ON UPDATE CASCADE ON DELETE SET NULL
     questions_topic_id_fkey: FOREIGN KEY (topic_id) REFERENCES topics(id) ON UPDATE CASCADE ON DELETE SET NULL
 
@@ -71,5 +80,6 @@ referenced by
     question_tags: FOREIGN KEY (question_id) REFERENCES questions(id) ON UPDATE CASCADE ON DELETE CASCADE
     question_versions: FOREIGN KEY (question_id) REFERENCES questions(id) ON UPDATE CASCADE ON DELETE CASCADE
     questions: FOREIGN KEY (copied_from_question_id) REFERENCES questions(id) ON UPDATE CASCADE ON DELETE SET NULL
+    questions: FOREIGN KEY (linked_source_question_id) REFERENCES questions(id) ON UPDATE CASCADE ON DELETE SET NULL
     sharing_set_questions: FOREIGN KEY (question_id) REFERENCES questions(id) ON UPDATE CASCADE ON DELETE CASCADE
     variants: FOREIGN KEY (question_id) REFERENCES questions(id) ON UPDATE CASCADE ON DELETE CASCADE

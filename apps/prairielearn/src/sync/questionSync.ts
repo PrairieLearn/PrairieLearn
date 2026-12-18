@@ -28,7 +28,7 @@ import { getDefaultTagsInUse, loadInfoFile, loadQuestionInfo } from './course-db
 import { deduplicateByName } from './deduplicate.js';
 import * as questions from './fromDisk/questions.js';
 import { syncQuestionTags } from './fromDisk/tags.js';
-import { syncTopics } from './fromDisk/topics.js';
+import { deleteTopics, upsertTopics } from './fromDisk/topics.js';
 import { type InfoFile } from './infofile.js';
 import { readQuestionContentChanges } from './questionContentChanges.js';
 import { planQuestionRename } from './questionRenameSync.js';
@@ -350,7 +350,9 @@ export async function getQuestionSyncPlan({
   );
   const realCoursePath = await fs.realpath(course.path);
   for (const { file_path: file, question } of rows) {
-    if (!question?.qid) return null;
+    // A repaired declaration can look authored on disk while its stored identity
+    // is still linked. Full sync validates that identity before updating its tags.
+    if (!question?.qid || question.linked_source_course_uuid !== null) return null;
     const infoPath = `questions/${question.qid}/info.json`;
     // Full sync creates diagnostic rows for directories without question metadata.
     if (!plan.has(question.qid) && !(await fs.pathExists(path.join(course.path, infoPath)))) {
@@ -440,13 +442,14 @@ async function syncQuestionCatalogs(
       await selectTopicNamesForOtherQuestions({ course_id: course.id, question_id: questionId }),
     );
     knownNames.add(metadata.topic);
-    await syncTopics({
+    const obsoleteTopics = await upsertTopics({
       courseId: course.id,
       courseTopics: deduplicateByName(catalogs.courseMetadata.topics).entries,
       knownNames,
       isInfoCourseValid: is_info_course_valid,
       deleteUnused,
     });
+    await deleteTopics(course.id, obsoleteTopics);
   }
 }
 

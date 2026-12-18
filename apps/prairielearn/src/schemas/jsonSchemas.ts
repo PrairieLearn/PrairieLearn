@@ -31,7 +31,12 @@ import {
 } from './infoElementCore.js';
 import { type ElementCourseJson, ElementCourseJsonSchema } from './infoElementCourse.js';
 import { type ElementExtensionJson, ElementExtensionJsonSchema } from './infoElementExtension.js';
-import { type QuestionJson, QuestionJsonSchema } from './infoQuestion.js';
+import {
+  LinkedQuestionJsonSchema,
+  type QuestionFileJson,
+  QuestionFileJsonSchema,
+  QuestionJsonSchema,
+} from './infoQuestion.js';
 import {
   type QuestionOptionsCalculationJson,
   QuestionOptionsCalculationJsonSchema,
@@ -120,8 +125,20 @@ const infoElementExtension = prairielearnZodToJsonSchema(
 ) as JSONSchemaType<ElementExtensionJson>;
 
 export const infoQuestion = prairielearnZodToJsonSchema(
-  QuestionJsonSchema,
-) as JSONSchemaType<QuestionJson>;
+  QuestionFileJsonSchema,
+) as JSONSchemaType<QuestionFileJson>;
+
+// Report errors from the intended declaration. Errors from a union also include all
+// the requirements of the other branch (e.g. a missing linkedFrom on an authored question).
+const authoredQuestion = prairielearnZodToJsonSchema(QuestionJsonSchema);
+const linkedQuestion = prairielearnZodToJsonSchema(LinkedQuestionJsonSchema);
+export function getQuestionValidationSchema(json: unknown): JSONSchemaType<QuestionFileJson> {
+  return (
+    typeof json === 'object' && json !== null && 'linkedFrom' in json
+      ? linkedQuestion
+      : authoredQuestion
+  ) as JSONSchemaType<QuestionFileJson>;
+}
 
 const questionOptionsCalculation = prairielearnZodToJsonSchema(
   QuestionOptionsCalculationJsonSchema,

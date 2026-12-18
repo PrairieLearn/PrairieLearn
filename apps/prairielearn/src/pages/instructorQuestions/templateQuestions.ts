@@ -67,7 +67,12 @@ async function getExampleCourseZones(): Promise<TemplateQuestionZone[]> {
   // Build a lookup map of qid → title for template questions.
   const questionTitleMap = new Map<string, string>();
   for (const [qid, question] of Object.entries(questions)) {
-    if (qid.startsWith(TEMPLATE_QID_PREFIX) && question.data?.title) {
+    if (
+      qid.startsWith(TEMPLATE_QID_PREFIX) &&
+      question.data &&
+      'title' in question.data &&
+      question.data.title
+    ) {
       questionTitleMap.set(qid, question.data.title);
     }
   }

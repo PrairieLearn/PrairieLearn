@@ -302,3 +302,21 @@ export const QuestionJsonSchema = z
 
 export type QuestionJson = z.infer<typeof QuestionJsonSchema>;
 export type QuestionJsonInput = z.input<typeof QuestionJsonSchema>;
+
+export const LinkedQuestionJsonSchema = QuestionJsonSchema.pick({
+  uuid: true,
+  topic: true,
+  tags: true,
+  comment: true,
+}).extend({
+  linkedFrom: z.strictObject({
+    courseUuid: z.guid().describe('UUID of the course that owns the source question.'),
+    questionUuid: z.guid().describe('UUID of the question in the source course.'),
+  }),
+});
+
+export const QuestionFileJsonSchema = z
+  .union([QuestionJsonSchema, LinkedQuestionJsonSchema])
+  .describe('Info files for authored and linked questions.')
+  .meta({ title: 'Question Info' });
+export type QuestionFileJson = z.infer<typeof QuestionFileJsonSchema>;

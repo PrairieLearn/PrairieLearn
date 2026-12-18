@@ -17,13 +17,7 @@ interface DesiredTopic {
 }
 
 export async function sync(courseId: string, courseData: CourseData) {
-  // We can only safely remove unused topics if both `infoCourse.json` and all
-  // question `info.json` files are valid.
   const isInfoCourseValid = !infofile.hasErrors(courseData.course);
-  const areAllInfoQuestionsValid = Object.values(courseData.questions).every(
-    (q) => !infofile.hasErrors(q),
-  );
-  const deleteUnused = isInfoCourseValid && areAllInfoQuestionsValid;
 
   const knownQuestionTopicNames = new Set<string>();
   Object.values(courseData.questions).forEach((q) => {
@@ -37,16 +31,17 @@ export async function sync(courseId: string, courseData: CourseData) {
     }
   });
 
-  return await syncTopics({
+  return await upsertTopics({
     courseId,
     courseTopics: courseData.course.data?.topics ?? [],
     knownNames: knownQuestionTopicNames,
     isInfoCourseValid,
-    deleteUnused,
+    deleteUnused: isInfoCourseValid,
   });
 }
 
-export async function syncTopics({
+/** Returns obsolete topic names so the caller can remove them after question validation. */
+export async function upsertTopics({
   courseId,
   courseTopics,
   knownNames,
@@ -81,7 +76,7 @@ export async function syncTopics({
     deleteUnused,
   });
 
-  if (topicsToCreate.length > 0 || topicsToUpdate.length > 0 || topicsToDelete.length > 0) {
+  if (topicsToCreate.length > 0 || topicsToUpdate.length > 0) {
     await runInTransactionAsync(async () => {
       if (topicsToCreate.length > 0) {
         await execute(sql.insert_topics, {
@@ -100,10 +95,13 @@ export async function syncTopics({
           ),
         });
       }
-
-      if (topicsToDelete.length > 0) {
-        await execute(sql.delete_topics, { course_id: courseId, topics: topicsToDelete });
-      }
     });
+  }
+  return topicsToDelete;
+}
+
+export async function deleteTopics(courseId: string, names: string[]) {
+  if (names.length > 0) {
+    await execute(sql.delete_topics, { course_id: courseId, topics: names });
   }
 }

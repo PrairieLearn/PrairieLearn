@@ -202,10 +202,20 @@ export async function syncDiskToSqlWithLock(
         await syncStudentLabels(courseInstance, studentLabels);
       }),
     );
-    await timed('Synced topics', () => syncTopics.sync(course.id, courseData));
-    const questionIds = await timed('Synced questions', () =>
+    const obsoleteTopics = await timed('Synced topics', () =>
+      syncTopics.sync(course.id, courseData),
+    );
+    const { questionIds, linkedQids } = await timed('Synced questions', () =>
       syncQuestions.sync(course.id, courseData),
     );
+    // A rejected question edit retains its previous topic. Deleting it earlier
+    // would clear that assignment via the foreign key before sync can detect the error.
+    if (
+      obsoleteTopics.length > 0 &&
+      Object.values(courseData.questions).every((q) => !infofile.hasErrors(q))
+    ) {
+      await syncTopics.deleteTopics(course.id, obsoleteTopics);
+    }
 
     // We need to perform sharing validation at exactly this moment. We can only
     // do this once we have a dictionary of question IDs, as this process will also
@@ -224,6 +234,7 @@ export async function syncDiskToSqlWithLock(
         syncAssessments.preValidateAssessmentPreferences(
           ci.assessments,
           courseData.questions,
+          linkedQids,
           prefs,
         );
       }),
