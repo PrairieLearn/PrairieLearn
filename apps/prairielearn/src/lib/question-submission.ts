@@ -2,6 +2,7 @@ import { omit } from 'es-toolkit';
 import { type Request, type Response } from 'express';
 
 import { HttpStatusError } from '@prairielearn/error';
+import { IdSchema } from '@prairielearn/zod';
 
 import { selectAndAuthzVariant } from '../models/variant.js';
 
@@ -31,11 +32,13 @@ export async function processSubmission(
     } catch {
       throw new HttpStatusError(400, 'JSON parse failed on body.postData');
     }
-    variant_id = postData.variant ? postData.variant.id : null;
-    submitted_answer = postData.submittedAnswer;
+    variant_id = postData?.variant?.id;
+    submitted_answer = postData?.submittedAnswer;
   }
+  const parsedId = IdSchema.safeParse(variant_id);
+  if (!parsedId.success) throw new HttpStatusError(400, 'Missing or invalid variant ID.');
   const submission = {
-    variant_id,
+    variant_id: parsedId.data,
     user_id: res.locals.user.id,
     auth_user_id: res.locals.authn_user.id,
     submitted_answer,
