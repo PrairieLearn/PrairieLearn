@@ -153,6 +153,10 @@ body.pl-ui-no-user-select {
   display: none;
 }
 
+.pl-ui-table-view-modal {
+  --bs-modal-width: 400px;
+}
+
 /* ── StickySaveBar ─────────────────────────────────────────────────── */
 
 .pl-ui-sticky-save-bar {

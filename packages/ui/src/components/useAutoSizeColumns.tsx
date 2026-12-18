@@ -118,12 +118,14 @@ function HiddenMeasurementCells<TData extends RowData>({
  * @param table - The TanStack Table instance
  * @param tableRef - Ref to the table container element
  * @param filters - Optional filters map for rendering filter components in measurement
+ * @param onAutoSize - Report measured defaults and preserve explicit saved widths when provided
  * @returns A boolean indicating whether the initial measurement has completed
  */
 export function useAutoSizeColumns<TData extends RowData>(
   table: TanstackTableInstance<TData>,
   tableRef: RefObject<HTMLDivElement | null>,
   filters?: Record<string, (props: { header: TanstackTableHeader<TData> }) => ReactNode>,
+  onAutoSize?: (sizes: ColumnSizingState) => void,
 ): boolean {
   const measurementContainerRef = useRef<HTMLDivElement | null>(null);
   const measurementRootRef = useRef<Root | null>(null);
@@ -223,7 +225,10 @@ export function useAutoSizeColumns<TData extends RowData>(
 
       // Apply measurements
       if (Object.keys(newSizing).length > 0) {
-        table.setColumnSizing((prev) => ({ ...prev, ...newSizing }));
+        onAutoSize?.(newSizing);
+        table.setColumnSizing((prev) =>
+          onAutoSize ? { ...newSizing, ...prev } : { ...prev, ...newSizing },
+        );
       }
 
       setHasMeasured(true);
@@ -232,7 +237,7 @@ export function useAutoSizeColumns<TData extends RowData>(
     return () => {
       cancelAnimationFrame(rafId);
     };
-  }, [table, tableRef, filters, hasMeasured, columnsToMeasure]);
+  }, [table, tableRef, filters, hasMeasured, columnsToMeasure, onAutoSize]);
 
   // Clean up measurement container on unmount
   useEffect(() => {

@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 
-import { act, useRef } from 'react';
+import { act, useRef, useState } from 'react';
 import { type Root, createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { buildColumnFiltersResult } from '../hooks/use-column-filters.js';
+import { useTableViewPreferences } from '../hooks/use-table-view-preferences.js';
+import type { TableViewPreferences } from '../table-view-preferences.js';
 import {
   type TanstackTableColumnDef,
   createTanstackTableColumnHelper,
@@ -11,6 +14,7 @@ import {
 } from '../tanstack-table.js';
 
 import { TanstackTableCard, type TanstackTableSearchHandle } from './TanstackTable.js';
+import { parseAsMultiSelectFilter } from './nuqs.js';
 
 const rows = [{ name: 'Row' }];
 const columns: TanstackTableColumnDef<{ name: string }>[] = [
@@ -54,35 +58,60 @@ function ControlledCard({
   );
 }
 
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class implements ResizeObserver {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    },
+  );
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+function button(label: string) {
+  return Array.from(document.querySelectorAll('button')).find(
+    (button) => button.textContent.trim() === label,
+  );
+}
+
+async function click(label: string) {
+  await act(async () => button(label)!.click());
+}
+
+function search() {
+  return container.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')!;
+}
+
+async function typeSearch(value: string) {
+  await act(async () => {
+    search().value = value;
+    search().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
 describe('TanstackTableCard search', () => {
-  let container: HTMLDivElement;
-  let root: Root;
   const onSearchChange = vi.fn();
   const onResetAllFilters = vi.fn();
 
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    vi.stubGlobal(
-      'ResizeObserver',
-      class implements ResizeObserver {
-        observe = vi.fn();
-        unobserve = vi.fn();
-        disconnect = vi.fn();
-      },
-    );
     onSearchChange.mockClear();
     onResetAllFilters.mockClear();
-    container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-  });
-
-  afterEach(async () => {
-    await act(async () => root.unmount());
-    container.remove();
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
   });
 
   async function renderCard(appliedSearch = '', debounceMs?: number) {
@@ -95,17 +124,6 @@ describe('TanstackTableCard search', () => {
           onResetAllFilters={onResetAllFilters}
         />,
       );
-    });
-  }
-
-  function search() {
-    return container.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')!;
-  }
-
-  async function typeSearch(value: string) {
-    await act(async () => {
-      search().value = value;
-      search().dispatchEvent(new Event('input', { bubbles: true }));
     });
   }
 
@@ -194,17 +212,278 @@ describe('TanstackTableCard search', () => {
     expect(container.querySelector('[aria-label="Remove search filter"]')).toBeNull();
 
     await typeSearch('other');
-    await act(async () => {
-      const restore = Array.from(container.querySelectorAll('button')).find(
-        (button) => button.textContent === 'Restore saved search',
-      )!;
-      restore.click();
-    });
+    await click('Restore saved search');
     expect(search().value).toBe('data');
     expect(container.querySelector('[aria-label="Remove search filter"]')?.textContent).toContain(
       'data',
     );
     await finishDebounce();
     expect(onSearchChange.mock.calls).toEqual([['data'], [''], ['data']]);
+  });
+});
+
+const viewColumns = [
+  ...columns,
+  createTanstackTableColumnHelper<{ name: string }>().display({ id: 'notes', header: 'Notes' }),
+];
+
+function PreferencesCard({
+  widthsOnly = false,
+  filter = '',
+  descending = false,
+  hasActiveColumnFilters,
+  onSave,
+  onDelete,
+}: {
+  widthsOnly?: boolean;
+  filter?: string;
+  descending?: boolean;
+  hasActiveColumnFilters?: boolean;
+  onSave?: (view: TableViewPreferences) => Promise<void>;
+  onDelete?: () => Promise<void>;
+}) {
+  const [savedView, setSavedView] = useState<TableViewPreferences | null>(null);
+  const parser = parseAsMultiSelectFilter();
+  const { columnFilters, onResetColumnFilters } = buildColumnFiltersResult(
+    { name: { parser, defaultValue: parser.parse('') } },
+    { name: parser.parse(filter) },
+    vi.fn(),
+  );
+  const view = useTableViewPreferences({
+    columns: viewColumns,
+    defaultSorting: [{ id: 'name', desc: false }],
+    hasActiveColumnFilters,
+    enableHiding: !widthsOnly,
+    enableColumnPinning: !widthsOnly,
+    savedView,
+    onSave: async (value) => {
+      await onSave?.(value);
+      setSavedView(value);
+    },
+    onDelete: async () => {
+      await onDelete?.();
+      setSavedView(null);
+    },
+  });
+  const [columnVisibility, setColumnVisibility] = useState(
+    view.tableOptions.initialState.columnVisibility,
+  );
+  const table = useTanstackTable({
+    data: rows,
+    ...view.tableOptions,
+    state: { columnVisibility, columnFilters, sorting: [{ id: 'name', desc: descending }] },
+    manualFiltering: true,
+    onColumnVisibilityChange: setColumnVisibility,
+  });
+  return (
+    <TanstackTableCard
+      table={table}
+      title="Rows"
+      singularLabel="row"
+      pluralLabel="rows"
+      globalFilter={{ placeholder: 'Search rows', debounceMs: 0 }}
+      tableOptions={{ virtualized: false }}
+      viewPreferences={view.cardOptions}
+      onResetColumnFilters={onResetColumnFilters}
+    />
+  );
+}
+
+describe('TanstackTableCard view preferences', () => {
+  function resizeHandle() {
+    return container.querySelector('[role="separator"][aria-valuenow]')!;
+  }
+
+  async function resize(key: string) {
+    await act(async () => {
+      resizeHandle().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    });
+  }
+
+  it('keeps the original View menu when preferences are omitted', async () => {
+    await act(async () => {
+      root.render(
+        <ControlledCard appliedSearch="" onSearchChange={vi.fn()} onResetAllFilters={vi.fn()} />,
+      );
+    });
+    await click('View');
+    expect(button('Save view')).toBeUndefined();
+    expect(button('Remove default')).toBeUndefined();
+    expect(container.querySelector('input[type="checkbox"]')).not.toBeNull();
+  });
+
+  it('omits default filters and sorting from the save dialog', async () => {
+    await act(async () => root.render(<PreferencesCard />));
+    await resize('ArrowRight');
+    await click('Save view');
+    expect(document.querySelector('[role="dialog"] small')).toBeNull();
+  });
+
+  it('warns about changed filters and sorting without saving them', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    await act(async () => root.render(<PreferencesCard filter="Row" descending onSave={onSave} />));
+    expect(button('Save view')).toBeUndefined();
+    await resize('ArrowRight');
+    await click('Save view');
+    expect(document.querySelector('[role="dialog"] small')!.textContent).toBe(
+      'Your filters and sorting won’t be saved.',
+    );
+    await click('Save');
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({
+      columnVisibility: {},
+      columnSizing: { name: Number(resizeHandle().getAttribute('aria-valuenow')) },
+      columnPinning: { start: [], end: [] },
+    });
+  });
+
+  it('accepts an active filter indicator from a custom toolbar', async () => {
+    await act(async () => root.render(<PreferencesCard hasActiveColumnFilters />));
+    await resize('ArrowRight');
+    await click('Save view');
+    expect(document.querySelector('[role="dialog"] small')!.textContent).toBe(
+      'Your filters won’t be saved.',
+    );
+  });
+
+  it.each([
+    {
+      effect: 'keeps a default selection pin without saved views',
+      saved: false,
+      remaining: 'select',
+    },
+    { effect: 'releases a selection pin added by a saved view', saved: true, remaining: '' },
+  ])('unfreezing Name $effect', async ({ saved, remaining }) => {
+    const helper = createTanstackTableColumnHelper<{ name: string }>();
+    const pinnedColumns = helper.columns([
+      helper.display({ id: 'select', enableHiding: false, enablePinning: false }),
+      helper.accessor('name', { header: 'Name' }),
+    ]);
+    function PinnedCard() {
+      const view = useTableViewPreferences({
+        columns: pinnedColumns,
+        savedView: {
+          columnVisibility: {},
+          columnSizing: {},
+          columnPinning: { start: ['name'], end: [] },
+        },
+        onSave: vi.fn(),
+        onDelete: vi.fn(),
+      });
+      const table = useTanstackTable({
+        data: rows,
+        columns: pinnedColumns,
+        initialState: saved
+          ? view.tableOptions.initialState
+          : { columnPinning: { start: ['select', 'name'], end: [] } },
+      });
+      return (
+        <TanstackTableCard
+          table={table}
+          title="Rows"
+          singularLabel="row"
+          pluralLabel="rows"
+          globalFilter={{ placeholder: 'Search rows' }}
+          tableOptions={{ virtualized: false }}
+          statusContent={<output>{table.state.columnPinning.start.join(',')}</output>}
+          viewPreferences={saved ? view.cardOptions : undefined}
+        />
+      );
+    }
+
+    await act(async () => root.render(<PinnedCard />));
+    expect(container.querySelector('output')!.textContent).toBe('select,name');
+    await click('View');
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>(`[aria-label="Unfreeze 'Name' column"]`)!.click();
+    });
+    expect(container.querySelector('output')!.textContent).toBe(remaining);
+  });
+
+  it('saves only the layout and restores the updated default until removal succeeds', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const onDelete = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValue(undefined);
+    await act(async () => root.render(<PreferencesCard onSave={onSave} onDelete={onDelete} />));
+    const originalWidth = resizeHandle().getAttribute('aria-valuenow');
+    await typeSearch('Row');
+    expect(button('Save view')).toBeUndefined();
+    expect(button('Remove default')).toBeUndefined();
+    await click('View');
+    await act(async () => {
+      container.querySelector<HTMLInputElement>(`[aria-label="Hide 'Notes' column"]`)!.click();
+    });
+    await click('Save view');
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
+      'Your search won’t be saved.',
+    );
+    await click('Save');
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({
+      columnVisibility: { notes: false },
+      columnSizing: {},
+      columnPinning: { start: [], end: [] },
+    });
+    expect(button('Save view')).toBeUndefined();
+    expect(button('Remove default')).toBeDefined();
+
+    await resize('ArrowRight');
+    const savedWidth = resizeHandle().getAttribute('aria-valuenow');
+    expect(savedWidth).not.toBe(originalWidth);
+    expect(button('Remove default')).toBeDefined();
+    await click('Save view');
+    await click('Update');
+
+    await resize('Home');
+    await click('View');
+    await click('Restore my default');
+    expect(resizeHandle().getAttribute('aria-valuenow')).toBe(savedWidth);
+    expect(container.querySelector('thead')!.textContent).not.toContain('Notes');
+
+    expect(button('Save view')).toBeUndefined();
+    await click('Remove default');
+    await click('Remove');
+    expect(document.querySelector('[role="dialog"] [role="alert"]')).not.toBeNull();
+    expect(resizeHandle().getAttribute('aria-valuenow')).toBe(savedWidth);
+    await click('Remove');
+    expect(resizeHandle().getAttribute('aria-valuenow')).toBe(originalWidth);
+    expect(container.querySelector('thead')!.textContent).toContain('Notes');
+    expect(search().value).toBe('Row');
+    expect(button('Save view')).toBeUndefined();
+    expect(button('Remove default')).toBeUndefined();
+  });
+
+  it('can reset a keyboard resize even when hiding and freezing are disabled', async () => {
+    await act(async () => root.render(<PreferencesCard widthsOnly />));
+    const originalWidth = resizeHandle().getAttribute('aria-valuenow');
+    await resize('ArrowRight');
+    expect(button('Save view')!.disabled).toBe(false);
+    await click('View');
+    await click('Reset view');
+    expect(resizeHandle().getAttribute('aria-valuenow')).toBe(originalWidth);
+    expect(button('Save view')).toBeUndefined();
+  });
+
+  it('prevents duplicate saves while pending and keeps a failed save open for retry', async () => {
+    let rejectSave!: (error: Error) => void;
+    const pending = new Promise<void>((_, reject) => {
+      rejectSave = reject;
+    });
+    const onSave = vi
+      .fn<(view: TableViewPreferences) => Promise<void>>()
+      .mockReturnValueOnce(pending)
+      .mockResolvedValue(undefined);
+    await act(async () => root.render(<PreferencesCard onSave={onSave} />));
+    await resize('ArrowRight');
+    await click('Save view');
+    const save = button('Save')!;
+    await act(async () => save.click());
+    expect(save.disabled).toBe(true);
+    await act(async () => rejectSave(new Error('Offline')));
+    expect(document.querySelector('[role="dialog"] [role="alert"]')).not.toBeNull();
+    await click('Save');
+    expect(onSave).toHaveBeenCalledTimes(2);
+    expect(onSave.mock.calls[1]).toEqual(onSave.mock.calls[0]);
+    expect(button('Save view')).toBeUndefined();
   });
 });

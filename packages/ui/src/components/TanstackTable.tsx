@@ -19,6 +19,7 @@ import { useDebouncedCallback } from 'use-debounce';
 
 import { run } from '@prairielearn/run';
 
+import type { TableViewCardOptions } from '../hooks/use-table-view-preferences.js';
 import type {
   TanstackTableCell,
   TanstackTableHeader,
@@ -27,6 +28,7 @@ import type {
 } from '../tanstack-table.js';
 
 import { ColumnManager } from './ColumnManager.js';
+import { TableViewControls } from './TableViewControls.js';
 import {
   TanstackTableDownloadButton,
   type TanstackTableDownloadButtonOptions,
@@ -109,6 +111,7 @@ interface TanstackTableProps<RowDataModel extends RowData> {
   noResultsState?: ReactNode;
   emptyState?: ReactNode;
   scrollRef?: React.RefObject<HTMLDivElement | null> | null;
+  onAutoSize?: TableViewCardOptions['onAutoSize'];
 }
 
 const DEFAULT_FILTER_MAP = {};
@@ -125,6 +128,7 @@ const MIN_SCROLLABLE_WIDTH = 128;
  * @param params.noResultsState - The no results state for the table
  * @param params.emptyState - The empty state for the table
  * @param params.scrollRef - Optional ref that will be attached to the scroll container element.
+ * @param params.onAutoSize - Report measured widths without overwriting explicit column sizes.
  */
 export function TanstackTable<RowDataModel extends RowData>({
   table,
@@ -135,6 +139,7 @@ export function TanstackTable<RowDataModel extends RowData>({
   noResultsState = DefaultNoResultsState,
   emptyState = DefaultEmptyState,
   scrollRef,
+  onAutoSize,
 }: TanstackTableProps<RowDataModel>) {
   const parentRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLDivElement>(null);
@@ -303,7 +308,7 @@ export function TanstackTable<RowDataModel extends RowData>({
     document.body.classList.toggle('pl-ui-no-user-select', isTableResizing);
   }, [isTableResizing]);
 
-  const hasAutoSized = useAutoSizeColumns(table, tableRef, filters);
+  const hasAutoSized = useAutoSizeColumns(table, tableRef, filters, onAutoSize);
 
   // Re-measure the virtualizer when auto-sizing completes
   useEffect(() => {
@@ -558,6 +563,7 @@ export interface TanstackTableSearchHandle {
  * @param params.columnManager - Optional configuration for the column manager. See {@link ColumnManager} for more details.
  * @param params.columnManager.buttons - The buttons to display next to the column manager (View button)
  * @param params.columnManager.topContent - Optional content to display at the top of the column manager (View) dropdown menu
+ * @param params.viewPreferences - Optional default view controls from useTableViewPreferences.
  * @param params.globalFilter - Configuration for the global filter
  * @param params.globalFilter.id - Optional ID for the search input
  * @param params.globalFilter.placeholder - Placeholder text for the search input
@@ -580,6 +586,7 @@ export function TanstackTableCard<RowDataModel extends RowData>({
   headerButtons,
   headerClassName = 'bg-primary text-white',
   columnManager,
+  viewPreferences,
   globalFilter,
   tableOptions,
   downloadButtonOptions,
@@ -602,13 +609,14 @@ export function TanstackTableCard<RowDataModel extends RowData>({
     buttons?: ReactNode;
     topContent?: ReactNode;
   };
+  viewPreferences?: TableViewCardOptions;
   globalFilter: {
     id?: string;
     placeholder: string;
     debounceMs?: number;
     searchRef?: Ref<TanstackTableSearchHandle>;
   };
-  tableOptions: Partial<Omit<TanstackTableProps<RowDataModel>, 'table'>>;
+  tableOptions: Partial<Omit<TanstackTableProps<RowDataModel>, 'table' | 'onAutoSize'>>;
   downloadButtonOptions?: TanstackTableDownloadButtonOptions<RowDataModel> & {
     pluralLabel?: string;
     singularLabel?: string;
@@ -725,7 +733,21 @@ export function TanstackTableCard<RowDataModel extends RowData>({
               )}
             </div>
             <div className="d-flex flex-wrap flex-row align-items-center gap-2">
-              <ColumnManager table={table} topContent={columnManager?.topContent} />
+              {viewPreferences ? (
+                <TableViewControls
+                  table={table}
+                  preferences={viewPreferences}
+                  topContent={columnManager?.topContent}
+                  searchRef={searchInputRef}
+                  hasSearch={!!inputValue.trim()}
+                  hasFilters={
+                    viewPreferences.hasActiveColumnFilters ??
+                    (activeColumnFilters ? shownColumnFilters.length > 0 : !!onResetColumnFilters)
+                  }
+                />
+              ) : (
+                <ColumnManager table={table} topContent={columnManager?.topContent} />
+              )}
               {columnManager?.buttons}
             </div>
             {activeColumnFilters && (inputValue || shownColumnFilters.length > 0) && (
@@ -793,7 +815,12 @@ export function TanstackTableCard<RowDataModel extends RowData>({
         )}
       </div>
       <div className="tanstack-table-card-body flex-grow-1">
-        <TanstackTable table={table} title={title} {...tableOptions} />
+        <TanstackTable
+          table={table}
+          title={title}
+          {...tableOptions}
+          onAutoSize={viewPreferences?.onAutoSize}
+        />
       </div>
     </div>
   );

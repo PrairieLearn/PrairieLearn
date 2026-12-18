@@ -123,6 +123,13 @@ describe('parseAsColumnVisibilityStateWithColumns', () => {
     expect(parser.parse('')).toEqual({ a: true, b: true, c: true });
   });
 
+  it('can round-trip a view with every optional column hidden', () => {
+    const hideAll = parseAsColumnVisibilityStateWithColumns(allColumns, undefined, 'none');
+    const hidden = { a: false, b: false, c: false };
+    expect(hideAll.serialize(hidden)).toBe('');
+    expect(hideAll.parse('')).toEqual(hidden);
+  });
+
   it('parses comma-separated columns as only those visible', () => {
     expect(parser.parse('a,b')).toEqual({ a: true, b: true, c: false });
     expect(parser.parse('b')).toEqual({ a: false, b: true, c: false });
