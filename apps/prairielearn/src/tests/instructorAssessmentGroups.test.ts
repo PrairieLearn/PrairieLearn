@@ -118,6 +118,7 @@ describe('Instructor group controls', { concurrent: false }, () => {
     assert.isDefined(group);
     assert.equal(group.name, 'TestGroup');
     assert.deepEqual(group.users.map((u) => u.uid).sort(), [users[0].uid, users[1].uid].sort());
+    assert.isTrue(group.users.every((u) => u.enrollment_id !== null));
     group1RowId = group.group_id;
   });
 
@@ -186,6 +187,9 @@ describe('Instructor group controls', { concurrent: false }, () => {
     assert.lengthOf(response.$('button:contains("Add group")'), 0);
     assert.include(body, users[0].uid);
     assert.include(body, users[1].uid);
+    const memberLink = response.$(`a.badge:contains("${users[0].uid}")`);
+    assert.lengthOf(memberLink, 1);
+    assert.match(memberLink.attr('href') ?? '', /\/instance_admin\/enrollment\/\d+$/);
   });
 
   test('student data editor can edit memberships without editing settings', async () => {
@@ -249,6 +253,9 @@ describe('Instructor group controls', { concurrent: false }, () => {
     assert.isDefined(group);
     assert.equal(group.name, 'TestGroupWithInstructor');
     assert.ok(group.users.some((u) => u.uid === 'dev@example.com'));
+    const instructor = group.users.find((u) => u.uid === 'dev@example.com');
+    assert.isDefined(instructor);
+    assert.isNull(instructor.enrollment_id);
   });
 
   test('can add a user to an existing group', async () => {
