@@ -1,14 +1,12 @@
 # `pl-file-upload` element
 
-Provides a way to accept file uploads as part of an answer. They will be stored in the format expected by externally graded questions.
+Accepts file uploads as part of a student's answer. You can use the files for external grading, manual grading, or both.
+
+If graders will [annotate the work](../manualGrading/annotations.md#choose-a-file), ask for a supported file type and a distinct filename for each part. For example, request a PDF for written work and a Python file for source code. Graders can download the original files even when a preview is unavailable.
 
 !!! note
 
-    There is a file size limit of **5 MB per answer**. This limit is not customizable as larger
-    requests will be rejected by the server. For the same reason, it is also not possible to bypass the
-    limit by using multiple `pl-file-upload` elements in the same question. To avoid unexpected errors or
-    potentially misleading error messages for large file uploads, we recommend not using more than one
-    `pl-file-upload` element per question.
+    The upload limit is **5 MB per answer** across all files. Use one `pl-file-upload` element per question so students see a single size check for the whole upload. Adding more upload elements does not increase the limit.
 
 ## Sample element
 

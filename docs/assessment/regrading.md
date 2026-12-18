@@ -80,6 +80,8 @@ For questions that all students get on their assessment the above system is stra
 
 ## Regrading questions using score uploads
 
+A score upload leaves previously returned file annotations in place. To revise those comments or marks, [open the individual submission and grade it again](../manualGrading/annotations.md#return-feedback). You can [compare previous grades](../manualGrading/index.md#reviewing-previous-grades) before making changes.
+
 If the issue is related to updates in the grading process, it is possible to update the grades by [uploading a new score for each submission](../manualGrading/index.md#uploading-the-scores-and-feedback). In such cases, a typical process involves:
 
 - [Downloading the students' current scores and submitted answers](../manualGrading/index.md#downloading-the-students-submitted-answers).

@@ -207,6 +207,7 @@ nav:
       - 'Requesting your course space': 'requestCourse/index.md'
       - 'Concepts': 'concepts/index.md'
   - Student Guide:
+      - 'Reviewing feedback': 'student-guide/feedback.md'
       - 'Accessibility': 'student-guide/accessibility.md'
   - Instructor Guide:
       - instructor-guide/index.md
@@ -298,7 +299,9 @@ nav:
           - 'SymPy': python-reference/prairielearn/sympy_utils.md
           - 'Timeouts': python-reference/prairielearn/timeout_utils.md
       - 'Workspaces': 'workspaces/index.md'
-      - 'Manual grading': 'manualGrading/index.md'
+      - 'Manual grading':
+          - manualGrading/index.md
+          - 'Annotating submissions': 'manualGrading/annotations.md'
       - 'AI grading': 'aiGrading/index.md'
       - 'Content sharing': 'contentSharing.md'
       - 'What to tell students': 'whatToTellStudents.md'
