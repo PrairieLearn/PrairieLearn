@@ -1,0 +1,28 @@
+columns
+    created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    created_by: bigint not null
+    document: jsonb not null
+    file_name: text not null
+    id: bigint not null default nextval('submission_file_annotations_id_seq'::regclass)
+    kind: text not null
+    revision: integer not null
+    source_sha256: text not null
+    submission_id: bigint not null
+    updated_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    updated_by: bigint not null
+
+indexes
+    submission_file_annotations_pkey: PRIMARY KEY (id) USING btree (id)
+    submission_file_annotations_source: UNIQUE (submission_id, file_name, kind, source_sha256) USING btree (submission_id, file_name, kind, source_sha256)
+    submission_file_annotations_created_by_idx: USING btree (created_by)
+    submission_file_annotations_updated_by_idx: USING btree (updated_by)
+
+check constraints
+    submission_file_annotations_kind_check: CHECK (kind = ANY (ARRAY['pdf'::text, 'docx'::text, 'image'::text, 'html'::text, 'code'::text]))
+    submission_file_annotations_revision_check: CHECK (revision > 0)
+    submission_file_annotations_source_sha256_check: CHECK (source_sha256 ~ '^[0-9a-f]{64}$'::text)
+
+foreign-key constraints
+    submission_file_annotations_created_by_fkey: FOREIGN KEY (created_by) REFERENCES users(id) ON UPDATE CASCADE
+    submission_file_annotations_submission_id_fkey: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON UPDATE CASCADE ON DELETE CASCADE
+    submission_file_annotations_updated_by_fkey: FOREIGN KEY (updated_by) REFERENCES users(id) ON UPDATE CASCADE

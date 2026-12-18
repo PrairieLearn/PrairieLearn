@@ -1,0 +1,23 @@
+columns
+    document: jsonb not null
+    draft_revision: integer not null
+    file_name: text not null
+    grading_job_id: bigint not null
+    id: bigint not null default nextval('submission_file_annotation_revisions_id_seq'::regclass)
+    kind: text not null
+    pdf: bytea
+    rendition_id: bigint
+
+indexes
+    submission_file_annotation_revisions_pkey: PRIMARY KEY (id) USING btree (id)
+    submission_file_annotation_revisions_view: UNIQUE (grading_job_id, file_name, kind) USING btree (grading_job_id, file_name, kind)
+    submission_file_annotation_revisions_rendition_id_idx: USING btree (rendition_id)
+
+check constraints
+    submission_file_annotation_revisions_draft_revision_check: CHECK (draft_revision > 0)
+    submission_file_annotation_revisions_kind_check: CHECK (kind = ANY (ARRAY['pdf'::text, 'docx'::text, 'image'::text, 'html'::text, 'code'::text]))
+    submission_file_annotation_revisions_payload: CHECK ((pdf IS NULL) <> (rendition_id IS NULL))
+
+foreign-key constraints
+    submission_file_annotation_revisions_grading_job_id_fkey: FOREIGN KEY (grading_job_id) REFERENCES submission_file_annotation_publications(grading_job_id) ON UPDATE CASCADE ON DELETE CASCADE
+    submission_file_annotation_revisions_rendition_id_fkey: FOREIGN KEY (rendition_id) REFERENCES submission_file_annotation_renditions(id) ON UPDATE CASCADE ON DELETE CASCADE

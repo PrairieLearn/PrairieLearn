@@ -1,0 +1,11 @@
+columns
+    grading_job_id: bigint not null
+
+indexes
+    submission_file_annotation_publications_pkey: PRIMARY KEY (grading_job_id) USING btree (grading_job_id)
+
+foreign-key constraints
+    submission_file_annotation_publications_grading_job_id_fkey: FOREIGN KEY (grading_job_id) REFERENCES grading_jobs(id) ON UPDATE CASCADE ON DELETE CASCADE
+
+referenced by
+    submission_file_annotation_revisions: FOREIGN KEY (grading_job_id) REFERENCES submission_file_annotation_publications(grading_job_id) ON UPDATE CASCADE ON DELETE CASCADE
