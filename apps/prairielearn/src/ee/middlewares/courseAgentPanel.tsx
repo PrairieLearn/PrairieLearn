@@ -6,7 +6,6 @@ import { getCourseTrpcUrl } from '../../lib/client/url.js';
 import { config } from '../../lib/config.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { CourseAgentPanel } from '../components/courseAgent/CourseAgentPanel.js';
-import { ScoutIcon } from '../components/courseAgent/ScoutIcon.js';
 import { courseAgentEnabled } from '../lib/course-agent/access.js';
 
 /**
@@ -53,12 +52,12 @@ export default typedAsyncHandler<'course'>(async (req, res, next) => {
       <button
         id="course-agent-mobile-launcher"
         type="button"
-        className="course-agent-launcher navbar-toggler d-inline-flex align-items-center justify-content-center"
+        className="course-agent-launcher btn btn-light d-inline-flex align-items-center justify-content-center"
         aria-label="Ask Scout"
-        aria-expanded={initialOpen}
+        aria-expanded="false"
         aria-controls="course-agent-panel"
       >
-        <ScoutIcon size={20} />
+        <i className="bi bi-stars fs-5" aria-hidden="true" />
       </button>,
     ),
   };

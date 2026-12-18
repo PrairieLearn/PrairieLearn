@@ -1,6 +1,5 @@
 import clsx from 'clsx';
 import {
-  type ComponentRef,
   type ReactNode,
   Suspense,
   lazy,
@@ -11,7 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { Alert, Button, Offcanvas, Spinner } from 'react-bootstrap';
+import { Alert, Button, Spinner } from 'react-bootstrap';
 import { createPortal } from 'react-dom';
 
 import { CourseAgentHeader } from './CourseAgentHeader.js';
@@ -106,17 +105,18 @@ export function CourseAgentPanel({
   useEffect(() => {
     startTransition(() => setHydrated(true));
   }, []);
-  const [open, setOpen] = useState(initialOpen);
+  // Mobile navigation always lands on the destination page, even if desktop Scout is pinned.
+  const mobile = useSyncExternalStore(subscribeMobile, mobileSnapshot, () => false);
+  const [desktopOpen, setDesktopOpen] = useState(initialOpen);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const open = mobile ? mobileOpen : desktopOpen;
   // Keep the picker and its draft mounted after the first open.
   const [hasEverOpened, setHasEverOpened] = useState(initialOpen);
   // Animate only after the user toggles, so a panel restored open on page load doesn't slide in.
   const [animate, setAnimate] = useState(false);
-  // The panel is a modal only on narrow screens; the server renders desktop markup.
-  const mobile = useSyncExternalStore(subscribeMobile, mobileSnapshot, () => false);
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const mobileModalRef = useRef<ComponentRef<typeof Offcanvas>>(null);
 
-  // Keeps the desktop panel below the navbar, whose height can change as it wraps.
+  // Keep Scout below the navbar even when it wraps.
   useEffect(() => {
     const navbar = document.querySelector('.app-top-nav');
     if (!navbar) return;
@@ -137,60 +137,100 @@ export function CourseAgentPanel({
   const changeOpen = useCallback(
     (nextOpen: boolean) => {
       setAnimate(true);
-      setOpen(nextOpen);
+      if (mobile) {
+        setMobileOpen(nextOpen);
+      } else {
+        setDesktopOpen(nextOpen);
+        saveOpenState(nextOpen);
+      }
       if (nextOpen) {
         preloadChat();
         startTransition(() => setHasEverOpened(true));
       }
-      saveOpenState(nextOpen);
-      if (!mobile) {
-        requestAnimationFrame(() => {
-          // The panel is rendered at the end of the page, far from the navbar launcher in tab order.
-          if (nextOpen) document.getElementById('course-agent-panel')?.focus();
-          else toggleRef.current?.focus();
-        });
-      }
+      requestAnimationFrame(() => {
+        // The panel is rendered at the end of the page, far from the launcher in tab order.
+        if (nextOpen) document.getElementById('course-agent-panel')?.focus();
+        else if (mobile) document.getElementById('course-agent-mobile-launcher')?.focus();
+        else toggleRef.current?.focus();
+      });
     },
     [mobile],
   );
 
   const closePanel = useCallback(() => changeOpen(false), [changeOpen]);
 
-  // Wire up the SSR mobile launcher button so mobile renders without waiting for hydration.
+  // Scout and the two mobile navigation menus share the space below the navbar.
   useEffect(() => {
-    const mobileLauncher = document.getElementById('course-agent-mobile-launcher');
-    if (!mobileLauncher) return;
-    mobileLauncher.setAttribute('aria-expanded', String(open));
-    const onClick = () => changeOpen(!open);
-    mobileLauncher.addEventListener('click', onClick);
-    mobileLauncher.addEventListener('pointerenter', preloadChat);
-    mobileLauncher.addEventListener('focus', preloadChat);
-    return () => {
-      mobileLauncher.removeEventListener('click', onClick);
-      mobileLauncher.removeEventListener('pointerenter', preloadChat);
-      mobileLauncher.removeEventListener('focus', preloadChat);
+    if (!mobile) return;
+    const launcher = document.getElementById('course-agent-mobile-launcher');
+    if (!launcher) return;
+    const sideToggle = document.getElementById('side-nav-mobile-toggler');
+    const courseToggle = document.getElementById('course-nav-toggler');
+    const courseNav = document.getElementById('course-nav');
+    const closeForMenu = () => setMobileOpen(false);
+    // Bootstrap ignores toggle clicks while the menu is expanding.
+    const closeCourseNav = () => {
+      courseToggle?.removeEventListener('click', closeForMenu);
+      courseToggle?.click();
+      courseToggle?.addEventListener('click', closeForMenu);
     };
-  }, [open, changeOpen]);
+    const toggle = () => {
+      if (document.querySelector('.side-nav-enabled:not(.mobile-collapsed)')) sideToggle?.click();
+      if (courseNav?.classList.contains('show')) closeCourseNav();
+      changeOpen(!mobileOpen);
+    };
+    if (mobileOpen) courseNav?.addEventListener('shown.bs.collapse', closeCourseNav);
+    launcher.setAttribute('aria-expanded', String(mobileOpen));
+    launcher.addEventListener('click', toggle);
+    launcher.addEventListener('pointerenter', preloadChat);
+    launcher.addEventListener('focus', preloadChat);
+    sideToggle?.addEventListener('click', closeForMenu);
+    courseToggle?.addEventListener('click', closeForMenu);
+    return () => {
+      courseNav?.removeEventListener('shown.bs.collapse', closeCourseNav);
+      launcher.removeEventListener('click', toggle);
+      launcher.removeEventListener('pointerenter', preloadChat);
+      launcher.removeEventListener('focus', preloadChat);
+      sideToggle?.removeEventListener('click', closeForMenu);
+      courseToggle?.removeEventListener('click', closeForMenu);
+    };
+  }, [mobile, mobileOpen, changeOpen]);
+
+  // Let menus and dialogs handle Escape before dismissing the mobile panel.
+  useEffect(() => {
+    if (!mobile || !mobileOpen) return;
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest('#course-agent-panel')) {
+        closePanel();
+      }
+    }
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [mobile, mobileOpen, closePanel]);
+
+  // Keep covered content out of the tab order while leaving navigation accessible.
+  useEffect(() => {
+    if (!mobile || !mobileOpen) return;
+    const content = document.querySelectorAll<HTMLElement>(
+      ':is(.app-main, main#content, .app-side-nav, #course-nav):not([inert])',
+    );
+    for (const element of content) element.inert = true;
+    return () => {
+      for (const element of content) element.inert = false;
+    };
+  }, [mobile, mobileOpen]);
 
   const panel = (
-    <Offcanvas
-      ref={mobileModalRef}
+    <aside
       id="course-agent-panel"
-      bsPrefix="course-agent-overlay"
-      show={open && mobile}
-      backdrop={false}
-      role={mobile ? 'dialog' : 'complementary'}
-      aria-modal={mobile && open ? true : undefined}
+      tabIndex={-1}
       aria-label="Scout"
       data-open={open}
+      data-mobile-open={mobileOpen}
       inert={!open}
       aria-hidden={!open}
       className={clsx('course-agent-panel', animate && 'course-agent-panel-animate')}
-      onEnter={(node: HTMLElement) => {
-        // This react-bootstrap beta replaces the modal's dialog ref; restore it so focus stays contained.
-        if (mobileModalRef.current) mobileModalRef.current.dialog = node;
-      }}
-      onHide={closePanel}
     >
       {/* Keep the boundary mounted so the first open avoids Suspense's fallback delay. */}
       <Suspense fallback={<ChatLoading onClose={closePanel} />}>
@@ -209,15 +249,15 @@ export function CourseAgentPanel({
           <ChatLoading onClose={closePanel} />
         )}
       </Suspense>
-    </Offcanvas>
+    </aside>
   );
 
   return (
     <>
       <Button
         ref={toggleRef}
-        className="course-agent-launcher text-nowrap"
-        variant="outline-light"
+        className="course-agent-launcher text-nowrap fw-normal"
+        variant="light"
         active={open}
         size="sm"
         aria-expanded={open}
@@ -226,6 +266,7 @@ export function CourseAgentPanel({
         onFocus={preloadChat}
         onClick={() => changeOpen(!open)}
       >
+        <i className="bi bi-stars me-1" aria-hidden="true" />
         Ask Scout
       </Button>
       {/* Keep the panel outside the navbar's navigation landmark and stacking context. */}

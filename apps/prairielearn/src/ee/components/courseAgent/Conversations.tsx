@@ -41,6 +41,7 @@ import { useTRPC } from '../../../trpc/course/context.js';
 import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
 import { TextPart } from '../ai/ChatParts.js';
 
+import { AnimatedScout } from './AnimatedScout.js';
 import { ApprovalModePicker } from './ApprovalModePicker.js';
 import {
   type DraftAttachment,
@@ -60,7 +61,6 @@ import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
 import { PlanChecklist, planOf } from './Plan.js';
 import { ReviewCard } from './ReviewCard.js';
-import { ScoutIcon } from './ScoutIcon.js';
 import { ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
@@ -236,9 +236,9 @@ function ConversationPicker({
         >
           <Dropdown.Toggle
             ref={historyToggleRef}
-            variant="ghost"
+            variant="scout"
             size="sm"
-            className="course-agent-icon-button course-agent-history-toggle text-body-secondary"
+            className="course-agent-icon-button course-agent-history-toggle"
             aria-label="Chat history"
             disabled={create.isPending}
           >
@@ -282,7 +282,7 @@ function ConversationPicker({
         tooltip={{ body: 'New conversation', props: { id: 'new-course-agent-conversation' } }}
       >
         <Button
-          variant="outline-secondary"
+          variant="scout"
           size="sm"
           className="course-agent-icon-button"
           aria-label="New conversation"
@@ -346,7 +346,11 @@ function ConversationPicker({
                 <PendingStatus label="Starting sandbox…" />
               </div>
             ) : (
-              <EmptyConversation courseShortName={courseShortName} onStart={starter.start} />
+              <EmptyConversation
+                draftLength={draft.length}
+                courseShortName={courseShortName}
+                onStart={starter.start}
+              />
             )}
             {create.isError && (
               <AppErrorAlert error={createError} render={{ UNKNOWN: ({ message }) => message }} />
@@ -403,22 +407,18 @@ function useStarterPrompt(setDraft: (draft: string) => void) {
 }
 
 function EmptyConversation({
+  draftLength,
   courseShortName,
   onStart,
 }: {
+  draftLength: number;
   courseShortName: string | null;
   onStart: (text: string) => void;
 }) {
   return (
     <div className="my-auto py-3">
       <div className="text-center mb-4">
-        <div
-          className="rounded-4 border bg-body-tertiary d-inline-flex align-items-center justify-content-center mb-3"
-          style={{ width: '3.5rem', height: '3.5rem' }}
-          aria-hidden="true"
-        >
-          <ScoutIcon size={34} />
-        </div>
+        <AnimatedScout draftLength={draftLength} />
         <h3 className="h5 mb-1">What can I help with?</h3>
         <p className="small text-body-secondary mb-0">
           Ask Scout anything about {courseShortName?.trim() || 'your course'}.
@@ -445,11 +445,11 @@ function StarterPromptButton({
   return (
     <button
       type="button"
-      className="course-agent-starter btn border rounded-3 p-2 d-flex flex-column gap-2 small text-start"
+      className="course-agent-starter btn rounded-3 p-2 d-flex flex-column gap-2 small text-start"
       onClick={() => onStart(text)}
     >
       <span
-        className="course-agent-starter-icon rounded-2 bg-primary-subtle text-primary d-flex align-items-center justify-content-center"
+        className="course-agent-starter-icon rounded-2 d-flex align-items-center justify-content-center"
         aria-hidden="true"
       >
         <i className={clsx('bi', icon)} />
@@ -484,7 +484,7 @@ function lastShownPart(message: UIMessage | undefined) {
 
 function PendingStatus({ label }: { label: string }) {
   return (
-    <div className="small text-body-secondary" role="status">
+    <div className="course-agent-working small text-body-secondary" role="status">
       <span className="course-agent-shimmer">{label}</span>
     </div>
   );
@@ -527,7 +527,13 @@ function ActivityStatus({
     return () => clearInterval(interval);
   }, []);
   return (
-    <div className={clsx('small text-body-secondary', !shown && 'visually-hidden')} role="status">
+    <div
+      className={clsx(
+        'course-agent-working small text-body-secondary',
+        !shown && 'visually-hidden',
+      )}
+      role="status"
+    >
       {/* The time changes every second, too often to announce. */}
       <span className="visually-hidden">
         {startingSandbox ? 'Starting sandbox…' : 'Scout is working…'}
@@ -958,7 +964,11 @@ function Chat({
             <Loading />
           )}
           {historyReady && !showInitialText && !sending && messages.length === 0 && (
-            <EmptyConversation courseShortName={courseShortName} onStart={starter.start} />
+            <EmptyConversation
+              draftLength={draft.length}
+              courseShortName={courseShortName}
+              onStart={starter.start}
+            />
           )}
           {messages.map((message, index) => (
             <Message
@@ -1202,16 +1212,21 @@ function Composer({
               event.target.value = '';
             }}
           />
-          <Button
-            variant="outline-secondary"
-            size="sm"
-            className="course-agent-icon-button"
-            aria-label="Attach files"
-            disabled={pending}
-            onClick={() => fileInputRef.current?.click()}
+          <OverlayTrigger
+            placement="top"
+            tooltip={{ body: 'Attach files', props: { id: 'scout-attach-files' } }}
           >
-            <i className="bi bi-plus-lg" aria-hidden="true" />
-          </Button>
+            <Button
+              variant="outline-secondary"
+              size="sm"
+              className="course-agent-icon-button"
+              aria-label="Attach files"
+              disabled={pending}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <i className="bi bi-plus-lg" aria-hidden="true" />
+            </Button>
+          </OverlayTrigger>
           {approvalMode && (
             <ApprovalModePicker mode={approvalMode} onChange={onApprovalModeChange} />
           )}
