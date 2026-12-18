@@ -1,4 +1,4 @@
-import { type FileUIPart, type UIMessage } from 'ai';
+import { type FileUIPart, type UIMessage, generateId } from 'ai';
 import clsx from 'clsx';
 import { filesize } from 'filesize';
 import { type DragEvent, type ReactNode, useCallback, useId, useState } from 'react';
@@ -67,7 +67,7 @@ export function useDraftAttachments(initial: DraftAttachment[] = []) {
     attachments,
     add: (files: File[]) => {
       const added = files.map((file) => ({
-        key: crypto.randomUUID(),
+        key: generateId(),
         file,
         previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
         status: statusOf(file),
@@ -348,7 +348,10 @@ export function DraftAttachmentList({
 }) {
   if (attachments.length === 0) return null;
   return (
-    <ul className="list-unstyled d-flex flex-wrap gap-2 p-0 mb-2" aria-label="Attachments">
+    <ul
+      className="course-agent-draft-attachments list-unstyled d-flex gap-2"
+      aria-label="Attachments"
+    >
       {attachments.map((attachment, position) => (
         <AttachmentTile
           key={attachment.key}

@@ -16,7 +16,9 @@ import { createPortal } from 'react-dom';
 
 import { CourseAgentHeader } from './CourseAgentHeader.js';
 
-const MOBILE_QUERY = '(max-width: 767.98px)';
+// A phone in landscape can be wider than the desktop breakpoint.
+const MOBILE_QUERY =
+  '(max-width: 767.98px), (pointer: coarse) and (max-width: 1024px) and (max-height: 500px)';
 
 function loadChat() {
   return import('./CourseAgentChat.js');
@@ -134,6 +136,31 @@ export function CourseAgentPanel({
     };
   }, []);
 
+  // Keep the modal covering the course while Safari pans and resizes the visible area
+  // for the keyboard. Only inset the contents, and leave pinch zoom alone.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!open || !mobile || !viewport) return;
+    const panel = document.getElementById('course-agent-panel')!;
+    const update = () => {
+      const hidden =
+        viewport.scale === 1
+          ? Math.max(0, document.documentElement.clientHeight - viewport.height)
+          : 0;
+      // Safari can keep a stale offset after the keyboard closes.
+      const top = Math.min(hidden, Math.max(0, viewport.offsetTop));
+      panel.style.paddingBlock = `${top}px ${hidden - top}px`;
+    };
+    update();
+    viewport.addEventListener('resize', update);
+    viewport.addEventListener('scroll', update);
+    return () => {
+      viewport.removeEventListener('resize', update);
+      viewport.removeEventListener('scroll', update);
+      panel.style.paddingBlock = '';
+    };
+  }, [open, mobile, hydrated]);
+
   const changeOpen = useCallback(
     (nextOpen: boolean) => {
       setAnimate(true);
@@ -182,6 +209,7 @@ export function CourseAgentPanel({
       role={mobile ? 'dialog' : 'complementary'}
       aria-modal={mobile && open ? true : undefined}
       aria-label="Scout"
+      data-mobile={mobile}
       data-open={open}
       inert={!open}
       aria-hidden={!open}
