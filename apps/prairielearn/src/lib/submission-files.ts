@@ -17,6 +17,11 @@ export const SubmissionFileAnnotationVersionSchema = z.object({
 });
 export type SubmissionFileAnnotationVersion = z.infer<typeof SubmissionFileAnnotationVersionSchema>;
 
+export type FileAnnotationSummary = Pick<
+  SubmissionFileAnnotationVersion,
+  'fileName' | 'kind' | 'hasAnnotations' | 'referencedRubricItemIds'
+>;
+
 type AnnotationFile = Pick<SubmissionFileAnnotationVersion, 'kind' | 'fileName'>;
 
 export function getAnnotationFileKey({ kind, fileName }: AnnotationFile) {

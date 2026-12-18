@@ -12,16 +12,19 @@ import Alert from 'react-bootstrap/Alert';
 import Form from 'react-bootstrap/Form';
 
 import { QueryClientProviderDebug } from '@prairielearn/trpc/react';
+import { NuqsAdapter } from '@prairielearn/ui';
 
 import { subscribeToInstanceQuestionGradingPanelUpdates } from '../../../../lib/client/manual-grading-events.js';
 import { mathjaxTypeset } from '../../../../lib/client/mathjax.js';
 import { createAssessmentQuestionTrpcClient } from '../../../../trpc/assessmentQuestion/client.js';
+import type { FileAnnotationGradeReview } from '../instanceQuestion.shared.js';
 import { type DraftStatus, GradingDraftQueue } from '../utils/gradingDraftQueue.js';
 import {
   createFormState,
   draftFromForm,
   percentageValue,
   pointsValue,
+  referencedRubricItemIds,
   roundPoints,
   syncRubricScore,
 } from '../utils/gradingPanelState.js';
@@ -39,6 +42,8 @@ import type {
 } from './InstanceQuestionGradingPanel.types.js';
 import { InstanceQuestionGroupSelector } from './InstanceQuestionGroupSelector.js';
 import { RubricInput } from './RubricInput.js';
+import type { SubmissionFileEditorProps } from './annotations/types.js';
+import { useSubmissionFileEditor } from './annotations/useSubmissionFileEditor.js';
 
 const SCORE_DISPLAY_CHANGE_EVENT = 'manual-grading-score-display-change';
 
@@ -62,15 +67,18 @@ function isEditableShortcutTarget(target: HTMLElement): boolean {
 interface GradingPageProps {
   data: InstanceQuestionGradingPanelProps;
   draftClient?: Parameters<typeof createAssessmentQuestionTrpcClient>[0];
+  files?: SubmissionFileEditorProps;
   conflict?: InstanceQuestionGradingConflictModalProps;
 }
 
 function InstanceQuestionGradingPanelInner({
   data: initialData,
   client,
+  editor,
 }: {
   data: InstanceQuestionGradingPanelProps;
   client?: ReturnType<typeof createAssessmentQuestionTrpcClient>;
+  editor?: ReturnType<typeof useSubmissionFileEditor>;
 }) {
   const [data, setData] = useState(initialData);
   const [formState, setFormState] = useState(() => createFormState(initialData));
@@ -94,7 +102,7 @@ function InstanceQuestionGradingPanelInner({
   );
   const [queue, setQueue] = useState(() => createQueue(initialData, formState));
   const currentQueue = useEffectEvent(() => queue);
-  // Warn when navigating away with an unsaved draft.
+  // Warn when navigating away with a pending grade or file save.
   useLayoutEffect(() => {
     if (!queue) return;
     const beforeUnload = (event: BeforeUnloadEvent) => {
@@ -124,11 +132,37 @@ function InstanceQuestionGradingPanelInner({
   const gradeButtonRef = useRef<HTMLButtonElement>(null);
   const nextButtonRef = useRef<HTMLButtonElement>(null);
 
+  // The main and conflicting grades have different scores, but share the files being reviewed.
+  const fileReview = editor?.fileReview;
   const [submissionChanged, setSubmissionChanged] = useState(false);
+  if (editor && formState.fileAnnotations !== editor.summaries) {
+    setFormState(syncRubricScore(data, { ...formState, fileAnnotations: editor.summaries }));
+  }
+  const removeLinkedComments = useMutation({
+    mutationFn: async (rubricItemId: string) => {
+      if (!editor || editor.submissionId !== data.submission.id) {
+        throw new Error('Reload the grading page to review the linked comments.');
+      }
+      return editor.confirmAndRemoveRubricItem(rubricItemId, queue);
+    },
+    onSuccess: (fileAnnotations, id) => {
+      if (!fileAnnotations) return;
+      setFormState((current) => {
+        const selectedRubricItemIds = new Set(current.selectedRubricItemIds);
+        selectedRubricItemIds.delete(id);
+        return syncRubricScore(data, { ...current, fileAnnotations, selectedRubricItemIds });
+      });
+    },
+  });
+  async function saveDrafts() {
+    await editor?.save();
+    await queue?.flush();
+  }
   const gradeMutation = useMutation({
     mutationFn: async (body: URLSearchParams) => {
-      await queue?.flush();
+      await saveDrafts();
       if (queue) body.set('draft_version', JSON.stringify(queue.currentVersion));
+      if (editor) body.set('file_annotations', JSON.stringify(editor.snapshot()));
       const res = await fetch(window.location.href, {
         method: 'POST',
         headers: { Accept: 'application/json' },
@@ -138,9 +172,15 @@ function InstanceQuestionGradingPanelInner({
         window.location.assign(res.url);
         return;
       }
-      const result: { redirectUrl: string } | { error: string } | { message: string } =
-        await res.json();
-      if (res.ok && 'redirectUrl' in result) {
+      const result:
+        | { review: FileAnnotationGradeReview }
+        | { redirectUrl: string }
+        | { error: string }
+        | { message: string } = await res.json();
+      if (res.status === 409 && 'review' in result) {
+        if (!editor) throw new Error('Reload the grading page to review the changed files.');
+        editor.review(result.review);
+      } else if (res.ok && 'redirectUrl' in result) {
         window.location.assign(result.redirectUrl);
       } else {
         throw new Error(
@@ -156,6 +196,7 @@ function InstanceQuestionGradingPanelInner({
   const discard = useMutation({
     mutationFn: async () => {
       if (!client || !queue) return;
+      await editor?.save();
       await queue.discard((expected) =>
         client.manualGradingDrafts.discard.mutate({
           submissionId: data.submission.id,
@@ -167,7 +208,7 @@ function InstanceQuestionGradingPanelInner({
   });
   const navigation = useMutation({
     mutationFn: async (submitter: HTMLButtonElement) => {
-      await queue?.flush();
+      await saveDrafts();
       const form = formRef.current!;
       const action = document.createElement('input');
       action.type = 'hidden';
@@ -178,10 +219,30 @@ function InstanceQuestionGradingPanelInner({
       action.remove();
     },
   });
-  const busy = discard.isPending || navigation.isPending || gradeMutation.isPending;
+  const busy =
+    discard.isPending ||
+    navigation.isPending ||
+    gradeMutation.isPending ||
+    removeLinkedComments.isPending;
+  // The grade and linked-comment removal both depend on a consistent set of saved drafts.
+  useEffect(() => {
+    if (!busy) return;
+    const pane = document.querySelector<HTMLElement>('.instance-question-manual-grading-question');
+    if (!pane) return;
+    pane.inert = true;
+    return () => {
+      pane.inert = false;
+    };
+  }, [busy]);
 
   const gradeDisabled =
-    busy || status.stale || Boolean(data.draft?.published && !status.changed) || submissionChanged;
+    busy ||
+    status.stale ||
+    Boolean(data.draft?.published && !status.changed) ||
+    submissionChanged ||
+    Boolean(
+      fileReview && (!editor.filesReviewed || fileReview.submissionId !== data.submission.id),
+    );
 
   // Navigation saves the draft without submitting the grade.
   function submitGrade(event: React.SubmitEvent<HTMLFormElement>) {
@@ -198,7 +259,7 @@ function InstanceQuestionGradingPanelInner({
       }
       return;
     }
-    if (!queue) return;
+    if (!queue && !editor) return;
     const formData = new FormData(event.currentTarget, submitter);
     event.preventDefault();
     if (gradeDisabled) return;
@@ -241,6 +302,7 @@ function InstanceQuestionGradingPanelInner({
     }
   }, []);
 
+  const refreshAnnotations = editor?.refresh;
   useEffect(() => {
     // AI grading and rubric editing live in separate React islands. This event replaces the panel
     // data without coupling those islands to this component's internal form state.
@@ -248,7 +310,10 @@ function InstanceQuestionGradingPanelInner({
     return subscribeToInstanceQuestionGradingPanelUpdates<InstanceQuestionGradingPanelProps>(
       ({ gradingPanelProps, preserveValues }) => {
         const activeQueue = currentQueue();
-        if (activeQueue && gradingPanelProps.submission.id !== data.submission.id) {
+        if (
+          (activeQueue || refreshAnnotations) &&
+          gradingPanelProps.submission.id !== data.submission.id
+        ) {
           setSubmissionChanged(true);
           return;
         }
@@ -267,6 +332,7 @@ function InstanceQuestionGradingPanelInner({
             saving: false,
           });
         }
+        refreshAnnotations?.(gradingPanelProps.submission.annotationVersions);
         // Keep the refreshed modifiedAt even when preserving unsaved values. Saving rubric
         // settings can recompute the instance question, so restoring the old timestamp would make
         // the next grade conflict with the grader's own rubric update.
@@ -285,7 +351,7 @@ function InstanceQuestionGradingPanelInner({
         );
       },
     );
-  }, [data.context, data.submission.id, createQueue]);
+  }, [data.context, data.submission.id, createQueue, refreshAnnotations]);
 
   useEffect(() => {
     // Rubric descriptions and grader guidelines can contain math, including after an island update.
@@ -310,6 +376,8 @@ function InstanceQuestionGradingPanelInner({
         event.metaKey ||
         !(event.target instanceof HTMLElement) ||
         isEditableShortcutTarget(event.target) ||
+        (document.querySelector('.submission-file-annotation-editor') &&
+          !formRef.current?.contains(event.target)) ||
         document.querySelector('.modal.show')
       ) {
         return;
@@ -349,6 +417,10 @@ function InstanceQuestionGradingPanelInner({
   }, [busy, data, editShortcuts, formState.showAdjustment, showNextShortcut]);
 
   function changeRubricItem(id: string, selected: boolean) {
+    if (!selected && referencedRubricItemIds(formState).has(id)) {
+      removeLinkedComments.mutate(id);
+      return;
+    }
     editGrade((current) => {
       const selectedRubricItemIds = new Set(current.selectedRubricItemIds);
       if (selected) selectedRubricItemIds.add(id);
@@ -357,6 +429,10 @@ function InstanceQuestionGradingPanelInner({
     }, true);
   }
 
+  const annotationEditor =
+    data.context === 'main' && !data.disabled && editor?.submissionId === data.submission.id
+      ? editor
+      : undefined;
   const rubricInput = data.rubricData ? (
     <RubricInput
       adjustmentInputRef={adjustmentInputRef}
@@ -369,6 +445,13 @@ function InstanceQuestionGradingPanelInner({
       maxPoints={maxPoints}
       maxRubricPoints={maxRubricPoints}
       rubricData={data.rubricData}
+      annotations={
+        annotationEditor && {
+          draggableItems: annotationEditor.active ? data.rubricData.annotationItems : undefined,
+          linkedItemIds: referencedRubricItemIds(formState),
+          jumpToComment: (id) => annotationEditor.jumpToComment(id, formState.fileAnnotations),
+        }
+      }
       selectedRubricItemIds={formState.selectedRubricItemIds}
       showAdjustment={formState.showAdjustment}
       showEditRubricButton={data.context === 'main'}
@@ -395,7 +478,7 @@ function InstanceQuestionGradingPanelInner({
     />
   ) : null;
 
-  return (
+  const form = (
     <form
       ref={formRef}
       id={`manual-grading-${data.context}`}
@@ -408,6 +491,18 @@ function InstanceQuestionGradingPanelInner({
       <input type="hidden" name="__csrf_token" value={data.csrfToken} />
       <input type="hidden" name="modified_at" value={data.instanceQuestion.modifiedAt} />
       <input type="hidden" name="submission_id" value={data.submission.id} />
+      {/* Before hydration, native form posts must still check the original file revisions. */}
+      {!editor && !queue && !!initialData.submission.annotationVersions?.length && (
+        <input
+          type="hidden"
+          name="file_annotations"
+          value={JSON.stringify({
+            submissionId: initialData.submission.id,
+            versions: initialData.submission.annotationVersions,
+          })}
+        />
+      )}
+
       <ul className="list-group list-group-flush">
         {submissionChanged && (
           <li className="list-group-item">
@@ -481,6 +576,7 @@ function InstanceQuestionGradingPanelInner({
               {data.aiGradingInfo && (
                 <a
                   href="#ai-grading-explanation"
+                  data-show-grading-content="ai-grading-explanation"
                   className="btn btn-sm btn-link p-0 ms-auto text-decoration-none d-inline-flex align-items-center"
                   onClick={(event) => {
                     event.preventDefault();
@@ -657,11 +753,62 @@ function InstanceQuestionGradingPanelInner({
           </li>
         )}
 
-        {gradeMutation.isError && (
+        {(fileReview || gradeMutation.isError || removeLinkedComments.isError) && (
           <li className="list-group-item">
-            <Alert variant="danger" className="mb-0">
-              {gradeMutation.error.message}
-            </Alert>
+            {fileReview && (
+              <Alert variant="warning" className="mb-0">
+                <Alert.Heading as="h3" className="h6">
+                  Review changed annotations
+                </Alert.Heading>
+                <p>Your grade has not been submitted. Your points and feedback are still here.</p>
+                {fileReview.files.length ? (
+                  <>
+                    <p className="mb-1">
+                      Review the saved file annotations in a new tab, then return here to grade.
+                    </p>
+                    <ul>
+                      {fileReview.files.map(({ name, url }) => (
+                        <li key={name}>
+                          <a href={url} target="_blank" rel="noreferrer">
+                            Review {name}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <p>There are no saved file annotations for this submission.</p>
+                )}
+                {fileReview.submissionId === data.submission.id ? (
+                  <Form.Check
+                    id={`review-file-annotations-${data.context}`}
+                    label="I have reviewed these file changes"
+                    checked={editor.filesReviewed}
+                    onChange={(event) => editor.setFilesReviewed(event.target.checked)}
+                  />
+                ) : (
+                  <p>
+                    The submission changed. Return to the grading page to review the current
+                    submission.
+                  </p>
+                )}
+              </Alert>
+            )}
+            {gradeMutation.isError && (
+              <Alert variant="danger" className="mb-0">
+                {gradeMutation.error.message}
+              </Alert>
+            )}
+            {removeLinkedComments.isError && (
+              <Alert
+                variant="danger"
+                className="mb-0"
+                dismissible
+                onClose={removeLinkedComments.reset}
+              >
+                {removeLinkedComments.error.message}
+              </Alert>
+            )}
           </li>
         )}
         <InstanceQuestionGradingActions
@@ -695,31 +842,44 @@ function InstanceQuestionGradingPanelInner({
             queue={queue}
             discardError={discard.error}
             onDiscard={() => discard.mutate()}
-            onRetry={() => queue.flush()}
+            onRetry={saveDrafts}
           />
         )}
       </ul>
     </form>
   );
+  return (
+    <>
+      {annotationEditor?.render(queue, data.rubricData?.annotationItems)}
+      {form}
+    </>
+  );
 }
 
 const noopSubscribe = () => () => {};
 
-function GradingPage({ data, draftClient, conflict }: GradingPageProps) {
-  // Wait for hydration before mounting the conflict dialog outside the grading panel.
+function GradingPage({ data, draftClient, files, conflict }: GradingPageProps) {
+  // Both the editor and conflict dialog use portals outside the server-rendered grading panel.
   const hydrated = useSyncExternalStore(
     noopSubscribe,
     () => true,
     () => false,
   );
+  const target = hydrated && files ? document.getElementById('manual-grading-editor') : null;
   const [client] = useState(() => draftClient && createAssessmentQuestionTrpcClient(draftClient));
+  const editor = useSubmissionFileEditor(files, client, target, data.submission.annotationVersions);
   return (
     <>
-      <InstanceQuestionGradingPanelInner data={data} client={client} />
+      <InstanceQuestionGradingPanelInner data={data} client={client} editor={editor} />
       {hydrated && conflict && (
         <InstanceQuestionGradingConflictModal
           {...conflict}
-          renderPanel={(panel) => <InstanceQuestionGradingPanelInner data={panel} />}
+          renderPanel={(panel) => (
+            <InstanceQuestionGradingPanelInner
+              data={panel}
+              editor={panel.disabled ? undefined : editor}
+            />
+          )}
         />
       )}
     </>
@@ -730,7 +890,9 @@ export function InstanceQuestionGradingPanel(props: GradingPageProps) {
   const [queryClient] = useState(() => new QueryClient());
   return (
     <QueryClientProviderDebug client={queryClient}>
-      <GradingPage {...props} />
+      <NuqsAdapter search={props.files?.search ?? ''}>
+        <GradingPage {...props} />
+      </NuqsAdapter>
     </QueryClientProviderDebug>
   );
 }

@@ -1,4 +1,8 @@
 import type { ManualGradeDraft } from '../../../../lib/manual-grading-draft.js';
+import {
+  type FileAnnotationSummary,
+  getAnnotationFileKey,
+} from '../../../../lib/submission-files.js';
 import type {
   GradingFormState,
   InstanceQuestionGradingPanelProps,
@@ -14,6 +18,17 @@ export function pointsValue(points: number): string {
 
 export function percentageValue(points: number, maxPoints: number): string {
   return maxPoints ? pointsValue((points * 100) / maxPoints) : '0';
+}
+
+export function withFileAnnotations<T extends FileAnnotationSummary>(files: T[], file: T) {
+  return [
+    ...files.filter((item) => getAnnotationFileKey(item) !== getAnnotationFileKey(file)),
+    file,
+  ];
+}
+
+export function referencedRubricItemIds(state: GradingFormState) {
+  return new Set(state.fileAnnotations.flatMap((file) => file.referencedRubricItemIds ?? []));
 }
 
 /**
@@ -35,6 +50,7 @@ export function createFormState(
       selectedGroupId: data.selectedInstanceQuestionGroupId,
       skipGradedSubmissions: data.skipGradedSubmissions,
       showSubmissionsAssignedToMeOnly: data.showSubmissionsAssignedToMeOnly,
+      fileAnnotations: data.submission.annotationVersions ?? [],
     };
   }
   const maxRubricPoints = data.rubricData?.replaceAutoPoints
@@ -48,6 +64,7 @@ export function createFormState(
           .filter(([, item]) => item.score)
           .map(([id]) => id),
       );
+  const files = data.submission.annotationVersions ?? [];
   const adjustmentPoints = current
     ? current.adjustmentPoints
     : data.submission.rubricGrading?.adjustPoints
@@ -83,6 +100,7 @@ export function createFormState(
     manualPoints: current?.manualPoints ?? pointsValue(data.instanceQuestion.manualPoints),
     selectedGroupId: current?.selectedGroupId ?? data.selectedInstanceQuestionGroupId,
     selectedRubricItemIds,
+    fileAnnotations: files,
     showAdjustment: current?.showAdjustment ?? Boolean(data.submission.rubricGrading?.adjustPoints),
     showSubmissionsAssignedToMeOnly:
       current?.showSubmissionsAssignedToMeOnly ?? data.showSubmissionsAssignedToMeOnly,
@@ -101,9 +119,13 @@ export function syncRubricScore(
 ): GradingFormState {
   if (!data.rubricData) return state;
 
-  const itemPoints = data.rubricData.items
-    .filter((item) => state.selectedRubricItemIds.has(item.id))
-    .reduce((sum, item) => sum + item.points, data.rubricData.startingPoints);
+  const referenced = referencedRubricItemIds(state);
+  const selectedRubricItemIds = new Set(state.selectedRubricItemIds);
+  let itemPoints = data.rubricData.startingPoints;
+  for (const item of data.rubricData.items) {
+    if (referenced.has(item.id)) selectedRubricItemIds.add(item.id);
+    if (selectedRubricItemIds.has(item.id)) itemPoints += item.points;
+  }
   const maxRubricPoints =
     (data.rubricData.replaceAutoPoints
       ? data.assessmentQuestion.maxPoints
@@ -116,6 +138,7 @@ export function syncRubricScore(
 
   return {
     ...state,
+    selectedRubricItemIds,
     manualPercentage: percentageValue(
       manualPoints,
       data.assessmentQuestion.maxManualPoints || data.assessmentQuestion.maxPoints,

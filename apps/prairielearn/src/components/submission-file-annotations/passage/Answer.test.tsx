@@ -26,7 +26,7 @@ test('shows code comments and rubric items after their last line without changin
     },
   ];
   const html = renderToStaticMarkup(
-    <Answer content={content} document={document} prefix="answer" />,
+    <Answer content={content} document={document} prefix="answer" interactive />,
   );
   const root = new JSDOM(html).window.document.body;
   const lines = [...root.querySelectorAll('.annotation-code-line')];

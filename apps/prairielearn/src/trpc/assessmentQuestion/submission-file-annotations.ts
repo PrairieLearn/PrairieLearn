@@ -22,6 +22,13 @@ import {
 import { type createContext, requireCourseInstancePermissionEdit, t } from './init.js';
 import { saveManualGradingDraft } from './manual-grading-drafts.js';
 
+export interface SubmissionFileAnnotationsError {
+  Load: never;
+  Save: never;
+  PreviewRubricItemRemoval: never;
+  RemoveRubricItem: never;
+}
+
 function annotationError(error: unknown): never {
   if (error instanceof SubmissionFileAnnotationError) {
     throw new TRPCError({ code: error.code, message: error.message });

@@ -14,9 +14,11 @@ import { CommentText } from '../CommentText.js';
 function CodeComment({
   annotation,
   lastLine,
+  interactive,
 }: {
   annotation: RichTextAnnotationDocument['annotations'][number];
   lastLine: number;
+  interactive?: boolean;
 }) {
   const range = codeLineRange(annotation.quote, lastLine);
   return (
@@ -25,6 +27,17 @@ function CodeComment({
         <span className="d-flex align-items-center gap-2 px-3 py-1 small border-bottom bg-body-tertiary text-body-secondary">
           <i className="bi bi-chat-left-text" aria-hidden="true" />
           Comment on {range}
+          {interactive && (
+            <button
+              type="button"
+              className="btn btn-link btn-sm py-0 px-1 ms-auto"
+              data-code-comment-id={annotation.id}
+              aria-label={`Edit comment on ${range}`}
+              aria-haspopup="dialog"
+            >
+              Edit
+            </button>
+          )}
         </span>
         <span className="d-block px-3 py-2">
           {annotation.comment && <CommentText text={annotation.comment} inlineCode />}
@@ -41,11 +54,17 @@ export const Answer = memo(function Answer({
   document,
   prefix,
   activePassage,
+  searchPreview,
+  interactive,
+  highlighting,
 }: {
   content: RichTextContent;
   document: RichTextAnnotationDocument;
   prefix: string;
   activePassage?: TextAnchor | null;
+  searchPreview?: boolean;
+  highlighting?: boolean;
+  interactive?: boolean;
 }) {
   const boundaries = new Map<
     number,
@@ -79,10 +98,22 @@ export const Answer = memo(function Answer({
   let lineNumber = 0;
   let lineStart = 0;
   function finishCodeLine(end: number) {
+    const LineNumber = interactive ? 'button' : 'span';
     lineNumber++;
     lines.push(
       <span key={`line-${lineStart}`} className="annotation-code-line">
-        <span className="annotation-line-number" data-line-number={lineNumber} aria-hidden="true" />
+        <LineNumber
+          className="annotation-line-number"
+          data-line-number={lineNumber}
+          {...(interactive
+            ? {
+                type: 'button',
+                'aria-label': `Select line ${lineNumber}`,
+                'aria-haspopup': highlighting ? undefined : 'dialog',
+                title: highlighting ? 'Highlight line' : 'Add a line comment',
+              }
+            : { 'aria-hidden': true })}
+        />
         {children}
         {/* An empty final row needs a line box for native selection to copy the trailing newline. */}
         {lineStart === content.text.length && <br />}
@@ -96,6 +127,7 @@ export const Answer = memo(function Answer({
           key={`comment-${annotation.id}`}
           annotation={annotation}
           lastLine={lineNumber}
+          interactive={interactive}
         />,
       );
     }
@@ -149,6 +181,8 @@ export const Answer = memo(function Answer({
           const selected =
             activePassage != null && from >= activePassage.start && from < activePassage.end;
           const starts = boundaries.get(from)?.starts;
+          const match = searchPreview && activePassage?.start === from;
+          const trigger = match ? activePassage : starts?.[0];
           const text = content.text.slice(from, to);
           target.push(
             <Fragment key={`text-${from}`}>
@@ -161,11 +195,22 @@ export const Answer = memo(function Answer({
                     'p-0',
                     !selected && token.syntax,
                     selected && 'bg-primary-subtle text-primary-emphasis',
-                    selected && 'text-decoration-underline',
+                    selected &&
+                      (!content.codeLanguage || !interactive || searchPreview) &&
+                      'text-decoration-underline',
                   )}
                   style={color && !selected ? { backgroundColor: `${color}40` } : undefined}
                   data-rich-active={selected || undefined}
                   data-rich-start={from}
+                  {...(interactive &&
+                    trigger && {
+                      role: 'button',
+                      tabIndex: 0,
+                      'aria-label': match
+                        ? `${highlighting ? 'Highlight' : 'Comment on'} match: ${trigger.quote}`
+                        : `Open annotation: ${trigger.quote}`,
+                      'aria-haspopup': match && highlighting ? undefined : 'dialog',
+                    })}
                 >
                   {text}
                 </mark>
@@ -186,7 +231,7 @@ export const Answer = memo(function Answer({
     finishCodeLine(content.text.length);
     return (
       <pre
-        className="annotation-code hljs mb-0"
+        className={clsx('annotation-code hljs mb-0', interactive && 'annotation-code-editable')}
         style={{ '--line-number-width': `${String(lineNumber).length}ch` } as CSSProperties}
       >
         <code>{lines}</code>

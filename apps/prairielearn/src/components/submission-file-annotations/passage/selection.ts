@@ -1,7 +1,33 @@
+import { escapeRegExp } from 'es-toolkit';
+
 import {
   type RichTextContent,
+  type TextAnchor,
   textAnchor,
 } from '../../../lib/submission-file-annotations/passage.js';
+
+export function findPassage(content: RichTextContent, query: string, current?: TextAnchor) {
+  // Lowercasing the source can change its length and shift annotation offsets.
+  const pattern = new RegExp(escapeRegExp(query), 'iu');
+  const from =
+    current?.quote.length === query.length && pattern.test(current.quote) ? current.start + 1 : 0;
+  const offset = content.text.slice(from).search(pattern);
+  const start = offset < 0 && from > 0 ? content.text.search(pattern) : from + offset;
+  return start < 0 ? null : textAnchor(content, start, start + query.length);
+}
+
+/** Select whole source rows, including their indentation and the newlines between them. */
+export function selectCodeLines(first: HTMLElement, last: HTMLElement) {
+  const backward = Boolean(first.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_PRECEDING);
+  first.ownerDocument
+    .getSelection()
+    ?.setBaseAndExtent(
+      first,
+      backward ? first.childNodes.length : 0,
+      last,
+      backward ? 0 : last.childNodes.length,
+    );
+}
 
 /** Handles both text-node and element boundaries (e.g. a browser's select-all). */
 export function selectedSourceOffsets(root: HTMLElement, range: Range) {

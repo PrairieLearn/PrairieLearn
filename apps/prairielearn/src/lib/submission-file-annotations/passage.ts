@@ -56,9 +56,9 @@ const richTextToken = z.discriminatedUnion('type', [
 export const MAX_RICH_TEXT_SIZE = 2 * 1024 * 1024;
 export const MAX_RICH_TEXT_TOKENS = 40_000;
 export const MAX_RICH_TEXT_DEPTH = 64;
-const MAX_RICH_TEXT_ANNOTATIONS = 500;
-const MAX_RICH_TEXT_QUOTE = 8_000;
-const MAX_RICH_TEXT_COMMENT = 4_000;
+export const MAX_RICH_TEXT_ANNOTATIONS = 500;
+export const MAX_RICH_TEXT_QUOTE = 8_000;
+export const MAX_RICH_TEXT_COMMENT = 4_000;
 
 // Offsets count UTF-16 code units, the same unit used by a browser Range in a Text node.
 // Canonical text includes newlines between blocks even when no DOM text node represents them.
