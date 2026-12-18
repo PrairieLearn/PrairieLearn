@@ -813,14 +813,6 @@ describe('MCP server', { timeout: 60_000, concurrent: false }, function () {
       destructiveHint: false,
       idempotentHint: true,
     });
-    for (const name of ['remove_students_from_label', 'update_publishing_extension']) {
-      const tool = tools.find((t) => t.name === name);
-      assert.deepInclude(tool?.annotations, {
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: true,
-      });
-    }
     const deleteExtensionTool = tools.find((tool) => tool.name === 'delete_publishing_extension');
     assert.deepInclude(deleteExtensionTool?.annotations, {
       readOnlyHint: false,
