@@ -27,5 +27,10 @@ RUN apt-get update \
 COPY --from=codex /opt/codex /opt/codex
 RUN ln -s /opt/codex/bin/codex-app-server /usr/local/bin/codex-app-server
 COPY --from=sandbox /usr/local/bin/sandbox-shim /usr/local/bin/sandbox-shim
-COPY codex-config.toml /etc/course-agent/codex-config.toml
+COPY apps/course-agent/container/codex-config.toml /etc/course-agent/codex-config.toml
+RUN --mount=type=bind,source=docs,target=/tmp/docs \
+    mkdir -p /etc/prairielearn/docs \
+    && cd /tmp/docs \
+    && find . -type f -name '*.md' -exec cp --parents -t /etc/prairielearn/docs {} + \
+    && chmod -R a+rX,go-w /etc/prairielearn/docs
 CMD ["/usr/bin/tini", "--", "sleep", "infinity"]
