@@ -6,8 +6,16 @@ import math
 
 import numpy as np
 import prairielearn as pl
-from defaults import drawing_defaults
+from defaults import drawing_defaults, element_defaults
 from lxml.html import HtmlElement
+
+
+def get_tol(el: HtmlElement, data: dict) -> float:
+    if (tol := data.get("tol")) is not None:
+        return float(tol)
+    grid_size = pl.get_integer_attrib(el, "grid-size", element_defaults["grid-size"])
+    default_tol = grid_size / 2 if grid_size != 0 else element_defaults["grid-size"] / 2
+    return pl.get_float_attrib(el, "tol", default_tol)
 
 
 def get_error_box(x1, y1, theta, tol, offset_forward, offset_backward):
@@ -76,8 +84,7 @@ class ControlledLine(BaseElement):
 
         offset_x = pl.get_float_attrib(el, "offset-tol-x", 0)
         offset_y = pl.get_float_attrib(el, "offset-tol-y", 0)
-        grid_size = pl.get_integer_attrib(el, "grid-size", 20)
-        tol = pl.get_float_attrib(el, "tol", grid_size / 2)
+        tol = get_tol(el, data)
 
         # Defining the error boxes for end points
         wbox = 2 * tol + 2 * offset_x
@@ -155,8 +162,7 @@ class ControlledCurvedLine(BaseElement):
         offset_y = pl.get_float_attrib(el, "offset-tol-y", 0)
         offset_control_x = pl.get_float_attrib(el, "offset-control-tol-x", 0)
         offset_control_y = pl.get_float_attrib(el, "offset-control-tol-y", 0)
-        grid_size = pl.get_integer_attrib(el, "grid-size", 20)
-        tol = pl.get_float_attrib(el, "tol", grid_size / 2)
+        tol = get_tol(el, data)
 
         # Defining the error boxes for end points
         wbox = 2 * tol + 2 * offset_x
@@ -703,8 +709,7 @@ class Vector(BaseElement):
         )
         offset_backward = pl.get_float_attrib(el, "offset-backward", w)
 
-        grid_size = pl.get_integer_attrib(el, "grid-size", 20)
-        tol = pl.get_float_attrib(el, "tol", grid_size / 2)
+        tol = get_tol(el, data)
         pc, hbox, wbox, _, _ = get_error_box(
             x1, y1, theta, tol, offset_forward, offset_backward
         )
@@ -821,7 +826,9 @@ class Vector(BaseElement):
 class PairedVector(BaseElement):
     @staticmethod
     def generate(el: HtmlElement, data: dict) -> dict:
-        grid_size = pl.get_integer_attrib(el, "grid-size", 20)
+        grid_size = pl.get_integer_attrib(
+            el, "grid-size", element_defaults["grid-size"]
+        )
         color = pl.get_color_attrib(el, "color", "red3")
         anchor_is_tail = pl.get_boolean_attrib(el, "anchor-is-tail", True)
         # This is the anchor point for Grading
@@ -862,7 +869,7 @@ class PairedVector(BaseElement):
         )
         offset_backward = pl.get_float_attrib(el, "offset-backward", w)
 
-        tol = pl.get_float_attrib(el, "tol", grid_size / 2)
+        tol = get_tol(el, data)
         pc1, hbox1, wbox1, _, _ = get_error_box(
             x1, y1, theta1, tol, offset_forward, offset_backward
         )
@@ -1045,8 +1052,7 @@ class ArcVector(BaseElement):
         else:
             obj_draw = None
 
-        grid_size = pl.get_integer_attrib(el, "grid-size", 20)
-        tol = pl.get_float_attrib(el, "tol", grid_size / 2)
+        tol = get_tol(el, data)
         pc, hbox, wbox, _, _ = get_error_box(x1, y1, 0, tol, 0, 0)
 
         return {
@@ -1154,8 +1160,7 @@ class DistributedLoad(BaseElement):
         )
         offset_backward = pl.get_float_attrib(el, "offset-backward", 1.1 * wmax)
 
-        grid_size = pl.get_integer_attrib(el, "grid-size", 20)
-        tol = pl.get_float_attrib(el, "tol", grid_size / 2)
+        tol = get_tol(el, data)
         pc, wbox, hbox, _, _ = get_error_box(
             x1, y1, theta + math.pi / 2, tol, offset_forward, offset_backward
         )
@@ -1307,8 +1312,7 @@ class Point(BaseElement):
         else:
             obj_draw = None
 
-        grid_size = pl.get_integer_attrib(el, "grid-size", 20)
-        tol = pl.get_float_attrib(el, "tol", grid_size / 2)
+        tol = get_tol(el, data)
         pc, hbox, wbox, _, _ = get_error_box(x1, y1, 0, tol, 0, 0)
 
         return {
@@ -2065,8 +2069,7 @@ class GraphLine(BaseElement):
         offset_y = pl.get_float_attrib(el, "offset-tol-y", 0)
         offset_control_x = pl.get_float_attrib(el, "offset-control-tol-x", 0)
         offset_control_y = pl.get_float_attrib(el, "offset-control-tol-y", 0)
-        grid_size = pl.get_integer_attrib(el, "grid-size", 20)
-        tol = pl.get_float_attrib(el, "tol", grid_size / 2)
+        tol = get_tol(el, data)
 
         # Defining the error boxes for end points
         wbox = 2 * tol + 2 * offset_x
@@ -2585,13 +2588,20 @@ def get_attributes(name: str):
         return []
 
 
-def generate(element: HtmlElement, name: str, defaults: dict | None = None):
+def generate(
+    element: HtmlElement,
+    name: str,
+    defaults: dict | None = None,
+    tol: float | None = None,
+):
     if defaults is None:
         defaults = {}
     if name in elements:
         obj = defaults.copy()
         cls = elements[name]
-        data = registered_elements.get(name, [])
+        data = dict(registered_elements.get(name, {}))
+        if tol is not None:
+            data["tol"] = tol
         obj.update(cls.generate(element, data))
 
         # By default, set the grading name to the element name
