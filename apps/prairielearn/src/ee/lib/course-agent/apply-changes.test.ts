@@ -178,7 +178,12 @@ it.each(modes)(
   },
 );
 
-it('refuses to save after an owner becomes a Viewer', async () => {
+it('refuses a pending review approved after an Owner becomes a Viewer', async () => {
+  review.running = false;
+  vi.mocked(createReviewDiff).mockResolvedValueOnce([]);
+  await withConfig({ fileEditorUseGit: true }, async () => {
+    expect(await getReview(course, conversation, review.id)).toMatchObject({ status: 'pending' });
+  });
   await updateCoursePermissionsRole({
     course_id: '1',
     user_id: user.id,
@@ -186,7 +191,11 @@ it('refuses to save after an owner becomes a Viewer', async () => {
     authn_user_id: '1',
   });
   try {
-    await expect(apply()).resolves.toMatchObject({ status: 'refused' });
+    review.running = true;
+    await expect(apply()).resolves.toEqual({
+      status: 'refused',
+      message: 'Saving course files requires Editor access.',
+    });
   } finally {
     await updateCoursePermissionsRole({
       course_id: '1',
