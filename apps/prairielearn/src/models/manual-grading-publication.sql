@@ -1,6 +1,67 @@
 -- BLOCK select_publication_data
 -- A grading job only records fields that were supplied. Read the resolved
 -- scores and feedback after applying the grade, before releasing the locks.
+WITH
+  selected_grading AS (
+    SELECT
+      rg.*,
+      r.replace_auto_points
+    FROM
+      grading_jobs AS gj
+      JOIN rubric_gradings AS rg ON rg.id = gj.manual_rubric_grading_id
+      JOIN rubrics AS r ON r.id = rg.rubric_id
+    WHERE
+      gj.id = $grading_job_id
+  ),
+  item AS (
+    SELECT
+      ri.id,
+      ri.points,
+      COALESCE(rgi.score, 0) AS score,
+      COALESCE(rgi.score <> 0, FALSE) AS applied,
+      ri.always_show_to_students AS "alwaysShowToStudents",
+      ri.show_to_students AS "showToStudents",
+      ri.description,
+      COALESCE(ri.explanation, '') AS explanation
+    FROM
+      selected_grading AS rg
+      JOIN rubric_items AS ri ON ri.rubric_id = rg.rubric_id
+      LEFT JOIN rubric_grading_items AS rgi ON rgi.rubric_grading_id = rg.id
+      AND rgi.rubric_item_id = ri.id
+    WHERE
+      ri.deleted_at IS NULL
+    ORDER BY
+      ri.number,
+      ri.id
+  ),
+  criteria AS (
+    SELECT
+      jsonb_agg(item) AS items,
+      bool_or(
+        item.description LIKE '%{{%'
+        OR item.explanation LIKE '%{{%'
+      ) AS has_templates,
+      bool_or(
+        item.description LIKE '%submitted_answers%'
+        OR item.explanation LIKE '%submitted_answers%'
+      ) AS uses_answers
+    FROM
+      item
+  ),
+  rubric AS (
+    SELECT
+      rg.rubric_id AS id,
+      rg.starting_points AS "startingPoints",
+      rg.min_points AS "minPoints",
+      rg.max_extra_points AS "maxExtraPoints",
+      rg.adjust_points AS "adjustmentPoints",
+      rg.computed_points AS "computedPoints",
+      rg.replace_auto_points AS "replaceAutoPoints",
+      COALESCE(criteria.items, '[]'::jsonb) AS items
+    FROM
+      selected_grading AS rg
+      CROSS JOIN criteria
+  )
 SELECT
   COALESCE(iq.points, 0) AS points,
   COALESCE(iq.manual_points, 0) AS "manualPoints",
@@ -29,53 +90,8 @@ FROM
   JOIN variants AS v ON v.id = s.variant_id
   JOIN instance_questions AS iq ON iq.id = v.instance_question_id
   JOIN assessment_questions AS aq ON aq.id = iq.assessment_question_id
-  LEFT JOIN rubric_gradings AS rg ON rg.id = gj.manual_rubric_grading_id
-  LEFT JOIN rubrics AS r ON r.id = rg.rubric_id
-  LEFT JOIN LATERAL (
-    SELECT
-      jsonb_agg(item) AS items,
-      bool_or(
-        item.description LIKE '%{{%'
-        OR item.explanation LIKE '%{{%'
-      ) AS has_templates,
-      bool_or(
-        item.description LIKE '%submitted_answers%'
-        OR item.explanation LIKE '%submitted_answers%'
-      ) AS uses_answers
-    FROM
-      (
-        SELECT
-          ri.id,
-          ri.points,
-          COALESCE(rgi.score, 0) AS score,
-          COALESCE(rgi.score <> 0, FALSE) AS applied,
-          ri.always_show_to_students AS "alwaysShowToStudents",
-          ri.show_to_students AS "showToStudents",
-          ri.description,
-          COALESCE(ri.explanation, '') AS explanation
-        FROM
-          rubric_items AS ri
-          LEFT JOIN rubric_grading_items AS rgi ON rgi.rubric_grading_id = rg.id
-          AND rgi.rubric_item_id = ri.id
-        WHERE
-          ri.rubric_id = rg.rubric_id
-          AND ri.deleted_at IS NULL
-        ORDER BY
-          ri.number,
-          ri.id
-      ) AS item
-  ) AS criteria ON TRUE
-  LEFT JOIN LATERAL (
-    SELECT
-      rg.rubric_id AS id,
-      rg.starting_points AS "startingPoints",
-      rg.min_points AS "minPoints",
-      rg.max_extra_points AS "maxExtraPoints",
-      rg.adjust_points AS "adjustmentPoints",
-      rg.computed_points AS "computedPoints",
-      r.replace_auto_points AS "replaceAutoPoints",
-      COALESCE(criteria.items, '[]'::jsonb) AS items
-  ) AS rubric ON rg.id IS NOT NULL
+  CROSS JOIN criteria
+  LEFT JOIN rubric ON TRUE
 WHERE
   gj.id = $grading_job_id
   AND gj.grading_method = 'Manual'
@@ -174,8 +190,7 @@ SELECT
       AND gj.graded_at IS NOT NULL
       AND gj.deleted_at IS NULL
     ORDER BY
-      gj.graded_at DESC,
-      gj.id DESC
+      (gj.graded_at, gj.id) DESC
   ) AS publications
 FROM
   variants AS v
