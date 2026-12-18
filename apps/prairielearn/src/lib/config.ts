@@ -107,6 +107,11 @@ export const ConfigSchema = z.object({
    * the directory that contains your test course(s).
    */
   coursesRoot: z.string().default('/data1/courses'),
+  /** Private Gotenberg service used to prepare DOCX uploads for annotation. */
+  docxConversionUrl: z
+    .url({ protocol: /^https?$/ })
+    .nullable()
+    .default(null),
   /** Set to null or '' to disable Redis. */
   redisUrl: z.string().nullable().default('redis://localhost:6379/'),
   /**
