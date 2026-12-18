@@ -20,6 +20,7 @@ const featureNames = [
   'mcp-server',
 
   // Can be applied to any context.
+  'assessment-text-markdown',
   'course-agent',
   'ai-question-generation',
   'rich-text-editor',
