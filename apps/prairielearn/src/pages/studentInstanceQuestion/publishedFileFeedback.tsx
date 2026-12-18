@@ -55,7 +55,7 @@ router.get(
     const params = parseRequestParams(req, ParamsSchema);
     const scope = await authorize(res.locals, params);
     const file = await selectOptionalPublishedFileAnnotation(scope);
-    if (!file || file.presentation) throw new HttpStatusError(404, 'Feedback not found');
+    if (!file) throw new HttpStatusError(404, 'Feedback not found');
 
     const questionUrl = `${res.locals.urlPrefix}/instance_question/${scope.instanceQuestionId}`;
     res.set('Cache-Control', 'private, no-store');

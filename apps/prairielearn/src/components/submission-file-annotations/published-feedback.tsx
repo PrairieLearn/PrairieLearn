@@ -3,11 +3,12 @@ import type { ReactNode } from 'react';
 import { html } from '@prairielearn/html';
 import { Hydrate } from '@prairielearn/react/server';
 
-import { mathjaxTags, pdfAnnotationAssets } from '../../lib/assets.js';
+import { compiledStylesheetTag, mathjaxTags, pdfAnnotationAssets } from '../../lib/assets.js';
 import type { AnnotationDocument } from '../../lib/submission-file-annotations/pdf.js';
 import { getSubmissionFileLabel, usesAnnotationPdfPreview } from '../../lib/submission-files.js';
 import type { selectOptionalPublishedFileAnnotation } from '../../models/submission-file-annotation-revision.js';
 
+import { RichTextAnnotationViewer } from './passage/PassageSurface.js';
 import { PublishedFileViewer } from './pdf/PublishedFileViewer.js';
 import type { PdfFileSource } from './pdf/load-pdf.js';
 
@@ -27,19 +28,18 @@ export function publishedFileFeedback({
   backLink,
   originalUrl,
 }: {
-  file: Extract<
-    NonNullable<Awaited<ReturnType<typeof selectOptionalPublishedFileAnnotation>>>,
-    { document: AnnotationDocument }
-  >;
+  file: NonNullable<Awaited<ReturnType<typeof selectOptionalPublishedFileAnnotation>>>;
   pdfUrl: string;
   backLink: ReactNode;
   originalUrl?: string;
 }) {
-  const pageTitle = 'Marked-up PDF';
-  const source = publishedPdfSource(pdfUrl, file.document);
+  const pageTitle = file.presentation ? 'Annotated answer' : 'Marked-up PDF';
   return {
     pageTitle,
-    headContent: html`${mathjaxTags()}`,
+    headContent: html`
+      ${file.kind === 'code' ? compiledStylesheetTag('submissionFileAnnotationCode.css') : ''}
+      ${mathjaxTags()}
+    `,
     content: (
       <div className="mathjax_ignore">
         {backLink}
@@ -54,13 +54,11 @@ export function publishedFileFeedback({
           </p>
         )}
         <Hydrate>
-          <PublishedFileViewer
-            url={source.url}
-            name={source.name}
-            expectedSha256={source.expectedSha256}
-            savedDocument={source.savedDocument}
-            pdfAssets={source.pdfAssets}
-          />
+          {file.presentation ? (
+            <RichTextAnnotationViewer content={file.presentation} document={file.document} />
+          ) : (
+            <PublishedFileViewer {...publishedPdfSource(pdfUrl, file.document)} />
+          )}
         </Hydrate>
       </div>
     ),
