@@ -96,6 +96,29 @@ SELECT
   COALESCE(s.date, v.date) AS "submittedAt",
   ARRAY(
     SELECT
+      file ->> 'name'
+    FROM
+      jsonb_path_query(
+        s.submitted_answer,
+        'strict $._files[*]',
+        '{}',
+        TRUE
+      ) WITH ORDINALITY AS f (file, position)
+    WHERE
+      jsonb_typeof(file -> 'name') = 'string'
+      AND file ->> 'name' <> ''
+      AND jsonb_typeof(file -> 'contents') = 'string'
+      AND file -> 'contents' <> '""'::jsonb
+    GROUP BY
+      file ->> 'name'
+      -- Downloads identify files by name alone.
+    HAVING
+      count(*) = 1
+    ORDER BY
+      min(position)
+  ) AS "fileNames",
+  ARRAY(
+    SELECT
       jsonb_build_object(
         'gradingJobId',
         gj.id,

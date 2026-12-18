@@ -74,6 +74,22 @@ async function computeUseInstanceQuestionGroups(resLocals: Record<string, any>):
   });
 }
 
+async function getManualGradingFileOptions(
+  locals: ResLocalsForPage<'instructor-instance-question'>,
+  historyEnabled?: boolean,
+) {
+  if (
+    !locals.authz_data.has_course_instance_permission_view ||
+    !(await features.enabledFromLocals('submission-file-annotations', locals))
+  ) {
+    return undefined;
+  }
+  return {
+    historyEnabled:
+      historyEnabled ?? (await features.enabledFromLocals('manual-grading-drafts', locals)),
+  };
+}
+
 function manualGradingPanelOptions(locals: ResLocalsForPage<'instructor-instance-question'>) {
   return {
     course: locals.course,
@@ -126,6 +142,7 @@ async function prepareGradingPanel(
           assessmentQuestionId: resLocals.assessment_question.id,
         })
       : undefined;
+  const manualGradingFiles = await getManualGradingFileOptions(resLocals, historyEnabled);
 
   const aiGradingEnabled = await features.enabledFromLocals('ai-grading', resLocals);
   const aiSubmissionGroupingEnabled = await features.enabledFromLocals(
@@ -175,6 +192,7 @@ async function prepareGradingPanel(
   });
   return {
     gradingPanelProps,
+    manualGradingFiles,
     historyEnabled,
     aiGradingEnabled,
     aiGradingInfo,
@@ -302,6 +320,7 @@ router.get(
           lastGrader,
           submissionCredits,
           instanceQuestionAiGradeProps,
+          submissionFileGradingEnabled: !!grading.manualGradingFiles,
         }),
       );
     },
@@ -349,6 +368,7 @@ router.get(
       ...manualGradingPanelOptions(res.locals),
       unsafe_submission_id: req.params.unsafe_submission_id,
       variant,
+      manualGradingFiles: await getManualGradingFileOptions(res.locals),
     });
     res.json(panels);
   }),
@@ -359,16 +379,15 @@ router.get(
   typedAsyncHandler<'instructor-instance-question', ResLocalsInstanceQuestionRender>(
     async (req, res) => {
       try {
-        const { gradingPanelProps, aiGradingInfo, aiGradingStats } = await prepareGradingPanel(
-          req.session,
-          res.locals,
-        );
+        const { gradingPanelProps, aiGradingInfo, aiGradingStats, manualGradingFiles } =
+          await prepareGradingPanel(req.session, res.locals);
 
         const submissionId = gradingPanelProps.submission.id;
         const panels = await renderPanelsForSubmission({
           ...manualGradingPanelOptions(res.locals),
           unsafe_submission_id: submissionId,
           variant: res.locals.variant,
+          manualGradingFiles,
         });
 
         const aiGradingExplanation = aiGradingInfo

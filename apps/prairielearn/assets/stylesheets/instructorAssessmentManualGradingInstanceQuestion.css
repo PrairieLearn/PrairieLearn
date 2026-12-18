@@ -23,6 +23,16 @@
   overflow-y: auto;
 }
 
+/* The grading panel replaces the upload status list, but not upload errors. */
+#manual-grading-question-content:has(#submitted-files) .question-form .file-upload-status {
+  display: none;
+}
+
+/* Earlier attempts need fallback downloads only when the question omits pl-file-preview. */
+.submission-body:has(.js-file-preview-list) > .previous-submission-files {
+  display: none;
+}
+
 @container manual-grading (max-width: 1099.98px) {
   /* Stacked content scrolls in PageLayout's main container instead of each pane. */
   .instance-question-manual-grading-panes {
