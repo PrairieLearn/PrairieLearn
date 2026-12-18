@@ -86,6 +86,7 @@ vi.mock('@cloudflare/ai-chat', () => ({
 }));
 vi.mock('../monitoring.js', () => ({
   logEvent: vi.fn(),
+  redactSecrets: (text: string) => text,
   reportError: vi.fn(),
   feedbackReporter: vi.fn(() => ({ report: vi.fn(() => 'feedback') })),
 }));
@@ -132,8 +133,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function fixture(saved = new Map<string, unknown>()) {
+function fixture(
+  saved = new Map<string, unknown>(),
+  telemetrySend?: (records: Record<string, unknown>[]) => Promise<void>,
+) {
+  const pending: Promise<unknown>[] = [];
   const ctx = {
+    waitUntil: vi.fn((promise: Promise<unknown>) => {
+      pending.push(promise);
+    }),
     storage: {
       kv: {
         get: (key: string) => structuredClone(saved.get(key)),
@@ -169,6 +177,7 @@ function fixture(saved = new Map<string, unknown>()) {
     CourseSandbox: {
       getByName: () => sandbox,
     },
+    ...(telemetrySend ? { TELEMETRY: { send: telemetrySend } } : {}),
   } as unknown as Env;
   const conversation = new Conversation(ctx as unknown as DurableObjectState, env);
   if (!saved.has('conversation')) {
@@ -178,7 +187,14 @@ function fixture(saved = new Map<string, unknown>()) {
       branch: 'master',
     });
   }
-  return { conversation, saved, ctx, env, sandbox };
+  return {
+    conversation,
+    saved,
+    ctx,
+    env,
+    sandbox,
+    flushTelemetry: () => Promise.all(pending),
+  };
 }
 
 const expiresAt = '2026-10-27T04:00:00Z';
@@ -1445,4 +1461,118 @@ it('keeps the course context when its timezone is not a zone name', () => {
     timezone: 'America/Chicago',
   });
   expect(CourseContextSchema.parse({ ...course, timezone: '../../etc/passwd' })).toEqual(course);
+});
+
+it('records estimated usage before turn_finished on Stop and emits error and restart recovery telemetry', async () => {
+  const emitted: Record<string, unknown>[] = [];
+  let failOnce = true;
+  const flakySend = vi.fn(async (records: Record<string, unknown>[]) => {
+    if (failOnce) {
+      failOnce = false;
+      throw new Error('Basin unavailable');
+    }
+    emitted.push(...records);
+  });
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.mocked(reportError).mockReturnValue('sentry-err-77');
+  const openStream = new ReadableStream<Uint8Array>();
+  stubFetch({
+    usage: async () => decision(),
+    model: async () =>
+      new Response(openStream, { headers: { 'Content-Type': 'text/event-stream' } }),
+  });
+
+  const stoppedState = fixture(new Map(), (records) => {
+    emitted.push(...records);
+    return Promise.resolve();
+  });
+  await stoppedState.conversation.onStart();
+  await stoppedState.conversation.persistMessages([
+    { id: 'u-stop', role: 'user', parts: [{ type: 'text', text: 'Stop mid-stream' }] },
+  ]);
+  await stoppedState.conversation.onChatMessage(undefined, { requestId: 'req-stop' });
+  const stopOptions = vi.mocked(SandboxTurn).mock.calls.at(-1)![2];
+  await stopOptions.prepare();
+  stopOptions.onReady();
+  const { executionId } = stoppedState.sandbox.authorizeModel.mock.calls.at(-1)![0];
+  await stoppedState.conversation.proxyModelRequest('x'.repeat(800), executionId);
+  const stopExecution = vi.mocked(SandboxTurn).mock.results.at(-1)!.value;
+  stopExecution.completion.resolve({ phase: 'execution', stopped: true });
+  await sdk.completeResponse('req-stop');
+  await vi.waitFor(() => expect(stoppedState.conversation.state.status).toBe('waiting_for_user'));
+  await stoppedState.flushTelemetry();
+
+  const stopEvents = emitted.splice(0);
+  expect(stopEvents.map((e) => e.event_type)).toEqual([
+    'turn_started',
+    'message',
+    'model_request',
+    'turn_finished',
+  ]);
+  expect(stopEvents.map((event) => event.event_index)).toEqual([0, 1, 2, 3]);
+  expect(stopEvents[2]).toMatchObject({
+    event_type: 'model_request',
+    ok: false,
+    input_tokens: 200,
+  });
+  expect(stopEvents[3]).toMatchObject({
+    event_type: 'turn_finished',
+    ok: false,
+    input_tokens: 200,
+  });
+
+  const saved = new Map<string, unknown>();
+  const state = fixture(saved, flakySend);
+  const { conversation, flushTelemetry } = state;
+  await conversation.onStart();
+  await conversation.persistMessages([
+    { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Run failing turn' }] },
+  ]);
+  await conversation.onChatMessage(undefined, { requestId: 'req-fail' });
+
+  const finishCompletion = vi.mocked(SandboxTurn).mock.results.at(-1)!.value;
+  finishCompletion.completion.resolve({
+    phase: 'startup',
+    stopped: false,
+    error: new Error('Container crashed'),
+  });
+  await sdk.completeResponse('req-fail');
+  await vi.waitFor(() => expect(conversation.state.status).toBe('blocked'));
+  await flushTelemetry();
+
+  const blocked = emitted.find((e) => e.event_type === 'conversation_blocked');
+  expect(blocked).toMatchObject({ name: 'startup_failed', ok: false });
+  expect(JSON.parse(String(blocked?.payload_json))).toMatchObject({
+    sentryEventId: 'sentry-err-77',
+  });
+
+  const current = saved.get('conversation') as Record<string, unknown>;
+  saved.set('review:rev-interrupted', {
+    kind: 'action',
+    action: 'issues_close',
+    input: {},
+    autoApproved: true,
+    running: true,
+    result: null,
+  });
+  saved.set('conversation', {
+    ...current,
+    lifecycle: { status: 'waiting_for_agent' },
+    review: {
+      id: 'rev-interrupted',
+      kind: 'action',
+      action: 'issues_close',
+      result: null,
+      waitsForResume: false,
+    },
+  });
+  const restarted = fixture(saved, flakySend);
+  await restarted.conversation.onStart();
+  await restarted.flushTelemetry();
+
+  expect(emitted.some((e) => e.event_type === 'conversation_recovered')).toBe(true);
+  expect(
+    emitted.some((e) => e.event_type === 'review_decided' && e.name === 'action' && e.ok === false),
+  ).toBe(true);
+  errorSpy.mockRestore();
 });
