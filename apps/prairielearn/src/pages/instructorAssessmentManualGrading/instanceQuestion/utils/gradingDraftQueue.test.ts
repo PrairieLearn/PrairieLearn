@@ -25,22 +25,24 @@ const grade: ManualGradeDraft = {
   selectedRubricItemIds: [],
 };
 
-test('editing feedback during a save uses the acknowledged revision and latest inputs', async () => {
+test('editing feedback during a file save uses the acknowledged revision and latest inputs', async () => {
   const save = vi.fn(async (draft: DraftChange) => ({ draftRevision: draft.revision + 1 }));
   const queue = new GradingDraftQueue(initial, grade, save, () => {});
   const pending = withResolvers<{ draftRevision: number }>();
   const started = withResolvers<boolean>();
-  save.mockImplementationOnce(() => {
-    started.resolve(true);
-    return pending.promise;
-  });
-  queue.edit(grade, false);
-  const first = queue.flush();
+  const first = queue.annotate(
+    (draft) => {
+      expect(draft?.grade.selectedRubricItemIds).toEqual(['3']);
+      started.resolve(true);
+      return pending.promise;
+    },
+    { add: ['3'] },
+  );
   await started.promise;
   const edited = { ...grade, feedback: 'Revised', selectedRubricItemIds: ['3'] };
   queue.edit(edited, false);
   const flush = queue.flush();
-  expect(save).toHaveBeenCalledTimes(1);
+  expect(save).not.toHaveBeenCalled();
   pending.resolve({ draftRevision: 1 });
   await Promise.all([first, flush]);
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ revision: 1, grade: edited }));

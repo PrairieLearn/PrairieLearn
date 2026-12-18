@@ -12,6 +12,13 @@ export interface DraftStatus {
   error?: Error;
 }
 
+type AnnotationWrite<T> = (draft?: DraftChange) => Promise<T>;
+interface RubricChange {
+  add?: string[];
+  remove?: string;
+}
+
+// The grading form and its file editors share one sequence of writes.
 // A request gets its revision only after the preceding request has been acknowledged.
 export class GradingDraftQueue {
   private tail = Promise.resolve();
@@ -55,7 +62,11 @@ export class GradingDraftQueue {
     else this.timer = setTimeout(submit, 450);
   }
 
-  private enqueue(review: boolean) {
+  private enqueue<T>(
+    write: (draft: DraftChange) => Promise<T>,
+    review: boolean,
+    change?: RubricChange,
+  ) {
     this.pending++;
     this.update({});
     const request = this.tail
@@ -64,9 +75,22 @@ export class GradingDraftQueue {
           throw new Error('Review the updated grade or rubric first.');
         }
         const grade = this.grade;
-        const result = await this.save({ ...this.version, grade, review });
+        const selected = new Set(grade.selectedRubricItemIds);
+        if (change?.remove) selected.delete(change.remove);
+        for (const id of change?.add ?? []) selected.add(id);
+        const next = { ...grade, selectedRubricItemIds: [...selected] };
+        const result = await write({ ...this.version, grade: next, review });
+        if (
+          !result ||
+          typeof result !== 'object' ||
+          !('draftRevision' in result) ||
+          typeof result.draftRevision !== 'number'
+        ) {
+          throw new Error('Reload the grading page to check the saved draft.');
+        }
         this.version = { ...this.version, revision: result.draftRevision };
         if (this.grade === grade) {
+          this.grade = next;
           this.dirty = false;
         }
         this.update({ changed: true, stale: false, error: undefined });
@@ -91,8 +115,12 @@ export class GradingDraftQueue {
   async flush(review = false) {
     clearTimeout(this.timer);
     await this.tail;
-    if (this.dirty || review) await this.enqueue(review);
+    if (this.dirty || review) await this.enqueue(this.save, review);
     if (this.status.error) throw this.status.error;
+  }
+
+  annotate<T>(write: AnnotationWrite<T>, change: RubricChange) {
+    return this.enqueue(write, false, change);
   }
 
   async discard(remove: (expected: GradingVersion) => Promise<unknown>) {
@@ -105,4 +133,13 @@ export class GradingDraftQueue {
   dispose() {
     clearTimeout(this.timer);
   }
+}
+
+export async function saveWithGrade<T>(
+  queue: GradingDraftQueue | undefined,
+  write: AnnotationWrite<T>,
+  change: RubricChange,
+) {
+  if (!queue) return await write();
+  return await queue.annotate(write, change);
 }
