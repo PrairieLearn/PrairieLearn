@@ -1,14 +1,16 @@
 import type { RefObject } from 'react';
 
+import type { PdfFileSource } from '../../../../../components/submission-file-annotations/pdf/load-pdf.js';
 import type { RubricItem } from '../../../../../lib/submission-file-annotations/rubric.js';
 import type {
   FileAnnotationSummary,
+  SubmissionAnnotationKind,
   SubmissionFileAnnotationVersion,
 } from '../../../../../lib/submission-files.js';
 import type { SubmittedGradingFile } from '../../submission-file-grading.js';
 import type { GradingDraftQueue } from '../../utils/gradingDraftQueue.js';
 
-export type EditorFile = SubmittedGradingFile & { kind: 'html' | 'code' };
+export type EditorFile = SubmittedGradingFile & { kind: SubmissionAnnotationKind };
 
 export interface SubmissionFileEditorProps {
   files: EditorFile[];
@@ -18,6 +20,7 @@ export interface SubmissionFileEditorProps {
   userId: string;
   courseInstanceId: string;
   assessmentId: string;
+  pdfAssets: PdfFileSource['pdfAssets'];
   enableSingleKeyShortcuts: boolean;
 }
 

@@ -7,9 +7,19 @@ import { AppErrorAlert } from '@prairielearn/trpc/react';
 
 import { FileLoading } from '../../../../../components/submission-file-annotations/FileLoading.js';
 import { PassageEditor } from '../../../../../components/submission-file-annotations/passage/PassageSurface.js';
+import type { PdfEditorHandle } from '../../../../../components/submission-file-annotations/pdf/PdfAnnotator.js';
+import { PdfFile } from '../../../../../components/submission-file-annotations/pdf/PdfFile.js';
+import type { PdfSection } from '../../../../../components/submission-file-annotations/pdf/load-pdf.js';
+import { getAssessmentManualGradingUrl } from '../../../../../lib/client/url.js';
 import { documentMarks } from '../../../../../lib/submission-file-annotations/changes.js';
 import { createRichTextDocument } from '../../../../../lib/submission-file-annotations/passage.js';
-import { getAnnotationFileKey } from '../../../../../lib/submission-files.js';
+import type { AnnotationDocument } from '../../../../../lib/submission-file-annotations/pdf.js';
+import {
+  annotationPdfFileName,
+  getAnnotationFileKey,
+  usesAnnotationPdfPreview,
+  usesPassageAnnotations,
+} from '../../../../../lib/submission-files.js';
 import type { SubmissionFileAnnotationsError } from '../../../../../trpc/assessmentQuestion/submission-file-annotations.js';
 
 import type {
@@ -20,11 +30,16 @@ import type {
 } from './types.js';
 import { type LoadedDraft, useAnnotationDraft } from './useAnnotationDraft.js';
 
+const loadPdfEditor = async () =>
+  (await import('../../../../../components/submission-file-annotations/pdf/PdfAnnotator.js'))
+    .PdfAnnotator;
+
 type FileDraftProps = SubmissionFileEditorProps &
   FileDraftSession & {
     file: EditorFile;
     offscreen?: boolean;
     highlightColor?: string;
+    onPdfChange?: (change: Omit<PdfSection, 'fileName'>) => void;
     draftRef: Ref<OpenDraft>;
     pendingInput: boolean;
     setPendingFile: React.Dispatch<React.SetStateAction<EditorFile | undefined>>;
@@ -44,7 +59,7 @@ export function FileDraft({
   if (query.isError) {
     return (
       <>
-        <h3 className="h6 text-break">{file.label}</h3>
+        {usesPassageAnnotations(file.kind) && <h3 className="h6 text-break">{file.label}</h3>}
         <AppErrorAlert
           error={getAppError<SubmissionFileAnnotationsError['Load']>(query.error)}
           render={{ UNKNOWN: ({ message }) => message }}
@@ -61,23 +76,20 @@ export function FileDraft({
     );
   }
   if (query.isPending) {
-    return <FileLoading file={file}>Loading annotation draft…</FileLoading>;
-  }
-  if (!('presentation' in query.data)) {
     return (
-      <p role="alert">
-        This file can no longer be annotated as text. Reload the page to see the latest submission.
-      </p>
+      <FileLoading file={file}>
+        {usesAnnotationPdfPreview(file.kind)
+          ? 'Preparing the PDF preview…'
+          : 'Loading annotation draft…'}
+      </FileLoading>
     );
   }
   return <AnnotationDraft {...props} initial={query.data} />;
 }
 
-function AnnotationDraft(
-  props: FileDraftProps & { initial: Extract<LoadedDraft, { presentation: unknown }> },
-) {
+function AnnotationDraft(props: FileDraftProps & { initial: LoadedDraft }) {
   const draft = useAnnotationDraft(props);
-  const { file, initial, pendingInput, setPendingFile } = props;
+  const { submissionId, file, initial, pendingInput, setPendingFile } = props;
   const paneRef = useRef<HTMLDivElement>(null);
   const setPendingInput = useCallback(
     (pending: boolean) => {
@@ -85,13 +97,16 @@ function AnnotationDraft(
     },
     [file, setPendingFile],
   );
+  const pdfEditorRef = useRef<PdfEditorHandle>(null);
   // Keep the memoized answer stable as neighboring files finish loading.
   const [emptyDocument] = useState(() => createRichTextDocument(initial.sourceSha256));
   const [jumpToAnnotation, setJump] = useState<{ id: string }>();
 
   function revealPendingNote() {
     // In the stacked layout the grade button can be a full screen away from the open note.
-    paneRef.current?.querySelector('[data-rich-active]')?.scrollIntoView({ block: 'center' });
+    paneRef.current
+      ?.querySelector('[data-rich-active], .text-composer')
+      ?.scrollIntoView({ block: 'center' });
   }
 
   function saveDraft(): Promise<void> {
@@ -106,7 +121,11 @@ function AnnotationDraft(
     save: saveDraft,
     applyRemoval(rubricItemId, version, previousRevision) {
       if (getAnnotationFileKey(version) !== getAnnotationFileKey(file)) return true;
-      return !!draft.applyRemoval(rubricItemId, version, previousRevision);
+      if (!('presentation' in initial) && !pdfEditorRef.current) return false;
+      const document = draft.applyRemoval(rubricItemId, version, previousRevision);
+      if (!document) return false;
+      if (!('kind' in document)) pdfEditorRef.current?.replaceDocument(document);
+      return true;
     },
     jumpToComment(rubricItemId, wrap, restart) {
       if (pendingInput) {
@@ -119,6 +138,7 @@ function AnnotationDraft(
       const index = restart ? 0 : linked.findIndex((item) => item.id === jumpToAnnotation?.id) + 1;
       const next = linked.at(index) ?? (wrap ? linked.at(0) : undefined);
       if (!next) return false;
+      pdfEditorRef.current?.jumpToAnnotation(next.id);
       setJump({ id: next.id });
       return true;
     },
@@ -144,16 +164,49 @@ function AnnotationDraft(
           </Button>
         </div>
       )}
-      <PassageEditor
-        jumpToAnnotation={jumpToAnnotation}
-        highlightColor={props.highlightColor}
-        originalFile={file}
-        content={initial.presentation}
-        document={draft.document && 'kind' in draft.document ? draft.document : emptyDocument}
-        rubric={props.rubric}
-        onPendingInputChange={setPendingInput}
-        onChange={draft.onChange}
-      />
+      {'presentation' in initial ? (
+        <PassageEditor
+          jumpToAnnotation={jumpToAnnotation}
+          highlightColor={props.highlightColor}
+          originalFile={file}
+          content={initial.presentation}
+          document={draft.document && 'kind' in draft.document ? draft.document : emptyDocument}
+          rubric={props.rubric}
+          onPendingInputChange={setPendingInput}
+          onChange={draft.onChange}
+        />
+      ) : (
+        <PdfFile
+          url={
+            usesAnnotationPdfPreview(initial.kind)
+              ? `${getAssessmentManualGradingUrl(props)}/instance_question/${props.instanceQuestionId}/submission/${submissionId}/annotation_preview?${new URLSearchParams({ file_name: file.fileName, source_sha256: initial.sourceSha256 })}`
+              : file.url
+          }
+          name={annotationPdfFileName(file.fileName, initial.kind)}
+          expectedSha256={initial.pdfSha256}
+          savedDocument={initial.document}
+          pdfAssets={props.pdfAssets}
+          loadView={loadPdfEditor}
+          viewProps={{
+            originalFile: file,
+            isImage: file.kind === 'image',
+            editorRef: pdfEditorRef,
+            userId: props.userId,
+            rubric: props.rubric,
+            enableSingleKeyShortcuts: props.enableSingleKeyShortcuts,
+            onChange(document: AnnotationDocument) {
+              draft.onChange(document);
+              props.onPdfChange?.({ document });
+            },
+            onPendingInputChange: setPendingInput,
+          }}
+          onReady={(document, loaded) => {
+            draft.initialize(document);
+            props.onPdfChange?.({ document, loaded });
+          }}
+          onError={() => props.onPdfChange?.({ error: true })}
+        />
+      )}
     </div>
   );
 }

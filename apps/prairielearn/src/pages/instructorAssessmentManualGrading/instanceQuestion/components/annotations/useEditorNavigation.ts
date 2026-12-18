@@ -4,9 +4,14 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useSta
 import {
   type FileAnnotationSummary,
   getAnnotationFileKey,
+  usesPassageAnnotations,
 } from '../../../../../lib/submission-files.js';
 
 import type { EditorFile, OpenDraft, SubmissionFileEditorProps } from './types.js';
+
+function editorKey(file: EditorFile) {
+  return usesPassageAnnotations(file.kind) ? file.kind : 'documents';
+}
 
 const selectionParsers = {
   annotate: parseAsString,
@@ -62,7 +67,7 @@ export function useEditorNavigation(
           return;
         }
         // Files in the same editor share a mounted view, so discarding must reset it too.
-        if (file && requestedFile && file.kind === requestedFile.kind) {
+        if (file && requestedFile && editorKey(file) === editorKey(requestedFile)) {
           setReload((value) => value + 1);
         }
       }
@@ -120,7 +125,8 @@ export function useEditorNavigation(
     if (!target || !content) return;
     if (file) {
       const editor = target.querySelector<HTMLElement>('.submission-file-annotation-editor');
-      editor?.querySelector('h2')?.focus({ preventScroll: true });
+      editor?.querySelector('h2')?.focus({ preventScroll: usesPassageAnnotations(file.kind) });
+      if (editorKey(file) === 'documents') editor?.scrollIntoView({ block: 'nearest' });
     } else if (previousFileRef.current) {
       const target =
         showContentTargetRef.current && document.getElementById(showContentTargetRef.current);
@@ -142,7 +148,7 @@ export function useEditorNavigation(
   return {
     file,
     draftRef,
-    editorKey: file && `${file.kind}:${reload}`,
+    editorKey: file && `${editorKey(file)}:${reload}`,
     leaving: requestedFile !== file,
     initialRubricItemId: openAt && openAt.file === file ? openAt.rubricItemId : undefined,
     selectFile,
