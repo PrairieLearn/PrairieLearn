@@ -242,7 +242,7 @@
   "../src/ee/components/courseAgent/CourseAgentChat.tsx": {
     "raw": 2631387,
     "gzip": 759835,
-    "brotli": 650993
+    "brotli": 650902
   },
   "../../../node_modules/.pnpm/@zip.js+zip.js@2.25.0/node_modules/@zip.js/zip.js/lib/core/zip-reader.js": {
     "raw": 67342,
@@ -2486,8 +2486,8 @@
   },
   "scripts/esm-bundles/hydrated-components/CourseAgentPanel.ts": {
     "raw": 401548,
-    "gzip": 133591,
-    "brotli": 116850
+    "gzip": 133590,
+    "brotli": 116849
   },
   "scripts/esm-bundles/hydrated-components/AddQuestionToAssessment.ts": {
     "raw": 1137730,
