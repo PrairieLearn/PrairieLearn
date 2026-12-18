@@ -9,7 +9,7 @@ import { createTest, expect } from './fixtures.js';
 const uid = 'agent-staff@example.com';
 const test = createTest({
   authUid: uid,
-  authUin: '222222222',
+  authUin: '167820001',
   authName: 'Agent Staff',
   courseAgentServiceUrl: 'http://127.0.0.1:1',
   courseAgentServiceToken: ['test-token'],
