@@ -41,6 +41,7 @@ import { useTRPC } from '../../../trpc/course/context.js';
 import type { CourseAgentError } from '../../../trpc/course/course-agent.js';
 import { TextPart } from '../ai/ChatParts.js';
 
+import { AnimatedScout } from './AnimatedScout.js';
 import { ApprovalModePicker } from './ApprovalModePicker.js';
 import {
   type DraftAttachment,
@@ -60,7 +61,6 @@ import { InputRequestCard } from './InputRequestCard.js';
 import { NavigationCard, ReloadCard, isReloadPart, navigationOf } from './Navigation.js';
 import { PlanChecklist, planOf } from './Plan.js';
 import { ReviewCard } from './ReviewCard.js';
-import { AnimatedScout } from './AnimatedScout.js';
 import { ToolCalls } from './ToolCalls.js';
 import { UserMessage } from './UserMessage.js';
 import { courseFileLinkTransform } from './courseFileLinks.js';
