@@ -602,7 +602,11 @@ export function courseDataSchema() {
     Object.entries(COURSE_DATA_DATASETS).map(([name, dataset]) => [
       name,
       {
-        description: dataset.description,
+        description:
+          dataset.description +
+          ' Requires ' +
+          (dataset.access.courseRole ?? dataset.access.courseInstanceRole) +
+          '.',
         schema: z.toJSONSchema(dataset.schema),
       },
     ]),

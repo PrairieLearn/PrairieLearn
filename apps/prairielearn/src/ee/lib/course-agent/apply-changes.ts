@@ -194,6 +194,9 @@ export async function applyReviewedChanges(
   ) {
     return refused('You can no longer use Scout in this course.');
   }
+  if (!owner.authz_data.has_course_permission_edit) {
+    return refused('Saving course files requires Editor access.');
+  }
   const { course, authz_data } = owner;
   try {
     verifyReviewBinding(course, snapshot);

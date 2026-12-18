@@ -625,6 +625,33 @@ function submitReview() {
   });
 }
 
+it('blocks further inference when Scout access is revoked during a turn', async () => {
+  freezeTime();
+  const usage = vi
+    .fn()
+    .mockResolvedValueOnce(decision())
+    .mockImplementation(async () => Response.json({ status: 'allowed', permissions: null }));
+  stubFetch({ usage });
+  const state = await runningConversation();
+  expect((await state.request()).status).toBe(200);
+  await state.conversation.flushUsage();
+  expect((await state.request()).status).toBe(409);
+  await state.finish();
+});
+
+it('passes the latest permissions to the model and refuses Viewer file reviews', async () => {
+  const permissions = { courseRole: 'Viewer', studentDataEditor: ['Fa26'], studentDataViewer: [] };
+  stubFetch({ usage: async () => Response.json({ status: 'allowed', permissions }) });
+  await runningConversation();
+  expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.permissions).toBe(
+    JSON.stringify(permissions),
+  );
+  expect(await submitReview()).toMatchObject({
+    success: false,
+    text: expect.stringContaining('Editor'),
+  });
+});
+
 const approvedResult = {
   decision: 'approved',
   publication: { status: 'published' },

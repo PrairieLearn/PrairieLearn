@@ -1,4 +1,4 @@
-import { makePageAuthzData } from '../../../lib/authz-data-lib.js';
+import { type PageAuthzData, makePageAuthzData } from '../../../lib/authz-data-lib.js';
 import { constructCourseOrInstanceContext } from '../../../lib/authz-data.js';
 import { config } from '../../../lib/config.js';
 import type { Course, Institution, User } from '../../../lib/db-types.js';
@@ -12,16 +12,19 @@ interface CourseAgentAccessContext {
   authn_user: User;
   /** Whether administrator access is on for the authenticated user. */
   authn_is_administrator: boolean;
-  authz_data: {
-    has_course_permission_own: boolean;
-    authn_has_course_permission_own: boolean;
-    is_institution_administrator: boolean;
-  };
+  authz_data: Pick<
+    PageAuthzData,
+    | 'has_course_permission_view'
+    | 'authn_has_course_permission_view'
+    | 'course_role'
+    | 'authn_course_role'
+    | 'is_institution_administrator'
+  > & { user: { id: string } };
 }
 
 /**
  * Whether the current user may use the course agent in this course. Only
- * course owners have access, and conversations belong to the authenticated
+ * course viewers and above have access, and conversations belong to the authenticated
  * user (not an emulated one). Administrator access does not count, since the
  * course agent never uses it; institution administrators are owners of their
  * institution's courses.
@@ -30,8 +33,14 @@ export async function courseAgentEnabled(context: CourseAgentAccessContext): Pro
   if (!isEnterprise()) return false;
   if (!config.courseAgentServiceUrl || !config.courseAgentServiceToken) return false;
   if (context.course.example_course) return false;
-  if (!context.authz_data.has_course_permission_own) return false;
-  if (!context.authz_data.authn_has_course_permission_own) return false;
+  if (
+    context.authz_data.user.id !== context.authn_user.id ||
+    context.authz_data.course_role !== context.authz_data.authn_course_role
+  ) {
+    return false;
+  }
+  if (!context.authz_data.has_course_permission_view) return false;
+  if (!context.authz_data.authn_has_course_permission_view) return false;
   if (
     context.authn_is_administrator &&
     !context.authz_data.is_institution_administrator &&

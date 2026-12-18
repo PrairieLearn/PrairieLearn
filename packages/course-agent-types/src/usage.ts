@@ -39,6 +39,21 @@ export const UsageDecisionSchema = z.discriminatedUnion('status', [
 ]);
 export type UsageDecision = z.infer<typeof UsageDecisionSchema>;
 
+// Older servers only send a billing decision. Null means Scout access was revoked.
+export const ScoutDecisionSchema = UsageDecisionSchema.and(
+  z.object({
+    permissions: z
+      .object({
+        courseRole: z.enum(['Viewer', 'Editor', 'Owner']),
+        studentDataEditor: z.array(z.string()),
+        studentDataViewer: z.array(z.string()),
+      })
+      .nullable()
+      .optional(),
+  }),
+);
+export type ScoutDecision = z.infer<typeof ScoutDecisionSchema>;
+
 export function emptyUsage(): Usage {
   return {
     inputTokens: 0,

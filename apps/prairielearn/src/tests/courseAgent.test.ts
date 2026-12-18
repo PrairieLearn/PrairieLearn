@@ -32,7 +32,9 @@ import { updateCourseAgentUserDefaultApprovalMode } from '../ee/models/course-ag
 import { config } from '../lib/config.js';
 import type { User } from '../lib/db-types.js';
 import { TEST_COURSE_PATH } from '../lib/paths.js';
+import { selectOptionalCourseInstanceByShortName } from '../models/course-instances.js';
 import {
+  insertCourseInstancePermissions,
   insertCoursePermissionsByUserUid,
   updateCoursePermissionsRole,
 } from '../models/course-permissions.js';
@@ -323,12 +325,56 @@ describe('Course agent access and conversation privacy', () => {
     );
   });
 
-  test('rejects API and history access for non-owners', async () => {
+  test('tracks staff role changes in the same conversation and denies Previewers', async () => {
+    const conversation = await createConversation(owner);
+    const instance = await selectOptionalCourseInstanceByShortName({
+      course: { id: '1' },
+      shortName: 'Sp15',
+    });
+    await insertCourseInstancePermissions({
+      course_id: '1',
+      course_instance_id: instance!.id,
+      user_id: owner.id,
+      course_instance_role: 'Student Data Editor',
+      authn_user_id: '1',
+    });
+    for (const course_role of ['Editor', 'Viewer'] as const) {
+      await updateCoursePermissionsRole({
+        course_id: '1',
+        user_id: owner.id,
+        course_role,
+        authn_user_id: '1',
+      });
+      await withUser(owner, async () => {
+        expect(await createClient(owner).courseAgent.list.query()).toContainEqual(
+          expect.objectContaining({ id: conversation.id }),
+        );
+      });
+      const response = await report(conversation.agent_conversation_id, usageReport());
+      expect(await response.json()).toMatchObject({
+        permissions: {
+          courseRole: course_role,
+          studentDataEditor: ['Sp15'],
+          studentDataViewer: [],
+        },
+      });
+    }
+    await updateCoursePermissionsRole({
+      course_id: '1',
+      user_id: owner.id,
+      course_role: 'Previewer',
+      authn_user_id: '1',
+    });
+    const revoked = await report(conversation.agent_conversation_id, usageReport());
+    expect(await revoked.json()).toMatchObject({ permissions: null });
+  });
+
+  test('rejects API and history access for Previewers', async () => {
     const conversation = await createConversation(owner);
     await updateCoursePermissionsRole({
       course_id: '1',
       user_id: owner.id,
-      course_role: 'Editor',
+      course_role: 'Previewer',
       authn_user_id: '1',
     });
     await withUser(owner, async () => {
