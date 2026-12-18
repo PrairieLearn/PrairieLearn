@@ -132,12 +132,14 @@ export const gradingHistory = typedAsyncHandler<'instructor-instance-question'>(
                             class="card-body border-top"
                             open
                           >
-                            <summary class="fw-semibold">
-                              <span>Grade ${publications.length - i}</span>
-                              ${publication.grade ? html`<span class="ms-2">${pointsValue(publication.grade.points)} / ${publication.grade.maxPoints} points</span>` : ''}
-                              <span class="ms-2 small fw-normal text-body-secondary">
-                                ${publication.graderName} · ${date(publication.gradedAt)}
-                              </span>
+                            <summary>
+                              <h3 class="d-inline fs-6 fw-semibold">
+                                <span>Grade ${publications.length - i}</span>
+                                ${publication.grade ? html`<span class="ms-2">${pointsValue(publication.grade.points)} / ${publication.grade.maxPoints} points</span>` : ''}
+                                <span class="ms-2 small fw-normal text-body-secondary">
+                                  ${publication.graderName} · ${date(publication.gradedAt)}
+                                </span>
+                              </h3>
                             </summary>
                             <div class="mt-2">${publicationDetails(publication)}</div>
                           </details>`,
