@@ -2,6 +2,12 @@
 
 Students who are using PrairieLearn for the first time often have questions about its little quirks. This page collects examples and best practices for what to tell students, in order to minimize confusion.
 
+## Finding comments on graded work
+
+If you annotate student work, share the [guide to reviewing feedback](student-guide/feedback.md) and tell students when they can view their results. For example, you might include this reminder in an assignment.
+
+> Open the question and expand **Feedback from the Course Staff** above your submitted answer. Follow the link beside each marked file to see comments on your work. If you submitted more than once, check the submission number.
+
 ## Grading of Homework-type assessments
 
 See the [Assessment page](assessment/overview.md) for a description of how grading works. See below for an example (a piazza post from AE353, Spring 2017) of how this process might be explained to students.

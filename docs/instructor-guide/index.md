@@ -35,5 +35,6 @@ There are four major concepts you will need to configure in your course:
 - [FAQ](../faq.md): find answers to common questions.
 - [Workspaces](../workspaces/index.md): learn about workspaces, which provide students with a coding environment.
 - [LMS integration](../lmsIntegrationInstructor.md): learn how to send grades to your LMS.
-- [Manual grading](../manualGrading/index.md): learn how to manually grade student responses.
+- [Manual grading](../manualGrading/index.md) covers grading drafts, rubrics, and reviewing previous grades.
+- [Annotating submissions](../manualGrading/annotations.md) explains how to mark up documents, review code, and comment on written answers.
 - [Editing and syncing course content](../sync.md): understand in-browser vs. local editing, get GitHub repository access, and sync course content.
