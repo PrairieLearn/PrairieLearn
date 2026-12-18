@@ -16,14 +16,11 @@ export function AnimatedScout({ draftLength }: { draftLength: number }) {
     function follow(event: PointerEvent) {
       if (motion.matches || event.pointerType === 'touch') return;
       const rect = node.getBoundingClientRect();
-      node.style.setProperty(
-        '--look-x',
-        String(Math.tanh((event.clientX - rect.left - rect.width / 2) / 200)),
-      );
-      node.style.setProperty(
-        '--look-y',
-        String(Math.tanh((event.clientY - rect.top - rect.height / 2) / 175)),
-      );
+      // Round to subpixel steps so distant pointer movements don't restart the SVG transitions.
+      const x = Math.tanh((event.clientX - rect.left - rect.width / 2) / 200);
+      const y = Math.tanh((event.clientY - rect.top - rect.height / 2) / 175);
+      node.style.setProperty('--look-x', x.toFixed(2));
+      node.style.setProperty('--look-y', y.toFixed(2));
     }
     window.addEventListener('pointermove', follow, { passive: true });
     document.addEventListener('pointerleave', reset);
@@ -36,7 +33,7 @@ export function AnimatedScout({ draftLength }: { draftLength: number }) {
   }, []);
 
   return (
-    <div ref={ref} className="course-agent-welcome-icon mx-auto mb-2" aria-hidden="true">
+    <div ref={ref} className="course-agent-welcome-icon mx-auto mb-3" aria-hidden="true">
       <ScoutIcon size={96} draftLength={draftLength} />
     </div>
   );
