@@ -34,6 +34,14 @@ There are three different ways to let a student re-attempt or continue an exam:
 
 3. **Make a custom retry exam with a different selection of questions on it:** This is normally used if many students are going to take a second-chance exam. You can copy the original exam to a new assessment in PrairieLearn (use the "Copy" button on the "Settings" tab for the assessment) and adjust the question selection and access controls as appropriate.
 
+## Can I recover an answer a student was working on before they lost access?
+
+If draft recovery is enabled, open the student's assessment instance from the **Students** tab. In the **Questions** table, choose **View** under **Unsaved work**. Check the author, capture time, and answer. For group work, each member can have a separate draft.
+
+Staff with permission to edit student data can use **Save and grade** when instructor recovery is enabled. This creates a submission at the credit recorded with the draft, even after the exam closes. The log records who recovered it. If the question was reset, the exam question has no attempts left, or the homework variant has already closed, you can still inspect the draft and [adjust the score manually](manualGrading/index.md).
+
+Drafts are captured periodically and expire 90 days after their last update. A draft may be missing the student's most recent edits. In-progress drawings made with [`pl-sketch`](elements/pl-sketch.md) are only captured when the student submits the form. If the question uses workspace files, recovery reads the current files. If they are unavailable, the draft is kept so you can try again.
+
 ## How do I submit an answer on behalf of a student?
 
 In some situations, a student may not be able to submit an answer to a question, for example because of technical difficulties or accessibility needs. In these cases, it may be appropriate for an instructor or TA to submit the answer on the student's behalf. This may be done even if the access control rules block the student from submitting directly. Follow these steps:
