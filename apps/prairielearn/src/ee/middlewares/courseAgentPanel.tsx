@@ -55,7 +55,7 @@ export default typedAsyncHandler<'course'>(async (req, res, next) => {
         type="button"
         className="course-agent-launcher navbar-toggler d-inline-flex align-items-center justify-content-center"
         aria-label="Ask Scout"
-        aria-expanded={initialOpen}
+        aria-expanded="false"
         aria-controls="course-agent-panel"
       >
         <ScoutIcon size={20} />

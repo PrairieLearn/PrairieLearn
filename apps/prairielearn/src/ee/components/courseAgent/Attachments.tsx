@@ -1,7 +1,15 @@
 import { type FileUIPart, type UIMessage } from 'ai';
 import clsx from 'clsx';
 import { filesize } from 'filesize';
-import { type DragEvent, type ReactNode, useCallback, useId, useState } from 'react';
+import {
+  type DragEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { Button, CloseButton, Modal } from 'react-bootstrap';
 
 import {
@@ -77,10 +85,6 @@ export function useDraftAttachments(initial: DraftAttachment[] = []) {
     remove: (key: string) => {
       revokePreviews(attachments.filter((a) => a.key === key));
       setAttachments((current) => current.filter((a) => a.key !== key));
-    },
-    clear: () => {
-      revokePreviews(attachments);
-      setAttachments([]);
     },
     /** Replaces the attachments without revoking previews, for passing them to another owner. */
     setAttachments,
@@ -346,9 +350,22 @@ export function DraftAttachmentList({
   sending: boolean;
   onRemove: (key: string) => void;
 }) {
+  const listRef = useRef<HTMLUListElement>(null);
+  // An invalid file can disable Send from outside the horizontal scroll area.
+  useEffect(() => {
+    const row = listRef.current;
+    const invalid = row?.querySelector<HTMLElement>('.course-agent-attachment-invalid');
+    if (row && invalid && row.scrollWidth > row.clientWidth) {
+      row.scrollLeft += invalid.getBoundingClientRect().left - row.getBoundingClientRect().left;
+    }
+  }, [attachments.length]);
   if (attachments.length === 0) return null;
   return (
-    <ul className="list-unstyled d-flex flex-wrap gap-2 p-0 mb-2" aria-label="Attachments">
+    <ul
+      ref={listRef}
+      className="course-agent-draft-attachments list-unstyled d-flex gap-2"
+      aria-label="Attachments"
+    >
       {attachments.map((attachment, position) => (
         <AttachmentTile
           key={attachment.key}
