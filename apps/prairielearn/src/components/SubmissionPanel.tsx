@@ -27,6 +27,7 @@ import { gradingJobStatus } from '../models/grading-job.js';
 import { AiGradingHtmlPreview } from './AiGradingHtmlPreview.js';
 import { Modal } from './Modal.js';
 import type { QuestionContext, QuestionRenderContext } from './QuestionContainer.types.js';
+import { SubmissionFileDownloads } from './SubmissionFiles.js';
 
 const detailedSubmissionColumns = {
   feedback: true,
@@ -91,6 +92,7 @@ export function SubmissionPanel({
   course_instance,
   submission,
   submissionHtml,
+  previousFiles,
   submissionCount,
   rubric_data,
   urlPrefix,
@@ -107,6 +109,7 @@ export function SubmissionPanel({
   course: Course;
   submission: SubmissionSummary;
   submissionHtml?: string | null;
+  previousFiles?: { names: string[]; historyEnabled: boolean };
   submissionCount: number;
   rubric_data?: RubricData | null;
   urlPrefix: string;
@@ -311,6 +314,33 @@ export function SubmissionPanel({
                 : questionRenderContext === 'ai_grading'
                   ? AiGradingHtmlPreview(submissionHtml)
                   : unsafeHtml(submissionHtml)
+            }
+            ${
+              previousFiles?.names.length && instance_question
+                ? html`
+                    <section
+                      class="previous-submission-files"
+                      aria-label="Files for submitted answer ${submission.submission_number}"
+                    >
+                      <h3 class="h6">Submitted files</h3>
+                      ${SubmissionFileDownloads({
+                        fileNames: previousFiles.names,
+                        urlPrefix,
+                        instanceQuestionId: instance_question.id,
+                        submissionId: submission.id,
+                      })}
+                    </section>
+                  `
+                : ''
+            }
+            ${
+              previousFiles?.names.length && previousFiles.historyEnabled
+                ? html`<a
+                    class="d-inline-block mt-2"
+                    href="${renderUrlPrefix}/grading_history#attempt-${submission.id}"
+                    >View grading history</a
+                  >`
+                : ''
             }
           </div>
         </div>

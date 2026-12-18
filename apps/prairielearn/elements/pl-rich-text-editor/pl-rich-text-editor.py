@@ -301,7 +301,13 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
     # Mimetype is explicitly set to ensure that we can distinguish newer
     # submissions (stored as HTML) from submissions using the older version of
     # pl-rich-text-editor (potentially stored in Markdown)
-    pl.add_submitted_file(data, file_name, file_contents, mimetype="text/html")
+    pl.add_submitted_file(
+        data,
+        file_name,
+        file_contents,
+        mimetype="text/html",
+        source="pl-rich-text-editor",
+    )
 
     # Word count validation after adding the file so that the file is stored in the submitted_answers["_files"] key even if validation fails.
     min_wc = pl.get_integer_attrib(element, "min-word-count", MIN_WORD_COUNT_DEFAULT)

@@ -227,8 +227,11 @@ def add_submitted_file(
     *,
     raw_contents: str | bytes | bytearray | None = None,
     mimetype: str | None = None,
+    source: str | None = None,
 ) -> None:
     """Add a submitted file to the data dictionary.
+
+    Use `source` to identify the element or workspace that created the file.
 
     Raises:
         ValueError: If neither `base64_contents` nor `raw_contents` is provided.
@@ -258,6 +261,8 @@ def add_submitted_file(
         submitted_file = {"name": file_name, "contents": base64_contents}
         if mimetype is not None:
             submitted_file["mimetype"] = mimetype
+        if source is not None:
+            submitted_file["source"] = source
         data["submitted_answers"]["_files"].append(submitted_file)
     else:
         add_files_format_error(

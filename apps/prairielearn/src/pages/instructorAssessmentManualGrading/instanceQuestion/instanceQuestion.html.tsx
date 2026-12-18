@@ -3,9 +3,11 @@ import { z } from 'zod';
 import { formatDateYMDHM } from '@prairielearn/formatter';
 import { html, unsafeHtml } from '@prairielearn/html';
 import { markdownToHtml } from '@prairielearn/markdown';
+import { renderHtml } from '@prairielearn/react';
 import { hydrateHtml } from '@prairielearn/react/server';
 
 import { InstructorInfoPanel } from '../../../components/InstructorInfoPanel.js';
+import { NotebookPreviewModal } from '../../../components/NotebookPreviewModal.js';
 import { PageLayout } from '../../../components/PageLayout.js';
 import { PersonalNotesPanel } from '../../../components/PersonalNotesPanel.js';
 import { QuestionContainer } from '../../../components/QuestionContainer.js';
@@ -28,6 +30,7 @@ import { RubricGradingDataSchema } from '../../../lib/manualGrading.types.js';
 import { safeMustacheRender } from '../../../lib/mustache.js';
 import type { ResLocalsInstanceQuestionRender } from '../../../lib/question-render.types.js';
 import type { ResLocalsForPage } from '../../../lib/res-locals.js';
+import { INITIAL_SUBMISSION_FILE_COUNT } from '../../../lib/submission-files.js';
 
 import {
   InstanceQuestionAiGrade,
@@ -35,6 +38,8 @@ import {
 } from './components/InstanceQuestionAiGrade.js';
 import { InstanceQuestionGradingPanel } from './components/InstanceQuestionGradingPanel.js';
 import type { InstanceQuestionGradingPanelProps } from './components/InstanceQuestionGradingPanel.types.js';
+import { SubmissionFileGradingPanel } from './components/SubmissionFileGradingPanel.js';
+import { getSubmittedGradingFiles } from './submission-file-grading.js';
 
 export const GradingJobDataSchema = GradingJobSchema.extend({
   score_perc: z.number().nullable(),
@@ -193,6 +198,7 @@ export function InstanceQuestion({
   aiGradingStats,
   submissionCredits,
   instanceQuestionAiGradeProps,
+  submissionFileGradingEnabled,
 }: {
   historyEnabled: boolean;
   gradingPanelProps: InstanceQuestionGradingPanelProps;
@@ -206,6 +212,7 @@ export function InstanceQuestion({
   aiGradingStats: AiGradingGeneralStats | null;
   submissionCredits: number[];
   instanceQuestionAiGradeProps: InstanceQuestionAiGradeProps | null;
+  submissionFileGradingEnabled: boolean;
 }) {
   const {
     aiGradingMode,
@@ -219,6 +226,18 @@ export function InstanceQuestion({
     courseInstanceId: resLocals.course_instance.id,
     assessmentId: resLocals.assessment.id,
   })}/instance_question/${resLocals.instance_question.id}`;
+  const submittedFiles =
+    submissionFileGradingEnabled && resLocals.submission
+      ? getSubmittedGradingFiles({
+          submittedAnswer: resLocals.submission.submitted_answer,
+          urlPrefix: resLocals.urlPrefix,
+          instanceQuestionId: resLocals.instance_question.id,
+          submissionId: resLocals.submission.id,
+        })
+      : [];
+
+  const renderFilePanel =
+    submittedFiles.length > INITIAL_SUBMISSION_FILE_COUNT ? hydrateHtml : renderHtml;
 
   return PageLayout({
     resLocals: {
@@ -279,6 +298,7 @@ export function InstanceQuestion({
       }
       ${unsafeHtml(resLocals.extraHeadersHtml)}
     `,
+    preContent: submissionFileGradingEnabled ? NotebookPreviewModal() : '',
     content: html`
       <h1 class="visually-hidden">Instance Question Manual Grading</h1>
       <div class="instance-question-manual-grading d-flex flex-column flex-grow-1">
@@ -426,6 +446,10 @@ export function InstanceQuestion({
               resLocals,
               questionContext: 'manual_grading',
               showFooter: false,
+              submittedFiles:
+                resLocals.submission && submittedFiles.length > 0
+                  ? renderFilePanel(<SubmissionFileGradingPanel files={submittedFiles} />)
+                  : '',
               aiGradingInfo,
             })}
           </div>

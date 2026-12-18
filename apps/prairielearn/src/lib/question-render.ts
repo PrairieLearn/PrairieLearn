@@ -70,6 +70,7 @@ import {
   type SubmissionPanels,
 } from './question-render.types.js';
 import { ensureVariant, getQuestionCourse } from './question-variant.js';
+import { getSubmissionFilesByName } from './submission-files.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
@@ -778,6 +779,7 @@ export async function renderPanelsForSubmission({
   renderScorePanels,
   groupRolePermissions,
   authz_result,
+  manualGradingFiles,
 }: {
   unsafe_submission_id: string;
   course: Course;
@@ -793,6 +795,7 @@ export async function renderPanelsForSubmission({
   renderScorePanels: boolean;
   groupRolePermissions: { can_view: boolean; can_submit: boolean } | null;
   authz_result?: { active: boolean };
+  manualGradingFiles?: { historyEnabled: boolean };
 }): Promise<SubmissionPanels> {
   const submissionInfo = await sqldb.queryOptionalRow(
     sql.select_submission_info,
@@ -911,6 +914,14 @@ export async function renderPanelsForSubmission({
         },
         submissionHtml: htmls.submissionHtmls[0],
         submissionCount: submission_count,
+        // Earlier attempts load their files only when the grader opens the submission.
+        previousFiles:
+          manualGradingFiles && submission_index < submission_count
+            ? {
+                names: [...getSubmissionFilesByName(submission.submitted_answer).keys()],
+                historyEnabled: manualGradingFiles.historyEnabled,
+              }
+            : undefined,
         rubric_data,
         expanded: true,
         urlPrefix,

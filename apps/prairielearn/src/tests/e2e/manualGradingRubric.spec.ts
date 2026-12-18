@@ -57,7 +57,9 @@ test.describe('Manual grading rubric submission panel update', () => {
     page,
     baseURL,
     courseInstance,
+    enableFeatureFlag,
   }) => {
+    await enableFeatureFlag('submission-file-annotations');
     await page.context().addCookies([
       { name: 'pl2_requested_uid', value: STUDENT.uid, url: baseURL },
       { name: 'pl2_requested_data_changed', value: 'true', url: baseURL },
@@ -130,7 +132,7 @@ test.describe('Manual grading rubric submission panel update', () => {
     await page.locator('#grade-button').click();
 
     // After grading, PL redirects to the next IQ to grade. Navigate back.
-    await page.waitForLoadState('load');
+    await expect(page).not.toHaveURL(manualGradingIQUrl);
     await page.goto(manualGradingIQUrl);
     await expect(page.locator('[data-testid="submission-status"] .badge').first()).toBeVisible();
 
@@ -168,6 +170,10 @@ test.describe('Manual grading rubric submission panel update', () => {
       page
         .locator('[data-testid="submission-with-feedback"] [data-testid="rubric-item-description"]')
         .first(),
+    ).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Submitted files' })).toHaveCount(1);
+    await expect(
+      page.getByTestId('submission-block').getByRole('button', { name: 'Show preview' }),
     ).toBeVisible();
   });
 });
