@@ -498,7 +498,6 @@ body:has(.course-agent-panel[aria-modal='true'])
 }
 
 .course-agent-panel[data-mobile='true'] {
-  container: scout / size;
   top: 0;
   width: 100%;
   border-left: 0;
@@ -520,6 +519,11 @@ body:has(.course-agent-panel[aria-modal='true'])
 }
 
 :where(.course-agent-panel[data-mobile='true']) {
+  /* WebKit can miss container size changes when only the panel's padding changes. */
+  .course-agent-conversations {
+    container: scout / size;
+  }
+
   .course-agent-header {
     padding: 0.375rem 0.75rem;
   }
@@ -584,6 +588,7 @@ body:has(.course-agent-panel[aria-modal='true'])
   .course-agent-starter {
     flex-direction: row;
     align-items: center;
+    padding: 0.75rem;
     font-weight: 500;
   }
 
@@ -594,22 +599,39 @@ body:has(.course-agent-panel[aria-modal='true'])
   .course-agent-starter-label {
     display: inline;
   }
+
+  /* Use the layout viewport so the welcome screen doesn't switch layouts as the keyboard moves. */
+  @media (height < 38rem) {
+    .course-agent-intro {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      text-align: start;
+      margin-bottom: 1rem;
+    }
+
+    .course-agent-mark {
+      flex-shrink: 0;
+      margin-bottom: 0;
+    }
+
+    .course-agent-starter {
+      padding-block: 0.5rem;
+    }
+  }
+
+  @media (height < 31rem) {
+    .course-agent-welcome {
+      max-width: 42rem;
+    }
+
+    .course-agent-starters {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    }
+  }
 }
 
 @container scout (height < 38rem) {
-  .course-agent-intro {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    text-align: start;
-    margin-bottom: 1rem;
-  }
-
-  .course-agent-mark {
-    flex-shrink: 0;
-    margin-bottom: 0;
-  }
-
   textarea.course-agent-composer-input {
     min-height: 1lh;
     max-height: 3lh;
@@ -617,20 +639,6 @@ body:has(.course-agent-panel[aria-modal='true'])
 
   .course-agent-draft-attachments .course-agent-attachment {
     height: 4rem;
-  }
-}
-
-@container scout (height < 31rem) {
-  .course-agent-intro {
-    display: none;
-  }
-
-  .course-agent-welcome {
-    max-width: 42rem;
-  }
-
-  .course-agent-starters {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
   }
 }
 
@@ -642,10 +650,6 @@ body:has(.course-agent-panel[aria-modal='true'])
 
 /* In landscape with the keyboard up, let the attachment strip scroll out of the way. */
 @container scout (height < 18rem) {
-  .course-agent-welcome {
-    display: none;
-  }
-
   .course-agent-form:has(.course-agent-draft-attachments, [role='status']) {
     display: flex;
     flex-direction: column-reverse;

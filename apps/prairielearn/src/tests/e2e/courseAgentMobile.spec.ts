@@ -29,16 +29,38 @@ test('Scout keeps the course still and the draft above the phone keyboard', asyn
   await page.getByRole('button', { name: 'Ask Scout' }).tap();
   const scout = page.getByRole('dialog', { name: 'Scout' });
   await expect(course).toHaveCSS('overflow-y', 'hidden');
-  await scout.getByRole('button', { name: 'Write a new question' }).tap();
   const message = scout.getByRole('textbox', { name: 'Message' });
+  const greeting = scout.getByRole('heading', { name: 'What can I help with?' });
+  const setVisibleHeight = (height: number | null) =>
+    page.evaluate((height) => {
+      const viewport = window.visualViewport!;
+      if (height === null) {
+        Reflect.deleteProperty(viewport, 'height');
+      } else {
+        Object.defineProperty(viewport, 'height', { value: height, configurable: true });
+      }
+      viewport.dispatchEvent(new Event('resize'));
+    }, height);
+
+  await expect(greeting).toBeInViewport({ ratio: 1 });
+  const initialGreeting = await greeting.boundingBox();
+  await message.tap();
+  await setVisibleHeight(420);
+  await expect(greeting).toBeInViewport({ ratio: 1 });
+  await greeting.tap();
+  await expect(message).not.toBeFocused();
+  await setVisibleHeight(null);
+  await expect.poll(() => greeting.boundingBox()).toEqual(initialGreeting);
+  await expect(scout.getByText('Ask Scout anything about')).toBeInViewport();
+
+  await scout.getByRole('button', { name: 'Write a new question' }).tap();
   await expect(message).toHaveValue('Help me write a new question');
   await expect(message).toBeFocused();
 
   // The keyboard can move the visible area without changing the layout viewport.
+  await setVisibleHeight(300);
   await page.evaluate(() => {
     const viewport = window.visualViewport!;
-    Object.defineProperty(viewport, 'height', { value: 300, configurable: true });
-    viewport.dispatchEvent(new Event('resize'));
     Object.defineProperty(viewport, 'offsetTop', { value: 80, configurable: true });
     viewport.dispatchEvent(new Event('scroll'));
   });
@@ -51,32 +73,20 @@ test('Scout keeps the course still and the draft above the phone keyboard', asyn
   await expect
     .poll(() => send.evaluate((el) => el.getBoundingClientRect().bottom))
     .toBeLessThanOrEqual(380);
-  await page.evaluate(() => {
-    const viewport = window.visualViewport!;
-    Object.defineProperty(viewport, 'height', { value: 180, configurable: true });
-    viewport.dispatchEvent(new Event('resize'));
-  });
+  await setVisibleHeight(180);
   await expect
     .poll(() => send.evaluate((el) => el.getBoundingClientRect().bottom))
     .toBeLessThanOrEqual(260);
   await expect(send).toBeInViewport({ ratio: 1 });
   // Chrome with Gboard in landscape can leave only one line above the keyboard.
-  await page.evaluate(() => {
-    const viewport = window.visualViewport!;
-    Object.defineProperty(viewport, 'height', { value: 42, configurable: true });
-    viewport.dispatchEvent(new Event('resize'));
-  });
+  await setVisibleHeight(42);
   for (const control of [message, send]) {
     const box = (await control.boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(80);
     expect(box.y + box.height).toBeLessThanOrEqual(122);
   }
   // Safari can restore the height before resetting the pan offset.
-  await page.evaluate(() => {
-    const viewport = window.visualViewport!;
-    Reflect.deleteProperty(viewport, 'height');
-    viewport.dispatchEvent(new Event('resize'));
-  });
+  await setVisibleHeight(null);
   await expect.poll(async () => (await close.boundingBox())!.y).toBeLessThan(80);
   await expect(send).toBeInViewport({ ratio: 1 });
   await page.evaluate(() => Reflect.deleteProperty(window.visualViewport!, 'offsetTop'));
