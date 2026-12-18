@@ -7,6 +7,7 @@ import { EnumAssessmentToolSchema, QuestionPreferencesSchemaJsonSchema } from '.
 
 import { AccessTimelineEntrySchema } from './assessment-access-control/timeline.js';
 import { PrintSettingsSchema } from './printing/print-settings.js';
+import { SubmissionAnnotationKindSchema } from './submission-files.js';
 
 // *******************************************************************************
 // Enum schemas. These should be alphabetized by their corresponding enum name.
@@ -1424,6 +1425,23 @@ export const LtiOutcomeSchema = z.object({
   lti_credential_id: IdSchema.nullable(),
   user_id: IdSchema.nullable(),
 });
+
+export const ManualGradingDraftSchema = z.object({
+  base_version: z.string(),
+  grade: z.record(z.string(), z.unknown()).nullable(),
+  revision: z.number().int().positive(),
+  submission_id: IdSchema,
+  updated_at: DateFromISOString,
+  updated_by: IdSchema,
+});
+export type ManualGradingDraft = z.infer<typeof ManualGradingDraftSchema>;
+
+export const ManualGradingPublicationSchema = z.object({
+  grade: z.record(z.string(), z.unknown()),
+  grading_job_id: IdSchema,
+});
+export type ManualGradingPublication = z.infer<typeof ManualGradingPublicationSchema>;
+
 export const MigrationSchema = null;
 export const NamedLockSchema = null;
 
@@ -1755,6 +1773,55 @@ export const StudentLabelEnrollmentSchema = z.object({
 });
 export type StudentLabelEnrollment = z.infer<typeof StudentLabelEnrollmentSchema>;
 
+export const SubmissionFileAnnotationPublicationSchema = z.object({
+  grading_job_id: IdSchema,
+});
+export type SubmissionFileAnnotationPublication = z.infer<
+  typeof SubmissionFileAnnotationPublicationSchema
+>;
+
+export const SubmissionFileAnnotationRenditionSchema = z.object({
+  file_name: z.string(),
+  id: IdSchema,
+  kind: SubmissionAnnotationKindSchema.exclude(['pdf']),
+  pdf: z.instanceof(Uint8Array).nullable(),
+  presentation: z.unknown(),
+  source_sha256: z.string(),
+  submission_id: IdSchema,
+});
+export type SubmissionFileAnnotationRendition = z.infer<
+  typeof SubmissionFileAnnotationRenditionSchema
+>;
+
+export const SubmissionFileAnnotationRevisionSchema = z.object({
+  document: z.unknown(),
+  draft_revision: z.number().int().positive(),
+  file_name: z.string(),
+  grading_job_id: IdSchema,
+  id: IdSchema,
+  kind: SubmissionAnnotationKindSchema,
+  pdf: z.instanceof(Uint8Array).nullable(),
+  rendition_id: IdSchema.nullable(),
+});
+export type SubmissionFileAnnotationRevision = z.infer<
+  typeof SubmissionFileAnnotationRevisionSchema
+>;
+
+export const SubmissionFileAnnotationSchema = z.object({
+  created_at: DateFromISOString,
+  created_by: IdSchema,
+  document: z.unknown(),
+  file_name: z.string(),
+  id: IdSchema,
+  kind: SubmissionAnnotationKindSchema,
+  revision: z.number().int().positive(),
+  source_sha256: z.string(),
+  submission_id: IdSchema,
+  updated_at: DateFromISOString,
+  updated_by: IdSchema,
+});
+export type SubmissionFileAnnotation = z.infer<typeof SubmissionFileAnnotationSchema>;
+
 export const SubmissionSchema = z.object({
   auth_user_id: IdSchema.nullable(),
   broken: z.boolean().nullable(),
@@ -2029,6 +2096,8 @@ export const TableNames = [
   'lti_credentials',
   'lti_links',
   'lti_outcomes',
+  'manual_grading_drafts',
+  'manual_grading_publications',
   'migrations',
   'named_locks',
   'news_item_read_states',
@@ -2060,6 +2129,10 @@ export const TableNames = [
   'stripe_checkout_sessions',
   'student_label_enrollments',
   'student_labels',
+  'submission_file_annotation_publications',
+  'submission_file_annotation_renditions',
+  'submission_file_annotation_revisions',
+  'submission_file_annotations',
   'submissions',
   'tags',
   'time_series',

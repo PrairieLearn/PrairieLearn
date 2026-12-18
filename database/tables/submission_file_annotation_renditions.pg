@@ -1,0 +1,23 @@
+columns
+    file_name: text not null
+    id: bigint not null default nextval('submission_file_annotation_renditions_id_seq'::regclass)
+    kind: text not null
+    pdf: bytea
+    presentation: jsonb not null
+    source_sha256: text not null
+    submission_id: bigint not null
+
+indexes
+    submission_file_annotation_renditions_pkey: PRIMARY KEY (id) USING btree (id)
+    submission_file_annotation_renditions_source: UNIQUE (submission_id, file_name, kind, source_sha256) USING btree (submission_id, file_name, kind, source_sha256)
+
+check constraints
+    submission_file_annotation_renditions_kind_check: CHECK (kind = ANY (ARRAY['docx'::text, 'image'::text, 'html'::text, 'code'::text]))
+    submission_file_annotation_renditions_payload: CHECK ((kind = ANY (ARRAY['html'::text, 'code'::text])) = (pdf IS NULL))
+    submission_file_annotation_renditions_source_sha256_check: CHECK (source_sha256 ~ '^[0-9a-f]{64}$'::text)
+
+foreign-key constraints
+    submission_file_annotation_renditions_submission_id_fkey: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON UPDATE CASCADE ON DELETE CASCADE
+
+referenced by
+    submission_file_annotation_revisions: FOREIGN KEY (rendition_id) REFERENCES submission_file_annotation_renditions(id) ON UPDATE CASCADE ON DELETE CASCADE
