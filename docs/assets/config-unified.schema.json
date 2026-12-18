@@ -1482,14 +1482,51 @@
       "type": "number"
     },
     "courseAgentSessionLimitDollars": {
-      "default": 2,
       "type": "number",
       "exclusiveMinimum": 0
     },
     "courseAgentWeeklyLimitDollars": {
-      "default": 10,
       "type": "number",
       "exclusiveMinimum": 0
+    },
+    "courseAgentPlans": {
+      "default": [
+        {
+          "id": "free",
+          "name": "Free",
+          "sessionLimitDollars": 2,
+          "weeklyLimitDollars": 10
+        }
+      ],
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sessionLimitDollars": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "weeklyLimitDollars": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "stripeProductId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": ["id", "name", "sessionLimitDollars", "weeklyLimitDollars"],
+        "additionalProperties": false
+      }
     },
     "courseAgentWebSearchCallCostDollars": {
       "default": 0.01,

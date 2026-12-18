@@ -112,13 +112,78 @@ The Worker calls PrairieLearn's API at the origin in `PL_SERVICE_URL` to resolve
 
 ## Usage limits
 
-The Worker meters the agent's model requests and web searches and reports them to PrairieLearn at `POST /pl/api/course-agent/conversations/{id}/usage`, which answers whether the agent may continue. PrairieLearn prices token usage with `costPerMillionTokens` and each web search command at `courseAgentWebSearchCallCostDollars`, records each report once in `course_agent_usage_reports`, and limits each user's spending across courses and conversations to `courseAgentSessionLimitDollars` per fixed five-hour UTC window and `courseAgentWeeklyLimitDollars` per week (resetting Monday at 00:00 UTC).
+The Worker meters the agent's model requests and web searches and reports them to PrairieLearn at `POST /pl/api/course-agent/conversations/{id}/usage`, which answers whether the agent may continue. PrairieLearn prices token usage with `costPerMillionTokens` and each web search command at `courseAgentWebSearchCallCostDollars`, records each report once in `course_agent_usage_reports`, and limits each user's spending across courses and conversations using the limits in `courseAgentPlans`. The first entry is Free (default $2 per fixed five-hour UTC window and $10 per week, resetting Monday at 00:00 UTC). Each subsequent entry specifies a unique Stripe product and higher session and weekly limits in the same proportion.
 
 A model or search request waits for PrairieLearn only when its last decision is more than 60 seconds old, which in practice means once per turn. Unsent usage is reported 30 seconds after it is recorded, which also keeps the decision fresh, and again when the turn ends; if PrairieLearn is unreachable, the report is retried with backoff. Each report carries an ID the Worker mints, so a retried report is not counted twice. If PrairieLearn is unreachable or rejects a report, a model request that needs a decision fails with a 503 that Codex retries, resending the same report, and a rejection is reported to Sentry. A provider request whose final usage never arrives, because its stream dropped or the turn was stopped, is charged an estimate from its size and how long it was generating, since OpenAI reports no usage for a cut-off stream. While ad-hoc testing on 2026-12-02 did not show charges on OpenAI's spend dashboard for cut-off Responses API streams, OpenAI does not guarantee that behavior (and streaming APIs generally bill input and generated tokens up to disconnect), so we still charge an estimate rather than relying on cut-off streams being unbilled—and charging them keeps Stop from yielding output outside the usage limits. A request running when the Durable Object restarts goes unrecorded. The model outbound refuses non-streaming and background requests, non-default service tiers and stored prompts, which would bill differently from the recorded usage, and at most four provider requests run at once.
 
 The limit is soft: it applies once a report shows it was reached, so spending can exceed it by up to about 30 seconds of usage. Reaching it stops the turn, and a message sent while limited is refused before it starts a sandbox or generates a title; Resume asks PrairieLearn whether the limit still applies, and once it no longer does, clears it and sends any refused messages to the agent. If PrairieLearn cannot be reached, Resume fails and the limit stays.
 
 Deploy PrairieLearn with the usage route before a Worker that reports to it. The model in `OPENAI_MODEL` needs a price in PrairieLearn's `costPerMillionTokens`, or its reports are rejected and turns fail. A conversation keeps the model it started with, so keep a model's price for as long as conversations started on it are in use.
+
+Existing deployments can keep `courseAgentSessionLimitDollars` and `courseAgentWeeklyLimitDollars`. They override the corresponding Free limits before tier validation. Migrate those values into the Free entry in a follow-up deployment. Deploy the billing routes and webhook handler everywhere before enabling paid plans.
+
+Turning off the feature flag stops issuing new Checkout and upgrade links. Already issued links can still complete. For a hard sales pause, disable the flag, expire all open Stripe Checkout sessions with `prairielearn_type=course_agent_subscription` for this deployment, and verify there are none left. Honor any payments that completed during the pause. Keep the plan configuration, grant reader, webhooks, and reconciliation job running. For a rollback, deploy a build that retains those components and the subscription table. A pre-billing build cannot enforce paid limits or honor meter resets. If a full rollback is unavoidable, suspend billing in Stripe and reconcile affected accounts before resuming sales.
+
+### Scout access state machine
+
+The states are the limits PrairieLearn enforces. Pro and Max illustrate a deployment with two paid products. The default configuration has only Free.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Free
+    Free --> Pro: Checkout confirms Pro
+    Free --> Max: Checkout confirms Max
+    Pro --> Max: Portal confirms upgrade
+    Max --> Pro: Scheduled change takes effect at renewal
+    Pro --> Free: Access ends
+    Max --> Free: Access ends
+```
+
+### What Stripe manages
+
+Stripe owns prices, invoices, Checkout, proration, payment retries, cancellation and the renewal schedule. PL maps products to plan IDs. Monthly USD prices must increase with the configured tiers because Stripe uses the price difference to schedule downgrades.
+
+| Choice                             | Effective date                            | Usage               |
+| ---------------------------------- | ----------------------------------------- | ------------------- |
+| Free to Pro or Max                 | When Stripe confirms payment              | Reset both windows  |
+| Pro to Max                         | When Stripe confirms the prorated upgrade | Reset both windows  |
+| Max to Pro                         | Next renewal                              | Carry usage forward |
+| Any paid tier to Free              | End of the paid period                    | Carry usage forward |
+| Replace or undo a scheduled change | Original renewal date                     | No reset            |
+
+Settings and the plan picker read the next phase and date from Stripe. New subscribers use Checkout. For existing subscriptions, PL opens Stripe's hosted confirmation for the selected price or cancellation (Free). Selecting the current plan with a pending change opens the portal to undo it. PL never clears a cancellation before an upgrade. Leaving the confirmation without paying preserves the cancellation.
+
+A Max user can schedule Pro, select Free, then select Pro again. Stripe replaces the previous choice on confirmation. Max stays active until renewal. After a downgrade takes effect, Stripe can retain a final schedule phase that blocks upgrades. PL releases only a completed transition with no future phase or cancellation before opening the upgrade flow.
+
+### What PrairieLearn manages
+
+Scout needs the user's plan on every limit check. One local query selects the eligible grant and sums usage reports across courses for both fixed windows. We store neither window totals nor a future plan. An upgrade sets `usage_reset_at` once. Each sum starts at the later of the window boundary and the most recent reset, even after cancellation. After a downgrade, meters cap at 100% and new requests wait until both windows have capacity.
+
+PL stores the user, Stripe subscription ID, last granted plan, Stripe status, reset timestamp and scheduled access cutoff. Free requires no subscription row. The cutoff prevents a delayed cancellation webhook from extending paid access. A missed reversal can temporarily remove paid access, and a missed downgrade can temporarily leave higher limits in place.
+
+### How changes reach PL
+
+- **Signed webhooks** trigger normal synchronization. Subscribe to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` and `invoice.paid`. The last event covers payments that settle after activation.
+- **Billing returns and settings** refresh access without waiting for webhook delivery. Normal chat and usage checks never contact Stripe.
+- **Daily reconciliation** refreshes known open subscriptions and discovers missed purchases, even during a sales pause. This repairs missed events for people who never revisit settings.
+
+Each path reads current state from Stripe and verifies ownership. If another sync writes while the Stripe request is in flight, PL discards the stale result and retries. A changed grant and its audit event commit together. The audit context records the sync source and, for webhooks, the Stripe event ID and type. Replays with no state change write nothing.
+
+### Payment recovery
+
+Configure retries, recovery emails and cancellation after exhausted retries in Stripe. A policy that leaves subscriptions past due indefinitely also extends Scout access indefinitely. Verify the payment recovery link and retry policy before launch.
+
+- An `active` subscription needs a paid invoice to increase access. A `trialing` subscription grants the configured trial tier. A higher grant resets both meters once. A renewal or repeated event leaves usage intact.
+- `past_due` keeps the last grant (Free if the first payment failed, or the last paid invoice’s tier if the original webhook was missed). The user can manage payment in Stripe. Upgrades are blocked until payment recovers.
+- `incomplete`, `incomplete_expired`, `paused`, `unpaid` and `canceled` grant no paid access. Unpaid users can still open the billing portal. Free limits apply to usage since the latest upgrade within each window, even after cancellation.
+- Exhausting either window blocks Scout without changing the tier. Usage can resume once both windows have room or a confirmed upgrade resets them.
+
+### Verify a deployment in Stripe test mode
+
+1. Reach the Free limit and complete Pro Checkout. Confirm both meters reset. Use Scout again and confirm the prorated Max upgrade resets both meters a second time.
+2. With some Max usage, schedule Pro, switch to Free, then switch back to Pro. Reload settings after each confirmation. Only the next plan should change. Advance a Stripe test clock past renewal and verify Pro limits apply.
+3. On a separate subscription, fail a renewal. Follow the recovery email link and check that it opens the correct payment update page. Recover the payment and verify the same tier resumes without resetting usage. Repeat without paying and verify Free limits apply once Stripe cancels the subscription.
+4. Resend a signed event from before the last change. Check that the current grant and reset timestamp stay unchanged.
 
 ## Attachment retention
 

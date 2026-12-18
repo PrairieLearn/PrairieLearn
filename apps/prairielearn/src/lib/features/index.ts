@@ -18,6 +18,7 @@ const featureNames = [
 
   // Should be applied to institutions or users (and courses only to opt out).
   'mcp-server',
+  'course-agent-subscriptions',
 
   // Can be applied to any context.
   'course-agent',

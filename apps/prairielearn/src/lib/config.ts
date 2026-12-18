@@ -59,6 +59,10 @@ export const STANDARD_COURSE_DIRS = [
   '/course9',
 ];
 
+const defaultScoutPlans = [
+  { id: 'free', name: 'Free', sessionLimitDollars: 2, weeklyLimitDollars: 10 },
+];
+
 export const ConfigSchema = z.object({
   postgresqlUser: z.string().default('postgres'),
   postgresqlPassword: z.string().nullable().default(null),
@@ -659,14 +663,49 @@ export const ConfigSchema = z.object({
    * Accounts for both input and output tokens.
    */
   aiQuestionGenerationRateLimitDollars: z.number().default(1),
-  /**
-   * The course agent's spending limits in US dollars, applied per user across courses and
-   * conversations. The session limit covers fixed five-hour UTC windows and the weekly limit
-   * covers seven-day windows resetting Monday at 00:00 UTC. Turn the agent off with its feature
-   * flag rather than a zero limit.
-   */
-  courseAgentSessionLimitDollars: z.number().positive().default(2),
-  courseAgentWeeklyLimitDollars: z.number().positive().default(10),
+  /** Legacy setting. Move this limit to the Free entry in courseAgentPlans. */
+  courseAgentSessionLimitDollars: z.number().positive().optional(),
+  /** Legacy setting. Move this limit to the Free entry in courseAgentPlans. */
+  courseAgentWeeklyLimitDollars: z.number().positive().optional(),
+  /** Scout spending limits in USD per user, from Free to the highest paid tier. */
+  courseAgentPlans: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        name: z.string().min(1),
+        sessionLimitDollars: z.number().positive(),
+        weeklyLimitDollars: z.number().positive(),
+        stripeProductId: z.string().min(1).optional(),
+      }),
+    )
+    .min(1)
+    .refine(
+      (plans) =>
+        plans.at(0)?.id === 'free' &&
+        !plans[0].stripeProductId &&
+        plans.slice(1).every((plan) => plan.stripeProductId),
+      'Only the first plan (free) must omit stripeProductId',
+    )
+    .refine(
+      (plans) =>
+        new Set(plans.map((p) => p.id)).size === plans.length &&
+        new Set(plans.map((p) => p.stripeProductId)).size === plans.length,
+      'Scout plan IDs and products must be unique',
+    )
+    .refine(
+      (plans) =>
+        plans.every(
+          (plan, i) =>
+            i === 0 ||
+            (plan.sessionLimitDollars > plans[i - 1].sessionLimitDollars &&
+              Math.abs(
+                plan.sessionLimitDollars / plans[0].sessionLimitDollars -
+                  plan.weeklyLimitDollars / plans[0].weeklyLimitDollars,
+              ) < 1e-9),
+        ),
+      'Scout tiers must increase both limits by the same factor',
+    )
+    .default(defaultScoutPlans),
   /** What the course agent is charged for each web search command, in US dollars. */
   courseAgentWebSearchCallCostDollars: z.number().default(0.01),
   /**
@@ -778,7 +817,41 @@ export const ConfigSchema = z.object({
 
 export type Config = z.infer<typeof ConfigSchema>;
 
-const loader = new ConfigLoader(ConfigSchema);
+// Apply the old Free caps before validating ratios against the paid tiers.
+// Remove the aliases after loading so runtime consumers have one source of limits.
+const LegacyScoutConfigSchema = z.looseObject({
+  courseAgentSessionLimitDollars: ConfigSchema.shape.courseAgentSessionLimitDollars,
+  courseAgentWeeklyLimitDollars: ConfigSchema.shape.courseAgentWeeklyLimitDollars,
+  courseAgentPlans: z
+    .array(ConfigSchema.shape.courseAgentPlans.unwrap().element)
+    .min(1)
+    .default(defaultScoutPlans),
+});
+
+export const RuntimeConfigSchema = z.preprocess((input) => {
+  const legacy = LegacyScoutConfigSchema.safeParse(input);
+  if (!legacy.success) return input;
+  const {
+    courseAgentSessionLimitDollars,
+    courseAgentWeeklyLimitDollars,
+    courseAgentPlans,
+    ...rest
+  } = legacy.data;
+  const [free, ...paid] = courseAgentPlans;
+  return {
+    ...rest,
+    courseAgentPlans: [
+      {
+        ...free,
+        sessionLimitDollars: courseAgentSessionLimitDollars ?? free.sessionLimitDollars,
+        weeklyLimitDollars: courseAgentWeeklyLimitDollars ?? free.weeklyLimitDollars,
+      },
+      ...paid,
+    ],
+  };
+}, ConfigSchema);
+
+const loader = new ConfigLoader(RuntimeConfigSchema);
 
 export const config = loader.config;
 
