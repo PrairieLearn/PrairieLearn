@@ -1,12 +1,15 @@
 import Konva from 'konva';
+import { useLayoutEffect, useRef } from 'react';
+import { Arrow, Circle, Group } from 'react-konva';
 
 import type { Annotation, PageGeometry } from '../../../lib/submission-file-annotations/pdf.js';
 import { type RubricEvidence } from '../../../lib/submission-file-annotations/rubric.js';
+import { parseComment } from '../comment-math.js';
 import { RUBRIC_REFERENCE_FONT_SIZE } from '../rubric-ui.js';
 
 import { COMMENT_ARROW_STYLE, arrowCommentOffset } from './comment-arrow.js';
 import { type NoteParts, TEXT_FONT, noteText, prepareNote } from './note-text.js';
-import { type PagePoint, SIDE_MARGIN, pageMargins } from './page-layout.js';
+import { type PagePoint, SIDE_MARGIN, limitPoint, pageMargins } from './page-layout.js';
 
 const EMOJI_FONT = 'Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji, sans-serif';
 
@@ -76,8 +79,14 @@ function rubricBox(reference: RubricEvidence, page: PageSize) {
   return group;
 }
 
-function fitComment(annotation: Annotation, page: PageSize, height: number): Annotation {
+export function fitComment(annotation: Annotation, page: PageSize, height?: number): Annotation {
   if (annotation.kind !== 'comment' && annotation.kind !== 'text') return annotation;
+  if (height === undefined) {
+    // Keep the requested anchor until the equations are measured. Fitting the
+    // raw TeX here can push a short formula far above the click near a page edge.
+    if (parseComment(annotation.text).length > 1) return annotation;
+    height = measureNoteHeight(annotation, page);
+  }
   // A rotated note's local height no longer measures distance to the page bottom.
   if (annotation.rotation) return { ...annotation, height };
   if (annotation.kind === 'text') {
@@ -112,6 +121,21 @@ function fitComment(annotation: Annotation, page: PageSize, height: number): Ann
       y: Math.max(-annotation.y + 8, Math.min(offset.y, page.height - annotation.y - height - 8)),
     },
   };
+}
+
+function measureNoteHeight(annotation: Annotation, page: PageSize): number {
+  let height = 0;
+  if (annotation.text) {
+    const text = noteText(annotation);
+    height = text.height();
+    text.destroy();
+  }
+  if (annotation.rubricEvidence) {
+    const box = rubricBox(annotation.rubricEvidence, page);
+    height += (height ? RUBRIC_GAP : 0) + box.height();
+    box.destroy();
+  }
+  return height;
 }
 
 // Return the visible mark the rubric box should follow. A passage comment follows its note.
@@ -208,6 +232,40 @@ function addMark(
       return note;
     }
   }
+}
+
+// Math layout finishes after the edit has been saved. Preserve the resolved position
+// on the next explicit edit, without creating an autosave just for measuring the note.
+const measuredNotes = new WeakMap<Annotation, Annotation>();
+
+export function measuredNote(annotation: Annotation) {
+  return measuredNotes.get(annotation) ?? annotation;
+}
+
+export function toggleCommentArrow(mark: Annotation, page: PageSize): Annotation {
+  const annotation = measuredNote(mark);
+  if (annotation.arrowTip) {
+    const { arrowTip: _removed, ...rest } = annotation;
+    return rest;
+  }
+  const transform = new Konva.Transform()
+    .translate(annotation.x, annotation.y)
+    .rotate((annotation.rotation * Math.PI) / 180)
+    .scale(annotation.scaleX, annotation.scaleY);
+  const offset = annotation.commentOffset ?? { x: 0, y: 0 };
+  const center = transform.point({
+    x: offset.x + annotation.width / 2,
+    y: offset.y + annotation.height / 2,
+  });
+  const distance = (annotation.width * annotation.scaleX) / 2 + 48;
+  const tip = limitPoint(
+    {
+      x: center.x + (center.x > page.width / 2 ? -distance : distance),
+      y: center.y - 32,
+    },
+    page,
+  );
+  return { ...annotation, arrowTip: transform.invert().point(tip) };
 }
 
 function arrowPoints(note: Annotation, tip: PagePoint) {
@@ -323,4 +381,133 @@ export async function renderAnnotationLayer(
   } finally {
     group.destroy();
   }
+}
+
+export interface AnnotationShapeProps {
+  annotation: Annotation;
+  page: PageSize;
+  interactive?: boolean;
+  selected?: boolean;
+  scale?: number;
+  onMoveTip?: () => void;
+  onSelect?: (event?: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => void;
+  onEdit?: () => void;
+}
+
+export function AnnotationShape({
+  annotation,
+  page,
+  interactive = false,
+  selected = false,
+  scale = 1,
+  onMoveTip,
+  onSelect,
+  onEdit,
+}: AnnotationShapeProps) {
+  const ref = useRef<Konva.Group>(null);
+  const arrowRef = useRef<Konva.Arrow>(null);
+  const tipRef = useRef<Konva.Circle>(null);
+  const layoutRef = useRef(annotation);
+  const hasArrow =
+    (annotation.kind === 'comment' || annotation.kind === 'text') && !!annotation.arrowTip;
+
+  // The box owns the resize handles. The tip stays in page coordinates
+  // while the box moves, scales or rotates underneath it.
+  function updateArrow() {
+    const group = ref.current;
+    const arrow = arrowRef.current;
+    const handle = tipRef.current;
+    if (!group || !arrow || !handle) return;
+    const transform = group.getTransform();
+    const arrowTip = transform.copy().invert().point(handle.position());
+    const note = layoutRef.current;
+    arrow.setAttrs({ ...transform.decompose(), points: arrowPoints(note, arrowTip) });
+    group.setAttr('arrowGeometry', {
+      arrowTip,
+      commentOffset: note.commentOffset,
+      height: note.height,
+    });
+  }
+
+  // Populate the interactive group from the same renderer used to export the markup.
+  useLayoutEffect(() => {
+    const group = ref.current!;
+    group.setAttr('arrowGeometry', undefined);
+    const pending = prepareNote(annotation);
+    let active = true;
+    function draw(parts?: NoteParts) {
+      if (!active) return;
+      layoutRef.current = drawAnnotation(group, annotation, page, parts);
+      if (parts) measuredNotes.set(annotation, layoutRef.current);
+      if (annotation.arrowTip) {
+        tipRef.current?.position(group.getTransform().point(annotation.arrowTip));
+        updateArrow();
+      }
+      if (parts) group.getLayer()?.findOne<Konva.Transformer>('Transformer')?.forceUpdate();
+    }
+    if (pending) void pending.then(draw);
+    else draw();
+    return () => {
+      active = false;
+      group.destroyChildren();
+    };
+  }, [annotation, page]);
+  function select(event: Konva.KonvaEventObject<MouseEvent | TouchEvent>) {
+    event.cancelBubble = true;
+    onSelect?.(event);
+  }
+  function edit(event: Konva.KonvaEventObject<MouseEvent | TouchEvent>) {
+    event.cancelBubble = true;
+    onEdit?.();
+  }
+  return (
+    <>
+      {hasArrow && (
+        <Arrow
+          ref={arrowRef}
+          {...COMMENT_ARROW_STYLE}
+          listening={interactive}
+          hitStrokeWidth={10 / scale}
+          onClick={onSelect}
+          onTap={onSelect}
+          onDblClick={onEdit}
+          onDblTap={onEdit}
+        />
+      )}
+      <Group
+        ref={ref}
+        {...groupConfig(annotation)}
+        draggable={interactive}
+        listening={interactive}
+        onDragMove={updateArrow}
+        onTransform={updateArrow}
+        onClick={select}
+        onTap={select}
+        onDblClick={edit}
+        onDblTap={edit}
+      />
+      {hasArrow && (
+        <Circle
+          ref={tipRef}
+          radius={5 / scale}
+          fill="white"
+          stroke="#0d6efd"
+          strokeWidth={2 / scale}
+          hitStrokeWidth={16 / scale}
+          opacity={interactive && selected ? 1 : 0}
+          draggable={interactive}
+          listening={interactive}
+          onClick={onSelect}
+          onTap={onSelect}
+          onDragStart={() => onSelect?.()}
+          onDragMove={(event) => {
+            const handle = event.target;
+            handle.position(limitPoint(handle.position(), page));
+            updateArrow();
+          }}
+          onDragEnd={onMoveTip}
+        />
+      )}
+    </>
+  );
 }
