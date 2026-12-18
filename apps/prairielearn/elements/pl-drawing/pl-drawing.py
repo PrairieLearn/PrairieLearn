@@ -17,6 +17,18 @@ ALLOW_BLANK_DEFAULT = False
 SHOW_SCORE_DEFAULT = False
 
 
+def get_grid_size_and_tol(element: lxml.html.HtmlElement) -> tuple[int, float]:
+    grid_size = pl.get_integer_attrib(
+        element, "grid-size", defaults.element_defaults["grid-size"]
+    )
+    tol = pl.get_float_attrib(
+        element,
+        "tol",
+        grid_size / 2 if grid_size != 0 else defaults.element_defaults["grid-size"] / 2,
+    )
+    return grid_size, tol
+
+
 def _blank_score(weight: int) -> dict:
     return {
         "score": 0.0,
@@ -148,10 +160,11 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
             )
 
         # Generate these in order so that answer elements are displayed on top of initial elements
+        _, tol = get_grid_size_and_tol(element)
         init = None
         if initial_child is not None:
-            init, n_id = render_drawing_items(initial_child, n_id)
-        ans, n_id = render_drawing_items(answer_child, n_id)
+            init, n_id = render_drawing_items(initial_child, n_id, tol=tol)
+        ans, n_id = render_drawing_items(answer_child, n_id, tol=tol)
 
         # Makes sure that all objects in pl-drawing-answer are graded
         # and all the objects in pl-drawing-initial are not graded
@@ -186,13 +199,15 @@ def prepare(element_html: str, data: pl.QuestionData) -> None:
             data["correct_answers"][name] = ans
 
 
-def render_controls(template: str, elem: lxml.html.HtmlElement) -> str:
+def render_controls(
+    template: str, elem: lxml.html.HtmlElement, tol: float | None = None
+) -> str:
     if elem.tag == "pl-controls":
         markup = ""
         for el in elem:
             if el.tag is lxml.etree.Comment:
                 continue
-            markup += render_controls(template, el) + "<br>\n"
+            markup += render_controls(template, el, tol=tol) + "<br>\n"
         return markup
     elif elem.tag == "pl-drawing-button":
         type_name = elem.attrib.get("type", None)
@@ -203,7 +218,7 @@ def render_controls(template: str, elem: lxml.html.HtmlElement) -> str:
             elif type_name == "pl-arc-vector-CW":
                 type_name = "pl-arc-vector"
                 elem.attrib["clockwise-direction"] = "true"
-            opts = elements.generate(elem, type_name)
+            opts = elements.generate(elem, type_name, tol=tol)
             if opts is not None:
                 opts["selectable"] = True
                 opts["evented"] = True
@@ -224,14 +239,19 @@ def render_controls(template: str, elem: lxml.html.HtmlElement) -> str:
         for child in elem:
             if child.tag is lxml.etree.Comment:
                 continue
-            markup += render_controls(template, child) + "\n"
+            markup += render_controls(template, child, tol=tol) + "\n"
         markup += "</p>\n"
         return markup
     else:
         return "unknown tag " + elem.tag
 
 
-def render_drawing_items(elem, curid=0, defaults=None):
+def render_drawing_items(
+    elem: lxml.html.HtmlElement,
+    curid: int = 0,
+    defaults: dict | None = None,
+    tol: float | None = None,
+) -> tuple[list[dict], int]:
     # Convert a set of drawing items defined as html elements into an array of
     # objects that can be sent to mechanicsObjects.js
     # Some helpers to get attributes from elements.  If there is no default argument passed in,
@@ -245,12 +265,12 @@ def render_drawing_items(elem, curid=0, defaults=None):
         if el.tag == "pl-drawing-group":
             if pl.get_boolean_attrib(el, "visible", True):
                 curid += 1
-                raw, _ = render_drawing_items(el, curid, {"groupid": curid})
+                raw, _ = render_drawing_items(el, curid, {"groupid": curid}, tol=tol)
                 objs = raw
                 curid += len(objs)
                 objects.extend(objs)
         else:
-            obj = elements.generate(el, el.tag, defaults)
+            obj = elements.generate(el, el.tag, defaults, tol=tol)
             if obj is not None:
                 obj["id"] = curid
                 objects.append(obj)
@@ -284,13 +304,15 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
     load_extensions(data)
 
+    grid_size, tol = get_grid_size_and_tol(element)
+
     for el in element:
         if el.tag is lxml.etree.Comment:
             continue
         if el.tag == "pl-controls" and show_btn:
-            btn_markup = render_controls(template, el)
+            btn_markup = render_controls(template, el, tol=tol)
         elif el.tag == "pl-drawing-initial":
-            init, _ = render_drawing_items(el)
+            init, _ = render_drawing_items(el, tol=tol)
             draw_error_box = pl.get_boolean_attrib(
                 el, "draw-error-box", defaults.element_defaults["draw-error-box"]
             )
@@ -301,14 +323,6 @@ def render(element_html: str, data: pl.QuestionData) -> str:
         if "objectDrawErrorBox" in obj and obj["objectDrawErrorBox"] is not None:
             obj["drawErrorBox"] = obj["objectDrawErrorBox"]
 
-    grid_size = pl.get_integer_attrib(
-        element, "grid-size", defaults.element_defaults["grid-size"]
-    )
-    tol = pl.get_float_attrib(
-        element,
-        "tol",
-        grid_size / 2 if grid_size != 0 else defaults.element_defaults["grid-size"] / 2,
-    )
     angle_tol = pl.get_float_attrib(
         element, "angle-tol", defaults.element_defaults["angle-tol"]
     )
@@ -466,14 +480,7 @@ def grade(element_html: str, data: pl.QuestionData) -> None:
 
     allow_blank = pl.get_boolean_attrib(element, "allow-blank", ALLOW_BLANK_DEFAULT)
     weight = pl.get_integer_attrib(element, "weight", WEIGHT_DEFAULT)
-    grid_size = pl.get_integer_attrib(
-        element, "grid-size", defaults.element_defaults["grid-size"]
-    )
-    tol = pl.get_float_attrib(
-        element,
-        "tol",
-        grid_size / 2 if grid_size != 0 else defaults.element_defaults["grid-size"] / 2,
-    )
+    _, tol = get_grid_size_and_tol(element)
     angtol = pl.get_float_attrib(
         element, "angle-tol", defaults.element_defaults["angle-tol"]
     )
@@ -634,16 +641,7 @@ def test(element_html: str, data: pl.ElementTestData) -> None:
         }
 
     elif result == "incorrect":
-        grid_size = pl.get_integer_attrib(
-            element, "grid-size", defaults.element_defaults["grid-size"]
-        )
-        tol = pl.get_float_attrib(
-            element,
-            "tol",
-            grid_size / 2
-            if grid_size != 0
-            else defaults.element_defaults["grid-size"] / 2,
-        )
+        _, tol = get_grid_size_and_tol(element)
         angtol = pl.get_float_attrib(
             element, "angle-tol", defaults.element_defaults["angle-tol"]
         )

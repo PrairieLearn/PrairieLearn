@@ -326,3 +326,241 @@ def test_grade_only_initial_objects_with_allow_blank_scores_zero() -> None:
     assert "test" not in data["format_errors"]
     assert "test" in data["partial_scores"]
     assert math.isclose(data["partial_scores"]["test"]["score"], 0.0)
+
+
+def test_prepare_error_box_uses_parent_tol_and_matches_grading() -> None:
+    element_html = """<pl-drawing answers-name="test" gradable="true" tol="5">
+        <pl-drawing-answer draw-error-box="true">
+            <pl-point x1="100" y1="100"></pl-point>
+            <pl-vector x1="100" y1="100" width="60" angle="0"></pl-vector>
+            <pl-paired-vector x1="100" y1="100" x2="200" y2="200" width="60" angle1="0" angle2="180"></pl-paired-vector>
+            <pl-arc-vector x1="100" y1="100"></pl-arc-vector>
+            <pl-distributed-load x1="100" y1="100" width="60" w1="20" w2="20" angle="0"></pl-distributed-load>
+        </pl-drawing-answer>
+    </pl-drawing>"""
+    data = make_question_data()
+
+    pl_drawing.prepare(element_html, data)
+
+    by_type = {obj["type"]: obj for obj in data["correct_answers"]["test"]}
+    assert by_type["pl-point"]["drawErrorBox"] is True
+    assert math.isclose(by_type["pl-point"]["widthErrorBox"], 10.0)
+    assert math.isclose(by_type["pl-point"]["heightErrorBox"], 10.0)
+    assert math.isclose(by_type["pl-vector"]["widthErrorBox"], 70.0)
+    assert math.isclose(by_type["pl-vector"]["heightErrorBox"], 10.0)
+    assert math.isclose(by_type["pl-paired-vector"]["widthErrorBox1"], 130.0)
+    assert math.isclose(by_type["pl-paired-vector"]["heightErrorBox1"], 10.0)
+    assert math.isclose(by_type["pl-paired-vector"]["widthErrorBox2"], 130.0)
+    assert math.isclose(by_type["pl-paired-vector"]["heightErrorBox2"], 10.0)
+    assert math.isclose(by_type["pl-arc-vector"]["widthErrorBox"], 10.0)
+    assert math.isclose(by_type["pl-arc-vector"]["heightErrorBox"], 10.0)
+    assert math.isclose(by_type["pl-distributed-load"]["widthErrorBox"], 10.0)
+    assert math.isclose(by_type["pl-distributed-load"]["heightErrorBox"], 32.0)
+
+    point_only_html = """<pl-drawing answers-name="test" gradable="true" tol="5">
+        <pl-drawing-answer draw-error-box="true">
+            <pl-point x1="100" y1="100"></pl-point>
+        </pl-drawing-answer>
+    </pl-drawing>"""
+    point_data = make_question_data()
+    pl_drawing.prepare(point_only_html, point_data)
+    ref = point_data["correct_answers"]["test"]
+    half_width = ref[0]["widthErrorBox"] / 2
+
+    inside_data = make_question_data(
+        submitted_answers={
+            "test": [
+                {
+                    "id": 0,
+                    "type": "pl-point",
+                    "gradingName": "pl-point",
+                    "graded": True,
+                    "left": 100 + half_width,
+                    "top": 100,
+                }
+            ]
+        },
+        correct_answers={"test": ref},
+    )
+    pl_drawing.grade(point_only_html, inside_data)
+    assert math.isclose(inside_data["partial_scores"]["test"]["score"], 1.0)
+
+    outside_data = make_question_data(
+        submitted_answers={
+            "test": [
+                {
+                    "id": 0,
+                    "type": "pl-point",
+                    "gradingName": "pl-point",
+                    "graded": True,
+                    "left": 100 + half_width + 1,
+                    "top": 100,
+                }
+            ]
+        },
+        correct_answers={"test": ref},
+    )
+    pl_drawing.grade(point_only_html, outside_data)
+    assert math.isclose(outside_data["partial_scores"]["test"]["score"], 0.0)
+
+
+def test_prepare_offset_tol_elements_use_parent_tol_and_match_grading() -> None:
+    element_html = """<pl-drawing answers-name="test" gradable="true" tol="4">
+        <pl-drawing-answer draw-error-box="true">
+            <pl-controlled-line x1="20" y1="40" x2="100" y2="80" offset-tol-x="3" offset-tol-y="7"></pl-controlled-line>
+            <pl-controlled-curved-line x1="20" y1="40" x2="100" y2="80" x3="60" y3="120" offset-tol-x="3" offset-tol-y="4" offset-control-tol-x="6" offset-control-tol-y="8"></pl-controlled-curved-line>
+            <pl-graph-line origin='{"x": 100, "y": 200}' end-points='[{"x": 0, "y": 0}, {"x": 80, "y": 40}, {"x": 40, "y": 60}]' offset-tol-x="3" offset-tol-y="4" offset-control-tol-x="6" offset-control-tol-y="8"></pl-graph-line>
+        </pl-drawing-answer>
+    </pl-drawing>"""
+    data = make_question_data()
+
+    pl_drawing.prepare(element_html, data)
+
+    line, curved, graph_curved = data["correct_answers"]["test"]
+    assert math.isclose(line["widthErrorBox"], 14.0)
+    assert math.isclose(line["heightErrorBox"], 22.0)
+    assert math.isclose(curved["widthErrorBox"], 14.0)
+    assert math.isclose(curved["heightErrorBox"], 16.0)
+    assert math.isclose(curved["widthErrorBoxControl"], 20.0)
+    assert math.isclose(curved["heightErrorBoxControl"], 24.0)
+    assert math.isclose(graph_curved["widthErrorBox"], 14.0)
+    assert math.isclose(graph_curved["heightErrorBox"], 16.0)
+    assert math.isclose(graph_curved["widthErrorBoxControl"], 20.0)
+    assert math.isclose(graph_curved["heightErrorBoxControl"], 24.0)
+
+    line_only_html = """<pl-drawing answers-name="test" gradable="true" tol="4">
+        <pl-drawing-answer draw-error-box="true">
+            <pl-controlled-line x1="20" y1="40" x2="100" y2="80" offset-tol-x="3" offset-tol-y="7"></pl-controlled-line>
+        </pl-drawing-answer>
+    </pl-drawing>"""
+    line_data = make_question_data()
+    pl_drawing.prepare(line_only_html, line_data)
+    ref = line_data["correct_answers"]["test"]
+    half_width = ref[0]["widthErrorBox"] / 2
+
+    inside_data = make_question_data(
+        submitted_answers={
+            "test": [
+                {
+                    "id": 0,
+                    "type": "pl-controlled-line",
+                    "gradingName": "pl-controlled-line",
+                    "graded": True,
+                    "x1": 20 + half_width,
+                    "y1": 40,
+                    "x2": 100,
+                    "y2": 80,
+                }
+            ]
+        },
+        correct_answers={"test": ref},
+    )
+    pl_drawing.grade(line_only_html, inside_data)
+    assert math.isclose(inside_data["partial_scores"]["test"]["score"], 1.0)
+
+    outside_data = make_question_data(
+        submitted_answers={
+            "test": [
+                {
+                    "id": 0,
+                    "type": "pl-controlled-line",
+                    "gradingName": "pl-controlled-line",
+                    "graded": True,
+                    "x1": 20 + half_width + 1,
+                    "y1": 40,
+                    "x2": 100,
+                    "y2": 80,
+                }
+            ]
+        },
+        correct_answers={"test": ref},
+    )
+    pl_drawing.grade(line_only_html, outside_data)
+    assert math.isclose(outside_data["partial_scores"]["test"]["score"], 0.0)
+
+
+def test_prepare_error_box_uses_parent_grid_size_and_propagates_to_groups() -> None:
+    element_html = """<pl-drawing answers-name="test" gradable="true" grid-size="40">
+        <pl-drawing-answer draw-error-box="true">
+            <pl-drawing-group>
+                <pl-point x1="100" y1="100"></pl-point>
+            </pl-drawing-group>
+        </pl-drawing-answer>
+    </pl-drawing>"""
+    data = make_question_data()
+
+    pl_drawing.prepare(element_html, data)
+
+    point = data["correct_answers"]["test"][0]
+    assert math.isclose(point["widthErrorBox"], 40.0)
+    assert math.isclose(point["heightErrorBox"], 40.0)
+
+
+def test_prepare_zero_grid_size_uses_default_tol_and_preserves_paired_vector_defaults() -> (
+    None
+):
+    element_html = """<pl-drawing answers-name="test" gradable="true" grid-size="0">
+        <pl-drawing-answer draw-error-box="true">
+            <pl-point x1="100" y1="100"></pl-point>
+            <pl-paired-vector></pl-paired-vector>
+        </pl-drawing-answer>
+    </pl-drawing>"""
+    data = make_question_data()
+
+    pl_drawing.prepare(element_html, data)
+
+    point, paired = data["correct_answers"]["test"]
+    assert math.isclose(point["widthErrorBox"], 20.0)
+    assert math.isclose(point["heightErrorBox"], 20.0)
+    assert math.isclose(paired["x1"], 40.0)
+    assert math.isclose(paired["y1"], 20.0)
+    assert math.isclose(paired["x2"], 60.0)
+    assert math.isclose(paired["y2"], 40.0)
+    assert math.isclose(paired["heightErrorBox1"], 20.0)
+    assert math.isclose(paired["heightErrorBox2"], 20.0)
+
+
+def test_render_initial_error_box_uses_parent_tol(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(Path(__file__).parent)
+    data = make_question_data()
+    data.update(
+        panel="question",
+        ai_grading=False,
+        editable=True,
+        options={"base_url": "/", "client_files_extensions_url": "/extensions"},
+    )
+    result = pl_drawing.render(
+        """<pl-drawing gradable="false" tol="5">
+            <pl-drawing-initial draw-error-box="true">
+                <pl-point x1="100" y1="100"></pl-point>
+            </pl-drawing-initial>
+        </pl-drawing>""",
+        data,
+    )
+    tree = lxml.html.fragment_fromstring(result, create_parent=True)
+    script = tree.xpath(".//script")[0].text
+    rendered_items = json.loads(
+        script.split("let submitted_answer = JSON.parse(`")[1].split("`)")[0]
+    )
+    assert rendered_items[0]["drawErrorBox"] is True
+    assert math.isclose(rendered_items[0]["widthErrorBox"], 10.0)
+    assert math.isclose(rendered_items[0]["heightErrorBox"], 10.0)
+
+
+def test_prepare_default_point_error_box_matches_point_position() -> None:
+    element_html = """<pl-drawing answers-name="test" gradable="true" tol="5">
+        <pl-drawing-answer draw-error-box="true">
+            <pl-point></pl-point>
+        </pl-drawing-answer>
+    </pl-drawing>"""
+    data = make_question_data()
+
+    pl_drawing.prepare(element_html, data)
+
+    point = data["correct_answers"]["test"][0]
+    assert math.isclose(point["left"], 20.0)
+    assert math.isclose(point["top"], 20.0)
+    assert math.isclose(point["XcenterErrorBox"], point["left"])
+    assert math.isclose(point["YcenterErrorBox"], point["top"])
