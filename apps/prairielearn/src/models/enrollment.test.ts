@@ -372,14 +372,7 @@ describe('DB validation of enrollment', () => {
         first_joined_at: null,
         pending_uid: null,
       },
-      // status is 'invited', first_joined_at can be null or not null
-      {
-        user_id: null,
-        status: 'invited',
-        created_at: null,
-        first_joined_at: '2025-01-01',
-        pending_uid: 'invited_1@example.com',
-      },
+      // A never-joined invitation is unbound
       {
         user_id: null,
         status: 'invited',
@@ -431,20 +424,13 @@ describe('DB validation of enrollment', () => {
         pending_lti13_sub: 'lti-expected-uid-sub',
         pending_lti13_course_instance_id: lti13CourseInstance.id,
       },
-      // status is 'rejected', first_joined_at can be null or not null
+      // A never-joined rejection is unbound
       {
         user_id: null,
         status: 'rejected',
         created_at: '2025-01-01',
         first_joined_at: null,
         pending_uid: 'rejected_1@example.com',
-      },
-      {
-        user_id: null,
-        status: 'rejected',
-        created_at: '2025-01-01',
-        first_joined_at: '2025-01-01',
-        pending_uid: 'rejected_2@example.com',
       },
       {
         user_id: null,
@@ -565,6 +551,23 @@ describe('DB validation of enrollment', () => {
         created_at: '2025-01-01',
         first_joined_at: null,
         pending_uid: null,
+      },
+      // Invitations for students who joined before must stay bound
+      {
+        constraint: 'enrollments_user_id_null_only_if_invited_rejected',
+        user_id: null,
+        status: 'invited',
+        created_at: '2025-01-01',
+        first_joined_at: '2025-01-01',
+        pending_uid: 'unbound-rejoined@example.com',
+      },
+      {
+        constraint: 'enrollments_user_id_null_only_if_invited_rejected',
+        user_id: null,
+        status: 'rejected',
+        created_at: null,
+        first_joined_at: null,
+        pending_uid: 'unbound-legacy@example.com',
       },
       // Display fields do not identify an expected user
       {

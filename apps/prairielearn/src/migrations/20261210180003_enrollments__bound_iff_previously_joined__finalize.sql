@@ -1,0 +1,5 @@
+ALTER TABLE enrollments
+DROP CONSTRAINT enrollments_user_id_null_only_if_invited_rejected;
+
+ALTER TABLE enrollments
+RENAME CONSTRAINT enrollments_user_id_null_only_if_invited_rejected_v3 TO enrollments_user_id_null_only_if_invited_rejected;
