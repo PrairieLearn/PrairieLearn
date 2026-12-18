@@ -1,6 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 
+import type { ToolPermissions } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 
 import {
@@ -75,6 +76,7 @@ interface CourseActionDefinition<Schema extends z.ZodObject, Context extends Cou
  * parses it against `input`, checks authorization, and dispatches to the underlying definition.
  */
 export interface CourseAction {
+  permissions: ToolPermissions;
   title: string;
   description: string;
   annotations: CourseActionAnnotations;
@@ -103,12 +105,14 @@ export function count(n: number, noun: string) {
 
 function build<Schema extends z.ZodObject, Context extends CourseActionContext>(
   definition: CourseActionDefinition<Schema, Context>,
+  roles: { courseRole: CourseRole } | CourseInstanceRoles,
   /** Finds where the action runs, with the user's roles there, and refuses if they lack the role. */
   locate: (user: User, course_id: string, input: z.infer<Schema>) => Promise<Context>,
 ): CourseAction {
   return {
     title: definition.title,
     description: definition.description,
+    permissions: roles,
     annotations: definition.annotations,
     input: definition.input,
     describe: (raw) => {
@@ -132,7 +136,7 @@ export function courseAction<Schema extends z.ZodObject>({
 }: CourseActionDefinition<Schema, CourseActionContext> & {
   courseRole: CourseRole;
 }): CourseAction {
-  return build(definition, async (user, course_id) => {
+  return build(definition, { courseRole }, async (user, course_id) => {
     const owner = await buildCourseAgentOwnerAuthz({ user, course_id });
     if (!owner) throw new HttpStatusError(403, NO_COURSE_ACCESS);
     if (!hasRole(owner.authz_data, [courseRole])) throw missingRole(courseRole, 'to the course');
@@ -234,7 +238,7 @@ export function courseInstanceAction<
   ...definition
 }: CourseActionDefinition<Schema, CourseInstanceActionContext> &
   CourseInstanceRoles): CourseAction {
-  return build(definition, (user, course_id, input) =>
+  return build(definition, { courseInstanceRole, courseRole }, (user, course_id, input) =>
     locateCourseInstance(user, course_id, String(input.course_instance_short_name), {
       courseInstanceRole,
       courseRole,
@@ -253,7 +257,7 @@ export function assessmentAction<
   courseRole,
   ...definition
 }: CourseActionDefinition<Schema, AssessmentActionContext> & CourseInstanceRoles): CourseAction {
-  return build(definition, async (user, course_id, input) => {
+  return build(definition, { courseInstanceRole, courseRole }, async (user, course_id, input) => {
     const shortName = String(input.course_instance_short_name);
     const tid = String(input.assessment_tid);
     const ctx = await locateCourseInstance(user, course_id, shortName, {

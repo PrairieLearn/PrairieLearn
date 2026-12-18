@@ -6,6 +6,7 @@ import {
   type ConversationState,
   type RequestChangesResult,
   ReviewPartSchema,
+  type ScoutDecision,
   type UsageDecision,
   type UsageReport,
   emptyUsage,
@@ -624,6 +625,71 @@ function submitReview() {
     arguments: {},
   });
 }
+
+it('blocks further inference when Scout access is revoked during a turn', async () => {
+  freezeTime();
+  const usage = vi
+    .fn()
+    .mockResolvedValueOnce(decision())
+    .mockImplementation(async () => Response.json({ status: 'allowed', permissions: null }));
+  const inFlight = Promise.withResolvers<Response>();
+  const model = vi
+    .fn()
+    .mockResolvedValueOnce(modelResponse())
+    .mockReturnValueOnce(inFlight.promise);
+  stubFetch({ usage, model });
+  const state = await runningConversation();
+  expect((await state.request()).status).toBe(200);
+  const pending = state.request();
+  await vi.waitFor(() => expect(model).toHaveBeenCalledTimes(2));
+  await state.conversation.flushUsage();
+  inFlight.resolve(modelResponse());
+  expect((await pending).status).toBe(200);
+  expect((await state.request()).status).toBe(409);
+  expect(model).toHaveBeenCalledTimes(2);
+  await state.finish();
+});
+
+it('updates steering context and file review access across role changes in one turn', async () => {
+  freezeTime();
+  const editor: ScoutDecision['permissions'] = {
+    courseRole: 'Editor',
+    studentDataEditor: ['Fa26'],
+    studentDataViewer: [],
+  };
+  const viewer: ScoutDecision['permissions'] = {
+    courseRole: 'Viewer',
+    studentDataEditor: [],
+    studentDataViewer: ['Fa26'],
+  };
+  let permissions: ScoutDecision['permissions'] = editor;
+  stubFetch({ usage: async () => Response.json({ status: 'allowed', permissions }) });
+  vi.spyOn(CodexAppServerClient.prototype, 'streaming', 'get').mockReturnValue(true);
+  const steer = vi.spyOn(CodexAppServerClient.prototype, 'steer').mockResolvedValue();
+  const { conversation, request } = await runningConversation();
+  expect(vi.mocked(SandboxTurn).mock.calls.at(-1)![2].input.permissions).toBe(
+    JSON.stringify(editor),
+  );
+
+  permissions = viewer;
+  await conversation.steer({ id: crypto.randomUUID(), text: 'Check my access' });
+  expect(steer.mock.calls.at(-1)![0].permissions).toBe(JSON.stringify(editor));
+  await request();
+  await conversation.flushUsage();
+  await conversation.steer({ id: crypto.randomUUID(), text: 'Can I still edit?' });
+  expect(steer.mock.calls.at(-1)![0].permissions).toBe(JSON.stringify(viewer));
+  expect(await submitReview()).toMatchObject({
+    success: false,
+    text: expect.stringContaining('Editor'),
+  });
+  expect(conversation.state.reviewId).toBeNull();
+
+  permissions = editor;
+  await request();
+  await conversation.flushUsage();
+  await submitReview();
+  expect(conversation.state.reviewId).not.toBeNull();
+});
 
 const approvedResult = {
   decision: 'approved',

@@ -1,15 +1,19 @@
 import { z } from 'zod';
 
-import type { UsageDecision, UsageReport } from '@prairielearn/course-agent-types';
+import type { ScoutDecision, UsageReport } from '@prairielearn/course-agent-types';
 import { HttpStatusError } from '@prairielearn/error';
 
 import { calculateResponseCost } from '../../../lib/ai-util.js';
 import { config } from '../../../lib/config.js';
+import { selectCourseInstancesWithStaffAccess } from '../../../models/course-instances.js';
+import { selectUserById } from '../../../models/user.js';
 import { selectOptionalCourseAgentConversationByAgentId } from '../../models/course-agent-conversation.js';
 import {
   insertCourseAgentUsageReport,
   selectCourseAgentUserWindowCosts,
 } from '../../models/course-agent-usage-report.js';
+
+import { buildCourseAgentOwnerAuthz, courseAgentEnabled } from './access.js';
 
 const SESSION_WINDOW_MS = 5 * 60 * 60 * 1000;
 const WEEK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -82,7 +86,7 @@ export async function selectCourseAgentUsageLimits(user_id: string, now = new Da
 export async function recordCourseAgentUsageReport(
   agentId: string,
   report: UsageReport,
-): Promise<UsageDecision> {
+): Promise<ScoutDecision> {
   const conversation = await selectOptionalCourseAgentConversationByAgentId(agentId);
   if (!conversation) throw new HttpStatusError(404, 'Conversation not found.');
   const cost = priceUsage(report);
@@ -93,7 +97,37 @@ export async function recordCourseAgentUsageReport(
   }
   const limits = await selectCourseAgentUsageLimits(conversation.user_id, now);
   const resets = limits.flatMap(({ used, resetsAt }) => (used >= 1 ? [resetsAt.getTime()] : []));
-  if (resets.length === 0) return { status: 'allowed' };
+  // Always account for completed work before checking continued access.
+  const user = await selectUserById(conversation.user_id);
+  const access = await buildCourseAgentOwnerAuthz({ user, course_id: conversation.course_id });
+  let permissions: ScoutDecision['permissions'] = null;
+  if (
+    access &&
+    (await courseAgentEnabled({ ...access, authn_user: user, authn_is_administrator: false }))
+  ) {
+    const instances = await selectCourseInstancesWithStaffAccess({
+      course: access.course,
+      authzData: access.authz_data,
+    });
+    permissions = {
+      courseRole: access.authz_data.has_course_permission_own
+        ? 'Owner'
+        : access.authz_data.has_course_permission_edit
+          ? 'Editor'
+          : 'Viewer',
+      studentDataEditor: instances
+        .filter((ci) => ci.has_course_instance_permission_edit)
+        .map((ci) => ci.short_name)
+        .sort(),
+      studentDataViewer: instances
+        .filter(
+          (ci) => ci.has_course_instance_permission_view && !ci.has_course_instance_permission_edit,
+        )
+        .map((ci) => ci.short_name)
+        .sort(),
+    };
+  }
+  if (resets.length === 0) return { status: 'allowed', permissions };
   // Both limits can be reached at once; the agent can continue only after the later reset.
-  return { status: 'limited', retryAt: new Date(Math.max(...resets)).toISOString() };
+  return { status: 'limited', permissions, retryAt: new Date(Math.max(...resets)).toISOString() };
 }

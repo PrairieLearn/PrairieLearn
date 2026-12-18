@@ -578,6 +578,7 @@ describe('course agent turns', () => {
       loadActions: async () => ({
         close_issues: {
           description: 'Close open issues.',
+          permissions: { courseRole: 'Editor' },
           input: {
             $schema: 'https://json-schema.org/draft/2020-12/schema',
             type: 'object',
@@ -598,7 +599,7 @@ describe('course agent turns', () => {
             {
               type: 'function',
               name: 'close_issues',
-              description: 'Close open issues.',
+              description: 'Close open issues. Requires Editor.',
               inputSchema: {
                 type: 'object',
                 properties: { issue_ids: { type: 'array', items: { type: 'string' } } },

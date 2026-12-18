@@ -336,12 +336,32 @@ export const AppliedChangesSchema = z.discriminatedUnion('status', [
 
 export type AppliedChanges = z.infer<typeof AppliedChangesSchema>;
 
+export const ToolPermissionsSchema = z.object({
+  courseRole: z.enum(['Previewer', 'Viewer', 'Editor', 'Owner']).optional(),
+  courseInstanceRole: z.enum(['Student Data Viewer', 'Student Data Editor']).optional(),
+});
+
+export type ToolPermissions = z.infer<typeof ToolPermissionsSchema>;
+
+/** Codex and MCP clients see the requirements in the tool description. */
+export function describeWithPermissions({
+  description,
+  permissions,
+}: {
+  description: string;
+  permissions?: ToolPermissions;
+}) {
+  const roles = [permissions?.courseRole, permissions?.courseInstanceRole].filter(Boolean);
+  return roles.length ? `${description} Requires ${roles.join(' and ')}.` : description;
+}
+
 /** The actions the agent can ask PrairieLearn to run, as its catalog endpoint lists them. */
 export const CourseActionCatalogSchema = z.object({
   actions: z.record(
     z.string(),
     z.object({
       description: z.string(),
+      permissions: ToolPermissionsSchema.optional(),
       /** JSON Schema of the action's input. */
       input: z.looseObject({}),
     }),

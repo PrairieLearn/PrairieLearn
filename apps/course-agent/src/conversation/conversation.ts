@@ -26,10 +26,11 @@ import {
   type ReviewDecision,
   type ReviewPart,
   type ReviewSnapshot,
+  type ScoutDecision,
+  ScoutDecisionSchema,
   type ServiceReview,
   SteerInputSchema,
   type Usage,
-  UsageDecisionSchema,
   type UsageReport,
   UsageSchema,
   UserMessageMetadataSchema,
@@ -422,6 +423,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
 
   /** Shared by concurrent callers so that only one report is in flight. */
   private reporting: Promise<boolean> | null = null;
+  private permissions: ScoutDecision['permissions'];
   /** When PrairieLearn last allowed inference; in memory, so a restarted object checks first. */
   private allowedAt: number | null = null;
 
@@ -868,7 +870,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       return false;
     }
     const decision = response.ok
-      ? UsageDecisionSchema.safeParse(await response.json().catch(() => null))
+      ? ScoutDecisionSchema.safeParse(await response.json().catch(() => null))
       : null;
     if (!decision?.success) {
       // A rejected report is a configuration or deployment fault, such as a rotated token, an
@@ -889,7 +891,8 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
           ? data.retryAt
           : this.metering.limitedUntil,
     });
-    this.allowedAt = decision.data.status === 'allowed' ? Date.now() : null;
+    this.permissions = data.permissions;
+    this.allowedAt = data.status === 'allowed' && data.permissions !== null ? Date.now() : null;
     return true;
   }
 
@@ -922,6 +925,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    */
   private async admit(executionId: string): Promise<Admission> {
     const reached = await this.checkUsageLimit();
+    if (this.permissions === null) return 'stopped';
     if (this.metering.limitedUntil) {
       this.interruptForUsageLimit();
       return 'limited';
@@ -1193,6 +1197,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
       )
       .join('\n\n');
     const input: TurnInput = {
+      permissions: JSON.stringify(this.permissions ?? undefined),
       ...(reviewResultDelivery && !reviewResultDelivery.withMessage
         ? {
             tag: reviewTag(reviewResultDelivery.review.id),
@@ -1389,6 +1394,7 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
     const input = {
       tag: steerTag(steer.id),
       text: steer.text,
+      permissions: JSON.stringify(this.permissions ?? undefined),
       ...(steer.location ? { page: describePageLocation(steer.location) } : {}),
     };
     try {
@@ -1624,6 +1630,9 @@ export class Conversation extends AIChatAgent<Env, ConversationState> {
    * the result arrives in a later turn, so no native request waits on an instructor.
    */
   private async captureReview(source: CourseSource) {
+    if (this.permissions?.courseRole === 'Viewer') {
+      return { success: false, text: 'Submitting course changes requires Editor access.' };
+    }
     if (this.record.review) return REVIEW_PENDING;
     const turn = this.active;
     let snapshot: ReviewSnapshot;

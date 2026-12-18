@@ -5,7 +5,7 @@ const ACCESS_EXAMPLES = [
   {
     label: 'Edit your course',
     icon: 'bi-pencil-square',
-    description: 'Write a question, change a due date, or close an issue.',
+    description: 'With Editor access, write a question, change a due date, or close an issue.',
   },
   {
     label: 'Change student data',
@@ -32,9 +32,9 @@ export function AutoApproveModal({
       </Modal.Header>
       <Modal.Body>
         <p className="mb-2">
-          Scout will edit course files and run course actions as you without asking first. This
-          applies to this conversation and becomes your default for new conversations in this
-          course. For example:
+          Scout will make changes allowed by your permissions without asking first. This applies to
+          this conversation and becomes your default for new conversations in this course. For
+          example:
         </p>
         <ul className="list-unstyled mb-0">
           {ACCESS_EXAMPLES.map(({ label, icon, description }) => (

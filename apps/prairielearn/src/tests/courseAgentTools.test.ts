@@ -99,7 +99,7 @@ async function conversationHeaders(user_id: string) {
 
 async function insertStaff(
   uid: string,
-  course_role: 'Owner' | 'Editor',
+  course_role: 'Owner' | 'Editor' | 'Viewer',
   /** Course instances where the user gets Student Data Viewer. */
   studentDataCourseInstanceIds: string[] = [],
 ) {
@@ -457,7 +457,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       ),
       403,
     );
-    assert.equal(await status(editor), 403);
+    assert.equal(await status(editor), 200);
     assert.equal(
       await status({ ...owner, 'X-Course-Agent-Conversation': crypto.randomUUID() }),
       403,
@@ -573,12 +573,31 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.equal((await post(`${dataUrl}/submissions`, headers, body)).status, 403);
   });
 
+  test('lists dataset permissions separately and includes them in the model summary', async () => {
+    const res = await fetch(`${locals.baseUrl}/course/1/course_agent/tools/list_course_datasets`, {
+      headers: owner,
+    });
+    const { datasets, description } = await res.json();
+    assert.deepEqual(datasets.submissions.permissions, {
+      courseInstanceRole: 'Student Data Viewer',
+    });
+    assert.include(
+      description,
+      `submissions: ${datasets.submissions.description} Requires Student Data Viewer.`,
+    );
+  });
+
   test('lists the actions the course agent can ask for', async function () {
     const res = await fetch(`${locals.baseUrl}/course/1/course_agent/tools/actions`, {
       headers: owner,
     });
     assert.equal(res.status, 200);
     const { actions } = await res.json();
+    assert.deepEqual(actions.create_publishing_extension.permissions, {
+      courseRole: 'Editor',
+      courseInstanceRole: 'Student Data Editor',
+    });
+    assert.notInclude(actions.create_publishing_extension.description, 'Requires ');
     // IDs are JSON strings, and descriptions on their fields are kept.
     assert.deepInclude(actions.close_issues.input.properties.issue_ids.items, {
       type: 'string',
@@ -620,6 +639,11 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     const denied = await post(`${actionsUrl}/close_issues`, revokedHeaders, { input });
     assert.equal(denied.status, 403);
     assert.include((await denied.json()).message, 'course agent');
+
+    const viewer = await staffHeaders('viewer-action@example.com', 'Viewer');
+    const forbidden = await post(`${actionsUrl}/close_issues`, viewer, { input });
+    assert.equal(forbidden.status, 403);
+    assert.include((await forbidden.json()).message, 'Editor');
 
     const ran = await post(`${actionsUrl}/close_issues`, owner, { input });
     assert.equal(ran.status, 200);

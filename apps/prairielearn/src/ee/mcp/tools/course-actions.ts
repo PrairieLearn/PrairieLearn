@@ -1,5 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 
+import { describeWithPermissions } from '@prairielearn/course-agent-types';
+
 import { config } from '../../../lib/config.js';
 import { COURSE_AGENT_ACTIONS, runCourseAction } from '../../lib/course-agent/actions/index.js';
 import type { McpAuth } from '../auth.js';
@@ -19,7 +21,7 @@ export function registerCourseActionTools(server: McpServer, auth: McpAuth) {
       name,
       {
         title: action.title,
-        description: action.description,
+        description: describeWithPermissions(action),
         inputSchema,
         annotations: {
           readOnlyHint: false,

@@ -3,7 +3,9 @@ import { z } from 'zod';
 import {
   COURSE_DATA_MAX_IN_VALUES,
   CourseDataQuerySchema,
+  ToolPermissionsSchema,
   courseDataQuerySchema,
+  describeWithPermissions,
 } from '@prairielearn/course-agent-types';
 import { loadSqlEquiv } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
@@ -560,6 +562,7 @@ const CourseDataSchemaShape = z.object({
     z.string(),
     z.object({
       description: z.string(),
+      permissions: ToolPermissionsSchema,
       schema: z.object({ properties: z.record(z.string(), ColumnSchema) }),
     }),
   ),
@@ -588,7 +591,7 @@ function describeCourseDatasets(schema: z.infer<typeof CourseDataSchemaShape>) {
     `Course datasets (API version ${schema.version}). IDs are strings; timestamps are ISO 8601 in UTC, so convert them to the course instance's display_timezone before grouping by day. Results carry course_instance_short_name, assessment_tid, and qid, the directory names in the course files, so filter by those rather than looking up IDs. Select the columns you need; any column can be filtered (eq, lt, lte, gt, gte, or in with a list of up to ${COURSE_DATA_MAX_IN_VALUES} values) or sorted on.`,
     ...Object.entries(schema.datasets).flatMap(([name, dataset]) => [
       '',
-      `${name}: ${dataset.description}`,
+      `${name}: ${describeWithPermissions(dataset)}`,
       ...Object.entries(dataset.schema.properties).map(([column, property]) =>
         describeColumn(column, property),
       ),
@@ -603,6 +606,7 @@ export function courseDataSchema() {
       name,
       {
         description: dataset.description,
+        permissions: dataset.access,
         schema: z.toJSONSchema(dataset.schema),
       },
     ]),

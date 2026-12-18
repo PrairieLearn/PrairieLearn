@@ -41,7 +41,7 @@ import { config } from '../../lib/config.js';
 import { EnumCourseAgentApprovalModeSchema } from '../../lib/db-types.js';
 import { parseGithubRepository } from '../../lib/github-utils.js';
 
-import { requireCoursePermissionOwn, t } from './init.js';
+import { requireCoursePermissionView, t } from './init.js';
 
 const requireCourseAgent = t.middleware(async (opts) => {
   if (!(await courseAgentEnabled(opts.ctx.locals))) {
@@ -53,7 +53,7 @@ const requireCourseAgent = t.middleware(async (opts) => {
   return opts.next();
 });
 
-const courseAgentProcedure = t.procedure.use(requireCoursePermissionOwn).use(requireCourseAgent);
+const courseAgentProcedure = t.procedure.use(requireCoursePermissionView).use(requireCourseAgent);
 
 export const courseAgentRouter = t.router({
   getReview: courseAgentProcedure
@@ -65,7 +65,11 @@ export const courseAgentRouter = t.router({
         user_id: ctx.locals.authn_user.id,
       });
       if (!conversation) throw new TRPCError({ code: 'NOT_FOUND' });
-      return getReview(ctx.course, conversation, input.reviewId);
+      const review = await getReview(ctx.course, conversation, input.reviewId);
+      if (review.status === 'pending' && review.kind === 'changes') {
+        return { ...review, canEdit: ctx.authz_data.has_course_permission_edit };
+      }
+      return review;
     }),
   postReviewDecision: courseAgentProcedure
     .input(
