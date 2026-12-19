@@ -179,10 +179,12 @@ export function SubmissionPanel({
                         ? html`
                             ${(rubric_data?.rubric_items || [])
                               .filter(
-                                (item) =>
-                                  item.rubric_item.always_show_to_students ||
-                                  submission.rubric_grading?.rubric_items?.[item.rubric_item.id]
-                                    ?.score,
+                                ({ rubric_item }) =>
+                                  // A group is never selected, so it would look like an unearned item.
+                                  !rubric_item.is_group &&
+                                  (rubric_item.always_show_to_students ||
+                                    submission.rubric_grading?.rubric_items?.[rubric_item.id]
+                                      ?.score),
                               )
                               .map((item) =>
                                 RubricItem({
