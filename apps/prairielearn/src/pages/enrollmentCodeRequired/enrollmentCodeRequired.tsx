@@ -11,6 +11,7 @@ import {
   selectEnrollmentAccessDecision,
 } from '../../lib/enrollment/admission.js';
 import { idsEqual } from '../../lib/id.js';
+import { normalizeRedirectPath } from '../../lib/redirect.js';
 
 import { EnrollmentCodeRequired } from './enrollmentCodeRequired.html.js';
 
@@ -20,8 +21,6 @@ router.get(
   '/:code?',
   asyncHandler(async (req, res) => {
     const code = req.params.code as string | undefined;
-    // If they were redirected here, it will have a url param named `url`.
-    const { url } = req.query;
 
     const { course_instance: courseInstance } = extractPageContext(res.locals, {
       pageType: 'courseInstance',
@@ -29,14 +28,8 @@ router.get(
       accessType: 'instructor',
     });
     const redirectUrl =
-      typeof url === 'string' && url.startsWith('/') && !url.startsWith('//') ? url : null;
-    const redirectAfterJoin = () => {
-      if (redirectUrl != null) {
-        res.redirect(redirectUrl);
-      } else {
-        res.redirect(`/pl/course_instance/${courseInstance.id}/assessments`);
-      }
-    };
+      normalizeRedirectPath(req.query.url) ??
+      `/pl/course_instance/${courseInstance.id}/assessments`;
 
     if (
       !idsEqual(res.locals.user.id, res.locals.authn_user.id) ||
@@ -45,7 +38,7 @@ router.get(
       res.locals.is_administrator ||
       !res.locals.authz_data.authn_has_student_access
     ) {
-      redirectAfterJoin();
+      res.redirect(redirectUrl);
       return;
     }
 
@@ -66,12 +59,12 @@ router.get(
         userId: res.locals.authn_user.id,
       });
 
-      redirectAfterJoin();
+      res.redirect(redirectUrl);
       return;
     }
 
     if (decision.reason === 'already_joined') {
-      redirectAfterJoin();
+      res.redirect(redirectUrl);
       return;
     }
     if (decision.reason !== 'enrollment_code_required') {
