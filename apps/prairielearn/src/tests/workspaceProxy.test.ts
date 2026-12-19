@@ -3,17 +3,17 @@ import { type IncomingMessage, createServer, request } from 'node:http';
 import { type AddressInfo, connect } from 'node:net';
 
 import * as cheerio from 'cheerio';
-import { afterAll, assert, beforeAll, describe, onTestFinished, test, vi } from 'vitest';
+import { afterAll, assert, beforeAll, describe, test } from 'vitest';
 
 import * as sqldb from '@prairielearn/postgres';
 import { withResolvers } from '@prairielearn/utils';
 import { IdSchema } from '@prairielearn/zod';
 
 import { config } from '../lib/config.js';
-import * as examMode from '../lib/exam-mode.js';
 
+import { exam1AutomaticTestSuite, withPTReservation } from './helperExam.js';
 import * as helperServer from './helperServer.js';
-import { getOrCreateUser, withUser } from './utils/auth.js';
+import { getConfiguredUser, getOrCreateUser, withUser } from './utils/auth.js';
 import { withConfig } from './utils/config.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
@@ -22,17 +22,9 @@ const siteUrl = `http://localhost:${config.serverPort}`;
 
 const otherUser = { uid: 'other@example.com', uin: '000000099', name: 'Other User' };
 
-function requireLockdownBrowser() {
-  // Exam mode independently blocks instructor preview workspaces. Leave it
-  // off so the tests isolate the reservation's LockDown Browser requirement.
-  const reservation = vi.spyOn(examMode, 'selectActiveReservationInfo').mockResolvedValue({
-    exam_mode: false,
-    requires_lockdown_browser: true,
-    cheating_report_reservation_id: null,
-  });
-  onTestFinished(() => {
-    reservation.mockRestore();
-  });
+async function assertLockdownBrowserRequired(response: Response) {
+  assert.equal(response.status, 403);
+  assert.include(await response.text(), 'active LockDown Browser reservation');
 }
 
 async function upgradeWorkspace(workspaceId: string, cookie = '') {
@@ -63,6 +55,7 @@ describe('Workspace proxy', { timeout: 20_000 }, () => {
     res.end();
   });
   let workspaceId: string;
+  let reservationArgs: Parameters<typeof withPTReservation>[0];
 
   beforeAll(async () => {
     config.workspaceEnable = false;
@@ -70,6 +63,16 @@ describe('Workspace proxy', { timeout: 20_000 }, () => {
     workspaceServer.listen(0, '127.0.0.1');
     await once(workspaceServer, 'listening');
     await getOrCreateUser(otherUser);
+
+    // Localhost is outside the center's network, so the reservation requires
+    // LockDown Browser without putting the instructor preview in Exam mode.
+    reservationArgs = {
+      userId: (await getConfiguredUser()).id,
+      examUuid: exam1AutomaticTestSuite.examUuid,
+      locationId: await sqldb.queryScalar(sql.create_lockdown_browser_location, IdSchema),
+      accessStart: new Date(Date.now() - 60 * 60 * 1000),
+      accessEnd: new Date(Date.now() + 60 * 60 * 1000),
+    };
 
     const questionId = await sqldb.queryScalar(sql.select_workspace_question_id, IdSchema);
     const response = await fetch(
@@ -127,27 +130,32 @@ describe('Workspace proxy', { timeout: 20_000 }, () => {
     const url = `${siteUrl}/pl/workspace/${workspaceId}/container/`;
     const initial = await fetch(url);
     assert.equal(initial.status, 200);
+    assert.equal(await upgradeWorkspace(workspaceId), 101);
     const cookie = initial.headers
       .getSetCookie()
       .map((value) => value.split(';')[0])
       .join('; ');
 
-    requireLockdownBrowser();
+    await withPTReservation(reservationArgs, async () => {
+      assert.equal((await fetch(url, { headers: { cookie } })).status, 200);
+      assert.equal(await upgradeWorkspace(workspaceId, cookie), 101);
 
-    assert.equal((await fetch(url, { headers: { cookie } })).status, 200);
-    assert.equal(await upgradeWorkspace(workspaceId, cookie), 101);
-
-    await withConfig({ workspaceAuthzCookieMaxAgeMilliseconds: 0 }, async () => {
-      assert.equal((await fetch(url, { headers: { cookie } })).status, 403);
-      assert.equal(await upgradeWorkspace(workspaceId, cookie), 403);
+      await withConfig({ workspaceAuthzCookieMaxAgeMilliseconds: 0 }, async () => {
+        await assertLockdownBrowserRequired(await fetch(url, { headers: { cookie } }));
+        assert.equal(await upgradeWorkspace(workspaceId, cookie), 403);
+      });
     });
+
+    assert.equal((await fetch(url)).status, 200);
+    assert.equal(await upgradeWorkspace(workspaceId), 101);
   });
 
   test('container paths do not inherit PrairieLearn authentication exemptions', async () => {
-    requireLockdownBrowser();
     const url = `${siteUrl}/pl/workspace/${workspaceId}/container/`;
-    assert.equal((await fetch(`${url}pl/prairietest/auth`)).status, 403);
-    assert.equal((await fetch(`${url}pl/api/v1/`)).status, 403);
-    assert.equal((await fetch(url, { method: 'OPTIONS' })).status, 403);
+    await withPTReservation(reservationArgs, async () => {
+      await assertLockdownBrowserRequired(await fetch(`${url}pl/prairietest/auth`));
+      await assertLockdownBrowserRequired(await fetch(`${url}pl/api/v1/`));
+      await assertLockdownBrowserRequired(await fetch(url, { method: 'OPTIONS' }));
+    });
   });
 });
