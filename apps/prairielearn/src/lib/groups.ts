@@ -481,7 +481,13 @@ export async function createOrAddToGroup({
   });
 }
 
-async function getGroupMembership(assessmentId: string, userId: string) {
+async function getGroupMembership({
+  assessmentId,
+  userId,
+}: {
+  assessmentId: string;
+  userId: string;
+}) {
   const groupId = await getGroupId(assessmentId, userId);
   if (groupId === null) {
     throw new error.HttpStatusError(404, 'User is not part of a group in this assessment');
@@ -491,17 +497,21 @@ async function getGroupMembership(assessmentId: string, userId: string) {
 }
 
 /** A student leaving their own group, subject to the assessment's leave policy. */
-export async function leaveGroup(
-  assessmentId: string,
-  userId: string,
-  authnUserId: string,
-): Promise<void> {
+export async function leaveGroup({
+  assessmentId,
+  userId,
+  authnUserId,
+}: {
+  assessmentId: string;
+  userId: string;
+  authnUserId: string;
+}): Promise<void> {
   await sqldb.runInTransactionAsync(async () => {
-    const { groupId, groupConfig } = await getGroupMembership(assessmentId, userId);
+    const { groupId, groupConfig } = await getGroupMembership({ assessmentId, userId });
     if (!groupConfig.student_authz_leave) {
       throw new error.HttpStatusError(403, 'You are not authorized to leave your group.');
     }
-    await deleteGroupMembership(groupId, groupConfig, userId, authnUserId);
+    await deleteGroupMembership({ groupId, groupConfig, userId, authnUserId });
   });
 }
 
@@ -518,23 +528,31 @@ export async function removeUserFromGroup({
   authnUserId: string;
 }): Promise<void> {
   await sqldb.runInTransactionAsync(async () => {
-    const { groupId: currentGroupId, groupConfig } = await getGroupMembership(assessmentId, userId);
+    const { groupId: currentGroupId, groupConfig } = await getGroupMembership({
+      assessmentId,
+      userId,
+    });
     if (!idsEqual(currentGroupId, groupId)) {
       throw new error.HttpStatusError(
         403,
         'Group ID does not match the user ID and assessment ID provided',
       );
     }
-    await deleteGroupMembership(groupId, groupConfig, userId, authnUserId);
+    await deleteGroupMembership({ groupId, groupConfig, userId, authnUserId });
   });
 }
 
-async function deleteGroupMembership(
-  groupId: string,
-  groupConfig: GroupConfig,
-  userId: string,
-  authnUserId: string,
-) {
+async function deleteGroupMembership({
+  groupId,
+  groupConfig,
+  userId,
+  authnUserId,
+}: {
+  groupId: string;
+  groupConfig: GroupConfig;
+  userId: string;
+  authnUserId: string;
+}) {
   if (groupConfig.has_roles) {
     const groupInfo = await getGroupInfo(groupId, groupConfig);
 
