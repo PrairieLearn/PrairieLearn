@@ -56,8 +56,6 @@ type RuntimeConfigKey =
   | 'authName'
   | 'authUin'
   | 'authEmail'
-  | 'courseAgentServiceToken'
-  | 'courseAgentServiceUrl'
   | 'features'
   | 'githubClientToken'
   | 'newsFeedUrl'

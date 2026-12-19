@@ -52,19 +52,11 @@ export function revokePreviews(attachments: DraftAttachment[]) {
   for (const { previewUrl } of attachments) if (previewUrl) URL.revokeObjectURL(previewUrl);
 }
 
-/** Why an attachment can't be sent. The file limit depends on position, so removing one clears it. */
-function invalidProblem({ status }: DraftAttachment, position: number) {
-  if (position >= MAX_ATTACHMENTS_PER_MESSAGE) return `Over ${MAX_ATTACHMENTS_PER_MESSAGE} files`;
-  return status.kind === 'invalid' ? status.problem : null;
-}
-
-export function hasInvalidAttachment(attachments: DraftAttachment[]) {
-  return attachments.some((attachment, position) => invalidProblem(attachment, position) !== null);
-}
-
 /** Draft attachments for one composer. */
 export function useDraftAttachments(initial: DraftAttachment[] = []) {
   const [attachments, setAttachments] = useState(initial);
+  const [limitError, setLimitError] = useState<string>();
+  const remaining = MAX_ATTACHMENTS_PER_MESSAGE - attachments.length;
   // Stable, so the upload flow that reports progress through it can be memoized.
   const setStatus = useCallback(
     (key: string, status: AttachmentStatus) =>
@@ -73,7 +65,17 @@ export function useDraftAttachments(initial: DraftAttachment[] = []) {
   );
   return {
     attachments,
+    remaining,
+    limitError,
+    clearLimitError: () => setLimitError(undefined),
     add: (files: File[]) => {
+      if (files.length > remaining) {
+        setLimitError(
+          `No files added. ${remaining} of ${MAX_ATTACHMENTS_PER_MESSAGE} file slots available.`,
+        );
+        return;
+      }
+      setLimitError(undefined);
       const added = files.map((file) => ({
         key: generateId(),
         file,
@@ -83,6 +85,7 @@ export function useDraftAttachments(initial: DraftAttachment[] = []) {
       setAttachments((current) => [...current, ...added]);
     },
     remove: (key: string) => {
+      setLimitError(undefined);
       revokePreviews(attachments.filter((a) => a.key === key));
       setAttachments((current) => current.filter((a) => a.key !== key));
     },
@@ -334,11 +337,9 @@ function AttachmentTile({
   );
 }
 
-function draftProblem(attachment: DraftAttachment, position: number) {
-  return (
-    invalidProblem(attachment, position) ??
-    (attachment.status.kind === 'failed' ? 'Upload failed' : null)
-  );
+function draftProblem(status: AttachmentStatus) {
+  if (status.kind === 'invalid') return status.problem;
+  return status.kind === 'failed' ? 'Upload failed' : null;
 }
 
 export function DraftAttachmentList({
@@ -366,12 +367,12 @@ export function DraftAttachmentList({
       className="course-agent-draft-attachments list-unstyled d-flex gap-2"
       aria-label="Attachments"
     >
-      {attachments.map((attachment, position) => (
+      {attachments.map((attachment) => (
         <AttachmentTile
           key={attachment.key}
           filename={attachment.file.name}
           label={typeLabel(attachment.file.type, attachment.file.name)}
-          problem={draftProblem(attachment, position)}
+          problem={draftProblem(attachment.status)}
           percent={attachment.status.kind === 'uploading' ? attachment.status.percent : null}
           previewUrl={attachment.previewUrl}
           onRemove={sending ? undefined : () => onRemove(attachment.key)}

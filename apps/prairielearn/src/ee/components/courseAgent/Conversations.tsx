@@ -5,11 +5,9 @@ import { useAgent } from 'agents/react';
 import { type UIMessage } from 'ai';
 import clsx from 'clsx';
 import {
-  type Dispatch,
   type KeyboardEvent,
   type ReactNode,
   type Ref,
-  type SetStateAction,
   type SyntheticEvent,
   useCallback,
   useEffect,
@@ -50,7 +48,6 @@ import {
   DraftAttachmentList,
   FileDropArea,
   SentAttachments,
-  hasInvalidAttachment,
   revokePreviews,
   uploadDraftAttachments,
   useDraftAttachments,
@@ -96,27 +93,39 @@ export function Conversations({
     trpc.courseAgent.list.queryOptions(undefined, { enabled: active }),
   );
   const listError = getAppError<CourseAgentError['List']>(conversations.error);
+  const historyAlert = listError && (
+    <AppErrorAlert
+      className="m-3 d-flex align-items-center justify-content-between gap-3"
+      error={listError}
+      render={{
+        UNKNOWN: ({ message }) => (
+          <>
+            <span className="text-break">{message}</span>
+            <Button
+              variant="danger"
+              className="flex-shrink-0"
+              disabled={conversations.isFetching}
+              onClick={() => void conversations.refetch()}
+            >
+              Retry
+            </Button>
+          </>
+        ),
+      }}
+    />
+  );
   if (!conversations.data) {
     return (
       <div className="d-flex flex-column flex-grow-1 overflow-hidden">
         <CourseAgentHeader onClose={onClose} />
-        {conversations.isPending || conversations.isFetching ? (
-          <Loading />
-        ) : (
-          <div className="m-3">
-            <AppErrorAlert error={listError} render={{ UNKNOWN: ({ message }) => message }} />
-            <Button variant="outline-primary" onClick={() => void conversations.refetch()}>
-              Retry
-            </Button>
-          </div>
-        )}
+        {conversations.isPending || conversations.isFetching ? <Loading /> : historyAlert}
       </div>
     );
   }
   return (
     <ConversationPicker
       conversations={conversations.data}
-      listError={conversations.isError ? listError : null}
+      historyAlert={historyAlert}
       courseId={courseId}
       courseShortName={courseShortName}
       authnUserId={authnUserId}
@@ -130,7 +139,7 @@ export function Conversations({
 
 function ConversationPicker({
   conversations,
-  listError,
+  historyAlert,
   showConversationStats,
   courseId,
   courseShortName,
@@ -140,7 +149,7 @@ function ConversationPicker({
   onClose,
 }: {
   conversations: StaffCourseAgentConversation[];
-  listError: ReturnType<typeof getAppError<CourseAgentError['List']>>;
+  historyAlert: ReactNode;
   courseId: string;
   courseShortName: string | null;
   authnUserId: string;
@@ -312,13 +321,7 @@ function ConversationPicker({
         actions={headerActions}
         onClose={onClose}
       />
-      {listError && (
-        <AppErrorAlert
-          className="m-3"
-          error={listError}
-          render={{ UNKNOWN: ({ message }) => message }}
-        />
-      )}
+      {historyAlert}
       {selectedId && active ? (
         <Chat
           key={selectedId}
@@ -362,14 +365,12 @@ function ConversationPicker({
             draft={draft}
             disabled={create.isPending}
             pending={create.isPending}
-            attachments={drafts.attachments}
+            drafts={drafts}
             approvalMode={newApprovalMode}
             onApprovalModeChange={(mode) => {
               rememberApprovalMode(mode);
               saveDefaultApprovalMode.mutate({ approvalMode: mode });
             }}
-            onAttach={drafts.add}
-            onRemoveAttachment={drafts.remove}
             onDraftChange={setDraft}
             onSubmit={submitNew}
           />
@@ -403,10 +404,10 @@ const STARTER_PROMPTS = [
  * A starter fills the message box instead of sending, so staff can change it first. Focus and a
  * brief pulse show where it went.
  */
-function useStarterPrompt(setDraft: Dispatch<SetStateAction<string>>) {
+function useStarterPrompt(setDraft: (draft: string) => void) {
   const composerRef = useRef<HTMLDivElement>(null);
   const start = (text: string) => {
-    setDraft((current) => (current ? `${current}\n${text}` : text));
+    setDraft(text);
     const composer = composerRef.current;
     composer?.querySelector('textarea')?.focus({ preventScroll: true });
     if (window.matchMedia('(hover: hover) and (prefers-reduced-motion: no-preference)').matches) {
@@ -1096,12 +1097,10 @@ function Chat({
               : undefined
         }
         sendWhileRunning={canSteer && !tooLongToSteer}
-        attachments={drafts.attachments}
+        drafts={drafts}
         approvalMode={approvalMode}
         stopDisabled={!connected || !canStop}
         onApprovalModeChange={changeApprovalMode}
-        onAttach={drafts.add}
-        onRemoveAttachment={drafts.remove}
         onDraftChange={setDraft}
         onSubmit={submit}
         onStop={responseActive || canStop ? () => void stop() : undefined}
@@ -1125,11 +1124,9 @@ function Composer({
   pending = false,
   notice,
   sendWhileRunning = false,
-  attachments,
+  drafts,
   approvalMode,
   onApprovalModeChange,
-  onAttach,
-  onRemoveAttachment,
   stopDisabled = false,
   children,
   onStop,
@@ -1147,20 +1144,21 @@ function Composer({
   notice?: string;
   /** Show Send beside Stop: the agent takes messages while it works. */
   sendWhileRunning?: boolean;
-  attachments: DraftAttachment[];
+  drafts: ReturnType<typeof useDraftAttachments>;
   approvalMode: EnumCourseAgentApprovalMode | null;
   onApprovalModeChange: (mode: EnumCourseAgentApprovalMode) => void;
-  onAttach: (files: File[]) => void;
-  onRemoveAttachment: (key: string) => void;
   stopDisabled?: boolean;
   children?: ReactNode;
   onStop?: () => void;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const invalidAttachment = hasInvalidAttachment(attachments);
+  const { attachments, remaining, limitError } = drafts;
+  const invalidAttachment = attachments.some(({ status }) => status.kind === 'invalid');
   const submit = (event: SyntheticEvent) => {
     event.preventDefault();
-    if (!invalidAttachment) onSubmit(event);
+    if (invalidAttachment) return;
+    drafts.clearLimitError();
+    onSubmit(event);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -1174,11 +1172,7 @@ function Composer({
         ref={ref}
         className={clsx('course-agent-composer rounded-3', pending && 'bg-body-tertiary')}
       >
-        <DraftAttachmentList
-          attachments={attachments}
-          sending={pending}
-          onRemove={onRemoveAttachment}
-        />
+        <DraftAttachmentList attachments={attachments} sending={pending} onRemove={drafts.remove} />
         <Form.Control
           as="textarea"
           rows={2}
@@ -1207,9 +1201,14 @@ function Composer({
               return;
             }
             event.preventDefault();
-            onAttach([...event.clipboardData.files]);
+            drafts.add([...event.clipboardData.files]);
           }}
         />
+        {limitError && (
+          <div className="small text-danger mt-2" role="status">
+            {limitError}
+          </div>
+        )}
         {notice && (
           <div className="small text-body-secondary mt-2" role="status">
             {notice}
@@ -1222,7 +1221,7 @@ function Composer({
             multiple
             hidden
             onChange={(event) => {
-              onAttach([...(event.target.files ?? [])]);
+              drafts.add([...(event.target.files ?? [])]);
               event.target.value = '';
             }}
           />
@@ -1231,7 +1230,7 @@ function Composer({
             size="sm"
             className="course-agent-icon-button"
             aria-label="Attach files"
-            disabled={pending}
+            disabled={pending || remaining === 0}
             onClick={() => fileInputRef.current?.click()}
           >
             <i className="bi bi-plus-lg" aria-hidden="true" />
