@@ -70,9 +70,7 @@ export function useDraftAttachments(initial: DraftAttachment[] = []) {
     clearLimitError: () => setLimitError(undefined),
     add: (files: File[]) => {
       if (files.length > remaining) {
-        setLimitError(
-          `No files added. ${remaining} of ${MAX_ATTACHMENTS_PER_MESSAGE} file slots available.`,
-        );
+        setLimitError(`You can upload a maximum of ${MAX_ATTACHMENTS_PER_MESSAGE} files.`);
         return;
       }
       setLimitError(undefined);
