@@ -499,7 +499,7 @@ describe('Group based homework assess control on student side', { timeout: 20_00
       locals.__csrf_token = elemList[0].attribs.value;
       assert.isString(locals.__csrf_token);
     });
-    it('prevents students from leaving a locked group after starting the assessment', async () => {
+    it('respects canLeaveGroup after the assessment starts', async () => {
       await setStudentCanLeaveGroup(locals.assessment_id, false);
       try {
         const response = await fetch(locals.assessmentInstanceURL, {
