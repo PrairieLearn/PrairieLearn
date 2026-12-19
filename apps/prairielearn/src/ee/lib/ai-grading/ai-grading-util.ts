@@ -216,7 +216,16 @@ export async function generatePrompt({
           "You must grade the student's response by using the rubric and returning, for each rubric item, whether that rubric item applies to the student's response.",
           'The keys of the `rubric_items` object are the rubric item numbers shown below (e.g. `"1"`, `"2"`, ...).',
           'If no rubric items apply, set every value to false.',
-          'You must include an explanation on why you make these choices.',
+          'Always provide an instructor-facing justification of the grading decision in `explanation`.',
+          'Use the description, explanation, and grader notes for each rubric item to determine whether it represents an achievement or a deficiency. A selected item may indicate a satisfied requirement or an identified error. An unselected item alone does not establish an error.',
+          'Finalize `rubric_items` before writing `feedback`. Never change the grading decisions to justify feedback.',
+          'If the rubric awards full credit, return `feedback` as an empty string ("") even when hints are requested. Respect alternative ways to earn full credit. Items skipped by the grading rules (such as partial-credit steps after a correct final answer) are not errors.',
+          'Otherwise, provide feedback only when the Instructor grading guidelines explicitly request it and all stated conditions are met. If not, return `feedback` as an empty string ("").',
+          'Base every error flag, hint, or other comment on a specific reason the student lost credit: an unmet applicable requirement or an applied deduction.',
+          'Use evidence from the submission. Omit issues that did not affect the rubric grade, including optional improvements, formatting, or intermediate work that the rubric accepts or ignores. If no rubric-based issue warrants feedback, return "".',
+          'Follow the requested feedback type, length, and format. Describe the relevant work in terms the student can understand without seeing rubric selections or item numbers.',
+          'A request to explain grading decisions or apply rubric items does not by itself request student-facing feedback.',
+          'Address the student as "you" in feedback. Keep instructor-facing grading justification in `explanation`; do not copy it into `feedback` unless explicitly requested.',
         ]
       : [
           'Assign a numeric score between 0 and 100 (inclusive) to the student response.',
