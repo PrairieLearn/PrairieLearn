@@ -232,10 +232,6 @@ router.post(
       );
       res.redirect(req.originalUrl);
     } else if (req.body.__action === 'leave_group') {
-      const groupConfig = await getGroupConfig(res.locals.assessment.id);
-      if (!groupConfig.student_authz_leave) {
-        throw new HttpStatusError(403, 'You are not authorized to leave your group.');
-      }
       await leaveGroup(res.locals.assessment.id, res.locals.user.id, res.locals.authn_user.id);
       res.redirect(req.originalUrl);
     } else {
