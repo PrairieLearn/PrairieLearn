@@ -3,22 +3,37 @@ import { type IncomingMessage, createServer, request } from 'node:http';
 import { type AddressInfo, connect } from 'node:net';
 
 import * as cheerio from 'cheerio';
-import { afterAll, assert, beforeAll, describe, test } from 'vitest';
+import { afterAll, assert, beforeAll, describe, onTestFinished, test, vi } from 'vitest';
 
 import * as sqldb from '@prairielearn/postgres';
 import { withResolvers } from '@prairielearn/utils';
 import { IdSchema } from '@prairielearn/zod';
 
 import { config } from '../lib/config.js';
+import * as examMode from '../lib/exam-mode.js';
 
 import * as helperServer from './helperServer.js';
 import { getOrCreateUser, withUser } from './utils/auth.js';
+import { withConfig } from './utils/config.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
 const siteUrl = `http://localhost:${config.serverPort}`;
 
 const otherUser = { uid: 'other@example.com', uin: '000000099', name: 'Other User' };
+
+function requireLockdownBrowser() {
+  // Exam mode independently blocks instructor preview workspaces. Leave it
+  // off so the tests isolate the reservation's LockDown Browser requirement.
+  const reservation = vi.spyOn(examMode, 'selectActiveReservationInfo').mockResolvedValue({
+    exam_mode: false,
+    requires_lockdown_browser: true,
+    cheating_report_reservation_id: null,
+  });
+  onTestFinished(() => {
+    reservation.mockRestore();
+  });
+}
 
 async function upgradeWorkspace(workspaceId: string, cookie = '') {
   const handshake = request(`${siteUrl}/pl/workspace/${workspaceId}/container/`, {
@@ -106,5 +121,33 @@ describe('Workspace proxy', { timeout: 20_000 }, () => {
     await withUser(otherUser, async () => {
       assert.equal(await upgradeWorkspace(workspaceId), 403);
     });
+  });
+
+  test('enforces LockDown Browser for HTTP and WebSocket upgrades when workspace authorization expires', async () => {
+    const url = `${siteUrl}/pl/workspace/${workspaceId}/container/`;
+    const initial = await fetch(url);
+    assert.equal(initial.status, 200);
+    const cookie = initial.headers
+      .getSetCookie()
+      .map((value) => value.split(';')[0])
+      .join('; ');
+
+    requireLockdownBrowser();
+
+    assert.equal((await fetch(url, { headers: { cookie } })).status, 200);
+    assert.equal(await upgradeWorkspace(workspaceId, cookie), 101);
+
+    await withConfig({ workspaceAuthzCookieMaxAgeMilliseconds: 0 }, async () => {
+      assert.equal((await fetch(url, { headers: { cookie } })).status, 403);
+      assert.equal(await upgradeWorkspace(workspaceId, cookie), 403);
+    });
+  });
+
+  test('container paths do not inherit PrairieLearn authentication exemptions', async () => {
+    requireLockdownBrowser();
+    const url = `${siteUrl}/pl/workspace/${workspaceId}/container/`;
+    assert.equal((await fetch(`${url}pl/prairietest/auth`)).status, 403);
+    assert.equal((await fetch(`${url}pl/api/v1/`)).status, 403);
+    assert.equal((await fetch(url, { method: 'OPTIONS' })).status, 403);
   });
 });
