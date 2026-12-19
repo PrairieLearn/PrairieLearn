@@ -14,6 +14,8 @@
   <div
     id="pl-drawing-{{uuid}}"
     class="pl-drawing-container pl-requires-svg-mathjax mb-3"
+    data-options="{{options_json}}"
+    data-input-answer="{{input_answer}}"
     data-ai-grading-render
   >
     <div class="pl-drawing-output">
@@ -83,22 +85,19 @@
     {{/show_buttons}}
   </div>
   <script>
-    (function() {
-        let element = document.getElementById("pl-drawing-{{uuid}}");
-        let options = JSON.parse(`{{{options_json}}}`);
-        {{^input_answer}}
-        let submitted_answer = null;
-        {{/input_answer}}
-        {{#input_answer}}
-        let submitted_answer = JSON.parse(`{{{input_answer}}}`);
-        {{/input_answer}}
-        const ready = Promise.resolve($.ready).then(function() {
-            window.PLDrawingApi.setupCanvas(element, options, submitted_answer);
-            // Fabric schedules its first paint after the canvas is initialized.
-            return new Promise((resolve) => requestAnimationFrame(resolve));
-        });
-        ready.catch($.readyException);
-        window.PrairieLearnAssessmentPrinting?.waitUntil(ready);
+    (function () {
+      const element = document.getElementById("pl-drawing-{{uuid}}");
+      const options = JSON.parse(element.dataset.options);
+      const ready = Promise.resolve($.ready).then(function () {
+        const submittedAnswer = PLDrawingAnswerState.parse(
+          element.dataset.inputAnswer,
+        );
+        window.PLDrawingApi.setupCanvas(element, options, submittedAnswer);
+        // Fabric schedules its first paint after the canvas is initialized.
+        return new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      ready.catch($.readyException);
+      window.PrairieLearnAssessmentPrinting?.waitUntil(ready);
     })();
   </script>
 {{/render_element}}
