@@ -11,7 +11,7 @@ export function CourseAgentHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="d-flex align-items-center justify-content-between gap-2 border-bottom px-3 py-2 flex-shrink-0">
+    <div className="course-agent-header align-items-center justify-content-between gap-2 border-bottom flex-shrink-0">
       <div className="d-flex align-items-center gap-2 flex-grow-1" style={{ minWidth: 0 }}>
         <Button
           variant="ghost"

@@ -54,7 +54,7 @@ export function ApprovalModePicker({
           />
           {current.label}
         </Dropdown.Toggle>
-        <Dropdown.Menu style={{ width: '17rem' }}>
+        <Dropdown.Menu style={{ width: 'min(17rem, 100vw - 1rem)' }}>
           {EnumCourseAgentApprovalModeSchema.options.map((option) => {
             const { label, description, icon } = APPROVAL_MODES[option];
             const active = option === mode;
