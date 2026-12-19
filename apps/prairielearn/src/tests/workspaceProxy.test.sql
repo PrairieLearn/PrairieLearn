@@ -49,3 +49,10 @@ FROM
   new_location
 RETURNING
   location_id;
+
+-- BLOCK mark_lockdown_browser_sessions
+UPDATE user_sessions
+SET
+  data = jsonb_set(data, '{lockdown_browser}', 'true')
+WHERE
+  user_id = $user_id;
