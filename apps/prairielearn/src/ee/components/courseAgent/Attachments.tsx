@@ -1,4 +1,4 @@
-import { type FileUIPart, type UIMessage } from 'ai';
+import { type FileUIPart, type UIMessage, generateId } from 'ai';
 import clsx from 'clsx';
 import { filesize } from 'filesize';
 import {
@@ -75,7 +75,7 @@ export function useDraftAttachments(initial: DraftAttachment[] = []) {
     attachments,
     add: (files: File[]) => {
       const added = files.map((file) => ({
-        key: crypto.randomUUID(),
+        key: generateId(),
         file,
         previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
         status: statusOf(file),

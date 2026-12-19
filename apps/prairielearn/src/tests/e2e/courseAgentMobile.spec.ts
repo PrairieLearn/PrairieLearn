@@ -1,3 +1,5 @@
+import type { Page } from '@playwright/test';
+
 import { insertCoursePermissionsByUserUid } from '../../models/course-permissions.js';
 
 import { createTest, expect } from './fixtures.js';
@@ -23,6 +25,18 @@ test.beforeEach(async ({ page, courseInstance }) => {
   });
   await page.goto(`/pl/course/${courseInstance.course_id}/course_admin/questions`);
 });
+
+function setVisibleHeight(page: Page, height: number | null) {
+  return page.evaluate((height) => {
+    const viewport = window.visualViewport!;
+    if (height === null) {
+      Reflect.deleteProperty(viewport, 'height');
+    } else {
+      Object.defineProperty(viewport, 'height', { value: height, configurable: true });
+    }
+    viewport.dispatchEvent(new Event('resize'));
+  }, height);
+}
 
 test('Scout stays closed on mobile navigation without changing the desktop preference', async ({
   page,
@@ -73,21 +87,24 @@ test('the keyboard and rotation leave the draft, Send and Close reachable with t
     })),
   );
   await message.fill('Keep this text');
-  await dialog.getByRole('button', { name: 'Help me write a new question' }).tap();
+  await dialog.getByRole('button', { name: 'Write a new question' }).tap();
   await expect(message).toHaveValue('Keep this text\nHelp me write a new question');
   await expect(dialog.getByRole('button', { name: 'New conversation' })).toBeDisabled();
   await message.fill('Long draft\n'.repeat(17));
   await expect(send).toBeInViewport({ ratio: 1 });
   await expect(send).toBeEnabled();
+  await page.setViewportSize({ width: 768, height: 650 });
+  await expect(dialog).toBeVisible();
+  await expect(send).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 844, height: 390 });
   await expect(dialog).toBeVisible();
   await expect(send).toBeInViewport({ ratio: 1 });
 
   // A software keyboard can shift the visible screen without resizing the layout viewport.
+  await setVisibleHeight(page, 180);
   await page.evaluate(() => {
     const viewport = window.visualViewport!;
-    Object.defineProperties(viewport, { height: { value: 180 }, offsetTop: { value: 100 } });
-    viewport.dispatchEvent(new Event('resize'));
+    Object.defineProperty(viewport, 'offsetTop', { value: 100 });
     viewport.dispatchEvent(new Event('scroll'));
   });
   await expect.poll(async () => (await close.boundingBox())!.y).toBeGreaterThanOrEqual(100);
@@ -98,6 +115,14 @@ test('the keyboard and rotation leave the draft, Send and Close reachable with t
       return box.y + box.height;
     })
     .toBeLessThanOrEqual(280);
+
+  // The attachment strip must not force the input onto a separate row above Send.
+  await setVisibleHeight(page, 42);
+  for (const control of [message, send]) {
+    const box = (await control.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(100);
+    expect(box.y + box.height).toBeLessThanOrEqual(142);
+  }
 });
 
 test('drafts survive closing Scout and stay with their conversation', async ({ page }) => {
@@ -136,4 +161,66 @@ test('drafts survive closing Scout and stay with their conversation', async ({ p
   await dialog.getByRole('button', { name: 'First thread' }).tap();
   await expect(message).toHaveValue('Draft for the first thread');
   await expect(file).toBeVisible();
+});
+
+test('Scout keeps the course still and the draft above the phone keyboard', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const course = page.locator('.app-main-container');
+  await page.getByRole('button', { name: 'Ask Scout' }).tap();
+  const scout = page.getByRole('dialog', { name: 'Scout' });
+  await expect(course).toHaveCSS('overflow-y', 'hidden');
+  const message = scout.getByRole('textbox', { name: 'Message' });
+  const greeting = scout.getByRole('heading', { name: 'What can I help with?' });
+  await expect(greeting).toBeInViewport({ ratio: 1 });
+  const initialGreeting = await greeting.boundingBox();
+  await message.tap();
+  await setVisibleHeight(page, 420);
+  await expect(greeting).toBeInViewport({ ratio: 1 });
+  await greeting.tap();
+  await expect(message).not.toBeFocused();
+  await setVisibleHeight(page, null);
+  await expect.poll(() => greeting.boundingBox()).toEqual(initialGreeting);
+  await expect(scout.getByText('Ask Scout anything about')).toBeInViewport();
+
+  await scout.getByRole('button', { name: 'Write a new question' }).tap();
+  await expect(message).toHaveValue('Help me write a new question');
+  await expect(message).toBeFocused();
+
+  // The keyboard can move the visible area without changing the layout viewport.
+  await setVisibleHeight(page, 300);
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!;
+    Object.defineProperty(viewport, 'offsetTop', { value: 80, configurable: true });
+    viewport.dispatchEvent(new Event('scroll'));
+  });
+  await message.fill('A long draft\n'.repeat(15));
+  const send = scout.getByRole('button', { name: 'Send' });
+  // The modal must still cover the course between keyboard animation frames.
+  await expect.poll(() => scout.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
+  const close = scout.getByRole('button', { name: 'Close Scout' });
+  await expect.poll(async () => (await close.boundingBox())!.y).toBeGreaterThanOrEqual(80);
+  await expect
+    .poll(() => send.evaluate((el) => el.getBoundingClientRect().bottom))
+    .toBeLessThanOrEqual(380);
+  await setVisibleHeight(page, 180);
+  await expect
+    .poll(() => send.evaluate((el) => el.getBoundingClientRect().bottom))
+    .toBeLessThanOrEqual(260);
+  await expect(send).toBeInViewport({ ratio: 1 });
+  // Chrome with Gboard in landscape can leave only one line above the keyboard.
+  await setVisibleHeight(page, 42);
+  for (const control of [message, send]) {
+    const box = (await control.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(80);
+    expect(box.y + box.height).toBeLessThanOrEqual(122);
+  }
+  // Safari can restore the height before resetting the pan offset.
+  await setVisibleHeight(page, null);
+  await expect.poll(async () => (await close.boundingBox())!.y).toBeLessThan(80);
+  await expect(send).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => Reflect.deleteProperty(window.visualViewport!, 'offsetTop'));
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(send).toBeInViewport({ ratio: 1 });
+  await close.tap();
+  await expect(course).toHaveCSS('overflow-y', 'auto');
 });

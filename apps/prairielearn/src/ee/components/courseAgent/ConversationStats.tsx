@@ -36,7 +36,7 @@ export function ConversationStats({
     <Dropdown drop="up" show={show} autoClose="outside" onToggle={setShow}>
       <Dropdown.Toggle variant="outline-secondary" size="sm" aria-label="Stats">
         <i className="bi bi-bar-chart" aria-hidden="true" />
-        <span className="course-agent-stats-label ms-1">Stats</span>
+        <span className="course-agent-action-label ms-1">Stats</span>
       </Dropdown.Toggle>
       {show && (
         <Dropdown.Menu align="end" className="course-agent-stats-menu p-3">

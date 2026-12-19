@@ -381,10 +381,22 @@ function ConversationPicker({
 
 /** Requests staff can send as they are, for those who are not sure what to ask. */
 const STARTER_PROMPTS = [
-  { icon: 'bi-pencil-square', text: 'Help me write a new question' },
-  { icon: 'bi-file-earmark-pdf', text: 'Turn a PDF into a PrairieLearn assessment' },
-  { icon: 'bi-bar-chart', text: 'Find questions students struggled with on my last exam' },
-  { icon: 'bi-calendar-plus', text: 'Set up next semester from my current course instance' },
+  { icon: 'bi-pencil-square', label: 'Write a new question', text: 'Help me write a new question' },
+  {
+    icon: 'bi-file-earmark-pdf',
+    label: 'Turn a PDF into an assessment',
+    text: 'Turn a PDF into a PrairieLearn assessment',
+  },
+  {
+    icon: 'bi-bar-chart',
+    label: 'Analyze my last exam',
+    text: 'Find questions students struggled with on my last exam',
+  },
+  {
+    icon: 'bi-calendar-plus',
+    label: 'Set up next semester',
+    text: 'Set up next semester from my current course instance',
+  },
 ];
 
 /**
@@ -415,52 +427,38 @@ function EmptyConversation({
   onStart: (text: string) => void;
 }) {
   return (
-    <div className="my-auto py-3">
-      <div className="text-center mb-4">
-        <div
-          className="rounded-4 border bg-body-tertiary d-inline-flex align-items-center justify-content-center mb-3"
-          style={{ width: '3.5rem', height: '3.5rem' }}
-          aria-hidden="true"
-        >
+    <div className="course-agent-welcome my-auto">
+      <div className="course-agent-intro">
+        <div className="course-agent-mark rounded-4 border bg-body-tertiary" aria-hidden="true">
           <ScoutIcon size={34} />
         </div>
-        <h3 className="h5 mb-1">What can I help with?</h3>
-        <p className="small text-body-secondary mb-0">
-          Ask Scout anything about {courseShortName?.trim() || 'your course'}.
-        </p>
+        <div>
+          <h3 className="h5 mb-1">What can I help with?</h3>
+          <p className="small text-body-secondary mb-0">
+            Ask Scout anything about {courseShortName?.trim() || 'your course'}.
+          </p>
+        </div>
       </div>
       <div className="course-agent-starters">
-        {STARTER_PROMPTS.map(({ icon, text }) => (
-          <StarterPromptButton key={text} icon={icon} text={text} onStart={onStart} />
+        {STARTER_PROMPTS.map(({ icon, label, text }) => (
+          <Button
+            key={text}
+            variant="ghost"
+            className="course-agent-starter border rounded-3 d-flex gap-2 text-start"
+            onClick={() => onStart(text)}
+          >
+            <span
+              className="course-agent-starter-icon flex-shrink-0 rounded-2 bg-primary-subtle text-primary d-flex align-items-center justify-content-center"
+              aria-hidden="true"
+            >
+              <i className={clsx('bi', icon)} />
+            </span>
+            <span className="course-agent-starter-text">{text}</span>
+            <span className="course-agent-starter-label">{label}</span>
+          </Button>
         ))}
       </div>
     </div>
-  );
-}
-
-function StarterPromptButton({
-  icon,
-  text,
-  onStart,
-}: {
-  icon: string;
-  text: string;
-  onStart: (text: string) => void;
-}) {
-  return (
-    <button
-      type="button"
-      className="course-agent-starter btn border rounded-3 p-2 d-flex flex-column gap-2 small text-start"
-      onClick={() => onStart(text)}
-    >
-      <span
-        className="course-agent-starter-icon rounded-2 bg-primary-subtle text-primary d-flex align-items-center justify-content-center"
-        aria-hidden="true"
-      >
-        <i className={clsx('bi', icon)} />
-      </span>
-      {text}
-    </button>
   );
 }
 
@@ -1191,6 +1189,12 @@ function Composer({
           enterKeyHint="send"
           // Read-only rather than disabled, so the box keeps focus for the next message.
           readOnly={pending}
+          onPointerUp={(event) => {
+            // Focus before Safari pans to the tapped field. Scout already moves it above the keyboard.
+            if (event.pointerType === 'touch' && event.currentTarget !== document.activeElement) {
+              event.currentTarget.focus({ preventScroll: true });
+            }
+          }}
           onChange={(event) => onDraftChange(event.target.value)}
           onKeyDown={onKeyDown}
           onPaste={(event) => {
@@ -1211,7 +1215,7 @@ function Composer({
             {notice}
           </div>
         )}
-        <div className="d-flex align-items-center gap-2 mt-2">
+        <div className="course-agent-composer-actions d-flex align-items-center gap-2">
           <input
             ref={fileInputRef}
             type="file"
@@ -1246,7 +1250,7 @@ function Composer({
                 onClick={onStop}
               >
                 <i className="bi bi-stop-fill" aria-hidden="true" />
-                <span className="course-agent-stop-label ms-1">Stop</span>
+                <span className="course-agent-action-label ms-1">Stop</span>
               </Button>
             )}
             {(!onStop || sendWhileRunning) && (

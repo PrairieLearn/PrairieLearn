@@ -17,7 +17,7 @@ import { createPortal } from 'react-dom';
 import { CourseAgentHeader } from './CourseAgentHeader.js';
 
 // Phones can use the wide navbar in landscape and still need the full screen for chat.
-const MOBILE_QUERY = '(width < 768px), (pointer: coarse) and (width < 1024px)';
+const MOBILE_QUERY = '(width < 768px), (pointer: coarse) and (width <= 1024px)';
 
 function loadChat() {
   return import('./CourseAgentChat.js');
@@ -186,10 +186,13 @@ export function CourseAgentPanel({
     if (!mobile || !open || !viewport) return;
     const panel = document.getElementById('course-agent-panel')!;
     const update = () => {
-      // Allow native panning while pinch-zoomed.
-      if (viewport.scale !== 1) return;
-      const top = Math.max(0, viewport.offsetTop);
-      const bottom = Math.max(0, window.innerHeight - top - viewport.height);
+      const hidden =
+        viewport.scale === 1
+          ? Math.max(0, document.documentElement.clientHeight - viewport.height)
+          : 0;
+      // Safari can restore the height before clearing the keyboard's pan offset.
+      const top = Math.min(hidden, Math.max(0, viewport.offsetTop));
+      const bottom = hidden - top;
       panel.style.setProperty('--scout-top', `${top}px`);
       panel.style.setProperty('--scout-bottom', `${bottom}px`);
     };
@@ -204,7 +207,7 @@ export function CourseAgentPanel({
       panel.style.removeProperty('--scout-top');
       panel.style.removeProperty('--scout-bottom');
     };
-  }, [mobile, open]);
+  }, [mobile, open, hydrated]);
 
   const panel = (
     <Offcanvas
