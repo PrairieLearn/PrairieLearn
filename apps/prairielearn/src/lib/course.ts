@@ -9,6 +9,7 @@ import * as sqldb from '@prairielearn/postgres';
 import { assertNever } from '@prairielearn/utils';
 import { IdSchema } from '@prairielearn/zod';
 
+import { syncAssessmentTitle } from '../models/assessment.js';
 import {
   getCourseCommitHash,
   getLockNameForCoursePath,
@@ -18,6 +19,7 @@ import {
 } from '../models/course.js';
 import { syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
+import { type AssessmentTitleEdit, planAssessmentTitleSync } from '../sync/assessmentTitle.js';
 import * as courseDB from '../sync/course-db.js';
 import * as infofile from '../sync/infofile.js';
 import {
@@ -82,6 +84,7 @@ export async function syncCourseFromDisk({
   job,
   preparedCourseData,
   editedPaths = [],
+  assessmentEdit,
   forceFull = false,
   fromWorkingTree = false,
 }: {
@@ -91,6 +94,7 @@ export async function syncCourseFromDisk({
   job: ServerJob;
   preparedCourseData?: PreparedCourseData;
   editedPaths?: string[];
+  assessmentEdit?: AssessmentTitleEdit;
   forceFull?: boolean;
   fromWorkingTree?: boolean;
 }): Promise<{ status: 'complete'; hadJsonErrors: boolean } | { status: 'sharing_error' }> {
@@ -122,22 +126,47 @@ export async function syncCourseFromDisk({
       `Sync fingerprint changed (${changedKeys.join(', ')}); reprocessing all course metadata`,
     );
   }
-  const questionChanges =
+  const canPlanPartialSync =
     endGitHash !== null &&
     !fromWorkingTree &&
     fingerprint &&
     !forceFull &&
     !previousState?.incomplete &&
-    changedKeys.length === 0
-      ? await withSyncFeatures(() =>
-          getQuestionSyncPlan({
-            course,
-            oldHash: startGitHash,
-            newHash: endGitHash,
-            editedPaths,
-          }),
-        )
-      : null;
+    changedKeys.length === 0;
+  if (canPlanPartialSync && startGitHash && expectedRevision && assessmentEdit) {
+    const oldHash = startGitHash;
+    const change = await withSyncFeatures(() =>
+      planAssessmentTitleSync({
+        course,
+        oldHash,
+        newHash: endGitHash,
+        edit: assessmentEdit,
+        editedPaths,
+      }),
+    );
+    if (change) {
+      job.info('Syncing assessment title');
+      await sqldb.runInTransactionAsync(async () => {
+        await syncAssessmentTitle({
+          course_id: course.id,
+          assessment_id: change.assessmentId,
+          title: change.title,
+        });
+        await publishCourseSyncState(course.id, endGitHash, fingerprint);
+      });
+      return { status: 'complete', hadJsonErrors: false };
+    }
+  }
+  const questionChanges = canPlanPartialSync
+    ? await withSyncFeatures(() =>
+        getQuestionSyncPlan({
+          course,
+          oldHash: startGitHash,
+          newHash: endGitHash,
+          editedPaths,
+        }),
+      )
+    : null;
 
   const prepared =
     questionChanges !== null && endGitHash !== null
