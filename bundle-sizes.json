@@ -2425,9 +2425,9 @@
     "brotli": 81677
   },
   "scripts/esm-bundles/hydrated-components/EnrollmentCodeRequired.ts": {
-    "raw": 909162,
-    "gzip": 286445,
-    "brotli": 246066
+    "raw": 909219,
+    "gzip": 286466,
+    "brotli": 246081
   },
   "scripts/esm-bundles/hydrated-components/FileEditor.ts": {
     "raw": 1748996,
@@ -2440,9 +2440,9 @@
     "brotli": 264833
   },
   "scripts/esm-bundles/hydrated-components/HomeCards.ts": {
-    "raw": 916850,
-    "gzip": 288305,
-    "brotli": 247690
+    "raw": 916907,
+    "gzip": 288327,
+    "brotli": 247707
   },
   "scripts/esm-bundles/hydrated-components/InstanceQuestionAiGrade.ts": {
     "raw": 1454097,
