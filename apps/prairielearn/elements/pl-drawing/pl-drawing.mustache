@@ -60,9 +60,12 @@
             </span>
           </div>
         {{/incorrect}}
+        {{! Keep setup data on the canvas so AI grading drops it when replacing the canvas with an image. }}
         <canvas
           width="{{width}}"
           height="{{height}}"
+          data-options="{{options_json}}"
+          data-input-answer="{{input_answer}}"
           {{#preview_mode}}role="img"{{/preview_mode}}
           {{#aria_description}}aria-description="{{aria_description}}"{{/aria_description}}
           {{#aria_label}}aria-label="{{aria_label}}"{{/aria_label}}
@@ -83,22 +86,20 @@
     {{/show_buttons}}
   </div>
   <script>
-    (function() {
-        let element = document.getElementById("pl-drawing-{{uuid}}");
-        let options = JSON.parse(`{{{options_json}}}`);
-        {{^input_answer}}
-        let submitted_answer = null;
-        {{/input_answer}}
-        {{#input_answer}}
-        let submitted_answer = JSON.parse(`{{{input_answer}}}`);
-        {{/input_answer}}
-        const ready = Promise.resolve($.ready).then(function() {
-            window.PLDrawingApi.setupCanvas(element, options, submitted_answer);
-            // Fabric schedules its first paint after the canvas is initialized.
-            return new Promise((resolve) => requestAnimationFrame(resolve));
-        });
-        ready.catch($.readyException);
-        window.PrairieLearnAssessmentPrinting?.waitUntil(ready);
+    (function () {
+      const element = document.getElementById("pl-drawing-{{uuid}}");
+      const canvas = element.querySelector("canvas");
+      const options = JSON.parse(canvas.dataset.options);
+      const ready = Promise.resolve($.ready).then(function () {
+        const submittedAnswer = PLDrawingAnswerState.parse(
+          canvas.dataset.inputAnswer,
+        );
+        window.PLDrawingApi.setupCanvas(element, options, submittedAnswer);
+        // Fabric schedules its first paint after the canvas is initialized.
+        return new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      ready.catch($.readyException);
+      window.PrairieLearnAssessmentPrinting?.waitUntil(ready);
     })();
   </script>
 {{/render_element}}
