@@ -40,6 +40,7 @@ const qidsExampleCourse = [
   'element/orderBlocks',
   'element/panels',
   'element/pythonVariable',
+  'element/radioMatrix',
   'element/stringInput',
   'element/symbolicInput',
   'element/unitsInput',

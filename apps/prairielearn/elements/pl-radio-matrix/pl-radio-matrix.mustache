@@ -1,0 +1,261 @@
+{{#question}}
+    <table 
+        id="{{name}}" 
+        class="pl-radio-matrix-container
+            table table-sm
+            table-hover table-striped
+            rounded-top-3 text-center overflow-hidden 
+            mb-0 w-100
+        " 
+        aria-label="{{aria_label}}" 
+        data-answers-name="{{name}}" 
+        data-max-response-per-option="{{max_response_per_option}}"
+        style="table-layout: fixed;"
+    >
+        <colgroup>
+            <col style="width: {{statement-column-width}}">
+        </colgroup>
+        {{#radio_matrix_list}}
+            <tbody>
+                <!-- Header Row -->
+                <tr class="radio-matrix-header  ">
+                    <th scope="col" class="px-2"></th>
+                    {{#options}}
+                        <th id="{{name}}-question-{{radio_matrix_name}}-{{option_id}}" scope="col" class="px-2">{{{html}}}</th>
+                    {{/options}}
+                </tr>
+                <!-- Statement Rows -->
+                {{#statement_list}}
+                    <tr id="{{name}}-question-statement-{{statement_id}}" class="table-light align-middle radio-matrix-row">
+                        <th id="{{name}}-question-statement-label-{{statement_id}}" scope="row" class="p-2">
+                            {{{html}}}
+                            {{#display_score_badge}}
+                                {{#correct}}
+                                    <span class="badge text-bg-success">
+                                        <i class="fas fa-check" aria-hidden="true"></i>
+                                        <span class="visually-hidden">Correct</span>
+                                    </span>
+                                {{/correct}}
+                                {{^correct}}
+                                    <span class="badge text-bg-danger">
+                                        <i class="fas fa-times" aria-hidden="true"></i>
+                                        <span class="visually-hidden">Incorrect</span>
+                                    </span>
+                                {{/correct}}
+                            {{/display_score_badge}}
+                            {{#parse_error}}
+                                <span class="small" style="white-space: nowrap">
+                                    <span class="badge text-bg-danger">
+                                        Invalid <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
+                                    </span>
+                                    <a
+                                        class="link-primary"
+                                        tabindex="0"
+                                        role="button"
+                                        data-bs-placement="auto"
+                                        data-bs-toggle="popover"
+                                        data-bs-html="true"
+                                        title="Format error"
+                                        data-bs-content="{{parse_error}}"
+                                    >
+                                        More info...
+                                    </a>
+                                </span>
+                            {{/parse_error}}
+                        </th>
+
+                        {{#statement_options}}
+                            <td class="option-cell">
+                                <label>
+                                    <input 
+                                        type="radio"
+                                        {{#selected}}checked{{/selected}} 
+                                        {{^editable}}disabled{{/editable}} 
+                                        {{#editable}}name="{{statement_name}}"{{/editable}}
+                                        value="{{index}}" 
+                                        aria-labelledby="{{name}}-question-statement-label-{{statement_id}} {{name}}-question-{{radio_matrix_name}}-{{value.option_id}}"
+                                    >
+                                </label>
+                            </td>
+                        {{/statement_options}}
+                    </tr>
+                {{/statement_list}}
+            </tbody>
+        {{/radio_matrix_list}}
+    </table>
+    {{#has_max_response_per_option}}
+        <div id="{{name}}-max-options-warning" class=" text-danger" aria-live="polite" hidden>
+            {{max_options_warning_statement}}
+        </div>
+    {{/has_max_response_per_option}}
+    <div class="right-info-column d-flex flex-column align-items-start ps-1">
+        {{#show_help_text}}
+            <button
+                type="button"
+                class="btn p-0 border-0 text-dark d-flex align-items-center"
+                data-bs-toggle="popover"
+                data-bs-html="true"
+                title="Radio matrix"
+                data-bs-content="{{info}}"
+                data-bs-placement="auto"
+            >
+                <i class="fa fa-question-circle" aria-hidden="true"></i>
+            </button>
+        {{/show_help_text}}
+    </div>
+    {{#editable}}
+    {{#reset_button}}
+        <button id="{{name}}-reset-btn" type="button" class="btn btn-outline-secondary btn-sm my-2" data-answers-name="{{name}}" radio-matrix-name="{{name}}">
+            Clear selections
+        </button>
+    {{/reset_button}}
+    {{/editable}}
+    <div>
+        {{#display_score_badge}}
+        {{#correct}}<span class="badge text-bg-success"><i class="fas fa-check" aria-hidden="true"></i> 100%</span>{{/correct}}
+        {{#partial}}<span class="badge text-bg-warning"><i class="far fa-circle" aria-hidden="true"></i> {{partial}}%</span>{{/partial}}
+        {{#incorrect}}<span class="badge text-bg-danger"><i class="fas fa-times" aria-hidden="true"></i> 0%</span>{{/incorrect}}
+        {{/display_score_badge}}
+    </div>
+{{/question}}
+
+{{#answer}}
+    <table 
+        id="{{name}}_ap_table" 
+        class="pl-radio-matrix-container
+            table table-sm
+            table-hover table-striped
+            rounded-top-3 text-center overflow-hidden 
+            mb-0 w-100
+        " 
+        aria-label="{{aria_label}}"
+        style="table-layout: fixed;"
+    >
+        <colgroup>
+            <col style="width: {{statement-column-width}}">
+        </colgroup>
+        {{#radio_matrix_list}}
+            <tbody>
+                <!-- Header Row -->
+                <tr class="radio-matrix-header  ">
+                    <th scope="col" class="px-2"></th>
+                    {{#options}}
+                        <th id="{{name}}-answer-{{radio_matrix_name}}-{{option_id}}" scope="col" class="px-2">{{{html}}}</th>
+                    {{/options}}
+                </tr>
+                <!-- Statement Rows -->
+                {{#statement_list}}
+                    <tr class="radio-matrix-row {{#is_even_row}}even{{/is_even_row}} {{^is_even_row}}odd{{/is_even_row}} table-light align-middle" id="{{name}}-answer-statement-{{statement_id}}">
+                        <th id="{{name}}-answer-statement-label-{{statement_id}}" scope="row" class="statement-text">
+                            {{{html}}}
+                        </th>
+
+                        {{#statement_options}}
+                            <td class="option-cell">
+                                <label>
+                                    <input 
+                                        type="radio"
+                                        {{#selected}}checked{{/selected}} 
+                                        {{^editable}}disabled{{/editable}} 
+                                        {{#editable}}name="{{statement_name}}"{{/editable}}
+                                        value="{{index}}" 
+                                        aria-labelledby="{{name}}-answer-statement-label-{{statement_id}} {{name}}-answer-{{radio_matrix_name}}-{{value.option_id}}"
+                                    >
+                                </label>
+                            </td>
+                        {{/statement_options}}
+                    </tr>
+                {{/statement_list}}
+            </tbody>
+        {{/radio_matrix_list}}
+    </table>
+{{/answer}}
+
+{{#submission}}
+    <table 
+        id="{{submission_id}}"
+        class="pl-radio-matrix-container
+            table table-sm
+            table-hover table-striped
+            rounded-top-3 text-center overflow-hidden 
+            mb-0 w-100
+        " 
+        aria-label="{{aria_label}}"
+        style="table-layout: fixed;"
+    >
+        <colgroup>
+            <col style="width: {{statement-column-width}}">
+        </colgroup>
+        {{#radio_matrix_list}}
+            <tbody>
+                <!-- Header Row -->
+                <tr class="radio-matrix-header  ">
+                    <th scope="col" class="px-2"></th>
+                    {{#options}}
+                        <th id="{{submission_id}}-{{radio_matrix_name}}-{{option_id}}" scope="col" class="px-2">{{{html}}}</th>
+                    {{/options}}
+                </tr>
+                <!-- Statement Rows -->
+                {{#statement_list}}
+                    <tr class="radio-matrix-row {{#is_even_row}}even{{/is_even_row}} {{^is_even_row}}odd{{/is_even_row}} table-light align-middle" id="{{submission_id}}-statement-{{statement_id}}">
+                        <th id="{{submission_id}}-statement-label-{{statement_id}}" scope="row" class="statement-text">
+                            {{{html}}}
+                            {{#display_score_badge}}
+                                {{#correct}}
+                                    <span class="badge text-bg-success">
+                                        <i class="fas fa-check" aria-hidden="true"></i>
+                                        <span class="visually-hidden">Correct</span>
+                                    </span>
+                                {{/correct}}
+                                {{^correct}}
+                                    <span class="badge text-bg-danger">
+                                        <i class="fas fa-times" aria-hidden="true"></i>
+                                        <span class="visually-hidden">Incorrect</span>
+                                    </span>
+                                {{/correct}}
+                            {{/display_score_badge}}
+                            {{#parse_error}}
+                                <span class="small" style="white-space: nowrap">
+                                    <span class="badge text-bg-danger">
+                                        Invalid <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
+                                    </span>
+                                    <a
+                                        class="link-primary"
+                                        tabindex="0"
+                                        role="button"
+                                        data-bs-placement="auto"
+                                        data-bs-toggle="popover"
+                                        data-bs-html="true"
+                                        title="Format error"
+                                        data-bs-content="{{parse_error}}"
+                                    >
+                                        More info…
+                                    </a>
+                                </span>
+                            {{/parse_error}}
+                        </th>
+
+                        {{#statement_options}}
+                            <td class="option-cell">
+                                <label>
+                                    <input 
+                                        type="radio"
+                                        {{#selected}}checked{{/selected}}
+                                        {{^editable}}disabled{{/editable}} 
+                                        {{#editable}}name="{{statement_name}}"{{/editable}}
+                                        value="{{index}}" 
+                                        aria-labelledby="{{submission_id}}-statement-label-{{statement_id}} {{submission_id}}-{{radio_matrix_name}}-{{value.option_id}}"
+                                    >
+                                </label>
+                            </td>
+                        {{/statement_options}}
+                    </tr>
+                {{/statement_list}}
+            </tbody>
+        {{/radio_matrix_list}}
+    </table>
+{{/submission}}
+
+{{#format}}
+    <p>{{grading_text}}</p>
+{{/format}}
