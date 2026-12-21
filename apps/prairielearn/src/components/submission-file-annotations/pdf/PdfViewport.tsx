@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import ButtonToolbar from 'react-bootstrap/ButtonToolbar';
 
 import { type PageGeometry } from '../../../lib/submission-file-annotations/pdf.js';
 import { Icon, IconButton } from '../Icon.js';
@@ -31,6 +32,11 @@ interface Workspace {
   viewportRef: RefObject<HTMLDivElement | null>;
   cancelGestureRef: RefObject<(() => void) | null>;
   toolbar: HTMLDivElement | null;
+  hasMultiplePages: boolean;
+  clearMenu: {
+    annotated: PdfSection[];
+    onToggle: (open: boolean) => void;
+  };
   current: PdfPageLocation;
   pendingFileName?: string;
   setCurrent: (target: PdfPageLocation) => void;
@@ -133,6 +139,7 @@ export function PdfViewport({
   current,
   onCurrent,
   pendingFileName,
+  clearMenu,
   onNearby,
   onSidebarNearby,
   children,
@@ -142,6 +149,7 @@ export function PdfViewport({
   current: PdfPageLocation;
   onCurrent: (target: PdfPageLocation) => void;
   pendingFileName?: string;
+  clearMenu: Workspace['clearMenu'];
   onNearby: (indices: Set<number>) => void;
   onSidebarNearby: (indices: Set<number>) => void;
   children: (index: number) => ReactNode;
@@ -165,6 +173,7 @@ export function PdfViewport({
   const locations = sections.flatMap(({ fileName, loaded }) =>
     Array.from({ length: loaded?.pages.length ?? 1 }, (_, i) => ({ fileName, page: i + 1 })),
   );
+  const hasMultiplePages = locations.length > 1;
   const fileIndex = sections.findIndex((section) => section.fileName === current.fileName);
   const active = sections[fileIndex];
   const index = locations.findIndex(
@@ -275,6 +284,8 @@ export function PdfViewport({
         current,
         setCurrent: onCurrent,
         toolbar,
+        hasMultiplePages,
+        clearMenu,
         available: available?.width ?? 0,
         zoom: zoomOverride,
         tool,
@@ -288,20 +299,18 @@ export function PdfViewport({
     >
       <div className="pl-pdf-annotator">
         <div className="editor-shell d-flex flex-column position-relative border rounded overflow-hidden">
-          <div
-            className="toolbar d-flex flex-wrap flex-shrink-0 align-items-center bg-body-tertiary border-bottom"
-            role="toolbar"
-            aria-label="Annotation tools"
-          >
-            <SidebarToggle
-              name="pages"
-              expanded={sidebarOpen}
-              onToggle={() => setSidebarOpen((open) => !open)}
-            />
+          <ButtonToolbar className="bg-body-tertiary border-bottom" aria-label="Annotation tools">
+            {hasMultiplePages && (
+              <SidebarToggle
+                name="pages"
+                expanded={sidebarOpen}
+                onToggle={() => setSidebarOpen((open) => !open)}
+              />
+            )}
             <div ref={setToolbar} style={{ display: 'contents' }} />
-          </div>
+          </ButtonToolbar>
           <div className="workspace d-flex">
-            {sidebarOpen && (
+            {hasMultiplePages && sidebarOpen && (
               <PdfPageSidebar
                 sections={sections}
                 current={current}
@@ -342,7 +351,7 @@ export function PdfViewport({
                 </div>
               </div>
               <div className="view-controls d-flex flex-shrink-0 align-items-center gap-2 bg-body-tertiary border-top">
-                {locations.length > 1 && (
+                {hasMultiplePages && (
                   <div className="d-flex align-items-center gap-1 small text-nowrap">
                     <IconButton
                       icon="chevron-left"

@@ -202,7 +202,11 @@ function AnnotationDraft(props: FileDraftProps & { initial: LoadedDraft }) {
           }}
           onReady={(document, loaded) => {
             draft.initialize(document);
-            props.onPdfChange?.({ document, loaded });
+            props.onPdfChange?.({
+              document,
+              loaded,
+              clearAnnotations: () => pdfEditorRef.current!.clearAnnotations(),
+            });
           }}
           onError={() => props.onPdfChange?.({ error: true })}
         />

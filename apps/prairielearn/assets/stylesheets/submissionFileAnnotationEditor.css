@@ -75,21 +75,6 @@
 :where(.pl-pdf-annotator) .page-thumb.active .thumb-frame {
   border-color: var(--bs-primary);
 }
-:where(.pl-pdf-annotator) .toolbar {
-  gap: 0.75rem;
-  padding: 0.5rem 0.75rem;
-  --toolbar-button-size: 2.5rem;
-}
-:where(.pl-pdf-annotator) .toolbar :is(.btn, .dropdown-item) {
-  --bs-btn-border-radius: var(--bs-border-radius);
-  min-width: var(--toolbar-button-size);
-  min-height: var(--toolbar-button-size);
-}
-@media (any-pointer: coarse) {
-  :where(.pl-pdf-annotator) .toolbar {
-    --toolbar-button-size: 2.75rem;
-  }
-}
 :where(.pl-pdf-annotator) .icon-button {
   width: 32px;
   height: 32px;
@@ -267,10 +252,6 @@
   }
 }
 @container annotation-editor (max-width: 950px) {
-  :where(.pl-pdf-annotator) .toolbar {
-    padding: 0.5rem;
-    gap: 0.25rem;
-  }
   :where(.pl-pdf-annotator) .page-viewport {
     padding: 1rem 1.5rem;
   }
@@ -280,10 +261,10 @@
 }
 @container annotation-editor (max-width: 37rem) {
   /* Wrap the drawing tools beside the sidebar toggle instead of below it. */
-  :where(.pl-pdf-annotator) .toolbar [role='group'] {
+  :where(.pl-pdf-annotator) .btn-toolbar:has(> button) [role='group'] {
     max-width: calc(100% - var(--toolbar-button-size) - 0.25rem);
   }
-  :where(.pl-pdf-annotator) .toolbar > button {
+  :where(.pl-pdf-annotator) .btn-toolbar > button {
     align-self: start;
   }
   :where(.pl-pdf-annotator) .view-controls {
@@ -336,17 +317,12 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
 
-.annotation-header-tools {
-  grid-column: 2 / -1;
-}
-
 @container annotation-editor (max-width: 36rem) {
   .submission-file-annotation-editor > header {
     grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .annotation-type-switcher,
-  .annotation-header-tools {
+  .annotation-type-switcher {
     grid-column: 1 / -1;
   }
 }
@@ -366,6 +342,30 @@
 @container manual-grading (max-width: 1099.98px) {
   .submission-file-annotation-editor:has(.editor-shell) {
     height: max(38rem, 76dvh);
+  }
+}
+
+:where(.submission-file-annotation-editor) .btn-toolbar {
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  --toolbar-button-size: 2.5rem;
+}
+:where(.submission-file-annotation-editor) .btn-toolbar :is(.btn, .dropdown-item) {
+  --bs-btn-border-radius: var(--bs-border-radius);
+  min-width: var(--toolbar-button-size);
+  min-height: var(--toolbar-button-size);
+}
+@media (any-pointer: coarse) {
+  :where(.submission-file-annotation-editor) .btn-toolbar {
+    --toolbar-button-size: 2.75rem;
+  }
+}
+@container annotation-editor (max-width: 950px) {
+  :where(.submission-file-annotation-editor) .btn-toolbar {
+    padding: 0.5rem;
+    gap: 0.25rem;
   }
 }
 
@@ -411,13 +411,9 @@
   scrollbar-gutter: stable;
 }
 
-.annotation-passage-files form:not(:focus-within) .annotation-search-miss {
-  display: none;
-}
-
-/* Keep search results clear of the sticky filename and search field. */
+/* Keep linked annotations clear of the sticky filename. */
 .annotation-passage-files [data-rich-active] {
-  scroll-margin-block: 5rem 1rem;
+  scroll-margin-block: 3.5rem 1rem;
 }
 
 .annotation-passage-files > section + section {

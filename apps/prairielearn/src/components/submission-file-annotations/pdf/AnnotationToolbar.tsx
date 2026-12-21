@@ -44,11 +44,19 @@ export function AnnotationToolbar({
   onRotate?: () => void;
   onClear: (scope: 'page' | 'all') => void;
 }) {
-  const { current, tool, brush, setBrush, stamp, setStamp, pendingFileName } = usePdfWorkspace();
+  const {
+    current,
+    tool,
+    brush,
+    setBrush,
+    stamp,
+    setStamp,
+    pendingFileName,
+    hasMultiplePages,
+    clearMenu,
+  } = usePdfWorkspace();
   const brushProps = { annotation, onBrushChange: setBrush, onBrushCommit };
-  const hasMultiplePages = doc.document.pages.length > 1;
-  const canClearAll =
-    !pendingFileName && Object.values(doc.annotations).some((marks) => marks.length);
+  const unavailable = clearMenu.annotated.find((section) => !section.clearAnnotations);
   const canClearPage = !pendingFileName && getPageAnnotations(doc, current.page).length > 0;
   const clearMenuId = useId();
   const toolTooltipId = useId();
@@ -59,11 +67,11 @@ export function AnnotationToolbar({
     className: 'clear-annotations-button',
     title: clearButtonText,
     'aria-label': clearButtonText,
-    disabled: !canClearAll,
+    disabled: !!pendingFileName || !clearMenu.annotated.length,
   } as const;
   const clearLabel = (
     <>
-      <Icon name="trash" size={20} />
+      <Icon name="eraser" size={20} />
       <span>{clearButtonText}</span>
     </>
   );
@@ -174,7 +182,7 @@ export function AnnotationToolbar({
         )}
         <DownloadOriginalFile {...originalFile} />
         {hasMultiplePages ? (
-          <Dropdown align="end">
+          <Dropdown align="end" onToggle={clearMenu.onToggle}>
             <Dropdown.Toggle id={clearMenuId} {...clearButtonProps}>
               {clearLabel}
             </Dropdown.Toggle>
@@ -190,11 +198,18 @@ export function AnnotationToolbar({
               <Dropdown.Item
                 as="button"
                 type="button"
-                disabled={!canClearAll}
+                disabled={clearButtonProps.disabled || !!unavailable}
                 onClick={() => onClear('all')}
               >
                 Clear annotations from all pages
               </Dropdown.Item>
+              {unavailable && (
+                <Dropdown.ItemText className="small text-body-secondary">
+                  {unavailable.error
+                    ? `Could not open ${unavailable.fileName}.`
+                    : 'Loading annotated files…'}
+                </Dropdown.ItemText>
+              )}
             </Dropdown.Menu>
           </Dropdown>
         ) : (

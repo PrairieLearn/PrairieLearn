@@ -30,6 +30,7 @@ export interface PdfSection {
   fileName: string;
   loaded?: LoadedPdf;
   document?: AnnotationDocument;
+  clearAnnotations?: () => void;
   error?: boolean;
 }
 

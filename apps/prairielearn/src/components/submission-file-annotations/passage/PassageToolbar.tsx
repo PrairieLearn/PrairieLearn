@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import Button from 'react-bootstrap/Button';
+import ButtonToolbar from 'react-bootstrap/ButtonToolbar';
 
 import { ColorPicker, INK_COLORS } from '../ColorPicker.js';
 import { Icon } from '../Icon.js';
@@ -20,42 +21,41 @@ const tools = [
 ] as const;
 
 export function PassageToolbar({
-  label: toolbarLabel,
   sidebarToggle,
   value,
   onChange,
 }: {
-  label: string;
   sidebarToggle: ReactNode;
   value: PassageTools;
   onChange: (tools: PassageTools) => void;
 }) {
   return (
-    <div
-      className="passage-toolbar d-flex flex-wrap gap-1 mt-2"
-      role="toolbar"
-      aria-label={toolbarLabel}
+    <ButtonToolbar
+      className="passage-toolbar bg-body-tertiary border rounded mb-3"
+      aria-label="Text annotation tools"
     >
       {sidebarToggle}
-      {tools.map(({ id, label, icon }) => (
-        <Button
-          key={id}
-          size="sm"
-          variant={value.tool === id ? 'primary' : 'outline-secondary'}
-          aria-label={label}
-          aria-pressed={value.tool === id}
-          title={label}
-          onClick={() => onChange({ ...value, tool: id })}
-        >
-          <Icon name={icon} size={14} />
-          <span>{label}</span>
-        </Button>
-      ))}
-      <ColorPicker
-        label="Highlight color"
-        color={value.highlightColor}
-        onChange={(highlightColor) => onChange({ tool: 'highlight', highlightColor })}
-      />
-    </div>
+      <div className="d-flex flex-wrap gap-1">
+        {tools.map(({ id, label, icon }) => (
+          <Button
+            key={id}
+            size="sm"
+            variant={value.tool === id ? 'primary' : 'outline-secondary'}
+            aria-label={label}
+            aria-pressed={value.tool === id}
+            title={label}
+            onClick={() => onChange({ ...value, tool: id })}
+          >
+            <Icon name={icon} size={14} />
+            <span>{label}</span>
+          </Button>
+        ))}
+        <ColorPicker
+          label="Highlight color"
+          color={value.highlightColor}
+          onChange={(highlightColor) => onChange({ tool: 'highlight', highlightColor })}
+        />
+      </div>
+    </ButtonToolbar>
   );
 }

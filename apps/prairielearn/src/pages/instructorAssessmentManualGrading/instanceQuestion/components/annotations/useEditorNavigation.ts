@@ -10,7 +10,7 @@ import {
 import type { EditorFile, OpenDraft, SubmissionFileEditorProps } from './types.js';
 
 function editorKey(file: EditorFile) {
-  return usesPassageAnnotations(file.kind) ? file.kind : 'documents';
+  return usesPassageAnnotations(file.kind) ? 'text' : 'documents';
 }
 
 const selectionParsers = {
