@@ -36,6 +36,10 @@ function submissionCodeLanguage(name: string) {
   return null;
 }
 
+export function usesPassageAnnotations(kind: SubmissionAnnotationKind): kind is 'html' | 'code' {
+  return kind === 'html' || kind === 'code';
+}
+
 export function getSubmissionAnnotationKind({
   name,
   mimetype,
