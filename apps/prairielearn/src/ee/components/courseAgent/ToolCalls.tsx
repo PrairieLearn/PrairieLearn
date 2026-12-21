@@ -19,6 +19,10 @@ const isCourseData = (call: ToolCall) =>
 const usesSkills = (call: ToolCall) => call.kind === 'command' && call.command.includes(SKILLS_DIR);
 
 const PreviewArgumentsSchema = z.object({ question: z.string().min(1) });
+const PreviewSubmissionArgumentsSchema = z.object({
+  instance_question_id: z.string().min(1).optional(),
+  submission_id: z.string().min(1).optional(),
+});
 
 /** Each verb a step can take, as staff read it while the step runs and once it is done. */
 const VERBS = {
@@ -244,6 +248,34 @@ function classify(call: ToolCall): Action[] {
             subject: question ? ['question ', { code: question, title: question }] : ['a question'],
             tally: question ? { noun: 'question', id: question } : { words: 'a question' },
             showsArguments: Boolean(question),
+          },
+        ];
+      }
+      if (call.server === null && call.tool === 'preview_submission') {
+        let label: string | undefined;
+        let id: string | undefined;
+        try {
+          const parsed = PreviewSubmissionArgumentsSchema.safeParse(
+            JSON.parse(call.arguments.text),
+          );
+          if (parsed.success) {
+            if (parsed.data.submission_id) {
+              label = `#${parsed.data.submission_id}`;
+              id = `submission:${parsed.data.submission_id}`;
+            } else if (parsed.data.instance_question_id) {
+              label = `#${parsed.data.instance_question_id}`;
+              id = `instance_question:${parsed.data.instance_question_id}`;
+            }
+          }
+        } catch {
+          // Arguments are still streaming or malformed.
+        }
+        return [
+          {
+            verb: 'view',
+            subject: label ? ['submission ', { code: label }] : ['a submission'],
+            tally: id ? { noun: 'submission', id } : { words: 'a submission' },
+            showsArguments: Boolean(label),
           },
         ];
       }

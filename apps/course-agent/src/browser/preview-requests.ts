@@ -87,13 +87,15 @@ export function isPublicPreviewAssetPath(
   return PUBLIC_STATIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
-/** Whether `method` and `pathname` target an allowed question-preview route in `courseId`. */
+/** Whether `method` and `pathname` target an allowed preview route in `courseId`. */
 export function isAllowedCoursePreviewPath(courseId: string, method: string, pathname: string) {
   if (!pathname.startsWith('/') || pathname.startsWith('//') || pathname.includes('\\')) {
     return false;
   }
   const prefix = `/pl/course/${courseId}/course_agent/tools/preview/`;
-  return pathname.startsWith(prefix) && ['GET', 'HEAD', 'POST'].includes(method);
+  if (!pathname.startsWith(prefix)) return false;
+  if (method === 'GET' || method === 'HEAD') return true;
+  return method === 'POST' && pathname.startsWith(`${prefix}question/`);
 }
 
 /** Strip upstream cookies and rewrite same-origin redirects onto `http://preview.internal`. */

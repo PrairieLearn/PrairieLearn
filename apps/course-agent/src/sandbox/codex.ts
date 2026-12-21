@@ -133,6 +133,38 @@ const PreviewQuestionArguments = z.strictObject({
 });
 type PreviewQuestionRequest = z.infer<typeof PreviewQuestionArguments>;
 
+const PreviewSubmissionArguments = z
+  .strictObject({
+    instance_question_id: z
+      .string()
+      .regex(/^\d+$/)
+      .optional()
+      .describe(
+        'ID of the student question attempt, from id in instance_questions, to open its latest submission. Give either this or submission_id.',
+      ),
+    submission_id: z
+      .string()
+      .regex(/^\d+$/)
+      .optional()
+      .describe(
+        'ID of a specific student submission, from id in submissions. Give either this or instance_question_id.',
+      ),
+  })
+  .check((ctx) => {
+    if (
+      (ctx.value.instance_question_id !== undefined) ===
+      (ctx.value.submission_id !== undefined)
+    ) {
+      ctx.issues.push({
+        code: 'custom',
+        input: ctx.value,
+        path: ['instance_question_id'],
+        message: 'Give either instance_question_id or submission_id, not both.',
+      });
+    }
+  });
+export type PreviewSubmissionRequest = z.infer<typeof PreviewSubmissionArguments>;
+
 /**
  * Filler that agents send instead of a real report, from Sentry's `submit_feedback_to_sentry_team`
  * tool: https://github.com/getsentry/toolkit/blob/main/packages/mcp-core/src/tools/catalog/submit-feedback-to-sentry-team.ts
@@ -201,6 +233,7 @@ export interface CourseTools {
   browserSpec(): Promise<{ description: string; inputSchema: JsonValue }>;
   browserTool(code: string): Promise<ToolReply>;
   previewQuestion(request: PreviewQuestionRequest): Promise<ToolReply>;
+  previewSubmission(request: PreviewSubmissionRequest): Promise<ToolReply>;
   requestCourseAction(request: CourseActionRequest): Promise<ToolReply>;
 }
 /**
@@ -476,6 +509,11 @@ export class CodexAppServerClient {
         if (!request.success) return invalidArguments(request.error);
         return await replyWithError(() => this.courseTools.previewQuestion(request.data));
       }
+      case previewSubmissionTool.name: {
+        const request = PreviewSubmissionArguments.safeParse(call.data.arguments);
+        if (!request.success) return invalidArguments(request.error);
+        return await replyWithError(() => this.courseTools.previewSubmission(request.data));
+      }
       case requestChangesTool.name: {
         // The tool is offered only when reviews are handled, so this call is a protocol error.
         if (!this.onReview) throw new Error('Review handling is not configured');
@@ -602,11 +640,12 @@ export class CodexAppServerClient {
               courseDataTool,
               migrateAssessmentAllowAccessTool,
               previewQuestionTool,
+              previewSubmissionTool,
               {
                 type: 'namespace',
                 name: 'question_browser',
                 description:
-                  'Inspect and interact with the synced question opened by preview_question.',
+                  'Inspect and interact with the question or student submission opened by preview_question or preview_submission.',
                 tools: [
                   { type: 'function', name: 'run', ...(await this.courseTools.browserSpec()) },
                 ],
@@ -891,6 +930,14 @@ const previewQuestionTool = {
   description:
     'Open a synced question in a fresh browser page. Returns sync and HTML diagnostics. Use question_browser.run to inspect the active tab. Replaces the current page. Save and sync edits with request_changes first.',
   inputSchema: toolInputSchema(PreviewQuestionArguments),
+} satisfies DynamicToolSpec;
+
+const previewSubmissionTool = {
+  type: 'function',
+  name: 'preview_submission',
+  description:
+    'Open one student submission (by instance_question_id or submission_id) read-only in manual grading view, including rendered submitted files, drawings, autograder feedback, and the reference answer. Use question_browser.run to read the page or capture screenshots. Replaces the current page.',
+  inputSchema: toolInputSchema(PreviewSubmissionArguments),
 } satisfies DynamicToolSpec;
 
 /**

@@ -7,6 +7,10 @@ import { z } from 'zod';
 import type { JsonValue } from '../../generated/types/serde_json/JsonValue.js';
 import type { PrairieLearnContext } from '../conversation/prairielearn.js';
 import { resolveQuestionPreview } from '../conversation/question-preview.js';
+import {
+  type SubmissionPreviewTarget,
+  resolveSubmissionPreview,
+} from '../conversation/submission-preview.js';
 import { logEvent } from '../monitoring.js';
 import type { ToolReply } from '../sandbox/codex.js';
 
@@ -26,6 +30,7 @@ export class QuestionPreviewSession {
   private browser?: Browser;
   private openedAt = 0;
   private lastActivityAt = 0;
+  private reopenTool: 'preview_question' | 'preview_submission' = 'preview_question';
   private local?: Awaited<ReturnType<typeof attachLocalRouting>>;
   private pending = Promise.resolve();
   private readonly abort = new AbortController();
@@ -76,9 +81,23 @@ export class QuestionPreviewSession {
   }
 
   open(question: string) {
+    return this.openPage('preview_question', () => resolveQuestionPreview(this.context, question));
+  }
+
+  openSubmission(target: SubmissionPreviewTarget) {
+    return this.openPage('preview_submission', () =>
+      resolveSubmissionPreview(this.context, target),
+    );
+  }
+
+  private openPage(
+    reopenTool: 'preview_question' | 'preview_submission',
+    resolve: () => Promise<{ path: string; assetsPrefix?: string; text: string }>,
+  ) {
     return this.run(async () => {
       await this.closePreview('replaced');
-      const preview = await resolveQuestionPreview(this.context, question);
+      const preview = await resolve();
+      this.reopenTool = reopenTool;
       const url = new URL(preview.path, PREVIEW_ORIGIN);
       if (
         url.origin !== PREVIEW_ORIGIN ||
@@ -191,7 +210,7 @@ export class QuestionPreviewSession {
       // The SDK can replace an expired browser with a blank tab. Only open() can restore a preview.
       if (Date.now() - this.lastActivityAt >= PREVIEW_IDLE_MS) {
         await this.closePreview('idle');
-        return { success: false, text: 'Preview expired. Call preview_question again.' };
+        return { success: false, text: `Preview expired. Call ${this.reopenTool} again.` };
       }
       const tool = this.tool();
       const output = await tool.execute({ code }, { abortSignal: this.abort.signal });

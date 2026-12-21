@@ -658,6 +658,20 @@ export const QuestionPreviewResponseSchema = z.object({
 
 export type QuestionPreviewResponse = z.infer<typeof QuestionPreviewResponseSchema>;
 
+export const SubmissionPreviewResponseSchema = z.object({
+  courseInstanceShortName: z.string(),
+  assessmentTid: z.string().nullable(),
+  qid: z.string().nullable(),
+  title: z.string().nullable(),
+  instanceQuestionId: z.string(),
+  variantId: z.string(),
+  submissionId: z.string(),
+  previewPath: z.string().startsWith('/pl/'),
+  assetsPrefix: z.string().startsWith('/').optional(),
+});
+
+export type SubmissionPreviewResponse = z.infer<typeof SubmissionPreviewResponseSchema>;
+
 export function normalizeQuestionQid(raw: string): string {
   const stripped = raw.trim().replace(/^\/+|\/+$/g, '');
   if (stripped === 'questions') return '';

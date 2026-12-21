@@ -11,6 +11,7 @@ import {
 } from '../browser/preview-requests.js';
 
 import { resolveQuestionPreview } from './question-preview.js';
+import { resolveSubmissionPreview } from './submission-preview.js';
 
 describe('question preview helpers', () => {
   it('normalizes question directory paths including bare questions/', () => {
@@ -92,6 +93,20 @@ describe('question preview helpers', () => {
     expect(
       isAllowedCoursePreviewPath(
         '10',
+        'GET',
+        '/pl/course/10/course_agent/tools/preview/instance_question/412',
+      ),
+    ).toBe(true);
+    expect(
+      isAllowedCoursePreviewPath(
+        '10',
+        'POST',
+        '/pl/course/10/course_agent/tools/preview/instance_question/412',
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedCoursePreviewPath(
+        '10',
         'POST',
         '/pl/course/10/course_agent/tools/actions/close_issues',
       ),
@@ -144,6 +159,34 @@ describe('question preview helpers', () => {
       expect(preview.text).toContain('version synced to PrairieLearn');
       expect(preview.text).toContain('warning');
       expect(preview.text).toContain('invalid');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('resolves read-only student submission previews', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({
+        courseInstanceShortName: 'Sp26',
+        assessmentTid: 'hw1',
+        qid: 'addVectors',
+        title: 'Add vectors',
+        instanceQuestionId: '412',
+        variantId: '701',
+        submissionId: '891',
+        previewPath:
+          '/pl/course/1/course_agent/tools/preview/instance_question/412?variant_id=701&submission_id=891',
+      }),
+    );
+    try {
+      const preview = await resolveSubmissionPreview(
+        { courseId: '1', plUrl: 'https://pl.test', serviceToken: 'test', conversationId: 'id' },
+        { instance_question_id: '412' },
+      );
+      expect(preview.path).toBe(
+        '/pl/course/1/course_agent/tools/preview/instance_question/412?variant_id=701&submission_id=891',
+      );
+      expect(preview.text).toContain('Sp26 / hw1 · instance_question 412 · submission 891');
     } finally {
       spy.mockRestore();
     }

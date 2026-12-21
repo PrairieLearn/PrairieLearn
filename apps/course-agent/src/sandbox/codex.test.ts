@@ -33,6 +33,10 @@ const unusedCourseTools: CourseTools = {
     success: false,
     text: 'Not used in this test',
   }),
+  previewSubmission: async (): Promise<ToolReply> => ({
+    success: false,
+    text: 'Not used in this test',
+  }),
   requestCourseAction: async (_request: CourseActionRequest): Promise<ToolReply> => ({
     success: false,
     text: 'Not used in this test',
@@ -521,6 +525,12 @@ describe('course agent turns', () => {
         success: true,
         text: `Rendered question (${question})`,
       })),
+      previewSubmission: vi.fn(
+        async (req: { instance_question_id?: string; submission_id?: string }) => ({
+          success: true,
+          text: `Rendered submission (${req.submission_id ?? req.instance_question_id})`,
+        }),
+      ),
     };
     const { native, commands, emit } = runner({ courseTools });
     await native.connect();
@@ -532,6 +542,7 @@ describe('course agent turns', () => {
         { name: 'get_course_data' },
         { name: 'migrate_assessment_allow_access' },
         { name: 'preview_question' },
+        { name: 'preview_submission' },
         {
           type: 'namespace',
           name: 'question_browser',
@@ -568,10 +579,13 @@ describe('course agent turns', () => {
     call(16, 'run', { code: 'async () => 42' }, 'question_browser');
     call(17, 'run', { code: '' }, 'question_browser');
     call(18, 'run', { code: 42 }, 'question_browser');
+    call(19, 'preview_submission', { instance_question_id: '412' });
+    call(20, 'preview_submission', { instance_question_id: '412', submission_id: '891' });
     const replies = () => commands.filter((command) => 'result' in command);
-    await vi.waitFor(() => expect(replies()).toHaveLength(9));
+    await vi.waitFor(() => expect(replies()).toHaveLength(11));
     expect(courseTools.listCourseDatasets).toHaveBeenCalledOnce();
     expect(courseTools.previewQuestion).toHaveBeenCalledWith({ question: 'addVectors' });
+    expect(courseTools.previewSubmission).toHaveBeenCalledWith({ instance_question_id: '412' });
     expect(courseTools.getCourseData).toHaveBeenCalledWith({
       dataset: 'submissions',
       filters: [{ column: 'score', op: 'lt', value: 0.5 }],
@@ -859,6 +873,7 @@ describe('course agent turns', () => {
           { name: 'get_course_data' },
           { name: 'migrate_assessment_allow_access' },
           { name: 'preview_question' },
+          { name: 'preview_submission' },
           {
             type: 'namespace',
             name: 'question_browser',

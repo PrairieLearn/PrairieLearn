@@ -744,4 +744,66 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     const denied = await fetch(previewUrl, { headers: editor });
     assert.equal(denied.status, 403);
   });
+
+  test('resolves and renders student submissions read-only without PII and enforces Student Data Viewer', async function () {
+    const toolsUrl = `${locals.baseUrl}/course/1/course_agent/tools`;
+    const [studentSub] = await getRows(`${dataUrl}/submissions`, owner, {
+      select: ['id', 'instance_question_id'],
+      filters: [{ column: 'qid', op: 'eq', value: 'addNumbers' }],
+      limit: 1,
+    });
+    const submissionId = z.string().parse(studentSub.id);
+    const instanceQuestionId = z.string().parse(studentSub.instance_question_id);
+
+    const noStudentData = await staffHeaders('sub-preview-no-sdv@example.com', 'Owner');
+    const deniedResolve = await post(`${toolsUrl}/preview_submission`, noStudentData, {
+      instance_question_id: instanceQuestionId,
+    });
+    assert.equal(deniedResolve.status, 403);
+    assert.include((await deniedResolve.json()).message, 'Student Data Viewer');
+
+    const [unansweredIq] = await getRows(`${dataUrl}/instance_questions`, owner, {
+      select: ['id'],
+      filters: [
+        { column: 'course_instance_id', op: 'eq', value: sp15Id },
+        { column: 'status', op: 'eq', value: 'unanswered' },
+      ],
+      limit: 1,
+    });
+    const unansweredRes = await post(`${toolsUrl}/preview_submission`, owner, {
+      instance_question_id: z.string().parse(unansweredIq.id),
+    });
+    assert.equal(unansweredRes.status, 400);
+
+    const resolved = await post(`${toolsUrl}/preview_submission`, owner, {
+      submission_id: submissionId,
+    });
+    assert.equal(resolved.status, 200);
+    const meta = await resolved.json();
+    assert.equal(meta.instanceQuestionId, instanceQuestionId);
+    assert.equal(meta.submissionId, submissionId);
+    assert.equal(meta.qid, 'addNumbers');
+
+    const previewUrl = `${locals.siteUrl}${meta.previewPath}`;
+    assert.equal((await fetch(previewUrl, { headers: noStudentData })).status, 403);
+    assert.equal((await fetch(previewUrl, { method: 'POST', headers: owner })).status, 405);
+
+    const pageRes = await fetch(previewUrl, { headers: owner });
+    assert.equal(pageRes.status, 200);
+    assert.isNull(pageRes.headers.get('set-cookie'));
+    const html = await pageRes.text();
+    assert.include(html, 'question-container');
+    assert.include(html, 'Submitted answer');
+    assert.include(html, 'Correct answer');
+    assert.include(html, String(locals.variant.true_answer.c));
+    assert.notInclude(html, 'Save &amp; Grade');
+    if (config.authUid) assert.notInclude(html, config.authUid);
+    if (config.authName) assert.notInclude(html, config.authName);
+    const jsonMatch = /<div hidden class="question-data">([^<]+)<\/div>/.exec(html);
+    if (jsonMatch) {
+      const decodedJson = decodeURIComponent(Buffer.from(jsonMatch[1], 'base64').toString('utf8'));
+      if (config.authUid) assert.notInclude(decodedJson, config.authUid);
+      if (config.authName) assert.notInclude(decodedJson, config.authName);
+    }
+  });
 });

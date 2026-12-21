@@ -235,7 +235,8 @@ export function toolCallFromItem(
       // Snapshots and images belong to the model. Keep browser errors in the activity feed.
       const browser =
         item.namespace === 'question_browser' ||
-        (item.namespace === null && item.tool === 'preview_question');
+        (item.namespace === null &&
+          (item.tool === 'preview_question' || item.tool === 'preview_submission'));
       const output =
         browser && item.success !== false
           ? undefined
