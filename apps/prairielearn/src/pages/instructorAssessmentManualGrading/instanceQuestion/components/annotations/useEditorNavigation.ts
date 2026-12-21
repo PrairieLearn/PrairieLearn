@@ -62,7 +62,7 @@ export function useEditorNavigation(
           return;
         }
         // Files in the same editor share a mounted view, so discarding must reset it too.
-        if (file && requestedFile && file.kind === requestedFile.kind) {
+        if (file && requestedFile) {
           setReload((value) => value + 1);
         }
       }
@@ -142,7 +142,7 @@ export function useEditorNavigation(
   return {
     file,
     draftRef,
-    editorKey: file && `${file.kind}:${reload}`,
+    editorKey: reload,
     leaving: requestedFile !== file,
     initialRubricItemId: openAt && openAt.file === file ? openAt.rubricItemId : undefined,
     selectFile,

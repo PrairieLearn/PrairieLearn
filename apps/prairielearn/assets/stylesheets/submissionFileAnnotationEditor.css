@@ -83,17 +83,12 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
 
-.annotation-header-tools {
-  grid-column: 2 / -1;
-}
-
 @container annotation-editor (max-width: 36rem) {
   .submission-file-annotation-editor > header {
     grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .annotation-type-switcher,
-  .annotation-header-tools {
+  .annotation-type-switcher {
     grid-column: 1 / -1;
   }
 }
@@ -107,6 +102,30 @@
 @container manual-grading (min-width: 1100px) {
   .instance-question-manual-grading-question > #manual-grading-editor:not(:empty) {
     height: 100%;
+  }
+}
+
+:where(.submission-file-annotation-editor) .btn-toolbar {
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  --toolbar-button-size: 2.5rem;
+}
+:where(.submission-file-annotation-editor) .btn-toolbar :is(.btn, .dropdown-item) {
+  --bs-btn-border-radius: var(--bs-border-radius);
+  min-width: var(--toolbar-button-size);
+  min-height: var(--toolbar-button-size);
+}
+@media (any-pointer: coarse) {
+  :where(.submission-file-annotation-editor) .btn-toolbar {
+    --toolbar-button-size: 2.75rem;
+  }
+}
+@container annotation-editor (max-width: 950px) {
+  :where(.submission-file-annotation-editor) .btn-toolbar {
+    padding: 0.5rem;
+    gap: 0.25rem;
   }
 }
 

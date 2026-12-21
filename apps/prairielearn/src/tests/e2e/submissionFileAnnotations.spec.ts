@@ -416,7 +416,7 @@ test('previews notebooks by attempt and reviews code files together with inline 
   await expect(page.getByRole('group', { name: 'Annotation type' })).toHaveCount(0);
   const popover = page.getByRole('dialog', { name: /^Comment on lines? / });
   await page
-    .getByRole('navigation', { name: 'Code files' })
+    .getByRole('navigation', { name: 'Text', exact: true })
     .getByRole('button', { name: 'fib.py', exact: true })
     .click();
   await expect(pythonAnswer).toBeInViewport();
@@ -544,7 +544,7 @@ test('loads nearby code files and saves offscreen comments in a large submission
   await expect(last).toBeInViewport();
   expect(loads).toBeLessThanOrEqual(4);
 
-  const sidebar = page.getByRole('navigation', { name: 'Code files' });
+  const sidebar = page.getByRole('navigation', { name: 'Text', exact: true });
   const first = file('fib.py');
   const jumpToFirst = sidebar.getByRole('button', { name: 'fib.py', exact: true });
   await jumpToFirst.click();

@@ -68,6 +68,7 @@ export function PassagePopover({
   const closeRef = useRef<HTMLButtonElement>(null);
   const root = answerRef.current;
   const pane = editing ? (root?.closest('section') ?? undefined) : undefined;
+  const source = editing ? codeSource : undefined;
 
   const dismiss = useEffectEvent(onClose);
 
@@ -104,7 +105,6 @@ export function PassagePopover({
         field.focus({ preventScroll: true });
       }
     };
-    const inCodeReview = !!pane?.closest('.annotation-code-files');
     const position: VirtualElement = {
       contextElement: root,
       getBoundingClientRect: () => range.getBoundingClientRect(),
@@ -130,7 +130,7 @@ export function PassagePopover({
           inline(),
           offset(8),
           // Let shift handle horizontal overflow so a wide code comment doesn't cover the toolbar.
-          flip({ padding: 8, boundary, crossAxis: !inCodeReview }),
+          flip({ padding: 8, boundary, crossAxis: source == null }),
           shift({ padding: 8, boundary, crossAxis: true }),
           arrow({ element: pointer, padding: 10 }),
           hide(),
@@ -160,9 +160,8 @@ export function PassagePopover({
       owner.removeEventListener('keydown', handleKey);
       stop();
     };
-  }, [root, pane, anchor, focusOnOpen]);
+  }, [root, pane, anchor, focusOnOpen, source]);
 
-  const source = editing ? codeSource : undefined;
   // Only walk the source when the selection changes, not on each comment keystroke.
   const lines = useMemo(() => {
     if (source == null) return;
