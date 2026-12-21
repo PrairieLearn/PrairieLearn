@@ -12,8 +12,13 @@ import { selectOptionalAssessmentInCourse } from '../models/assessment.js';
 import { selectLiveQuestionsByQids } from '../models/question.js';
 import { type AssessmentJson, AssessmentJsonSchema } from '../schemas/infoAssessment.js';
 import { type QuestionJson } from '../schemas/infoQuestion.js';
+import { infoAssessment } from '../schemas/jsonSchemas.js';
 
-import { loadAssessmentForStructureSync, loadAuthoredAssessmentSetNames } from './course-db.js';
+import {
+  loadAuthoredAssessmentSetNames,
+  loadInfoFile,
+  validateAssessmentForStructureSync,
+} from './course-db.js';
 import { validateAccessControl } from './fromDisk/accessControl.js';
 import { planDefaultModuleChange } from './fromDisk/assessmentModules.js';
 import { preValidateAssessmentPreferences } from './fromDisk/assessments.js';
@@ -132,22 +137,15 @@ export async function planAssessmentEditSync({
     return null;
   }
 
-  const qids = collectAssessmentQids(parsed.data);
-  if (hasExternalDependencies(parsed.data, qids)) return null;
   if (change.titleOnly) {
+    if (hasExternalDependencies(parsed.data, collectAssessmentQids(parsed.data))) return null;
     return { kind: 'title' as const, assessmentId: target.assessment.id, title: parsed.data.title };
   }
 
   const previous = AssessmentJsonSchema.safeParse(change.before);
   if (
     !previous.success ||
-    hasExternalDependencies(previous.data, collectAssessmentQids(previous.data)) ||
-    target.assessment.share_source_publicly ||
-    target.course_instance.share_source_publicly ||
-    target.course_instance.sync_errors ||
-    target.assessment.team_work ||
-    parsed.data.groups ||
-    parsed.data.groupWork
+    hasExternalDependencies(previous.data, collectAssessmentQids(previous.data))
   ) {
     return null;
   }
@@ -216,8 +214,6 @@ export async function planAssessmentEditSync({
   const prepared = await prepareLocalAssessmentStructure({
     course,
     target,
-    filePath: path.relative(course.path, edit.infoPath),
-    data: parsed.data,
     sharingEnabled,
     typeChanged,
   });
@@ -242,18 +238,14 @@ export async function planAssessmentEditSync({
 export async function prepareLocalAssessmentStructure({
   course,
   target,
-  filePath,
-  data,
   sharingEnabled,
-  proposedPreferences,
+  proposedQuestionPreferences,
   typeChanged = false,
 }: {
   course: Course;
   target: NonNullable<Awaited<ReturnType<typeof selectOptionalAssessmentInCourse>>>;
-  filePath: string;
-  data: AssessmentJson;
   sharingEnabled: boolean;
-  proposedPreferences?: ReadonlyMap<string, QuestionJson['preferences']>;
+  proposedQuestionPreferences?: ReadonlyMap<string, QuestionJson['preferences']>;
   typeChanged?: boolean;
 }) {
   const { assessment: row, course_instance: instance } = target;
@@ -262,31 +254,46 @@ export async function prepareLocalAssessmentStructure({
     !instance.short_name ||
     row.sync_errors ||
     instance.sync_errors ||
-    row.uuid !== data.uuid.toLowerCase() ||
-    (row.type !== data.type && !typeChanged) ||
     row.share_source_publicly ||
     instance.share_source_publicly ||
-    row.team_work ||
-    data.groups ||
-    data.groupWork
+    row.team_work
   ) {
     return null;
   }
+  const filePath = path.relative(course.path, getAssessmentInfoJsonPath({ course, ...target }));
+  const raw = await loadInfoFile({ coursePath: course.path, filePath, schema: infoAssessment });
+  if (!raw?.data || infofile.hasErrors(raw)) return null;
+  const parsed = AssessmentJsonSchema.safeParse(raw.data);
+  if (!parsed.success) return null;
+  const data = parsed.data;
   const qids = collectAssessmentQids(data);
-  if (hasExternalDependencies(data, qids)) return null;
+  if (
+    row.uuid !== data.uuid.toLowerCase() ||
+    (row.type !== data.type && !typeChanged) ||
+    data.groups ||
+    data.groupWork ||
+    hasExternalDependencies(data, qids)
+  ) {
+    return null;
+  }
 
   const questions = await selectLiveQuestionsByQids(course.id, [...qids]);
   const existingQids = new Set(questions.map((question) => question.qid));
   if (
     existingQids.size !== questions.length ||
-    questions.some((question) => !question.uuid || question.sync_errors)
+    // A validated repair is applied before its dependent assessments in the same transaction.
+    questions.some(
+      (question) =>
+        !question.uuid || (question.sync_errors && !proposedQuestionPreferences?.has(question.id)),
+    )
   ) {
     return null;
   }
 
-  const assessment = await loadAssessmentForStructureSync({
+  const assessment = await validateAssessmentForStructureSync({
     coursePath: course.path,
-    filePath,
+    assessment: data,
+    rawAssessment: raw.data,
     ciid: instance.short_name,
     sharingEnabled,
     existingQids,
@@ -302,10 +309,9 @@ export async function prepareLocalAssessmentStructure({
         question.qid,
         {
           data: {
-            preferences:
-              question.qid && proposedPreferences?.has(question.qid)
-                ? proposedPreferences.get(question.qid)
-                : (question.preferences_schema ?? undefined),
+            preferences: proposedQuestionPreferences?.has(question.id)
+              ? proposedQuestionPreferences.get(question.id)
+              : (question.preferences_schema ?? undefined),
           },
         },
       ]),

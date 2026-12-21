@@ -477,6 +477,7 @@ export async function loadInfoFile<T = { uuid: string }>({
       jju.parse(contents, { mode: 'json' });
     } catch (e: any) {
       result = infofile.makeError(`Error parsing JSON: ${e.message}`);
+      result.hasJsonSyntaxError = true;
     }
 
     if (filePath !== 'infoCourse.json') {
@@ -981,7 +982,7 @@ function checkAllowAccessUids(rule: { uids?: string[] | null }): string[] {
   return warnings;
 }
 
-function validateQuestion({
+export function validateQuestion({
   question,
   sharingEnabled,
 }: {
@@ -1854,19 +1855,21 @@ function assessmentValidationContext(courseInstance: InfoFile<CourseInstanceJson
   return { courseInstanceExpired, validStudentLabelNames };
 }
 
-export async function loadAssessmentForStructureSync({
+export async function validateAssessmentForStructureSync({
   coursePath,
-  filePath,
+  rawAssessment,
+  assessment,
   ciid,
   existingQids,
   sharingEnabled,
 }: {
   coursePath: string;
-  filePath: string;
+  rawAssessment: AssessmentJsonInput;
+  assessment: AssessmentJson;
   ciid: string;
   existingQids: ReadonlySet<string>;
   sharingEnabled: boolean;
-}) {
+}): Promise<InfoFile<AssessmentJson> | null> {
   const instance = await loadAndValidateJson({
     coursePath,
     filePath: path.join('courseInstances', ciid, 'infoCourseInstance.json'),
@@ -1875,15 +1878,17 @@ export async function loadAssessmentForStructureSync({
     validate: (courseInstance) => validateCourseInstance({ courseInstance, sharingEnabled }),
   });
   if (!instance?.data || infofile.hasErrors(instance)) return null;
-  const context = assessmentValidationContext(instance);
-  return await loadAndValidateJson({
-    coursePath,
-    filePath,
-    schema: schemas.infoAssessment,
-    zodSchema: schemas.AssessmentJsonSchema,
-    validate: (assessment, rawAssessment) =>
-      validateAssessment({ assessment, rawAssessment, existingQids, sharingEnabled, ...context }),
-  });
+  return {
+    uuid: rawAssessment.uuid,
+    data: assessment,
+    ...validateAssessment({
+      assessment,
+      rawAssessment,
+      existingQids,
+      sharingEnabled,
+      ...assessmentValidationContext(instance),
+    }),
+  };
 }
 
 /**
@@ -1959,6 +1964,14 @@ function checkInvalidSharedCourseInstances(courseData: CourseData): void {
   }
 }
 
+/** Include both references even when declaring an id alongside alternatives is a validation error. */
+export function getAssessmentQidsForValidation(assessment: AssessmentJson): string[] {
+  return assessment.zones
+    .flatMap((zone) => zone.questions)
+    .flatMap((question) => [question.id, ...(question.alternatives?.map((a) => a.id) || [])])
+    .filter((qid) => qid != null);
+}
+
 function checkInvalidSharedAssessments(courseData: CourseData): void {
   for (const courseInstanceKey in courseData.courseInstances) {
     const courseInstance = courseData.courseInstances[courseInstanceKey];
@@ -1967,14 +1980,9 @@ function checkInvalidSharedAssessments(courseData: CourseData): void {
       if (!assessment.data?.shareSourcePublicly) {
         continue;
       }
-      const containsNonPublicQuestions = assessment.data.zones
-        .flatMap((zone) => zone.questions)
-        .flatMap((question) => [question.id, ...(question.alternatives?.map((a) => a.id) || [])])
+      const containsNonPublicQuestions = getAssessmentQidsForValidation(assessment.data)
         .filter(
-          (qid): qid is string =>
-            qid != null &&
-            qid in courseData.questions &&
-            !infofile.hasErrors(courseData.questions[qid]),
+          (qid) => qid in courseData.questions && !infofile.hasErrors(courseData.questions[qid]),
         )
         .map((qid) => courseData.questions[qid].data)
         .some((infoJson) => infoJson && !infoJson.sharePublicly && !infoJson.shareSourcePublicly);

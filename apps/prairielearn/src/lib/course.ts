@@ -197,7 +197,9 @@ export async function syncCourseFromDisk({
       planQuestionAssessmentSync({
         course,
         changes: questionChanges.flatMap((change) =>
-          change.kind === 'settings' && change.assessmentChange ? [change.assessmentChange] : [],
+          (change.kind === 'settings' || change.kind === 'recover') && change.assessmentChange
+            ? [change.assessmentChange]
+            : [],
         ),
         sharingEnabled: fingerprint?.features['question-sharing'] ?? false,
       }),
@@ -260,11 +262,13 @@ export async function syncCourseFromDisk({
       }
       for (const assessment of dependentAssessments) {
         await syncAssessmentEdit({ ...assessment, courseId: course.id });
-        for (const warning of assessment.assessment.warnings) job.warn(warning);
       }
       await chunks.applyPreparedChunks(course.id, prepared);
       await publishCourseSyncState(course.id, endGitHash, fingerprint);
     });
+    for (const assessment of dependentAssessments) {
+      for (const warning of assessment.assessment.warnings) job.warn(warning);
+    }
     chunks.logChunkChangesToJob(prepared.changes, job);
     if (config.devMode) flushElementCache();
     return {

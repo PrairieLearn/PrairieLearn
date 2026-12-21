@@ -73,6 +73,19 @@ export async function selectOptionalAssessmentInCourse({
   );
 }
 
+/** Live, error-free assessments that have an active question link to one of the given questions. */
+export function selectDependentAssessmentsForSync(
+  course_id: string,
+  question_ids: string[],
+  { onlySourcePublic = false } = {},
+) {
+  return queryRows(
+    sql.select_dependent_assessments_for_sync,
+    { course_id, question_ids, only_source_public: onlySourcePublic },
+    z.object({ assessment: AssessmentSchema, course_instance: CourseInstanceSchema }),
+  );
+}
+
 export async function selectAssessmentByTid({
   course_instance_id,
   tid,
@@ -327,7 +340,11 @@ export async function selectAssessmentPathsWithSyncErrors(course_id: string) {
   return await queryRows(
     sql.select_assessment_paths_with_sync_errors,
     { course_id },
-    z.object({ course_instance_short_name: z.string(), assessment_directory: z.string() }),
+    z.object({
+      course_instance_short_name: z.string(),
+      assessment_directory: z.string(),
+      sync_errors: z.string(),
+    }),
   );
 }
 

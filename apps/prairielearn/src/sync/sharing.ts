@@ -3,8 +3,10 @@ import { z } from 'zod';
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
+import type { Question } from '../lib/db-types.js';
 import { type ServerJobLogger } from '../lib/server-jobs.js';
 import { selectQuestionsUsedInOtherCourses } from '../models/question.js';
+import { selectSharingSetsForQuestion } from '../models/sharing-set.js';
 
 import { type CourseData } from './course-db.js';
 
@@ -26,6 +28,24 @@ export async function selectSharedQuestions(courseId: string): Promise<SharedQue
       share_publicly: z.boolean(),
     }),
   );
+}
+
+export async function isQuestionInSharingSet(question: Question) {
+  const sets = await selectSharingSetsForQuestion({
+    course_id: question.course_id,
+    question_id: question.id,
+  });
+  return sets.some((set) => set.in_set);
+}
+
+export async function isPrivateQuestion(question: Question, { renaming = false } = {}) {
+  if (question.share_publicly || question.share_source_publicly) return false;
+  if (renaming) {
+    // Renames must also account for previously shared rows with the same QID.
+    const shared = await selectSharedQuestions(question.course_id);
+    return !shared.some((q) => q.qid === question.qid);
+  }
+  return !(await isQuestionInSharingSet(question));
 }
 
 export async function getInvalidRenames(
