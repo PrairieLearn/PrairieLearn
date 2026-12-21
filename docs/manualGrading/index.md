@@ -10,7 +10,7 @@ Use the **Manual Grading** tab on an assessment to grade all submissions for one
 
 1. Open the assessment and select **Manual Grading**. Each question shows how many submissions still need grading.
 2. Select **Grade next submission** to start, or select a question title to [find a specific submission](#find-and-assign-submissions).
-3. Review the student's latest answer. If **Submitted files** appears in the question card, select **Review** for code or **Annotate** for a written answer, document, or image.
+3. Review the student's latest answer. If **Submitted files** appears in the question card, select **Annotate** next to the file you want to mark up.
 4. In the grading panel, enter **Points** or a **Percentage**, or [select the rubric items that apply](#grading-a-submission-using-a-rubric). For questions with automatic grading, you can also adjust the automatic score. Use **Feedback** for comments about the answer as a whole. You can format this feedback with Markdown.
 5. Finish any open comment and select **Grade**. This records the score, overall feedback, and saved annotations for this submission, then moves you to the next submission for the same question. Students can [review their feedback](../student-guide/feedback.md) when the assessment allows it.
 

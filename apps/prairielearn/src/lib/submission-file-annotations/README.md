@@ -4,7 +4,7 @@ For grader instructions, see [Annotating submissions](../../../../../docs/manual
 
 The `submission-file-annotations` feature lets staff annotate submitted documents, images, rich-text answers, and code files and return them with an individual manual grade. It is disabled by default. Enable it for a course through a feature grant, or locally with the existing `features` configuration or `options.devModeFeatures` course setting.
 
-On the manual grading page, selecting a supported filename, **Review** for code, or **Annotate** for other supported files opens the editor in the main column. Graders can download the original file from the list or the editor. The grading panel stays mounted as the grader opens, switches, or closes files. The URL query parameters `annotate` and `annotation_submission_id` identify the selected file and submission, so a refresh or shared link opens the same editor.
+On the manual grading page, selecting a supported filename or **Annotate** opens the editor in the main column. Graders can download the original file from the list or the editor. The grading panel stays mounted as the grader opens, switches, or closes files. The URL query parameters `annotate` and `annotation_submission_id` identify the selected file and submission, so a refresh or shared link opens the same editor.
 
 The page lists files from the selected submission's `submitted_answer._files`. Any producer of `_files` can supply a document. When **Submitted files** appears at the bottom of the question card, the manual grading stylesheet hides the duplicate `pl-file-upload` status list in the question and keeps upload errors visible. Each **Submitted answer** retains its `pl-file-preview` controls. Earlier attempts without a file preview still offer downloads.
 

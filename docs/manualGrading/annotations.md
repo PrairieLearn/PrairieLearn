@@ -5,13 +5,13 @@ Leave a comment on a line of code, highlight a passage in an essay, or draw on a
 ## Choose a file
 
 1. From **Manual Grading**, open a student submission. Find **Submitted files** at the bottom of the question card.
-2. Select a filename, **Review**, or **Annotate**. The editor opens at that file, with the grading panel still available.
+2. Select a filename or **Annotate**. The editor opens at that file, with the grading panel still available.
 3. [Comment on code or writing](#code-and-written-answers), [mark up a page](#documents-and-images), or [connect a comment to the rubric](#link-annotations-to-a-rubric).
 4. Finish your last comment. Select **Back** to return to the question, or [submit the grade](#return-feedback) directly from the editor.
 
 | List                 | What you can open                                                  | Action       |
 | -------------------- | ------------------------------------------------------------------ | ------------ |
-| **Code files**       | Python (`.py`) and HTML (`.htm`, `.html`) source files             | **Review**   |
+| **Code files**       | Python (`.py`) and HTML (`.htm`, `.html`) source files             | **Annotate** |
 | **Text submissions** | Written answers entered in a rich-text editor                      | **Annotate** |
 | **Other files**      | PDFs, Word documents (`.docx`), and JPEG, PNG, GIF, or WebP images | **Annotate** |
 | **Other files**      | Jupyter notebooks (`.ipynb`), including saved outputs              | **Preview**  |
@@ -125,7 +125,7 @@ When you regrade, students continue to see the last submitted feedback until you
 
 ## If something goes wrong
 
-- **Missing Review or Annotate button.** Check that you're on the latest submission, that your course supports file annotations, and that you have [Student Data Editor access](../course/index.md#student-data-access-roles). Files with duplicate names and unsupported formats can't be annotated.
+- **Missing Annotate button.** Check that you're on the latest submission, that your course supports file annotations, and that you have [Student Data Editor access](../course/index.md#student-data-access-roles). Files with duplicate names and unsupported formats can't be annotated.
 - **A file won't open.** Select **Try again** or **Download original file**. A Word preview may differ from the original. Password-protected Word documents can't be previewed. For animated images, only the first frame appears.
 - **A file is too large.** Code files and written answers can be up to 2 MiB each. Word and image previews support up to 20 MiB per file, with a 50-megapixel limit for images. The question's upload limit still applies.
 - **A selection is too long.** In code and written answers, select up to 8,000 characters at a time. Each file supports up to 500 such marks. Keep individual comments to 4,000 characters.
