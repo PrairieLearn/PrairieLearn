@@ -376,7 +376,8 @@ export async function initExpress(): Promise<Express> {
 
       (await import('./middlewares/authzWorkspaceCookieCheck.js')).default, // short-circuits if we have the workspace-authz cookie
       (await import('./middlewares/date.js')).default,
-      (await import('./middlewares/authn.js')).default, // jumps to error handler if authn fails
+      (await import('./middlewares/authn.js')).authnSession, // jumps to error handler if authn fails
+      (await import('./middlewares/selectAndAuthzPrairieTestReservation.js')).default,
       (await import('./middlewares/authzWorkspace.js')).authzWorkspaceContainer(), // jumps to error handler if authz fails
       (await import('./middlewares/authzWorkspaceCookieSet.js')).default, // sets the workspace-authz cookie
     ]);
