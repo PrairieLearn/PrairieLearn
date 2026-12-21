@@ -244,10 +244,24 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       });
       assert.isNotEmpty(rows, name);
       for (const row of rows) dataset.schema.strict().parse(row);
-      returned.push(JSON.stringify(rows));
+      if (name === 'students') {
+        assert.deepInclude(
+          rows.find((row) => row.user_id === student.id),
+          {
+            name: student.name,
+            uid: student.uid,
+            uin: student.uin,
+            email: student.email,
+          },
+        );
+        assert.deepInclude(
+          rows.find((row) => row.uid === invitedUid),
+          { user_id: null, uid: invitedUid },
+        );
+      } else {
+        returned.push(JSON.stringify(rows));
+      }
     }
-    // The exam taker, a student in a label and an extension, and an invited student: people appear
-    // in course data only by ID.
     const identities = z
       .array(z.string())
       .parse([
@@ -261,13 +275,13 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     for (const identity of identities) assert.notInclude(returned.join('\n'), identity);
   });
 
-  test('no dataset has a column that identifies a person', function () {
+  test('only the students dataset includes student identifiers', function () {
     for (const [name, dataset] of Object.entries(COURSE_DATA_DATASETS)) {
+      if (name === 'students') continue;
       for (const column of Object.keys(dataset.schema.shape)) {
         assert.notMatch(column, /(^|_)(uid|uin|email)$/, name);
       }
     }
-    assert.doesNotHaveAnyKeys(COURSE_DATA_DATASETS.students.schema.shape, ['name']);
   });
 
   test('filters, select, order, and limit narrow the rows', async function () {

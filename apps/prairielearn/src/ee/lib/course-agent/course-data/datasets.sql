@@ -309,11 +309,16 @@ SELECT
   ci.id AS course_instance_id,
   ci.short_name AS course_instance_short_name,
   e.user_id,
+  coalesce(u.name, e.pending_name) AS name,
+  coalesce(u.uid, e.pending_uid) AS uid,
+  coalesce(u.uin, e.pending_uin) AS uin,
+  coalesce(u.email, e.pending_email) AS email,
   e.status,
   e.first_joined_at
 FROM
   course_instances AS ci
   JOIN enrollments AS e ON (e.course_instance_id = ci.id)
+  LEFT JOIN users AS u ON (u.id = e.user_id)
 WHERE
   ci.course_id = $course_id
   AND ci.deleted_at IS NULL

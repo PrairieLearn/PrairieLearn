@@ -16,6 +16,6 @@ Course files hold the course's content and configuration, such as its assessment
 
 ## Students
 
-Course data identifies students and staff only by IDs, never by name, UID, or email, so you cannot find a person by name or say who an ID is.
+Look up students by name, UID, UIN, or email in the `students` dataset for the relevant course instance. Account for names written as “Last, First” or “First Last”. Ask for clarification only for missing or ambiguous matches.
 
-To look at one student, get their enrollment ID (`enrollment/<enrollment_id>`, whose `user_id` is in the `students` dataset) or attempt ID (`assessment_instance/<id>`) from the PrairieLearn page URL — either from the page context if your environment provides it, or by asking the instructor for the URL or ID from the course instance's Students or Assessment page.
+Use `user_id` to match attempts and submissions in that course instance and `enrollment_id` for labels and extensions. If you already have a student or attempt URL, use the ID in `enrollment/<enrollment_id>` or `assessment_instance/<id>` directly.

@@ -107,8 +107,7 @@ export function isStudentData(dataset: Pick<CourseDataset, 'access'>) {
  * each request, so they can change freely: a request for a dataset or column that no longer exists
  * gets an error the model can recover from.
  *
- * No dataset returns a column that identifies a person, such as a name, UID, email, or UIN, so
- * identities never leave the database. People appear only as IDs, which join rows across datasets.
+ * Student identities are available in students. Join other datasets by user_id or enrollment_id.
  */
 export const COURSE_DATA_DATASETS = {
   course_instances: dataset({
@@ -478,11 +477,9 @@ export const COURSE_DATA_DATASETS = {
     }),
     largeColumns: ['console_output'],
   }),
-  // TODO: Give the agent access to students' names, UIDs, and emails, so it can find a student
-  // the instructor names instead of sending them to the student's page.
   students: dataset({
     description:
-      'People enrolled in or invited to each course instance. Course staff are not listed. Students are identified only by enrollment_id and user_id; their names, UIDs, and emails are not available.',
+      'People enrolled in or invited to each course instance. Course staff are not listed. Look up students by name, UID, UIN, or email. For invitations without a user, these fields come from the invitation.',
     access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_students_by_course_id,
     schema: z.object({
@@ -492,6 +489,10 @@ export const COURSE_DATA_DATASETS = {
       user_id: IdSchema.nullable().describe(
         'The user, as user_id in other datasets. Null only for an invitation (invited or rejected) to someone who never joined; a former student who is invited again keeps their user_id. Use status, not user_id, to find invitations.',
       ),
+      name: z.string().nullable(),
+      uid: z.string().nullable(),
+      uin: z.string().nullable(),
+      email: z.string().nullable(),
       status: EnumEnrollmentStatusSchema.describe(
         'invited: invited but not yet joined. joined: enrolled. rejected: declined the invitation. left: left on their own. removed: removed by staff. blocked: blocked by staff.',
       ),
