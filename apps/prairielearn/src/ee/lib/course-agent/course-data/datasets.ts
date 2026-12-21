@@ -26,7 +26,7 @@ const TimestampSchema = z.iso.datetime();
 const CourseInstanceShortNameSchema = z
   .string()
   .describe("The course instance's directory name in the course files, under courseInstances/.");
-const AssessmentTidSchema = z
+const AssessmentShortNameSchema = z
   .string()
   .nullable()
   .describe("The assessment's directory within its course instance's assessments/ directory.");
@@ -140,7 +140,7 @@ export const COURSE_DATA_DATASETS = {
       id: IdSchema,
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
-      tid: AssessmentTidSchema,
+      short_name: AssessmentShortNameSchema,
       title: z.string().nullable().describe('Title of the assessment.'),
       label: z
         .string()
@@ -200,7 +200,7 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
-      assessment_tid: AssessmentTidSchema,
+      assessment_short_name: AssessmentShortNameSchema,
       question_id: IdSchema,
       qid: QidSchema,
       number: z.number().nullable().describe('Position of the question on the assessment, from 1.'),
@@ -234,7 +234,7 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
-      assessment_tid: AssessmentTidSchema,
+      assessment_short_name: AssessmentShortNameSchema,
       user_id: IdSchema.nullable().describe('Student who owns the attempt. Null for team work.'),
       team_id: IdSchema.nullable().describe(
         'Team that owns the attempt. Null for individual work.',
@@ -277,7 +277,7 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
-      assessment_tid: AssessmentTidSchema,
+      assessment_short_name: AssessmentShortNameSchema,
       assessment_instance_id: IdSchema,
       include_in_statistics: z
         .boolean()
@@ -323,7 +323,7 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
-      assessment_tid: AssessmentTidSchema,
+      assessment_short_name: AssessmentShortNameSchema,
       instance_question_id: IdSchema,
       question_id: IdSchema,
       qid: QidSchema,
@@ -362,7 +362,7 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
-      assessment_tid: AssessmentTidSchema,
+      assessment_short_name: AssessmentShortNameSchema,
       assessment_instance_id: IdSchema,
       instance_question_id: IdSchema,
       question_id: IdSchema,
@@ -440,7 +440,7 @@ export const COURSE_DATA_DATASETS = {
       assessment_id: IdSchema.nullable().describe(
         'Assessment the issue was reported in. Null when reported outside an assessment.',
       ),
-      assessment_tid: AssessmentTidSchema,
+      assessment_short_name: AssessmentShortNameSchema,
       question_id: IdSchema.nullable(),
       qid: QidSchema,
       instance_question_id: IdSchema.nullable().describe(
@@ -543,7 +543,7 @@ export function isCourseDataset(name: string): name is CourseDatasetName {
   return Object.hasOwn(COURSE_DATA_DATASETS, name);
 }
 
-const COURSE_DATA_VERSION = 1;
+const COURSE_DATA_VERSION = 2;
 
 const JsonSchemaProperty = z.looseObject({
   type: z.union([z.string(), z.array(z.string())]).optional(),
@@ -585,7 +585,7 @@ function describeColumn(name: string, property: z.infer<typeof ColumnSchema>) {
 
 function describeCourseDatasets(schema: z.infer<typeof CourseDataSchemaShape>) {
   return [
-    `Course datasets (API version ${schema.version}). IDs are strings; timestamps are ISO 8601 in UTC, so convert them to the course instance's display_timezone before grouping by day. Results carry course_instance_short_name, assessment_tid, and qid, the directory names in the course files, so filter by those rather than looking up IDs. Select the columns you need; any column can be filtered (eq, lt, lte, gt, gte, or in with a list of up to ${COURSE_DATA_MAX_IN_VALUES} values) or sorted on.`,
+    `Course datasets (API version ${schema.version}). IDs are strings; timestamps are ISO 8601 in UTC, so convert them to the course instance's display_timezone before grouping by day. Filter by directory name using short_name in course_instances and assessments, course_instance_short_name and assessment_short_name in related datasets, and qid for questions. Select the columns you need; any column can be filtered (eq, lt, lte, gt, gte, or in with a list of up to ${COURSE_DATA_MAX_IN_VALUES} values) or sorted on.`,
     ...Object.entries(schema.datasets).flatMap(([name, dataset]) => [
       '',
       `${name}: ${dataset.description}`,

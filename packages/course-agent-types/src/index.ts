@@ -461,7 +461,7 @@ export function attachmentIdOf(url: string) {
 /**
  * The PrairieLearn page an instructor was viewing when they sent a message. `page` is the page's
  * navigation key, such as `assessment.settings`. Names are the ones the agent sees in course
- * files: a course instance's directory, an assessment's `tid`, and a question's `qid`.
+ * files: the short names of course instances and assessments, and a question's `qid`.
  * `questionFromAnotherCourse` marks a shared question used from another course, whose files are
  * not in this checkout.
  *
@@ -629,7 +629,7 @@ export type NavigationTarget = z.infer<typeof NavigationTargetSchema>;
  */
 export const NavigationPartSchema = z.object({
   label: z.string().max(100),
-  /** What the page belongs to, such as `Assessment · Sp26 / hw01`. QIDs and TIDs are paths. */
+  /** What the page belongs to, such as `Assessment · Sp26 / hw01`. Question IDs and assessment short names are paths. */
   subtitle: z.string().max(4000),
   url: z.string().startsWith('/pl/').max(4000),
 });

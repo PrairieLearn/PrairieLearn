@@ -270,6 +270,28 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.doesNotHaveAnyKeys(COURSE_DATA_DATASETS.students.schema.shape, ['name']);
   });
 
+  test('filters assessments and their submissions by short name', async function () {
+    const shortName = 'exam1-automaticTestSuite';
+    const assessments = await getRows(`${dataUrl}/assessments`, owner, {
+      select: ['id', 'short_name'],
+      filters: [
+        { column: 'course_instance_short_name', op: 'eq', value: 'Sp15' },
+        { column: 'short_name', op: 'eq', value: shortName },
+      ],
+    });
+    assert.lengthOf(assessments, 1);
+    assert.equal(assessments[0].short_name, shortName);
+
+    const submissions = await getRows(`${dataUrl}/submissions`, owner, {
+      select: ['assessment_id', 'assessment_short_name'],
+      filters: [{ column: 'assessment_short_name', op: 'eq', value: shortName }],
+      order: [{ column: 'assessment_short_name', direction: 'asc' }],
+    });
+    assert.deepEqual(submissions, [
+      { assessment_id: assessments[0].id, assessment_short_name: shortName },
+    ]);
+  });
+
   test('filters, select, order, and limit narrow the rows', async function () {
     const [submission] = await getRows(`${dataUrl}/submissions`, owner, {
       select: ['id', 'mode', 'submitted_answer'],
@@ -351,6 +373,8 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     const cases = [
       ['/missing', { select }, 404, 'Unknown dataset "missing"'],
       ['/submissions', {}, 400, 'select'],
+      ['/assessments', { select: ['tid'] }, 400, '"short_name"'],
+      ['/submissions', { select: ['assessment_tid'] }, 400, '"assessment_short_name"'],
       [
         '/submissions',
         { select, filters: [{ column: 'nope', op: 'eq', value: 1 }] },
@@ -579,6 +603,10 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     });
     assert.equal(res.status, 200);
     const { actions } = await res.json();
+    const timeLimit = actions.set_assessment_instance_time_limit.input;
+    assert.include(timeLimit.required, 'assessment_short_name');
+    assert.notProperty(timeLimit.properties, 'assessment_tid');
+
     // IDs are JSON strings, and descriptions on their fields are kept.
     assert.deepInclude(actions.close_issues.input.properties.issue_ids.items, {
       type: 'string',
