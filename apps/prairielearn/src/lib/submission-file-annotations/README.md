@@ -16,7 +16,7 @@ Annotation data stays separate from submitted answers and ordinary feedback. Fil
 
 PDFs, Word documents, and raster images use the same PDF.js editor and student viewer. The editor checks the source hash and page geometry before applying marks. Coordinates use the unzoomed PDF.js viewport. Rich-text answers and source code use the passage editor, which anchors feedback to text offsets.
 
-The **Text** view shows code files followed by written answers, preserving submission order within each group. The two groups share a sidebar, toolbar, and scrollable pane. Each file keeps its own revision and draft. The editor scrolls to the requested file and loads nearby files as the grader scrolls. Grading and navigation wait for all open drafts to save.
+The **Submitted files** panel and both editors sort files alphabetically by display label within **Text** and **Documents**. The sidebar and scrollable pane use the same order. Each file keeps its own revision and draft. The editor scrolls to the requested file and loads nearby files as the grader scrolls. Grading and navigation wait for all open drafts to save.
 
 The **Documents** view lays out all PDF pages in one scrollable document and renders pages near the viewport. Each annotation belongs to one page. An unfinished comment stays on its original page as the grader scrolls or jumps between pages.
 

@@ -9,20 +9,19 @@ Leave a comment on a line of code, highlight a passage in an essay, or draw on a
 3. [Comment on code or writing](#code-and-written-answers), [mark up a page](#documents-and-images), or [connect a comment to the rubric](#link-annotations-to-a-rubric).
 4. Finish your last comment. Select **Back** to return to the question, or [submit the grade](#return-feedback) directly from the editor.
 
-| List                 | What you can open                                                  | Action       |
-| -------------------- | ------------------------------------------------------------------ | ------------ |
-| **Code files**       | Python (`.py`) and HTML (`.htm`, `.html`) source files             | **Annotate** |
-| **Text submissions** | Written answers entered in a rich-text editor                      | **Annotate** |
-| **Other files**      | PDFs, Word documents (`.docx`), and JPEG, PNG, GIF, or WebP images | **Annotate** |
-| **Other files**      | Jupyter notebooks (`.ipynb`), including saved outputs              | **Preview**  |
+| List          | What you can open                                                                                | Action       |
+| ------------- | ------------------------------------------------------------------------------------------------ | ------------ |
+| **Text**      | Python (`.py`) and HTML (`.htm`, `.html`) source files and answers written in a rich-text editor | **Annotate** |
+| **Documents** | PDFs, Word documents (`.docx`), and JPEG, PNG, GIF, or WebP images                               | **Annotate** |
+| **Documents** | Jupyter notebooks (`.ipynb`), including saved outputs                                            | **Preview**  |
 
-The list headings appear when a submission contains more than one kind of file. Notebook previews show the submitted code and saved outputs without running the notebook. Use **Download** to get an original file, including formats you can't annotate. You can give overall feedback on any file in the grading panel.
+The **Text** and **Documents** headings appear only when both lists have files. Notebook previews show the submitted code and saved outputs without running the notebook. Use **Download** to get an original file, including formats you can't annotate. You can give overall feedback on any file in the grading panel.
 
 You can annotate only the latest submission. For earlier work, [review the feedback returned on that attempt](index.md#reviewing-previous-grades).
 
 ### Move between files
 
-Opening a code file or written answer takes you to the **Text** view of **Annotate files**. Code files appear first, followed by written answers. When there are multiple files, scroll through them or choose one under **Code files** or **Text responses** in the sidebar. Use the sidebar button in the toolbar to hide or show the list.
+Each list in **Submitted files** is sorted alphabetically. The **Text** and **Documents** sidebars follow the same order. When there are multiple files, scroll through them or select a name or thumbnail in the sidebar to jump to that file. Use the sidebar button in the toolbar to hide or show the list.
 
 If the submission also includes documents or images you can annotate, use **Text** and **Documents** at the top to switch views. The counts include only files you can annotate. For example, three code files and four written answers appear together as **Text (7)**. Finish or cancel any open comment before switching. Refreshing the page reopens the selected file.
 
