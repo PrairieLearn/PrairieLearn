@@ -46,6 +46,7 @@ function SelectAllCheckbox({ table }: { table: TanstackTableCoreInstance<Instanc
 
 interface CreateColumnsParams {
   aiGradingMode: boolean;
+  hasPendingChanges: boolean;
   instanceQuestionGroups: InstanceQuestionGroup[];
   assessmentQuestion: AssessmentQuestion;
   hasCourseInstancePermissionEdit: boolean;
@@ -62,6 +63,7 @@ interface CreateColumnsParams {
 
 export function createColumns({
   aiGradingMode,
+  hasPendingChanges,
   instanceQuestionGroups,
   displayedStatuses,
   assessment,
@@ -231,20 +233,26 @@ export function createColumns({
     columnHelper.accessor(getGradingStatus, {
       id: 'requires_manual_grading',
       header: 'Grading status',
-      size: 220,
-      minSize: aiGradingMode ? 220 : 100,
+      minSize: (aiGradingMode ? 220 : 150) + (hasPendingChanges ? 140 : 0),
       cell: (info) => (
-        <GradingStatusCell
-          status={info.getValue()}
-          aiGradingStatus={
-            aiGradingMode ? displayedStatuses[info.row.original.instance_question.id] : undefined
-          }
-        />
+        <span className="d-inline-flex align-items-center gap-2">
+          <GradingStatusCell
+            status={info.getValue()}
+            aiGradingStatus={
+              aiGradingMode ? displayedStatuses[info.row.original.instance_question.id] : undefined
+            }
+          />
+          {info.row.original.has_unpublished_changes && (
+            <Badge bg="warning" text="dark">
+              Pending changes
+            </Badge>
+          )}
+        </span>
       ),
       filterFn: (row, columnId, filter: MultiSelectFilterValue) =>
         applyMultiSelectFilter(filter, (values) => values.includes(row.getValue<string>(columnId))),
       meta: {
-        wrapText: true,
+        autoSize: true,
       },
     }),
 

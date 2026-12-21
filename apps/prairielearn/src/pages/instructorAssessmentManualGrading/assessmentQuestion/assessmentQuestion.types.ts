@@ -40,17 +40,9 @@ export type InstanceQuestionRowWithAIGradingStats = z.infer<
   typeof InstanceQuestionRowWithAIGradingStatsSchema
 >;
 
-export const GRADING_STATUS_VALUES = [
-  'Requires grading',
-  'Grading in progress',
-  'Graded',
-  'Graded, changes pending',
-] as const;
+export const GRADING_STATUS_VALUES = ['Requires grading', 'Graded'] as const;
 export type GradingStatusValue = (typeof GRADING_STATUS_VALUES)[number];
 
 export function getGradingStatus(row: InstanceQuestionRowWithAIGradingStats): GradingStatusValue {
-  if (row.instance_question.requires_manual_grading) {
-    return row.has_unpublished_changes ? 'Grading in progress' : 'Requires grading';
-  }
-  return row.has_unpublished_changes ? 'Graded, changes pending' : 'Graded';
+  return row.instance_question.requires_manual_grading ? 'Requires grading' : 'Graded';
 }
