@@ -571,26 +571,39 @@ export const COURSE_DATA_MAX_IN_VALUES = 1000;
 const CourseDataValueSchema = z.union([z.string(), z.number(), z.boolean()]);
 
 /**
- * A request for rows of one course dataset. PrairieLearn validates it with `column` limited to the
- * dataset's columns; the course agent uses it with any column name as its tool's arguments.
+ * PrairieLearn supplies the dataset shape to restrict columns and filter operators.
+ * The course agent accepts any column name until the dataset is known.
  */
-export function courseDataQuerySchema<Column extends z.ZodType<string>>(column: Column) {
+export function courseDataQuerySchema(shape?: Record<string, z.ZodType>) {
+  const column = shape ? z.enum(Object.keys(shape)) : z.string();
+  const scalarColumn = shape
+    ? column.refine(
+        (name) => !(shape[name] instanceof z.ZodArray),
+        'Use "contains" for array columns.',
+      )
+    : column;
+  const arrayColumn = shape
+    ? column.refine(
+        (name) => shape[name] instanceof z.ZodArray,
+        '"contains" requires an array column.',
+      )
+    : column;
   return z.strictObject({
     filters: z
       .array(
         z.discriminatedUnion('op', [
           z.strictObject({
-            column,
+            column: scalarColumn,
             op: z.enum(COURSE_DATA_COMPARISONS),
             value: CourseDataValueSchema,
           }),
           z.strictObject({
-            column,
+            column: scalarColumn,
             op: z.literal('in'),
             value: z.array(CourseDataValueSchema).min(1).max(COURSE_DATA_MAX_IN_VALUES),
           }),
           z.strictObject({
-            column,
+            column: arrayColumn,
             op: z.literal('contains'),
             value: CourseDataValueSchema,
           }),
@@ -612,7 +625,7 @@ export function courseDataQuerySchema<Column extends z.ZodType<string>>(column: 
   });
 }
 
-export const CourseDataQuerySchema = courseDataQuerySchema(z.string());
+export const CourseDataQuerySchema = courseDataQuerySchema();
 
 export type CourseDataQuery = z.infer<typeof CourseDataQuerySchema>;
 

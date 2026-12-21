@@ -95,7 +95,6 @@ SELECT
   a.tid AS assessment_tid,
   ai.user_id,
   ai.team_id,
-  t.name AS team_name,
   ai.number,
   ai.mode,
   ai.open,

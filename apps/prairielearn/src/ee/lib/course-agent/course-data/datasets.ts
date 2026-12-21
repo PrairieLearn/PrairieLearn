@@ -79,11 +79,6 @@ function dataset<Shape extends Record<string, z.ZodType>>({
       'A dataset that requires a course instance role needs a non-null course_instance_id column.',
     );
   }
-  const arrayColumns = new Set(
-    Object.entries(schema.shape)
-      .filter(([, columnSchema]) => columnSchema instanceof z.ZodArray)
-      .map(([name]) => name),
-  );
   return {
     description,
     access,
@@ -91,26 +86,7 @@ function dataset<Shape extends Record<string, z.ZodType>>({
     usesReadableCourseInstanceIds: READABLE_COURSE_INSTANCE_IDS_PARAM.test(query),
     schema,
     largeColumns: new Set<string>(largeColumns),
-    querySchema: courseDataQuerySchema(
-      z.enum(Object.keys(schema.shape) as [keyof Shape & string]),
-    ).superRefine((request, ctx) => {
-      for (const [i, filter] of (request.filters ?? []).entries()) {
-        const isArray = arrayColumns.has(filter.column);
-        if (filter.op === 'contains' && !isArray) {
-          ctx.addIssue({
-            code: 'custom',
-            path: ['filters', i, 'op'],
-            message: `"${filter.column}" is not an array column; only array columns support "contains".`,
-          });
-        } else if (filter.op !== 'contains' && isArray) {
-          ctx.addIssue({
-            code: 'custom',
-            path: ['filters', i, 'op'],
-            message: `"${filter.column}" is an array column; filter it with "contains".`,
-          });
-        }
-      }
-    }),
+    querySchema: courseDataQuerySchema(schema.shape),
   };
 }
 
@@ -130,9 +106,6 @@ export function isStudentData(dataset: Pick<CourseDataset, 'access'>) {
  * returns exactly its schema's columns. The course agent reads the datasets from PrairieLearn on
  * each request, so they can change freely: a request for a dataset or column that no longer exists
  * gets an error the model can recover from.
- *
- * Student identities are available in students. Join other datasets by user_id, team_id, or
- * enrollment_id.
  */
 export const COURSE_DATA_DATASETS = {
   course_instances: dataset({
@@ -261,12 +234,8 @@ export const COURSE_DATA_DATASETS = {
       assessment_tid: AssessmentTidSchema,
       user_id: IdSchema.nullable().describe('Student who owns the attempt. Null for team work.'),
       team_id: IdSchema.nullable().describe(
-        'Team that owns the attempt, as id in teams while team_work is enabled. Null for individual work.',
+        'Team that owns the attempt. Null for individual work.',
       ),
-      team_name: z
-        .string()
-        .nullable()
-        .describe('Name of the team that owns the attempt. Null for individual work.'),
       number: z.number().describe('Attempt number for this student and assessment, from 1.'),
       mode: ModeSchema.nullable().describe(
         'Where the attempt was started: Public for normal access, or Exam in a proctored exam session (such as PrairieTest).',
@@ -359,7 +328,7 @@ export const COURSE_DATA_DATASETS = {
         'Student the variant was generated for. Null for team work.',
       ),
       team_id: IdSchema.nullable().describe(
-        'Team the variant was generated for, as id in teams while team_work is enabled. Null for individual work.',
+        'Team the variant was generated for. Null for individual work.',
       ),
       number: z
         .number()
@@ -397,10 +366,10 @@ export const COURSE_DATA_DATASETS = {
       qid: QidSchema,
       variant_id: IdSchema,
       user_id: IdSchema.nullable().describe(
-        'Student who owns the attempt. Null for team work; see submitted_by_user_id for who submitted.',
+        'Student the answer was submitted for. Null for team work.',
       ),
       team_id: IdSchema.nullable().describe(
-        'Team that owns the attempt, as id in teams while team_work is enabled. Null for individual work.',
+        'Team the answer was submitted for. Null for individual work.',
       ),
       submitted_by_user_id: IdSchema.nullable().describe(
         'User who submitted the answer, including on team work.',
@@ -510,8 +479,7 @@ export const COURSE_DATA_DATASETS = {
     largeColumns: ['console_output'],
   }),
   students: dataset({
-    description:
-      'People enrolled in or invited to each course instance. Course staff are not listed. Look up students by name, UID, UIN, or email. For invitations without a user, these fields come from the invitation.',
+    description: 'Enrollments and invitations, excluding course staff.',
     access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_students_by_course_id,
     schema: z.object({
@@ -519,15 +487,16 @@ export const COURSE_DATA_DATASETS = {
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       user_id: IdSchema.nullable().describe(
-        'The user, as user_id in other datasets. Null when an invited student has never joined; if merging on user_id, drop rows with a null user_id first to prevent null-null merges. Re-invited former students keep their user_id, so check status for invitations.',
+        'Exclude null IDs when joining on user_id. Re-invited students keep their IDs, so use status to identify invitations.',
       ),
       name: z.string().nullable(),
-      uid: z.string().nullable(),
-      uin: z.string().nullable(),
+      uid: z.string().nullable().describe('Login identifier. May differ from the email address.'),
+      uin: z
+        .string()
+        .nullable()
+        .describe('Stable institutional identifier, typically a student number.'),
       email: z.string().nullable(),
-      status: EnumEnrollmentStatusSchema.describe(
-        'invited: invited but not yet joined. joined: enrolled. rejected: declined the invitation. left: left on their own. removed: removed by staff. blocked: blocked by staff.',
-      ),
+      status: EnumEnrollmentStatusSchema,
       first_joined_at: TimestampSchema.nullable().describe(
         'When the student first joined. Null if they never joined, and for some older enrollments.',
       ),
@@ -569,24 +538,19 @@ export const COURSE_DATA_DATASETS = {
     }),
   }),
   teams: dataset({
-    description:
-      'Student teams on assessments with team_work (called groups in the PrairieLearn UI), including teams with no members.',
+    description: 'Groups on assessments with team work enabled, including empty groups.',
     access: { courseInstanceRole: 'Student Data Viewer' },
     query: sql.select_teams_by_course_id,
     schema: z.object({
-      id: IdSchema.describe(
-        'The team, as team_id in assessment_instances, variants, and submissions.',
-      ),
+      id: IdSchema,
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
       assessment_tid: AssessmentTidSchema,
-      name: z.string().describe('Name of the team, unique within the assessment.'),
+      name: z.string().describe('Unique within the assessment.'),
       user_ids: z
         .array(IdSchema)
-        .describe(
-          'Current members of the team, as user_id in students. Former members who left the team are not listed. Course staff can also join a team to test an assessment, and are not in students.',
-        ),
+        .describe('Current members, including staff who are excluded from students.'),
     }),
   }),
 };

@@ -24,11 +24,6 @@ const SCHEMA = JSON.stringify({
             anyOf: [{ type: 'string', format: 'date-time' }, { type: 'null' }],
             description: 'When the submission was graded. Null if not graded.',
           },
-          user_ids: {
-            type: 'array',
-            items: { type: 'string', pattern: '^\\d+$' },
-            description: 'Current members of the team.',
-          },
         },
       },
     },
@@ -71,7 +66,6 @@ describe('course data tools', () => {
     expect(lines).toContain(
       '  graded_at (date-time, nullable): When the submission was graded. Null if not graded.',
     );
-    expect(lines).toContain('  user_ids (array of string): Current members of the team.');
   });
 
   it('uses PrairieLearn’s rendered description when provided', async () => {
@@ -111,7 +105,6 @@ describe('course data tools', () => {
         filters: [
           { column: 'score', op: 'lt', value: 0.5 },
           { column: 'question_id', op: 'in', value: ['1', '2', '3', '4', '5', '6', '7'] },
-          { column: 'user_ids', op: 'contains', value: '42' },
         ],
         select: ['id', 'score'],
         limit: 2,
@@ -126,7 +119,6 @@ describe('course data tools', () => {
           filters: [
             { column: 'score', op: 'lt', value: 0.5 },
             { column: 'question_id', op: 'in', value: ['1', '2', '3', '4', '5', '6', '7'] },
-            { column: 'user_ids', op: 'contains', value: '42' },
           ],
           select: ['id', 'score'],
           limit: 2,
@@ -136,7 +128,7 @@ describe('course data tools', () => {
     expect(sandbox.written()).toBe('{"id":"1","score":0.25}\n{"id":"2","score":0}\n');
     expect(reply).toEqual({
       success: true,
-      text: 'Wrote 2 rows (0.0 MB) to /workspace/session/course-data/submissions-1.jsonl. Filters: score lt 0.5 AND question_id in ["1","2","3","4","5",…] (7 values) AND user_ids contains "42". The file holds only matching rows. Only includes rows from Sp26 (Spring 2026). Not included: Fa25. Limit: 2 rows, so more rows may match. Columns: id, score.',
+      text: 'Wrote 2 rows (0.0 MB) to /workspace/session/course-data/submissions-1.jsonl. Filters: score lt 0.5 AND question_id in ["1","2","3","4","5",…] (7 values). The file holds only matching rows. Only includes rows from Sp26 (Spring 2026). Not included: Fa25. Limit: 2 rows, so more rows may match. Columns: id, score.',
     });
   });
 

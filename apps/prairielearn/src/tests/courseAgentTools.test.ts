@@ -5,6 +5,7 @@ import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
 import {
   COURSE_DATA_DATASETS,
+  courseDataSchema,
   isStudentData,
 } from '../ee/lib/course-agent/course-data/datasets.js';
 import { insertCourseAgentConversation } from '../ee/models/course-agent-conversation.js';
@@ -193,6 +194,10 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     helperQuestion.checkQuestionScore(locals);
   });
 
+  test('the dataset list identifies array element types', () => {
+    assert.include(courseDataSchema().description, 'user_ids (array of string)');
+  });
+
   test('every dataset returns rows that match its schema exactly', async function () {
     dataUrl = `${locals.baseUrl}/course/1/course_agent/tools/get_course_data`;
     owner = await staffHeaders('owner@example.com', 'Owner', [sp15Id]);
@@ -354,7 +359,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       filters: [{ column: 'user_ids', op: 'contains', value: member.id }],
     };
     const instanceQuery = {
-      select: ['id', 'team_id', 'team_name'],
+      select: ['id', 'team_id'],
       filters: [{ column: 'id', op: 'eq', value: instanceId }],
     };
     const questionsQuery = {
@@ -366,7 +371,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       { id: team.id, name: 'deletedTeamTest', user_ids: [member.id] },
     ]);
     assert.deepEqual(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery), [
-      { id: instanceId, team_id: team.id, team_name: 'deletedTeamTest' },
+      { id: instanceId, team_id: team.id },
     ]);
     assert.isNotEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
 
