@@ -46,11 +46,11 @@ function usePassageViewport(count: number, selected: number) {
 }
 
 function PassageSidebar({
-  sections,
+  files,
   current,
   onJump,
 }: {
-  sections: ReturnType<typeof useEditorGroups>['sections'];
+  files: EditorFile[];
   current: EditorFile;
   onJump: (file: EditorFile) => void;
 }) {
@@ -60,8 +60,8 @@ function PassageSidebar({
   useLayoutEffect(() => {
     const list = listRef.current!;
     const item = list.querySelector<HTMLElement>('[aria-current]')!;
-    const top = item.offsetTop - item.parentElement!.querySelector('h3')!.offsetHeight;
-    const bottom = item.offsetTop + item.offsetHeight;
+    const top = item.offsetTop;
+    const bottom = top + item.offsetHeight;
     if (top < list.scrollTop) {
       list.scrollTop = top;
     } else if (bottom > list.scrollTop + list.clientHeight) {
@@ -70,40 +70,34 @@ function PassageSidebar({
   }, [current]);
 
   return (
-    <nav
+    <ListGroup
       ref={listRef}
+      as="nav"
+      variant="flush"
       aria-label="Text"
       className="annotation-passage-sidebar position-relative overflow-auto border rounded"
     >
-      {sections.map(({ title, files }) => (
-        <ListGroup key={title} variant="flush">
-          <h3 className="sticky-top d-flex align-items-center justify-content-between small fw-semibold text-body-secondary bg-body-tertiary border-bottom m-0 px-2 py-2">
-            {title}
-            <span className="badge text-bg-secondary">{files.length}</span>
-          </h3>
-          {files.map((file) => (
-            <ListGroup.Item
-              key={file.fileName}
-              as="button"
-              type="button"
-              aria-current={current === file ? 'location' : undefined}
-              className="text-start text-break px-2 py-2"
-              action
-              onClick={() => onJump(file)}
-            >
-              {file.label}
-            </ListGroup.Item>
-          ))}
-        </ListGroup>
+      {files.map((file) => (
+        <ListGroup.Item
+          key={file.fileName}
+          as="button"
+          type="button"
+          aria-current={current === file ? 'location' : undefined}
+          className="text-start text-break px-2 py-2"
+          action
+          onClick={() => onJump(file)}
+        >
+          {file.label}
+        </ListGroup.Item>
       ))}
-    </nav>
+    </ListGroup>
   );
 }
 
 export function PassageReview(props: EditorViewProps) {
   const { file } = props;
   const [tools, setTools] = useState(DEFAULT_PASSAGE_TOOLS);
-  const { groups, current: group, sections } = useEditorGroups(props);
+  const { groups, current: group } = useEditorGroups(props);
   const passages = group.files;
   const hasMultipleFiles = passages.length > 1;
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -179,7 +173,7 @@ export function PassageReview(props: EditorViewProps) {
       <div className="annotation-passage-review d-flex gap-3">
         {hasMultipleFiles && sidebarOpen && (
           <PassageSidebar
-            sections={sections}
+            files={passages}
             current={passages[current]}
             onJump={(target) => setJump({ from: file, index: passages.indexOf(target) })}
           />
