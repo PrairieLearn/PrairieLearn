@@ -589,6 +589,11 @@ export function courseDataQuerySchema<Column extends z.ZodType<string>>(column: 
             op: z.literal('in'),
             value: z.array(CourseDataValueSchema).min(1).max(COURSE_DATA_MAX_IN_VALUES),
           }),
+          z.strictObject({
+            column,
+            op: z.literal('contains'),
+            value: CourseDataValueSchema,
+          }),
         ]),
       )
       .optional()

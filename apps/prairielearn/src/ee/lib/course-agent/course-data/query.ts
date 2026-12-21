@@ -37,6 +37,7 @@ export function selectCourseDatasetRowsQuery(
     const column = escapeIdentifier(filter.column);
     // Postgres reads an `in` list as an array of the column's type, so it needs no casts.
     if (filter.op === 'in') return `${column} = ANY($filter_${i})`;
+    if (filter.op === 'contains') return `$filter_${i} = ANY(${column})`;
     return `${column} ${OPERATORS[filter.op]} $filter_${i}`;
   });
   if (readableCourseInstanceIds) {

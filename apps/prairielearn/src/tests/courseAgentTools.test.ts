@@ -12,7 +12,7 @@ import { ensureInstitutionAdministrator } from '../ee/models/institution-adminis
 import { makeAssessmentInstance } from '../lib/assessment.js';
 import { dangerousFullSystemAuthz } from '../lib/authz-data-lib.js';
 import { config } from '../lib/config.js';
-import { createGroup, deleteGroup } from '../lib/groups.js';
+import { createGroup, deleteGroup, removeUserFromGroup } from '../lib/groups.js';
 import { insertIssue } from '../lib/issues.js';
 import { selectAssessmentByTid } from '../models/assessment.js';
 import { createPublishingExtensionWithEnrollments } from '../models/course-instance-publishing-extensions.js';
@@ -321,7 +321,7 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
     assert.deepEqual(listed, [{ id: submission.id }]);
   });
 
-  test('assessment_instances and team datasets exclude soft-deleted teams', async function () {
+  test('teams and assessment_instances track current members and exclude soft-deleted teams', async function () {
     const courseInstance = await selectCourseInstanceById(sp15Id);
     const assessment = await selectAssessmentByTid({
       course_instance_id: sp15Id,
@@ -345,13 +345,13 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       date: new Date(),
       client_fingerprint_id: null,
     });
-    const teamsQuery = {
-      select: ['id', 'name'],
+    const teamByIdQuery = {
+      select: ['id', 'name', 'user_ids'],
       filters: [{ column: 'id', op: 'eq', value: team.id }],
     };
-    const membersQuery = {
-      select: ['team_id', 'team_name', 'user_id'],
-      filters: [{ column: 'team_id', op: 'eq', value: team.id }],
+    const teamByMemberQuery = {
+      select: ['id', 'name', 'user_ids'],
+      filters: [{ column: 'user_ids', op: 'contains', value: member.id }],
     };
     const instanceQuery = {
       select: ['id', 'team_id', 'team_name'],
@@ -362,20 +362,27 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       filters: [{ column: 'assessment_instance_id', op: 'eq', value: instanceId }],
     };
 
-    assert.deepEqual(await getRows(`${dataUrl}/teams`, owner, teamsQuery), [
-      { id: team.id, name: 'deletedTeamTest' },
-    ]);
-    assert.deepEqual(await getRows(`${dataUrl}/team_members`, owner, membersQuery), [
-      { team_id: team.id, team_name: 'deletedTeamTest', user_id: member.id },
+    assert.deepEqual(await getRows(`${dataUrl}/teams`, owner, teamByMemberQuery), [
+      { id: team.id, name: 'deletedTeamTest', user_ids: [member.id] },
     ]);
     assert.deepEqual(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery), [
       { id: instanceId, team_id: team.id, team_name: 'deletedTeamTest' },
     ]);
     assert.isNotEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
 
+    await removeUserFromGroup({
+      assessmentId: assessment.id,
+      groupId: team.id,
+      userId: member.id,
+      authnUserId: '1',
+    });
+    assert.deepEqual(await getRows(`${dataUrl}/teams`, owner, teamByIdQuery), [
+      { id: team.id, name: 'deletedTeamTest', user_ids: [] },
+    ]);
+    assert.isEmpty(await getRows(`${dataUrl}/teams`, owner, teamByMemberQuery));
+
     await deleteGroup(assessment.id, team.id, '1');
-    assert.isEmpty(await getRows(`${dataUrl}/teams`, owner, teamsQuery));
-    assert.isEmpty(await getRows(`${dataUrl}/team_members`, owner, membersQuery));
+    assert.isEmpty(await getRows(`${dataUrl}/teams`, owner, teamByIdQuery));
     assert.isEmpty(await getRows(`${dataUrl}/assessment_instances`, owner, instanceQuery));
     assert.isEmpty(await getRows(`${dataUrl}/instance_questions`, owner, questionsQuery));
   });
@@ -415,6 +422,18 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
         { select, filters: [{ column: 'mode', op: 'in', value: ['Exam', 'exam'] }] },
         400,
         'invalid input value for enum',
+      ],
+      [
+        '/submissions',
+        { select, filters: [{ column: 'score', op: 'contains', value: 1 }] },
+        400,
+        'array column',
+      ],
+      [
+        '/teams',
+        { select, filters: [{ column: 'user_ids', op: 'eq', value: '1' }] },
+        400,
+        'contains',
       ],
     ] as const;
     for (const [path, body, status, message] of cases) {
@@ -551,7 +570,6 @@ describe('course agent tools', { timeout: 60_000, concurrent: false }, function 
       'student_label_members',
       'publishing_extension_members',
       'teams',
-      'team_members',
     ]);
     for (const name of STUDENT_DATA_DATASETS) {
       const url = `${dataUrl}/${name}`;

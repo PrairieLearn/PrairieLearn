@@ -79,6 +79,11 @@ function dataset<Shape extends Record<string, z.ZodType>>({
       'A dataset that requires a course instance role needs a non-null course_instance_id column.',
     );
   }
+  const arrayColumns = new Set(
+    Object.entries(schema.shape)
+      .filter(([, columnSchema]) => columnSchema instanceof z.ZodArray)
+      .map(([name]) => name),
+  );
   return {
     description,
     access,
@@ -86,7 +91,26 @@ function dataset<Shape extends Record<string, z.ZodType>>({
     usesReadableCourseInstanceIds: READABLE_COURSE_INSTANCE_IDS_PARAM.test(query),
     schema,
     largeColumns: new Set<string>(largeColumns),
-    querySchema: courseDataQuerySchema(z.enum(Object.keys(schema.shape) as [keyof Shape & string])),
+    querySchema: courseDataQuerySchema(
+      z.enum(Object.keys(schema.shape) as [keyof Shape & string]),
+    ).superRefine((request, ctx) => {
+      for (const [i, filter] of (request.filters ?? []).entries()) {
+        const isArray = arrayColumns.has(filter.column);
+        if (filter.op === 'contains' && !isArray) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['filters', i, 'op'],
+            message: `"${filter.column}" is not an array column; only array columns support "contains".`,
+          });
+        } else if (filter.op !== 'contains' && isArray) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['filters', i, 'op'],
+            message: `"${filter.column}" is an array column; filter it with "contains".`,
+          });
+        }
+      }
+    }),
   };
 }
 
@@ -551,32 +575,18 @@ export const COURSE_DATA_DATASETS = {
     query: sql.select_teams_by_course_id,
     schema: z.object({
       id: IdSchema.describe(
-        'The team, as team_id in team_members, assessment_instances, variants, and submissions.',
+        'The team, as team_id in assessment_instances, variants, and submissions.',
       ),
       course_instance_id: IdSchema,
       course_instance_short_name: CourseInstanceShortNameSchema,
       assessment_id: IdSchema,
       assessment_tid: AssessmentTidSchema,
       name: z.string().describe('Name of the team, unique within the assessment.'),
-    }),
-  }),
-  team_members: dataset({
-    description:
-      'Current members of each team (called groups in the PrairieLearn UI), one row per member. Former members who left a team are not listed.',
-    access: { courseInstanceRole: 'Student Data Viewer' },
-    query: sql.select_team_members_by_course_id,
-    schema: z.object({
-      course_instance_id: IdSchema,
-      course_instance_short_name: CourseInstanceShortNameSchema,
-      assessment_id: IdSchema,
-      assessment_tid: AssessmentTidSchema,
-      team_id: IdSchema.describe(
-        'The team, as id in teams and team_id in assessment_instances, variants, and submissions.',
-      ),
-      team_name: z.string().describe('Name of the team, unique within the assessment.'),
-      user_id: IdSchema.describe(
-        'Member of the team, as user_id in students. Course staff can also join a team to test an assessment, and are not in students.',
-      ),
+      user_ids: z
+        .array(IdSchema)
+        .describe(
+          'Current members of the team, as user_id in students. Former members who left the team are not listed. Course staff can also join a team to test an assessment, and are not in students.',
+        ),
     }),
   }),
 };
@@ -593,6 +603,7 @@ const JsonSchemaProperty = z.looseObject({
   type: z.union([z.string(), z.array(z.string())]).optional(),
   format: z.string().optional(),
   enum: z.array(z.unknown()).optional(),
+  items: z.looseObject({ type: z.string().optional() }).optional(),
   description: z.string().optional(),
 });
 const ColumnSchema = JsonSchemaProperty.extend({
@@ -617,11 +628,14 @@ function describeColumn(name: string, property: z.infer<typeof ColumnSchema>) {
   );
   const nullable = types.includes('null');
   const values = variants.flatMap((variant) => variant.enum ?? []);
+  const itemType = variants.find((variant) => variant.items?.type)?.items?.type;
   const type =
     values.length > 0
       ? `one of ${values.join(', ')}`
-      : (variants.find((variant) => variant.format)?.format ??
-        types.filter((t) => t !== 'null').join(' or '));
+      : itemType
+        ? `array of ${itemType}`
+        : (variants.find((variant) => variant.format)?.format ??
+          types.filter((t) => t !== 'null').join(' or '));
   const description =
     property.description ?? variants.find((variant) => variant.description)?.description ?? '';
   return `  ${name} (${type}${nullable ? ', nullable' : ''})${description ? `: ${description}` : ''}`;
@@ -629,7 +643,7 @@ function describeColumn(name: string, property: z.infer<typeof ColumnSchema>) {
 
 function describeCourseDatasets(schema: z.infer<typeof CourseDataSchemaShape>) {
   return [
-    `Course datasets (API version ${schema.version}). IDs are strings; timestamps are ISO 8601 in UTC, so convert them to the course instance's display_timezone before grouping by day. Results carry course_instance_short_name, assessment_tid, and qid, the directory names in the course files, so filter by those rather than looking up IDs. Select the columns you need; any column can be filtered (eq, lt, lte, gt, gte, or in with a list of up to ${COURSE_DATA_MAX_IN_VALUES} values) or sorted on.`,
+    `Course datasets (API version ${schema.version}). IDs are strings; timestamps are ISO 8601 in UTC, so convert them to the course instance's display_timezone before grouping by day. Results carry course_instance_short_name, assessment_tid, and qid, the directory names in the course files, so filter by those rather than looking up IDs. Select the columns you need; filter scalar columns with eq, lt, lte, gt, gte, or in (up to ${COURSE_DATA_MAX_IN_VALUES} values), filter array columns with contains, and sort on any column.`,
     ...Object.entries(schema.datasets).flatMap(([name, dataset]) => [
       '',
       `${name}: ${dataset.description}`,
