@@ -182,6 +182,9 @@ describe('projectDrop', () => {
     // An empty group still needs a level for its first item.
     const empty = rows('G g', '  G h', '    a', 'G e');
     assert.deepEqual(drop(empty, 3, 3, 2), ['g', '  h', '    a', '  e']);
+    // So does an empty group inside the dragged one.
+    const emptyInside = rows('G g', '  a', 'G p', '  G e');
+    assert.deepEqual(drop(emptyInside, 2, 2, 1), ['g', '  a', 'p', '  e']);
     const ruled = rows('G r exactly_one', '  a', 'G g', '  b');
     assert.deepEqual(drop(ruled, 2, 2, 1), ['r', '  a', 'g', '  b']);
     assert.deepEqual(drop(rows('G r exactly_one', '  a', 'b'), 2, 2, 1), ['r', '  a', '  b']);

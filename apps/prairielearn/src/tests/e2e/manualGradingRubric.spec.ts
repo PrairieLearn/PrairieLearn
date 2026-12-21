@@ -182,4 +182,61 @@ test.describe('Manual grading rubric submission panel update', () => {
         .first(),
     ).toBeVisible();
   });
+
+  test('importing a rubric with an invalid structure keeps the current draft', async ({
+    page,
+    courseInstance,
+  }) => {
+    const assessmentQuestionId = await sqldb.queryScalar(
+      sql.select_assessment_question,
+      { assessment_id: assessmentId, qid: 'manualGrade/codeUpload' },
+      IdSchema,
+    );
+    await page.goto(
+      `/pl/course_instance/${courseInstance.id}/instructor/assessment/${assessmentId}/manual_grading/assessment_question/${assessmentQuestionId}`,
+    );
+    await page.locator('[data-bs-target="#rubric-setting"]').click();
+
+    const rubricTable = page.locator('#rubric-editor table[aria-label="Rubric items"] tbody');
+    const draftRow = await addRubricItem(page, rubricTable);
+    await draftRow.getByRole('textbox', { name: 'Description' }).fill('Unsaved draft item');
+    const rowCount = await rubricTable.locator('tr[data-rubric-key]').count();
+
+    const row = {
+      points: 0,
+      explanation: '',
+      grader_note: '',
+      always_show_to_students: true,
+    };
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    await page.getByLabel('Choose file').setInputFiles({
+      name: 'rubric.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({
+          max_extra_points: 0,
+          min_points: 0,
+          replace_auto_points: false,
+          starting_points: 0,
+          max_points: null,
+          max_manual_points: null,
+          max_auto_points: null,
+          rubric_items: [
+            { ...row, order: 0, description: 'Indented item', depth: 1 },
+            { ...row, order: 1, description: 'Group', depth: 0, is_group: true },
+          ],
+        }),
+      ),
+    });
+    await page.getByRole('button', { name: 'Upload file' }).click();
+
+    await expect(page.getByRole('dialog').getByRole('alert')).toContainText(
+      'Only groups can contain items',
+    );
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+    await expect(rubricTable.locator('tr[data-rubric-key]')).toHaveCount(rowCount);
+    await expect(draftRow.getByRole('textbox', { name: 'Description' })).toHaveValue(
+      'Unsaved draft item',
+    );
+  });
 });

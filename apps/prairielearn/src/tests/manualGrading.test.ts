@@ -1280,6 +1280,21 @@ describe('Manual Grading', { timeout: 80_000, concurrent: false }, function () {
           );
         });
 
+        test('student feedback does not show groups as rubric items', async () => {
+          const rows = await selectRubricRows();
+          iqUrl = await loadHomeworkQuestionUrl(mockStudents[0]);
+          const $page = cheerio.load(await (await fetch(iqUrl)).text());
+          setUser(mockStaff[0]);
+          const shownIds = $page('[data-testid="submission-with-feedback"]')
+            .first()
+            .find('[data-testid^="rubric-item-container-"]')
+            .map((_, el) => $page(el).attr('data-testid')?.replace('rubric-item-container-', ''))
+            .get();
+          assert.isNotEmpty(shownIds);
+          const groupIds = new Set(rows.filter((row) => row.is_group).map((row) => row.id));
+          assert.isEmpty(shownIds.filter((id) => groupIds.has(id)));
+        });
+
         test.each([
           {
             case: 'an item indented under another item',

@@ -4,6 +4,8 @@ import type { AssessmentForPicker } from '../../instructorAssessmentQuestions/ty
 
 const COLLAPSE_THRESHOLD = 5;
 
+export type SelectedQuestion = Pick<SafeQuestionsPageData, 'id' | 'qid' | 'title'>;
+
 /**
  * Assessments that reference a question, grouped by course instance, with the
  * IDs of the assessments whose zones would be emptied by the deletion. Produced
@@ -48,7 +50,7 @@ export function SelectedQuestionList({
   questions,
   membershipsByQid,
 }: {
-  questions: SafeQuestionsPageData[];
+  questions: SelectedQuestion[];
   membershipsByQid?: Map<string, QuestionCourseInstanceMembership[]>;
 }) {
   const sortedQuestions = [...questions].sort((a, b) =>
