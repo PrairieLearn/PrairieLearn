@@ -106,6 +106,10 @@ export async function copyContainedCoursePath(
   ]);
   checkCoursePath(realCoursePath, realSource);
 
+  // Even without cycles, multiple symlinks can cause the same subtree to be copied
+  // many times. Limit the total entries and bytes copied when following symlinks.
+  let remainingEntries = 100_000;
+  let remainingBytes = 5 * 1024 ** 3;
   await fs.copy(realSource, dest, {
     errorOnExist: options.errorOnExist ?? false,
     overwrite: options.overwrite ?? true,
@@ -113,7 +117,8 @@ export async function copyContainedCoursePath(
     filter: async (src) => {
       if (path.basename(src).toLowerCase() === '.git') return false;
       if (options.skipReadme && src === path.join(realSource, 'README.md')) return false;
-      const stat = await fs.lstat(src);
+      if (options.dereference && (--remainingEntries < 0 || remainingBytes < 0)) return false;
+      let stat = await fs.lstat(src);
       if (stat.isSymbolicLink()) {
         let resolved: string;
         try {
@@ -137,7 +142,9 @@ export async function copyContainedCoursePath(
           throw err;
         }
         checkCoursePath(realCoursePath, resolved);
-        if (options.dereference && (await fs.stat(resolved)).isDirectory()) {
+        if (!options.dereference) return true;
+        stat = await fs.stat(resolved);
+        if (stat.isDirectory()) {
           // Reject symlink cycles (including strict ancestors) before fs-extra recurses.
           let ancestor = path.dirname(src);
           while (contains(realSource, ancestor)) {
@@ -149,9 +156,14 @@ export async function copyContainedCoursePath(
           }
         }
       }
-      return true;
+      if (options.dereference && stat.isFile()) remainingBytes -= stat.size;
+      return remainingBytes >= 0;
     },
   });
+  // Let fs-extra finish concurrent writes before the caller cleans up.
+  if (remainingEntries < 0 || remainingBytes < 0) {
+    throw new Error('Course copy exceeds 100,000 entries or 5 GiB after following symlinks.');
+  }
 }
 
 // A target path may have missing parents. Resolve the deepest existing prefix,

@@ -1442,7 +1442,7 @@ export class QuestionAddEditor extends Editor {
 
   async write() {
     debug('QuestionAddEditor: write()');
-    const questionsPath = path.join(this.course.path, 'questions');
+    const questionsPath = await resolveCoursePath(this.course.path, 'questions');
 
     const { qid, title } = await run(async () => {
       if (!(this.qid && this.title) && this.isDraft) {
@@ -1525,22 +1525,6 @@ export class QuestionAddEditor extends Editor {
             <p>must be inside the root directory</p>
             <div class="container">
               <pre class="bg-dark text-white rounded p-2">${sourceQuestionsPath}</pre>
-            </div>
-          `,
-        });
-      }
-
-      // Ensure that the question folder path is fully contained in the questions directory of the course
-      if (!contains(questionsPath, newQuestionPath)) {
-        throw new AugmentedError('Invalid folder path', {
-          info: html`
-            <p>The path of the question folder to add</p>
-            <div class="container">
-              <pre class="bg-dark text-white rounded p-2">${newQuestionPath}</pre>
-            </div>
-            <p>must be inside the root directory</p>
-            <div class="container">
-              <pre class="bg-dark text-white rounded p-2">${questionsPath}</pre>
             </div>
           `,
         });

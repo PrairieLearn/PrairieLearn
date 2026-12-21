@@ -159,23 +159,23 @@ async function initiateFileTransfer({
   // Restrict dereferencing to the authorized shared subtree so a shared question
   // or course instance cannot copy unshared files from elsewhere in the source course.
   const sourceDir = await resolveCoursePath(fromCourse.path, params.from_filename);
-  await copyContainedCoursePath(
-    sourceDir,
-    sourceDir,
-    path.join(config.filesRoot, params.storage_filename),
-    { errorOnExist: true, dereference: true },
-  );
+  const storageDir = path.join(config.filesRoot, params.storage_filename);
+  try {
+    await copyContainedCoursePath(sourceDir, sourceDir, storageDir, {
+      errorOnExist: true,
+      dereference: true,
+    });
+  } catch (err) {
+    await fs.remove(storageDir);
+    throw err;
+  }
 
   const metadataFileName =
     transferType === 'CopyQuestion' ? 'infoQuestion.json' : 'infoCourseInstance.json';
 
   // After we copy the contents of the directory, we apply any overrides to the metadata file.
   if (metadataOverrides) {
-    const destMetadataFilePath = path.join(
-      config.filesRoot,
-      params.storage_filename,
-      metadataFileName,
-    );
+    const destMetadataFilePath = path.join(storageDir, metadataFileName);
 
     // If we have overrides for a JSON file, we need to apply them to the file.
     const metadataFileContents = await readCourseJson(
