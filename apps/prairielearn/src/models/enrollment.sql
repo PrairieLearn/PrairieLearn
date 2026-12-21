@@ -55,6 +55,16 @@ FROM
 WHERE
   id = $id;
 
+-- BLOCK count_joined_students_in_course_instance
+SELECT
+  COUNT(e.user_id)::integer AS student_count
+FROM
+  enrollments AS e
+WHERE
+  e.course_instance_id = $course_instance_id
+  AND e.status = 'joined'
+  AND NOT users_is_instructor_in_course_instance (e.user_id, e.course_instance_id);
+
 -- BLOCK select_enrollments_by_ids_in_course_instance
 SELECT
   *
@@ -101,17 +111,6 @@ FROM
 WHERE
   u.uid = ANY ($uids::text[])
   AND e.course_instance_id = $course_instance_id;
-
--- BLOCK invite_existing_enrollment
-UPDATE enrollments
-SET
-  status = 'invited',
-  user_id = NULL,
-  pending_uid = $pending_uid
-WHERE
-  id = $enrollment_id
-RETURNING
-  *;
 
 -- BLOCK invite_new_enrollment
 INSERT INTO

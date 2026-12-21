@@ -136,14 +136,32 @@ export function buildDocxContent(
   const children = questions.flatMap((question, index) => {
     // Preserve small questions as a unit; long questions remain free to span Word pages.
     state.keepFollowing = number(question, 'data-docx-height', Infinity) < contentHeightPx * 0.7;
+    const questionHeading = $(question).find('.question-block > .card-header h1').first();
+    questionHeading.html(questionHeading.html()?.trim() ?? '');
     const questionBody = $(question).find('.question-body').first().contents().toArray();
+    const zoneTitle = attribute(question, 'data-print-zone-title');
+    const zoneBreak = attribute(question, 'data-print-break-before') === 'true';
+    const zoneBlocks = zoneTitle
+      ? [
+          paragraph([text(zoneTitle, { bold: true })], {
+            pageBreakBefore: zoneBreak || (startOnNewPage && index === 0),
+            keepNext: true,
+            spacing: { before: 0, after: 120 },
+          }),
+        ]
+      : [];
     const blocks = [
-      paragraph([text(`Question ${attribute(question, 'data-question-number')}`, { bold: true })], {
-        pageBreakBefore: startOnNewPage && index === 0,
-        keepNext: true,
-        spacing: { before: 240, after: 120 },
-        border: { bottom: GRID },
-      }),
+      paragraph(
+        questionHeading.length > 0
+          ? inline(questionHeading.contents().toArray(), { bold: true }, contentWidthPx)
+          : [text(`Question ${attribute(question, 'data-question-number')}`, { bold: true })],
+        {
+          pageBreakBefore: !zoneTitle && (zoneBreak || (startOnNewPage && index === 0)),
+          keepNext: true,
+          spacing: { before: 240, after: 120 },
+          border: { bottom: GRID },
+        },
+      ),
       ...walk(
         questionBody.length > 0
           ? questionBody
@@ -157,10 +175,11 @@ export function buildDocxContent(
       : [...blocks, empty()];
     return index < questions.length - 1
       ? [
+          ...zoneBlocks,
           ...questionBlocks,
           new Paragraph({ spacing: { after: 780, line: 20 }, run: { size: 2 }, children: [] }),
         ]
-      : questionBlocks;
+      : [...zoneBlocks, ...questionBlocks];
   });
   return { children, numbering: state.numbering };
 }

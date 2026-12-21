@@ -14,3 +14,14 @@ ORDER BY
   iq.id DESC
 LIMIT
   1;
+
+-- BLOCK select_assessment_question
+SELECT
+  aq.id
+FROM
+  assessment_questions AS aq
+  JOIN questions AS q ON q.id = aq.question_id
+WHERE
+  aq.assessment_id = $assessment_id
+  AND q.qid = $qid
+  AND aq.deleted_at IS NULL;

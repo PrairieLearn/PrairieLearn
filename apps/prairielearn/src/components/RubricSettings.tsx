@@ -34,8 +34,12 @@ import { isSideNavExpanded, setSideNavExpandedTemporarily } from '../lib/client/
 import { useStickyTableHead } from '../lib/client/sticky-table-head.js';
 import { verticalBoundaryCollision } from '../lib/client/vertical-boundary-collision.js';
 import { EnumRubricItemSelectionRuleSchema, type RubricItem } from '../lib/db-types.js';
-import type { RenderedRubricItem, RubricData } from '../lib/manualGrading.types.js';
-import { RUBRIC_MAX_DEPTH } from '../lib/rubric-tree.js';
+import type {
+  RenderedRubricItem,
+  RubricData,
+  RubricTemplateKeys,
+} from '../lib/manualGrading.types.js';
+import { RUBRIC_MAX_DEPTH, resolveRubricTree } from '../lib/rubric-tree.js';
 
 import {
   type EditorTreeRow,
@@ -155,13 +159,29 @@ function newRubricRow(depth: number, isGroup: boolean): RubricItemData {
   };
 }
 
+export function getRubricExportFileName({
+  courseShortName,
+  courseInstanceShortName,
+  assessmentTid,
+  questionQid,
+}: {
+  courseShortName: string | null;
+  courseInstanceShortName: string | null;
+  assessmentTid: string | null;
+  questionQid: string | null;
+}) {
+  const base = `${courseShortName}__${courseInstanceShortName}__${assessmentTid}__${questionQid}__rubric_settings`;
+  return base.replaceAll(/[^a-zA-Z0-9_-]/g, '_') + '.json';
+}
+
 export function RubricSettings({
   hasCourseInstancePermissionEdit,
   assessmentQuestion,
   rubricData,
   csrfToken,
   aiGradingStats,
-  context,
+  exportFileName,
+  templateKeys,
   openedFromGradingPanel = false,
   onSaved,
 }: {
@@ -170,7 +190,8 @@ export function RubricSettings({
   rubricData: RubricData | null | undefined;
   csrfToken: string;
   aiGradingStats: AiGradingGeneralStats | null;
-  context: Record<string, any>;
+  exportFileName: string;
+  templateKeys: RubricTemplateKeys;
   /**
    * On the grading page the editor is a mode that the grading panel opens: it
    * is hidden while closed, and its header leads back to grading.
@@ -183,15 +204,10 @@ export function RubricSettings({
 }) {
   const showAiGradingStats = Boolean(aiGradingStats);
   const rubricItemDataMerged = toEditorRows(rubricData, aiGradingStats?.rubric_stats ?? {});
-  const { variant_params, variant_true_answer, submission_submitted_answer } = context;
-  const groups = {
-    params: variant_params,
-    correct_answers: variant_true_answer,
-    submitted_answers: submission_submitted_answer,
-  };
-  const params = Object.entries(groups).flatMap(([groupName, groupParams]) => {
-    return Object.keys(groupParams || {}).map((groupParam) => `{{${groupName}.${groupParam}}}`);
-  });
+  // Underscore-prefixed keys (e.g. `_files`) are reserved for system-defined data.
+  const params = (['params', 'correct_answers', 'submitted_answers'] as const).flatMap((group) =>
+    templateKeys[group].filter((key) => !key.startsWith('_')).map((key) => `{{${group}.${key}}}`),
+  );
 
   // Define states
   const [rubricItems, setRubricItems] = useState<RubricItemData[]>(rubricItemDataMerged);
@@ -346,6 +362,8 @@ export function RubricSettings({
   };
 
   const deleteRow = (idx: number) => {
+    // The deleted row may be the one being dragged with the keyboard.
+    endDrag();
     setRubricItems((prev) => removeSubtree(prev, idx));
   };
 
@@ -369,9 +387,10 @@ export function RubricSettings({
   // A dragged group's contents are hidden while it is dragged, and collapsed
   // groups hide theirs.
   const activeDragIdx = rubricItems.findIndex((it) => it.unique_key === activeDragKey);
-  const isCollapsedGroup = (idx: number) =>
-    idx === activeDragIdx ||
-    (rubricItems[idx].rubric_item.is_group && collapsedKeys.has(rubricItems[idx].unique_key));
+  // An empty group has no toggle to expand it again, so it's never collapsed.
+  const isCollapsedByUser = (idx: number) =>
+    collapsedKeys.has(rubricItems[idx].unique_key) && subtreeEnd(rubricItems, idx) > idx + 1;
+  const isCollapsedGroup = (idx: number) => idx === activeDragIdx || isCollapsedByUser(idx);
   const hiddenRows = run(() => {
     const hidden = rubricItems.map(() => false);
     for (const [idx] of rubricItems.entries()) {
@@ -407,8 +426,7 @@ export function RubricSettings({
       activeIdx,
       overIdx,
       depthOffset: Math.round(offsetX / TREE_INDENT),
-      isCollapsed: (idx) =>
-        rubricItems[idx].rubric_item.is_group && collapsedKeys.has(rubricItems[idx].unique_key),
+      isCollapsed: isCollapsedByUser,
     });
   };
   const dropResult = projectDragTo(activeDragKey, overDragKey, dragOffsetX);
@@ -541,9 +559,7 @@ export function RubricSettings({
 
   const exportRubric = () => {
     // Need to check for validity since we don't want to export a rubric when it's not completed
-    if (!reportInputValidity()) {
-      return;
-    }
+    if (!reportRubricValidity()) return;
     const rubricData: ExportedRubricData = {
       max_extra_points: maxExtraPoints ?? 0,
       min_points: minPoints ?? 0,
@@ -566,12 +582,6 @@ export function RubricSettings({
       })),
     };
 
-    const { course_short_name, course_instance_short_name, assessment_tid, question_qid } = context;
-    const exportFileName =
-      `${course_short_name}__${course_instance_short_name}__${assessment_tid}__${question_qid}__rubric_settings`.replaceAll(
-        /[^a-zA-Z0-9_-]/g,
-        '_',
-      ) + '.json';
     downloadAsJSON(rubricData, exportFileName);
   };
 
@@ -610,6 +620,12 @@ export function RubricSettings({
         parsedData = ExportedRubricDataSchema.parse(JSON.parse(fileContent));
       } catch {
         setImportModalWarning('Error parsing JSON file, please check the file format.');
+        return;
+      }
+      try {
+        resolveRubricTree(parsedData.rubric_items);
+      } catch (err) {
+        setImportModalWarning(err instanceof Error ? err.message : 'Invalid rubric structure.');
         return;
       }
 
@@ -661,6 +677,7 @@ export function RubricSettings({
       }));
 
       setGraderGuidelines(parsedData.grader_guidelines ?? '');
+      endDrag();
       setRubricItems(scaledRubricItems);
 
       closeImportModal();
@@ -685,8 +702,8 @@ export function RubricSettings({
   };
 
   const reportInputValidity = () => {
-    // Rows inside collapsed groups aren't rendered, so the browser can't check
-    // them. Expand the groups hiding an unfinished row before checking.
+    // Rows inside collapsed or dragged groups aren't rendered, so the browser
+    // can't check them. Reveal the unfinished ones before checking.
     const hiddenUnfinished = rubricItems.flatMap(({ rubric_item }, idx) =>
       isHidden(idx) &&
       (rubric_item.description === '' || (!rubric_item.is_group && rubric_item.points == null))
@@ -697,7 +714,8 @@ export function RubricSettings({
       // Rendered right away, so their inputs exist for the checks below. This
       // only runs when saving or exporting.
       // oxlint-disable-next-line @eslint-react/dom-no-flush-sync
-      flushSync(() =>
+      flushSync(() => {
+        endDrag();
         setCollapsedKeys((prev) => {
           const next = new Set(prev);
           for (const idx of hiddenUnfinished) {
@@ -710,8 +728,8 @@ export function RubricSettings({
             }
           }
           return next;
-        }),
-      );
+        });
+      });
     }
     // Performs validation on the all inputs
     // This will make sure that all non-nullable inputs are filled, and number inputs parse as numbers
@@ -723,14 +741,21 @@ export function RubricSettings({
     );
   };
 
-  const submitSettings = async (use_rubric: boolean) => {
-    if (use_rubric && !reportInputValidity()) return;
-    if (use_rubric && rubricItems.some((_, idx) => groupWarning(rubricItems, idx)?.blocksSave)) {
+  /** Whether the rubric can be saved or exported. If not, shows the user why. */
+  const reportRubricValidity = () => {
+    if (!reportInputValidity()) return false;
+    if (rubricItems.some((_, idx) => groupWarning(rubricItems, idx)?.blocksSave)) {
       setSettingsError(
         'A group that requires a selection is empty. Add an item to it, change its rule, or delete it.',
       );
-      return;
+      return false;
     }
+    setSettingsError(null);
+    return true;
+  };
+
+  const submitSettings = async (use_rubric: boolean) => {
+    if (use_rubric && !reportRubricValidity()) return;
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {

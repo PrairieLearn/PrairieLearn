@@ -3,10 +3,12 @@ import assert from 'node:assert';
 import async from 'async';
 
 import * as namedLocks from '@prairielearn/named-locks';
+import { runInTransactionAsync } from '@prairielearn/postgres';
 
 import { chalk } from '../lib/chalk.js';
+import * as chunks from '../lib/chunks.js';
 import { config } from '../lib/config.js';
-import type { Course } from '../lib/db-types.js';
+import type { Course, SyncFingerprint } from '../lib/db-types.js';
 import { features } from '../lib/features/index.js';
 import { type ServerJobLogger } from '../lib/server-jobs.js';
 import { selectCourseInstanceById } from '../models/course-instances.js';
@@ -14,7 +16,12 @@ import {
   getGitDefaultBranch,
   getGitRemoteUrl,
   getLockNameForCoursePath,
+  getOptionalCourseCommitHash,
+  markCourseSyncIncomplete,
+  publishCourseSyncState,
+  selectCourseById,
   selectOrInsertCourseByPath,
+  updateCourseCommitHash,
 } from '../models/course.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 
@@ -107,10 +114,43 @@ export async function checkSharingConfigurationValid(
   );
 }
 
+async function forEachCourseInstance(
+  courseInstances: courseDB.CourseData['courseInstances'],
+  sync: (entry: [string, courseDB.CourseInstanceData]) => Promise<void>,
+) {
+  let failure: { error: unknown } | undefined;
+  // Stop scheduling sync work after a failure, but keep the course lock until
+  // all workers already using the database have finished.
+  await async.eachLimit(Object.entries(courseInstances), 3, async (entry) => {
+    if (failure) return;
+    try {
+      await sync(entry);
+    } catch (error) {
+      failure ??= { error };
+    }
+  });
+  if (failure) throw failure.error;
+}
+
 export async function syncDiskToSqlWithLock(
   course: Course,
   logger: ServerJobLogger,
-  courseData?: courseDB.CourseData,
+  {
+    assessmentImportFeatures,
+    courseData,
+    oldHash,
+    commitHash,
+    fingerprint,
+    fromWorkingTree = false,
+  }: {
+    assessmentImportFeatures?: Record<string, boolean>;
+    courseData?: courseDB.CourseData;
+    oldHash?: string | null;
+    commitHash?: string | null;
+    /** Supplied by an editor Save or Pull that validates the published revision. */
+    fingerprint?: SyncFingerprint | null;
+    fromWorkingTree?: boolean;
+  } = {},
 ): Promise<SyncResults> {
   async function timed<T>(label: string, fn: () => Promise<T>): Promise<T> {
     const start = performance.now();
@@ -141,29 +181,27 @@ export async function syncDiskToSqlWithLock(
     };
   }
 
+  const previousCourse = await selectCourseById(course.id);
+  await markCourseSyncIncomplete(course.id);
   logger.info('Syncing info to database');
 
-  await timed('Synced all course data', async () => {
+  const questionIds = await timed('Synced all course data', async () => {
     await timed('Synced course info', () =>
       syncCourseInfo.sync(course.path, courseData, course.id),
     );
     const courseInstanceIds = await timed('Synced course instances', () =>
       syncCourseInstances.sync(course.id, courseData),
     );
-    await timed('Synced student labels', async () => {
-      await async.eachLimit(
-        Object.entries(courseData.courseInstances),
-        3,
-        async ([ciid, courseInstanceData]) => {
-          // Every course instance id should be in this lookup.
-          const courseInstanceId = courseInstanceIds[ciid];
-          if (infofile.hasErrors(courseInstanceData.courseInstance)) return;
-          const courseInstance = await selectCourseInstanceById(courseInstanceId);
-          const studentLabels = courseInstanceData.courseInstance.data?.studentLabels;
-          await syncStudentLabels(courseInstance, studentLabels);
-        },
-      );
-    });
+    await timed('Synced student labels', () =>
+      forEachCourseInstance(courseData.courseInstances, async ([ciid, courseInstanceData]) => {
+        // Every course instance id should be in this lookup.
+        const courseInstanceId = courseInstanceIds[ciid];
+        if (infofile.hasErrors(courseInstanceData.courseInstance)) return;
+        const courseInstance = await selectCourseInstanceById(courseInstanceId);
+        const studentLabels = courseInstanceData.courseInstance.data?.studentLabels;
+        await syncStudentLabels(courseInstance, studentLabels);
+      }),
+    );
     await timed('Synced topics', () => syncTopics.sync(course.id, courseData));
     const questionIds = await timed('Synced questions', () =>
       syncQuestions.sync(course.id, courseData),
@@ -174,13 +212,13 @@ export async function syncDiskToSqlWithLock(
     // populate any shared questions in that dictionary. We also need to do it before
     // syncing the assessment sets, as the presence of errors that this validation
     // could produce influences whether the "Unknown" assessment set is created.
-    await timed('Check sharing validity', async () => {
-      await async.eachLimit(Object.entries(courseData.courseInstances), 3, async ([, ci]) => {
-        const prefs = await syncAssessments.validateAssessmentSharedQuestions(
-          course.id,
-          ci.assessments,
-          questionIds,
-        );
+    await timed('Check sharing validity', () =>
+      forEachCourseInstance(courseData.courseInstances, async ([, ci]) => {
+        const validateImports = () =>
+          syncAssessments.validateAssessmentSharedQuestions(course.id, ci.assessments, questionIds);
+        const prefs = await (assessmentImportFeatures
+          ? features.runWithOverrides(assessmentImportFeatures, validateImports)
+          : validateImports());
         // Pre-validate question preferences so that errors are present when
         // assessment sets are synced (which influences whether "Unknown" is created).
         syncAssessments.preValidateAssessmentPreferences(
@@ -188,18 +226,14 @@ export async function syncDiskToSqlWithLock(
           courseData.questions,
           prefs,
         );
-      });
-    });
+      }),
+    );
 
-    await timed('Validated access control', async () => {
-      await async.eachLimit(
-        Object.entries(courseData.courseInstances),
-        3,
-        async ([ciid, { assessments }]) => {
-          await validateAccessControl(courseInstanceIds[ciid], assessments);
-        },
-      );
-    });
+    await timed('Validated access control', () =>
+      forEachCourseInstance(courseData.courseInstances, async ([ciid, { assessments }]) => {
+        await validateAccessControl(courseInstanceIds[ciid], assessments);
+      }),
+    );
 
     await timed('Synced sharing sets', () =>
       syncSharingSets.sync(course.id, courseData, questionIds),
@@ -209,45 +243,77 @@ export async function syncDiskToSqlWithLock(
     await timed('Synced assessment modules', () =>
       syncAssessmentModules.sync(course.id, courseData),
     );
-    await timed('Synced all assessments', async () => {
-      // Ensure that a single course with a ton of course instances can't
-      // monopolize the database connection pool.
-      await async.eachLimit(
-        Object.entries(courseData.courseInstances),
-        3,
-        async ([ciid, courseInstanceData]) => {
-          const courseInstanceId = courseInstanceIds[ciid];
-          const courseInstance = await selectCourseInstanceById(courseInstanceId);
-          const assessmentIds = await timed(`Synced assessments for ${ciid}`, () =>
-            syncAssessments.sync(
-              course.id,
-              courseInstanceId,
-              courseInstance.display_timezone,
-              courseInstanceData,
-              questionIds,
-            ),
-          );
+    await timed('Synced all assessments', () =>
+      forEachCourseInstance(courseData.courseInstances, async ([ciid, courseInstanceData]) => {
+        const courseInstanceId = courseInstanceIds[ciid];
+        const courseInstance = await selectCourseInstanceById(courseInstanceId);
+        const assessmentIds = await timed(`Synced assessments for ${ciid}`, () =>
+          syncAssessments.sync(
+            course.id,
+            courseInstanceId,
+            courseInstance.display_timezone,
+            courseInstanceData,
+            questionIds,
+          ),
+        );
 
-          if (assessmentIds.name_to_id_map) {
-            const idMap = assessmentIds.name_to_id_map;
-            await timed(`Synced access control for ${ciid}`, async () => {
-              const inputs: AccessControlSyncInput[] = [];
-              for (const [tid, assessment] of Object.entries(courseInstanceData.assessments)) {
-                const assessmentId = idMap[tid];
-                if (!assessmentId) continue;
+        if (assessmentIds.name_to_id_map) {
+          const idMap = assessmentIds.name_to_id_map;
+          await timed(`Synced access control for ${ciid}`, async () => {
+            const inputs: AccessControlSyncInput[] = [];
+            for (const [tid, assessment] of Object.entries(courseInstanceData.assessments)) {
+              const assessmentId = idMap[tid];
+              if (!assessmentId) continue;
 
-                if (infofile.hasErrors(assessment)) {
-                  continue;
-                }
-                inputs.push({ assessmentId, rules: assessment.data?.accessControl ?? [] });
+              if (infofile.hasErrors(assessment)) {
+                continue;
               }
+              inputs.push({ assessmentId, rules: assessment.data?.accessControl ?? [] });
+            }
 
-              await syncAccessControl(courseInstanceId, courseInstance.display_timezone, inputs);
-            });
-          }
-        },
-      );
+            await syncAccessControl(courseInstanceId, courseInstance.display_timezone, inputs);
+          });
+        }
+      }),
+    );
+    return questionIds;
+  });
+
+  await timed('Published question versions', async () => {
+    const currentHash =
+      commitHash === undefined ? await getOptionalCourseCommitHash(course.path) : commitHash;
+    const previousHash = oldHash === undefined ? previousCourse.commit_hash : oldHash;
+    const previousState = previousCourse.sync_state;
+    const needsChunkRebuild =
+      previousState?.chunksNeedRebuild || previousState?.fingerprint?.chunksGenerator === false;
+    const prepared = await chunks.prepareChunksForCourse({
+      courseId: course.id,
+      coursePath: course.path,
+      courseData,
+      questionIds,
+      oldHash: previousHash,
+      // A working-tree Save can publish files that are not in HEAD.
+      commitHash: fromWorkingTree ? null : currentHash,
+      regenerateAll: fromWorkingTree || needsChunkRebuild,
+      usesChunks: config.chunksGenerator,
     });
+    await runInTransactionAsync(async () => {
+      await chunks.applyPreparedChunks(course.id, prepared);
+      if (fingerprint === undefined) {
+        // A direct disk sync has not established that its files match this revision.
+        // Keep its previous fingerprint marked incomplete for the next editor Save.
+        if (currentHash) await updateCourseCommitHash(course.id, currentHash);
+      } else {
+        await publishCourseSyncState(course.id, currentHash, fingerprint, {
+          chunksNeedRebuild:
+            fromWorkingTree ||
+            (!config.chunksGenerator &&
+              !fingerprint &&
+              (needsChunkRebuild || previousHash !== currentHash)),
+        });
+      }
+    });
+    if (config.chunksGenerator) chunks.logChunkChangesToJob(prepared.changes, logger);
   });
 
   if (config.devMode) {
