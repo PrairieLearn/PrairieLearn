@@ -10,6 +10,7 @@ import {
   queryOptionalScalar,
   queryRow,
   queryRows,
+  queryScalar,
 } from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
@@ -327,5 +328,13 @@ export async function selectAssessmentPathsWithSyncErrors(course_id: string) {
     sql.select_assessment_paths_with_sync_errors,
     { course_id },
     z.object({ course_instance_short_name: z.string(), assessment_directory: z.string() }),
+  );
+}
+
+export async function hasOtherErroredAssessments(course_id: string, assessment_ids: string[]) {
+  return await queryScalar(
+    sql.has_other_errored_assessments,
+    { course_id, assessment_ids },
+    z.boolean(),
   );
 }

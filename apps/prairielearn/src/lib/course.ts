@@ -21,6 +21,7 @@ import { syncQuestionQid, syncQuestionTitle } from '../models/question.js';
 import { flushElementCache } from '../question-servers/freeform.js';
 import { type AssessmentEdit, planAssessmentEditSync } from '../sync/assessmentEdit.js';
 import * as courseDB from '../sync/course-db.js';
+import { applyAssessmentModuleChanges } from '../sync/fromDisk/assessmentModules.js';
 import { syncAssessmentEdit } from '../sync/fromDisk/assessments.js';
 import * as infofile from '../sync/infofile.js';
 import {
@@ -160,6 +161,9 @@ export async function syncCourseFromDisk({
             break;
           case 'assessment':
             job.info('Syncing assessment settings and structure');
+            if (change.moduleChanges) {
+              await applyAssessmentModuleChanges(course.id, change.moduleChanges);
+            }
             await syncAssessmentEdit({ ...change, courseId: course.id });
             break;
           default:

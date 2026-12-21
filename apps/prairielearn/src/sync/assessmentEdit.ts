@@ -16,6 +16,7 @@ import { type AssessmentJson, AssessmentJsonSchema } from '../schemas/infoAssess
 
 import { loadAssessmentForStructureSync, loadAuthoredAssessmentSetNames } from './course-db.js';
 import { validateAccessControl } from './fromDisk/accessControl.js';
+import { planDefaultModuleChange } from './fromDisk/assessmentModules.js';
 import { preValidateAssessmentPreferences } from './fromDisk/assessments.js';
 import { readCourseFileChanges, readJsonObjectAtRevision } from './gitChanges.js';
 import * as infofile from './infofile.js';
@@ -202,6 +203,7 @@ export async function planAssessmentEditSync({
     setId = destination.id;
   }
 
+  let moduleChanges;
   let moduleId: string | null = null;
   if (change.fields.includes('module')) {
     const modules = await selectAssessmentModulesForCourse(course.id);
@@ -210,11 +212,24 @@ export async function planAssessmentEditSync({
       (module) => module.name === (parsed.data.module ?? DEFAULT_ASSESSMENT_MODULE_NAME),
     );
     if (!source || !destination) return null;
+    const usesImplicitModule = source.implicit || destination.implicit;
     if (
+      usesImplicitModule &&
+      (previous.data.module === DEFAULT_ASSESSMENT_MODULE_NAME ||
+        parsed.data.module === DEFAULT_ASSESSMENT_MODULE_NAME)
+    ) {
+      moduleChanges = await planDefaultModuleChange({
+        course,
+        assessmentId: target.assessment.id,
+        moduleName: parsed.data.module,
+        existingModules: modules,
+      });
+      if (moduleChanges === null) return null;
+    } else if (
       [source, destination].some(
         (module) => module.implicit && module.name !== DEFAULT_ASSESSMENT_MODULE_NAME,
       ) ||
-      ((source.implicit || destination.implicit) &&
+      (usesImplicitModule &&
         modules.some((module) => module.implicit && module.name !== DEFAULT_ASSESSMENT_MODULE_NAME))
     ) {
       return null;
@@ -266,6 +281,7 @@ export async function planAssessmentEditSync({
     syncOrder: change.fields.includes('number'),
     setId,
     moduleId,
+    moduleChanges,
     courseInstanceId: target.course_instance.id,
     assessmentId: target.assessment.id,
     tid,
