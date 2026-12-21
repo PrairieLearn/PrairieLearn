@@ -16,11 +16,13 @@ import {
   vi,
 } from 'vitest';
 
+import { FileAccessError } from '@prairielearn/path-utils';
 import { execute, loadSqlEquiv } from '@prairielearn/postgres';
 
 import { b64EncodeUnicode } from '../lib/base64-util.js';
 import * as chunks from '../lib/chunks.js';
 import { config } from '../lib/config.js';
+import { getCourseFilesClient } from '../lib/course-files-api.js';
 import { pullAndUpdateCourse } from '../lib/course.js';
 import {
   AssessmentSchema,
@@ -35,6 +37,9 @@ import { getOriginalHash } from '../lib/editorUtil.js';
 import {
   FileModifyEditor,
   MultiEditor,
+  QuestionAddEditor,
+  QuestionDeleteEditor,
+  QuestionModifyEditor,
   QuestionRenameEditor,
   classifyEditOutcome,
 } from '../lib/editors.js';
@@ -165,6 +170,141 @@ describe('content-only question save', () => {
     });
     return await jobPromise;
   }
+
+  async function questionLocals(targetQid: string) {
+    return {
+      course: await selectCourseById(courseId),
+      question: await selectQuestionByQid({ course_id: courseId, qid: targetQid }),
+      user,
+      authz_data: { has_course_permission_edit: true, authn_user: user },
+    };
+  }
+
+  async function commitRemote(message: string) {
+    const options = { cwd: fixture.courseOriginDir };
+    await execa('git', ['add', '-A'], options);
+    await execa('git', ['commit', '-m', message], options);
+  }
+
+  it('keeps the last safe checkout on an invalid pull or editor push retry', async () => {
+    const before = await getCourseCommitHash(courseDir);
+    await fs.symlink('../outside', path.join(fixture.courseOriginDir, 'alias'));
+    await commitRemote('Add escaping link');
+
+    await expect((await save()).run()).rejects.toThrow('Unsafe course symlink');
+    await sync();
+    assert.equal(await getCourseCommitHash(courseDir), before);
+    assert.equal((await selectCourseById(courseId)).commit_hash, before);
+    assert.equal(await fs.readFile(filePath, 'utf8'), originContents);
+    await expect(fs.lstat(path.join(courseDir, 'alias'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('does not materialize a rejected initial clone and can pull a repaired revision', async () => {
+    await fs.remove(courseDir);
+    const alias = path.join(fixture.courseOriginDir, 'alias');
+    await fs.symlink(path.join(fixture.baseDir, 'external'), alias);
+    await commitRemote('Add absolute link');
+    await sync();
+    await expect(fs.lstat(path.join(courseDir, 'alias'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await fs.unlink(alias);
+    await commitRemote('Remove absolute link');
+    await sync();
+    assert.equal(await fs.readFile(filePath, 'utf8'), originContents);
+  });
+
+  it('refuses to create or delete local drafts under a directory linked outside the course', async () => {
+    const drafts = path.join(courseDir, 'questions', '__drafts__');
+    await fs.rename(path.join(courseDir, 'questions/nested'), drafts);
+    await util.syncCourseData(courseDir);
+    const locals = await questionLocals('__drafts__/question');
+    const outside = path.join(fixture.baseDir, 'outside');
+    await fs.rename(drafts, outside);
+    await fs.symlink(outside, drafts);
+
+    const add = new QuestionAddEditor({ locals, isDraft: true });
+    await expect(add.write()).rejects.toBeInstanceOf(FileAccessError);
+    const editor = new QuestionDeleteEditor({ locals, questions: locals.question });
+    await withConfig({ fileEditorUseGit: false }, async () => {
+      await expect(
+        editor.executeWithServerJob(await editor.prepareServerJob()),
+      ).rejects.toBeInstanceOf(FileAccessError);
+    });
+    assert.deepEqual(await fs.readdir(outside), ['question']);
+    assert.equal(
+      await fs.readFile(path.join(outside, 'question/question.html'), 'utf8'),
+      originContents,
+    );
+  });
+
+  it('refuses draft reads and writes through a link outside the course in an existing checkout', async () => {
+    const target = path.join(fixture.baseDir, 'external.html');
+    await fs.writeFile(target, originContents);
+    await fs.remove(filePath);
+    await fs.symlink(path.relative(path.dirname(filePath), target), filePath);
+    const locals = await questionLocals(qid);
+    await expect(
+      getCourseFilesClient().getQuestionFiles.query({
+        course_id: courseId,
+        question_id: locals.question.id,
+      }),
+    ).rejects.toThrow('File is outside the allowed directory.');
+    const editor = new QuestionModifyEditor({
+      locals,
+      files: { 'question.html': b64EncodeUnicode('<p>Edit</p>') },
+    });
+    await expect(editor.write()).rejects.toBeInstanceOf(FileAccessError);
+    assert.equal(await fs.readFile(target, 'utf8'), originContents);
+  });
+
+  it('rejects a rename that would make an internal relative symlink escape the course', async () => {
+    const remote = fixture.courseOriginDir;
+    const link = path.join('questions', qid, 'shared');
+    await fs.symlink('../../../infoCourse.json', path.join(remote, link));
+    await commitRemote('Add internal link');
+    await sync();
+    const before = await getCourseCommitHash(courseDir);
+    const rename = new QuestionRenameEditor({
+      locals: await questionLocals(qid),
+      qid_new: 'shallower',
+    });
+    await expect(rename.executeWithServerJob(await rename.prepareServerJob())).rejects.toThrow(
+      'Unsafe course symlink',
+    );
+    assert.equal(await getCourseCommitHash(courseDir), before);
+    assert.equal(await fs.readlink(path.join(courseDir, link)), '../../../infoCourse.json');
+  });
+
+  it('writes independent metadata without mutating external or shared targets when copying a template with a linked info.json', async () => {
+    const outsideInfo = path.join(fixture.baseDir, 'outside-info.json');
+    const outsideOriginal = JSON.stringify({ uuid: randomUUID(), title: 'Outside', type: 'v3' });
+    await fs.writeFile(outsideInfo, outsideOriginal);
+    const inCourseTarget = path.join(fixture.courseOriginDir, 'outside-info.json');
+    const inCourseOriginal = JSON.stringify({ uuid: randomUUID(), title: 'In-course', type: 'v3' });
+    await fs.writeFile(inCourseTarget, inCourseOriginal);
+    const templateDir = path.join(fixture.courseOriginDir, 'questions', 'nested', 'tpl');
+    await fs.ensureDir(templateDir);
+    await fs.writeFile(path.join(templateDir, 'question.html'), '<p>Template</p>');
+    await fs.symlink('../../../outside-info.json', path.join(templateDir, 'info.json'));
+    await commitRemote('Add nested template with linked info.json');
+    await sync();
+
+    const add = new QuestionAddEditor({
+      locals: await questionLocals(qid),
+      qid: 'shallow_copy',
+      title: 'Independent copy',
+      template_source: 'course',
+      template_qid: 'nested/tpl',
+    });
+    await add.write();
+    const copiedInfo = path.join(courseDir, 'questions', 'shallow_copy', 'info.json');
+    assert.isFalse((await fs.lstat(copiedInfo)).isSymbolicLink());
+    assert.equal((await fs.readJson(copiedInfo)).title, 'Independent copy');
+    assert.equal(await fs.readFile(outsideInfo, 'utf8'), outsideOriginal);
+    assert.equal(
+      await fs.readFile(path.join(courseDir, 'outside-info.json'), 'utf8'),
+      inCourseOriginal,
+    );
+  });
 
   it('uses full sync by default for saves and pulls and allows partial sync only while enabled', async () => {
     await withConfig(

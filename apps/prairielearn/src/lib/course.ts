@@ -31,6 +31,7 @@ import { syncDiskToSqlWithLock } from '../sync/syncFromDisk.js';
 
 import * as chunks from './chunks.js';
 import { config } from './config.js';
+import { checkoutCourseRevision } from './course-git.js';
 import { type Course, type SyncFingerprint, type User, UserSchema } from './db-types.js';
 import { features } from './features/index.js';
 import { REPOSITORY_ROOT_PATH } from './paths.js';
@@ -300,6 +301,7 @@ export async function pullAndUpdateCourse({
       },
       async () => {
         let startGitHash: string | null = null;
+        let expectedRevision: string;
         let rollbackHash: string | null = null;
 
         // These should be set by the time we get here, but checking to allow typing to assume non-null.
@@ -313,11 +315,13 @@ export async function pullAndUpdateCourse({
         if (!coursePathExists) {
           // path does not exist, start with 'git clone'
           job.info('Clone from remote git repository');
-          await job.exec('git', ['clone', '-b', branch, repository, path], {
+          // Avoid writing unvalidated symlinks to disk before checkoutCourseRevision inspects HEAD.
+          await job.exec('git', ['clone', '--no-checkout', '-b', branch, repository, path], {
             // Executed in the root directory, but this shouldn't really matter.
             cwd: '/',
             env: gitEnv,
           });
+          expectedRevision = await checkoutCourseRevision(job, gitOptions, { ref: 'HEAD' });
         } else {
           // path exists, update remote origin address, then 'git fetch' and reset to latest with 'git reset'
 
@@ -357,36 +361,20 @@ export async function pullAndUpdateCourse({
             job.fail(`Branch "${branch}" does not exist in the remote git repository.`);
           }
 
-          job.info('Restore staged and unstaged changes');
-          await job.exec('git', ['restore', '--staged', '--worktree', '.'], gitOptions);
-
-          job.info('Clean local files not in remote git repository');
-          await job.exec('git', ['clean', '-fdx'], gitOptions);
-
-          // `-B` creates or resets the local branch to match the remote. The
-          // explicit start point also prevents git from treating the branch
-          // name as a path when a file with the same name exists. `--force`
-          // discards local changes like `reset --hard` would; some files (e.g.
-          // ones affected by `.gitattributes` line-ending normalization) can
-          // still appear modified after `git restore`.
-          job.info('Check out branch and reset to remote git repository');
-          await job.exec(
-            'git',
-            ['checkout', '--force', '-B', branch, '--track', `origin/${branch}`],
-            gitOptions,
-          );
+          expectedRevision = await checkoutCourseRevision(job, gitOptions, { branch });
         }
 
         job.info('Sync git repository to database');
         const syncResult = await syncCourseFromDisk({
           course,
           startGitHash,
+          expectedRevision,
           job,
           forceFull: true,
         });
         if (syncResult.status === 'sharing_error') {
           if (rollbackHash) {
-            await job.exec('git', ['reset', '--hard', rollbackHash], gitOptions);
+            await checkoutCourseRevision(job, gitOptions, { ref: rollbackHash });
           }
           job.fail('Sync completely failed due to invalid question sharing edit.');
           return;

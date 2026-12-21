@@ -1,3 +1,4 @@
+import { lstat } from 'node:fs/promises';
 import * as path from 'path';
 
 import { type Response, Router } from 'express';
@@ -64,6 +65,10 @@ router.get(
     const file_transfer = await getFileTransfer(req.params.file_transfer_id, res.locals.user.id);
     const from_course = await selectCourseById(file_transfer.from_course_id);
 
+    // Transfers created before directory copies resolved their source may themselves be links.
+    const directory = path.join(config.filesRoot, file_transfer.storage_filename);
+    if (!(await lstat(directory)).isDirectory()) throw new Error('Invalid transfer directory');
+
     switch (file_transfer.transfer_type) {
       case 'CopyQuestion': {
         const qid = getContentDir(file_transfer.from_filename, 'questions');
@@ -71,7 +76,7 @@ router.get(
           locals: res.locals as any,
           from_course,
           from_qid: qid,
-          from_path: path.join(config.filesRoot, file_transfer.storage_filename),
+          from_path: directory,
           is_transfer: true,
         });
 
@@ -101,7 +106,7 @@ router.get(
         const editor = new CourseInstanceCopyEditor({
           locals: res.locals as any,
           from_course: course,
-          from_path: path.join(config.filesRoot, file_transfer.storage_filename),
+          from_path: directory,
           course_instance: fromCourseInstance,
         });
 

@@ -9,12 +9,14 @@ import fs from 'fs-extra';
 import jju from 'jju';
 import { type ZodType, z } from 'zod';
 
+import { FileAccessError, contains } from '@prairielearn/path-utils';
 import { run } from '@prairielearn/run';
 import * as Sentry from '@prairielearn/sentry';
 
 import { validateAccessControlRules } from '../lib/assessment-access-control/validation.js';
 import { chalk } from '../lib/chalk.js';
 import { config } from '../lib/config.js';
+import { readCourseFile, resolveCoursePath } from '../lib/course-files.js';
 import type { Course } from '../lib/db-types.js';
 import { isDraftQid } from '../lib/draft-question.js';
 import { features } from '../lib/features/index.js';
@@ -412,16 +414,14 @@ export async function loadInfoFile<T = { uuid: string }>({
   /** Whether or not a missing file constitutes an error */
   tolerateMissing?: boolean;
 }): Promise<InfoFile<T> | null> {
-  const absolutePath = path.join(coursePath, filePath);
+  const absolutePath = path.resolve(coursePath, filePath);
   let contents: string;
   try {
-    // fs-extra uses graceful-fs, which in turn will enqueue open operations.
-    // this slows us down an unnecessary amount. Avoiding this queueing means
-    // we could potentially hit an EMFILE error, but we haven't seen that in
-    // practice in years, so that's a risk we're willing to take. We explicitly
-    // use the native Node fs API here to opt out of this queueing behavior.
-    contents = await fs.readFile(absolutePath, 'utf8');
+    contents = await readCourseFile(coursePath, absolutePath);
   } catch (err: any) {
+    if (err instanceof FileAccessError) {
+      return infofile.makeError(`Error reading JSON file ${filePath}: ${err.message}`);
+    }
     if (err.code === 'ENOTDIR' && err.path === absolutePath) {
       // In a previous version of this code, we'd pre-filter
       // all files in the parent directory to remove anything
@@ -792,60 +792,79 @@ async function loadInfoForDirectory<T extends ZodType>({
   // disabled, we'll still utilize the same recursive function, but the
   // recursive function won't actually recurse.
   const infoFilesRootDir = path.join(coursePath, directory);
+  const ancestorDirs = new Set<string>();
   const walk = async (relativeDir: string) => {
-    const infoFiles: Record<string, InfoFile<z.infer<T>>> = {};
-    const files = await fs.readdir(path.join(infoFilesRootDir, relativeDir));
+    const resolvedDir = await resolveCoursePath(
+      coursePath,
+      path.join(infoFilesRootDir, relativeDir),
+    );
+    const realDir = await fs.realpath(resolvedDir);
+    if ([...ancestorDirs].some((ancestor) => contains(realDir, ancestor))) {
+      return {};
+    }
+    ancestorDirs.add(realDir);
+    try {
+      const infoFiles: Record<string, InfoFile<z.infer<T>>> = {};
+      const files = await fs.readdir(resolvedDir);
 
-    // For each file in the directory, assume it is a question directory
-    // and attempt to access `info.json`. If we can successfully read it,
-    // hooray, we're done.
-    await async.each(files, async (dir: string) => {
-      const infoFileDir = path.join(directory, relativeDir, dir);
-      const infoFilePath = path.join(infoFileDir, infoFilename);
-      const info = await loadAndValidateJson({
-        coursePath,
-        filePath: infoFilePath,
-        schema,
-        zodSchema,
-        validate: (info, rawInfo) => validate(info, rawInfo, path.join(relativeDir, dir)),
-        // If we aren't operating in recursive mode, we want to ensure
-        // that missing files are correctly reflected as errors.
-        tolerateMissing: recursive,
-      });
-      if (info) {
-        infoFiles[path.join(relativeDir, dir)] = info;
-      } else if (recursive) {
-        try {
-          const subInfoFiles = await walk(path.join(relativeDir, dir));
-          if (isEmptyObject(subInfoFiles)) {
-            infoFiles[path.join(relativeDir, dir)] = infofile.makeError(
-              `Missing JSON file: ${infoFilePath}. Either create the file or delete the ${infoFileDir} directory.`,
-            );
-          }
-          Object.assign(infoFiles, subInfoFiles);
-        } catch (e: any) {
-          if (e.code === 'ENOTDIR') {
-            // This wasn't a directory; ignore it.
-          } else if (e.code === 'ENOENT') {
-            // Missing directory; record it
-            infoFiles[path.join(relativeDir, dir)] = infofile.makeError(
-              `Missing JSON file: ${infoFilePath}`,
-            );
-          } else {
-            // Some other error, permissions perhaps. Throw to abort sync.
-            throw e;
+      // For each file in the directory, assume it is a question directory
+      // and attempt to access `info.json`. If we can successfully read it,
+      // hooray, we're done.
+      await async.each(files, async (dir: string) => {
+        if (dir.toLowerCase() === '.git') return;
+        const infoFileDir = path.join(directory, relativeDir, dir);
+        const infoFilePath = path.join(infoFileDir, infoFilename);
+        const info = await loadAndValidateJson({
+          coursePath,
+          filePath: infoFilePath,
+          schema,
+          zodSchema,
+          validate: (info, rawInfo) => validate(info, rawInfo, path.join(relativeDir, dir)),
+          // If we aren't operating in recursive mode, we want to ensure
+          // that missing files are correctly reflected as errors.
+          tolerateMissing: recursive,
+        });
+        if (info) {
+          infoFiles[path.join(relativeDir, dir)] = info;
+        } else if (recursive) {
+          try {
+            const subInfoFiles = await walk(path.join(relativeDir, dir));
+            if (isEmptyObject(subInfoFiles)) {
+              infoFiles[path.join(relativeDir, dir)] = infofile.makeError(
+                `Missing JSON file: ${infoFilePath}. Either create the file or delete the ${infoFileDir} directory.`,
+              );
+            }
+            Object.assign(infoFiles, subInfoFiles);
+          } catch (e: any) {
+            if (e instanceof FileAccessError) {
+              infoFiles[path.join(relativeDir, dir)] = infofile.makeError(
+                `Error reading directory ${infoFileDir}: ${e.message}`,
+              );
+            } else if (e.code === 'ENOTDIR') {
+              // This wasn't a directory; ignore it.
+            } else if (e.code === 'ENOENT') {
+              // Missing directory; record it
+              infoFiles[path.join(relativeDir, dir)] = infofile.makeError(
+                `Missing JSON file: ${infoFilePath}`,
+              );
+            } else {
+              // Some other error, permissions perhaps. Throw to abort sync.
+              throw e;
+            }
           }
         }
-      }
-    });
-    return infoFiles;
+      });
+      return infoFiles;
+    } finally {
+      ancestorDirs.delete(realDir);
+    }
   };
 
   try {
     return await walk('');
   } catch (e: any) {
-    if (e.code === 'ENOENT') {
-      // Missing directory; return an empty list
+    if (e.code === 'ENOENT' || e instanceof FileAccessError) {
+      // Missing or disallowed root directory; return an empty list
       return {};
     }
     // Some other error; Throw it to abort.
