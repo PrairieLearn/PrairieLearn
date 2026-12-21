@@ -35,7 +35,7 @@ import { useStickyTableHead } from '../lib/client/sticky-table-head.js';
 import { verticalBoundaryCollision } from '../lib/client/vertical-boundary-collision.js';
 import { EnumRubricItemSelectionRuleSchema, type RubricItem } from '../lib/db-types.js';
 import type { RenderedRubricItem, RubricData } from '../lib/manualGrading.types.js';
-import { RUBRIC_MAX_DEPTH } from '../lib/rubric-tree.js';
+import { RUBRIC_MAX_DEPTH, resolveRubricTree } from '../lib/rubric-tree.js';
 
 import {
   type EditorTreeRow,
@@ -346,6 +346,8 @@ export function RubricSettings({
   };
 
   const deleteRow = (idx: number) => {
+    // The deleted row may be the one being dragged with the keyboard.
+    endDrag();
     setRubricItems((prev) => removeSubtree(prev, idx));
   };
 
@@ -369,9 +371,10 @@ export function RubricSettings({
   // A dragged group's contents are hidden while it is dragged, and collapsed
   // groups hide theirs.
   const activeDragIdx = rubricItems.findIndex((it) => it.unique_key === activeDragKey);
-  const isCollapsedGroup = (idx: number) =>
-    idx === activeDragIdx ||
-    (rubricItems[idx].rubric_item.is_group && collapsedKeys.has(rubricItems[idx].unique_key));
+  // An empty group has no toggle to expand it again, so it's never collapsed.
+  const isCollapsedByUser = (idx: number) =>
+    collapsedKeys.has(rubricItems[idx].unique_key) && subtreeEnd(rubricItems, idx) > idx + 1;
+  const isCollapsedGroup = (idx: number) => idx === activeDragIdx || isCollapsedByUser(idx);
   const hiddenRows = run(() => {
     const hidden = rubricItems.map(() => false);
     for (const [idx] of rubricItems.entries()) {
@@ -407,8 +410,7 @@ export function RubricSettings({
       activeIdx,
       overIdx,
       depthOffset: Math.round(offsetX / TREE_INDENT),
-      isCollapsed: (idx) =>
-        rubricItems[idx].rubric_item.is_group && collapsedKeys.has(rubricItems[idx].unique_key),
+      isCollapsed: isCollapsedByUser,
     });
   };
   const dropResult = projectDragTo(activeDragKey, overDragKey, dragOffsetX);
@@ -541,9 +543,7 @@ export function RubricSettings({
 
   const exportRubric = () => {
     // Need to check for validity since we don't want to export a rubric when it's not completed
-    if (!reportInputValidity()) {
-      return;
-    }
+    if (!reportRubricValidity()) return;
     const rubricData: ExportedRubricData = {
       max_extra_points: maxExtraPoints ?? 0,
       min_points: minPoints ?? 0,
@@ -612,6 +612,12 @@ export function RubricSettings({
         setImportModalWarning('Error parsing JSON file, please check the file format.');
         return;
       }
+      try {
+        resolveRubricTree(parsedData.rubric_items);
+      } catch (err) {
+        setImportModalWarning(err instanceof Error ? err.message : 'Invalid rubric structure.');
+        return;
+      }
 
       // This factor scales the imported rubric point values to ensure that they
       // are correctly aligned with the point values of the recipient question.
@@ -661,6 +667,7 @@ export function RubricSettings({
       }));
 
       setGraderGuidelines(parsedData.grader_guidelines ?? '');
+      endDrag();
       setRubricItems(scaledRubricItems);
 
       closeImportModal();
@@ -685,8 +692,8 @@ export function RubricSettings({
   };
 
   const reportInputValidity = () => {
-    // Rows inside collapsed groups aren't rendered, so the browser can't check
-    // them. Expand the groups hiding an unfinished row before checking.
+    // Rows inside collapsed or dragged groups aren't rendered, so the browser
+    // can't check them. Reveal the unfinished ones before checking.
     const hiddenUnfinished = rubricItems.flatMap(({ rubric_item }, idx) =>
       isHidden(idx) &&
       (rubric_item.description === '' || (!rubric_item.is_group && rubric_item.points == null))
@@ -697,7 +704,8 @@ export function RubricSettings({
       // Rendered right away, so their inputs exist for the checks below. This
       // only runs when saving or exporting.
       // oxlint-disable-next-line @eslint-react/dom-no-flush-sync
-      flushSync(() =>
+      flushSync(() => {
+        endDrag();
         setCollapsedKeys((prev) => {
           const next = new Set(prev);
           for (const idx of hiddenUnfinished) {
@@ -710,8 +718,8 @@ export function RubricSettings({
             }
           }
           return next;
-        }),
-      );
+        });
+      });
     }
     // Performs validation on the all inputs
     // This will make sure that all non-nullable inputs are filled, and number inputs parse as numbers
@@ -723,14 +731,21 @@ export function RubricSettings({
     );
   };
 
-  const submitSettings = async (use_rubric: boolean) => {
-    if (use_rubric && !reportInputValidity()) return;
-    if (use_rubric && rubricItems.some((_, idx) => groupWarning(rubricItems, idx)?.blocksSave)) {
+  /** Whether the rubric can be saved or exported. If not, shows the user why. */
+  const reportRubricValidity = () => {
+    if (!reportInputValidity()) return false;
+    if (rubricItems.some((_, idx) => groupWarning(rubricItems, idx)?.blocksSave)) {
       setSettingsError(
         'A group that requires a selection is empty. Add an item to it, change its rule, or delete it.',
       );
-      return;
+      return false;
     }
+    setSettingsError(null);
+    return true;
+  };
+
+  const submitSettings = async (use_rubric: boolean) => {
+    if (use_rubric && !reportRubricValidity()) return;
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {
