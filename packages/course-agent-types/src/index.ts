@@ -572,7 +572,11 @@ export const COURSE_DATA_MAX_IN_VALUES = 1000;
 
 const CourseDataValueSchema = z.union([z.string(), z.number(), z.boolean()]);
 
-/** Pass `'any'` when defining a tool that can query any dataset. */
+/**
+ * A request for rows from one course dataset. PrairieLearn passes the dataset's shape to
+ * validate column names and filter operators. The `get_course_data` tool definitions for
+ * Scout and MCP use `'any'` because the dataset is only known when the tool is called.
+ */
 export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') {
   const { ColumnSchema, ScalarColumnSchema, ArrayColumnSchema } = run(() => {
     if (shape === 'any') {
