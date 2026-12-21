@@ -54,13 +54,18 @@ const locals = {} as {
 };
 
 const assessmentPoints = 5;
+const assessmentShortName = 'exam1-automaticTestSuite';
+const assessmentNames = {
+  assessment_name: assessmentShortName,
+  assessment_short_name: assessmentShortName,
+};
 
 describe('API', { timeout: 60_000, concurrent: false }, function () {
   beforeAll(helperServer.before());
 
   afterAll(helperServer.after);
 
-  helperExam.startExam(locals, 'exam1-automaticTestSuite');
+  helperExam.startExam(locals, assessmentShortName);
 
   describe('grade correct answer to question addNumbers', function () {
     describe('setting up the submission data', function () {
@@ -133,8 +138,9 @@ describe('API', { timeout: 60_000, concurrent: false }, function () {
 
       const json = await res.json();
 
-      const assessment = json.find((o: any) => o.assessment_name === 'exam1-automaticTestSuite');
+      const assessment = json.find((o: any) => o.assessment_name === assessmentShortName);
       assert.exists(assessment);
+      assert.include(assessment, assessmentNames);
       assert.equal(assessment.assessment_label, 'E1');
 
       // Persist the assessment ID for later requests
@@ -181,6 +187,7 @@ describe('API', { timeout: 60_000, concurrent: false }, function () {
 
       const json = await res.json();
       const assessmentInstance = json[0];
+      assert.include(assessmentInstance, assessmentNames);
       assert.equal(assessmentInstance.user_uid, 'dev@example.com');
       assert.equal(assessmentInstance.points, assessmentPoints);
       assert.equal(assessmentInstance.max_points, helperExam.exam1AutomaticTestSuite.maxPoints);
@@ -223,6 +230,7 @@ describe('API', { timeout: 60_000, concurrent: false }, function () {
 
       const json = await res.json();
       assert.lengthOf(json, 1);
+      assert.include(json[0], assessmentNames);
       assert.equal(json[0].instance_question_points, assessmentPoints);
 
       // Persist the submission ID for later requests
@@ -260,6 +268,7 @@ describe('API', { timeout: 60_000, concurrent: false }, function () {
       assert.exists(user);
       const assessment = user.assessments.find((o: any) => o.assessment_label === 'E1');
       assert.exists(assessment);
+      assert.include(assessment, assessmentNames);
       assert.equal(assessment.points, assessmentPoints);
       assert.equal(assessment.max_points, helperExam.exam1AutomaticTestSuite.maxPoints);
     });
@@ -351,10 +360,19 @@ describe('API', { timeout: 60_000, concurrent: false }, function () {
       assert.lengthOf(json, 0);
     });
 
-    describe('legacy access rule UIDs', () => {
+    describe('legacy access rules', () => {
       beforeAll(async () => {
         await execute(sql.insert_assessment_access_rules, { assessment_id: locals.assessmentId });
         await execute(sql.insert_course_instance_access_rules, { course_instance_id: '2' });
+      });
+
+      test('assessment access rules include both assessment name fields', async () => {
+        const res = await fetch(locals.apiAssessmentAccessRulesUrl, {
+          headers: { 'Private-Token': locals.apiToken },
+        });
+        assert.equal(res.status, 200);
+        const [rule] = await res.json();
+        assert.include(rule, assessmentNames);
       });
 
       test.each(['apiAssessmentAccessRulesUrl', 'apiCourseInstanceAccessRulesUrl'] as const)(

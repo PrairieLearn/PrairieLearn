@@ -26,21 +26,26 @@ import { authzHasCourseInstanceView, redactAccessRuleUids } from '../../authz.js
 const sql = sqldb.loadSql(path.join(import.meta.dirname, '..', 'queries.sql'));
 const router = Router({ mergeParams: true });
 
-const AssessmentDataSchema = z.object({
-  assessment_id: AssessmentSchema.shape.id,
-  assessment_name: AssessmentSchema.shape.short_name,
-  assessment_label: z.string(),
-  type: AssessmentSchema.shape.type,
-  assessment_number: AssessmentSchema.shape.number,
-  assessment_order_by: AssessmentSchema.shape.order_by,
-  title: AssessmentSchema.shape.title,
-  assessment_set_id: AssessmentSchema.shape.assessment_set_id,
-  assessment_set_abbreviation: AssessmentSetSchema.shape.abbreviation,
-  assessment_set_name: AssessmentSetSchema.shape.name,
-  assessment_set_number: AssessmentSetSchema.shape.number,
-  assessment_set_heading: AssessmentSetSchema.shape.heading,
-  assessment_set_color: AssessmentSetSchema.shape.color,
-});
+const AssessmentDataSchema = z
+  .object({
+    assessment_id: AssessmentSchema.shape.id,
+    assessment_name: AssessmentSchema.shape.short_name,
+    assessment_label: z.string(),
+    type: AssessmentSchema.shape.type,
+    assessment_number: AssessmentSchema.shape.number,
+    assessment_order_by: AssessmentSchema.shape.order_by,
+    title: AssessmentSchema.shape.title,
+    assessment_set_id: AssessmentSchema.shape.assessment_set_id,
+    assessment_set_abbreviation: AssessmentSetSchema.shape.abbreviation,
+    assessment_set_name: AssessmentSetSchema.shape.name,
+    assessment_set_number: AssessmentSetSchema.shape.number,
+    assessment_set_heading: AssessmentSetSchema.shape.heading,
+    assessment_set_color: AssessmentSetSchema.shape.color,
+  })
+  .transform((assessment) => ({
+    ...assessment,
+    assessment_short_name: assessment.assessment_name,
+  }));
 
 const AssessmentAccessRuleDataSchema = z
   .object({
@@ -65,6 +70,7 @@ const AssessmentAccessRuleDataSchema = z
   })
   .transform(({ start_date, end_date, display_timezone, ...row }) => ({
     ...row,
+    assessment_short_name: row.assessment_name,
     assessment_label: row.assessment_set_abbreviation + row.assessment_number,
     start_date: formatDateISO(start_date, display_timezone),
     end_date: formatDateISO(end_date, display_timezone),
@@ -101,6 +107,7 @@ export const AssessmentInstanceDataSchema = z
   })
   .transform(({ date_limit, date, duration, modified_at, display_timezone, ...instance }) => ({
     ...instance,
+    assessment_short_name: instance.assessment_name,
     assessment_label: instance.assessment_set_abbreviation + instance.assessment_number,
     modified_at: formatDateISO(modified_at, display_timezone),
     time_remaining: instance.open

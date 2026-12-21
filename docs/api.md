@@ -40,6 +40,8 @@ All API endpoints are located at `/pl/api/v1/`. If you're running on production 
 
 In the endpoint list below, path components starting with a colon like `:course_instance_id` should be replaced with the integer IDs.
 
+Assessment, assessment instance, submission, and assessment access rule responses include `assessment_short_name`. This is the assessment's directory relative to the course instance's `assessments/` directory, such as `exams/midterm`. Each entry in the gradebook's `assessments` array also includes this field. The deprecated `assessment_name` field returns the same value for backward compatibility. Use `assessment_short_name` in new integrations.
+
 ### Course instances
 
 #### Get single course instance
