@@ -239,13 +239,23 @@ async function prepareVersionsForQuestions({
   const questionsToArchive = new Set<string>();
   for (const [qid, question] of Object.entries(questions)) {
     const questionId = idsByQid.get(qid);
-    if (questionId === undefined || !question.data || infofile.hasErrors(question)) continue;
+    // A link has local catalog metadata, but the source owns its executable versions.
+    if (
+      questionId === undefined ||
+      !question.data ||
+      'linkedFrom' in question.data ||
+      infofile.hasErrors(question)
+    ) {
+      continue;
+    }
     const settings = getQuestionVersionSettings(qid, question.data);
     const templateHashes = new Map<string, string | undefined>();
     let template = question.data.template;
     while (template && template !== qid && !templateHashes.has(template)) {
       templateHashes.set(template, fileHashes.get(template));
-      template = questions[template]?.data?.template;
+      const templateData = questions[template]?.data;
+      template =
+        templateData && !('linkedFrom' in templateData) ? templateData.template : undefined;
     }
     const sourceHash = computeStableHash([qid, settings, fileHashes.get(qid), [...templateHashes]]);
     const previous = questionId === null ? undefined : versionsToClose.get(questionId);

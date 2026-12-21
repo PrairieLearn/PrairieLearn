@@ -70,9 +70,9 @@ export async function checkInvalidPublicSharingRemovals(
       continue;
     }
     const questionData = courseData.questions[question.qid].data;
-    if (!questionData?.sharePublicly) {
+    if (!questionData || 'linkedFrom' in questionData || !questionData.sharePublicly) {
       unsharingQuestionIds.push(question.id);
-      if (questionData?.shareSourcePublicly) {
+      if (questionData && !('linkedFrom' in questionData) && questionData.shareSourcePublicly) {
         sourcePublicQuestionIds.add(question.id);
       }
     }
@@ -161,7 +161,8 @@ export async function checkInvalidSharingSetRemovals(
       // renamed or deleted
       return;
     }
-    const diskSharingSets = courseData.questions[question.qid].data?.sharingSets ?? [];
+    const data = courseData.questions[question.qid].data;
+    const diskSharingSets = data && !('linkedFrom' in data) ? (data.sharingSets ?? []) : [];
     question.sharing_sets.forEach((sharingSet) => {
       if (!diskSharingSets.includes(sharingSet)) {
         removedQuestionSharingSets.push({

@@ -1,0 +1,1 @@
+ALTER TABLE questions VALIDATE CONSTRAINT questions_linked_source_question_id_fkey;
