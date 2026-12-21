@@ -575,48 +575,48 @@ const CourseDataValueSchema = z.union([z.string(), z.number(), z.boolean()]);
  * Scout and MCP use 'any' because their tool definitions cover all datasets.
  */
 export function courseDataQuerySchema(shape: Record<string, z.ZodType> | 'any') {
-  const columns = shape === 'any' ? [] : Object.keys(shape);
-  const arrayColumns = columns.filter(
-    (name) => shape !== 'any' && shape[name] instanceof z.ZodArray,
-  );
-  const scalarColumns = columns.filter((name) => !arrayColumns.includes(name));
+  const scalarColumns: string[] = [];
+  const arrayColumns: string[] = [];
+  if (shape !== 'any') {
+    for (const [name, schema] of Object.entries(shape)) {
+      if (schema instanceof z.ZodArray) arrayColumns.push(name);
+      else scalarColumns.push(name);
+    }
+  }
 
-  const column = shape === 'any' ? z.string() : z.enum(columns);
-  const scalarColumn = (shape === 'any' ? z.string() : z.enum(scalarColumns)).describe(
+  const ColumnNameSchema = shape === 'any' ? z.string() : z.enum(Object.keys(shape));
+  const ScalarColumnSchema = (shape === 'any' ? z.string() : z.enum(scalarColumns)).describe(
     'A scalar column.',
   );
-  const arrayColumn = (shape === 'any' ? z.string() : z.enum(arrayColumns)).describe(
-    'An array column.',
-  );
 
-  const containsFilter = z.strictObject({
-    column: arrayColumn,
+  const ContainsFilterSchema = z.strictObject({
+    column: (shape === 'any' ? z.string() : z.enum(arrayColumns)).describe('An array column.'),
     op: z.literal('contains'),
     value: CourseDataValueSchema,
   });
-  const filter = z.discriminatedUnion('op', [
+  const FilterSchema = z.discriminatedUnion('op', [
     z.strictObject({
-      column: scalarColumn,
+      column: ScalarColumnSchema,
       op: z.enum(COURSE_DATA_COMPARISONS),
       value: CourseDataValueSchema,
     }),
     z.strictObject({
-      column: scalarColumn,
+      column: ScalarColumnSchema,
       op: z.literal('in'),
       value: z.array(CourseDataValueSchema).min(1).max(COURSE_DATA_MAX_IN_VALUES),
     }),
-    ...(shape === 'any' || arrayColumns.length > 0 ? [containsFilter] : []),
+    ...(shape === 'any' || arrayColumns.length > 0 ? [ContainsFilterSchema] : []),
   ]);
   return z.strictObject({
-    filters: z.array(filter).optional().describe('Conditions that every row must meet.'),
+    filters: z.array(FilterSchema).optional().describe('Conditions that every row must meet.'),
     select: z
-      .array(column)
+      .array(ColumnNameSchema)
       .min(1)
       .describe(
         'Columns to include. Large columns are slower to read, so select only those needed.',
       ),
     order: z
-      .array(z.strictObject({ column, direction: z.enum(['asc', 'desc']) }))
+      .array(z.strictObject({ column: ColumnNameSchema, direction: z.enum(['asc', 'desc']) }))
       .optional()
       .describe('Sort order, most significant first.'),
     limit: z.number().int().positive().optional().describe('Maximum number of rows.'),
