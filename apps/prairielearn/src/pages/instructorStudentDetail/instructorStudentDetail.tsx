@@ -169,6 +169,19 @@ router.post(
         res.redirect(req.originalUrl);
         break;
       }
+      case 'remove_student': {
+        if (enrollment.status !== 'joined') {
+          throw new HttpStatusError(400, 'Enrollment is not joined');
+        }
+        await setEnrollmentStatus({
+          enrollment,
+          status: 'removed',
+          authzData,
+          requiredRole: ['Student Data Editor'],
+        });
+        res.redirect(req.originalUrl);
+        break;
+      }
       case 'cancel_invitation': {
         if (!['invited', 'rejected'].includes(enrollment.status)) {
           throw new HttpStatusError(400, 'Enrollment is not invited or rejected');

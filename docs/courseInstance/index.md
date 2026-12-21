@@ -242,9 +242,14 @@ Students can be invited to a course instance by an instructor. Instructors can i
 
 Note that invited students are not notified of their invitations. Instructors need to notify students using their own communication channels (e.g., email, LMS announcements, etc.), instructing students to visit PrairieLearn or the course instance self-enrollment link and accept the invitation.
 
-#### Blocking students
+#### Removing and blocking students
 
-If you want to remove students from a course instance, you can do this by visiting the individual student page and clicking the "Block" button. They will immediately be removed from the course instance and will no longer be able to enroll themselves in the course instance. If you later click "Unblock" on their page, they will be immediately re-enrolled in the course instance.
+To take a student out of a course instance, visit their individual student page and click one of these buttons:
+
+- **Remove student**: The student loses access to the course instance. If self-enrollment is enabled, they can still rejoin on their own.
+- **Block student**: The student loses access to the course instance and cannot rejoin, even if self-enrollment is enabled.
+
+Either way, the student's past work is preserved. To give them access again, click "Re-enroll student" on their page. They will be re-enrolled immediately.
 
 ## Assessment page organization
 
