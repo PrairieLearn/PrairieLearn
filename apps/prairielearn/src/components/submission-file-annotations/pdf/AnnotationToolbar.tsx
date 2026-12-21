@@ -63,7 +63,7 @@ export function AnnotationToolbar({
   } as const;
   const clearLabel = (
     <>
-      <Icon name="trash" size={20} />
+      <Icon name="eraser" size={20} />
       <span>{clearButtonText}</span>
     </>
   );
